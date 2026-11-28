@@ -13,6 +13,7 @@ export function plan(affected, graph, apps) {
     py: language('py'),
     ts: language('ts'),
     rust: language('rust'),
+    swift: language('swift'),
     apps: apps
       .filter(({ projects }) => projects.some(({ name }) => affected.includes(name)))
       .map(({ app, host, projects }) => ({ app, host, projects: projects.map(({ name }) => name).join(',') })),
