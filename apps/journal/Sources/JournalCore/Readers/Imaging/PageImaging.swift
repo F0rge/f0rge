@@ -89,9 +89,25 @@ public enum PageImaging {
         return (left, right)
     }
 
-    /// The copy readers get: long edge at most `maxEdge`, JPEG.
+    /// The copy readers get: long edge at most `maxEdge`, JPEG with no Exif or XMP block.
     public static func readerJPEG(_ image: CGImage, maxEdge: Int = 2000, quality: Double = 0.85) throws -> Data {
-        try jpeg(scaled(image, maxEdge: maxEdge), quality: quality)
+        try withoutAPP1(jpeg(scaled(image, maxEdge: maxEdge), quality: quality))
+    }
+
+    /// The JPEG without its APP1 segments (Exif, XMP). A decoded `CGImage` carries no metadata, but ImageIO still writes
+    /// a small Exif block (colour space, pixel size); the ICC profile is in APP2 and stays.
+    static func withoutAPP1(_ data: Data) -> Data {
+        let b = [UInt8](data)
+        guard b.count > 4, b[0] == 0xFF, b[1] == 0xD8 else { return data }
+        var out: [UInt8] = [0xFF, 0xD8]
+        var i = 2
+        while i + 4 <= b.count, b[i] == 0xFF, b[i + 1] != 0xDA { // up to start-of-scan; the rest is image data
+            let end = i + 2 + (Int(b[i + 2]) << 8 | Int(b[i + 3]))
+            guard end > i + 3, end <= b.count else { return data }
+            if b[i + 1] != 0xE1 { out += b[i..<end] }
+            i = end
+        }
+        return Data(out + b[i...])
     }
 
     public static func jpeg(_ image: CGImage, quality: Double = 0.9) throws -> Data {

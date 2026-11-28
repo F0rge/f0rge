@@ -44,6 +44,33 @@ enum Synthetic {
         return url
     }
 
+    /// A 3000×1500 JPEG carrying EXIF, TIFF and GPS metadata, like a phone photo. The location is invented.
+    static func writePhotoWithLocation() throws -> URL {
+        let url = temporaryFile("photo.jpg")
+        let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil)!
+        let props: [CFString: Any] = [
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 12.5, kCGImagePropertyGPSLatitudeRef: "N",
+                                            kCGImagePropertyGPSLongitude: 3.25, kCGImagePropertyGPSLongitudeRef: "E"],
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2026:01:02 03:04:05",
+                                             kCGImagePropertyExifUserComment: "synthetic"],
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Synthetic Camera"],
+        ]
+        CGImageDestinationAddImage(dest, page(["Water the plants"], width: 3000, height: 1500, fontSize: 120), props as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { throw ReaderFailure("encode") }
+        return url
+    }
+
+    /// The image's metadata dictionaries (GPS, Exif, TIFF present?) and its long edge.
+    static func inspect(_ data: Data) -> (gps: Bool, exif: Bool, tiff: Bool, longEdge: Int)? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        return (props[kCGImagePropertyGPSDictionary] != nil, props[kCGImagePropertyExifDictionary] != nil,
+                props[kCGImagePropertyTIFFDictionary] != nil, max(w, h))
+    }
+
+    static func remove(_ urls: URL...) { urls.forEach { try? FileManager.default.removeItem(at: $0) } }
+
     /// RGBA at (x, y) with a top-left origin.
     static func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (r: UInt8, g: UInt8, b: UInt8) {
         let w = image.width, h = image.height

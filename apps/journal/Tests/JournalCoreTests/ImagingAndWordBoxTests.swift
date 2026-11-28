@@ -3,6 +3,10 @@ import Foundation
 import Testing
 @testable import JournalCore
 
+/// Real Vision text recognition is skipped when `CI` is set: its results depend on the OS recognition models, not this code,
+/// so these tests run on a developer Mac only.
+let skipRealVision = ProcessInfo.processInfo.environment["CI"] != nil
+
 struct ImagingTests {
     /// 200×100 white with a red square at the top-left.
     func marked() -> CGImage {
@@ -26,6 +30,7 @@ struct ImagingTests {
 
     @Test func loadAppliesEXIFOrientationAndKeepsOriginal() throws {
         let url = try Synthetic.writeJPEG(marked(), orientation: 6) // "right": display rotated 90° clockwise
+        defer { Synthetic.remove(url) }
         let before = try Data(contentsOf: url)
         let upright = try PageImaging.load(url)
         #expect((upright.width, upright.height) == (100, 200))
@@ -53,12 +58,13 @@ struct ImagingTests {
         let big = Synthetic.canvas(4000, 3000).makeImage()!
         let data = try PageImaging.readerJPEG(big)
         let url = Synthetic.temporaryFile("reader.jpg")
+        defer { Synthetic.remove(url) }
         try data.write(to: url)
         let decoded = try PageImaging.load(url)
         #expect((decoded.width, decoded.height) == (2000, 1500))
     }
 
-    @Test func detectsSidewaysText() {
+    @Test(.disabled(if: skipRealVision, "real Vision recognition")) func detectsSidewaysText() {
         let page = Synthetic.page(["Pick up the dry cleaning", "Book a table for Friday", "Send the parcel to Mara"])
         #expect(PageImaging.suggestedQuarterTurns(page) == 0)
         let sideways = PageImaging.rotated(page, quarterTurns: 3)
@@ -67,8 +73,9 @@ struct ImagingTests {
 }
 
 struct WordBoxTests {
-    @Test func visionFindsTopLeftWordBoxes() async throws {
+    @Test(.disabled(if: skipRealVision, "real Vision recognition")) func visionFindsTopLeftWordBoxes() async throws {
         let url = try Synthetic.writeJPEG(Synthetic.page(["Buy oranges tomorrow", "Call Tomas about garden", "Finish the quarterly report"]))
+        defer { Synthetic.remove(url) }
         let words = try await VisionWordBoxDetector().detect(image: url)
         #expect(words.count >= 9)
         let first = try #require(words.first { $0.text.lowercased().contains("oranges") })

@@ -2,8 +2,9 @@ import Foundation
 import Testing
 @testable import JournalCore
 
-/// A temp directory holding a stub `codex` or `claude` shell script; it logs its arguments, stdin and environment there.
-struct StubCLI {
+/// A temp directory holding a stub `codex` or `claude` shell script; it logs its arguments, stdin and environment there,
+/// and copies each `--image` file it gets to `sent-N.jpg`. The directory is removed with the stub.
+final class StubCLI {
     let dir: URL
 
     init(_ name: String, body: String) throws {
@@ -15,6 +16,8 @@ struct StubCLI {
         printf '%s\\n' "$@" > "$log/args.txt"
         cat > "$log/stdin.txt"
         env > "$log/env.txt"
+        n=0; prev=""
+        for a in "$@"; do if [ "$prev" = "--image" ]; then cp "$a" "$log/sent-$n.jpg"; n=$((n+1)); fi; prev="$a"; done
         \(body)
         """
         let url = dir.appending(path: name)
@@ -22,13 +25,17 @@ struct StubCLI {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
     }
 
+    deinit { Synthetic.remove(dir) }
+
     var runner: CLIRunner { CLIRunner(searchDirectories: [dir]) }
     func log(_ name: String) -> String { (try? String(contentsOf: dir.appending(path: name), encoding: .utf8)) ?? "" }
+    func data(_ name: String) -> Data? { try? Data(contentsOf: dir.appending(path: name)) }
 }
 
-struct CLIReaderTests {
+final class CLIReaderTests {
     let image: URL
     init() throws { image = try Synthetic.writeJPEG(Synthetic.page(["Pay the rent"])) }
+    deinit { Synthetic.remove(image) }
 
     /// Writes "answer" to the file after `-o`.
     static let codexSuccess = """
@@ -38,7 +45,6 @@ struct CLIReaderTests {
     """
 
     @Test func codexReadsFinalMessageWithLockedDownFlags() async throws {
-        setenv("JOURNAL_TEST_SECRET", "should-not-leak", 1)
         let stub = try StubCLI("codex", body: Self.codexSuccess)
         let reader = CodexCLIReader(runner: stub.runner)
         let text = try await reader.read(image: image, prompt: "Transcribe this page", attachments: [image])
@@ -49,14 +55,48 @@ struct CLIReaderTests {
         #expect(args.contains("read-only"))
         #expect(args.contains("--ephemeral"))
         #expect(args.contains("--ignore-user-config"))
-        #expect(args.contains("shell_tool"))
+        for feature in ["shell_tool", "view_image", "tool_suggest", "skill_mcp_dependency_install", "workspace_dependencies", "code_mode_host"] {
+            #expect(args.contains(feature))
+        }
         #expect(args.filter { $0 == "--image" }.count == 2)
-        #expect(args.last == image.path)
+        #expect(args.last?.hasSuffix("/image-1.jpg") == true, "codex gets the reader copies, not the stored file")
+        #expect(!args.contains(image.path))
         #expect(!args.contains("Transcribe this page"), "the prompt goes on stdin, not argv")
         #expect(stub.log("stdin.txt") == "Transcribe this page")
-        let env = stub.log("env.txt")
-        #expect(!env.contains("JOURNAL_TEST_SECRET"))
-        #expect(env.contains("HOME="))
+        #expect(stub.log("env.txt").contains("HOME="))
+    }
+
+    @Test func environmentKeepsOnlyWhatTheCLIsNeed() {
+        let env = CLIRunner.environment(for: URL(filePath: "/opt/tools/codex"),
+                                        base: ["HOME": "/Users/test", "JOURNAL_TEST_SECRET": "should-not-leak", "OPENROUTER_API_KEY": "x"])
+        #expect(env["HOME"] == "/Users/test")
+        #expect(env["JOURNAL_TEST_SECRET"] == nil && env["OPENROUTER_API_KEY"] == nil)
+        #expect(env["PATH"]?.hasPrefix("/opt/tools:") == true)
+    }
+
+    @Test func readersSendMetadataFreeCopies() async throws {
+        let photo = try Synthetic.writePhotoWithLocation()
+        defer { Synthetic.remove(photo) }
+        let original = try #require(Synthetic.inspect(Data(contentsOf: photo)))
+        #expect(original.gps && original.exif && original.longEdge == 3000, "the fixture carries metadata")
+
+        let codex = try StubCLI("codex", body: Self.codexSuccess)
+        _ = try await CodexCLIReader(runner: codex.runner).read(image: photo, prompt: "p", attachments: [photo])
+        for name in ["sent-0.jpg", "sent-1.jpg"] {
+            let data = try #require(codex.data(name))
+            let sent = try #require(Synthetic.inspect(data))
+            #expect(!sent.gps && !sent.exif && !sent.tiff && sent.longEdge == 2000)
+        }
+
+        let claude = try StubCLI("claude", body: #"echo '{"type":"result","is_error":false,"result":"ok"}'"#)
+        _ = try await ClaudeCLIReader(runner: claude.runner).read(image: photo, prompt: "p", attachments: [])
+        let input = try JSONSerialization.jsonObject(with: Data(claude.log("stdin.txt").utf8)) as? [String: Any]
+        let block = ((input?["message"] as? [String: Any])?["content"] as? [[String: Any]])?.first
+        let source = try #require(block?["source"] as? [String: Any])
+        #expect(source["media_type"] as? String == "image/jpeg")
+        let data = try #require(Data(base64Encoded: source["data"] as? String ?? ""))
+        let sent = try #require(Synthetic.inspect(data))
+        #expect(!sent.gps && !sent.exif && sent.longEdge == 2000)
     }
 
     @Test func codexSignedOutIsOffline() async throws {
@@ -67,10 +107,20 @@ struct CLIReaderTests {
         #expect(await CodexCLIReader(runner: stub.runner).status() == .notSignedIn)
     }
 
-    @Test func codexOtherFailureCarriesReason() async throws {
-        let stub = try StubCLI("codex", body: "echo 'model overloaded' >&2; exit 3")
-        await #expect(throws: ReaderError.unavailable("Codex exited 3: model overloaded")) {
+    @Test func codexOtherFailureIsAFailedReadWithoutItsOutput() async throws {
+        let stub = try StubCLI("codex", body: "echo 'model overloaded: page text here' >&2; exit 3")
+        await #expect(throws: ReaderFailure("Codex exited 3")) {
             try await CodexCLIReader(runner: stub.runner).read(image: image, prompt: "p", attachments: [])
+        }
+        let missing = try StubCLI("codex", body: "exit 127")
+        await #expect(throws: ReaderError.unavailable("Codex is not installed")) {
+            try await CodexCLIReader(runner: missing.runner).read(image: image, prompt: "p", attachments: [])
+        }
+    }
+
+    @Test func claudeErrorResultCarriesNoModelText() {
+        #expect(throws: ReaderFailure("Claude reported an error")) {
+            try ClaudeCLIReader.answer(from: #"{"type":"result","is_error":true,"result":"private page words"}"#)
         }
     }
 
@@ -80,13 +130,64 @@ struct CLIReaderTests {
         #expect(stub.log("args.txt") == "login\nstatus\n")
     }
 
-    @Test func timeoutStopsTheProcess() async throws {
-        let stub = try StubCLI("codex", body: "exec sleep 30")
+    @Test func timeoutStopsTheWholeProcessGroup() async throws {
+        // The background sleep holds stdout: signalling only the shell would leave the read waiting 30 s.
+        let stub = try StubCLI("codex", body: "sleep 30 & wait")
         let start = ContinuousClock.now
         await #expect(throws: ReaderError.unavailable("codex timed out after 0.5 seconds")) {
             try await CodexCLIReader(runner: stub.runner, timeout: .milliseconds(500)).read(image: image, prompt: "p", attachments: [])
         }
         #expect(ContinuousClock.now - start < .seconds(10))
+    }
+
+    @Test func cancellingSignalsTheGrandchildren() async throws {
+        let stub = try StubCLI("codex", body: #"sleep 30 & echo $! > "$log/child.txt"; wait"#)
+        let runner = stub.runner, image = image
+        let read = Task { try await CodexCLIReader(runner: runner, timeout: .seconds(60)).read(image: image, prompt: "p", attachments: []) }
+        var child: pid_t?
+        for _ in 0..<200 where child == nil {
+            child = pid_t(stub.log("child.txt").trimmingCharacters(in: .whitespacesAndNewlines))
+            if child == nil { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        let grandchild = try #require(child)
+        let start = ContinuousClock.now
+        read.cancel()
+        _ = try? await read.value
+        #expect(ContinuousClock.now - start < .seconds(5))
+        var alive = true
+        for _ in 0..<50 where alive {
+            alive = kill(grandchild, 0) == 0
+            if alive { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        #expect(!alive, "the grandchild was signalled with its group")
+    }
+
+    @Test func backgroundChildHoldingStdoutDoesNotHangTheRead() async throws {
+        let stub = try StubCLI("codex", body: "sleep 30 & echo done")
+        let runner = stub.runner
+        let exe = try #require(await runner.locate("codex"))
+        let start = ContinuousClock.now
+        let result = try await CLIRunner.withScratchDirectory { try await runner.run(exe, [], in: $0, timeout: .seconds(20)) }
+        #expect(result.status == 0)
+        #expect(result.stdoutText == "done\n")
+        #expect(ContinuousClock.now - start < .seconds(8))
+    }
+
+    @Test func staleScratchFoldersAreRemoved() throws {
+        let parent = Synthetic.temporaryFile("tmp")
+        defer { Synthetic.remove(parent) }
+        let fm = FileManager.default
+        let stale = parent.appending(path: "journal-\(UUID().uuidString)")
+        let fresh = parent.appending(path: "journal-\(UUID().uuidString)")
+        let other = parent.appending(path: "journal-notes")
+        for dir in [stale, fresh, other] { try fm.createDirectory(at: dir, withIntermediateDirectories: true) }
+        let old = Date().addingTimeInterval(-7200)
+        try fm.setAttributes([.modificationDate: old], ofItemAtPath: stale.path)
+        try fm.setAttributes([.modificationDate: old], ofItemAtPath: other.path)
+        CLIRunner.removeStaleScratchDirectories(in: parent)
+        #expect(!fm.fileExists(atPath: stale.path))
+        #expect(fm.fileExists(atPath: fresh.path))
+        #expect(fm.fileExists(atPath: other.path), "only journal-<UUID> scratch folders")
     }
 
     @Test func notInstalled() async throws {
@@ -105,7 +206,7 @@ struct CLIReaderTests {
         let stub = try StubCLI("codex", body: "head -c 100000 /dev/zero; exit 2")
         var runner = stub.runner
         runner.outputCap = 1000
-        let exe = try #require(runner.locate("codex"))
+        let exe = try #require(await runner.locate("codex"))
         let result = try await CLIRunner.withScratchDirectory { try await runner.run(exe, [], in: $0, timeout: .seconds(10)) }
         #expect(result.status == 2)
         #expect(result.stdout.count == 1000)
@@ -146,7 +247,7 @@ struct CLIReaderTests {
         #expect(signedIn.log("args.txt") == "auth\nlogin\n--claudeai\n")
     }
 
-    @Test func locateRejectsPaths() {
-        #expect(CLIRunner().locate("../bin/sh") == nil)
+    @Test func locateRejectsPaths() async {
+        #expect(await CLIRunner().locate("../bin/sh") == nil)
     }
 }

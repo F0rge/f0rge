@@ -63,6 +63,39 @@ import Testing
         #expect(line.text == "Book the ferry")
     }
 
+    @Test func subItemStacksBeforeAnotherSignifier() {
+        var p = profile
+        p.signifiers.append(Signifier(symbol: "↳", name: "Sub-item", meaning: .subItem))
+        let lines = ParsedPage(parsing: "↳ · call Ana\n↳ call Ana", profile: p).lines
+        #expect(lines[0].modifiers == ["↳"] && lines[0].signifier == "·")
+        #expect(lines[1].modifiers.isEmpty && lines[1].signifier == "↳")
+    }
+
+    @Test func lookalikesAndUnknownSymbolsAtTheLineStart() {
+        let lines = ParsedPage(parsing: "• Buy milk\n∙ Buy eggs\n— Rainy\n★ odd mark\nI went out\na call\n7 apples", profile: profile).lines
+        #expect(lines.map(\.signifier) == ["·", "·", "-", "¿", nil, nil, nil])
+        #expect(lines[3].text == "odd mark")
+        #expect(lines[4].text == "I went out")
+    }
+
+    @Test func onlyAnExactPageLineIsTheFooter() {
+        #expect(ParsedPage(parsing: "- one\nPage 5", profile: profile).pageNumber == 5)
+        let lower = ParsedPage(parsing: "- one\npage 5", profile: profile)
+        #expect(lower.pageNumber == nil && lower.lines.count == 2)
+        #expect(ParsedPage(parsing: "- one\nPage  5", profile: profile).pageNumber == nil)
+    }
+
+    @Test func unclearMarkKeepsItsSignifier() {
+        let page = ParsedPage(parsing: "·[?] call Ana", profile: profile)
+        #expect(page.lines[0].signifier == "·")
+        #expect(page.lines[0].markUnclear)
+        #expect(page.lines[0].text == "call Ana")
+        #expect(page.text == "·[?] call Ana")
+        let flags = Doubt.flags(main: page, second: nil)
+        #expect(flags == [DoubtFlag(line: 0, tokens: 0..<0, reason: .unclear)])
+        #expect(DoubtFlag.merged(flags).map(\.kind) == [.mark])
+    }
+
     @Test func renderRoundTrips() {
         let text = "28/11/2026\n· Plan[?] the trip\n  with Bram\nPage 3"
         let page = ParsedPage(parsing: text, profile: profile)
@@ -89,5 +122,13 @@ import Testing
         let text = "o Market day\n* o Big launch\n· o-ring order\nPage 4"
         #expect(ParsedPage.relabel(text, from: "o", to: after.noteSymbol, profile: after) == "- Market day\n* - Big launch\n· o-ring order\nPage 4")
         #expect(ParsedPage.countLines(using: "o", in: [text], profile: after) == 2)
+    }
+
+    @Test func deletedModifierIsRemovedFromItsLines() {
+        let star = Signifier(symbol: "*", name: "Priority", meaning: .modifier)
+        let text = "* · Call Ana\n* Big launch\n· Keep this"
+        #expect(ParsedPage.deleting(star, in: text, profile: profile) == "· Call Ana\n- Big launch\n· Keep this")
+        let event = Signifier(symbol: "o", name: "Event", meaning: .note)
+        #expect(ParsedPage.deleting(event, in: "o Market day", profile: profile) == "- Market day")
     }
 }

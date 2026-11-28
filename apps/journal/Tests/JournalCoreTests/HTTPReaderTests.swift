@@ -37,9 +37,10 @@ final class StubProtocol: URLProtocol {
     }
 }
 
-@Suite(.serialized) struct HTTPReaderTests {
+@Suite(.serialized) final class HTTPReaderTests {
     let image: URL
     init() throws { image = try Synthetic.writeJPEG(Synthetic.page(["Water the plants"])) }
+    deinit { Synthetic.remove(image) }
 
     @Test func ollamaSendsDeterministicRequestAndReadsReply() async throws {
         StubProtocol.handler = { _ in (200, Data(#"{"message":{"role":"assistant","content":"• Water the plants"}}"#.utf8)) }
@@ -55,6 +56,28 @@ final class StubProtocol: URLProtocol {
         let message = (body["messages"] as? [[String: Any]])?.first
         #expect((message?["images"] as? [String])?.count == 2)
         #expect(message?["content"] as? String == "Transcribe")
+    }
+
+    @Test func ollamaGetsMetadataFreeDownscaledCopies() async throws {
+        let photo = try Synthetic.writePhotoWithLocation()
+        defer { Synthetic.remove(photo) }
+        StubProtocol.handler = { _ in (200, Data(#"{"message":{"role":"assistant","content":"ok"}}"#.utf8)) }
+        _ = try await OllamaReader(session: StubProtocol.session).read(image: photo, prompt: "p", attachments: [photo])
+        let images = ((StubProtocol.lastBody["messages"] as? [[String: Any]])?.first?["images"] as? [String]) ?? []
+        #expect(images.count == 2)
+        for base64 in images {
+            let data = try #require(Data(base64Encoded: base64))
+            let sent = try #require(Synthetic.inspect(data))
+            #expect(!sent.gps && !sent.exif && !sent.tiff)
+            #expect(sent.longEdge == 2000)
+        }
+    }
+
+    @Test func errorsNeverCarryTheResponseBody() async throws {
+        StubProtocol.handler = { _ in (400, Data(#"{"error":"echo of private page words"}"#.utf8)) }
+        await #expect(throws: ReaderFailure("Ollama HTTP 400")) {
+            try await OllamaReader(session: StubProtocol.session).read(image: image, prompt: "p", attachments: [])
+        }
     }
 
     @Test func ollamaMissingModelIsOffline() async throws {
@@ -102,6 +125,14 @@ final class StubProtocol: URLProtocol {
         #expect(((content.first?["image_url"] as? [String: Any])?["url"] as? String)?.hasPrefix("data:image/jpeg;base64,") == true)
         #expect(content.last?["text"] as? String == "Transcribe")
         #expect(StubProtocol.lastBody["temperature"] as? Int == 0)
+        let provider = StubProtocol.lastBody["provider"] as? [String: Any]
+        #expect(provider?["data_collection"] as? String == "deny")
+        #expect(provider?["zdr"] as? Bool == true)
+
+        StubProtocol.handler = { _ in (200, Data(#"{"error":{"message":"model said private words"}}"#.utf8)) }
+        await #expect(throws: ReaderFailure("OpenRouter returned an error")) {
+            try await reader.read(image: image, prompt: "p", attachments: [])
+        }
 
         StubProtocol.handler = { _ in (401, Data(#"{"error":{"message":"bad key"}}"#.utf8)) }
         await #expect(throws: ReaderError.unavailable("OpenRouter rejected the key")) {
@@ -123,6 +154,7 @@ final class StubProtocol: URLProtocol {
         #expect(request.value(forHTTPHeaderField: "x-api-key") == "test-key-not-real")
         #expect(request.value(forHTTPHeaderField: "anthropic-version") == "2026-10-21")
         #expect(StubProtocol.lastBody["model"] as? String == "claude-opus-5-5")
+        #expect(StubProtocol.lastBody["max_tokens"] as? Int == 32000)
         #expect(StubProtocol.lastBody["temperature"] == nil)
         #expect(StubProtocol.lastBody["fallbacks"] == nil)
         #expect(request.value(forHTTPHeaderField: "anthropic-beta") == nil)
@@ -136,6 +168,10 @@ final class StubProtocol: URLProtocol {
 
         StubProtocol.handler = { _ in (200, Data(#"{"content":[],"stop_reason":"refusal"}"#.utf8)) }
         await #expect(throws: ReaderFailure("Claude declined to read this page")) {
+            try await reader.read(image: image, prompt: "p", attachments: [])
+        }
+        StubProtocol.handler = { _ in (200, Data(#"{"content":[{"type":"text","text":"· Call the"}],"stop_reason":"max_tokens"}"#.utf8)) }
+        await #expect(throws: ReaderFailure("Claude's answer was cut off")) {
             try await reader.read(image: image, prompt: "p", attachments: [])
         }
         StubProtocol.handler = { _ in (529, Data()) }

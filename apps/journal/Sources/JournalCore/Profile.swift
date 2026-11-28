@@ -109,6 +109,11 @@ public struct JournalProfile: Sendable, Hashable, Codable {
 
     public static let unknownSymbol = "¿"
 
+    /// Marks readers write in place of a profile mark: bullets for the task dot, dashes for the note dash.
+    /// A profile that defines one of these symbols itself keeps it.
+    // ponytail: a constant, not a profile setting; move it into the profile when a journal needs its own list.
+    public static let lookalikes: [String: String] = ["•": "·", "∙": "·", "⋅": "·", "–": "-", "—": "-"]
+
     public static let `default` = JournalProfile(signifiers: [
         Signifier(symbol: "·", name: "Task", meaning: .task(.open)),
         Signifier(symbol: "x", name: "Done", meaning: .task(.done)),

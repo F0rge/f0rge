@@ -11,10 +11,12 @@ public enum GlossaryMode: String, Sendable, Hashable, Codable {
 /// A recurring word with the misreadings it has had. With mode `fixSilently`, every misread is
 /// replaced by `term` itself, so `term` must be the exact replacement text.
 ///
-/// Quirks work the same way: a handwriting habit such as "11" read as "77" or "17" is the entry
-/// term `11`, misreads `77` and `17`, kind `quirk`; the description belongs in `note`. On a date
-/// heading a misread replaces a whole number in the date (`03/77/2026` becomes `03/11/2026`) and the
-/// date is read again, so the date rules see the fixed date.
+/// Quirks are recorded the same way: a handwriting habit such as "11" read as "77" or "17" is the entry
+/// term `11`, misreads `77` and `17`, kind `quirk`; the description belongs in `note`. A quirk is never
+/// fixed silently in body text ("17 nails" may be right), only highlighted. On a date heading, a silently
+/// fixed misread replaces a whole number in the date (`03/77/2026` becomes `03/11/2026`) only when that
+/// rescues the date: the written date is invalid or earlier than the previous heading, and the swapped one
+/// is valid. Otherwise the heading is highlighted.
 public struct GlossaryEntry: Sendable, Hashable, Codable, Identifiable {
     public var id: UUID
     public var term: String
@@ -72,31 +74,39 @@ public struct Glossary: Sendable, Hashable {
     }
 
     /// Fixes or flags known misreadings by mode, and flags near-matches of a term.
-    public func apply(to page: ParsedPage) -> (page: ParsedPage, fixes: [GlossaryFix], flags: [DoubtFlag]) {
+    /// - Parameter previousHeading: the last valid heading before this page, for the heading quirk rule.
+    public func apply(to page: ParsedPage, previousHeading: JournalDate? = nil) -> (page: ParsedPage, fixes: [GlossaryFix], flags: [DoubtFlag]) {
         let terms = Set(entries.map { key($0.term) })
         var out = page
         var fixes: [GlossaryFix] = []
         var flags: [DoubtFlag] = []
+        var previous = previousHeading
 
         for (li, line) in page.lines.enumerated() {
             if line.kind == .heading {
-                if let fixed = fixHeading(line) {
+                switch headingQuirk(line, previous: previous) {
+                case let .fixed(fixed)?:
                     out.lines[li] = fixed
                     fixes.append(GlossaryFix(line: li, tokens: 0..<fixed.tokens.count, original: line.text, term: fixed.text))
+                case let .flagged(term)?:
+                    flags.append(DoubtFlag(line: li, tokens: 0..<line.tokens.count, reason: .glossaryMisread(term: term)))
+                case nil:
+                    break
                 }
+                if let date = out.lines[li].date, date.isValid { previous = date }
                 continue
             }
-            let norm = line.tokens.map { Words.normalized($0.text) }
+            let norm = line.tokens.map { Words.matchKey($0.text) }
             var tokens: [Token] = []
             var k = 0
             scan: while k < line.tokens.count {
                 for entry in entries {
                     for misread in entry.misreads {
-                        let words = misread.split(separator: " ").map { Words.normalized(String($0)) }
+                        let words = misread.split(separator: " ").map { Words.matchKey(String($0)) }
                         guard !words.isEmpty, k + words.count <= norm.count, Array(norm[k..<k + words.count]) == words else { continue }
                         let window = Array(line.tokens[k..<k + words.count])
                         let start = tokens.count
-                        if entry.mode == .fixSilently {
+                        if entry.mode == .fixSilently, entry.kind != .quirk {
                             tokens += replace(window, with: entry.term)
                             fixes.append(GlossaryFix(line: li, tokens: start..<tokens.count, original: window.map(\.text).joined(separator: " "), term: entry.term))
                         } else {
@@ -126,22 +136,32 @@ public struct Glossary: Sendable, Hashable {
         return (out, fixes, flags)
     }
 
-    /// A heading with each whole number that is a silently fixed misread replaced by the entry's term,
-    /// its date read again in the format that read the original. Nil when nothing changes.
-    private func fixHeading(_ line: ParsedLine) -> ParsedLine? {
+    private enum HeadingQuirk {
+        case fixed(ParsedLine)
+        case flagged(term: String)
+    }
+
+    /// A heading holding a whole number that is a silently fixed misread. It is swapped for the entry's term (and the
+    /// date read again in the format that read the original) only when the written date is invalid or earlier than
+    /// `previous` and the swapped date is valid; otherwise the misread is flagged. Nil when no number is a misread.
+    private func headingQuirk(_ line: ParsedLine, previous: JournalDate?) -> HeadingQuirk? {
         guard let date = line.date, let format = DateFormat.allCases.first(where: { $0.parse(line.text) == date }) else { return nil }
         let swaps = Dictionary(entries.filter { $0.mode == .fixSilently }.flatMap { e in e.misreads.map { ($0, e.term) } },
                                uniquingKeysWith: { first, _ in first })
-        var text = "", digits = ""
+        var text = "", digits = "", term: String?
         for c in line.text + " " {
             if c.isNumber { digits.append(c); continue }
-            text += swaps[digits] ?? digits
+            if let swap = swaps[digits] { text += swap; term = term ?? swap } else { text += digits }
             digits = ""
             text.append(c)
         }
         text.removeLast()
-        guard text != line.text, let fixed = format.parse(text) else { return nil }
-        return ParsedLine(kind: .heading, tokens: [Token(text)], date: fixed)
+        guard let term, text != line.text else { return nil }
+        let needsFix = !date.isValid || previous.map { date < $0 } == true
+        if needsFix, let fixed = format.parse(text), fixed.isValid {
+            return .fixed(ParsedLine(kind: .heading, tokens: [Token(text)], date: fixed))
+        }
+        return .flagged(term: term)
     }
 
     /// Edits allowed for a near-match of a term with this many characters.
@@ -154,14 +174,15 @@ public struct Glossary: Sendable, Hashable {
         }
     }
 
-    /// Suggestions from corrections you looked at: the same substitution corrected two or more
-    /// times. `acceptAll` and `glossaryFix` never teach. Known terms only get their new misreads.
+    /// Suggestions from corrections where the main reader was wrong (`typed`, `choseSecond`): the same substitution
+    /// corrected two or more times. `acceptedMain` (the main reader was right) never suggests. Known terms only get
+    /// their new misreads.
     public func suggestions(from corrections: [CorrectionRecord]) -> [GlossarySuggestion] {
         var counts: [String: [String: Int]] = [:]  // final key -> misread key -> count
         var terms: [String: String] = [:]          // final key -> first form typed
         var forms: [String: [String]] = [:]        // final key -> misread forms in order
 
-        for c in corrections where c.resolution.teaches {
+        for c in corrections where c.resolution.suggestsGlossary {
             let final = key(c.final)
             guard !final.isEmpty else { continue }
             if terms[final] == nil { terms[final] = c.final }
@@ -187,18 +208,18 @@ public struct Glossary: Sendable, Hashable {
 
     /// Documents whose text mentions the term, for backlinks between days.
     public func documents(mentioning entry: GlossaryEntry, in documents: [JournalDocument]) -> [JournalDocument] {
-        let target = entry.term.split(separator: " ").map { Words.normalized(String($0)) }
+        let target = entry.term.split(separator: " ").map { Words.matchKey(String($0)) }
         guard !target.isEmpty else { return [] }
         return documents.filter { doc in
             doc.entries.contains { e in
-                let words = e.text.split(separator: " ").map { Words.normalized(String($0)) }
+                let words = e.text.split(separator: " ").map { Words.matchKey(String($0)) }
                 return words.count >= target.count && (0...(words.count - target.count)).contains { Array(words[$0..<$0 + target.count]) == target }
             }
         }
     }
 
     private func key(_ s: String) -> String {
-        s.split(separator: " ").map { Words.normalized(String($0)) }.filter { !$0.isEmpty }.joined(separator: " ")
+        s.split(separator: " ").map { Words.matchKey(String($0)) }.filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     /// The term's words in place of the window, keeping punctuation around the window.
