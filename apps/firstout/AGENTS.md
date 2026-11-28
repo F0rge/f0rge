@@ -263,7 +263,7 @@ Extends the existing `customers` table (no second customer entity). Books invoic
 
 **Columns:** `customer_type` (`retail` | `trade`, default `retail`), `price_tier` (default `standard`), `phone` (nullable), `credit_limit` (nullable Numeric 14,2), `on_hold` (bool, default false), `on_hold_reason` (nullable, 512).
 
-**Aggregates** (computed, never stored overdue bit): `open_invoices_count`, `open_invoices_zar`, `overdue_invoices_count`, `overdue_invoices_zar`, `last_purchase_date` (`max(tax_invoices.issue_date)`), `active_laybys_count`, `active_laybys_zar`. Overdue when open balance and (`due_date` passed, or legacy null `due_date` with `issue_date + 30`). New invoices snapshot `due_date` from customer `payment_terms_days` else team default (30). Customer `payment_terms_days` patchable on profile fields. Do not change `GET /reports/aged-ar` math.
+**Aggregates** (computed, never stored overdue bit): `open_invoices_count`, `open_invoices_zar`, `overdue_invoices_count`, `overdue_invoices_zar`, `last_purchase_date` (`max(tax_invoices.issue_date)`), `active_laybys_count`, `active_laybys_zar`. Open = positive invoice `balance` (after payments and credit notes, [ADR 0007](docs/adr/0007-credit-notes-settle-the-invoice-balance.md)); invoices in credit are skipped, never netted against others. Overdue when open balance and (`due_date` passed, or legacy null `due_date` with `issue_date + 30`). New invoices snapshot `due_date` from customer `payment_terms_days` else team default (30). Customer `payment_terms_days` patchable on profile fields. Aged AR differs on purpose: it also lists invoices in credit (see S7 Reports).
 
 **List filters** (AND): `GET /customers?overdue=&active_layby=&on_hold=` — `overdue` = `overdue_invoices_count > 0`, `active_layby` = `active_laybys_count > 0`.
 
@@ -305,7 +305,7 @@ Endpoints (all under `/api/v1`, authenticated staff):
 
 - **Deliveries:** `GET/POST /deliveries`, `GET /deliveries/{id}`, `POST /deliveries/{id}/pack` (optional `{carton_count}`), `POST /deliveries/{id}/load`, `PATCH /deliveries/{id}/tracking`, `POST /deliveries/{id}/complete` (optional `{delivery_date, tracking_number, carrier}`), `POST /deliveries/{id}/cancel`.
 
-Numbering: `DLV-0001`. Status: `draft` | `packed` | `loaded` | `delivered` | `cancelled`. Source: paid **invoice** (`amount_paid == total_inc_vat`), non-cancelled **layby**, or non-cancelled **sales order** (unpaid OK — same gate as layby). One non-cancelled delivery per source. Create copies all source lines (no client-supplied lines). Pack: draft → packed. Load: packed → loaded. Complete: packed or loaded → delivered. Cancel: draft only. No stock and no GL on pack/load/complete.
+Numbering: `DLV-0001`. Status: `draft` | `packed` | `loaded` | `delivered` | `cancelled`. Source: **invoice** with nothing left to collect (`balance` ≤ 0) and not fully credited (`settlement.assert_invoice_fulfillable`, the same gate as invoice picks), non-cancelled **layby**, or non-cancelled **sales order** (unpaid OK — same gate as layby). One non-cancelled delivery per source. Create copies all source lines (no client-supplied lines). Pack: draft → packed. Load: packed → loaded. Complete: packed or loaded → delivered. Cancel: draft only. No stock and no GL on pack/load/complete.
 
 | Action | Permission |
 |--------|------------|
@@ -362,7 +362,7 @@ Endpoints (all under `/api/v1`, authenticated staff):
 
 - **Returns:** `GET/POST /returns`, `GET /returns/{id}`, `POST /returns/{id}/complete`, `POST /returns/{id}/cancel`.
 
-Draft return against a tax invoice. Complete creates a **partial or full credit note** (one CN per invoice) and optionally restocks till-sale SKUs. Status: `draft` | `completed` | `cancelled`. Numbering: `RTN-0001`.
+Draft return against a tax invoice. Complete creates a **partial or full credit note** (one CN per invoice), which reduces the invoice's `balance` ([ADR 0007](docs/adr/0007-credit-notes-settle-the-invoice-balance.md)), and optionally restocks till-sale SKUs. Status: `draft` | `completed` | `cancelled`. Numbering: `RTN-0001`.
 
 **Dispositions:** `restock` (till sales only — invoice lines must have `sku_id`) restores on-hand at `location_id` and posts COGS reverse (Dr 1300, Cr 5000) on the same CN journal. `write_off` posts CN sales reverse only (no stock movement).
 
@@ -530,9 +530,9 @@ Endpoints: `PATCH /api/v1/skus/{id}` with optional ex-VAT or inc-VAT fields for 
 - **Rounding:** store ex-VAT; display inc-VAT = `ex * 1.15` rounded half-up to the cent (`Decimal("0.01")`, `ROUND_HALF_UP`). Editing inc-VAT converts to ex-VAT with `inc / 1.15` rounded half-up to the cent.
 - **Worked examples:** 100.00 ex → 115.00 inc; 2300.00 inc → 2000.00 ex; 2500.00 inc → 2173.91 ex.
 - **Roles:** PATCH prices requires `catalogue.mutate`; GET is any authenticated role.
-- **Quotes:** staff documents `GET/POST /quotes`, `GET/PATCH /quotes/{id}`, `POST /quotes/{id}/mark-sent`, `POST /quotes/{id}/accept`, `POST /quotes/{id}/cancel`, `GET /quotes/{id}/pdf`. Number `QT-0001`. Customer required (seeded Walk-in for unnamed floor quotes). Status `draft | sent | accepted | expired | cancelled`. PDF title **Quote** / `Quote No`. Mutate: `sales.quotes` (till + owner presets). Quote does not hold stock.
+- **Quotes:** staff documents `GET/POST /quotes`, `GET/PATCH /quotes/{id}`, `POST /quotes/{id}/mark-sent`, `POST /quotes/{id}/accept`, `POST /quotes/{id}/cancel`, `GET /quotes/{id}/pdf`. Number `QT-0001`. Customer required (seeded Walk-in for unnamed floor quotes). Status `draft | sent | accepted | expired | cancelled`. PDF title **Quote** / `Quote No`. Mutate: `sales.quotes` (till + owner presets). Quote does not hold stock. Responses carry `sales_order_id` / `so_number` once accepted. The quote editor offers Mark sent (draft), Accept and Cancel (draft or sent); an accepted quote links to its order.
 
-**Sales orders:** `GET /orders`, `GET /orders/{id}`, `POST /orders/{id}/confirm`, `POST /orders/{id}/payments`, `POST /orders/{id}/invoice`, `POST /orders/{id}/cancel`. Number `SO-0001`. Accept quote copies lines and optionally holds stock at a **warehouse or showroom** (not layby showroom-only) via `apply_outgoing_qty` (`UnitCostAuditSource.sales_order`). Insufficient on-hand → `awaiting_stock` (no 409 except stocktake lock). Deposits `cash|eft` only: Dr 1100 Cr 2300 on `sales_order_payments` — never till `tender=deposit`. Remainder invoice posts full SO totals, applies deposits Dr 2300 Cr 1200, leaves remaining AR open; no second stock-out if already held. Mutate: `sales.orders`.
+**Sales orders:** `GET /orders`, `GET /orders/{id}`, `POST /orders/{id}/confirm`, `POST /orders/{id}/payments`, `POST /orders/{id}/invoice`, `POST /orders/{id}/cancel`. Number `SO-0001`. Accept quote copies lines and optionally holds stock at a **warehouse or showroom** (not layby showroom-only) via `apply_outgoing_qty` (`UnitCostAuditSource.sales_order`). Insufficient on-hand → `awaiting_stock` (no 409 except stocktake lock). Deposits `cash|eft` only: Dr 1100 Cr 2300 on `sales_order_payments` — never till `tender=deposit`. Remainder invoice posts full SO totals, applies deposits Dr 2300 Cr 1200, leaves remaining AR open; no second stock-out if already held. Mutate: `sales.orders`. Responses carry `invoice_number` once invoiced. UI: `/orders/[id]` (lines, held stock, deposits; Add deposit, Confirm, Invoice, Cancel, the last two behind a confirmation). An order needs `location_id` from accept or confirm to be invoiced (400 `"Location is required to issue remaining stock"` for unheld lines) and nothing sets it later, so both screens require one.
 
 **Trade portal:** Clerk customer identities have explicit approved bindings to `customer_portal_users`; they are separate from staff users and memberships. Staff issue `POST /customers/{id}/portal-invitations`; signed-in customers accept through `POST /portal/invitations/accept` and select approved access from `GET /portal/organisations`. Business requests include the selected `X-Firstout-Portal-Access` ID. `GET /portal/me`, `GET /portal/catalogue`, and `POST/GET /portal/orders` retain their behavior: orders create a **draft SO**, with no hold until staff confirm. Local `/portal/login` rejects passwords; `/portal/logout` clears historical cookies. UI `/trade/login` and `/trade/catalogue` has no back-office rail.
 
@@ -579,11 +579,11 @@ Endpoints (all under `/api/v1`, authenticated staff):
 - **Accounts:** `GET/POST /accounts`, `PATCH /accounts/{id}` — list includes `balance_zar` (debits − credits on posted journal lines), `tax_treatment` (`none` | `vat15`), and `is_bank`. Extra bank codes 1110–1140 are seeded by `ensure_bank_accounts()`.
 - **Category maps:** `GET/PUT /category-maps` — SKU category → sales/COGS/stock-adj/count-var codes. Mutate: `books.mutate`.
 - **Customers (books):** invoice, repeating invoice, and layby customer pickers use `GET/POST /customers`. Suppliers stay on `GET/POST /suppliers`. There is no `/contacts` merge view.
-- **Invoices:** `GET/POST /invoices`, `GET /invoices/{id}`, `GET /invoices/{id}/pdf`.
+- **Invoices:** `GET/POST /invoices`, `GET /invoices/{id}`, `GET /invoices/{id}/pdf`. Responses carry `amount_credited` and `balance` (`total_inc_vat − amount_paid − amount_credited`, negative when the customer is in credit); `payment_status` and `status` read `credited` when credit notes cover the whole invoice ([ADR 0007](docs/adr/0007-credit-notes-settle-the-invoice-balance.md)).
 - **Repeating invoices:** `GET/POST /repeating-invoices`, `GET/PATCH /repeating-invoices/{id}`, `POST /repeating-invoices/{id}/run` — run-now only (no cron, no email). Posted invoices have no draft status.
-- **Credit notes:** `GET/POST /credit-notes`, `GET /credit-notes/{id}`, `GET /credit-notes/{id}/pdf` — one CN per invoice; reverses AR/sales/VAT. PDF reuses the tax-invoice canvas with title Credit Note.
+- **Credit notes:** `GET/POST /credit-notes`, `GET /credit-notes/{id}`, `GET /credit-notes/{id}/pdf` — one CN per invoice; reverses AR/sales/VAT and adds its total to the invoice's `amount_credited` (the only writer). PDF reuses the tax-invoice canvas with title Credit Note.
 - **Bills:** `GET/POST /bills`, `GET /bills/{id}`, `POST/GET /bills/{id}/attachment` — foreign factory bills: no SA VAT; Dr Inventory, Cr AP. FX user-entered (`fx_to_zar` when currency ≠ ZAR). Attachment GET streams bytes via `serve_stored_pdf` (same-origin; no S3 302).
-- **Payments:** `GET/POST /payments`, `GET /payments/{id}/pdf` — `direction: in` (invoice, ZAR) or `out` (bill, foreign FX). Response includes `fx_gain_loss_zar` (positive = gain, negative = loss).
+- **Payments:** `GET/POST /payments`, `GET /payments/{id}/pdf` — `direction: in` (invoice, ZAR) or `out` (bill, foreign FX). Response includes `fx_gain_loss_zar` (positive = gain, negative = loss). An `in` payment or bank-import allocation is refused once the invoice's `balance` is ≤ 0, naming its credit note when it has one.
 - **Journals:** `GET/POST /journals`, `GET /journals/{id}`, `POST /journals/{id}/post`, `POST /journals/{id}/void` — drafts excluded from CoA/P&L; void posts a reversing journal and keeps the original. Mutate: `books.mutate`.
 - **Journal CSV (SimplePay):** `POST /journal-imports/preview` and `/commit` (multipart `file`); source `import:simplepay`; same-month 409. UI on `/journals`.
 - **Books history:** append-only `GET /books-events?document_type=&document_id=` (`invoice` | `bill` | `payment` | `journal`). Journal post + void = two rows on the original id. No PATCH/DELETE.
@@ -638,7 +638,7 @@ Date,Description,Reference,Amount
 ### Endpoints (all under `/api/v1`, authenticated staff)
 
 - **Bank imports:** `GET/POST /bank-imports`, `GET /bank-imports/{id}`, `GET /bank-imports/unmatched-lines`, `GET /bank-imports/unmatched-counts`, `POST /bank-imports/{import_id}/lines/{line_id}/match` — body `{ "payment_id" }` XOR `{ "journal_id" }`. Bank CSV is per recon account (`account_id` on `POST /bank-imports`; omit defaults to 1100). Bank rules (`GET/POST /bank-rules?bank_account_id=`, PATCH/DELETE `/{id}`) are confirm-to-apply (`POST .../apply-rule` `{ rule_id }`); recode journal-matched lines with `POST .../recode` `{ account_id }`.
-- **Reports:** `GET /reports/aged-ar?as_of=`, `GET /reports/aged-ap?as_of=`, `GET /reports/profit-loss?from=&to=`, `GET /reports/balance-sheet?as_of=`, `GET /reports/trial-balance?as_of=`, `GET /reports/journals?from=&to=&source=` (source optional), `GET /reports/cash-summary?from=&to=` — plus `/csv` on trial-balance, journals, and cash-summary.
+- **Reports:** `GET /reports/aged-ar?as_of=`, `GET /reports/aged-ap?as_of=`, `GET /reports/profit-loss?from=&to=`, `GET /reports/balance-sheet?as_of=`, `GET /reports/trial-balance?as_of=`, `GET /reports/journals?from=&to=&source=` (source optional), `GET /reports/cash-summary?from=&to=` — plus `/csv` on trial-balance, journals, and cash-summary. `aged-ar` lists every non-zero live invoice `balance`, customers in credit as negative lines, so it reconciles to 1200 apart from journals posted to 1200 directly; `as_of` ages current balances and filters nothing ([ADR 0007](docs/adr/0007-credit-notes-settle-the-invoice-balance.md)).
 - **VAT201 draft:** `GET /reports/vat201?from=&to=`, `GET /reports/vat201/csv`, `GET /reports/vat201/pdf` — shaped fields for copy/type-in to eFiling only.
 - **VAT201 periods:** `GET/POST /vat201/periods`, `GET /vat201/periods/{id}`, `POST .../lock` (`books.mutate`), `POST .../reopen` (`users.manage` + reason), `GET .../csv` and `/pdf`. Lock snapshots the VAT201 draft for that `from`/`to`. Range `GET /reports/vat201` stays for ad-hoc preview. Never SARS.
 
@@ -721,6 +721,7 @@ Nav hrefs are not always the API prefix. When debugging network tabs:
 | `/receive` | `/receive` |
 | `/quotes` | `/quotes` |
 | `/orders` | `/orders` |
+| `/orders/[id]` | `/orders/{id}` |
 | `/trade/login`, `/trade/catalogue` | `/portal` |
 | `/wms` | `/receive`, `/stocktakes`, `/transfers`, `/picks`, `/deliveries` |
 | `/reports`, `/reports?section=sales\|stock\|books` | `/reports` (a section shows only its tabs) |

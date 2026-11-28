@@ -1,0 +1,33 @@
+---
+status: proposed
+date: 2026-11-28
+decided-by: coordinator, for Leo's review
+---
+
+# How a credit note settles an invoice
+
+An invoice's balance counted payments only, while its credit note credits account 1200. A browser sweep on 28 November 2026 found an unpaid R115 invoice with a full credit note still showing R115 owing and accepting a R115 payment, and Aged AR differing from 1200 by exactly the credit notes. The invoice must say what 1200 says.
+
+- **One balance.** `TaxInvoice.balance` = `total_inc_vat − amount_paid − amount_credited`, rounded to the cent, is defined once on the model (`models/tax_invoice.py`, Python and SQL) and every reader uses it: payments, bank-import allocations and suggestions, Aged AR, customer totals and the credit gate, deliveries, picks, PDFs and the record workspace.
+- **`amount_credited` is stored**, kept like `amount_paid`. Only the credit-note seam writes it (`CreditNoteService._create_and_post`), under the invoice row lock its callers take: the books credit note, which always credits the whole invoice, and a completed return, which credits part or all of it. An invoice has at most one credit note (`credit_notes.invoice_id` is unique).
+- **The balance may be negative.** An invoice paid and then credited leaves the customer in credit, which is what 1200 holds; screens show "In credit", never a negative amount owing. Staff sales have no refund payout. A verified storefront refund on an invoiced order (which needs the return's credit note first) debits 1200 and takes the refund off the invoice's `amount_paid`, never below zero (`storefront_refund_workflow.py`).
+- **Status.** The stored `payment_status` keeps `unpaid | partially_paid | paid` and means what is left to collect after credit notes (`settlement.invoice_settlement_status`); a fully credited invoice is stored as `paid`. The API reports `credited` in `payment_status` and `status` when credit notes cover the whole invoice (`settlement.is_fully_credited`). A partly credited invoice reads unpaid, partially paid, paid, on statement or overdue for the remainder.
+- **No payment once nothing is owing.** `PaymentService.assert_invoice_owing` refuses a payment or a bank-import allocation when the balance is zero or less, naming the credit note ("INV-0042 has nothing left to pay: it was credited by CN-0007."). A payment above the balance is refused as before.
+- **Aged AR lists every non-zero balance**, customers in credit as negative lines, so its total reconciles to 1200. Differences that remain: manual or imported journals posted to 1200, which belong to no invoice; Cin7 archive invoices (`is_archive`), which the report leaves out; and `as_of`, which only ages the lines: the report lists current balances, so for a past date it will not match the trial balance at that date.
+- **Customer totals count positive balances only.** Open and overdue totals, the `overdue` filter and the till/books credit gate (`crud/customer.py`, `payment_terms.invoice_overdue_predicate`) skip invoices in credit. Credit on one invoice is not netted against another, because nothing allocates it.
+- **Deliveries and picks** take an invoice when nothing is left to collect and it is not fully credited (`settlement.assert_invoice_fulfillable`).
+- **Existing data.** Migration `121_invoice_amount_credited`, per team: takes verified storefront refunds off `amount_paid`, from the 1200 lines of their posted journals, never below zero; copies each credit note's total onto its invoice; recomputes `payment_status` for those invoices only. Nothing else changes. Invoices where money was collected after a credit note, or that were paid and then credited, now show the customer in credit; the owner decides what to do with them.
+
+## Considered options
+
+- **Derive the credited amount by subquery** on `credit_notes`, with no stored column. Rejected: every filter, sort and total that reads the balance (Aged AR, customer totals, bank suggestions, the record workspace) would carry the join. A running total under the invoice lock is how `amount_paid` already works.
+- **A fourth stored status, `credited`.** Rejected for rollback safety: a failed release puts the previous image back on the new schema ([P-020](../../../../docs/adr/data.md#p-020)), and that image must be able to read every row. `credited` is derived for the API instead.
+- **Count a credit note as a payment** (add it to `amount_paid`). Rejected: cash received, payment PDFs, the sales VAT summary and the storefront refund rule read `amount_paid` as money in.
+- **Aged AR lists positive balances only.** Rejected: it would differ from 1200 by every customer in credit.
+
+## Consequences
+
+- Code that reads what is owing uses `TaxInvoice.balance`. Writing `total_inc_vat − amount_paid` again reopens the bug.
+- Known gaps, not built here: no refund payout for staff sales, so a customer in credit stays in credit in Firstout; no allocation of one invoice's credit to another.
+- After a rollback, the previous image ignores `amount_credited`: credited invoices show as owing again and accept payment, and invoices whose refunds the migration took off `amount_paid` show the refund as owing. The data stays right; redeploying the new image fixes the screens.
+- Release window: the previous image keeps serving until the new one is live, and it does not know this rule. A credit note it writes after migration 121 ran leaves `amount_credited` at zero; a storefront refund it verifies leaves `amount_paid` unchanged; any invoice it saves gets `payment_status` from payments alone. Detect after release: invoices whose `amount_credited` differs from their credit note's `total_inc_vat`; storefront refunds with a `financial_journal_id` and a `completed_at` after the migration ran; invoices whose `payment_status` differs from `invoice_settlement_status`. Re-running the migration's credit-note copy and status recompute is safe; re-running its refund step is not, because it subtracts again, so fix those invoices one by one.
