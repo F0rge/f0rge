@@ -1,0 +1,448 @@
+import AppKit
+import JournalCore
+import SwiftUI
+
+/// The list column: pages to review with their open-doubt counts.
+struct ReviewList: View {
+    @Environment(AppModel.self) private var model
+    @State private var filter = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TextField("Filter", text: $filter).primerField().padding(12).accessibilityLabel("Filter pages")
+            let pages = model.reviewPages.filter { filter.isEmpty || "Page \($0.order) \(model.snippet($0))".localizedCaseInsensitiveContains(filter) }
+            if pages.isEmpty {
+                StateView(kind: .empty("tray", filter.isEmpty ? "Nothing to review" : "No matches"))
+            } else {
+                SelectList(label: "Pages to review", items: pages, selection: Binding(get: { model.selectedPageID }, set: { model.select(page: $0) })) { page in
+                    let left = model.openCount(page)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text("Page \(page.order)").font(Primer.bodyStrong)
+                            Spacer()
+                            PrimerLabel(text: left > 0 ? "\(left)" : "✓", tone: left > 0 ? .attention : .success)
+                                .accessibilityLabel(left > 0 ? "\(left) to check" : "All checked")
+                        }
+                        Text(model.snippet(page)).font(Primer.small).foregroundStyle(Primer.fgMuted).lineLimit(1)
+                    }
+                    .foregroundStyle(Primer.fgDefault)
+                }
+            }
+        }
+        .background(Primer.canvasDefault)
+    }
+}
+
+/// The editor: transcript with highlighted doubts, comments, and the photo inspector.
+struct ReviewDetail: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        Group {
+            if let session = model.session {
+                ReviewEditor(session: session)
+            } else if let error = model.sessionError {
+                StateView(kind: .error(error, retry: nil))
+            } else if model.selectedPageID != nil {
+                StateView(kind: .loading("Opening page…"))
+            } else if let note = model.doneNote {
+                VStack(spacing: 12) {
+                    Flash(tone: .success, icon: "checkmark.circle", text: note.done)
+                    StateView(kind: .empty("checkmark.circle", "All pages reviewed"))
+                }.padding(16)
+            } else {
+                StateView(kind: .empty("tray", "Nothing to review"))
+            }
+        }
+        .background(Primer.canvasDefault)
+        .navigationTitle(model.session.map { "Page \($0.page.order)" } ?? "To review")
+        .navigationSubtitle(model.session.map { ([model.services?.notebooks.first] + [$0.dateRange]).compactMap { $0 }.joined(separator: " · ") } ?? "")
+        .toolbar { ReviewToolbar() }
+        .inspector(isPresented: $model.inspectorShown) {
+            Group {
+                if let session = model.session { PhotoInspector(session: session) } else { StateView(kind: .empty("photo", "No page")) }
+            }
+            .inspectorColumnWidth(min: 240, ideal: 300, max: 560)
+        }
+    }
+}
+
+struct ReviewToolbar: ToolbarContent {
+    @Environment(AppModel.self) private var model
+
+    var body: some ToolbarContent {
+        PageArrows()
+        ToolbarItemGroup(placement: .primaryAction) {
+            if let session = model.session {
+                let left = session.open.count
+                PrimerLabel(text: left > 0 ? "\(left) left" : "All checked", tone: left > 0 ? .attention : .success)
+                Button("Accept All") { model.acceptAll() }.buttonStyle(.primer).disabled(left == 0)
+                    .help("Accept All ⇧⌘↩")
+            }
+            ShortcutsMenu()
+            Button { model.inspectorShown.toggle() } label: { Image(systemName: "sidebar.trailing") }
+                .help("Show Photo ⌥⌘I")
+                .accessibilityLabel(model.inspectorShown ? "Hide photo" : "Show photo")
+            if model.session != nil {
+                Button("Done") { model.done() }.buttonStyle(.primerPrimary).help("Done ⌘↩")
+            }
+        }
+    }
+}
+
+/// Back and forward arrows at the leading edge: previous and next page or day.
+struct PageArrows: ToolbarContent {
+    @Environment(AppModel.self) private var model
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .navigation) {
+            Button { model.stepPage(-1) } label: { Image(systemName: "chevron.left") }
+                .disabled(!model.canStep(-1)).help("Previous ⌘[").accessibilityLabel("Previous")
+            Button { model.stepPage(1) } label: { Image(systemName: "chevron.right") }
+                .disabled(!model.canStep(1)).help("Next ⌘]").accessibilityLabel("Next")
+        }
+    }
+}
+
+/// Lists every Review command with its shortcut; the same commands are in the menu bar.
+struct ShortcutsMenu: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        Menu {
+            ReviewMenuItems(model: model, includeAll: true)
+        } label: {
+            Image(systemName: "keyboard")
+        }
+        .menuIndicator(.hidden)
+        .help("Keyboard Shortcuts")
+        .accessibilityLabel("Keyboard shortcuts")
+    }
+}
+
+struct ReviewEditor: View {
+    @Environment(AppModel.self) private var model
+    let session: ReviewSession
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if let note = model.doneNote {
+                    Flash(tone: .success, text: note.done, detail: note.next).padding(.bottom, 10)
+                }
+                ForEach(0...session.parsed.lines.count, id: \.self) { i in
+                    ForEach(session.insertLines(before: i)) { d in
+                        InsertedLineRow(session: session, doubt: d)
+                    }
+                    if i < session.parsed.lines.count {
+                        TranscriptLine(session: session, index: i)
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            .padding(.bottom, 120)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// One handwritten line: a plain editable field, or words with highlighted doubts.
+struct TranscriptLine: View {
+    @Environment(AppModel.self) private var model
+    @Bindable var session: ReviewSession
+    let index: Int
+    @FocusState private var fieldFocused: Bool
+    @FocusState private var commentFocused: Bool
+
+    private var line: ParsedLine { session.parsed.lines[index] }
+
+    var body: some View {
+        let open = session.openDoubts(line: index)
+        let focused = session.focusedLine == index
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(index + 1)").font(Primer.mono).foregroundStyle(Primer.fgSubtle).frame(width: 24, alignment: .trailing)
+                    .accessibilityHidden(true)
+                if line.kind != .heading { mark }
+                if open.isEmpty {
+                    field
+                } else {
+                    FlowLayout(spacing: 4) {
+                        ForEach(session.pieces(line: index)) { piece in
+                            switch piece {
+                            case let .text(t, _): Text(t).font(Primer.transcript).foregroundStyle(Primer.fgDefault)
+                            case let .doubt(d): DoubtWord(session: session, doubt: d)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Line \(index + 1)")
+                }
+                if focused {
+                    Button { model.startComment() } label: { Image(systemName: "text.bubble") }
+                        .buttonStyle(.primerInvisible)
+                        .help("Add Comment ⇧⌘K")
+                        .accessibilityLabel("Add comment")
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(RoundedRectangle(cornerRadius: Primer.radius).fill(focused ? Primer.canvasSubtle : .clear))
+            .padding(.horizontal, -6)
+            .padding(.top, line.kind == .heading && index > 0 ? 14 : 0)
+
+            ForEach(model.comments(page: session.page.id, line: index)) { c in
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(c.createdAt, format: .relative(presentation: .named)).font(Primer.small).foregroundStyle(Primer.fgMuted)
+                    Text(c.text).font(Primer.body).foregroundStyle(Primer.fgDefault)
+                }
+                .padding(.vertical, 2).padding(.horizontal, 10)
+                .overlay(alignment: .leading) { Rectangle().fill(Primer.borderDefault).frame(width: 2) }
+                .frame(maxWidth: 560, alignment: .leading)
+                .padding(.leading, 52).padding(.top, 2).padding(.bottom, 8)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Comment: \(c.text)")
+            }
+
+            if session.commentingLine == index {
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField("Add a comment", text: $session.commentDraft, axis: .vertical)
+                        .lineLimit(2...6)
+                        .padding(.vertical, 6)
+                        .primerField(focused: true)
+                        .focused($commentFocused)
+                        .onExitCommand { session.commentingLine = nil; session.commentDraft = "" }
+                        .accessibilityLabel("Comment")
+                    Text("⌘↩ save · esc cancel").font(Primer.small).foregroundStyle(Primer.fgMuted)
+                }
+                .frame(maxWidth: 560)
+                .padding(.leading, 52).padding(.top, 4).padding(.bottom, 8)
+                .onAppear { commentFocused = true }
+            }
+        }
+    }
+
+    @ViewBuilder private var mark: some View {
+        if let d = session.markDoubt(line: index), session.isOpen(d) {
+            DoubtWord(session: session, doubt: d, isMark: true).frame(minWidth: 18, alignment: .leading)
+        } else {
+            Text(session.marksText(index)).font(Primer.signifier).foregroundStyle(Primer.fgMuted).frame(width: 18, alignment: .leading)
+                .accessibilityLabel(model.profile.signifier(for: session.marksText(index))?.name ?? session.marksText(index))
+        }
+    }
+
+    private var field: some View {
+        TextField("", text: Binding(get: { session.lineText(index) }, set: { session.edits[index] = $0 }))
+            .textFieldStyle(.plain)
+            .font(line.kind == .heading ? Primer.heading : Primer.transcript)
+            .foregroundStyle(Primer.fgDefault)
+            .padding(.vertical, 3)
+            .focused($fieldFocused)
+            .onChange(of: fieldFocused) { _, now in
+                if now {
+                    session.focusedLine = index
+                    session.selected = nil
+                } else {
+                    model.commitLineEdit(index)
+                    if session.focusedLine == index { session.focusedLine = nil }
+                }
+            }
+            .onSubmit { model.commitLineEdit(index) }
+            .onExitCommand { fieldFocused = false }
+            .accessibilityLabel("Line \(index + 1)")
+    }
+}
+
+/// A line the second reader saw and the main reader did not.
+struct InsertedLineRow: View {
+    let session: ReviewSession
+    let doubt: ReviewDoubt
+    var body: some View {
+        if session.isOpen(doubt) {
+            HStack(spacing: 8) {
+                Text("+").font(Primer.mono).foregroundStyle(Primer.fgSubtle).frame(width: 24, alignment: .trailing)
+                DoubtWord(session: session, doubt: doubt)
+            }
+            .padding(.vertical, 2)
+        }
+    }
+}
+
+/// A highlighted word; clicking opens the word box anchored to it.
+struct DoubtWord: View {
+    @Environment(AppModel.self) private var model
+    let session: ReviewSession
+    let doubt: ReviewDoubt
+    var isMark = false
+
+    var body: some View {
+        let on = session.selected == doubt.id
+        Button { model.pick(doubt) } label: {
+            Text(display)
+                .font(isMark ? Primer.signifier : Primer.transcript)
+                .foregroundStyle(Primer.fgDefault)
+                .padding(.horizontal, 2)
+                .frame(minWidth: isMark ? 16 : 12)
+                .background(UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3).fill(on ? Primer.attentionStrong : Primer.attentionSubtle))
+                .overlay(alignment: .bottom) { Rectangle().fill(Primer.attentionEmphasis).frame(height: 2) }
+                .overlay { if on { RoundedRectangle(cornerRadius: 3).stroke(Primer.accentFg, lineWidth: 2).padding(-2) } }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: Binding(get: { session.selected == doubt.id },
+                                      set: { if !$0, session.selected == doubt.id { session.selected = nil } }),
+                 arrowEdge: .bottom) {
+            DoubtPopover(session: session, doubt: doubt)
+        }
+        .accessibilityLabel("Check \(doubt.main.isEmpty ? "missing words" : doubt.main)")
+        .accessibilityHint(doubt.second.map { "Other reading: \($0)" } ?? "Unclear")
+    }
+
+    private var display: String {
+        if !doubt.main.isEmpty { return doubt.main }
+        return doubt.kind == .insertLine ? "missing line" : "…"
+    }
+}
+
+/// The word box: position, the word to edit, Accept, and the other reading.
+struct DoubtPopover: View {
+    @Environment(AppModel.self) private var model
+    @Bindable var session: ReviewSession
+    let doubt: ReviewDoubt
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let (n, total) = session.position(doubt)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 2) {
+                Text("\(n) of \(total)").font(Primer.small).foregroundStyle(Primer.fgMuted)
+                Spacer()
+                Button { model.moveSelection(-1) } label: { Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold)) }
+                    .buttonStyle(.primerInvisible).help("Previous Word ⇧⇥").accessibilityLabel("Previous word")
+                Button { model.moveSelection(1) } label: { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)) }
+                    .buttonStyle(.primerInvisible).help("Next Word ⇥").accessibilityLabel("Next word")
+            }
+            .padding(.horizontal, 2)
+            HStack(spacing: 6) {
+                TextField("Word", text: $session.draft)
+                    .primerField(focused: true)
+                    .focused($focused)
+                    .onSubmit { model.acceptDraft() }
+                    .onKeyPress(.tab, phases: .down) { press in
+                        model.moveSelection(press.modifiers.contains(.shift) ? -1 : 1)
+                        return .handled
+                    }
+                    .onKeyPress(.return, phases: .down) { press in
+                        guard press.modifiers.contains(.option) else { return .ignored }
+                        model.acceptSecond()
+                        return .handled
+                    }
+                    .accessibilityLabel("Word")
+                Button { model.acceptDraft() } label: {
+                    HStack(spacing: 4) { Text("Accept"); Text("↩").opacity(0.85) }
+                }
+                .buttonStyle(PrimerButtonStyle(kind: .primary, height: 30))
+            }
+            if let second = doubt.second {
+                Button { model.acceptSecond() } label: {
+                    HStack(spacing: 8) {
+                        Text(second.isEmpty ? "—" : second).foregroundStyle(Primer.fgDefault)
+                        Spacer()
+                        Text([doubt.secondLabel, "⌥↩"].compactMap { $0 }.joined(separator: "  ")).font(Primer.small).foregroundStyle(Primer.fgMuted)
+                    }
+                    .font(Primer.body)
+                    .padding(.horizontal, 8)
+                    .frame(height: 30)
+                    .background(RoundedRectangle(cornerRadius: Primer.radius).fill(Primer.canvasSubtle))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(second.isEmpty ? "Remove the word, \(doubt.secondLabel ?? "")" : "Use \(second), \(doubt.secondLabel ?? "other reading")")
+            }
+        }
+        .padding(8)
+        .frame(width: 290)
+        .onAppear { focused = true }
+    }
+}
+
+/// The page photo with a box over every open doubt, and a magnified view of the selected word.
+struct PhotoInspector: View {
+    @Environment(AppModel.self) private var model
+    let session: ReviewSession
+    @State private var image: NSImage?
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                if let image {
+                    if let d = session.selectedDoubt, let box = d.box {
+                        Zoom(image: image, box: box).accessibilityLabel("Magnified: \(d.main)")
+                    }
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay { GeometryReader { geo in boxes(in: geo.size) } }
+                        .accessibilityLabel("Photo of page \(session.page.order)")
+                } else if session.imageURL == nil {
+                    StateView(kind: .empty("photo", "No photo"))
+                } else {
+                    StateView(kind: .loading("Loading photo…"))
+                }
+            }
+            .padding(16)
+        }
+        .background(Primer.canvasDefault)
+        .task(id: session.page.id) { image = session.imageURL.flatMap(NSImage.init(contentsOf:)) }
+    }
+
+    private func boxes(in size: CGSize) -> some View {
+        ForEach(session.open) { d in
+            if let r = d.box {
+                let on = session.selected == d.id
+                Button { if !on { model.pick(d) } } label: {
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(on ? Primer.accentFg.opacity(0.15) : Primer.attentionSubtle.opacity(0.35))
+                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(on ? Primer.accentFg : Primer.attentionEmphasis, lineWidth: 2))
+                }
+                .buttonStyle(.plain)
+                .frame(width: r.width * size.width, height: r.height * size.height)
+                .position(x: (r.x + r.width / 2) * size.width, y: (r.y + r.height / 2) * size.height)
+                .accessibilityLabel("Show \(d.main.isEmpty ? "missing words" : d.main)")
+            }
+        }
+    }
+}
+
+/// A crop of the page around the selected word, magnified, with the word outlined.
+struct Zoom: View {
+    let image: NSImage
+    let box: NormalizedRect
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(1 / 0.57, contentMode: .fit)
+            .overlay {
+                GeometryReader { geo in
+                    let zw = geo.size.width, zh = geo.size.height
+                    let w = image.size.width, h = image.size.height
+                    let bw = box.width * w, bh = box.height * h
+                    let k = min((zw - 50) / max(bw, 1), (zh - 50) / max(bh, 1), 3)
+                    let cx = (box.x * w + bw / 2) * k, cy = (box.y * h + bh / 2) * k
+                    ZStack(alignment: .topLeading) {
+                        Image(nsImage: image).resizable().frame(width: w * k, height: h * k)
+                            .offset(x: zw / 2 - cx, y: zh / 2 - cy)
+                        RoundedRectangle(cornerRadius: 6).strokeBorder(Primer.accentFg, lineWidth: 2)
+                            .frame(width: bw * k + 12, height: bh * k + 12)
+                            .offset(x: zw / 2 - bw * k / 2 - 6, y: zh / 2 - bh * k / 2 - 6)
+                    }
+                    .frame(width: zw, height: zh, alignment: .topLeading)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .background(RoundedRectangle(cornerRadius: 10).fill(Primer.canvasSubtle))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Primer.borderDefault))
+    }
+}

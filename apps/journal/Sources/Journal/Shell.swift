@@ -1,0 +1,181 @@
+import JournalCore
+import SwiftUI
+
+/// Sidebar, list and detail. Sections without a list use two columns.
+struct RootView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.undoManager) private var undoManager
+    @SceneStorage("sidebarShown") private var sidebarStored = true
+    @SceneStorage("listShown") private var listStored = true
+    @SceneStorage("inspectorShown") private var inspectorStored = true
+
+    var body: some View {
+        @Bindable var model = model
+        Group {
+            if model.section.hasList {
+                NavigationSplitView(columnVisibility: threeColumns) {
+                    Sidebar().navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
+                } content: {
+                    ListColumn().navigationSplitViewColumnWidth(min: 200, ideal: 250, max: 380)
+                } detail: {
+                    Detail()
+                }
+            } else {
+                NavigationSplitView(columnVisibility: twoColumns) {
+                    Sidebar().navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
+                } detail: {
+                    Detail()
+                }
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: model.inspectorShown)
+        .onAppear {
+            model.sidebarShown = sidebarStored
+            model.listShown = listStored
+            model.inspectorShown = inspectorStored
+            model.undoManager = undoManager
+        }
+        .onChange(of: model.sidebarShown) { _, v in sidebarStored = v }
+        .onChange(of: model.listShown) { _, v in listStored = v }
+        .onChange(of: model.inspectorShown) { _, v in inspectorStored = v }
+        .task {
+            #if DEBUG
+            Task { await DebugSnapshot.runIfRequested(model) }
+            #endif
+            await model.start()
+        }
+        .alert("Something went wrong", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
+            Button("OK") { model.error = nil }
+        } message: {
+            Text(model.error ?? "")
+        }
+    }
+
+    /// NavigationSplitView cannot show sidebar + detail without the list, so hiding the list hides both.
+    private var threeColumns: Binding<NavigationSplitViewVisibility> {
+        Binding(get: {
+            !model.listShown ? .detailOnly : model.sidebarShown ? .all : .doubleColumn
+        }, set: { v in
+            switch v {
+            case .all: model.sidebarShown = true; model.listShown = true
+            case .doubleColumn: model.sidebarShown = false; model.listShown = true
+            case .detailOnly: model.sidebarShown = false; model.listShown = false
+            default: break
+            }
+        })
+    }
+
+    private var twoColumns: Binding<NavigationSplitViewVisibility> {
+        Binding(get: { model.sidebarShown ? .all : .detailOnly },
+                set: { model.sidebarShown = $0 != .detailOnly })
+    }
+}
+
+struct Sidebar: View {
+    @Environment(AppModel.self) private var model
+    @FocusState private var focused: Bool
+
+    private var order: [Section] {
+        [.review, .days, .tasks, .glossary, .importer] + (model.services?.notebooks ?? []).map { .notebook($0) } + [.settings]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label("Journal", systemImage: "book.closed").font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault)
+                .padding(.horizontal, 8).padding(.bottom, 12)
+            item(.review, icon: "tray", count: model.load.isReady ? model.reviewPages.count : nil)
+            item(.days, icon: "calendar")
+            item(.tasks, icon: "checklist", count: model.load.isReady ? model.openTaskCount : nil)
+            item(.glossary, icon: "text.alignleft", count: model.load.isReady && !model.suggestions.isEmpty ? model.suggestions.count : nil)
+            item(.importer, icon: "square.and.arrow.down")
+            Text("Notebooks").font(Primer.smallStrong).foregroundStyle(Primer.fgMuted).padding(.horizontal, 8).padding(.top, 16).padding(.bottom, 4)
+            ForEach(model.services?.notebooks ?? [], id: \.self) { name in
+                item(.notebook(name), icon: nil)
+            }
+            Spacer(minLength: 12)
+            item(.settings, icon: "gearshape")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Primer.canvasSubtle)
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onMoveCommand { direction in
+            let i = order.firstIndex(of: model.section) ?? 0
+            switch direction {
+            case .up: model.section = order[max(i - 1, 0)]
+            case .down: model.section = order[min(i + 1, order.count - 1)]
+            default: break
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Main")
+    }
+
+    private func item(_ section: Section, icon: String?, count: Int? = nil) -> some View {
+        let on = model.section == section
+        return Button { model.section = section; focused = true } label: {
+            HStack(spacing: 8) {
+                if let icon {
+                    Image(systemName: icon).frame(width: 16).foregroundStyle(Primer.fgMuted)
+                } else {
+                    Color.clear.frame(width: 16, height: 1)
+                }
+                Text(section.title).font(on ? Primer.bodyStrong : Primer.body).foregroundStyle(Primer.fgDefault)
+                Spacer(minLength: 4)
+                if let count { Counter(value: count) }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: Primer.radius).fill(on ? Primer.neutralMuted : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? [.isSelected] : [])
+        .accessibilityValue(count.map { "\($0)" } ?? "")
+    }
+}
+
+struct ListColumn: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        switch model.load {
+        case .loading: StateView(kind: .loading("Loading…")).background(Primer.canvasDefault)
+        case .failed: Primer.canvasDefault
+        case .ready:
+            switch model.section {
+            case .review: ReviewList()
+            case .days, .notebook: DayList()
+            case .glossary: GlossaryList()
+            default: EmptyView()
+            }
+        }
+    }
+}
+
+struct Detail: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        switch model.load {
+        case .loading:
+            StateView(kind: .loading("Opening your journal…")).background(Primer.canvasDefault).navigationTitle(model.section.title)
+        case let .failed(message):
+            StateView(kind: .error(message, retry: { Task { await model.reload() } })).background(Primer.canvasDefault).navigationTitle(model.section.title)
+        case .ready:
+            switch model.section {
+            case .review: ReviewDetail()
+            case .days, .notebook: DayDetail()
+            case .tasks: TasksView()
+            case .glossary: GlossaryDetail()
+            case .importer: ImportView()
+            case .settings: SettingsView().navigationTitle("Settings")
+            }
+        }
+    }
+}
+
+extension AppModel.Load {
+    var isReady: Bool { if case .ready = self { true } else { false } }
+}
