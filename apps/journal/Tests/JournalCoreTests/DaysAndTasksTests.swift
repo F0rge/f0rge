@@ -47,6 +47,14 @@ import Testing
         #expect(docs.map(\.kind) == [.undated, .day(JournalDate(year: 2026, month: 4, day: 7))])
         #expect(docs[0].text == "- carried over")
     }
+
+    @Test func entriesKnowTheirPageAndLine() {
+        let p1 = reviewed("01/04/2026\n- Quiet morning\n· Post the parcel")
+        let p2 = reviewed("  to Vela\nx Swept the yard")
+        let entries = JournalDocument.assemble([p1, p2])[0].entries
+        #expect(entries.map(\.pageID) == [p1.id, p1.id, p2.id])
+        #expect(entries.map(\.line) == [1, 2, 1])
+    }
 }
 
 @Suite struct TaskTests {

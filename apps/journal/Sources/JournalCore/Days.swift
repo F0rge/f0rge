@@ -18,11 +18,17 @@ public struct Entry: Sendable, Hashable, Codable {
     public var modifiers: [String]
     public var signifier: String?
     public var text: String
+    /// Where the entry starts: its page and line index there, for placing line comments on the right day.
+    /// Continuation lines that follow belong to the same entry. Nil in documents saved before these existed.
+    public var pageID: PageID?
+    public var line: Int?
 
-    public init(modifiers: [String] = [], signifier: String? = nil, text: String) {
+    public init(modifiers: [String] = [], signifier: String? = nil, text: String, pageID: PageID? = nil, line: Int? = nil) {
         self.modifiers = modifiers
         self.signifier = signifier
         self.text = text
+        self.pageID = pageID
+        self.line = line
     }
 
     public var rendered: String {
@@ -62,19 +68,19 @@ public struct JournalDocument: Sendable, Hashable, Codable, Identifiable {
         var docs: [JournalDocument] = []
         var current: Int?
 
-        func add(_ line: ParsedLine, to d: Int, page: PageID) {
+        func add(_ line: ParsedLine, at index: Int, to d: Int, page: PageID) {
             if !docs[d].pageIDs.contains(page) { docs[d].pageIDs.append(page) }
             if line.kind == .continuation, !docs[d].entries.isEmpty {
                 docs[d].entries[docs[d].entries.count - 1].text += line.text.isEmpty ? "" : " " + line.text
             } else {
-                docs[d].entries.append(Entry(modifiers: line.modifiers, signifier: line.signifier, text: line.text))
+                docs[d].entries.append(Entry(modifiers: line.modifiers, signifier: line.signifier, text: line.text, pageID: page, line: index))
             }
         }
 
         for p in pages {
             guard p.type == .daily else {
                 docs.append(JournalDocument(id: "\(p.id.uuidString):0", kind: p.type == .monthlyReview ? .monthlyReview : .undated, pageIDs: [p.id], entries: []))
-                for line in p.page.lines { add(line, to: docs.count - 1, page: p.id) }
+                for (i, line) in p.page.lines.enumerated() { add(line, at: i, to: docs.count - 1, page: p.id) }
                 continue
             }
             for (i, line) in p.page.lines.enumerated() {
@@ -91,7 +97,7 @@ public struct JournalDocument: Sendable, Hashable, Codable, Identifiable {
                     docs.append(JournalDocument(id: "\(p.id.uuidString):\(i)", kind: .undated, pageIDs: [p.id], entries: []))
                     current = docs.count - 1
                 }
-                add(line, to: current!, page: p.id)
+                add(line, at: i, to: current!, page: p.id)
             }
         }
         return docs
