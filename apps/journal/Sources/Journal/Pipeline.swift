@@ -1,6 +1,10 @@
 import Foundation
 import JournalCore
+import OSLog
 import UniformTypeIdentifiers
+
+/// Pipeline stages only: never reader text or reader error messages, which can quote the journal.
+let log = Logger(subsystem: "com.f0rge.journal", category: "pipeline")
 
 /// Import (photo → pages), reading (two readers per page, doubts, word boxes) and reader accounts.
 extension AppModel {
@@ -11,6 +15,7 @@ extension AppModel {
 
     /// Folders, photos and drops. `temporary` files are deleted once copied into the library.
     func importFiles(_ urls: [URL], temporary: Bool = false) {
+        log.info("Importing \(urls.count) item(s)")
         let photos = urls.flatMap { url -> [URL] in
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
                 let files = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []
@@ -59,6 +64,7 @@ extension AppModel {
             }
             pages += new
             for page in new { try await services.store.save(page) }
+            log.info("Imported a photo as \(new.count) page(s), split: \(result.split.map { String(format: "%.3f", $0) } ?? "none", privacy: .public)")
             let source = result.original.flatMap { original in
                 result.split.map { ImportItem.Source(original: original, quarterTurns: result.quarterTurns, split: $0, pages: new.map(\.id)) }
             }
@@ -67,6 +73,7 @@ extension AppModel {
             }
             pump()
         } catch {
+            log.error("Import failed: \(Self.message(error), privacy: .public)")
             self.error = "\(url.lastPathComponent): \(Self.message(error))"
         }
     }
@@ -158,12 +165,14 @@ extension AppModel {
                 let provider = role == .main ? readers.mainProvider : readers.secondProvider
                 switch result {
                 case let .success(text):
+                    log.info("Page \(page.order): \(role.rawValue) reader \(name, privacy: .public) answered")
                     let out = ReaderOutput(pageID: id, role: role, readerName: name, text: text)
                     outputs[id, default: []].removeAll { $0.role == role }
                     outputs[id, default: []].append(out)
                     try await services.store.save(out)
                     if let provider { setOnline(provider) }
                 case let .failure(error):
+                    log.info("Page \(page.order): \(role.rawValue) reader \(name, privacy: .public) \(error is ReaderError ? "offline" : "failed")")
                     if case let ReaderError.unavailable(reason) = error {
                         offline = name
                         if let provider { accounts[account(provider)] = .offline(reason) }
@@ -180,6 +189,7 @@ extension AppModel {
             let boxes = await Self.locate(build.items, page: build.parsed, detector: services.detector, reader: readers.main, image: image)
             try await services.store.saveWordBoxes(boxes, for: id)
             boxCache[id] = boxes
+            log.info("Page \(page.order): \(build.items.count) doubt(s), \(boxes.count) box(es) saved")
             guard var current = self.page(id), current.status == .queued else { return }
             current.status = .toReview
             replace(current)

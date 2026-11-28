@@ -91,6 +91,7 @@ final class AppModel {
     var showImporter = false
     var pumping = false
     var retryScheduled = false
+    private var launchImported = false
 
     // Review
     var selectedPageID: PageID?
@@ -146,8 +147,12 @@ final class AppModel {
             if selectedDayID == nil { selectedDayID = dayList.first?.id }
             if let id = selectedPageID { await openPage(id) }
             requeue()
-            if !s.demoImports.isEmpty, queue.isEmpty { importFiles(s.demoImports, temporary: true) }
+            if !s.launchImports.isEmpty, !launchImported {
+                launchImported = true
+                importFiles(s.launchImports, temporary: s.launchImportsAreTemporary)
+            }
         } catch {
+            log.error("Library failed to open: \(Self.message(error), privacy: .public)")
             load = .failed(Self.message(error))
         }
     }

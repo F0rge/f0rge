@@ -9,8 +9,10 @@ struct AppServices: Sendable {
     var detector: any WordBoxDetector
     /// The readers for the current settings. Called for every page, so a settings change applies to the next read.
     var readers: @Sendable () -> Readers
-    /// Photos to push through Import on launch (`-JournalDemo import`).
-    var demoImports: [URL] = []
+    /// Photos to push through Import on launch: `-JournalImport <file or folder>`, or the demo's own.
+    var launchImports: [URL] = []
+    /// Delete launch imports once copied (the demo's generated photos).
+    var launchImportsAreTemporary = false
 
     var images: ImageLibrary { ImageLibrary(location: location) }
 
@@ -19,10 +21,17 @@ struct AppServices: Sendable {
         #if DEBUG
         if let demo = Demo.requested { return try await demo.services() }
         #endif
-        let location = UserDefaults.standard.string(forKey: "JournalLibrary")
-            .map { LibraryLocation(folder: URL(filePath: ($0 as NSString).expandingTildeInPath, directoryHint: .isDirectory)) } ?? .default
+        var location = LibraryLocation.default
+        if let path = UserDefaults.standard.string(forKey: "JournalLibrary") {
+            // Created and standardized up front: ImageLibrary's folder guard compares standardized paths,
+            // and standardizing drops /private only from paths that exist.
+            let folder = URL(filePath: (path as NSString).expandingTildeInPath, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            location = LibraryLocation(folder: folder.standardizedFileURL)
+        }
+        let imports = UserDefaults.standard.string(forKey: "JournalImport").map { [URL(filePath: ($0 as NSString).expandingTildeInPath)] } ?? []
         return AppServices(store: try SQLiteStore(url: location.database), location: location, detector: VisionWordBoxDetector(),
-                           readers: { ReaderSettings.readers() })
+                           readers: { ReaderSettings.readers() }, launchImports: imports)
     }
 }
 
@@ -134,7 +143,7 @@ enum Demo: String {
         let second = FakeReader(name: "Gemma", delay: .seconds(2.5), failures: self == .import ? 1 : 0) { _ in Sample.genericSecond }
         return AppServices(store: store, location: location, detector: FakeDetector(boxes: boxes),
                            readers: { Readers(main: main, second: second, mainProvider: .claude, secondProvider: .ollama) },
-                           demoImports: imports)
+                           launchImports: imports, launchImportsAreTemporary: true)
     }
 }
 
