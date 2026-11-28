@@ -45,16 +45,16 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
 19. As the journal owner, I want to comment on a line (⇧⌘K, or the icon shown only on the line I am in; esc cancels, ⌘↩ saves) or on a day, so that I can add context or follow-ups without changing what I wrote.
 20. As the journal owner, I want all open and migrated tasks across days in one list, with how often each was migrated, so that I can see what keeps slipping.
 21. As the journal owner, I want each glossary word to list every day that mentions it, so that I can follow a person or project through the journal.
-23. As the journal owner, I want every yellow word boxed on the page photo, and clicking a yellow word (or its box) to show a magnified view of that word, so that I can see the ink I'm judging without hunting for it.
 22. As the journal owner, I want to choose per glossary word whether a known misreading is highlighted or fixed silently, so that unambiguous fixes cost no attention and ambiguous ones stay visible.
+23. As the journal owner, I want every yellow word boxed on the page photo, and clicking a yellow word (or its box) to show a magnified view of that word, so that I can see the ink I'm judging without hunting for it.
 
 ## Implementation Decisions
 
 - **New ADR first:** Apple-platform apps use SwiftUI and may use local SQLite. They have no Host, so P-006 and P-016 do not apply. They follow Primer through its design tokens, because P-026's "actual Primer" components exist only for React. Marrow is not touched.
 - **Placement:** Nx project `journal` at `apps/journal`, tagged `platform:swift`. CI builds and tests on a macOS runner. No CD.
 - **App:** macOS SwiftUI, run from my own build. Not sandboxed, because the Codex and Claude readers start their command-line tools.
-- **Storage:** SQLite for pages, transcripts, corrections, glossary and profile. Original photos and page crops are files in the app's folder. No server and no sync.
-- **Capture:** Continuity Camera plus folder import. Stills only. Readers get page crops scaled to about 2000 px.
+- **Storage:** SQLite for pages, transcripts, corrections, glossary and profile. Original photos and page crops are files in the app's folder. No server and no sync. Before a schema migration the store backs itself up.
+- **Capture:** Continuity Camera plus folder import. Stills only. Readers get metadata-free JPEG page crops of about 2000 px.
 - **Readers:** one interface with four adapters (Ollama, OpenRouter with its key in the Keychain, Codex CLI, Claude CLI). Defaults: Claude main, Gemma 4 31B second. Output is plain text in the profile's conventions, parsed by the app.
 - **Accounts (Settings › Readers):** the app never stores a subscription password or token itself.
   - **Claude, subscription:** "Sign in…" runs `claude auth login --claudeai`. The browser opens and Claude Code keeps the session. The app reads `claude auth status --json` for status and reads pages with `claude -p`.
@@ -74,7 +74,7 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
   2. known misreadings are matched after reading;
   3. a near-match (small edit distance) is flagged even when both readers agree;
   4. its mentions become links between days.
-  Quirks (for example "11 looks like 77") become rules. The glossary only helps with recurring words. Ordinary one-off misreads are caught by reader disagreement and by sending the last 3 corrected pages to the main reader as examples. No fine-tuning.
+  Quirks (for example "11 looks like 77") become rules. A quirk fix on a date applies only when the fixed date is valid. The glossary only helps with recurring words. Ordinary one-off misreads are caught by reader disagreement and by sending the last 3 corrected pages to the main reader as examples. No fine-tuning.
 - **Word boxes:**
   - Apple Vision text detection runs on each page, on the Mac and free.
   - Its lines are aligned to transcript lines by reading order and fuzzy text, then its word boxes are mapped to transcript words.
@@ -86,7 +86,7 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
   - each reader's reading, the final word and the word box;
   - how it was settled: accepted the main reading, chose the other reading, typed a new word, Accept All, or fixed silently by the glossary;
   - when.
-  An edit to a plain line is stored as a before/after diff. Only corrections you actually looked at (accepted, chose, typed) feed glossary suggestions and worked examples. Accept All and silent fixes are recorded but never teach, because you didn't check them. Corrections can be undone (⌘Z).
+  An edit to a plain line is stored as a before/after diff. Only corrections you actually looked at (accepted, chose, typed) feed worked examples. Glossary suggestions come only from typed words and chosen other readings. Accept All and silent fixes are recorded but never teach, because you didn't check them. Corrections can be undone (⌘Z).
 - **Mac conventions:**
   - every command is in the menu bar with its shortcut;
   - the toolbar holds the page title and its dates, with back/forward arrows at the leading edge;

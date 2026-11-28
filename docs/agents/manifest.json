@@ -437,7 +437,9 @@
         "apps/storefront/commerce/src/modules/*/migrations/**",
         "apps/journal/Sources/JournalCore/Store/**",
         "apps/journal/Tests/**/Store*",
-        "apps/journal/Tests/**/*Migration*"
+        "apps/journal/Tests/**/*Migration*",
+        "apps/journal/Sources/JournalCore/Seams.swift",
+        "apps/journal/Sources/JournalCore/InMemoryPageStore.swift"
       ],
       "reviewers": [
         "f0rge-data"
@@ -507,7 +509,9 @@
         "apps/*/backend/alembic/**",
         "libs/backend/db/**",
         "apps/journal/Sources/JournalCore/Store/**",
-        "apps/journal/Sources/JournalCore/Readers/**"
+        "apps/journal/Sources/JournalCore/Readers/**",
+        "apps/journal/Sources/Journal/SettingsView.swift",
+        "apps/journal/Sources/Journal/AppServices.swift"
       ],
       "reviewers": [
         "f0rge-security"

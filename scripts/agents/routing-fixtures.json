@@ -723,5 +723,41 @@
       "f0rge-backend",
       "f0rge-data"
     ]
+  },
+  {
+    "path": "apps/journal/Sources/JournalCore/Seams.swift",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-backend",
+      "f0rge-data"
+    ]
+  },
+  {
+    "path": "apps/journal/Sources/JournalCore/InMemoryPageStore.swift",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-backend",
+      "f0rge-data"
+    ]
+  },
+  {
+    "path": "apps/journal/Sources/Journal/SettingsView.swift",
+    "owner": "f0rge-frontend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-frontend",
+      "f0rge-security"
+    ]
+  },
+  {
+    "path": "apps/journal/Sources/Journal/AppServices.swift",
+    "owner": "f0rge-frontend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-frontend",
+      "f0rge-security"
+    ]
   }
 ]

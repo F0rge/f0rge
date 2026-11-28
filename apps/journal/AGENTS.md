@@ -6,16 +6,20 @@ Personal macOS app that photographs a handwritten bullet journal, has two model 
 
 ## Commands
 
-`xcode-select` points at CommandLineTools, so prefix SwiftPM commands with the full Xcode toolchain. Run from `apps/journal`:
+Run from `apps/journal`, or call `apps/journal/scripts/swift.sh` from any directory. It uses the full Xcode toolchain when `DEVELOPER_DIR` is unset, because `xcode-select` points at CommandLineTools, which lack the Testing module.
 
 ```bash
-export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-swift build                  # debug build
-swift test                   # JournalCoreTests
-swift run Journal            # launch the app from the build
+scripts/swift.sh build       # debug build
+scripts/swift.sh test        # JournalCoreTests
+nx run journal:run           # launch the app from the build
 ```
 
-Nx project `journal` (`platform:swift`, `scope:journal`); CI runs its Swift jobs on a macOS runner. `scripts/bundle.sh` wraps the executable into `Journal.app`.
+Nx project `journal` (`platform:swift`, `scope:journal`); CI runs `scripts/swift.sh` build, test and bundle on a macOS runner. `scripts/bundle.sh` wraps the executable into `Journal.app`.
+
+## Auth and data
+
+- Auth mode: none ([P-035](../../docs/adr/security.md#p-035)). One macOS user; the journal is protected by the OS account and FileVault.
+- Cloud readers: when Anthropic, OpenAI or OpenRouter is chosen as a reader, page images go to that provider. OpenRouter requests deny data collection. For the Claude and ChatGPT subscriptions, Leo should keep model training off in his account settings.
 
 ## Layout
 
@@ -31,6 +35,7 @@ Route changed paths with `node scripts/agents/agents.mjs route <path>`.
 ## Hard rules
 
 - Never commit journal photos, page crops, transcripts, the SQLite database or any real journal content. Sample pages stay on Leo's Mac.
+- Never paste transcript text, journal photos or OCR output into PRs, issues, commit messages or agent memory.
 - No EY client or colleague names anywhere. Fixtures and examples are synthetic, with invented names.
 - Secrets (OpenRouter and Claude API keys) live only in the macOS Keychain: never in files, defaults, logs or the database. CLI sign-ins stay with the CLI.
 - Apple frameworks (SwiftUI, SQLite3, Vision, Security, AVFoundation) before third-party dependencies. Adding a package needs a stated reason.
