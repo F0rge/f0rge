@@ -18,7 +18,7 @@ struct ReviewList: View {
                     let left = model.openCount(page)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
-                            Text("Page \(page.order)").font(Primer.bodyStrong)
+                            RowTitle(text: "Page \(page.order)")
                             Spacer()
                             PrimerLabel(text: left > 0 ? "\(left)" : "✓", tone: left > 0 ? .attention : .success)
                                 .accessibilityLabel(left > 0 ? "\(left) to check" : "All checked")
@@ -161,7 +161,7 @@ struct TranscriptLine: View {
         let focused = session.focusedLine == index
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("\(index + 1)").font(Primer.mono).foregroundStyle(Primer.fgSubtle).frame(width: 24, alignment: .trailing)
+                Text("\(index + 1)").font(Primer.mono).foregroundStyle(Primer.fgMuted).frame(width: 24, alignment: .trailing)
                     .accessibilityHidden(true)
                 if line.kind != .heading { mark }
                 if open.isEmpty {
@@ -261,7 +261,7 @@ struct InsertedLineRow: View {
     var body: some View {
         if session.isOpen(doubt) {
             HStack(spacing: 8) {
-                Text("+").font(Primer.mono).foregroundStyle(Primer.fgSubtle).frame(width: 24, alignment: .trailing)
+                Text("+").font(Primer.mono).foregroundStyle(Primer.fgMuted).frame(width: 24, alignment: .trailing)
                 DoubtWord(session: session, doubt: doubt)
             }
             .padding(.vertical, 2)
@@ -285,7 +285,7 @@ struct DoubtWord: View {
                 .padding(.horizontal, 2)
                 .frame(minWidth: isMark ? 16 : 12)
                 .background(UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3).fill(on ? Primer.attentionStrong : Primer.attentionSubtle))
-                .overlay(alignment: .bottom) { Rectangle().fill(Primer.attentionEmphasis).frame(height: 2) }
+                .overlay(alignment: .bottom) { Rectangle().fill(Primer.attentionFg).frame(height: 2) }
                 .overlay { if on { RoundedRectangle(cornerRadius: 3).stroke(Primer.accentFg, lineWidth: 2).padding(-2) } }
                 .contentShape(Rectangle())
         }
@@ -395,7 +395,12 @@ struct PhotoInspector: View {
             .padding(16)
         }
         .background(Primer.canvasDefault)
-        .task(id: session.page.id) { image = session.imageURL.flatMap(NSImage.init(contentsOf:)) }
+        .task(id: session.page.id) {
+            // Full resolution, for the zoom; decoded off the main actor.
+            let url = session.imageURL
+            image = await Task.detached { url.flatMap { try? PageImaging.load($0) }.map { NSImage(cgImage: $0, size: .zero) } }.value
+        }
+
     }
 
     private func boxes(in size: CGSize) -> some View {
@@ -405,7 +410,7 @@ struct PhotoInspector: View {
                 Button { if !on { model.pick(d) } } label: {
                     RoundedRectangle(cornerRadius: 3)
                         .fill(on ? Primer.accentFg.opacity(0.15) : Primer.attentionSubtle.opacity(0.35))
-                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(on ? Primer.accentFg : Primer.attentionEmphasis, lineWidth: 2))
+                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(on ? Primer.accentFg : Primer.attentionFg, lineWidth: 2))
                 }
                 .buttonStyle(.plain)
                 .frame(width: r.width * size.width, height: r.height * size.height)
