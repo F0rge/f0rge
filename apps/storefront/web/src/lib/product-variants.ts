@@ -31,12 +31,21 @@ export function pickVariant(
   optionId: string,
   value: string,
 ): MedusaVariant | undefined {
-  const selected = variantChoices(active, "source");
+  return closestVariant(variants, variantChoices(active, "source"), optionId, value, (variant) => variantChoices(variant, "source"));
+}
+
+export function closestVariant<T>(
+  variants: T[],
+  selected: Record<string, string>,
+  optionId: string,
+  value: string,
+  optionsOf: (variant: T) => Record<string, string>,
+): T | undefined {
   const otherOptions = Object.entries(selected).filter(([id]) => id !== optionId);
   let bestScore = -1;
-  let bestMatch: MedusaVariant | undefined;
+  let bestMatch: T | undefined;
   for (const variant of variants) {
-    const choices = variantChoices(variant, "source");
+    const choices = optionsOf(variant);
     if (choices[optionId] !== value) continue;
     const score = otherOptions.filter(([id, current]) => choices[id] === current).length;
     if (score > bestScore) {
