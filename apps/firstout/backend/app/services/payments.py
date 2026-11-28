@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi.responses import Response
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.bill import BillCRUD
@@ -15,9 +16,11 @@ from app.crud.team_settings import TeamSettingsCRUD
 from app.crud.user import TeamCRUD
 from app.crud.tax_invoice import TaxInvoiceCRUD
 from app.models.bill import BillApprovalStatus
+from app.models.credit_note import CreditNote
 from app.models.books_event import BooksDocumentType, BooksEventAction
 from app.models.journal import JournalDocumentType
 from app.models.payment import Payment, PaymentDirection
+from app.models.tax_invoice import TaxInvoice
 from app.schemas.page import Page, PageParams
 from app.schemas.payment import (
     PaymentCreate,
@@ -130,9 +133,7 @@ class PaymentService:
         assert_operational_document(invoice)
 
         amount = assert_payment_cents(data.amount)
-        remaining = cents(invoice.total_inc_vat - invoice.amount_paid)
-        if remaining <= 0:
-            raise ValidationError("Invoice is already fully paid")
+        remaining = await self.assert_invoice_owing(invoice)
         if amount > remaining:
             raise ValidationError(overpayment_message(remaining, "ZAR", invoice.invoice_number))
 
@@ -170,6 +171,20 @@ class PaymentService:
             actor_user_id=user_id,
         )
         return payment
+
+    async def assert_invoice_owing(self, invoice: TaxInvoice) -> Decimal:
+        """The balance still to collect; refused once payments and credit notes cover it."""
+        remaining = cents(invoice.balance)
+        if remaining > 0:
+            return remaining
+        if invoice.amount_credited > 0:
+            credit_note = await self.db.scalar(
+                select(CreditNote.credit_note_number).where(CreditNote.invoice_id == invoice.id)
+            )
+            raise ValidationError(
+                f"{invoice.invoice_number} has nothing left to pay: it was credited by {credit_note}."
+            )
+        raise ValidationError("Invoice is already fully paid")
 
     async def _create_payment_out(
         self,
@@ -375,7 +390,12 @@ class PaymentService:
             payments = [
                 ("Invoice total", f"{invoice.total_inc_vat:.2f}"),
                 ("Paid to date", f"{invoice.amount_paid:.2f}"),
-                ("Balance owing", f"{invoice.total_inc_vat - invoice.amount_paid:.2f}"),
+                *(
+                    [("Credited", f"{invoice.amount_credited:.2f}")]
+                    if invoice.amount_credited
+                    else []
+                ),
+                ("Balance owing", f"{invoice.balance:.2f}"),
             ]
         elif payment.bill is not None:
             bill = payment.bill

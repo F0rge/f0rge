@@ -119,7 +119,9 @@ class InvoiceUpdate(BaseModel):
 
 
 InvoiceSource = Literal["till", "manual", "imported"]
-InvoiceStatus = Literal["paid", "partially_paid", "unpaid", "on_statement", "overdue", "unknown"]
+InvoiceStatus = Literal[
+    "paid", "partially_paid", "unpaid", "on_statement", "overdue", "credited", "unknown"
+]
 
 
 class InvoiceLineResponse(BaseModel):
@@ -157,11 +159,15 @@ class InvoiceListItem(BaseModel):
     vat_amount: Decimal
     total_inc_vat: Decimal
     amount_paid: Decimal
+    # Credit notes against the invoice; balance = total_inc_vat - amount_paid - amount_credited,
+    # negative when the customer is in credit.
+    amount_credited: Decimal = Decimal(0)
     balance: Decimal
-    payment_status: Literal["unpaid", "partially_paid", "paid", "unknown"]
+    # Stored settlement; "credited" when credit notes cover the whole invoice.
+    payment_status: Literal["unpaid", "partially_paid", "paid", "credited", "unknown"]
     on_account: bool = False
     source: InvoiceSource = "manual"
-    # Paid, partly paid, unpaid, on statement or overdue; "unknown" for Cin7 imports.
+    # Paid, partly paid, unpaid, on statement, overdue or credited; "unknown" for Cin7 imports.
     status: InvoiceStatus = "unpaid"
     is_archived: bool = False
     archived_at: Optional[datetime.datetime] = None
@@ -187,11 +193,15 @@ class InvoiceResponse(BaseModel):
     # The rate the amounts use (0.15 is 15%), stored with the document (ADR 0003).
     vat_rate: Decimal
     amount_paid: Decimal
+    # Credit notes against the invoice; balance = total_inc_vat - amount_paid - amount_credited,
+    # negative when the customer is in credit.
+    amount_credited: Decimal = Decimal(0)
     balance: Decimal
-    payment_status: Literal["unpaid", "partially_paid", "paid", "unknown"]
+    # Stored settlement; "credited" when credit notes cover the whole invoice.
+    payment_status: Literal["unpaid", "partially_paid", "paid", "credited", "unknown"]
     on_account: bool = False
     source: InvoiceSource = "manual"
-    # Paid, partly paid, unpaid, on statement or overdue; "unknown" for Cin7 imports.
+    # Paid, partly paid, unpaid, on statement, overdue or credited; "unknown" for Cin7 imports.
     status: InvoiceStatus = "unpaid"
     is_archived: bool = False
     archived_at: Optional[datetime.datetime] = None

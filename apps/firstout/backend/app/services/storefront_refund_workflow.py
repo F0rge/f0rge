@@ -17,6 +17,7 @@ from app.models.ops_commerce_order import OpsCommerceOrder
 from app.models.ops_commerce_refund import OpsCommerceRefund, OpsCommerceRefundEvent
 from app.models.sales_order import SalesOrder, SalesOrderLine, SalesOrderStatus
 from app.models.stock_return import StockReturn, StockReturnStatus
+from app.models.tax_invoice import TaxInvoice
 from app.models.user import User
 from app.schemas.ops_commerce_order import (
     StorefrontRefundCommand,
@@ -30,6 +31,7 @@ from app.schemas.ops_commerce_order import (
     StorefrontRefundStatusResponse,
 )
 from app.services.books_periods import assert_date_postable
+from app.services.settlement import cents
 from app.services.chart_of_accounts import (
     CODE_AR,
     CODE_DEPOSITS,
@@ -578,6 +580,15 @@ class StorefrontRefundWorkflowService:
                             )
                             refund.financial_journal_id = journal.id
                             refund.completed_at = datetime.datetime.utcnow()
+                            if order.invoice_id is not None:
+                                # Dr 1200 gives the money back: the invoice's paid amount
+                                # drops with it, so its balance still equals what 1200 holds.
+                                # The invoice row was locked by the credit-note lookup above.
+                                invoice = await self.db.get(TaxInvoice, order.invoice_id)
+                                assert invoice is not None
+                                invoice.amount_paid = max(
+                                    Decimal(0), cents(invoice.amount_paid - amount)
+                                )
                     if refund.status == "succeeded" and refund.financial_journal_id is not None:
                         should_cancel = bool(refund.cancel_order)
                         cancel_actor = refund.requested_by_user_id

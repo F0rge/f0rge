@@ -3,6 +3,7 @@ from __future__ import annotations
 from tests.conftest import authenticate_as
 
 import hashlib
+from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
@@ -33,6 +34,7 @@ from app.models.ops_commerce_order import OpsCommerceOrder
 from app.models.ops_commerce_refund import OpsCommerceRefund, OpsCommerceRefundEvent
 from app.models.sales_order import SalesOrder
 from app.models.stock_return import StockReturnDisposition, StockReturnStatus
+from app.models.tax_invoice import TaxInvoice
 from app.models.team import Team
 from app.models.user import User
 from app.models.membership import Membership
@@ -667,6 +669,15 @@ async def test_invoiced_refund_is_bounded_by_completed_return_credit_note(
     await async_db.refresh(order)
     assert order.status.value == "invoiced"
     assert str(order.amount_paid) == "0.00"
+    # The refunds (Dr 1200) take the paid amount off the credited invoice: nothing is owed
+    # either way, so it does not show as a customer in credit.
+    refunded_invoice = await async_db.get(TaxInvoice, invoice_id, populate_existing=True)
+    assert refunded_invoice is not None
+    assert (refunded_invoice.amount_paid, refunded_invoice.amount_credited) == (
+        Decimal("0.00"),
+        Decimal("1150.00"),
+    )
+    assert refunded_invoice.balance == Decimal("0.00")
     await async_db.refresh(handoff)
     assert handoff.cancelled_at is None
     assert handoff.captured_amount_minor == 115000

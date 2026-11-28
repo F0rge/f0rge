@@ -90,7 +90,7 @@ class DocumentData:
     note: Optional[str] = None
     unit_basis_note: Optional[str] = None
     unit_header: str = "Unit excl. VAT"
-    # "paid" / "on_statement" follow the template's paid_stamp; "void" always prints.
+    # "paid" / "on_statement" / "credited" follow the template's paid_stamp; "void" always prints.
     status: Optional[str] = None
     payment_reference: bool = False
 
@@ -105,7 +105,9 @@ def _stamp(data: DocumentData, template: DocumentTemplate) -> Optional[str]:
         return "Void"
     if not template.paid_stamp:
         return None
-    return {"paid": "Paid", "on_statement": "On statement"}.get(data.status or "")
+    return {"paid": "Paid", "on_statement": "On statement", "credited": "Credited"}.get(
+        data.status or ""
+    )
 
 
 def _logo(seller: SellerDetails, template: DocumentTemplate) -> Optional[Image]:

@@ -632,7 +632,7 @@ class BankImportService:
                 invoice = await self.db.get(TaxInvoice, document_id)
                 if invoice is None:
                     raise NotFoundError("Invoice not found")
-                remaining = cents(invoice.total_inc_vat - invoice.amount_paid)
+                remaining = await PaymentService(self.db).assert_invoice_owing(invoice)
             else:
                 bill = await self.db.get(Bill, document_id)
                 if bill is None:
@@ -682,7 +682,7 @@ class BankImportService:
                     select(TaxInvoice)
                     .options(selectinload(TaxInvoice.customer))
                     .where(TaxInvoice.is_archive.is_(False))
-                    .where(TaxInvoice.total_inc_vat > TaxInvoice.amount_paid)
+                    .where(TaxInvoice.balance > 0)
                 )
             )
             .scalars()
@@ -709,10 +709,10 @@ class BankImportService:
                 document_id=invoice.id,
                 number=invoice.invoice_number,
                 contact_name=invoice.customer.name,
-                outstanding_zar=cents(invoice.total_inc_vat - invoice.amount_paid),
+                outstanding_zar=cents(invoice.balance),
                 issue_date=invoice.issue_date,
                 currency="ZAR",
-                outstanding_foreign=cents(invoice.total_inc_vat - invoice.amount_paid),
+                outstanding_foreign=cents(invoice.balance),
                 fx_to_zar=Decimal("1"),
             )
             for invoice in invoices

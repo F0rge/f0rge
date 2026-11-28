@@ -101,6 +101,9 @@ class QuoteListItem(BaseModel):
     issue_date: datetime.date
     converted_invoice_id: Optional[uuid.UUID] = None
     converted_invoice_number: Optional[str] = None
+    # The sales order an accepted quote created; null otherwise.
+    sales_order_id: Optional[uuid.UUID] = None
+    so_number: Optional[str] = None
     # Converted (till) or accepted (sales order): read-only. The workspace lifecycle field.
     is_converted: bool = False
     # Open, Expired (past valid_until), Converted, Accepted or Cancelled.
@@ -131,6 +134,9 @@ class QuoteResponse(BaseModel):
     issue_date: datetime.date
     converted_invoice_id: Optional[uuid.UUID] = None
     converted_invoice_number: Optional[str] = None
+    # The sales order an accepted quote created; null otherwise.
+    sales_order_id: Optional[uuid.UUID] = None
+    so_number: Optional[str] = None
     prices_include_vat: bool
     lines: list[QuoteLineResponse]
     created_at: datetime.datetime

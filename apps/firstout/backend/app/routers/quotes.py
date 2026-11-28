@@ -96,7 +96,6 @@ async def delete_quote(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-# Not offered by the quotes screen any more; sales orders and older tools still use these.
 @quotes_router.post("/{quote_id}/mark-sent", response_model=QuoteResponse)
 async def mark_quote_sent(
     quote_id: uuid.UUID,

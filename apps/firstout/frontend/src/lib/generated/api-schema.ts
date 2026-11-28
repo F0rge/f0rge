@@ -7515,13 +7515,18 @@ export interface components {
             total_inc_vat: string;
             /** Amount Paid */
             amount_paid: string;
+            /**
+             * Amount Credited
+             * @default 0
+             */
+            amount_credited: string;
             /** Balance */
             balance: string;
             /**
              * Payment Status
              * @enum {string}
              */
-            payment_status: "unpaid" | "partially_paid" | "paid" | "unknown";
+            payment_status: "unpaid" | "partially_paid" | "paid" | "credited" | "unknown";
             /**
              * On Account
              * @default false
@@ -7538,7 +7543,7 @@ export interface components {
              * @default unpaid
              * @enum {string}
              */
-            status: "paid" | "partially_paid" | "unpaid" | "on_statement" | "overdue" | "unknown";
+            status: "paid" | "partially_paid" | "unpaid" | "on_statement" | "overdue" | "credited" | "unknown";
             /**
              * Is Archived
              * @default false
@@ -7627,13 +7632,18 @@ export interface components {
             vat_rate: string;
             /** Amount Paid */
             amount_paid: string;
+            /**
+             * Amount Credited
+             * @default 0
+             */
+            amount_credited: string;
             /** Balance */
             balance: string;
             /**
              * Payment Status
              * @enum {string}
              */
-            payment_status: "unpaid" | "partially_paid" | "paid" | "unknown";
+            payment_status: "unpaid" | "partially_paid" | "paid" | "credited" | "unknown";
             /**
              * On Account
              * @default false
@@ -7650,7 +7660,7 @@ export interface components {
              * @default unpaid
              * @enum {string}
              */
-            status: "paid" | "partially_paid" | "unpaid" | "on_statement" | "overdue" | "unknown";
+            status: "paid" | "partially_paid" | "unpaid" | "on_statement" | "overdue" | "credited" | "unknown";
             /**
              * Is Archived
              * @default false
@@ -9815,6 +9825,10 @@ export interface components {
             converted_invoice_id: string | null;
             /** Converted Invoice Number */
             converted_invoice_number: string | null;
+            /** Sales Order Id */
+            sales_order_id: string | null;
+            /** So Number */
+            so_number: string | null;
             /**
              * Is Converted
              * @default false
@@ -9915,6 +9929,10 @@ export interface components {
             converted_invoice_id: string | null;
             /** Converted Invoice Number */
             converted_invoice_number: string | null;
+            /** Sales Order Id */
+            sales_order_id: string | null;
+            /** So Number */
+            so_number: string | null;
             /** Prices Include Vat */
             prices_include_vat: boolean;
             /** Lines */
@@ -10495,6 +10513,8 @@ export interface components {
             location_name: string | null;
             /** Invoice Id */
             invoice_id: string | null;
+            /** Invoice Number */
+            invoice_number: string | null;
             /** Hold Stock */
             hold_stock: boolean;
             /** Awaiting Stock */

@@ -282,6 +282,7 @@ DEFINITIONS = {
             "vat_amount": "number",
             "total_inc_vat": "number",
             "amount_paid": "number",
+            "amount_credited": "number",
             "balance": "number",
             "status": "text",
             "sales_staff_id": "text",

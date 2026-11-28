@@ -40,6 +40,37 @@ def settlement_status(amount_paid: Decimal, total: Decimal) -> SettlementStatus:
     return SettlementStatus.PARTIALLY_PAID
 
 
+def invoice_settlement_status(
+    amount_paid: Decimal, amount_credited: Decimal, total: Decimal
+) -> SettlementStatus:
+    """What is left to collect on an invoice once its credit notes are taken off.
+
+    A fully credited invoice has nothing left to collect, so it reads as paid here;
+    the "credited" label is derived for display from amount_credited.
+    """
+    credited = cents(amount_credited or Decimal(0))
+    collectable = cents(total or Decimal(0)) - credited
+    if credited > 0 and collectable <= 0:
+        return SettlementStatus.PAID
+    return settlement_status(amount_paid, collectable)
+
+
+def is_fully_credited(amount_credited: Decimal, total: Decimal) -> bool:
+    """Credit notes cover the whole invoice: shown as "credited", never as paid."""
+    credited = cents(amount_credited or Decimal(0))
+    return credited > 0 and credited >= cents(total or Decimal(0))
+
+
+def assert_invoice_fulfillable(invoice) -> None:
+    """A delivery or pick needs nothing left to collect on an invoice that still sold something."""
+    if is_fully_credited(invoice.amount_credited, invoice.total_inc_vat):
+        raise ValidationError(
+            f"{invoice.invoice_number} was credited in full, so there is nothing to fulfil."
+        )
+    if cents(invoice.balance) > 0:
+        raise ValidationError("Invoice is not fully paid")
+
+
 def bill_settlement_status(
     amount_paid_foreign: Decimal,
     amount_foreign: Decimal,

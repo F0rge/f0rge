@@ -30,7 +30,7 @@ from app.models.sales_order import (
     SalesOrderPayment,
     SalesOrderStatus,
 )
-from app.models.tax_invoice import InvoiceLine
+from app.models.tax_invoice import InvoiceLine, TaxInvoice
 from app.models.unit_cost_audit import UnitCostAuditSource
 from app.schemas.ops_commerce_order import StorefrontPaidOrder
 from app.schemas.page import Page, PageParams
@@ -715,6 +715,11 @@ class SalesOrdersService:
             location_id=order.location_id,
             location_name=order.location.name if order.location is not None else None,
             invoice_id=order.invoice_id,
+            invoice_number=await self.db.scalar(
+                select(TaxInvoice.invoice_number).where(TaxInvoice.id == order.invoice_id)
+            )
+            if order.invoice_id
+            else None,
             hold_stock=order.hold_stock,
             awaiting_stock=order.awaiting_stock,
             status=order.status,

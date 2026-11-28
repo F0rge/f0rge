@@ -122,7 +122,8 @@ class ReportsService:
             select(TaxInvoice, Customer.name)
             .join(Customer, TaxInvoice.customer_id == Customer.id)
             .where(TaxInvoice.is_archive.is_(False))
-            .where(TaxInvoice.total_inc_vat > TaxInvoice.amount_paid)
+            # Customers in credit too (negative balance), so the total matches account 1200.
+            .where(TaxInvoice.balance != 0)
             .order_by(TaxInvoice.issue_date)
         )
         lines: list[AgedLine] = []
@@ -135,8 +136,8 @@ class ReportsService:
         }
 
         for invoice, customer_name in result.all():
-            balance = (invoice.total_inc_vat - invoice.amount_paid).quantize(Decimal("0.01"))
-            if balance <= 0:
+            balance = invoice.balance.quantize(Decimal("0.01"))
+            if balance == 0:
                 continue
             days = (as_of - invoice.issue_date).days
             bucket = _aging_bucket(days)

@@ -467,7 +467,13 @@ READ_ACTIONS: tuple[Action, ...] = (
         "Find invoices, due dates and payment status.",
         TaxInvoice,
         TaxInvoice.invoice_number,
-        (TaxInvoice.due_date, TaxInvoice.payment_status, TaxInvoice.is_archive),
+        # payment_status is what is left to collect; amount_credited tells a credited one apart.
+        (
+            TaxInvoice.due_date,
+            TaxInvoice.payment_status,
+            TaxInvoice.amount_credited,
+            TaxInvoice.is_archive,
+        ),
     ),
     _documents(
         "credit_notes_find",

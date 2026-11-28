@@ -50,7 +50,7 @@ from app.services.pricing import (
 from app.services.suspect_price import annotate_line_warnings
 from app.services.sales_staff import SalesStaffService
 from app.services.settings import SettingsService
-from app.services.settlement import SettlementStatus, cents
+from app.services.settlement import SettlementStatus, cents, is_fully_credited
 from app.services.sale_line_pricing import PricingAuthority, SaleLinePricing, SaleLineRequest
 from app.services.tax_invoice_issue import TaxInvoiceIssue
 from app.services.vat import CENT, ex_to_inc
@@ -100,7 +100,7 @@ class InvoiceService:
     async def summary(self) -> InvoiceSummary:
         # The statuses of _lifecycle_fields, in SQL. Archived invoices are still owed;
         # only Cin7 imports carry no balance.
-        balance = func.round(TaxInvoice.total_inc_vat - TaxInvoice.amount_paid, 2)
+        balance = func.round(TaxInvoice.balance, 2)
         overdue = and_(
             TaxInvoice.payment_status != SettlementStatus.PAID,
             TaxInvoice.due_date < datetime.date.today(),
@@ -302,9 +302,11 @@ class InvoiceService:
                 )
             )
         customer = invoice.customer
-        balance = invoice.total_inc_vat - invoice.amount_paid
+        balance = invoice.balance
         status = None
-        if invoice.total_inc_vat > 0 and balance <= 0:
+        if is_fully_credited(invoice.amount_credited, invoice.total_inc_vat):
+            status = "credited"
+        elif invoice.total_inc_vat > 0 and balance <= 0:
             status = "paid"
         elif invoice.on_account:
             status = "on_statement"
@@ -325,7 +327,15 @@ class InvoiceService:
             vat_amount=f"{invoice.vat_amount:.2f}",
             vat_rate=invoice.vat_rate,
             total=f"{invoice.total_inc_vat:.2f}",
-            payments=[("Paid", f"{invoice.amount_paid:.2f}"), ("Balance owing", f"{balance:.2f}")],
+            payments=[
+                ("Paid", f"{invoice.amount_paid:.2f}"),
+                *(
+                    [("Credited", f"{invoice.amount_credited:.2f}")]
+                    if invoice.amount_credited
+                    else []
+                ),
+                ("Balance owing", f"{balance:.2f}"),
+            ],
             unit_basis_note=pdf_unit_basis_note(invoice.prices_include_vat),
             unit_header=pdf_unit_header(invoice.prices_include_vat),
             # Only the printed note; the internal note never reaches the document.
@@ -395,7 +405,6 @@ class InvoiceService:
     def _to_list_item(
         invoice: TaxInvoice, staff_names: Optional[dict[uuid.UUID, str]] = None
     ) -> InvoiceListItem:
-        balance = invoice.total_inc_vat - invoice.amount_paid
         return InvoiceListItem(
             is_archive=invoice.is_archive,
             id=invoice.id,
@@ -408,8 +417,9 @@ class InvoiceService:
             vat_amount=_response_money(invoice, invoice.vat_amount),
             total_inc_vat=_response_money(invoice, invoice.total_inc_vat),
             amount_paid=invoice.amount_paid,
-            balance=_response_money(invoice, balance),
-            payment_status="unknown" if invoice.is_archive else invoice.payment_status.value,
+            amount_credited=invoice.amount_credited,
+            balance=_response_money(invoice, invoice.balance),
+            payment_status=_payment_status(invoice),
             **_lifecycle_fields(invoice),
             sales_staff_id=invoice.sales_staff_id,
             sales_staff_name=(staff_names or {}).get(invoice.sales_staff_id)
@@ -424,7 +434,6 @@ class InvoiceService:
         invoice: TaxInvoice,
         viewer_user_id: Optional[uuid.UUID] = None,
     ) -> InvoiceResponse:
-        balance = invoice.total_inc_vat - invoice.amount_paid
         response = InvoiceResponse(
             is_archive=invoice.is_archive,
             id=invoice.id,
@@ -437,8 +446,9 @@ class InvoiceService:
             vat_amount=_response_money(invoice, invoice.vat_amount),
             total_inc_vat=_response_money(invoice, invoice.total_inc_vat),
             amount_paid=invoice.amount_paid,
-            balance=_response_money(invoice, balance),
-            payment_status="unknown" if invoice.is_archive else invoice.payment_status.value,
+            amount_credited=invoice.amount_credited,
+            balance=_response_money(invoice, invoice.balance),
+            payment_status=_payment_status(invoice),
             **_lifecycle_fields(invoice),
             note_printed=invoice.note_printed,
             note_internal=invoice.note_internal,
@@ -481,10 +491,21 @@ class InvoiceService:
         return response
 
 
+def _payment_status(invoice: TaxInvoice) -> str:
+    """The stored settlement, except a fully credited invoice reads "credited", never paid."""
+    if invoice.is_archive:
+        return "unknown"
+    if is_fully_credited(invoice.amount_credited, invoice.total_inc_vat):
+        return "credited"
+    return invoice.payment_status.value
+
+
 def _lifecycle_fields(invoice: TaxInvoice) -> dict[str, object]:
     """Source, settlement status and staff archiving, shared by the list and detail."""
     if invoice.is_archive:
         status = "unknown"
+    elif is_fully_credited(invoice.amount_credited, invoice.total_inc_vat):
+        status = "credited"
     elif invoice.payment_status == SettlementStatus.PAID:
         status = "paid"
     elif invoice.due_date is not None and invoice.due_date < datetime.date.today():

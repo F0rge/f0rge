@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_revision": "089_merge_record_workspaces",
-  "target_revision": "120_sku_catalogue_lists",
+  "target_revision": "121_invoice_amount_credited",
   "revisions": {
     "001_stub": {
       "sha256": "7483762ff30abeded02a2990580a74d21fba5f27f1707d410dd33da803858925",
@@ -485,6 +485,10 @@
     },
     "120_sku_catalogue_lists": {
       "sha256": "7dcbf202ee2be4c75da7761e5c793da00a85fd54b27b012e741991923bd76a63",
+      "automatic": true
+    },
+    "121_invoice_amount_credited": {
+      "sha256": "ceeaa200ea36f1e5bcb1e3c947e7ff948537c58e076c22b7a2c511e999387477",
       "automatic": true
     }
   }

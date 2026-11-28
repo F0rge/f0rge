@@ -32,7 +32,8 @@ from app.schemas.delivery import (
 )
 from app.schemas.page import Page, PageParams
 from app.services.storefront_fulfillment import StorefrontFulfillmentService
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from app.services.settlement import assert_invoice_fulfillable
+from f0rge_core.exceptions import ConflictError, NotFoundError
 from f0rge_db.crud import unit_of_work
 
 
@@ -198,8 +199,7 @@ class DeliveriesService:
         from app.services.archive_documents import assert_operational_document
 
         assert_operational_document(invoice)
-        if invoice.amount_paid != invoice.total_inc_vat:
-            raise ValidationError("Invoice is not fully paid")
+        assert_invoice_fulfillable(invoice)
 
         existing = await self.crud.get_active_by_invoice_id(invoice.id)
         if existing is not None:
