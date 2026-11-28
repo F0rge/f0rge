@@ -167,6 +167,31 @@ import Testing
         }
     }
 
+    /// Foundation drops `/private` only from paths that exist, so an existing `Images/` and a new file under it once disagreed.
+    @Test func imageLibraryWorksUnderPrivateAndSymlinkedFolders() throws {
+        let fm = FileManager.default
+        let real = URL(filePath: "/private/tmp/journal-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let link = URL(filePath: "/tmp/journal-tests-link-\(UUID().uuidString)")
+        try fm.createDirectory(at: real, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: link, withDestinationURL: real)
+        defer { try? fm.removeItem(at: link); try? fm.removeItem(at: real) }
+        let photo = real.appending(path: "page.jpg")
+        try Data("synthetic page".utf8).write(to: photo)
+
+        for folder in [real, link] {
+            let images = ImageLibrary(location: LibraryLocation(folder: folder.appending(path: "Journal-\(folder == real ? "real" : "link")")))
+            for _ in 0..<2 { // the second import runs with Images/ already present
+                let name = try images.importFile(photo)
+                #expect(try Data(contentsOf: images.url(for: name)) == Data("synthetic page".utf8), "\(folder.path)")
+            }
+            let crop = try images.importCrop(pngData: Data("synthetic crop".utf8))
+            #expect(try Data(contentsOf: images.cropURL(for: crop)) == Data("synthetic crop".utf8))
+            #expect(throws: CocoaError.self) { try images.url(for: "Images/../journal.sqlite") }
+            #expect(throws: CocoaError.self) { try images.url(for: "Images") }
+            #expect(throws: CocoaError.self) { try images.cropURL(for: "../Images/a.jpg") }
+        }
+    }
+
     @Test func cropsAreSavedUnderCropsAndStayInside() async throws {
         try await withTempDir { dir in
             let library = LibraryLocation(folder: dir.appending(path: "Journal"))
