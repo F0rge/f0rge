@@ -124,6 +124,10 @@ public protocol PageStore: Sendable {
     func lineEdits(for page: PageID) async throws -> [LineEdit]
     func save(_ edit: LineEdit) async throws
 
+    /// Replaces the page's word boxes; returned in the order saved (reading order).
+    func saveWordBoxes(_ boxes: [WordBox], for page: PageID) async throws
+    func wordBoxes(for page: PageID) async throws -> [WordBox]
+
     func comments() async throws -> [Comment]
     func save(_ comment: Comment) async throws
     func deleteComment(id: UUID) async throws

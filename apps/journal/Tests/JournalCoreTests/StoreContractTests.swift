@@ -1,0 +1,180 @@
+import Foundation
+import JournalCore
+import Testing
+
+/// A fresh temporary folder, removed after `body`.
+func withTempDir<T>(_ body: (URL) async throws -> T) async throws -> T {
+    let dir = FileManager.default.temporaryDirectory.appending(path: "journal-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    return try await body(dir)
+}
+
+enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
+    case memory, sqlite
+    var testDescription: String { rawValue }
+
+    func make(in dir: URL) throws -> any PageStore {
+        switch self {
+        case .memory: InMemoryPageStore()
+        case .sqlite: try SQLiteStore(url: LibraryLocation(folder: dir).database)
+        }
+    }
+}
+
+/// The same behaviour against both stores, so they cannot drift.
+@Suite struct StoreContractTests {
+    let at = Date(timeIntervalSinceReferenceDate: 812_345_678.123456)
+
+    @Test(arguments: StoreKind.allCases) func pagesSortByOrderAndUpdateInPlace(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            var second = PageRecord(order: 2, imageFile: "Images/b.jpg", importedAt: at)
+            let first = PageRecord(order: 1, imageFile: "Images/a.jpg", type: .monthlyReview, status: .reviewed, transcript: "· Mend the net", importedAt: at)
+            try await store.save(second)
+            try await store.save(first)
+            try await store.save(ReaderOutput(pageID: second.id, role: .main, readerName: "A", text: "x", createdAt: at))
+
+            second.status = .toReview
+            second.transcript = "- Tide was low"
+            try await store.save(second)
+
+            #expect(try await store.pages() == [first, second])
+            #expect(try await store.readerOutputs(for: second.id).count == 1, "re-saving a page keeps its outputs")
+        }
+    }
+
+    @Test(arguments: StoreKind.allCases) func readerOutputReplacesSamePageAndRole(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            let page = PageRecord(order: 1, imageFile: "Images/a.jpg")
+            let other = PageRecord(order: 2, imageFile: "Images/b.jpg")
+            try await store.save(page)
+            try await store.save(other)
+            try await store.save(ReaderOutput(pageID: page.id, role: .main, readerName: "A", text: "old", createdAt: at))
+            let newer = ReaderOutput(pageID: page.id, role: .main, readerName: "C", text: "new", createdAt: at)
+            let second = ReaderOutput(pageID: page.id, role: .second, readerName: "B", text: "other", createdAt: at)
+            try await store.save(newer)
+            try await store.save(second)
+
+            #expect(Set(try await store.readerOutputs(for: page.id)) == [newer, second])
+            #expect(try await store.readerOutputs(for: other.id).isEmpty)
+        }
+    }
+
+    @Test(arguments: StoreKind.allCases) func correctionsRoundTripAndUndo(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            let page = PageRecord(order: 1, imageFile: "Images/a.jpg")
+            try await store.save(page)
+            var boxed = CorrectionRecord(pageID: page.id, line: 3, tokens: 2..<4, mainReading: "Brindle Warks", secondReading: "Brindle Works",
+                                         final: "Brindle Works", resolution: .choseSecond,
+                                         wordBox: NormalizedRect(x: 0.1, y: 0.25, width: 0.3, height: 0.05), timestamp: at)
+            let plain = CorrectionRecord(pageID: page.id, line: 0, tokens: 0..<1, mainReading: "77", final: "11", resolution: .glossaryFix, timestamp: at)
+            try await store.save(boxed)
+            try await store.save(plain)
+            boxed.final = "Brindle Wharf"
+            boxed.resolution = .typed
+            try await store.save(boxed)
+            #expect(try await store.corrections() == [boxed, plain])
+
+            try await store.deleteCorrection(id: boxed.id)
+            #expect(try await store.corrections() == [plain])
+            try await store.save(boxed) // redo
+            #expect(Set(try await store.corrections()) == [boxed, plain])
+        }
+    }
+
+    @Test(arguments: StoreKind.allCases) func lineEditsArePerPage(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            let a = PageRecord(order: 1, imageFile: "Images/a.jpg"), b = PageRecord(order: 2, imageFile: "Images/b.jpg")
+            try await store.save(a)
+            try await store.save(b)
+            var edit = LineEdit(pageID: a.id, line: 4, before: "· Call Ana", after: "· Call Ana re boat", timestamp: at)
+            try await store.save(edit)
+            edit.after = "x Call Ana re boat"
+            try await store.save(edit)
+            #expect(try await store.lineEdits(for: a.id) == [edit])
+            #expect(try await store.lineEdits(for: b.id).isEmpty)
+        }
+    }
+
+    @Test(arguments: StoreKind.allCases) func wordBoxesReplaceInReadingOrder(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            let page = PageRecord(order: 1, imageFile: "Images/a.jpg")
+            try await store.save(page)
+            let boxes = [
+                WordBox(text: "Mend", rect: NormalizedRect(x: 0.1, y: 0.2, width: 0.08, height: 0.03), line: 0),
+                WordBox(text: "the", rect: NormalizedRect(x: 0.2, y: 0.2, width: 0.04, height: 0.03), line: 0),
+                WordBox(text: "net", rect: NormalizedRect(x: 0.1, y: 0.3, width: 0.05, height: 0.03), line: 1),
+            ]
+            try await store.saveWordBoxes(boxes, for: page.id)
+            #expect(try await store.wordBoxes(for: page.id) == boxes)
+            try await store.saveWordBoxes([boxes[2]], for: page.id)
+            #expect(try await store.wordBoxes(for: page.id) == [boxes[2]])
+            #expect(try await store.wordBoxes(for: UUID()).isEmpty)
+        }
+    }
+
+    @Test(arguments: StoreKind.allCases) func commentsOnLinesAndDays(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            let page = PageRecord(order: 1, imageFile: "Images/a.jpg")
+            try await store.save(page)
+            var onLine = Comment(anchor: .line(page: page.id, line: 2), text: "ask about the ferry", createdAt: at)
+            let onDay = Comment(anchor: .day(JournalDate(year: 2026, month: 17, day: 3)), text: "rainy", createdAt: at)
+            try await store.save(onLine)
+            try await store.save(onDay)
+            onLine.text = "ask about the late ferry"
+            try await store.save(onLine)
+            #expect(try await store.comments() == [onLine, onDay])
+            try await store.deleteComment(id: onLine.id)
+            #expect(try await store.comments() == [onDay])
+        }
+    }
+
+    @Test(arguments: StoreKind.allCases) func glossaryRoundTrips(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            var term = GlossaryEntry(term: "Brindle Works", kind: .project, misreads: ["Brindle Warks", "Bundle Works"], note: "the workshop")
+            let quirk = GlossaryEntry(term: "11", kind: .quirk, misreads: ["77"], mode: .fixSilently)
+            try await store.save(term)
+            try await store.save(quirk)
+            term.misreads.append("Brindel Works")
+            try await store.save(term)
+            #expect(try await store.glossary() == [term, quirk])
+            try await store.deleteGlossaryEntry(id: term.id)
+            #expect(try await store.glossary() == [quirk])
+        }
+    }
+
+    @Test(arguments: StoreKind.allCases) func profileDefaultsThenRoundTrips(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            #expect(try await store.profile() == .default)
+            var profile = JournalProfile.default
+            profile.signifiers.append(Signifier(symbol: "↳", name: "Sub-item", meaning: .subItem, exampleCropIDs: ["crop-1"]))
+            profile.signifiers.append(Signifier(symbol: "!", name: "Priority", meaning: .modifier))
+            profile.dateFormat = .yearMonthDay
+            profile.pageTypes = [.daily, .undated]
+            try await store.save(profile)
+            #expect(try await store.profile() == profile)
+        }
+    }
+
+    @Test(arguments: StoreKind.allCases) func daysAreReplacedWholesale(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            let page = ReviewedPage(id: UUID(), type: .daily, page: ParsedPage(
+                parsing: "02/02/2026\n· Mend the net\n03/02/2026\n- Tide was low\nand cold", profile: .default))
+            let docs = JournalDocument.assemble([page])
+            #expect(docs.count == 2)
+            try await store.replaceDays(docs)
+            #expect(try await store.days() == docs)
+            try await store.replaceDays([docs[1]])
+            #expect(try await store.days() == [docs[1]])
+        }
+    }
+}
