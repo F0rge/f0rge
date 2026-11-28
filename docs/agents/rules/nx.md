@@ -12,6 +12,7 @@ A Project that should be released also needs a deploy block; see [the deploy pag
    - Python: `platform:py` + `scope:shared|marrow|…`
    - TypeScript: `platform:ts` + matching `scope:`
    - Rust: `platform:rust` + matching `scope:`, with [the Rust target contract](../../../.github/rust/README.md)
+   - Swift: `platform:swift` + `scope:journal`; CI runs Swift jobs on a macOS runner
    - Exception: `marrow-ios` — `scope:marrow` only (no `platform:` — Linux CI ignores it)
 2. Node/Python/Cargo manifests need their matching platform tags. Guard: `.github/scripts/check-nx-projects.sh`; the Rust job also validates every Cargo project before affected selection. Follow [Rust/Nx registration](../../../.github/rust/README.md) for targets, local dependencies and workspace inputs.
 3. Never create a root `uv.lock` (`@nxlv/python` flips to workspace mode).

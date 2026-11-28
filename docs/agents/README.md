@@ -112,7 +112,7 @@ not replaced by a successful file scan.
 
 Instruction-only changes need these checks and independent review. App behavior
 changes still need their applicable builds, tests and live-server walkthroughs.
-P-001 through P-064 remain accepted and C-001/C-002 conditional. CI/CD does not
+P-001 through P-065 remain accepted (one number unused) and C-001/C-002 conditional. CI/CD does not
 enforce ADR compliance (P-004); the touched-domain ADR Check (P-003) informs the
 reviewer. A reviewed merge releases the affected Apps (P-006). Agent reviews and
 generated files do not authorize provider operations outside that pipeline.

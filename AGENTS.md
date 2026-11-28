@@ -42,6 +42,10 @@ Service names, health paths, the migration command and start commands live in th
 
 Room sensor dashboard on the Pi (Coolify). Backend port 5001, frontend port 5000. SQLite stays `/app/data/readings.db` on volume `environment-monitor_sensor_data`. See [apps/environment-monitor/AGENTS.md](apps/environment-monitor/AGENTS.md). Public repo: never commit the sensor DB, CSV exports, or `.env`.
 
+## apps/journal
+
+Personal macOS SwiftUI app that transcribes a handwritten bullet journal, governed by ADR [P-065](docs/adr/frontend.md#p-065) (Apple-platform apps: SwiftUI, local SQLite, no Host). Nx project `journal` (`platform:swift`, `scope:journal`); CI builds and tests it on a macOS runner and it has no CD, so it is not in the App table below. Plain SwiftPM: run `swift build|test|run` from `apps/journal` with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. See [apps/journal/AGENTS.md](apps/journal/AGENTS.md). Never commit journal photos, transcripts or the database; fixtures are synthetic.
+
 ## apps/firstout
 
 For Firstout changes, branch from the current `origin/main` and open the pull request against `main`.
