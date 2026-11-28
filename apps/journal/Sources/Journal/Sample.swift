@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import CoreText
 import Foundation
@@ -130,11 +131,6 @@ enum Sample {
             """, main: "", second: nil),
     ]
 
-    static let readerTexts: [String: (main: String, second: String)] = [
-        "incoming-1.png": (importPages[0].truth, importPages[0].truth.replacingOccurrences(of: "tins", with: "tens")),
-        "incoming-2.png": (importPages[1].truth, importPages[1].truth.replacingOccurrences(of: "Prune", with: "Prone")),
-    ]
-
     static let genericMain = """
         18/11/2026
         · Sweep the shed
@@ -154,13 +150,13 @@ enum Sample {
     ]
 
     /// Fills the store and draws a placeholder photo per page; returns the word boxes per file.
-    static func seed(_ store: some PageStore, library: URL) async throws -> [String: [WordBox]] {
+    static func seed(_ store: some PageStore, location: LibraryLocation) async throws -> [String: [WordBox]] {
         let profile = try await store.profile()
         var boxes: [String: [WordBox]] = [:]
         var ids: [Int: PageID] = [:]
         for page in pages {
-            let file = "pages/page-\(page.number).png"
-            boxes[(file as NSString).lastPathComponent] = try PlaceholderPage.render(page.truth, to: library.appendingPathComponent(file), seed: page.number)
+            let file = "Images/page-\(page.number).png"
+            boxes[(file as NSString).lastPathComponent] = try PlaceholderPage.render(page.truth, to: location.folder.appending(path: file), seed: page.number)
             let record = PageRecord(order: page.number, imageFile: file, status: page.reviewed ? .reviewed : .toReview,
                                     transcript: page.reviewed ? ParsedPage(parsing: page.truth, profile: profile).text : nil,
                                     importedAt: Date().addingTimeInterval(-86_400 * Double(20 - page.number)))
@@ -265,3 +261,4 @@ struct SeededRandom {
         return range.lowerBound + Double(state >> 11) / Double(1 << 53) * (range.upperBound - range.lowerBound)
     }
 }
+#endif

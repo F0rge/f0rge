@@ -1,79 +1,141 @@
 import Foundation
 import JournalCore
 
-/// The one composition root. Today it wires in-memory fakes seeded with synthetic pages; swap the
-/// store, readers and detector here for `SQLiteStore`, the real readers and Vision.
+/// The one composition root: the SQLite library with Vision and the readers chosen in Settings.
+/// Debug builds can swap in the in-memory sample library with `-JournalDemo`.
 struct AppServices: Sendable {
     var store: any PageStore
-    var mainReader: any Reader
-    var secondReader: any Reader
+    var location: LibraryLocation
     var detector: any WordBoxDetector
-    /// Folder that `PageRecord.imageFile` is relative to.
-    var library: URL
-    var notebooks: [String]
-    /// Account rows for Settings › Readers. Real status comes from the reader adapters.
-    var accounts: [ReaderAccount]
+    /// The readers for the current settings. Called for every page, so a settings change applies to the next read.
+    var readers: @Sendable () -> Readers
     /// Photos to push through Import on launch (`-JournalDemo import`).
     var demoImports: [URL] = []
 
-    enum Demo: String { case sample, empty, error, slow, `import` }
+    var images: ImageLibrary { ImageLibrary(location: location) }
+
+    /// `-JournalLibrary <folder>` opens that folder instead of `~/Library/Application Support/Journal`.
+    static func make() async throws -> AppServices {
+        #if DEBUG
+        if let demo = Demo.requested { return try await demo.services() }
+        #endif
+        let location = UserDefaults.standard.string(forKey: "JournalLibrary")
+            .map { LibraryLocation(folder: URL(filePath: ($0 as NSString).expandingTildeInPath, directoryHint: .isDirectory)) } ?? .default
+        return AppServices(store: try SQLiteStore(url: location.database), location: location, detector: VisionWordBoxDetector(),
+                           readers: { ReaderSettings.readers() })
+    }
+}
+
+/// The main and second reader for one page.
+struct Readers: Sendable {
+    var main: any Reader
+    var second: (any Reader)?
+    var mainProvider: Provider
+    var secondProvider: Provider?
+}
+
+enum Provider: String, CaseIterable, Sendable {
+    case claude, codex, ollama, openRouter
+
+    var title: String {
+        switch self {
+        case .claude: "Claude"
+        case .codex: "Codex"
+        case .ollama: "Ollama"
+        case .openRouter: "OpenRouter"
+        }
+    }
+}
+
+/// Reader choices in UserDefaults; Settings binds the same keys with @AppStorage.
+enum ReaderSettings {
+    static let main = "reader.main"
+    static let second = "reader.second"
+    /// "subscription" (Claude Code CLI) or "apiKey".
+    static let claudeMode = "reader.claudeMode"
+    static let claudeModel = "reader.claudeModel"
+    static let claudeFallback = "reader.claudeFallback"
+    static let none = "none"
+    static let defaultOllamaModel = "gemma4:31b-it-qat"
+
+    static func ollamaModel(_ role: ReaderRole) -> String { "reader.\(role.rawValue).ollamaModel" }
+    static func openRouterModel(_ role: ReaderRole) -> String { "reader.\(role.rawValue).openRouterModel" }
+
+    static var usesClaudeKey: Bool { UserDefaults.standard.string(forKey: claudeMode) == "apiKey" }
+
+    /// Main defaults to Claude, second to Gemma on Ollama; the second reader can be `none`.
+    static func provider(_ role: ReaderRole) -> Provider? {
+        let raw = UserDefaults.standard.string(forKey: role == .main ? main : second)
+        switch role {
+        case .main: return raw.flatMap(Provider.init) ?? .claude
+        case .second: return raw == none ? nil : raw.flatMap(Provider.init) ?? .ollama
+        }
+    }
+
+    static func reader(_ provider: Provider, role: ReaderRole) -> any Reader {
+        let d = UserDefaults.standard
+        switch provider {
+        case .claude:
+            guard usesClaudeKey else { return ClaudeCLIReader() }
+            return AnthropicAPIReader(model: d.string(forKey: claudeModel).flatMap { $0.isEmpty ? nil : $0 } ?? AnthropicAPIReader.defaultModel,
+                                      serverSideFallback: d.bool(forKey: claudeFallback))
+        case .codex: return CodexCLIReader()
+        case .ollama: return OllamaReader(model: d.string(forKey: ollamaModel(role)) ?? defaultOllamaModel)
+        case .openRouter: return OpenRouterReader(model: d.string(forKey: openRouterModel(role)) ?? "")
+        }
+    }
+
+    static func readers() -> Readers {
+        let main = provider(.main)!, second = provider(.second)
+        return Readers(main: reader(main, role: .main), second: second.map { reader($0, role: .second) }, mainProvider: main, secondProvider: second)
+    }
+}
+
+#if DEBUG
+/// `-JournalDemo sample|empty|error|slow|import` opens an in-memory library seeded with invented pages.
+enum Demo: String {
+    case sample, empty, error, slow, `import`
 
     struct LoadError: LocalizedError {
         var errorDescription: String? { "The library could not be opened." }
     }
 
-    /// `-JournalDemo empty|error|slow|import` picks a state to look at; the default is the sample library.
-    static func make() async throws -> AppServices {
-        let demo = Demo(rawValue: UserDefaults.standard.string(forKey: "JournalDemo") ?? "") ?? .sample
-        switch demo {
+    /// A snapshot run without `-JournalDemo` walks the sample library.
+    static var requested: Demo? {
+        let d = UserDefaults.standard
+        guard let raw = d.string(forKey: "JournalDemo") ?? (d.string(forKey: "JournalSnapshot") == nil ? nil : "sample") else { return nil }
+        return Demo(rawValue: raw) ?? .sample
+    }
+
+    func services() async throws -> AppServices {
+        switch self {
         case .error: throw LoadError()
         case .slow: try await Task.sleep(for: .seconds(4))
         default: break
         }
-        let library = FileManager.default.temporaryDirectory.appendingPathComponent("JournalSample", isDirectory: true)
-        try FileManager.default.createDirectory(at: library.appendingPathComponent("pages"), withIntermediateDirectories: true)
+        let location = LibraryLocation(folder: FileManager.default.temporaryDirectory.appending(path: "JournalSample", directoryHint: .isDirectory))
+        try FileManager.default.createDirectory(at: location.images, withIntermediateDirectories: true)
 
         let store = InMemoryPageStore()
         var boxes: [String: [WordBox]] = [:]
         var imports: [URL] = []
-        if demo != .empty {
-            boxes = try await Sample.seed(store, library: library)
-            if demo == .import {
+        if self != .empty {
+            boxes = try await Sample.seed(store, location: location)
+            if self == .import {
                 for (i, page) in Sample.importPages.enumerated() {
-                    let url = library.appendingPathComponent("incoming-\(i + 1).png")
-                    boxes["incoming-\(i + 1).png"] = try PlaceholderPage.render(page.truth, to: url, seed: 50 + i)
+                    let url = location.folder.appending(path: "incoming-\(i + 1).png")
+                    _ = try PlaceholderPage.render(page.truth, to: url, seed: 50 + i)
                     imports.append(url)
                 }
             }
         }
-        let texts = Sample.readerTexts
-        return AppServices(
-            store: store,
-            mainReader: FakeReader(name: "Claude", delay: .seconds(1.5), failures: 0) { name in texts.first { name.hasSuffix($0.key) }?.value.main ?? Sample.genericMain },
-            // The second reader starts offline for one read so Import shows the offline state and Retry.
-            secondReader: FakeReader(name: "Gemma", delay: .seconds(2.5), failures: demo == .import ? 1 : 0) { name in texts.first { name.hasSuffix($0.key) }?.value.second ?? Sample.genericSecond },
-            detector: FakeDetector(boxes: boxes),
-            library: library,
-            notebooks: ["Notebook 1"],
-            accounts: [
-                ReaderAccount(name: "Claude", status: .notSignedIn, auth: .subscriptionOrKey),
-                ReaderAccount(name: "Codex", status: .signedIn, auth: .cli),
-                ReaderAccount(name: "Ollama", status: .running, auth: .local),
-                ReaderAccount(name: "OpenRouter", status: .noKey, auth: .key),
-            ],
-            demoImports: imports
-        )
+        let main = FakeReader(name: "Claude", delay: .seconds(1.5), failures: 0) { _ in Sample.genericMain }
+        // The second reader starts offline for one read so Import shows the offline state and Retry.
+        let second = FakeReader(name: "Gemma", delay: .seconds(2.5), failures: self == .import ? 1 : 0) { _ in Sample.genericSecond }
+        return AppServices(store: store, location: location, detector: FakeDetector(boxes: boxes),
+                           readers: { Readers(main: main, second: second, mainProvider: .claude, secondProvider: .ollama) },
+                           demoImports: imports)
     }
-}
-
-/// One provider row in Settings › Readers.
-struct ReaderAccount: Identifiable, Hashable, Sendable {
-    enum Status: String, Sendable { case signedIn = "Signed in", notSignedIn = "Not signed in", waiting = "Waiting for browser", running = "Running", noKey = "No key", offline = "Offline" }
-    enum Auth: Sendable { case subscriptionOrKey, cli, key, local }
-    var name: String
-    var status: Status
-    var auth: Auth
-    var id: String { name }
 }
 
 /// A reader that answers from canned synthetic text, optionally offline for its first reads.
@@ -100,8 +162,12 @@ actor FakeReader: Reader {
     }
 }
 
-/// Word boxes recorded when the placeholder pages were drawn, keyed by file name.
+/// Word boxes recorded when the placeholder pages were drawn, keyed by file name; Vision for anything else.
 struct FakeDetector: WordBoxDetector {
     var boxes: [String: [WordBox]]
-    func detect(image: URL) async throws -> [WordBox] { boxes.first { image.lastPathComponent.hasSuffix($0.key) }?.value ?? [] }
+    func detect(image: URL) async throws -> [WordBox] {
+        if let known = boxes.first(where: { image.lastPathComponent.hasSuffix($0.key) }) { return known.value }
+        return try await VisionWordBoxDetector().detect(image: image)
+    }
 }
+#endif

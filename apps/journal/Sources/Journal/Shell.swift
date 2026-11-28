@@ -74,9 +74,11 @@ struct RootView: View {
 struct Sidebar: View {
     @Environment(AppModel.self) private var model
     @FocusState private var focused: Bool
+    @State private var naming = false
+    @State private var newName = ""
 
     private var order: [Section] {
-        [.review, .days, .tasks, .glossary, .importer] + (model.services?.notebooks ?? []).map { .notebook($0) } + [.settings]
+        [.review, .days, .tasks, .glossary, .importer] + model.notebooks.map { .notebook($0) } + [.settings]
     }
 
     var body: some View {
@@ -88,9 +90,15 @@ struct Sidebar: View {
             item(.tasks, icon: "checklist", count: model.load.isReady ? model.openTaskCount : nil)
             item(.glossary, icon: "text.alignleft", count: model.load.isReady && !model.suggestions.isEmpty ? model.suggestions.count : nil)
             item(.importer, icon: "square.and.arrow.down")
-            Text("Notebooks").font(Primer.smallStrong).foregroundStyle(Primer.fgMuted).padding(.horizontal, 8).padding(.top, 16).padding(.bottom, 4)
-            ForEach(model.services?.notebooks ?? [], id: \.self) { name in
-                item(.notebook(name), icon: nil)
+            HStack {
+                Text("Notebooks").font(Primer.smallStrong).foregroundStyle(Primer.fgMuted)
+                Spacer()
+                Button { newName = ""; naming = true } label: { Image(systemName: "plus").font(.system(size: 11, weight: .semibold)) }
+                    .buttonStyle(.primerInvisible).help("New Notebook").accessibilityLabel("New notebook")
+            }
+            .padding(.horizontal, 8).padding(.top, 16).padding(.bottom, 4)
+            ForEach(model.notebooks) { notebook in
+                item(.notebook(notebook), icon: nil)
             }
             Spacer(minLength: 12)
             item(.settings, icon: "gearshape")
@@ -112,6 +120,7 @@ struct Sidebar: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Main")
+        .notebookNamer(isPresented: $naming, name: $newName)
     }
 
     private func item(_ section: Section, icon: String?, count: Int? = nil) -> some View {
@@ -135,6 +144,27 @@ struct Sidebar: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? [.isSelected] : [])
         .accessibilityValue(count.map { "\($0)" } ?? "")
+    }
+}
+
+extension View {
+    /// The New Notebook prompt; new pages go into the notebook it creates.
+    func notebookNamer(isPresented: Binding<Bool>, name: Binding<String>) -> some View {
+        modifier(NotebookNamer(isPresented: isPresented, name: name))
+    }
+}
+
+private struct NotebookNamer: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var isPresented: Bool
+    @Binding var name: String
+
+    func body(content: Content) -> some View {
+        content.alert("New Notebook", isPresented: $isPresented) {
+            TextField("Name", text: $name)
+            Button("Cancel", role: .cancel) {}
+            Button("Create") { model.createNotebook(name) }
+        }
     }
 }
 

@@ -65,26 +65,48 @@ struct Row<Trailing: View>: View {
 
 struct ReadersTab: View {
     @Environment(AppModel.self) private var model
-    @AppStorage("mainReader") private var mainReader = "Claude"
-    @AppStorage("secondReader") private var secondReader = "Gemma 4 31B"
+    @AppStorage(ReaderSettings.main) private var mainReader = Provider.claude.rawValue
+    @AppStorage(ReaderSettings.second) private var secondReader = Provider.ollama.rawValue
+    @AppStorage(ReaderSettings.claudeMode) private var claudeMode = "subscription"
+    @AppStorage(ReaderSettings.claudeModel) private var claudeModel = AnthropicAPIReader.defaultModel
+    @AppStorage(ReaderSettings.claudeFallback) private var claudeFallback = false
     @AppStorage("readOnImport") private var readOnImport = true
     @AppStorage("useGlossary") private var useGlossary = true
     @AppStorage("examplePages") private var examplePages = 3
-    @State private var keyFor: String?
+    @State private var keyFor: Account?
     @State private var key = ""
-
-    private let choices = ["Claude", "Codex", "Gemma 4 31B", "OpenRouter"]
 
     var body: some View {
         VStack(spacing: 20) {
             RowGroup {
-                ForEach(model.accounts) { account in
-                    Row(label: account.name) { accountControls(account) }
+                Row(label: "Claude") {
+                    status(model.accounts[claudeMode == "apiKey" ? .claudeKey : .claudeSubscription])
+                    Menu(claudeMode == "apiKey" ? "API Key" : "Subscription") {
+                        Button("Subscription") { model.signInClaude() }
+                        Button("API Key…") { keyFor = .claudeKey }
+                    }
+                    .fixedSize()
+                }
+                Row(label: "Codex") { status(model.accounts[.codex]) }
+                Row(label: "Ollama") { status(model.accounts[.ollama]) }
+                Row(label: "OpenRouter") {
+                    status(model.accounts[.openRouter])
+                    if model.accounts[.openRouter]?.isReady != true {
+                        Button("Add Key…") { keyFor = .openRouter }.buttonStyle(.primer)
+                    }
                 }
             }
             RowGroup {
-                Row(label: "Main reader") { picker($mainReader, choices) }
-                Row(label: "Second reader") { picker($secondReader, choices + ["None"]) }
+                Row(label: "Main reader") { picker($mainReader, none: false) }
+                modelRow(.main, provider: mainReader)
+                Row(label: "Second reader") { picker($secondReader, none: true) }
+                modelRow(.second, provider: secondReader)
+                if claudeMode == "apiKey", [mainReader, secondReader].contains(Provider.claude.rawValue) {
+                    Row(label: "Claude model") {
+                        TextField("", text: $claudeModel).primerField().frame(width: 200).accessibilityLabel("Claude model")
+                    }
+                    Toggle("Server-side fallback", isOn: $claudeFallback).toggleStyle(PrimerSwitchStyle())
+                }
                 Toggle("Read on import", isOn: $readOnImport).toggleStyle(PrimerSwitchStyle())
                 Toggle("Use glossary", isOn: $useGlossary).toggleStyle(PrimerSwitchStyle())
                 Row(label: "Example pages") {
@@ -92,16 +114,17 @@ struct ReadersTab: View {
                 }
             }
         }
-        .sheet(item: Binding(get: { keyFor.map { KeyTarget(name: $0) } }, set: { keyFor = $0?.name })) { target in
+        .task { await model.refreshAccounts() }
+        .sheet(item: $keyFor) { account in
             VStack(alignment: .leading, spacing: 14) {
-                Text("\(target.name) API Key").font(Primer.bodyStrong).frame(maxWidth: .infinity)
+                Text(account == .openRouter ? "OpenRouter API Key" : "Claude API Key").font(Primer.bodyStrong).frame(maxWidth: .infinity)
                 SecureField("Key", text: $key).primerField().accessibilityLabel("API key")
                 HStack {
                     Spacer()
                     Button("Cancel") { keyFor = nil; key = "" }.buttonStyle(.primer).keyboardShortcut(.cancelAction)
-                    // ponytail: the Keychain write belongs to Readers/; this only flips the row's status.
-                    Button("Save") { setStatus(target.name, .signedIn); keyFor = nil; key = "" }
-                        .buttonStyle(.primerPrimary).keyboardShortcut(.defaultAction).disabled(key.isEmpty)
+                    Button("Save") { model.saveKey(key, for: account); keyFor = nil; key = "" }
+                        .buttonStyle(.primerPrimary).keyboardShortcut(.defaultAction)
+                        .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             .padding(18)
@@ -109,50 +132,99 @@ struct ReadersTab: View {
         }
     }
 
-    @ViewBuilder private func accountControls(_ a: ReaderAccount) -> some View {
-        if a.status != .noKey {
-            StatusDot(color: color(a.status))
-            Text(a.status.rawValue).font(Primer.small).foregroundStyle(Primer.fgMuted)
-        }
-        switch (a.auth, a.status) {
-        case (.subscriptionOrKey, .notSignedIn), (.subscriptionOrKey, .offline):
-            Menu("Sign In…") {
-                Button("Subscription") { setStatus(a.name, .waiting) }
-                Button("API Key…") { keyFor = a.name }
-            }
-            .fixedSize()
-        case (.key, .noKey), (.key, .offline):
-            Button("Add Key…") { keyFor = a.name }.buttonStyle(.primer)
-        default:
-            EmptyView()
+    /// Ollama picks an installed model; OpenRouter takes a model ID.
+    @ViewBuilder private func modelRow(_ role: ReaderRole, provider: String) -> some View {
+        switch Provider(rawValue: provider) {
+        case .ollama: OllamaModelRow(key: ReaderSettings.ollamaModel(role), models: model.ollamaModels)
+        case .openRouter: OpenRouterModelRow(key: ReaderSettings.openRouterModel(role))
+        default: EmptyView()
         }
     }
 
-    private func picker(_ value: Binding<String>, _ options: [String]) -> some View {
-        Picker("", selection: value) { ForEach(options, id: \.self) { Text($0).tag($0) } }
-            .labelsHidden().fixedSize()
+    @ViewBuilder private func status(_ s: ReaderStatus?) -> some View {
+        if let s {
+            if s != .noKey { StatusDot(color: color(s)) }
+            Text(text(s)).font(Primer.small).foregroundStyle(Primer.fgMuted).help(detail(s))
+        } else {
+            ProgressView().controlSize(.small)
+        }
     }
 
-    private func color(_ s: ReaderAccount.Status) -> Color {
+    private func picker(_ value: Binding<String>, none: Bool) -> some View {
+        Picker("", selection: value) {
+            ForEach(Provider.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+            if none { Text("None").tag(ReaderSettings.none) }
+        }
+        .labelsHidden().fixedSize()
+    }
+
+    private func text(_ s: ReaderStatus) -> String {
+        switch s {
+        case .signedIn: "Signed in"
+        case .notSignedIn: "Not signed in"
+        case .waitingForBrowser: "Waiting for browser"
+        case .running: "Running"
+        case .noKey: "No key"
+        case .notInstalled: "Not installed"
+        case .offline: "Offline"
+        }
+    }
+
+    private func detail(_ s: ReaderStatus) -> String {
+        switch s {
+        case let .running(version): "Version \(version)"
+        case let .offline(reason): reason
+        default: ""
+        }
+    }
+
+    private func color(_ s: ReaderStatus) -> Color {
         switch s {
         case .signedIn, .running: Primer.successFg
-        case .waiting: Primer.attentionDot
+        case .waitingForBrowser: Primer.attentionDot
         case .offline: Primer.dangerFg
-        case .notSignedIn, .noKey: Primer.borderDefault
+        case .notSignedIn, .noKey, .notInstalled: Primer.borderDefault
         }
     }
+}
 
-    private func setStatus(_ name: String, _ status: ReaderAccount.Status) {
-        if let i = model.accounts.firstIndex(where: { $0.name == name }) { model.accounts[i].status = status }
+extension Account: Identifiable { var id: Self { self } }
+
+private struct OllamaModelRow: View {
+    @AppStorage private var model: String
+    let models: [String]
+
+    init(key: String, models: [String]) {
+        _model = AppStorage(wrappedValue: ReaderSettings.defaultOllamaModel, key)
+        self.models = models
     }
 
-    private struct KeyTarget: Identifiable { var name: String; var id: String { name } }
+    var body: some View {
+        Row(label: "Model") {
+            Picker("", selection: $model) {
+                ForEach(models.contains(model) ? models : [model] + models, id: \.self) { Text($0).tag($0) }
+            }
+            .labelsHidden().fixedSize()
+        }
+    }
+}
+
+private struct OpenRouterModelRow: View {
+    @AppStorage private var model: String
+
+    init(key: String) { _model = AppStorage(wrappedValue: "", key) }
+
+    var body: some View {
+        Row(label: "Model") {
+            TextField("vendor/model", text: $model).primerField().frame(width: 200).accessibilityLabel("OpenRouter model")
+        }
+    }
 }
 
 struct JournalTab: View {
     @Environment(AppModel.self) private var model
-    @AppStorage("notebook") private var notebook = "Notebook 1"
-    @State private var notice: String?
+    @State private var naming = false
+    @State private var newName = ""
 
     var body: some View {
         VStack(spacing: 20) {
@@ -162,7 +234,7 @@ struct JournalTab: View {
                     Crop(page: first.page, line: first.line).frame(width: 96, height: 34)
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Unknown mark").font(Primer.bodyStrong)
-                        Text("\(unknown.count) \(unknown.count == 1 ? "line" : "lines") · page \(first.page.order)").font(Primer.small).foregroundStyle(Primer.attentionText)
+                        Text("\(model.unknownMarkCount) \(model.unknownMarkCount == 1 ? "line" : "lines") · page \(first.page.order)").font(Primer.small).foregroundStyle(Primer.attentionText)
                     }
                     Spacer()
                     Button("Name It…") { model.newSignifierFromUnknown() }.buttonStyle(.primer)
@@ -208,30 +280,35 @@ struct JournalTab: View {
                     .labelsHidden().fixedSize()
                 }
                 Row(label: "Notebook") {
-                    // ponytail: notebooks are names only; JournalCore has no notebook on PageRecord yet.
-                    Picker("", selection: $notebook) { ForEach(model.services?.notebooks ?? [], id: \.self) { Text($0).tag($0) } }
-                        .labelsHidden().fixedSize()
+                    Menu(model.currentNotebook?.name ?? "") {
+                        ForEach(model.notebooks) { n in Button(n.name) { model.setNotebook(n.id) } }
+                        Divider()
+                        Button("New…") { newName = ""; naming = true }
+                    }
+                    .fixedSize()
                 }
             }
         }
+        .notebookNamer(isPresented: $naming, name: $newName)
     }
 }
 
-/// A crop of the photo around a line's first word, for unknown marks.
+/// The photo around a line's start mark, for unknown marks.
 struct Crop: View {
     @Environment(AppModel.self) private var model
     let page: PageRecord
     let line: Int
     @State private var image: NSImage?
+    @State private var rect: NormalizedRect?
 
     var body: some View {
         Group {
-            if let image, let r = model.box(page: page.id, line: line) {
+            if let image, let r = rect {
                 GeometryReader { geo in
                     let scale = geo.size.height / max(r.height * image.size.height, 1)
                     Image(nsImage: image).resizable()
                         .frame(width: image.size.width * scale, height: image.size.height * scale)
-                        .offset(x: -r.x * image.size.width * scale + 4, y: -r.y * image.size.height * scale)
+                        .offset(x: -r.x * image.size.width * scale, y: -r.y * image.size.height * scale)
                 }
             } else {
                 Primer.canvasDefault
@@ -240,7 +317,10 @@ struct Crop: View {
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Primer.borderDefault))
         .accessibilityLabel("Mark from page \(page.order)")
-        .task(id: page.id) { image = model.imageURL(page).flatMap(NSImage.init(contentsOf:)) }
+        .task(id: page.id) {
+            image = model.imageURL(page).flatMap(NSImage.init(contentsOf:))
+            rect = await model.markRect(page: page.id, line: line)
+        }
     }
 }
 
@@ -320,7 +400,7 @@ struct SignifierSheet: View {
                 .padding(.top, -4)
             }
             if draft.fromUnknown {
-                Toggle("Update \(unknown.count) past \(unknown.count == 1 ? "line" : "lines")", isOn: $draft.updatePast).font(.system(size: 13))
+                Toggle("Update \(model.unknownMarkCount) past \(model.unknownMarkCount == 1 ? "line" : "lines")", isOn: $draft.updatePast).font(.system(size: 13))
             }
             if confirmDelete, let s = draft.original {
                 Text("Lines with \(s.symbol) become notes.").font(.system(size: 13))
@@ -377,7 +457,10 @@ struct StorageTab: View {
         RowGroup {
             Row(label: "Library") {
                 Text(size ?? "…").font(Primer.small).foregroundStyle(Primer.fgMuted)
-                Button("Show") { if let url = model.services?.library { NSWorkspace.shared.activateFileViewerSelecting([url]) } }.buttonStyle(.primer)
+                Button("Show in Finder") {
+                    if let folder = model.services?.location.folder { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+                }
+                .buttonStyle(.primer)
             }
             Toggle("Keep original photos", isOn: $keepOriginals).toggleStyle(PrimerSwitchStyle())
             Row(label: "Backup") {
@@ -396,26 +479,20 @@ struct StorageTab: View {
             }
             Row(label: "Export") {
                 Menu("Export") {
-                    Button("Markdown…") { Exporter.markdown(model.days, profile: model.profile, name: "Journal") }
-                    Button("PDF…") { Exporter.pdf(model.days, profile: model.profile, name: "Journal") }
-                    Button("Archive…") { archive() }
+                    Button("Markdown…") { Exporter.markdownFiles(model.days) }.disabled(model.days.isEmpty)
+                    Button("PDF…") { Exporter.pdf(model.days, profile: model.profile, name: "Journal") }.disabled(model.days.isEmpty)
+                    Button("Archive…") { archive() }.disabled(!(model.services?.store is SQLiteStore))
                 }
                 .fixedSize()
-                .disabled(model.days.isEmpty)
             }
         }
         .task {
-            if let url = model.services?.library { size = await Self.folderSize(url) }
+            if let location = model.services?.location {
+                let bytes = await Task.detached { (try? location.sizeOnDisk()) ?? 0 }.value
+                size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+            }
             backup = await Self.timeMachineConfigured()
         }
-    }
-
-    private static func folderSize(_ url: URL) async -> String {
-        let bytes = await Task.detached {
-            let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey])?.allObjects as? [URL] ?? []
-            return files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
-        }.value
-        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 
     /// `tmutil destinationinfo` lists configured backup disks.
@@ -434,14 +511,21 @@ struct StorageTab: View {
         }.value
     }
 
+    /// A consistent copy of the library (database snapshot, photos, crops) in a new folder.
     private func archive() {
-        guard let library = model.services?.library else { return }
-        Exporter.save(name: "Journal", ext: "zip") { url in
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-            p.arguments = ["-c", "-k", "--keepParent", library.path, url.path]
-            try p.run()
-            p.waitUntilExit()
+        guard let store = model.services?.store as? SQLiteStore, let location = model.services?.location else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Journal Archive"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            do {
+                // The panel already asked before replacing; the old copy goes to the Trash.
+                if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.trashItem(at: url, resultingItemURL: nil) }
+                try await store.archive(library: location, to: url)
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            } catch {
+                model.error = AppModel.message(error)
+            }
         }
     }
 }
