@@ -20,6 +20,11 @@
       "executor": "nx:run-commands",
       "cache": false,
       "options": { "cwd": "apps/journal", "command": "bash scripts/bundle.sh" }
+    },
+    "run": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "cwd": "apps/journal", "command": "bash scripts/bundle.sh && open build/Journal.app" }
     }
   }
 }

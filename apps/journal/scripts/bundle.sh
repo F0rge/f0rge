@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Builds a release Journal.app in apps/journal/build, ad-hoc signed, for running on this Mac.
+# Builds a release Journal.app in apps/journal/build, signed with the hardened runtime, for running on this Mac.
+# Signs ad-hoc by default. An ad-hoc signature changes with every build, so macOS asks for Keychain access
+# again; set CODESIGN_IDENTITY to a stable local identity (`security find-identity -p codesigning`) to avoid that.
+# No entitlements: spawning the reader CLIs and outgoing network need none, and Continuity Camera hands
+# over images without the app opening the camera.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # The one version source is JournalCore.version.
 version=$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' Sources/JournalCore/JournalCore.swift)
-[[ -n "$version" ]] || { echo "JournalCore.version not found" >&2; exit 1; }
+[[ -n "$version" && "$version" != *$'\n'* ]] || { echo "expected exactly one JournalCore.version" >&2; exit 1; }
 
 scripts/swift.sh build -c release
 bin=$(scripts/swift.sh build -c release --show-bin-path)
@@ -32,5 +36,5 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-codesign --force --deep -s - "$app"
+codesign --force --options runtime -s "${CODESIGN_IDENTITY:--}" "$app"
 echo "Built $PWD/$app ($version)"
