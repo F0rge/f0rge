@@ -34,7 +34,17 @@ An invoice's balance counted payments only, while its credit note credits accoun
 
 ## Checks for the owner
 
-Read-only. Run them as a role that can see every team, or per team with `app.tenant_id` set. Nobody has run them against production.
+Read-only. Nobody has run them against production.
+
+Run them per team, as the runtime role or the table owner, inside a read-only transaction with the team set. Row-level security is forced, so without the team set even the owner sees no rows, and an empty result would wrongly look like "nothing to report". A superuser or BYPASSRLS role is not needed and should not be used.
+
+```sql
+BEGIN TRANSACTION READ ONLY;
+SELECT set_config('app.tenant_id', '<team uuid>', false);
+SELECT count(*) FROM tax_invoices;  -- must be above zero, or the team is not set and the checks below see nothing
+-- one of the checks below
+ROLLBACK;
+```
 
 Each query starts with this CTE: storefront refunds that debited account 1200 against an invoice, the same rows the migration's refund step uses.
 
