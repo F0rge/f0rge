@@ -1,0 +1,99 @@
+import Foundation
+
+/// A page whose transcript has been reviewed, in journal order.
+public struct ReviewedPage: Sendable, Hashable {
+    public var id: PageID
+    public var type: PageType
+    public var page: ParsedPage
+
+    public init(id: PageID, type: PageType, page: ParsedPage) {
+        self.id = id
+        self.type = type
+        self.page = page
+    }
+}
+
+/// A paragraph: one entry with its continuation lines joined.
+public struct Entry: Sendable, Hashable, Codable {
+    public var modifiers: [String]
+    public var signifier: String?
+    public var text: String
+
+    public init(modifiers: [String] = [], signifier: String? = nil, text: String) {
+        self.modifiers = modifiers
+        self.signifier = signifier
+        self.text = text
+    }
+
+    public var rendered: String {
+        (modifiers + [signifier].compactMap { $0 } + [text]).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+}
+
+/// One note: a journal day, a monthly review page or an undated page.
+public struct JournalDocument: Sendable, Hashable, Codable, Identifiable {
+    public enum Kind: Sendable, Hashable, Codable {
+        case day(JournalDate)
+        case monthlyReview
+        /// An undated page, or daily lines written before the first heading.
+        case undated
+    }
+
+    /// Stable across re-assembly: the first page and line the document starts at.
+    public var id: String
+    public var kind: Kind
+    public var pageIDs: [PageID]
+    public var entries: [Entry]
+
+    public init(id: String, kind: Kind, pageIDs: [PageID], entries: [Entry]) {
+        self.id = id
+        self.kind = kind
+        self.pageIDs = pageIDs
+        self.entries = entries
+    }
+
+    /// Paragraphs, one per entry, signifiers kept.
+    public var text: String { entries.map(\.rendered).joined(separator: "\n") }
+
+    /// Cuts days at date headings across page boundaries; a repeated heading for the same day
+    /// continues it. Monthly-review and undated pages each become their own document.
+    // ponytail: no de-hyphenation when a word is split across lines; joined with a space.
+    public static func assemble(_ pages: [ReviewedPage]) -> [JournalDocument] {
+        var docs: [JournalDocument] = []
+        var current: Int?
+
+        func add(_ line: ParsedLine, to d: Int, page: PageID) {
+            if !docs[d].pageIDs.contains(page) { docs[d].pageIDs.append(page) }
+            if line.kind == .continuation, !docs[d].entries.isEmpty {
+                docs[d].entries[docs[d].entries.count - 1].text += line.text.isEmpty ? "" : " " + line.text
+            } else {
+                docs[d].entries.append(Entry(modifiers: line.modifiers, signifier: line.signifier, text: line.text))
+            }
+        }
+
+        for p in pages {
+            guard p.type == .daily else {
+                docs.append(JournalDocument(id: "\(p.id.uuidString):0", kind: p.type == .monthlyReview ? .monthlyReview : .undated, pageIDs: [p.id], entries: []))
+                for line in p.page.lines { add(line, to: docs.count - 1, page: p.id) }
+                continue
+            }
+            for (i, line) in p.page.lines.enumerated() {
+                if line.kind == .heading, let date = line.date {
+                    if let c = current, docs[c].kind == .day(date) {
+                        if !docs[c].pageIDs.contains(p.id) { docs[c].pageIDs.append(p.id) }
+                    } else {
+                        docs.append(JournalDocument(id: "\(p.id.uuidString):\(i)", kind: .day(date), pageIDs: [p.id], entries: []))
+                        current = docs.count - 1
+                    }
+                    continue
+                }
+                if current == nil {
+                    docs.append(JournalDocument(id: "\(p.id.uuidString):\(i)", kind: .undated, pageIDs: [p.id], entries: []))
+                    current = docs.count - 1
+                }
+                add(line, to: current!, page: p.id)
+            }
+        }
+        return docs
+    }
+}
