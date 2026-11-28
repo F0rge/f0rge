@@ -1,10 +1,11 @@
 "use client";
 
-import { Button, InlineNotification, Stack, Tag } from "@carbon/react";
+import { Button, Stack, Tag } from "@carbon/react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { ErrorNotice } from "@/components/error-notice";
 import {
   RecordDetail,
   RecordDetails,
@@ -100,15 +101,7 @@ function QuotesContent() {
 
   return (
     <Stack gap={6}>
-      {error ? (
-        <InlineNotification
-          kind="error"
-          title="Error"
-          subtitle={error}
-          onCloseButtonClick={() => setError(null)}
-          lowContrast
-        />
-      ) : null}
+      <ErrorNotice error={error} onClose={() => setError(null)} />
       <RecordWorkspace<QuoteListItem>
         adapter={adapter}
         onCreate={canMutate ? () => router.push("/quotes/new") : undefined}

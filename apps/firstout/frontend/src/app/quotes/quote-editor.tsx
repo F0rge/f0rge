@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { ActionModal, StockLocationFields, type StockChoice } from "@/app/orders/order-dialogs";
 import { CartEditor, mergeCartBySku, type CartLine } from "@/components/cart-editor";
+import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import {
   acceptQuote,
@@ -39,7 +40,14 @@ import { useAuth } from "@/lib/auth";
 import { quantityRuleRefusal, type QuantityRuleRefusal } from "@/lib/sale-quantity-rule";
 import { referenceQueries, useSaleReference } from "@/lib/queries";
 import { anyLineBlocked, mayBePriced } from "@/lib/sale-preview";
-import { defaultValidUntil, isQuoteOpen, quoteActions, quoteState, quoteStateInfo } from "@/lib/quote-state";
+import {
+  acceptedQuoteOrderLink,
+  defaultValidUntil,
+  isQuoteOpen,
+  quoteActions,
+  quoteState,
+  quoteStateInfo,
+} from "@/lib/quote-state";
 import { rememberedColleague } from "@/lib/sales-staff";
 
 const WALK_IN_CUSTOMER_NAME = "Walk-in customer";
@@ -282,7 +290,7 @@ function QuoteForm({
         </div>
         <div className="firstout-catalogue-actions">
           {quote && editable && (
-            <Button kind="danger--ghost" renderIcon={TrashCan} disabled={saving} onClick={() => setDeleteOpen(true)}>
+            <Button kind="danger--ghost" renderIcon={TrashCan} disabled={saving} onClick={() => { setError(null); setDeleteOpen(true); }}>
               Delete
             </Button>
           )}
@@ -302,7 +310,7 @@ function QuoteForm({
             </Button>
           )}
           {actions.cancel && (
-            <Button kind="danger--ghost" renderIcon={Close} disabled={saving} onClick={() => setCancelOpen(true)}>
+            <Button kind="danger--ghost" renderIcon={Close} disabled={saving} onClick={() => { setError(null); setCancelOpen(true); }}>
               Cancel quote
             </Button>
           )}
@@ -313,7 +321,7 @@ function QuoteForm({
           )}
           {actions.accept && (
             <Button kind="tertiary" renderIcon={Checkmark} disabled={saving || (dirty && !valid)}
-              onClick={() => void withSaved(() => setAcceptOpen(true))}>
+              onClick={() => void withSaved(() => { setError(null); setAcceptOpen(true); })}>
               Accept
             </Button>
           )}
@@ -332,7 +340,7 @@ function QuoteForm({
       </div>
 
       {error && (
-        <InlineNotification kind="error" title="Error" subtitle={error} onCloseButtonClick={() => setError(null)} lowContrast />
+        <ErrorNotice error={error} onClose={() => setError(null)} />
       )}
 
       {quote && !isQuoteOpen(quote) ? (
@@ -349,8 +357,9 @@ function QuoteForm({
             subtitle="It can't be edited or deleted. Duplicate it to quote again."
           />
           {quote.status === "accepted" && (
-            // ponytail: the API does not link a quote to its sales order; find it in the list.
-            <div><Button kind="tertiary" href="/orders">Find it in Orders</Button></div>
+            <div>
+              <Button kind="tertiary" href={acceptedQuoteOrderLink(quote).href}>{acceptedQuoteOrderLink(quote).label}</Button>
+            </div>
           )}
           {quote.converted_invoice_id && (
             <div>

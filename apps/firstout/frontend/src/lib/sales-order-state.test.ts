@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { depositProblem, salesOrderActions, zarToMinorUnits } from "./sales-order-state";
+import { depositProblem, remainingOnOrder, salesOrderActions, zarToMinorUnits } from "./sales-order-state";
 
 const staff = { permissions: ["sales.orders"] };
 const order = { status: "open" as const, is_archive: false, balance: "1000.00", invoice_id: null };
@@ -46,5 +46,19 @@ describe("deposit amount", () => {
     expect(depositProblem("100.01", "100.00")).toMatch(/more than/);
     expect(depositProblem("100", "100.00")).toBeNull();
     expect(depositProblem("0.01", "100.00")).toBeNull();
+  });
+});
+
+describe("remaining on the order", () => {
+  it("hands the remainder to the invoice once invoiced", () => {
+    expect(remainingOnOrder({ status: "open", balance: "2200.00" })).toBe("2200.00");
+    expect(remainingOnOrder({ status: "awaiting_stock", balance: "50.00" })).toBe("50.00");
+    expect(remainingOnOrder({ status: "invoiced", balance: "2200.00" })).toBeNull();
+    expect(remainingOnOrder({ status: "cancelled", balance: "2200.00" })).toBeNull();
+  });
+
+  it("offers no deposit on an invoiced order that the API still reports a balance for", () => {
+    expect(salesOrderActions({ ...order, status: "invoiced", balance: "2200.00", invoice_id: "inv" }, staff).addDeposit)
+      .toBe(false);
   });
 });

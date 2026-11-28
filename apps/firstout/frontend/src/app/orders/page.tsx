@@ -29,7 +29,6 @@ import {
   ApiError,
   canMutateDeliveries,
   canMutateOrders,
-  cancelSalesOrder,
   createPick,
   formatZarAmount,
   getSalesOrder,
@@ -39,15 +38,15 @@ import {
   retryStorefrontHandoff,
   requestStorefrontRefund,
   updateStorefrontCollectionStatus,
-  remainderInvoiceSalesOrder,
   type SalesOrderListItem,
   type StorefrontRefund,
   type StorefrontHandoff,
   type StorefrontRefundStatus,
 } from "@/lib/api";
+import { ErrorNotice } from "@/components/error-notice";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
-import { zarToMinorUnits } from "@/lib/sales-order-state";
+import { remainingOnOrder, zarToMinorUnits } from "@/lib/sales-order-state";
 import { formatSourceAmount } from "@/lib/source-history";
 
 import { ConfirmOrderModal } from "./order-dialogs";
@@ -105,7 +104,6 @@ export default function OrdersPage() {
   const [refundCancelOrder, setRefundCancelOrder] = useState(false);
   const [refundSaving, setRefundSaving] = useState(false);
   const [refundIdempotencyKey, setRefundIdempotencyKey] = useState("");
-  const [refundError, setRefundError] = useState<string | null>(null);
   const refundViewSequence = useRef(0);
   const activeRefundHandoffId = useRef<string | null>(null);
 
@@ -143,7 +141,7 @@ export default function OrdersPage() {
     setRefundMethod("amount");
     setRefundCancelOrder(false);
     setRefundStatus(null);
-    setRefundError(null);
+    setError(null);
     setRefundIdempotencyKey(crypto.randomUUID());
     void getStorefrontRefundStatus(handoff.id)
       .then((status) => {
@@ -153,7 +151,7 @@ export default function OrdersPage() {
       })
       .catch((err) => {
         if (refundViewSequence.current === sequence && activeRefundHandoffId.current === handoff.id) {
-          setRefundError(err instanceof Error ? err.message : "Could not load refund balance");
+          setError(err instanceof Error ? err.message : "Could not load refund balance");
         }
       });
   };
@@ -163,7 +161,7 @@ export default function OrdersPage() {
     activeRefundHandoffId.current = null;
     setRefundHandoff(null);
     setRefundStatus(null);
-    setRefundError(null);
+    setError(null);
   };
 
   const submitRefund = async () => {
@@ -181,7 +179,7 @@ export default function OrdersPage() {
       (refundCancelOrder && amountMinor !== refundStatus.available_refund_minor) ||
       (refundMethod === "lines" && !lineRefund.valid)) return;
     setRefundSaving(true);
-    setRefundError(null);
+    setError(null);
     try {
       const request = {
         idempotency_key: refundIdempotencyKey,
@@ -193,7 +191,7 @@ export default function OrdersPage() {
         result = await requestStorefrontRefund(handoffId, request);
       } catch (err) {
         if (isCurrentView()) {
-          setRefundError(err instanceof ApiError ? err.message : "Refund request could not be submitted");
+          setError(err instanceof ApiError ? err.message : "Refund request could not be submitted");
         }
         return;
       }
@@ -208,7 +206,7 @@ export default function OrdersPage() {
             ...current,
             items: current.items.some((item) => item.id === result.id) ? current.items : [...current.items, result],
           } : current);
-          setRefundError("Refund request was accepted, but its balance could not be refreshed. Reopen this handoff to reload its status. The current request key keeps a repeat submission of the same details idempotent.");
+          setError("Refund request was accepted, but its balance could not be refreshed. Reopen this handoff to reload its status. The current request key keeps a repeat submission of the same details idempotent.");
         }
         return;
       }
@@ -220,7 +218,7 @@ export default function OrdersPage() {
       setRefundIdempotencyKey(crypto.randomUUID());
     } catch (err) {
       if (isCurrentView()) {
-        setRefundError(err instanceof ApiError ? err.message : "Refund request could not be submitted");
+        setError(err instanceof ApiError ? err.message : "Refund request could not be submitted");
       }
     } finally {
       setRefundSaving(false);
@@ -249,7 +247,9 @@ export default function OrdersPage() {
         items: order.items_label,
         total_inc_vat: formatSourceAmount(order.total_inc_vat, order),
         amount_paid: formatSourceAmount(order.amount_paid, order),
-        balance: formatSourceAmount(order.balance, order),
+        balance: order.status === "invoiced"
+          ? "On the invoice"
+          : remainingOnOrder(order) === null ? "—" : formatSourceAmount(order.balance, order),
         status: order.is_archive ? `${order.status} · Imported history` : order.status,
         actions: "",
       })),
@@ -258,7 +258,7 @@ export default function OrdersPage() {
 
   return (
     <Stack gap={5}>
-      {error ? <InlineNotification kind="error" title={error} hideCloseButton /> : null}
+      <ErrorNotice error={error} onClose={() => setError(null)} />
       <h1>Sales orders</h1>
       {orders.some((order) => order.is_archive) ? (
         <InlineNotification
@@ -403,10 +403,11 @@ export default function OrdersPage() {
                           ) : cell.info.header === "actions" && order && canMutate ? (
                             <Stack gap={2} orientation="horizontal">
                               {order.status === "draft" ? (
-                                <Button size="sm" onClick={() => setConfirmRow(order)}>
+                                <Button size="sm" onClick={() => { setError(null); setConfirmRow(order); }}>
                                   Confirm
                                 </Button>
                               ) : null}
+                              {/* Deposits, invoice and cancel live on the order page, in dialogs. */}
                               {order.status === "open" || order.status === "awaiting_stock" ? (
                                 <>
                                   <Button
@@ -437,32 +438,6 @@ export default function OrdersPage() {
                                     }
                                   >
                                     Create picks
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    kind="tertiary"
-                                    onClick={() =>
-                                      void remainderInvoiceSalesOrder(order.id)
-                                        .then(loadOrders)
-                                        .catch((err) =>
-                                          setError(err instanceof ApiError ? err.message : "Invoice failed"),
-                                        )
-                                    }
-                                  >
-                                    Remainder invoice
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    kind="ghost"
-                                    onClick={() =>
-                                      void cancelSalesOrder(order.id)
-                                        .then(loadOrders)
-                                        .catch((err) =>
-                                          setError(err instanceof ApiError ? err.message : "Cancel failed"),
-                                        )
-                                    }
-                                  >
-                                    Cancel
                                   </Button>
                                 </>
                               ) : null}
@@ -509,8 +484,7 @@ export default function OrdersPage() {
         onRequestSubmit={() => void submitRefund()}
       >
         <Stack gap={4}>
-          {refundError ? <InlineNotification kind="error" title={refundError} hideCloseButton /> : null}
-          {!refundStatus && !refundError ? <p role="status">Loading captured and reserved refund balance…</p> : null}
+          {!refundStatus && !error ? <p role="status">Loading captured and reserved refund balance…</p> : null}
           {refundStatus ? <>
             <p>Captured: {formatZarAmount((refundStatus.captured_amount_minor / 100).toFixed(2))}</p>
             <p>Already refunded: {formatZarAmount((refundStatus.confirmed_refund_minor / 100).toFixed(2))}</p>

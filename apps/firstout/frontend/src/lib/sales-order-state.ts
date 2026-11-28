@@ -38,3 +38,20 @@ export function depositProblem(amount: string, balance: string): string | null {
   if (cents > minor(balance)) return "That is more than the amount still owed on this order.";
   return null;
 }
+
+/**
+ * What is still owed on the order itself. Once invoiced the remainder moves to the tax
+ * invoice (the API's `balance` still reports it), and a cancelled order owes nothing.
+ */
+export function remainingOnOrder(order: Pick<SalesOrder, "status" | "balance">): string | null {
+  return order.status === "invoiced" || order.status === "cancelled" ? null : order.balance;
+}
+
+/**
+ * PENDING API FIELD `invoice_number` on SalesOrderResponse. When the generated types have it:
+ *   return order.invoice_number ? `Open ${order.invoice_number}` : "Open invoice";
+ */
+export function invoiceLinkLabel(order: Pick<SalesOrder, "invoice_id">): string {
+  void order;
+  return "Open invoice";
+}

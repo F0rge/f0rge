@@ -19,6 +19,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 
+import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import { SkuLink } from "@/components/sku-link";
 import {
@@ -31,7 +32,7 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { referenceQueries } from "@/lib/queries";
-import { depositProblem, salesOrderActions } from "@/lib/sales-order-state";
+import { depositProblem, invoiceLinkLabel, remainingOnOrder, salesOrderActions } from "@/lib/sales-order-state";
 import { formatSourceAmount } from "@/lib/source-history";
 
 import { ActionModal, ConfirmOrderModal } from "../order-dialogs";
@@ -58,7 +59,7 @@ export default function SalesOrderPage() {
     return (
       <Stack gap={5}>
         <h1 className="cds--type-heading-05">Sales order</h1>
-        <InlineNotification kind="error" title="Could not load the sales order" subtitle={query.error.message} hideCloseButton lowContrast />
+        <ErrorNotice title="Could not load the sales order" error={query.error.message || "Something went wrong."} />
         <div><Button kind="tertiary" href="/orders">Back to orders</Button></div>
       </Stack>
     );
@@ -79,6 +80,7 @@ export default function SalesOrderPage() {
     await client.invalidateQueries({ queryKey: ["sales-orders"], exact: false });
   };
   const problem = depositProblem(amount, order.balance);
+  const remaining = remainingOnOrder(order);
   const unheldLines = order.lines.filter((line) => line.held_qty < line.qty).length;
 
   return (
@@ -104,7 +106,9 @@ export default function SalesOrderPage() {
             </Button>
           )}
           {actions.invoice && <Button onClick={() => setDialog("invoice")}>Invoice</Button>}
-          {order.invoice_id && <Button kind="tertiary" href={`/invoices/${order.invoice_id}`}>Open invoice</Button>}
+          {order.invoice_id && (
+            <Button kind="tertiary" href={`/invoices/${order.invoice_id}`}>{invoiceLinkLabel(order)}</Button>
+          )}
         </div>
       </div>
 
@@ -117,6 +121,10 @@ export default function SalesOrderPage() {
           subtitle={`${unheldLines} line${unheldLines === 1 ? "" : "s"} could not be held at ${order.location_name ?? "the order's location"}. Receive or transfer stock there before invoicing; the invoice issues those lines from it.`}
         />
       )}
+      {order.status === "invoiced" && (
+        <InlineNotification kind="info" lowContrast hideCloseButton title="Invoiced"
+          subtitle={`The ${money(order.amount_paid)} in deposits was applied to the tax invoice. Anything still owed is collected on the invoice, not here.`} />
+      )}
       {order.status === "draft" && (
         <InlineNotification kind="info" lowContrast hideCloseButton title="Draft order"
           subtitle="Confirm it to choose the location and hold stock. Deposits and the invoice come after." />
@@ -128,8 +136,19 @@ export default function SalesOrderPage() {
         <div className="firstout-sale-summary__row firstout-sale-summary__row--total">
           <dt>Total incl. VAT</dt><dd>{money(order.total_inc_vat)}</dd>
         </div>
-        <div className="firstout-sale-summary__row"><dt>Paid to date</dt><dd>{money(order.amount_paid)}</dd></div>
-        <div className="firstout-sale-summary__row"><dt>Remaining</dt><dd>{money(order.balance)}</dd></div>
+        <div className="firstout-sale-summary__row">
+          <dt>{order.status === "invoiced" ? "Deposits taken" : "Paid to date"}</dt><dd>{money(order.amount_paid)}</dd>
+        </div>
+        {remaining !== null && (
+          <div className="firstout-sale-summary__row"><dt>Remaining</dt><dd>{money(remaining)}</dd></div>
+        )}
+        {order.status === "invoiced" && order.invoice_id && (
+          // The API's balance still reports the remainder; it is owed on the tax invoice now.
+          <div className="firstout-sale-summary__row">
+            <dt>Still owed</dt>
+            <dd><a className="cds--link" href={`/invoices/${order.invoice_id}`}>See the invoice</a></dd>
+          </div>
+        )}
       </dl>
 
       <section aria-labelledby="order-lines-heading">
