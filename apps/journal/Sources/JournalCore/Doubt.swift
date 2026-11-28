@@ -10,11 +10,13 @@ public enum DoubtReason: Sendable, Hashable, Codable {
     case signifierDisagreement(main: String, second: String)
     /// The main reader wrote `¿`.
     case unknownSignifier
-    /// A heading with an impossible month or day.
+    /// A heading with an impossible month or day. Also a line that looks like a date heading (a date-like token, maybe
+    /// with a weekday) but did not parse as one, so it does not start a day: check it or the day merges into the one above.
     case invalidDate
     /// A heading earlier than the previous heading on this page or the previous page.
     case dateBeforePrevious(JournalDate)
-    /// The second reader has a line the main reader lacks; it sits before `line`.
+    /// The second reader has a line the main reader lacks; it sits before `line`. After the main reading's last line,
+    /// `line` is the main page's line count (0 when the main page is empty).
     case missingLine(second: String)
     /// A known misreading of a glossary term (mode `highlight`).
     case glossaryMisread(term: String)
@@ -22,8 +24,8 @@ public enum DoubtReason: Sendable, Hashable, Codable {
     case glossaryNearMatch(term: String)
 }
 
-/// A highlighted span in the main reading. Line-level reasons (signifiers, missing line)
-/// use the empty range `0..<0`; a word only the second reader saw uses an empty range at its position.
+/// A highlighted span in the main reading. Line-level reasons (signifiers, missing line, and `unclear` for a
+/// `·[?]` mark) use the empty range `0..<0`; a word only the second reader saw uses an empty range at its position.
 public struct DoubtFlag: Sendable, Hashable, Codable {
     public var line: Int
     public var tokens: Range<Int>
@@ -98,7 +100,8 @@ extension DoubtFlag {
         case .signifierDisagreement, .unknownSignifier: .mark
         case .missingLine: .insertLine
         case .disagreement: tokens.isEmpty ? .insertWords : .words
-        case .unclear, .invalidDate, .dateBeforePrevious, .glossaryMisread, .glossaryNearMatch: .words
+        case .unclear: tokens.isEmpty ? .mark : .words
+        case .invalidDate, .dateBeforePrevious, .glossaryMisread, .glossaryNearMatch: .words
         }
     }
 
@@ -124,8 +127,8 @@ public struct PageReview: Sendable, Hashable {
 public enum Doubt {
     /// The full pipeline for a freshly read page: glossary fixes on both readings, then all flags.
     public static func review(main: ParsedPage, second: ParsedPage?, glossary: Glossary, previousHeading: JournalDate? = nil) -> PageReview {
-        let fixedMain = glossary.apply(to: main)
-        let fixedSecond = second.map { glossary.apply(to: $0).page }
+        let fixedMain = glossary.apply(to: main, previousHeading: previousHeading)
+        let fixedSecond = second.map { glossary.apply(to: $0, previousHeading: previousHeading).page }
         let flags = Self.flags(main: fixedMain.page, second: fixedSecond, previousHeading: previousHeading) + fixedMain.flags
         return PageReview(page: fixedMain.page, fixes: fixedMain.fixes, flags: flags.sorted(by: order))
     }
@@ -161,6 +164,12 @@ public enum Doubt {
         for (i, line) in a.enumerated() where line.signifier == JournalProfile.unknownSymbol {
             flags.append(DoubtFlag(line: i, tokens: 0..<0, reason: .unknownSignifier))
         }
+        for (i, line) in a.enumerated() where line.markUnclear {
+            flags.append(DoubtFlag(line: i, tokens: 0..<0, reason: .unclear))
+        }
+        for (i, line) in a.enumerated() where line.kind != .heading && looksLikeHeading(line) {
+            flags.append(DoubtFlag(line: i, tokens: 0..<line.tokens.count, reason: .invalidDate))
+        }
 
         var previous = previousHeading
         for (i, line) in a.enumerated() {
@@ -176,6 +185,18 @@ public enum Doubt {
         }
         return flags.sorted(by: order)
     }
+
+    /// A date-like token (digits separated by `/`, `.` or `-`, three groups), alone or with a weekday word.
+    // ponytail: English weekday names only; add others when a journal uses them.
+    static func looksLikeHeading(_ line: ParsedLine) -> Bool {
+        let words = line.tokens.map { Words.splitCore($0.text).core.lowercased() }
+        guard (1...2).contains(words.count),
+              words.contains(where: { $0.wholeMatch(of: /\d{1,4}[\/.\-]\d{1,2}[\/.\-]\d{1,4}/) != nil }) else { return false }
+        return words.count == 1 || words.contains(where: weekdays.contains)
+    }
+
+    static let weekdays: Set = ["mon", "monday", "tue", "tues", "tuesday", "wed", "wednesday", "thu", "thur", "thurs", "thursday",
+                                "fri", "friday", "sat", "saturday", "sun", "sunday"]
 
     static func order(_ l: DoubtFlag, _ r: DoubtFlag) -> Bool {
         (l.line, l.tokens.lowerBound, l.tokens.upperBound) < (r.line, r.tokens.lowerBound, r.tokens.upperBound)

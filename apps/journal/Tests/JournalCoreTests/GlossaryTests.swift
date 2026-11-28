@@ -55,6 +55,28 @@ import Testing
         #expect(prompt.contains("Morwen (person), not Marbel or Morwel"))
     }
 
+    @Test func acceptingTheMainReadingNeverSuggests() {
+        let corrections = [correction("Tide", "Tidy", "Tide", .acceptedMain), correction("Tide", "Tidy", "Tide", .acceptedMain)]
+        #expect(Glossary().suggestions(from: corrections).isEmpty)
+        #expect(Resolution.acceptedMain.teaches, "still counts for example pages")
+        #expect(!Resolution.acceptedMain.suggestsGlossary)
+    }
+
+    @Test func possessivesMatchTheirTerm() {
+        let glossary = Glossary([
+            GlossaryEntry(term: "Tamsin", kind: .person, misreads: ["Tarsin"], mode: .fixSilently),
+            GlossaryEntry(term: "QRB", kind: .acronym, misreads: ["ORB"]),
+            GlossaryEntry(term: "Lindqvist", kind: .person),
+        ])
+        let result = glossary.apply(to: page("· Feed Tarsin's cat, ask the ORB’s chair and Lindqvest's aunt"))
+        #expect(result.page.lines[0].text == "Feed Tamsin's cat, ask the ORB’s chair and Lindqvest's aunt")
+        #expect(result.flags.map(\.reason) == [.glossaryMisread(term: "QRB"), .glossaryNearMatch(term: "Lindqvist")])
+
+        let docs = JournalDocument.assemble([ReviewedPage(id: UUID(), type: .daily, page: page("01/06/2026\n- Saw Morwen's boat"))])
+        let entry = GlossaryEntry(term: "Morwen", kind: .person)
+        #expect(Glossary([entry]).documents(mentioning: entry, in: docs).count == 1)
+    }
+
     @Test func acceptAllAndGlossaryFixesNeverTeach() {
         let corrections = [
             correction("Marbel", "Morwen", "Morwen", .acceptAll),
@@ -80,13 +102,30 @@ import Testing
         #expect(Glossary([entry]).documents(mentioning: entry, in: docs).map(\.id) == [docs[0].id, docs[2].id])
     }
 
-    @Test func quirkFixesADateHeadingBeforeTheDateRulesRun() {
-        let quirk = GlossaryEntry(term: "11", kind: .quirk, misreads: ["77", "17"], mode: .fixSilently, note: "My 11 looks like 77")
+    let quirk = GlossaryEntry(term: "11", kind: .quirk, misreads: ["77", "17"], mode: .fixSilently, note: "My 11 looks like 77")
+
+    @Test func quirkFixesAnInvalidDateHeadingButOnlyHighlightsBodyText() {
         let review = Doubt.review(main: page("03/77/2026\n- Bought 77 nails"), second: nil, glossary: Glossary([quirk]))
         #expect(review.page.lines[0].text == "03/11/2026")
         #expect(review.page.lines[0].date == JournalDate(year: 2026, month: 11, day: 3))
-        #expect(review.page.lines[1].text == "Bought 11 nails")
+        #expect(review.page.lines[1].text == "Bought 77 nails")
+        #expect(review.flags == [DoubtFlag(line: 1, tokens: 1..<2, reason: .glossaryMisread(term: "11"))])
+        #expect(review.fixes == [GlossaryFix(line: 0, tokens: 0..<1, original: "03/77/2026", term: "03/11/2026")])
+    }
+
+    @Test func quirkLeavesAValidDateHeadingAndHighlightsIt() {
+        let review = Doubt.review(main: page("17/03/2026\n- Quiet day"), second: nil, glossary: Glossary([quirk]))
+        #expect(review.page.lines[0].text == "17/03/2026")
+        #expect(review.page.lines[0].date == JournalDate(year: 2026, month: 3, day: 17))
+        #expect(review.fixes.isEmpty)
+        #expect(review.flags == [DoubtFlag(line: 0, tokens: 0..<1, reason: .glossaryMisread(term: "11"))])
+    }
+
+    @Test func quirkFixesAHeadingEarlierThanThePreviousOne() {
+        let quirk = GlossaryEntry(term: "11", kind: .quirk, misreads: ["7"], mode: .fixSilently)
+        let previous = JournalDate(year: 2026, month: 3, day: 10)
+        let review = Doubt.review(main: page("7/03/2026"), second: nil, glossary: Glossary([quirk]), previousHeading: previous)
+        #expect(review.page.lines[0].date == JournalDate(year: 2026, month: 3, day: 11))
         #expect(review.flags.isEmpty)
-        #expect(review.fixes.first == GlossaryFix(line: 0, tokens: 0..<1, original: "03/77/2026", term: "03/11/2026"))
     }
 }

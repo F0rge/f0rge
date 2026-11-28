@@ -7,14 +7,21 @@ enum Words {
         String(String.UnicodeScalarView(s.lowercased().unicodeScalars.filter(CharacterSet.alphanumerics.contains)))
     }
 
-    /// Leading punctuation, the word itself, trailing punctuation.
+    /// Leading punctuation, the word itself, trailing punctuation. A trailing possessive `'s` or `’s` counts as
+    /// trailing punctuation: "(Ana's)," is ("(", "Ana", "'s),").
     static func splitCore(_ token: String) -> (prefix: String, core: String, suffix: String) {
         let isWord: (Character) -> Bool = { $0.isLetter || $0.isNumber }
-        guard let first = token.firstIndex(where: isWord), let last = token.lastIndex(where: isWord) else {
+        guard let first = token.firstIndex(where: isWord), var last = token.lastIndex(where: isWord) else {
             return (token, "", "")
         }
+        let core = token[first...last]
+        if core.count > 2, ["'s", "’s", "'S", "’S"].contains(where: core.hasSuffix) { last = token.index(last, offsetBy: -2) }
         return (String(token[..<first]), String(token[first...last]), String(token[token.index(after: last)...]))
     }
+
+    /// The form a word is matched in against the glossary (misreads, fixes, near-matches, mentions):
+    /// normalized, without a possessive, so "Ana's" matches the term "Ana".
+    static func matchKey(_ token: String) -> String { normalized(splitCore(token).core) }
 
     /// Index pairs of a longest common subsequence.
     // ponytail: O(n*m) table; fine for journal lines and task lists, not for whole books.

@@ -21,13 +21,16 @@ public struct NormalizedRect: Sendable, Hashable, Codable {
 public enum Resolution: String, Sendable, Hashable, Codable, CaseIterable {
     case acceptedMain, choseSecond, typed, acceptAll, glossaryFix
 
-    /// Only words you looked at teach the glossary and the worked examples.
+    /// Only words you looked at teach: they count for the worked example pages.
     public var teaches: Bool {
         switch self {
         case .acceptedMain, .choseSecond, .typed: true
         case .acceptAll, .glossaryFix: false
         }
     }
+
+    /// The main reader was wrong: only these corrections propose glossary entries.
+    public var suggestsGlossary: Bool { self == .typed || self == .choseSecond }
 }
 
 /// One settled doubtful word (or word span) on a page.

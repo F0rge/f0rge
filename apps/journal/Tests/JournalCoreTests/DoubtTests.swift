@@ -30,6 +30,21 @@ import Testing
         #expect(flags == [DoubtFlag(line: 1, tokens: 0..<3, reason: .disagreement(main: "odd extra bit", second: ""))])
     }
 
+    @Test func missingLineAfterTheLastLineUsesTheLineCount() {
+        let end = Doubt.flags(main: page("· Water the ferns"), second: page("· Water the ferns\n- extra at the end"))
+        #expect(end == [DoubtFlag(line: 1, tokens: 0..<0, reason: .missingLine(second: "- extra at the end"))])
+        let empty = Doubt.flags(main: page(""), second: page("- only the second reader"))
+        #expect(empty == [DoubtFlag(line: 0, tokens: 0..<0, reason: .missingLine(second: "- only the second reader"))])
+    }
+
+    @Test func dateLikeLineThatIsNotAHeadingIsFlagged() {
+        let flags = Doubt.flags(main: page("Mon 12.03.2026\n- Rain\n2026-03-13\n- Paid 12/03/2026 rent"), second: nil)
+        #expect(flags == [
+            DoubtFlag(line: 0, tokens: 0..<2, reason: .invalidDate),
+            DoubtFlag(line: 2, tokens: 0..<1, reason: .invalidDate),
+        ])
+    }
+
     @Test func missingWordInMainIsFlaggedAtItsPosition() {
         let flags = Doubt.flags(main: page("· Walk to market"), second: page("· Walk down to market"))
         #expect(flags == [DoubtFlag(line: 0, tokens: 1..<1, reason: .disagreement(main: "", second: "down"))])

@@ -15,7 +15,8 @@ public struct Token: Sendable, Hashable, Codable {
     }
 }
 
-/// One handwritten line. An entry carries its signifier (`¿` when unrecognised) and any stacked modifiers.
+/// One handwritten line. An entry carries its signifier (`¿` when unrecognised) and any stacked modifiers
+/// (modifier marks, and a sub-item mark written before another signifier).
 public struct ParsedLine: Sendable, Hashable, Codable {
     public var kind: LineKind
     public var modifiers: [String]
@@ -23,13 +24,17 @@ public struct ParsedLine: Sendable, Hashable, Codable {
     public var tokens: [Token]
     /// Set for headings; may be invalid.
     public var date: JournalDate?
+    /// The reader marked the line-start mark `[?]` (`·[?] call`).
+    public var markUnclear: Bool
 
-    public init(kind: LineKind, modifiers: [String] = [], signifier: String? = nil, tokens: [Token], date: JournalDate? = nil) {
+    public init(kind: LineKind, modifiers: [String] = [], signifier: String? = nil, tokens: [Token], date: JournalDate? = nil,
+                markUnclear: Bool = false) {
         self.kind = kind
         self.modifiers = modifiers
         self.signifier = signifier
         self.tokens = tokens
         self.date = date
+        self.markUnclear = markUnclear
     }
 
     /// The words without marks or `[?]`.
@@ -41,6 +46,7 @@ public struct ParsedLine: Sendable, Hashable, Codable {
     /// The line in reader format.
     public var rendered: String {
         let words = tokens.map { $0.unclear ? $0.text + "[?]" : $0.text }
+        let marks = marks.isEmpty ? "" : marks + (markUnclear ? "[?]" : "")
         return ([marks].filter { !$0.isEmpty } + words).joined(separator: " ")
     }
 }
@@ -57,7 +63,9 @@ public struct ParsedPage: Sendable, Hashable, Codable {
 
     /// Parses reader output: one line per handwritten line, `<symbol> ` starts an entry,
     /// `¿` is an unknown mark, `word[?]` is unclear, a date-only line is a heading, a final
-    /// `Page N` is the page number. Markdown fences, `<u>` tags and blank lines are dropped.
+    /// `Page N` (exactly, capital P) is the page number. Markdown fences, `<u>` tags and blank lines are dropped.
+    /// Lookalike marks (`•` for `·`, `—` for `-`) read as the profile's mark, and any other single symbol
+    /// (never a letter or digit) starting a line reads as `¿`.
     // ponytail: blank lines are not kept, so line indices count written lines only.
     public init(parsing text: String, profile: JournalProfile) {
         var raw = text.components(separatedBy: .newlines)
@@ -66,7 +74,7 @@ public struct ParsedPage: Sendable, Hashable, Codable {
             .filter { !$0.isEmpty && !$0.hasPrefix("```") }
 
         var number: Int?
-        if let last = raw.last, let m = last.wholeMatch(of: /[Pp]age\s+(\d+)/) {
+        if let last = raw.last, let m = last.wholeMatch(of: /Page (\d+)/) {
             number = Int(m.1)
             raw.removeLast()
         }
@@ -80,18 +88,33 @@ public struct ParsedPage: Sendable, Hashable, Codable {
         var words = line.split(whereSeparator: \.isWhitespace).map(String.init)
         var modifiers: [String] = []
         var signifier: String?
+        var markUnclear = false
         while let first = words.first, signifier == nil {
-            if first == JournalProfile.unknownSymbol {
-                signifier = first
-            } else if let s = profile.signifier(for: first) {
-                if s.meaning == .modifier { modifiers.append(first) } else { signifier = first }
-            } else {
-                break
+            let unclear = first.count > 3 && first.hasSuffix("[?]")
+            guard let mark = mark(unclear ? String(first.dropLast(3)) : first, profile: profile, lineStart: modifiers.isEmpty) else { break }
+            markUnclear = markUnclear || unclear
+            switch profile.signifier(for: mark)?.meaning {
+            case .modifier?, .subItem?: modifiers.append(mark)
+            default: signifier = mark
             }
             words.removeFirst()
         }
+        // A sub-item mark stacks like a modifier before another signifier; on its own it is the line's mark.
+        if signifier == nil, let last = modifiers.last, profile.signifier(for: last)?.meaning == .subItem {
+            signifier = modifiers.removeLast()
+        }
         let isEntry = signifier != nil || !modifiers.isEmpty
-        return ParsedLine(kind: isEntry ? .entry : .continuation, modifiers: modifiers, signifier: signifier, tokens: tokens(words))
+        return ParsedLine(kind: isEntry ? .entry : .continuation, modifiers: modifiers, signifier: signifier, tokens: tokens(words),
+                          markUnclear: markUnclear)
+    }
+
+    /// The mark `word` stands for: itself when the profile has it, its lookalike's profile mark, or `¿` for any other
+    /// single symbol as the line's first word. Nil for ordinary words.
+    private static func mark(_ word: String, profile: JournalProfile, lineStart: Bool) -> String? {
+        if word == JournalProfile.unknownSymbol || profile.signifier(for: word) != nil { return word }
+        if let alike = JournalProfile.lookalikes[word], profile.signifier(for: alike) != nil { return alike }
+        if lineStart, word.count == 1, let c = word.first, !c.isLetter, !c.isNumber { return JournalProfile.unknownSymbol }
+        return nil
     }
 
     private static func tokens(_ words: [String]) -> [Token] {
@@ -128,6 +151,22 @@ public struct ParsedPage: Sendable, Hashable, Codable {
     /// the profile any more. The result is re-rendered, so blank lines and fences are dropped.
     public static func relabel(_ text: String, from old: String, to new: String, profile: JournalProfile) -> String {
         ParsedPage(parsing: text, profile: profile.knowing(old)).relabelled(from: old, to: new).text
+    }
+
+    /// Text with `signifier` deleted from the profile: as a modifier it is removed from each line (`* · Call` becomes
+    /// `· Call`); as the line's signifier it becomes `profile.noteSymbol`, as does an entry left with no mark at all.
+    /// - Parameter profile: the profile without `signifier`.
+    public static func deleting(_ signifier: Signifier, in text: String, profile: JournalProfile) -> String {
+        var known = profile
+        if known.signifier(for: signifier.symbol) == nil { known.signifiers.append(signifier) }
+        var page = ParsedPage(parsing: text, profile: known)
+        for i in page.lines.indices where page.lines[i].kind == .entry {
+            page.lines[i].modifiers.removeAll { $0 == signifier.symbol }
+            if page.lines[i].signifier == signifier.symbol || (page.lines[i].signifier == nil && page.lines[i].modifiers.isEmpty) {
+                page.lines[i].signifier = profile.noteSymbol
+            }
+        }
+        return page.text
     }
 
     /// Lines across these transcripts that use `symbol` (or `¿`) as their signifier or a modifier.
