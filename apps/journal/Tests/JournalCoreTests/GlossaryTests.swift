@@ -113,12 +113,38 @@ import Testing
         #expect(review.fixes == [GlossaryFix(line: 0, tokens: 0..<1, original: "03/77/2026", term: "03/11/2026")])
     }
 
-    @Test func quirkLeavesAValidDateHeadingAndHighlightsIt() {
-        let review = Doubt.review(main: page("17/03/2026\n- Quiet day"), second: nil, glossary: Glossary([quirk]))
+    @Test func quirkLeavesAValidInOrderDateHeadingUnflagged() {
+        let review = Doubt.review(main: page("17/03/2026\n- Quiet day"), second: nil, glossary: Glossary([quirk]),
+                                  previousHeading: JournalDate(year: 2026, month: 3, day: 16))
         #expect(review.page.lines[0].text == "17/03/2026")
         #expect(review.page.lines[0].date == JournalDate(year: 2026, month: 3, day: 17))
         #expect(review.fixes.isEmpty)
-        #expect(review.flags == [DoubtFlag(line: 0, tokens: 0..<1, reason: .glossaryMisread(term: "11"))])
+        #expect(review.flags.isEmpty)
+    }
+
+    @Test func quirkLeavesAValidDateHeadingUnflaggedWithoutAPreviousOne() {
+        let review = Doubt.review(main: page("17/03/2026"), second: nil, glossary: Glossary([quirk]))
+        #expect(review.page.lines[0].text == "17/03/2026")
+        #expect(review.fixes.isEmpty)
+        #expect(review.flags.isEmpty)
+    }
+
+    @Test func quirkFlagsAnInvalidHeadingTheSwapCannotRescue() {
+        // 77/03 swaps to 11/03, still earlier than 16/03.
+        let review = Doubt.review(main: page("77/03/2026"), second: nil, glossary: Glossary([quirk]),
+                                  previousHeading: JournalDate(year: 2026, month: 3, day: 16))
+        #expect(review.page.lines[0].text == "77/03/2026")
+        #expect(review.fixes.isEmpty)
+        #expect(review.flags.contains(DoubtFlag(line: 0, tokens: 0..<1, reason: .glossaryMisread(term: "11"))))
+    }
+
+    @Test func quirkFlagsAnOutOfOrderHeadingTheSwapCannotRescue() {
+        // 17/03 is before 20/03; the swap gives 11/03, still before it.
+        let review = Doubt.review(main: page("17/03/2026"), second: nil, glossary: Glossary([quirk]),
+                                  previousHeading: JournalDate(year: 2026, month: 3, day: 20))
+        #expect(review.page.lines[0].text == "17/03/2026")
+        #expect(review.fixes.isEmpty)
+        #expect(review.flags.contains(DoubtFlag(line: 0, tokens: 0..<1, reason: .glossaryMisread(term: "11"))))
     }
 
     @Test func quirkFixesAHeadingEarlierThanThePreviousOne() {

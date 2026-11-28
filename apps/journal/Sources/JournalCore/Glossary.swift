@@ -16,7 +16,7 @@ public enum GlossaryMode: String, Sendable, Hashable, Codable {
 /// fixed silently in body text ("17 nails" may be right), only highlighted. On a date heading, a silently
 /// fixed misread replaces a whole number in the date (`03/77/2026` becomes `03/11/2026`) only when that
 /// rescues the date: the written date is invalid or earlier than the previous heading, and the swapped one
-/// is valid. Otherwise the heading is highlighted.
+/// is valid and not earlier. A valid, in-order heading is left alone; one the swap cannot rescue is highlighted.
 public struct GlossaryEntry: Sendable, Hashable, Codable, Identifiable {
     public var id: UUID
     public var term: String
@@ -143,7 +143,8 @@ public struct Glossary: Sendable, Hashable {
 
     /// A heading holding a whole number that is a silently fixed misread. It is swapped for the entry's term (and the
     /// date read again in the format that read the original) only when the written date is invalid or earlier than
-    /// `previous` and the swapped date is valid; otherwise the misread is flagged. Nil when no number is a misread.
+    /// `previous` and the swapped date is valid and not earlier; when the swap cannot rescue it, the misread is flagged.
+    /// Nil when no number is a misread or the written date is valid and in order.
     private func headingQuirk(_ line: ParsedLine, previous: JournalDate?) -> HeadingQuirk? {
         guard let date = line.date, let format = DateFormat.allCases.first(where: { $0.parse(line.text) == date }) else { return nil }
         let swaps = Dictionary(entries.filter { $0.mode == .fixSilently }.flatMap { e in e.misreads.map { ($0, e.term) } },
@@ -157,8 +158,9 @@ public struct Glossary: Sendable, Hashable {
         }
         text.removeLast()
         guard let term, text != line.text else { return nil }
-        let needsFix = !date.isValid || previous.map { date < $0 } == true
-        if needsFix, let fixed = format.parse(text), fixed.isValid {
+        func inOrder(_ d: JournalDate) -> Bool { d.isValid && previous.map { d < $0 } != true }
+        if inOrder(date) { return nil }
+        if let fixed = format.parse(text), inOrder(fixed) {
             return .fixed(ParsedLine(kind: .heading, tokens: [Token(text)], date: fixed))
         }
         return .flagged(term: term)

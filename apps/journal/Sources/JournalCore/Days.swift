@@ -58,6 +58,13 @@ public struct JournalDocument: Sendable, Hashable, Codable, Identifiable {
         self.entries = entries
     }
 
+    /// The page and line the document starts at, read from `id`. Nil if `id` is not in that form.
+    public var start: (page: PageID, line: Int)? {
+        let parts = id.split(separator: ":")
+        guard parts.count == 2, let page = UUID(uuidString: String(parts[0])), let line = Int(parts[1]) else { return nil }
+        return (page, line)
+    }
+
     /// Paragraphs, one per entry, signifiers kept.
     public var text: String { entries.map(\.rendered).joined(separator: "\n") }
 
