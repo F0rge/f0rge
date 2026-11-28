@@ -79,4 +79,14 @@ import Testing
         let entry = GlossaryEntry(term: "Morwen", kind: .person)
         #expect(Glossary([entry]).documents(mentioning: entry, in: docs).map(\.id) == [docs[0].id, docs[2].id])
     }
+
+    @Test func quirkFixesADateHeadingBeforeTheDateRulesRun() {
+        let quirk = GlossaryEntry(term: "11", kind: .quirk, misreads: ["77", "17"], mode: .fixSilently, note: "My 11 looks like 77")
+        let review = Doubt.review(main: page("03/77/2026\n- Bought 77 nails"), second: nil, glossary: Glossary([quirk]))
+        #expect(review.page.lines[0].text == "03/11/2026")
+        #expect(review.page.lines[0].date == JournalDate(year: 2026, month: 11, day: 3))
+        #expect(review.page.lines[1].text == "Bought 11 nails")
+        #expect(review.flags.isEmpty)
+        #expect(review.fixes.first == GlossaryFix(line: 0, tokens: 0..<1, original: "03/77/2026", term: "03/11/2026"))
+    }
 }

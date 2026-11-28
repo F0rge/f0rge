@@ -124,8 +124,15 @@ final class StubProtocol: URLProtocol {
         #expect(request.value(forHTTPHeaderField: "anthropic-version") == "2026-10-21")
         #expect(StubProtocol.lastBody["model"] as? String == "claude-opus-5-5")
         #expect(StubProtocol.lastBody["temperature"] == nil)
+        #expect(StubProtocol.lastBody["fallbacks"] == nil)
+        #expect(request.value(forHTTPHeaderField: "anthropic-beta") == nil)
         let content = ((StubProtocol.lastBody["messages"] as? [[String: Any]])?.first?["content"] as? [[String: Any]]) ?? []
         #expect(content.first?["type"] as? String == "image")
+
+        let withFallback = AnthropicAPIReader(serverSideFallback: true, keychain: keychain, session: StubProtocol.session)
+        _ = try await withFallback.read(image: image, prompt: "Transcribe", attachments: [])
+        #expect(StubProtocol.lastBody["fallbacks"] as? String == "default")
+        #expect(StubProtocol.lastRequest?.value(forHTTPHeaderField: "anthropic-beta") == "server-side-fallback-2026-07-01")
 
         StubProtocol.handler = { _ in (200, Data(#"{"content":[],"stop_reason":"refusal"}"#.utf8)) }
         await #expect(throws: ReaderFailure("Claude declined to read this page")) {

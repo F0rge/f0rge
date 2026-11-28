@@ -121,6 +121,17 @@ public struct JournalProfile: Sendable, Hashable, Codable {
         signifiers.first { $0.symbol == symbol }
     }
 
+    /// The first note signifier, else `-`: what a deleted signifier's lines become.
+    public var noteSymbol: String { signifiers.first { $0.meaning == .note }?.symbol ?? "-" }
+
+    /// This profile, still parsing `symbol` as a mark if it was removed or renamed.
+    func knowing(_ symbol: String) -> JournalProfile {
+        guard symbol != Self.unknownSymbol, signifier(for: symbol) == nil else { return self }
+        var p = self
+        p.signifiers.append(Signifier(symbol: symbol, name: symbol, meaning: .note))
+        return p
+    }
+
     /// Refuses a duplicate symbol, and symbols that are empty, contain whitespace or reuse `¿`,
     /// because the reader format separates the mark from the text with a space.
     public func validate() throws(ProfileError) {

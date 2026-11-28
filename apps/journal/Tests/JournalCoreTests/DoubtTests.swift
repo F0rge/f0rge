@@ -60,4 +60,31 @@ import Testing
         let next = Doubt.flags(main: page("11/03/2026"), second: nil, previousHeading: previousPage)
         #expect(next == [DoubtFlag(line: 0, tokens: 0..<1, reason: .dateBeforePrevious(d))])
     }
+
+    @Test func flagsOnOneSpanMergeIntoOneItemKeepingEveryReason() {
+        let review = Doubt.review(main: page("03/17/2026\n¿ Call Pell[?] today"), second: page("03/11/2026\n· Call Bell today"), glossary: Glossary())
+        #expect(review.flags.count == 6)
+        #expect(review.items == [
+            ReviewItem(line: 0, tokens: 0..<1, kind: .words,
+                       reasons: [.disagreement(main: "03/17/2026", second: "03/11/2026"), .invalidDate], alternative: "03/11/2026"),
+            ReviewItem(line: 1, tokens: 0..<0, kind: .mark,
+                       reasons: [.signifierDisagreement(main: "¿", second: "·"), .unknownSignifier], alternative: "·"),
+            ReviewItem(line: 1, tokens: 1..<2, kind: .words,
+                       reasons: [.disagreement(main: "Pell", second: "Bell"), .unclear], alternative: "Bell"),
+        ])
+    }
+
+    @Test func overlappingWordFlagsMergeButMissingLinesStayApart() {
+        let items = DoubtFlag.merged([
+            DoubtFlag(line: 2, tokens: 3..<4, reason: .unclear),
+            DoubtFlag(line: 2, tokens: 2..<4, reason: .glossaryNearMatch(term: "Vela Bay")),
+            DoubtFlag(line: 2, tokens: 3..<4, reason: .disagreement(main: "Bey", second: "Bay")),
+            DoubtFlag(line: 2, tokens: 0..<0, reason: .missingLine(second: "- one")),
+            DoubtFlag(line: 2, tokens: 0..<0, reason: .missingLine(second: "- two")),
+        ])
+        #expect(items.map(\.kind) == [.insertLine, .insertLine, .words])
+        #expect(items[2].tokens == 2..<4)
+        #expect(items[2].reasons.count == 3)
+        #expect(items[2].alternative == "Bay")
+    }
 }
