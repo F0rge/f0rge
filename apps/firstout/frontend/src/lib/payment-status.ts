@@ -1,6 +1,7 @@
-import type { BillStatus, InvoiceStatus } from "./api";
+import type { BillStatus, InvoiceListItem } from "./api";
+import { formatZarAmount } from "./money";
 
-export type SettlementStatus = "unpaid" | "partially_paid" | "paid" | "unknown";
+export type SettlementStatus = InvoiceListItem["payment_status"];
 
 export function settlementStatusLabel(status: SettlementStatus): string {
   switch (status) {
@@ -10,12 +11,14 @@ export function settlementStatusLabel(status: SettlementStatus): string {
       return "Partially paid";
     case "paid":
       return "Paid";
+    case "credited":
+      return "Credited";
     case "unknown":
       return "Not imported";
   }
 }
 
-export function settlementTagType(status: SettlementStatus): "gray" | "blue" | "green" {
+export function settlementTagType(status: SettlementStatus): "gray" | "blue" | "green" | "cyan" {
   switch (status) {
     case "unpaid":
       return "gray";
@@ -23,6 +26,8 @@ export function settlementTagType(status: SettlementStatus): "gray" | "blue" | "
       return "blue";
     case "paid":
       return "green";
+    case "credited":
+      return "cyan";
     case "unknown":
       return "gray";
   }
@@ -33,8 +38,8 @@ export function invoiceStatusTag(invoice: {
   payment_status: SettlementStatus;
   on_account: boolean;
   is_archive: boolean;
-  status?: InvoiceStatus;
-}): { label: string; type: "gray" | "blue" | "green" | "purple" | "red" } {
+  status?: InvoiceListItem["status"];
+}): { label: string; type: "gray" | "blue" | "green" | "cyan" | "purple" | "red" } {
   if (invoice.status === "overdue") {
     return { label: "Overdue", type: "red" };
   }
@@ -46,13 +51,30 @@ export function invoiceStatusTag(invoice: {
 }
 
 function moneyToCents(value: string): number | null {
-  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
+  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
   if (!match) {
     return null;
   }
-  const whole = Number(match[1]);
-  const frac = (match[2] ?? "").padEnd(2, "0");
-  return whole * 100 + Number(frac);
+  const whole = Number(match[2]);
+  const frac = (match[3] ?? "").padEnd(2, "0");
+  const cents = whole * 100 + Number(frac);
+  return match[1] ? -cents : cents;
+}
+
+/**
+ * An invoice balance as staff read it. The API's balance is after payments and credit
+ * notes; below zero the customer is in credit, which is not an amount owing.
+ */
+export function invoiceBalance(balance: string): { label: "Balance owing" | "In credit"; amount: string } {
+  const value = balance.trim();
+  const inCredit = value.startsWith("-") && Number(value) !== 0;
+  return { label: inCredit ? "In credit" : "Balance owing", amount: formatZarAmount(inCredit ? value.slice(1) : value) };
+}
+
+/** One cell's text: "R 100.00" owing, or "In credit R 115.00". */
+export function formatInvoiceBalance(balance: string): string {
+  const { label, amount } = invoiceBalance(balance);
+  return label === "In credit" ? `In credit ${amount}` : amount;
 }
 
 function formatCents(cents: number, currency: string): string {
@@ -91,6 +113,9 @@ export function partialPaymentError(input: {
   const balance = moneyToCents(input.balance);
   if (balance === null) {
     return "Payment amount must be in cents.";
+  }
+  if (balance <= 0) {
+    return `${input.documentNumber} has nothing left to pay.`;
   }
   if (amount > balance) {
     return `Payment is more than the ${formatCents(balance, currency)} still owing on ${input.documentNumber}.`;

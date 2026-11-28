@@ -704,7 +704,7 @@ export default function BankReconciliationPage() {
           kind="ghost"
           size="sm"
           disabled={!accountId}
-          onClick={() => setRulesOpen(true)}
+          onClick={() => { setError(null); setRulesOpen(true); }}
         >
           Rules
         </Button>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { depositProblem, remainingOnOrder, salesOrderActions, zarToMinorUnits } from "./sales-order-state";
+import { depositProblem, invoiceLinkLabel, remainingOnOrder, salesOrderActions, zarToMinorUnits } from "./sales-order-state";
 
 const staff = { permissions: ["sales.orders"] };
 const order = { status: "open" as const, is_archive: false, balance: "1000.00", invoice_id: null };
@@ -60,5 +60,12 @@ describe("remaining on the order", () => {
   it("offers no deposit on an invoiced order that the API still reports a balance for", () => {
     expect(salesOrderActions({ ...order, status: "invoiced", balance: "2200.00", invoice_id: "inv" }, staff).addDeposit)
       .toBe(false);
+  });
+});
+
+describe("invoice link", () => {
+  it("names the invoice when the API gives its number", () => {
+    expect(invoiceLinkLabel({ invoice_number: "INV-0042" })).toBe("Open INV-0042");
+    expect(invoiceLinkLabel({ invoice_number: null })).toBe("Open invoice");
   });
 });

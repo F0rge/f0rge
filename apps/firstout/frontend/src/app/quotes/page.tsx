@@ -126,6 +126,11 @@ function QuotesContent() {
                     </a>
                   </RecordDetail>
                 )}
+                {item.sales_order_id && (
+                  <RecordDetail label="Sales order">
+                    <a href={`/orders/${item.sales_order_id}`}>{item.so_number ?? "Open sales order"}</a>
+                  </RecordDetail>
+                )}
               </RecordDetails>
               <Stack gap={3} orientation="horizontal">
                 {!isQuoteOpen(item) && (

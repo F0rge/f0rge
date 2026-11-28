@@ -1446,8 +1446,6 @@ export type InvoiceListItem = Schema["InvoiceListItem"];
 
 /** Where an invoice was made; Cin7 history is "imported". */
 export type InvoiceSource = "till" | "manual" | "imported";
-/** Settlement as filtered in the list; "unknown" for Cin7 history. */
-export type InvoiceStatus = "paid" | "partially_paid" | "unpaid" | "on_statement" | "overdue" | "unknown";
 
 export type Invoice = Schema["InvoiceResponse"];
 

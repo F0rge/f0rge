@@ -57,12 +57,10 @@ export function quoteActions(quote: Pick<Quote, "status">, user: PermissionHolde
   };
 }
 
-/**
- * Where an accepted quote's notice points. PENDING API FIELDS `sales_order_id` / `so_number`
- * on QuoteResponse. When the generated types have them:
- *   if (quote.sales_order_id) return { href: `/orders/${quote.sales_order_id}`, label: `Open ${quote.so_number}` };
- */
-export function acceptedQuoteOrderLink(quote: Pick<Quote, "id">): { href: string; label: string } {
-  void quote;
-  return { href: "/orders", label: "Find it in Orders" };
+/** Where an accepted quote points: its sales order, else the orders list. */
+export function acceptedQuoteOrderLink(
+  quote: Pick<Quote, "sales_order_id" | "so_number">,
+): { href: string; label: string } {
+  if (!quote.sales_order_id) return { href: "/orders", label: "Find it in Orders" };
+  return { href: `/orders/${quote.sales_order_id}`, label: `Open ${quote.so_number ?? "sales order"}` };
 }

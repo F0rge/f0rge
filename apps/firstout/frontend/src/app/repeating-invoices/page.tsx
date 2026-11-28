@@ -127,7 +127,6 @@ function RepeatingInvoicesContent() {
     linesValid;
 
   function resetCreateForm() {
-
     setError(null);
     setCustomerId("");
     setName("");

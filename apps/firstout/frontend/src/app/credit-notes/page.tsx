@@ -129,7 +129,6 @@ export default function CreditNotesPage() {
   const formValid = Boolean(invoiceId);
 
   function resetCreateForm() {
-
     setError(null);
     setInvoiceId("");
     setInvoiceQuery("");

@@ -230,7 +230,7 @@ export default function BillDetailPage() {
             </Button>
           ) : null}
           {payable ? (
-            <Button disabled={busy} onClick={() => setPaying(true)}>
+            <Button disabled={busy} onClick={() => { setError(null); setPaying(true); }}>
               Record payment
             </Button>
           ) : null}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { defaultValidUntil, isQuoteOpen, quoteActions, quoteState } from "./quote-state";
+import { acceptedQuoteOrderLink, defaultValidUntil, isQuoteOpen, quoteActions, quoteState } from "./quote-state";
 
 describe("quote state", () => {
   it("reads open quotes past their date as expired and keeps closed statuses", () => {
@@ -33,5 +33,14 @@ describe("quote actions", () => {
       markSent: false, accept: false, cancel: false,
     });
     expect(quoteActions({ status: "draft" }, null).accept).toBe(false);
+  });
+});
+
+describe("accepted quote link", () => {
+  it("goes straight to its sales order, else to the orders list", () => {
+    expect(acceptedQuoteOrderLink({ sales_order_id: "so-1", so_number: "SO-0007" }))
+      .toEqual({ href: "/orders/so-1", label: "Open SO-0007" });
+    expect(acceptedQuoteOrderLink({ sales_order_id: null, so_number: null }))
+      .toEqual({ href: "/orders", label: "Find it in Orders" });
   });
 });

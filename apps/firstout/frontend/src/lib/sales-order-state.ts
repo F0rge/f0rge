@@ -47,11 +47,7 @@ export function remainingOnOrder(order: Pick<SalesOrder, "status" | "balance">):
   return order.status === "invoiced" || order.status === "cancelled" ? null : order.balance;
 }
 
-/**
- * PENDING API FIELD `invoice_number` on SalesOrderResponse. When the generated types have it:
- *   return order.invoice_number ? `Open ${order.invoice_number}` : "Open invoice";
- */
-export function invoiceLinkLabel(order: Pick<SalesOrder, "invoice_id">): string {
-  void order;
-  return "Open invoice";
+/** The invoiced order's link to its tax invoice. */
+export function invoiceLinkLabel(order: Pick<SalesOrder, "invoice_number">): string {
+  return order.invoice_number ? `Open ${order.invoice_number}` : "Open invoice";
 }
