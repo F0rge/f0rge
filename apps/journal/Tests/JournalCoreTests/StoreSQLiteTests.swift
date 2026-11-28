@@ -113,7 +113,22 @@ import Testing
         try await withTempDir { dir in
             let url = dir.appending(path: "journal.sqlite")
             try Database(url: url).execute("PRAGMA user_version = \(Schema.latestVersion + 1)")
+            #expect(throws: SQLiteError.newerSchema) { try SQLiteStore(url: url) }
+            #expect(SQLiteError.newerSchema.localizedDescription == "This library was created by a newer version of Journal.")
+        }
+    }
+
+    @Test func errorsReadAsSentences() async throws {
+        #expect(SQLiteError.foreignKey.localizedDescription == "The page or notebook this belongs to no longer exists.")
+        #expect(SQLiteError(code: 5, message: "database is locked").localizedDescription.contains("in use"))
+        #expect(SQLiteError(code: 266, message: "disk I/O error").localizedDescription.contains("disk"), "extended code SQLITE_IOERR_READ")
+        try await withTempDir { dir in
+            let url = dir.appending(path: "journal.sqlite")
+            try Data(repeating: 0x5A, count: 4096).write(to: url)
             #expect(throws: SQLiteError.self) { try SQLiteStore(url: url) }
+            do { _ = try SQLiteStore(url: url) } catch {
+                #expect(error.localizedDescription == "The library file is damaged or is not a Journal library.")
+            }
         }
     }
 

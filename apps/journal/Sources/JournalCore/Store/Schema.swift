@@ -129,7 +129,7 @@ enum Schema {
     static func migrate(_ db: Database) throws -> Int {
         let current = try version(db)
         guard current <= latestVersion else {
-            throw SQLiteError(code: 0, message: "Library schema \(current) is newer than this app (\(latestVersion)).")
+            throw SQLiteError.newerSchema
         }
         for version in current..<latestVersion {
             try db.transaction {
