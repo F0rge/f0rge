@@ -34,17 +34,8 @@ enum SettingsTab: String, CaseIterable { case readers = "Readers", journal = "Jo
 struct ImportItem: Identifiable {
     enum Status: Equatable { case queued, reading, ready, waiting, failed(String), offline(String) }
 
-    /// The photo a spread was cut from, while it is still in the library; for Adjust Split.
-    struct Source: Equatable {
-        var original: String
-        var quarterTurns: Int
-        var split: Double
-        var pages: [PageID]
-    }
-
     let id: PageID
     var status: Status
-    var source: Source?
     /// Bumped when the page image is cut again, so thumbnails reload.
     var revision = 0
 }
@@ -67,11 +58,11 @@ final class AppModel {
     var listShown = true
     var inspectorShown = true
 
-    var pages: [PageRecord] = []
-    var outputs: [PageID: [ReaderOutput]] = [:]
-    private(set) var profile: JournalProfile = .default
-    private(set) var glossary: [GlossaryEntry] = []
-    private(set) var corrections: [CorrectionRecord] = []
+    var pages: [PageRecord] = [] { didSet { invalidateCaches() } }
+    var outputs: [PageID: [ReaderOutput]] = [:] { didSet { invalidateCaches() } }
+    private(set) var profile: JournalProfile = .default { didSet { invalidateCaches() } }
+    private(set) var glossary: [GlossaryEntry] = [] { didSet { invalidateCaches() } }
+    var corrections: [CorrectionRecord] = []
     private(set) var comments: [Comment] = []
     private(set) var days: [JournalDocument] = []
     private(set) var tasks: [TrackedTask] = []
@@ -82,6 +73,10 @@ final class AppModel {
     private(set) var notebooks: [Notebook] = []
     private(set) var currentNotebookID = Notebook.defaultID
     var error: String?
+    /// Store writes run one after another, in the order issued.
+    @ObservationIgnored private var lastWrite: Task<Void, Never>?
+    @ObservationIgnored private var unknownCache: (marks: [(page: PageRecord, line: Int)], count: Int)?
+    @ObservationIgnored private var openCountCache: [PageID: Int] = [:]
 
     // Readers and import
     var accounts: [Account: ReaderStatus] = [:]
@@ -110,6 +105,8 @@ final class AppModel {
     // Settings
     var settingsTab: SettingsTab = .readers
     var signifierSheet: SignifierDraft?
+    /// The page whose spread the Adjust Split sheet cuts again.
+    var splitPageID: PageID?
 
     init(makeServices: @escaping @Sendable () async throws -> AppServices) {
         self.makeServices = makeServices
@@ -119,6 +116,7 @@ final class AppModel {
 
     func start() async {
         guard services == nil else { return }
+        Task.detached(priority: .utility) { CLIRunner.removeStaleScratchDirectories() }
         await reload()
     }
 
@@ -139,7 +137,7 @@ final class AppModel {
             let stored = UserDefaults.standard.string(forKey: "notebook").flatMap(UUID.init)
             currentNotebookID = notebooks.first { $0.id == stored }?.id ?? Notebook.defaultID
             for page in pages where page.status != .reviewed {
-                outputs[page.id] = try await s.store.readerOutputs(for: page.id).filter { !isStale($0, page) }
+                outputs[page.id] = try await s.store.readerOutputs(for: page.id)
             }
             refreshDerived()
             load = .ready
@@ -152,17 +150,9 @@ final class AppModel {
                 importFiles(s.launchImports, temporary: s.launchImportsAreTemporary)
             }
         } catch {
-            log.error("Library failed to open: \(Self.message(error), privacy: .public)")
+            log.error("Library failed to open: \(Self.message(error), privacy: .private)")
             load = .failed(Self.message(error))
         }
-    }
-
-    /// An output read from an earlier cut of the page (before Adjust Split) is ignored.
-    // ponytail: compares against the image file's date because PageStore cannot delete outputs; a core delete would replace this.
-    private func isStale(_ output: ReaderOutput, _ page: PageRecord) -> Bool {
-        guard page.status == .queued, let url = imageURL(page),
-              let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else { return false }
-        return output.createdAt < modified
     }
 
     static func message(_ error: any Error) -> String {
@@ -176,12 +166,20 @@ final class AppModel {
         for c in comments { if case let .line(page, line) = c.anchor { lineCommentDays[c.id] = dayID(page: page, line: line) } }
     }
 
-    /// Runs a store write; failures surface as an alert instead of being lost.
+    /// Runs a store write after the ones issued before it; failures surface as an alert instead of being lost.
     func write(_ work: @escaping @Sendable (any PageStore) async throws -> Void) {
         guard let store = services?.store else { return }
-        Task {
+        let previous = lastWrite
+        lastWrite = Task {
+            await previous?.value
             do { try await work(store) } catch { self.error = Self.message(error) }
         }
+    }
+
+    /// Values that parse every page are cached until pages, readings, profile or glossary change.
+    private func invalidateCaches() {
+        unknownCache = nil
+        openCountCache = [:]
     }
 
     func imageURL(_ page: PageRecord) -> URL? { try? services?.images.url(for: page.imageFile) }
@@ -203,8 +201,11 @@ final class AppModel {
     /// Open doubts per page for the list badges; the open page counts live.
     func openCount(_ page: PageRecord) -> Int {
         if let session, session.page.id == page.id { return session.open.count }
-        guard let main = output(page.id, .main) else { return 0 }
-        return makeReview(page: page, main: main, second: output(page.id, .second)).doubts.count
+        _ = (pages, outputs, glossary) // read even on a cache hit, so the badge redraws when they change
+        if let n = openCountCache[page.id] { return n }
+        let n = output(page.id, .main).map { makeReview(page: page, main: $0, second: output(page.id, .second)).doubts.count } ?? 0
+        openCountCache[page.id] = n
+        return n
     }
 
     func output(_ page: PageID, _ role: ReaderRole) -> ReaderOutput? { outputs[page]?.first { $0.role == role } }
@@ -282,6 +283,13 @@ final class AppModel {
         }
     }
 
+    /// Closes the page open in Review, e.g. before its image is cut again.
+    func closeSession() {
+        session = nil
+        sessionError = nil
+        selectedPageID = nil
+    }
+
     func openPage(_ id: PageID) async {
         guard let services, let page = page(id) else { session = nil; return }
         sessionError = nil
@@ -352,6 +360,9 @@ final class AppModel {
         let next = open[(i + delta + open.count) % open.count]
         session.selected = next.id
         session.draft = next.main
+        session.focusedLine = nil
+        session.commentingLine = nil
+        inspectorShown = true
     }
 
     /// ↩: the typed word (main reading unless edited).
@@ -396,28 +407,50 @@ final class AppModel {
         session.selected = resolution == .acceptAll ? nil : next?.id
         session.draft = next?.main ?? ""
         refreshDerived()
-        let ids = doubts.map(\.id), recordIDs = records.map(\.id), pageID = session.page.id
-        undoManager?.registerUndo(withTarget: self) { model in
-            MainActor.assumeIsolated { model.unsettle(page: pageID, doubts: ids, records: recordIDs) }
-        }
-        undoManager?.setActionName(resolution == .acceptAll ? "Accept All" : "Accept")
+        registerUnsettle(page: session.page.id, doubts: doubts.map(\.id), records: records,
+                         name: resolution == .acceptAll ? "Accept All" : "Accept")
     }
 
-    private func unsettle(page: PageID, doubts: [Int], records: [UUID]) {
-        corrections.removeAll { records.contains($0.id) }
-        write { store in for id in records { try await store.deleteCorrection(id: id) } }
+    private func registerUnsettle(page: PageID, doubts: [Int], records: [CorrectionRecord], name: String) {
+        undoManager?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated { model.unsettle(page: page, doubts: doubts, records: records, name: name) }
+        }
+        undoManager?.setActionName(name)
+    }
+
+    private func unsettle(page: PageID, doubts: [Int], records: [CorrectionRecord], name: String) {
+        let ids = Set(records.map(\.id))
+        corrections.removeAll { ids.contains($0.id) }
+        write { store in for id in ids { try await store.deleteCorrection(id: id) } }
         if let session, session.page.id == page {
             for id in doubts { session.settled[id] = nil }
             session.selected = doubts.first
             session.draft = session.selectedDoubt?.main ?? ""
         }
         refreshDerived()
+        // Redo puts the same records back.
+        undoManager?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated { model.resettle(page: page, doubts: doubts, records: records, name: name) }
+        }
+        undoManager?.setActionName(name)
+    }
+
+    private func resettle(page: PageID, doubts: [Int], records: [CorrectionRecord], name: String) {
+        corrections += records
+        write { store in for r in records { try await store.save(r) } }
+        if let session, session.page.id == page {
+            for (id, r) in zip(doubts, records) { session.settled[id] = .init(final: r.final, correctionID: r.id) }
+            session.selected = nil
+        }
+        refreshDerived()
+        registerUnsettle(page: page, doubts: doubts, records: records, name: name)
     }
 
     /// ⌘↩: saves an open comment, otherwise finishes the page and opens the next, like Mail.
     func done() {
         guard let session else { return }
         if session.commentingLine != nil { saveComment(); return }
+        if let line = session.focusedLine { commitLineEdit(line) }
         acceptAll()
         let transcript = session.transcript(profile: profile)
         var page = session.page
@@ -435,6 +468,8 @@ final class AppModel {
             for f in fixes { try await store.save(f) }
         }
         rebuildDays()
+        // The page's corrections now live in its transcript, so undoing one would no longer change the page.
+        undoManager?.removeAllActions(withTarget: self)
         if editingPageID == page.id { editingPageID = nil }
         let next = reviewPages.first { $0.order > page.order } ?? reviewPages.first
         doneNote = ("Page \(page.order) done.", next.map { "Opening page \($0.order)." })
@@ -566,16 +601,21 @@ final class AppModel {
     // MARK: Profile
 
     /// Lines the main readers wrote with `¿`, for the Unknown mark row and its crops.
-    var unknownMarks: [(page: PageRecord, line: Int)] {
-        pages.flatMap { page -> [(page: PageRecord, line: Int)] in
+    var unknownMarks: [(page: PageRecord, line: Int)] { unknown.marks }
+
+    /// Lines "Update N past lines" would relabel.
+    var unknownMarkCount: Int { unknown.count }
+
+    private var unknown: (marks: [(page: PageRecord, line: Int)], count: Int) {
+        _ = (pages, outputs, profile) // read even on a cache hit, so views redraw when they change
+        if let unknownCache { return unknownCache }
+        let marks = pages.flatMap { page -> [(page: PageRecord, line: Int)] in
             ParsedPage(parsing: pageText(page), profile: profile).lines.enumerated()
                 .filter { $0.element.signifier == JournalProfile.unknownSymbol }.map { (page, $0.offset) }
         }
-    }
-
-    /// Lines "Update N past lines" would relabel.
-    var unknownMarkCount: Int {
-        ParsedPage.countLines(using: JournalProfile.unknownSymbol, in: pages.map(pageText), profile: profile)
+        let result = (marks: marks, count: ParsedPage.countLines(using: JournalProfile.unknownSymbol, in: pages.map(pageText), profile: profile))
+        unknownCache = result
+        return result
     }
 
     /// Where a line's start mark is on its page photo, from the stored word boxes or line band.
@@ -629,11 +669,12 @@ final class AppModel {
         }
     }
 
-    /// Deleting a signifier turns its lines into notes; nothing is dropped.
+    /// Deleting a signifier turns its lines into notes and drops it where it was a modifier; no words are lost.
     func deleteSignifier(_ symbol: String) {
+        guard let signifier = profile.signifier(for: symbol) else { return }
         var next = profile
         next.signifiers.removeAll { $0.symbol == symbol }
-        relabel(from: symbol, to: next.noteSymbol, profile: next)
+        rewrite(using: symbol, profile: next) { ParsedPage.deleting(signifier, in: $0, profile: next) }
         setProfile(next)
     }
 
@@ -652,15 +693,21 @@ final class AppModel {
 
     /// Rewrites a line-start mark in stored transcripts and main readings that use it.
     private func relabel(from old: String, to new: String, profile next: JournalProfile) {
-        func uses(_ text: String) -> Bool { ParsedPage.countLines(using: old, in: [text], profile: next) > 0 }
+        rewrite(using: old, profile: next) { ParsedPage.relabel($0, from: old, to: new, profile: next) }
+    }
+
+    /// Applies `change` to every stored transcript and main reading that uses `symbol`.
+    private func rewrite(using symbol: String, profile next: JournalProfile, _ change: (String) -> String) {
+        func uses(_ text: String) -> Bool { ParsedPage.countLines(using: symbol, in: [text], profile: next) > 0 }
         for i in pages.indices {
             if let t = pages[i].transcript, uses(t) {
-                pages[i].transcript = ParsedPage.relabel(t, from: old, to: new, profile: next)
+                pages[i].transcript = change(t)
                 let page = pages[i]
                 write { store in try await store.save(page) }
             }
             if var main = output(pages[i].id, .main), uses(main.text) {
-                main.text = ParsedPage.relabel(main.text, from: old, to: new, profile: next)
+                main.text = change(main.text)
+
                 outputs[pages[i].id]?.removeAll { $0.role == .main }
                 outputs[pages[i].id, default: []].append(main)
                 let saved = main
