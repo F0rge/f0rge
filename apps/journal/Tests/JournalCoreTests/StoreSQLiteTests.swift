@@ -50,15 +50,6 @@ import Testing
         }
     }
 
-    @Test func rejectsAPageInAMissingNotebook() async throws {
-        try await withTempDir { dir in
-            let store = try SQLiteStore(url: dir.appending(path: "journal.sqlite"))
-            await #expect(throws: SQLiteError.self) {
-                try await store.save(PageRecord(notebookID: UUID(), order: 1, imageFile: "Images/a.jpg"))
-            }
-        }
-    }
-
     @Test func refusesANewerSchema() async throws {
         try await withTempDir { dir in
             let url = dir.appending(path: "journal.sqlite")
@@ -93,15 +84,6 @@ import Testing
             #expect(try await store.comments().count == 2, "the kept page's line comment and the day comment")
             #expect(try await store.readerOutputs(for: kept.id).count == 1)
             #expect(try await store.wordBoxes(for: kept.id).count == 1)
-        }
-    }
-
-    @Test func rejectsChildrenOfAMissingPage() async throws {
-        try await withTempDir { dir in
-            let store = try SQLiteStore(url: dir.appending(path: "journal.sqlite"))
-            await #expect(throws: SQLiteError.self) {
-                try await store.save(ReaderOutput(pageID: UUID(), role: .main, readerName: "A", text: "t"))
-            }
         }
     }
 

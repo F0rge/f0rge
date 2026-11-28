@@ -124,6 +124,31 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
         }
     }
 
+    @Test(arguments: StoreKind.allCases) func rejectsRowsPointingAtMissingPagesAndNotebooks(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            let missing = UUID()
+            let box = WordBox(text: "a", rect: NormalizedRect(x: 0, y: 0, width: 0.1, height: 0.1), line: 0)
+            await #expect(throws: SQLiteError.foreignKey) { try await store.save(PageRecord(notebookID: UUID(), order: 1, imageFile: "Images/a.jpg")) }
+            await #expect(throws: SQLiteError.foreignKey) { try await store.save(ReaderOutput(pageID: missing, role: .main, readerName: "A", text: "t")) }
+            await #expect(throws: SQLiteError.foreignKey) {
+                try await store.save(CorrectionRecord(pageID: missing, line: 0, tokens: 0..<1, mainReading: "a", final: "b", resolution: .typed))
+            }
+            await #expect(throws: SQLiteError.foreignKey) { try await store.save(LineEdit(pageID: missing, line: 0, before: "a", after: "b")) }
+            await #expect(throws: SQLiteError.foreignKey) { try await store.saveWordBoxes([box], for: missing) }
+            await #expect(throws: SQLiteError.foreignKey) { try await store.save(Comment(anchor: .line(page: missing, line: 0), text: "c")) }
+
+            try await store.saveWordBoxes([], for: missing) // nothing to insert, nothing to reject
+            try await store.save(Comment(anchor: .day(JournalDate(year: 2026, month: 2, day: 2)), text: "day comments need no page"))
+            #expect(try await store.pages().isEmpty)
+            #expect(try await store.readerOutputs(for: missing).isEmpty)
+            #expect(try await store.corrections().isEmpty)
+            #expect(try await store.lineEdits(for: missing).isEmpty)
+            #expect(try await store.wordBoxes(for: missing).isEmpty)
+            #expect(try await store.comments().count == 1)
+        }
+    }
+
     @Test(arguments: StoreKind.allCases) func dismissedSuggestionsPersistOnce(kind: StoreKind) async throws {
         try await withTempDir { dir in
             let store = try kind.make(in: dir)
