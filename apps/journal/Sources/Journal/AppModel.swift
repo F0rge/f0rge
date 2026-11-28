@@ -534,8 +534,7 @@ final class AppModel {
         var best: (line: Int, id: String)?
         func consider(_ l: Int, _ id: String) { if l <= line, l >= (best?.line ?? -1) { best = (l, id) } }
         for doc in days {
-            let start = doc.id.split(separator: ":")
-            if start.count == 2, UUID(uuidString: String(start[0])) == page, let l = Int(start[1]) { consider(l, doc.id) }
+            if let start = doc.start, start.page == page { consider(start.line, doc.id) }
             for e in doc.entries where e.pageID == page { if let l = e.line { consider(l, doc.id) } }
         }
         return best?.id ?? days.first { $0.pageIDs.contains(page) }?.id
