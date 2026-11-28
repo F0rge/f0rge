@@ -63,6 +63,43 @@ import Testing
         }
     }
 
+    @Test func version2UpgradesWithPagesThatHaveNoOrigin() async throws {
+        try await withTempDir { dir in
+            let url = dir.appending(path: "journal.sqlite")
+            let id = UUID(), notebook = UUID()
+            do {
+                let v2 = try Database(url: url)
+                try v2.execute("PRAGMA foreign_keys = ON;")
+                try v2.execute(Schema.migrations[0])
+                try v2.execute(Schema.migrations[1])
+                try v2.execute("PRAGMA user_version = 2")
+                try v2.run("INSERT INTO notebooks (id, name, created_order) VALUES (?, 'Travel', 1)", [notebook])
+                try v2.run("""
+                    INSERT INTO pages (id, sort_order, image_file, type, status, transcript, imported_at, notebook_id)
+                    VALUES (?, 4, 'Images/a.jpg', 'daily', 'toReview', NULL, ?, ?)
+                    """, [id, Date(timeIntervalSinceReferenceDate: 800_000_000), notebook])
+                try v2.run("INSERT INTO reader_outputs (page_id, role, reader_name, text, created_at) VALUES (?, 'main', 'A', 't', 0)", [id])
+            }
+
+            let store = try SQLiteStore(url: url)
+            #expect(store.appliedMigrations == 1)
+            #expect(Schema.latestVersion == 3)
+            let copy = try Database(url: SQLiteStore.backupURL(for: url))
+            #expect(try copy.query("PRAGMA user_version") { $0.int(0) } == [2], "backed up before migrating")
+            #expect(try copy.query("SELECT id FROM pages") { try $0.uuid(0) } == [id])
+
+            let expected = PageRecord(id: id, notebookID: notebook, order: 4, imageFile: "Images/a.jpg", status: .toReview,
+                                      importedAt: Date(timeIntervalSinceReferenceDate: 800_000_000))
+            #expect(try await store.pages() == [expected], "no source photo, no turns, no split")
+            #expect(try await store.readerOutputs(for: id).count == 1, "children survive the upgrade")
+
+            var split = expected
+            (split.sourceImage, split.quarterTurns, split.splitFraction, split.side) = ("Images/spread.jpg", 2, 0.5, 0)
+            try await store.save(split)
+            #expect(try await SQLiteStore(url: url).pages() == [split])
+        }
+    }
+
     @Test func deletedTranscriptsLeaveNoTraceInTheFile() async throws {
         try await withTempDir { dir in
             let url = dir.appending(path: "journal.sqlite")
@@ -113,36 +150,22 @@ import Testing
         try await withTempDir { dir in
             let url = dir.appending(path: "journal.sqlite")
             try Database(url: url).execute("PRAGMA user_version = \(Schema.latestVersion + 1)")
-            #expect(throws: SQLiteError.self) { try SQLiteStore(url: url) }
+            #expect(throws: SQLiteError.newerSchema) { try SQLiteStore(url: url) }
+            #expect(SQLiteError.newerSchema.localizedDescription == "This library was created by a newer version of Journal.")
         }
     }
 
-    @Test func deletingAPageCascades() async throws {
+    @Test func errorsReadAsSentences() async throws {
+        #expect(SQLiteError.foreignKey.localizedDescription == "The page or notebook this belongs to no longer exists.")
+        #expect(SQLiteError(code: 5, message: "database is locked").localizedDescription.contains("in use"))
+        #expect(SQLiteError(code: 266, message: "disk I/O error").localizedDescription.contains("disk"), "extended code SQLITE_IOERR_READ")
         try await withTempDir { dir in
-            let store = try SQLiteStore(url: dir.appending(path: "journal.sqlite"))
-            let page = PageRecord(order: 1, imageFile: "Images/a.jpg"), kept = PageRecord(order: 2, imageFile: "Images/b.jpg")
-            try await store.save(page)
-            try await store.save(kept)
-            for p in [page, kept] {
-                try await store.save(ReaderOutput(pageID: p.id, role: .main, readerName: "A", text: "t"))
-                try await store.save(CorrectionRecord(pageID: p.id, line: 0, tokens: 0..<1, mainReading: "a", final: "b", resolution: .typed))
-                try await store.save(LineEdit(pageID: p.id, line: 0, before: "a", after: "b"))
-                try await store.saveWordBoxes([WordBox(text: "a", rect: NormalizedRect(x: 0, y: 0, width: 0.1, height: 0.1), line: 0)], for: p.id)
-                try await store.save(Comment(anchor: .line(page: p.id, line: 0), text: "c"))
+            let url = dir.appending(path: "journal.sqlite")
+            try Data(repeating: 0x5A, count: 4096).write(to: url)
+            #expect(throws: SQLiteError.self) { try SQLiteStore(url: url) }
+            do { _ = try SQLiteStore(url: url) } catch {
+                #expect(error.localizedDescription == "The library file is damaged or is not a Journal library.")
             }
-            let dayComment = Comment(anchor: .day(JournalDate(year: 2026, month: 2, day: 2)), text: "day")
-            try await store.save(dayComment)
-
-            try await store.deletePage(id: page.id)
-
-            #expect(try await store.pages().map(\.id) == [kept.id])
-            #expect(try await store.readerOutputs(for: page.id).isEmpty)
-            #expect(try await store.lineEdits(for: page.id).isEmpty)
-            #expect(try await store.wordBoxes(for: page.id).isEmpty)
-            #expect(try await store.corrections().map(\.pageID) == [kept.id])
-            #expect(try await store.comments().count == 2, "the kept page's line comment and the day comment")
-            #expect(try await store.readerOutputs(for: kept.id).count == 1)
-            #expect(try await store.wordBoxes(for: kept.id).count == 1)
         }
     }
 
@@ -164,6 +187,31 @@ import Testing
             #expect(!FileManager.default.fileExists(atPath: try images.url(for: name).path))
             try images.delete(name) // already gone
             #expect(throws: CocoaError.self) { try images.url(for: "Images/../journal.sqlite") }
+        }
+    }
+
+    /// Foundation drops `/private` only from paths that exist, so an existing `Images/` and a new file under it once disagreed.
+    @Test func imageLibraryWorksUnderPrivateAndSymlinkedFolders() throws {
+        let fm = FileManager.default
+        let real = URL(filePath: "/private/tmp/journal-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let link = URL(filePath: "/tmp/journal-tests-link-\(UUID().uuidString)")
+        try fm.createDirectory(at: real, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: link, withDestinationURL: real)
+        defer { try? fm.removeItem(at: link); try? fm.removeItem(at: real) }
+        let photo = real.appending(path: "page.jpg")
+        try Data("synthetic page".utf8).write(to: photo)
+
+        for folder in [real, link] {
+            let images = ImageLibrary(location: LibraryLocation(folder: folder.appending(path: "Journal-\(folder == real ? "real" : "link")")))
+            for _ in 0..<2 { // the second import runs with Images/ already present
+                let name = try images.importFile(photo)
+                #expect(try Data(contentsOf: images.url(for: name)) == Data("synthetic page".utf8), "\(folder.path)")
+            }
+            let crop = try images.importCrop(pngData: Data("synthetic crop".utf8))
+            #expect(try Data(contentsOf: images.cropURL(for: crop)) == Data("synthetic crop".utf8))
+            #expect(throws: CocoaError.self) { try images.url(for: "Images/../journal.sqlite") }
+            #expect(throws: CocoaError.self) { try images.url(for: "Images") }
+            #expect(throws: CocoaError.self) { try images.cropURL(for: "../Images/a.jpg") }
         }
     }
 

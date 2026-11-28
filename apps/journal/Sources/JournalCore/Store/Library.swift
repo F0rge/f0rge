@@ -68,12 +68,24 @@ public struct ImageLibrary: Sendable {
         try Self.resolve(id, in: location.crops, under: location.crops)
     }
 
+    /// `base/name`, refused unless it lies strictly inside `folder`.
+    // ponytail: lexical `.`/`..` handling on both paths. `standardizedFileURL` drops `/private` only from paths that exist,
+    // so an existing folder and a new file under it disagreed. A symlink inside the library is followed as before.
     private static func resolve(_ name: String, in base: URL, under folder: URL) throws -> URL {
-        let url = base.appending(path: name).standardizedFileURL
-        guard url.path.hasPrefix(folder.standardizedFileURL.path + "/") else {
+        func components(_ path: String) -> [Substring] {
+            path.split(separator: "/").reduce(into: []) { parts, part in
+                switch part {
+                case ".": break
+                case "..": _ = parts.popLast()
+                default: parts.append(part)
+                }
+            }
+        }
+        let candidate = components(base.path + "/" + name), root = components(folder.path)
+        guard candidate.count > root.count, candidate.starts(with: root) else {
             throw CocoaError(.fileReadInvalidFileName, userInfo: [NSFilePathErrorKey: name])
         }
-        return url
+        return URL(filePath: "/" + candidate.joined(separator: "/"))
     }
 
     /// Removes the file; a missing file is not an error.

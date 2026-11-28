@@ -1,13 +1,31 @@
 import Foundation
 import SQLite3
 
-public struct SQLiteError: Error, Sendable, Equatable, CustomStringConvertible {
+/// `description` keeps SQLite's code and message for logs; `errorDescription` is the sentence to show.
+public struct SQLiteError: LocalizedError, Sendable, Equatable, CustomStringConvertible {
     public var code: Int32
     public var message: String
     public var description: String { "SQLite \(code): \(message)" }
 
     /// A row points at a page or notebook that does not exist (SQLITE_CONSTRAINT_FOREIGNKEY).
     public static let foreignKey = SQLiteError(code: 787, message: "FOREIGN KEY constraint failed")
+    /// The library's schema version is above `Schema.latestVersion`. Code -1: Journal's own, not SQLite's.
+    public static let newerSchema = SQLiteError(code: -1, message: "library schema is newer than this app")
+
+    public var errorDescription: String? {
+        if self == .newerSchema { return "This library was created by a newer version of Journal." }
+        switch code & 0xFF { // extended codes carry the primary code in the low byte
+        case SQLITE_CONSTRAINT where code == Self.foreignKey.code: return "The page or notebook this belongs to no longer exists."
+        case SQLITE_CONSTRAINT: return "The library refused a change that would leave it inconsistent."
+        case SQLITE_BUSY, SQLITE_LOCKED: return "The library is in use by another copy of Journal. Try again."
+        case SQLITE_READONLY, SQLITE_PERM, SQLITE_AUTH: return "Journal cannot write to the library. Check the folder's permissions."
+        case SQLITE_FULL: return "There is not enough disk space to save the library."
+        case SQLITE_CANTOPEN: return "The library could not be opened. Check that its folder still exists."
+        case SQLITE_CORRUPT, SQLITE_NOTADB: return "The library file is damaged or is not a Journal library."
+        case SQLITE_IOERR: return "The library could not be read from or written to disk."
+        default: return "The library contains something this version of Journal cannot read."
+        }
+    }
 }
 
 /// Thin wrapper over the SQLite3 C API. Not thread-safe: `SQLiteStore` owns it inside an actor.

@@ -117,6 +117,13 @@ enum Schema {
             PRIMARY KEY (term, misreads_key)
         );
         """,
+        // 3: where each page came from. Existing pages get no source photo, no rotation and no split.
+        """
+        ALTER TABLE pages ADD COLUMN source_image TEXT;
+        ALTER TABLE pages ADD COLUMN quarter_turns INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE pages ADD COLUMN split_fraction REAL;
+        ALTER TABLE pages ADD COLUMN side INTEGER;
+        """,
     ]
 
     static var latestVersion: Int { migrations.count }
@@ -129,7 +136,7 @@ enum Schema {
     static func migrate(_ db: Database) throws -> Int {
         let current = try version(db)
         guard current <= latestVersion else {
-            throw SQLiteError(code: 0, message: "Library schema \(current) is newer than this app (\(latestVersion)).")
+            throw SQLiteError.newerSchema
         }
         for version in current..<latestVersion {
             try db.transaction {

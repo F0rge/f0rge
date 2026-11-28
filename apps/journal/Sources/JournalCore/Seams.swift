@@ -90,9 +90,18 @@ public struct PageRecord: Sendable, Hashable, Codable, Identifiable {
     public var status: PageStatus
     public var transcript: String?
     public var importedAt: Date
+    /// The original photo the crop was made from, relative to the library folder; nil for pages imported before it was kept.
+    public var sourceImage: String?
+    /// Clockwise quarter turns applied to the source photo.
+    public var quarterTurns: Int
+    /// Where a two-page spread was split, as a fraction of the rotated photo's width; nil means no split.
+    public var splitFraction: Double?
+    /// Which half of a split spread this page is: 0 left, 1 right; nil when not split.
+    public var side: Int?
 
     public init(id: PageID = UUID(), notebookID: UUID = Notebook.defaultID, order: Int, imageFile: String, type: PageType = .daily,
-                status: PageStatus = .queued, transcript: String? = nil, importedAt: Date = Date()) {
+                status: PageStatus = .queued, transcript: String? = nil, importedAt: Date = Date(),
+                sourceImage: String? = nil, quarterTurns: Int = 0, splitFraction: Double? = nil, side: Int? = nil) {
         self.id = id
         self.notebookID = notebookID
         self.order = order
@@ -101,6 +110,10 @@ public struct PageRecord: Sendable, Hashable, Codable, Identifiable {
         self.status = status
         self.transcript = transcript
         self.importedAt = importedAt
+        self.sourceImage = sourceImage
+        self.quarterTurns = quarterTurns
+        self.splitFraction = splitFraction
+        self.side = side
     }
 }
 
@@ -148,10 +161,15 @@ public struct Comment: Sendable, Hashable, Codable, Identifiable {
 public protocol PageStore: Sendable {
     func pages() async throws -> [PageRecord]
     func save(_ page: PageRecord) async throws
+    /// Deletes the page with its reader outputs, corrections, line edits, word boxes and line comments.
+    /// Day comments stay. The image file stays; remove it with `ImageLibrary.delete`. A missing page does nothing.
+    func deletePage(id: PageID) async throws
 
     /// Latest output per role wins on save.
     func readerOutputs(for page: PageID) async throws -> [ReaderOutput]
     func save(_ output: ReaderOutput) async throws
+    /// Removes every role's output for the page, e.g. before reading it again.
+    func deleteReaderOutputs(for page: PageID) async throws
 
     func corrections() async throws -> [CorrectionRecord]
     func save(_ correction: CorrectionRecord) async throws
