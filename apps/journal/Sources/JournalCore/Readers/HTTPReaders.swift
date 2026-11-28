@@ -100,12 +100,18 @@ public struct OpenRouterReader: Reader {
 public struct AnthropicAPIReader: Reader {
     public static let defaultModel = "claude-opus-5-5"
     public var model: String
+    /// Server-side refusal fallback: a page the model declines is re-run on another Claude model Anthropic
+    /// picks for the refusal category (beta). Off by default because journal pages are private; turn it on
+    /// only by choice.
+    public var serverSideFallback: Bool
     public var keychain: Keychain
     var endpoint = URL(string: "https://api.anthropic.com/v1/messages")!
     var session: URLSession
 
-    public init(model: String = AnthropicAPIReader.defaultModel, keychain: Keychain = Keychain(), session: URLSession = .shared) {
+    public init(model: String = AnthropicAPIReader.defaultModel, serverSideFallback: Bool = false, keychain: Keychain = Keychain(),
+                session: URLSession = .shared) {
         self.model = model
+        self.serverSideFallback = serverSideFallback
         self.keychain = keychain
         self.session = session
     }
@@ -117,16 +123,16 @@ public struct AnthropicAPIReader: Reader {
         let images: [[String: Any]] = try ([image] + attachments).map {
             ["type": "image", "source": ["type": "base64", "media_type": HTTP.mimeType($0), "data": try HTTP.base64($0)]]
         }
-        // No temperature: API version 2026-10-21 rejects sampling parameters. Server-side fallback reruns a refused
-        // request on another model instead of returning nothing.
-        let body: [String: Any] = [
-            "model": model, "max_tokens": 16000, "fallbacks": "default",
+        // No temperature: API version 2026-10-21 rejects sampling parameters.
+        var body: [String: Any] = [
+            "model": model, "max_tokens": 16000,
             "messages": [["role": "user", "content": images + [["type": "text", "text": prompt]]]],
         ]
+        if serverSideFallback { body["fallbacks"] = "default" }
         var request = try HTTP.post(endpoint, body)
         request.setValue(key, forHTTPHeaderField: "x-api-key")
         request.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
-        request.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
+        if serverSideFallback { request.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta") }
         let (data, response) = try await HTTP.send(request, session, "Claude API")
         try HTTP.check(response, data, "Claude API")
         struct Reply: Decodable {
