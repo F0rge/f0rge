@@ -72,7 +72,7 @@ async def remainder_invoice(
     user_id: uuid.UUID = Depends(require_orders),
     service: SalesOrdersService = Depends(get_sales_order_service),
 ):
-    return await service.create_remainder_invoice(sales_order_id, user_id)
+    return await service.invoice(sales_order_id, user_id)
 
 
 @sales_orders_router.post("/{sales_order_id}/cancel", response_model=SalesOrderResponse)

@@ -36,6 +36,7 @@ describe("invoice balance", () => {
 
   it("reads zero and positive balances as owing", () => {
     expect(invoiceBalance("0.00")).toEqual({ label: "Balance owing", amount: "R 0.00" });
+    expect(invoiceBalance("-0.00")).toEqual({ label: "Balance owing", amount: "R 0.00" });
     expect(formatInvoiceBalance("1150.50")).toBe("R 1150.50");
   });
 });

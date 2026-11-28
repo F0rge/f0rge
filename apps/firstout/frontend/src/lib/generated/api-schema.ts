@@ -10515,6 +10515,8 @@ export interface components {
             invoice_id: string | null;
             /** Invoice Number */
             invoice_number: string | null;
+            /** Storefront Handoff Status */
+            storefront_handoff_status: ("pending" | "processing" | "stock_conflict" | "imported" | "failed") | null;
             /** Hold Stock */
             hold_stock: boolean;
             /** Awaiting Stock */

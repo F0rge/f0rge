@@ -104,6 +104,11 @@ class SalesOrderResponse(BaseModel):
     invoice_id: Optional[uuid.UUID]
     # The tax invoice's number once the order is invoiced.
     invoice_number: Optional[str] = None
+    # Storefront orders only: the handoff's status (pending, processing, stock_conflict,
+    # imported or failed). Staff may cancel none of them and invoice only an imported one.
+    storefront_handoff_status: Optional[
+        Literal["pending", "processing", "stock_conflict", "imported", "failed"]
+    ] = None
     hold_stock: bool
     awaiting_stock: bool
     status: SalesOrderStatus

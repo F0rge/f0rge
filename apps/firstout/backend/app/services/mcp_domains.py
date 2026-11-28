@@ -36,6 +36,7 @@ from app.models.stock_return import StockReturn
 from app.models.stocktake import Stocktake
 from app.models.supplier import Supplier
 from app.models.tax_invoice import TaxInvoice
+from app.services.invoices import payment_status_sql
 from app.models.transfer import Transfer, TransferLine, TransferStatus
 from app.permissions import TILL_SELL, USERS_MANAGE
 from app.schemas.till import TillPriceRequest, TillSaleLineCreate
@@ -467,11 +468,11 @@ READ_ACTIONS: tuple[Action, ...] = (
         "Find invoices, due dates and payment status.",
         TaxInvoice,
         TaxInvoice.invoice_number,
-        # payment_status is what is left to collect; amount_credited tells a credited one apart.
+        # The same payment status and balance as GET /invoices/{id}.
         (
             TaxInvoice.due_date,
-            TaxInvoice.payment_status,
-            TaxInvoice.amount_credited,
+            payment_status_sql().label("payment_status"),
+            TaxInvoice.balance.label("balance"),
             TaxInvoice.is_archive,
         ),
     ),

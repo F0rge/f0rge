@@ -44,6 +44,7 @@ from app.services.settlement import (
     assert_payment_cents,
     booked_portion,
     cents,
+    is_fully_credited,
     overpayment_message,
 )
 from app.services.suppliers import SupplierService
@@ -177,7 +178,7 @@ class PaymentService:
         remaining = cents(invoice.balance)
         if remaining > 0:
             return remaining
-        if invoice.amount_credited > 0:
+        if is_fully_credited(invoice.amount_credited, invoice.total_inc_vat):
             credit_note = await self.db.scalar(
                 select(CreditNote.credit_note_number).where(CreditNote.invoice_id == invoice.id)
             )

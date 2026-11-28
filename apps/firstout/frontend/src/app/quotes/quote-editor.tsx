@@ -467,6 +467,7 @@ function QuoteForm({
         }}
       >
         <p>The quote stays on record as cancelled and can no longer be edited, accepted or sold.</p>
+        {dirty && <p><strong>Your unsaved changes are discarded.</strong></p>}
       </ActionModal>
 
       <Modal

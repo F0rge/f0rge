@@ -68,7 +68,12 @@ function moneyToCents(value: string): number | null {
 export function invoiceBalance(balance: string): { label: "Balance owing" | "In credit"; amount: string } {
   const value = balance.trim();
   const inCredit = value.startsWith("-") && Number(value) !== 0;
-  return { label: inCredit ? "In credit" : "Balance owing", amount: formatZarAmount(inCredit ? value.slice(1) : value) };
+  // A zero of either sign ("-0.00") owes nothing; drop the sign so it never reads "R -0.00".
+  const unsigned = value.startsWith("-") ? value.slice(1) : value;
+  return {
+    label: inCredit ? "In credit" : "Balance owing",
+    amount: formatZarAmount(inCredit || Number(value) === 0 ? unsigned : value),
+  };
 }
 
 /** One cell's text: "R 100.00" owing, or "In credit R 115.00". */

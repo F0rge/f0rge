@@ -32424,6 +32424,24 @@
             ],
             "title": "Invoice Number"
           },
+          "storefront_handoff_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "processing",
+                  "stock_conflict",
+                  "imported",
+                  "failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storefront Handoff Status"
+          },
           "hold_stock": {
             "type": "boolean",
             "title": "Hold Stock"
@@ -32519,6 +32537,7 @@
           "location_name",
           "invoice_id",
           "invoice_number",
+          "storefront_handoff_status",
           "hold_stock",
           "awaiting_stock",
           "status",

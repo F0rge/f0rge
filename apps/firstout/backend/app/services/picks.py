@@ -498,8 +498,9 @@ class PickService:
 
         assert_operational_document(invoice)
         assert_invoice_fulfillable(invoice)
+        deliverable = await self.deliveries.deliverable_invoice_lines(invoice)
         kit_sku_id, kit_qty, needs = await self._explode_document_lines(
-            [(line.sku_id, line.qty) for line in invoice.lines if line.sku_id is not None]
+            [(line.sku_id, qty) for line, qty in deliverable if line.sku_id is not None]
         )
         return _PickOrigin(
             source_type=PickSourceType.INVOICE,

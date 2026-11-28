@@ -9,6 +9,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableContainer,
   TableHead,
   TableHeader,
   TableRow,
@@ -32,7 +33,13 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { referenceQueries } from "@/lib/queries";
-import { depositProblem, invoiceLinkLabel, remainingOnOrder, salesOrderActions } from "@/lib/sales-order-state";
+import {
+  depositProblem,
+  invoiceLinkLabel,
+  lineStock,
+  remainingOnOrder,
+  salesOrderActions,
+} from "@/lib/sales-order-state";
 import { formatSourceAmount } from "@/lib/source-history";
 
 import { ActionModal, ConfirmOrderModal } from "../order-dialogs";
@@ -55,7 +62,8 @@ export default function SalesOrderPage() {
   const [amount, setAmount] = useState("");
   const [tender, setTender] = useState<"cash" | "eft">("eft");
 
-  if (query.error) {
+  // A failed background refetch keeps the loaded order on screen.
+  if (query.error && !query.data) {
     return (
       <Stack gap={5}>
         <h1 className="cds--type-heading-05">Sales order</h1>
@@ -82,6 +90,7 @@ export default function SalesOrderPage() {
   const problem = depositProblem(amount, order.balance);
   const remaining = remainingOnOrder(order);
   const unheldLines = order.lines.filter((line) => line.held_qty < line.qty).length;
+  const hasDeposits = Number(order.amount_paid) > 0;
 
   return (
     <Stack gap={6}>
@@ -121,9 +130,17 @@ export default function SalesOrderPage() {
           subtitle={`${unheldLines} line${unheldLines === 1 ? "" : "s"} could not be held at ${order.location_name ?? "the order's location"}. Receive or transfer stock there before invoicing; the invoice issues those lines from it.`}
         />
       )}
-      {order.status === "invoiced" && (
+      {order.status === "invoiced" && order.invoice_id && (
         <InlineNotification kind="info" lowContrast hideCloseButton title="Invoiced"
-          subtitle={`The ${money(order.amount_paid)} in deposits was applied to the tax invoice. Anything still owed is collected on the invoice, not here.`} />
+          subtitle={`${hasDeposits ? `The ${money(order.amount_paid)} in deposits was applied to the tax invoice. ` : ""}Anything still owed is collected on the invoice, not here.`} />
+      )}
+      {actions.storefront && (
+        <InlineNotification kind="info" lowContrast hideCloseButton title="Storefront order"
+          subtitle={`Refunds and cancellation go through the storefront refund flow under Storefront handoffs on the orders list.${actions.invoiceBlockedByHandoff ? ` ${actions.invoiceBlockedByHandoff}` : ""}`} />
+      )}
+      {actions.invoiceNeedsLocation && (
+        <InlineNotification kind="warning" lowContrast hideCloseButton title="This order can't be invoiced"
+          subtitle="It has no location to issue the unheld stock from, and an open order's location can't be set. Cancel it, then accept the quote or confirm the order again with a location." />
       )}
       {order.status === "draft" && (
         <InlineNotification kind="info" lowContrast hideCloseButton title="Draft order"
@@ -153,6 +170,7 @@ export default function SalesOrderPage() {
 
       <section aria-labelledby="order-lines-heading">
         <h2 id="order-lines-heading" className="cds--type-heading-03">Lines</h2>
+        <TableContainer>
         <Table size="md" aria-labelledby="order-lines-heading">
           <TableHead>
             <TableRow>
@@ -176,28 +194,22 @@ export default function SalesOrderPage() {
                 <TableCell>{line.qty}</TableCell>
                 <TableCell>{money(line.unit_ex_vat)}</TableCell>
                 <TableCell>{line.discount_percent && Number(line.discount_percent) > 0 ? `${line.discount_percent}%` : "—"}</TableCell>
-                <TableCell>
-                  {line.held_qty >= line.qty ? (
-                    <Tag size="sm" type="green">Held at {locationName(line.hold_location_id)}</Tag>
-                  ) : order.status === "invoiced" || order.status === "cancelled" ? (
-                    "—"
-                  ) : order.awaiting_stock ? (
-                    <Tag size="sm" type="magenta">Awaiting stock</Tag>
-                  ) : (
-                    <Tag size="sm" type="gray">Not held</Tag>
-                  )}
-                </TableCell>
+                <TableCell><StockCell stock={lineStock(order, line)} locationName={locationName} /></TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
+        </TableContainer>
       </section>
 
       <section aria-labelledby="order-deposits-heading">
         <h2 id="order-deposits-heading" className="cds--type-heading-03">Deposits</h2>
         {order.payments.length === 0 ? (
-          <p className="cds--type-body-01">No deposits yet.</p>
+          <p className="cds--type-body-01">
+            {actions.storefront && hasDeposits ? `Paid on the storefront (${money(order.amount_paid)}).` : "No deposits yet."}
+          </p>
         ) : (
+          <TableContainer>
           <Table size="sm" aria-labelledby="order-deposits-heading">
             <TableHead>
               <TableRow><TableHeader>Date</TableHeader><TableHeader>Tender</TableHeader><TableHeader>Amount</TableHeader></TableRow>
@@ -212,6 +224,7 @@ export default function SalesOrderPage() {
               ))}
             </TableBody>
           </Table>
+          </TableContainer>
         )}
       </section>
 
@@ -252,8 +265,9 @@ export default function SalesOrderPage() {
         onSubmit={async () => done(await remainderInvoiceSalesOrder(order.id))}
       >
         <p>
-          Issues a tax invoice for the full order ({money(order.total_inc_vat)}), applies the{" "}
-          {money(order.amount_paid)} paid in deposits and leaves {money(order.balance)} owing.
+          Issues a tax invoice for the full order ({money(order.total_inc_vat)})
+          {hasDeposits ? `, applies the ${money(order.amount_paid)} paid in deposits` : ""} and leaves{" "}
+          {money(order.balance)} owing on it.
           {unheldLines > 0 && ` ${unheldLines} unheld line${unheldLines === 1 ? "" : "s"} will be issued from ${order.location_name ?? "the order's location"}.`}
         </p>
       </ActionModal>
@@ -267,12 +281,32 @@ export default function SalesOrderPage() {
         onClose={() => setDialog(null)}
         onSubmit={async () => done(await cancelSalesOrder(order.id))}
       >
-        <p>
-          Held stock goes back on the shelf
-          {Number(order.amount_paid) > 0 ? ` and the ${money(order.amount_paid)} in deposits is booked as refunded` : ""}.
-          This can&apos;t be undone.
-        </p>
+        <p>Held stock goes back on the shelf. This can&apos;t be undone.</p>
+        {hasDeposits && (
+          <p>
+            The {money(order.amount_paid)} in deposits is booked as refunded, but nothing is paid out:
+            pay it back to the customer yourself.
+          </p>
+        )}
       </ActionModal>
     </Stack>
   );
+}
+
+function StockCell({ stock, locationName }: {
+  stock: ReturnType<typeof lineStock>;
+  locationName: (locationId: string | null) => string;
+}) {
+  switch (stock.kind) {
+    case "issued":
+      return <>Issued{stock.locationId ? ` from ${locationName(stock.locationId)}` : ""}</>;
+    case "held":
+      return <Tag size="sm" type="green">Held at {locationName(stock.locationId)}</Tag>;
+    case "awaiting":
+      return <Tag size="sm" type="magenta">Awaiting stock</Tag>;
+    case "not_held":
+      return <Tag size="sm" type="gray">Not held</Tag>;
+    default:
+      return <>—</>;
+  }
 }

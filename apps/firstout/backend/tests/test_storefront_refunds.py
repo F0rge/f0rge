@@ -632,6 +632,17 @@ async def test_invoiced_refund_is_bounded_by_completed_return_credit_note(
     assert first_refund.provider_amount_minor == 60000
     assert first_refund.provider_outcome == "succeeded"
     assert first_refund.status == "succeeded"
+    # A replayed event for the same refund (above, and once more here) takes nothing more
+    # off the invoice: only the first verified R600 counts.
+    replayed = await owner_client.post(
+        "/api/v1/ops-commerce/v1/refund-events",
+        json=first_event,
+        headers={**refund_ops_headers, "Host": "test"},
+    )
+    assert replayed.status_code == 200
+    assert replayed.json()["duplicate"] is True
+    after_first = await async_db.get(TaxInvoice, invoice_id, populate_existing=True)
+    assert after_first is not None and after_first.amount_paid == Decimal("550.00")
 
     second_request = await owner_client.post(
         f"/api/v1/storefront/orders/{handoff_id}/refunds",

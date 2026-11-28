@@ -361,6 +361,31 @@ class SalesOrdersService:
         )
         return snapshot
 
+    async def _storefront_handoff_status(self, sales_order_id: uuid.UUID) -> Optional[str]:
+        """The storefront handoff's status; None for staff, quote and trade-portal orders."""
+        return await self.db.scalar(
+            select(OpsCommerceOrder.status).where(
+                OpsCommerceOrder.sales_order_id == sales_order_id,
+                OpsCommerceOrder.channel == "storefront",
+            )
+        )
+
+    async def invoice(self, sales_order_id: uuid.UUID, user_id: uuid.UUID) -> SalesOrderResponse:
+        """Staff remainder invoice (POST /orders/{id}/invoice).
+
+        A storefront order is invoiced by its own import, which needs the order still open.
+        Staff may invoice it only once the handoff is imported (a made-to-order import holds
+        stock and leaves invoicing to staff); before that, a hand-made invoice would make
+        every import retry fail with "Sales order is not open".
+        """
+        handoff_status = await self._storefront_handoff_status(sales_order_id)
+        if handoff_status is not None and handoff_status != "imported":
+            raise ConflictError(
+                "This storefront order is invoiced by its import, which is "
+                f"{handoff_status.replace('_', ' ')}. Retry the import instead."
+            )
+        return await self.create_remainder_invoice(sales_order_id, user_id)
+
     async def create_remainder_invoice(
         self,
         sales_order_id: uuid.UUID,
@@ -715,6 +740,7 @@ class SalesOrdersService:
             location_id=order.location_id,
             location_name=order.location.name if order.location is not None else None,
             invoice_id=order.invoice_id,
+            storefront_handoff_status=await self._storefront_handoff_status(order.id),
             invoice_number=await self.db.scalar(
                 select(TaxInvoice.invoice_number).where(TaxInvoice.id == order.invoice_id)
             )

@@ -91,7 +91,9 @@ export function StockLocationFields({ idPrefix, value, onChange }: {
       <Select
         id={`${idPrefix}-location`}
         labelText={value.holdStock ? "Hold at" : "Issue stock from"}
-        helperText={value.holdStock ? "A warehouse or showroom." : "Stock leaves this location when the order is invoiced."}
+        helperText={value.holdStock
+          ? "Required. The invoice takes stock from here, and it can't be changed later."
+          : "Required. Stock leaves this location when the order is invoiced, and it can't be changed later."}
         value={value.locationId}
         invalid={locations.isError}
         invalidText="Could not load locations."

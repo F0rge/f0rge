@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi.responses import Response
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import String, and_, case, cast, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -498,6 +498,22 @@ def _payment_status(invoice: TaxInvoice) -> str:
     if is_fully_credited(invoice.amount_credited, invoice.total_inc_vat):
         return "credited"
     return invoice.payment_status.value
+
+
+def payment_status_sql():
+    """_payment_status in SQL, for readers that select columns (the MCP invoice lookup)."""
+    return case(
+        (TaxInvoice.is_archive, literal("unknown")),
+        (
+            and_(
+                func.round(TaxInvoice.amount_credited, 2) > 0,
+                func.round(TaxInvoice.amount_credited, 2)
+                >= func.round(TaxInvoice.total_inc_vat, 2),
+            ),
+            literal("credited"),
+        ),
+        else_=cast(TaxInvoice.payment_status, String),
+    )
 
 
 def _lifecycle_fields(invoice: TaxInvoice) -> dict[str, object]:

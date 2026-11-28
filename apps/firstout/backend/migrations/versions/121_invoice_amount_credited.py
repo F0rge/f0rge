@@ -72,7 +72,9 @@ def upgrade() -> None:
     )
     _per_team(
         # ponytail: clamped at zero, so downgrade over-restores a row whose refunds exceeded
-        # its amount_paid; the release query lists such rows (none are expected).
+        # its amount_paid (none are expected). The owner's read-only checks for such rows are
+        # in Firstout ADR 0007 (docs/adr/0007-credit-notes-settle-the-invoice-balance.md) and
+        # the pull request.
         f"""UPDATE tax_invoices AS ti
             SET amount_paid = greatest(ti.amount_paid - refunded.amount, 0)
             FROM ({_REFUNDED}) AS refunded
