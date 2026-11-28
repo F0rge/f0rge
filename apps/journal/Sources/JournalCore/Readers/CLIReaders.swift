@@ -15,9 +15,12 @@ public struct CodexCLIReader: Reader {
 
     public var name: String { model.map { "Codex (\($0))" } ?? "Codex" }
 
-    /// Tools and integrations a transcription never needs; turned off so the agent can only look at the images and answer.
+    /// Tools and integrations a transcription never needs; turned off so the agent can only look at the attached images
+    /// and answer. Each name is checked against `codex features list` (0.157.1): an unknown name makes codex fail.
     static let disabledFeatures = ["shell_tool", "unified_exec", "apps", "browser_use", "computer_use",
-                                   "image_generation", "multi_agent", "memories", "plugins", "hooks"]
+                                   "image_generation", "multi_agent", "memories", "plugins", "hooks",
+                                   "view_image", "tool_suggest", "skill_mcp_dependency_install", "workspace_dependencies",
+                                   "code_mode_host"]
 
     /// Arguments for `codex exec`. The prompt goes on stdin (no positional prompt), so the variadic `--image` list can come last.
     static func arguments(model: String?, directory: URL, answer: URL, images: [URL]) -> [String] {
@@ -28,7 +31,7 @@ public struct CodexCLIReader: Reader {
                     "--skip-git-repo-check",        // the scratch directory is not a repo
                     "--color", "never",
                     "-c", "web_search=\"disabled\"",
-                    "-C", directory.path,           // empty private scratch directory as the workspace
+                    "-C", directory.path,           // private scratch directory holding only the reader copies
                     "-o", answer.path]              // final message only, not the event log
         for f in disabledFeatures { args += ["--disable", f] }
         if let model { args += ["-m", model] }
@@ -37,10 +40,10 @@ public struct CodexCLIReader: Reader {
     }
 
     public func read(image: URL, prompt: String, attachments: [URL]) async throws -> String {
-        guard let exe = runner.locate("codex") else { throw ReaderError.unavailable("Codex is not installed") }
-        return try await CLIRunner.withScratchDirectory { dir in
+        guard let exe = await runner.locate("codex") else { throw ReaderError.unavailable("Codex is not installed") }
+        return try await ReaderImages.withCopies(of: image, attachments) { dir, images in
             let answer = dir.appending(path: "answer.txt")
-            let args = Self.arguments(model: model, directory: dir, answer: answer, images: [image] + attachments)
+            let args = Self.arguments(model: model, directory: dir, answer: answer, images: images)
             let result = try await runner.run(exe, args, stdin: Data(prompt.utf8), in: dir, timeout: timeout)
             guard result.status == 0 else { throw CLIRunner.failure("Codex", result) }
             guard let data = try? Data(contentsOf: answer), !data.isEmpty else { throw ReaderFailure("Codex returned no answer") }
@@ -50,7 +53,7 @@ public struct CodexCLIReader: Reader {
 
     /// `codex login status`: exit 0 means signed in.
     public func status() async -> ReaderStatus {
-        guard let exe = runner.locate("codex") else { return .notInstalled }
+        guard let exe = await runner.locate("codex") else { return .notInstalled }
         do {
             let r = try await CLIRunner.withScratchDirectory { try await runner.run(exe, ["login", "status"], in: $0, timeout: .seconds(20)) }
             return r.status == 0 ? .signedIn : .notSignedIn
@@ -93,16 +96,16 @@ public struct ClaudeCLIReader: Reader {
         return args
     }
 
-    /// The single stream-json user message: page image, attachments, then the prompt text.
-    static func input(image: URL, prompt: String, attachments: [URL]) throws -> Data {
-        let images: [[String: Any]] = try ([image] + attachments).map {
+    /// The single stream-json user message: the images (page, then attachments), then the prompt text.
+    static func input(images: [URL], prompt: String) throws -> Data {
+        let blocks: [[String: Any]] = try images.map {
             ["type": "image", "source": ["type": "base64", "media_type": HTTP.mimeType($0), "data": try HTTP.base64($0)]]
         }
-        let message: [String: Any] = ["type": "user", "message": ["role": "user", "content": images + [["type": "text", "text": prompt]]]]
+        let message: [String: Any] = ["type": "user", "message": ["role": "user", "content": blocks + [["type": "text", "text": prompt]]]]
         return try JSONSerialization.data(withJSONObject: message) + Data("\n".utf8)
     }
 
-    /// The answer from the stream's final `result` event.
+    /// The answer from the stream's final `result` event. Error text from the stream is never copied into the error.
     static func answer(from stdout: String) throws -> String {
         struct Event: Decodable { var type: String; var is_error: Bool?; var result: String?; var error: String? }
         let events = stdout.split(whereSeparator: \.isNewline).compactMap { try? JSONDecoder().decode(Event.self, from: Data($0.utf8)) }
@@ -111,16 +114,16 @@ public struct ClaudeCLIReader: Reader {
         let text = result.result ?? ""
         if result.is_error == true {
             if signedOut || text.localizedCaseInsensitiveContains("not logged in") { throw ReaderError.unavailable("Claude is signed out") }
-            throw ReaderFailure("Claude: \(text.prefix(200))")
+            throw ReaderFailure("Claude reported an error")
         }
         guard !text.isEmpty else { throw ReaderFailure("Claude returned no text") }
         return text
     }
 
     public func read(image: URL, prompt: String, attachments: [URL]) async throws -> String {
-        guard let exe = runner.locate("claude") else { throw ReaderError.unavailable("Claude Code is not installed") }
-        let stdin = try Self.input(image: image, prompt: prompt, attachments: attachments)
-        return try await CLIRunner.withScratchDirectory { dir in
+        guard let exe = await runner.locate("claude") else { throw ReaderError.unavailable("Claude Code is not installed") }
+        return try await ReaderImages.withCopies(of: image, attachments) { dir, images in
+            let stdin = try Self.input(images: images, prompt: prompt)
             let result = try await runner.run(exe, Self.arguments(model: model), stdin: stdin, in: dir, timeout: timeout)
             do {
                 return try Self.answer(from: result.stdoutText)
@@ -132,7 +135,7 @@ public struct ClaudeCLIReader: Reader {
 
     /// `claude auth status --json` → `loggedIn`.
     public func status() async -> ReaderStatus {
-        guard let exe = runner.locate("claude") else { return .notInstalled }
+        guard let exe = await runner.locate("claude") else { return .notInstalled }
         do {
             let r = try await CLIRunner.withScratchDirectory {
                 try await runner.run(exe, ["auth", "status", "--json"], in: $0, timeout: .seconds(20))
@@ -152,7 +155,7 @@ public struct ClaudeCLIReader: Reader {
     /// Runs `claude auth login --claudeai`, which opens the browser; returns when the CLI exits.
     /// Show `.waitingForBrowser` while it runs, then call `status()`. Cancelling the task stops the CLI.
     public func signIn(timeout: Duration = .seconds(600)) async throws {
-        guard let exe = runner.locate("claude") else { throw ReaderError.unavailable("Claude Code is not installed") }
+        guard let exe = await runner.locate("claude") else { throw ReaderError.unavailable("Claude Code is not installed") }
         let r = try await CLIRunner.withScratchDirectory {
             try await runner.run(exe, ["auth", "login", "--claudeai"], in: $0, timeout: timeout)
         }

@@ -17,9 +17,10 @@ public struct OllamaReader: Reader {
     public var name: String { model }
 
     public func read(image: URL, prompt: String, attachments: [URL]) async throws -> String {
+        let images = try await ReaderImages.withCopies(of: image, attachments) { _, copies in try copies.map(HTTP.base64) }
         let body: [String: Any] = [
             "model": model, "stream": false, "think": false, "options": ["temperature": 0],
-            "messages": [["role": "user", "content": prompt, "images": try ([image] + attachments).map(HTTP.base64)]],
+            "messages": [["role": "user", "content": prompt, "images": images]],
         ]
         let (data, response) = try await HTTP.send(HTTP.post(baseURL.appending(path: "api/chat"), body), session, "Ollama")
         if response.statusCode == 404 { throw ReaderError.unavailable("Ollama has no model \(model)") }
@@ -69,11 +70,13 @@ public struct OpenRouterReader: Reader {
 
     public func read(image: URL, prompt: String, attachments: [URL]) async throws -> String {
         guard let key = try keychain.read(account: Keychain.openRouter) else { throw ReaderError.unavailable("No OpenRouter key") }
-        let images: [[String: Any]] = try ([image] + attachments).map {
-            ["type": "image_url", "image_url": ["url": "data:\(HTTP.mimeType($0));base64,\(try HTTP.base64($0))"]]
+        let images: [[String: Any]] = try await ReaderImages.withCopies(of: image, attachments) { _, copies in
+            try copies.map { ["type": "image_url", "image_url": ["url": "data:\(HTTP.mimeType($0));base64,\(try HTTP.base64($0))"]] }
         }
+        // Route only to providers that neither train on nor retain the page (zero data retention).
         let body: [String: Any] = [
             "model": model, "temperature": 0,
+            "provider": ["data_collection": "deny", "zdr": true],
             "messages": [["role": "user", "content": images + [["type": "text", "text": prompt]]]],
         ]
         var request = try HTTP.post(endpoint, body)
@@ -82,12 +85,12 @@ public struct OpenRouterReader: Reader {
         try HTTP.check(response, data, "OpenRouter")
         struct Reply: Decodable {
             struct Choice: Decodable { struct Message: Decodable { var content: String? }; var message: Message }
-            struct Failure: Decodable { var message: String }
+            struct Failure: Decodable {}
             var choices: [Choice]?
             var error: Failure?
         }
         let reply = try HTTP.decode(Reply.self, data, "OpenRouter")
-        if let error = reply.error { throw ReaderFailure("OpenRouter: \(error.message.prefix(200))") }
+        if reply.error != nil { throw ReaderFailure("OpenRouter returned an error") }
         guard let text = reply.choices?.first?.message.content else { throw ReaderFailure("OpenRouter returned no text") }
         return text
     }
@@ -99,6 +102,9 @@ public struct OpenRouterReader: Reader {
 /// The Claude Messages API with a Keychain-stored key (the API-key alternative to the Claude CLI).
 public struct AnthropicAPIReader: Reader {
     public static let defaultModel = "claude-opus-5-5"
+    /// Opus 5.5 always thinks (adaptive) and its thinking counts against `max_tokens`, so this leaves room for thinking plus
+    /// a page of a few thousand tokens. The model allows 128K, but larger values need streaming to stay inside one request.
+    static let maxTokens = 32000
     public var model: String
     /// Server-side refusal fallback: a page the model declines is re-run on another Claude model Anthropic
     /// picks for the refusal category (beta). Off by default because journal pages are private; turn it on
@@ -120,12 +126,12 @@ public struct AnthropicAPIReader: Reader {
 
     public func read(image: URL, prompt: String, attachments: [URL]) async throws -> String {
         guard let key = try keychain.read(account: Keychain.anthropic) else { throw ReaderError.unavailable("No Claude API key") }
-        let images: [[String: Any]] = try ([image] + attachments).map {
-            ["type": "image", "source": ["type": "base64", "media_type": HTTP.mimeType($0), "data": try HTTP.base64($0)]]
+        let images: [[String: Any]] = try await ReaderImages.withCopies(of: image, attachments) { _, copies in
+            try copies.map { ["type": "image", "source": ["type": "base64", "media_type": HTTP.mimeType($0), "data": try HTTP.base64($0)]] }
         }
         // No temperature: API version 2026-10-21 rejects sampling parameters.
         var body: [String: Any] = [
-            "model": model, "max_tokens": 16000,
+            "model": model, "max_tokens": Self.maxTokens,
             "messages": [["role": "user", "content": images + [["type": "text", "text": prompt]]]],
         ]
         if serverSideFallback { body["fallbacks"] = "default" }
@@ -142,6 +148,7 @@ public struct AnthropicAPIReader: Reader {
         }
         let reply = try HTTP.decode(Reply.self, data, "Claude API")
         if reply.stop_reason == "refusal" { throw ReaderFailure("Claude declined to read this page") }
+        if reply.stop_reason == "max_tokens" { throw ReaderFailure("Claude's answer was cut off") }
         let text = reply.content.filter { $0.type == "text" }.compactMap(\.text).joined()
         guard !text.isEmpty else { throw ReaderFailure("Claude API returned no text") }
         return text
@@ -185,7 +192,7 @@ enum HTTP {
         case 402: throw ReaderError.unavailable("\(service) is out of credit")
         case 429, 500...: throw ReaderError.unavailable("\(service) is busy (HTTP \(code))")
         default:
-            throw ReaderFailure("\(service) HTTP \(code): \(String(decoding: data.prefix(200), as: UTF8.self))")
+            throw ReaderFailure("\(service) HTTP \(code)") // never the body: it can echo the request or model output
         }
     }
 
