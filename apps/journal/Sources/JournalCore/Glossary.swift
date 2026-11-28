@@ -8,7 +8,13 @@ public enum GlossaryMode: String, Sendable, Hashable, Codable {
     case highlight, fixSilently
 }
 
-/// A recurring word with the misreadings it has had. Quirks ("11" misread as "77") work the same way.
+/// A recurring word with the misreadings it has had. With mode `fixSilently`, every misread is
+/// replaced by `term` itself, so `term` must be the exact replacement text.
+///
+/// Quirks work the same way: a handwriting habit such as "11" read as "77" or "17" is the entry
+/// term `11`, misreads `77` and `17`, kind `quirk`; the description belongs in `note`. On a date
+/// heading a misread replaces a whole number in the date (`03/77/2026` becomes `03/11/2026`) and the
+/// date is read again, so the date rules see the fixed date.
 public struct GlossaryEntry: Sendable, Hashable, Codable, Identifiable {
     public var id: UUID
     public var term: String
@@ -33,6 +39,7 @@ public struct GlossaryFix: Sendable, Hashable, Codable {
     /// Range of the replacement in the fixed page.
     public var tokens: Range<Int>
     public var original: String
+    /// The entry's term; on a date heading, the whole fixed heading.
     public var term: String
 
     public init(line: Int, tokens: Range<Int>, original: String, term: String) {
@@ -72,6 +79,13 @@ public struct Glossary: Sendable, Hashable {
         var flags: [DoubtFlag] = []
 
         for (li, line) in page.lines.enumerated() {
+            if line.kind == .heading {
+                if let fixed = fixHeading(line) {
+                    out.lines[li] = fixed
+                    fixes.append(GlossaryFix(line: li, tokens: 0..<fixed.tokens.count, original: line.text, term: fixed.text))
+                }
+                continue
+            }
             let norm = line.tokens.map { Words.normalized($0.text) }
             var tokens: [Token] = []
             var k = 0
@@ -110,6 +124,24 @@ public struct Glossary: Sendable, Hashable {
             out.lines[li].tokens = tokens
         }
         return (out, fixes, flags)
+    }
+
+    /// A heading with each whole number that is a silently fixed misread replaced by the entry's term,
+    /// its date read again in the format that read the original. Nil when nothing changes.
+    private func fixHeading(_ line: ParsedLine) -> ParsedLine? {
+        guard let date = line.date, let format = DateFormat.allCases.first(where: { $0.parse(line.text) == date }) else { return nil }
+        let swaps = Dictionary(entries.filter { $0.mode == .fixSilently }.flatMap { e in e.misreads.map { ($0, e.term) } },
+                               uniquingKeysWith: { first, _ in first })
+        var text = "", digits = ""
+        for c in line.text + " " {
+            if c.isNumber { digits.append(c); continue }
+            text += swaps[digits] ?? digits
+            digits = ""
+            text.append(c)
+        }
+        text.removeLast()
+        guard text != line.text, let fixed = format.parse(text) else { return nil }
+        return ParsedLine(kind: .heading, tokens: [Token(text)], date: fixed)
     }
 
     /// Edits allowed for a near-match of a term with this many characters.
