@@ -69,3 +69,25 @@ import Testing
         #expect(ParsedPage(parsing: page.text, profile: profile) == page)
     }
 }
+
+@Suite struct RelabelTests {
+    let profile = JournalProfile.default
+
+    @Test func unknownMarksBecomeTheNamedSignifierAndAreCounted() {
+        let named = JournalProfile(signifiers: profile.signifiers + [Signifier(symbol: "↳", name: "Sub-item", meaning: .subItem)])
+        let transcripts = ["¿ first sub\n· task\n¿ second sub", "- note\n¿ third"]
+        #expect(ParsedPage.countLines(using: "¿", in: transcripts, profile: named) == 3)
+        #expect(ParsedPage.relabel(transcripts[0], from: "¿", to: "↳", profile: named) == "↳ first sub\n· task\n↳ second sub")
+        #expect(ParsedPage.countLines(using: "·", in: transcripts, profile: named) == 1)
+    }
+
+    @Test func deletedSignifierLinesBecomeNotes() {
+        let star = Signifier(symbol: "*", name: "Priority", meaning: .modifier)
+        let before = JournalProfile(signifiers: profile.signifiers + [star, Signifier(symbol: "o", name: "Event", meaning: .note)])
+        var after = before
+        after.signifiers.removeAll { $0.symbol == "o" }
+        let text = "o Market day\n* o Big launch\n· o-ring order\nPage 4"
+        #expect(ParsedPage.relabel(text, from: "o", to: after.noteSymbol, profile: after) == "- Market day\n* - Big launch\n· o-ring order\nPage 4")
+        #expect(ParsedPage.countLines(using: "o", in: [text], profile: after) == 2)
+    }
+}

@@ -113,6 +113,31 @@ public struct ParsedPage: Sendable, Hashable, Codable {
         (lines.map(\.rendered) + (pageNumber.map { ["Page \($0)"] } ?? [])).joined(separator: "\n")
     }
 
+    /// Every line whose signifier or a modifier is `old` (a symbol or `¿`) gets `new` there instead.
+    /// For "Update N past lines", renaming a symbol, and deleting one (pass `profile.noteSymbol`).
+    public func relabelled(from old: String, to new: String) -> ParsedPage {
+        var out = self
+        for i in out.lines.indices {
+            if out.lines[i].signifier == old { out.lines[i].signifier = new }
+            out.lines[i].modifiers = out.lines[i].modifiers.map { $0 == old ? new : $0 }
+        }
+        return out
+    }
+
+    /// `relabelled` on reader-format text, e.g. a stored transcript or main reading. `old` need not be in
+    /// the profile any more. The result is re-rendered, so blank lines and fences are dropped.
+    public static func relabel(_ text: String, from old: String, to new: String, profile: JournalProfile) -> String {
+        ParsedPage(parsing: text, profile: profile.knowing(old)).relabelled(from: old, to: new).text
+    }
+
+    /// Lines across these transcripts that use `symbol` (or `¿`) as their signifier or a modifier.
+    public static func countLines(using symbol: String, in transcripts: [String], profile: JournalProfile) -> Int {
+        let known = profile.knowing(symbol)
+        return transcripts.reduce(0) { sum, text in
+            sum + ParsedPage(parsing: text, profile: known).lines.count { $0.signifier == symbol || $0.modifiers.contains(symbol) }
+        }
+    }
+
     /// The last valid date heading, to chain the date rules onto the next page.
     public var lastHeading: JournalDate? {
         lines.last { $0.date?.isValid == true }?.date
