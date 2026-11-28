@@ -117,6 +117,13 @@ enum Schema {
             PRIMARY KEY (term, misreads_key)
         );
         """,
+        // 3: where each page came from. Existing pages get no source photo, no rotation and no split.
+        """
+        ALTER TABLE pages ADD COLUMN source_image TEXT;
+        ALTER TABLE pages ADD COLUMN quarter_turns INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE pages ADD COLUMN split_fraction REAL;
+        ALTER TABLE pages ADD COLUMN side INTEGER;
+        """,
     ]
 
     static var latestVersion: Int { migrations.count }

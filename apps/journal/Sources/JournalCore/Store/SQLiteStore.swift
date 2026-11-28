@@ -45,10 +45,13 @@ public actor SQLiteStore: PageStore {
 
     public func pages() throws -> [PageRecord] {
         try db.query("""
-            SELECT id, sort_order, image_file, type, status, transcript, imported_at, notebook_id FROM pages ORDER BY sort_order, rowid
+            SELECT id, sort_order, image_file, type, status, transcript, imported_at, notebook_id,
+                   source_image, quarter_turns, split_fraction, side
+            FROM pages ORDER BY sort_order, rowid
             """) { r in
             PageRecord(id: try r.uuid(0), notebookID: try r.uuid(7), order: r.int(1), imageFile: r.text(2), type: try Self.decode(PageType.self, r.text(3)),
-                       status: try Self.decode(PageStatus.self, r.text(4)), transcript: r.optionalText(5), importedAt: r.date(6))
+                       status: try Self.decode(PageStatus.self, r.text(4)), transcript: r.optionalText(5), importedAt: r.date(6),
+                       sourceImage: r.optionalText(8), quarterTurns: r.int(9), splitFraction: r.isNull(10) ? nil : r.double(10), side: r.optionalInt(11))
         }
     }
 
@@ -56,6 +59,7 @@ public actor SQLiteStore: PageStore {
         try upsert("pages", key: ["id"], [
             "id": page.id, "notebook_id": page.notebookID, "sort_order": page.order, "image_file": page.imageFile, "type": page.type.rawValue,
             "status": page.status.rawValue, "transcript": page.transcript, "imported_at": page.importedAt,
+            "source_image": page.sourceImage, "quarter_turns": page.quarterTurns, "split_fraction": page.splitFraction, "side": page.side,
         ])
     }
 

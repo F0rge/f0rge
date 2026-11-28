@@ -63,6 +63,43 @@ import Testing
         }
     }
 
+    @Test func version2UpgradesWithPagesThatHaveNoOrigin() async throws {
+        try await withTempDir { dir in
+            let url = dir.appending(path: "journal.sqlite")
+            let id = UUID(), notebook = UUID()
+            do {
+                let v2 = try Database(url: url)
+                try v2.execute("PRAGMA foreign_keys = ON;")
+                try v2.execute(Schema.migrations[0])
+                try v2.execute(Schema.migrations[1])
+                try v2.execute("PRAGMA user_version = 2")
+                try v2.run("INSERT INTO notebooks (id, name, created_order) VALUES (?, 'Travel', 1)", [notebook])
+                try v2.run("""
+                    INSERT INTO pages (id, sort_order, image_file, type, status, transcript, imported_at, notebook_id)
+                    VALUES (?, 4, 'Images/a.jpg', 'daily', 'toReview', NULL, ?, ?)
+                    """, [id, Date(timeIntervalSinceReferenceDate: 800_000_000), notebook])
+                try v2.run("INSERT INTO reader_outputs (page_id, role, reader_name, text, created_at) VALUES (?, 'main', 'A', 't', 0)", [id])
+            }
+
+            let store = try SQLiteStore(url: url)
+            #expect(store.appliedMigrations == 1)
+            #expect(Schema.latestVersion == 3)
+            let copy = try Database(url: SQLiteStore.backupURL(for: url))
+            #expect(try copy.query("PRAGMA user_version") { $0.int(0) } == [2], "backed up before migrating")
+            #expect(try copy.query("SELECT id FROM pages") { try $0.uuid(0) } == [id])
+
+            let expected = PageRecord(id: id, notebookID: notebook, order: 4, imageFile: "Images/a.jpg", status: .toReview,
+                                      importedAt: Date(timeIntervalSinceReferenceDate: 800_000_000))
+            #expect(try await store.pages() == [expected], "no source photo, no turns, no split")
+            #expect(try await store.readerOutputs(for: id).count == 1, "children survive the upgrade")
+
+            var split = expected
+            (split.sourceImage, split.quarterTurns, split.splitFraction, split.side) = ("Images/spread.jpg", 2, 0.5, 0)
+            try await store.save(split)
+            #expect(try await SQLiteStore(url: url).pages() == [split])
+        }
+    }
+
     @Test func deletedTranscriptsLeaveNoTraceInTheFile() async throws {
         try await withTempDir { dir in
             let url = dir.appending(path: "journal.sqlite")

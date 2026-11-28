@@ -30,13 +30,17 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
         try await withTempDir { dir in
             let store = try kind.make(in: dir)
             var second = PageRecord(order: 2, imageFile: "Images/b.jpg", importedAt: at)
-            let first = PageRecord(order: 1, imageFile: "Images/a.jpg", type: .monthlyReview, status: .reviewed, transcript: "· Mend the net", importedAt: at)
+            let first = PageRecord(order: 1, imageFile: "Images/a.jpg", type: .monthlyReview, status: .reviewed, transcript: "· Mend the net", importedAt: at,
+                                   sourceImage: "Images/spread.heic", quarterTurns: 3, splitFraction: 0.4875, side: 1)
             try await store.save(second)
             try await store.save(first)
             try await store.save(ReaderOutput(pageID: second.id, role: .main, readerName: "A", text: "x", createdAt: at))
 
+            #expect(try await store.pages() == [first, second], "origin fields round-trip, and nil and 0 stay nil and 0")
             second.status = .toReview
             second.transcript = "- Tide was low"
+            second.sourceImage = "Images/single.jpg"
+            second.quarterTurns = 1
             try await store.save(second)
 
             #expect(try await store.pages() == [first, second])
