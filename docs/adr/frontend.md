@@ -158,6 +158,20 @@ Policy status `Accepted` means the decision was agreed. It does not mean the sof
 - **Risk noted in that assessment:** medium.
 - **Approved exception:** None.
 
+## P-065
+
+- **Policy status:** Accepted
+- **Temporary ID:** P-065
+- **Category:** Frontend
+- **Decision:** New native macOS or iOS apps use SwiftUI. A single-user, on-device app may keep its data in a local SQLite database through the system SQLite3 library instead of PostgreSQL. Such an app has no Host and no deploy block, so P-006 and P-016 do not apply, and neither do the server and React records P-011, P-012, P-013, P-021, P-023 to P-025 and P-030 to P-032. Its visual language follows Primer through Primer's design tokens (colour, type, spacing), because P-026's actual Primer components exist only for React; P-027's accessibility intent applies. P-034 applies: VoiceOver labels and full keyboard operation. Under P-040 and P-041, one command builds and runs the app locally, and CI builds and tests it on a macOS runner. The existing Marrow iOS client stays legacy inventory, unchanged by this record. First implementation: the Journal app at `apps/journal`.
+- **Proposed enforcement (not installed):** Nx project tagged `platform:swift` with build and test targets; a CI macOS job runs them when the project is affected; review checks that the project has no deploy block, that colours, type and spacing come from Primer tokens, and that core journeys pass VoiceOver and keyboard-only checks.
+- **Gate and limit:** Build + test + human: macOS CI results and recorded VoiceOver and keyboard checks. Tokens give Primer's look, not Primer's components; an app that later needs a server, sync or more than one user returns to the server and data records.
+- **Static evidence at `61b45ac8` (not normative, not a live check):** `apps/journal` holds a SwiftPM skeleton (library, executable, one Swift Testing test). No Nx project, no macOS CI job and no token source yet.
+- **Implementation:** Pending. This record does not claim the decision is built.
+- **Assessment label:** gap (read-only assessment, not a gate).
+- **Risk noted in that assessment:** low.
+- **Approved exception:** None.
+
 ## C-001
 
 - **Policy status:** Conditional
