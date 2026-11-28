@@ -298,7 +298,9 @@
         "apps/firstout/backend/app/commands/tenant_cutover.py",
         "apps/environment-monitor/backend/migrate_to_sqlite.py",
         "apps/environment-monitor/restore-all-historical-data.py",
-        "apps/journal/Sources/JournalCore/Store/**"
+        "apps/journal/Sources/JournalCore/Store/**",
+        "apps/journal/Tests/**/Store*",
+        "apps/journal/Tests/**/*Migration*"
       ],
       "owner": "f0rge-data",
       "reason": "Application database structures, migrations and migration behavior tests."
@@ -433,7 +435,9 @@
         "libs/backend/db/**",
         "apps/storefront/commerce/src/modules/*/models/**",
         "apps/storefront/commerce/src/modules/*/migrations/**",
-        "apps/journal/Sources/JournalCore/Store/**"
+        "apps/journal/Sources/JournalCore/Store/**",
+        "apps/journal/Tests/**/Store*",
+        "apps/journal/Tests/**/*Migration*"
       ],
       "reviewers": [
         "f0rge-data"
@@ -502,6 +506,7 @@
         "apps/*/backend/migrations/**",
         "apps/*/backend/alembic/**",
         "libs/backend/db/**",
+        "apps/journal/Sources/JournalCore/Store/**",
         "apps/journal/Sources/JournalCore/Readers/**"
       ],
       "reviewers": [
