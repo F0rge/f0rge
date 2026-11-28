@@ -3,6 +3,10 @@ import Security
 
 /// API keys in the login Keychain as generic passwords: one item per provider account under one service.
 /// Keys are only ever read into memory for the request that needs them; they are never logged or written elsewhere.
+///
+/// Protection is the legacy (file-based) keychain's: the login keychain is encrypted at rest and locked with the user's
+/// login, and the item's ACL trusts the app that created it, so other apps get a prompt. Ad-hoc signed builds cannot use
+/// the data-protection keychain, so `kSecAttrAccessible` classes (which only apply there) are not set.
 public struct Keychain: Sendable {
     public static let defaultService = "com.f0rge.journal"
     public static let openRouter = "openrouter"
@@ -14,15 +18,18 @@ public struct Keychain: Sendable {
         self.service = service
     }
 
-    /// Stores `secret` for `account`, replacing any previous value. Surrounding whitespace (from pasting) is trimmed.
+    /// Stores `secret` for `account`, replacing any previous value in place, so a failed save keeps the old key.
+    /// Surrounding whitespace (from pasting) is trimmed.
     public func save(_ secret: String, account: String) throws {
         let value = secret.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { throw KeychainError(status: errSecParam) }
-        try delete(account: account)
-        var item = query(account)
-        item[kSecValueData] = Data(value.utf8)
-        item[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        let status = SecItemAdd(item as CFDictionary, nil)
+        let data = Data(value.utf8)
+        var status = SecItemUpdate(query(account) as CFDictionary, [kSecValueData: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var item = query(account)
+            item[kSecValueData] = data
+            status = SecItemAdd(item as CFDictionary, nil)
+        }
         guard status == errSecSuccess else { throw KeychainError(status: status) }
     }
 
