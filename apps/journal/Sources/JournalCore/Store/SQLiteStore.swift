@@ -222,15 +222,16 @@ public actor SQLiteStore: PageStore {
     // MARK: Archive
 
     /// Writes a consistent copy of the library into `folder`, which must not exist yet:
-    /// `journal.sqlite` (a compacted snapshot via `VACUUM INTO`) plus a copy of `Images/`.
+    /// `journal.sqlite` (a compacted snapshot via `VACUUM INTO`) plus copies of `Images/` and `Crops/`.
     /// The result has the `LibraryLocation` layout, so `SQLiteStore(url:)` can open it.
-    // ponytail: a plain folder, not a zip; images are copied after the snapshot, so one imported meanwhile is included but unreferenced.
+    // ponytail: a plain folder, not a zip; files are copied after the snapshot, so one imported meanwhile is included but unreferenced.
     public func archive(library: LibraryLocation, to folder: URL) throws {
         let target = LibraryLocation(folder: folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         try db.run("VACUUM INTO ?", [target.database.path])
-        if FileManager.default.fileExists(atPath: library.images.path) {
-            try FileManager.default.copyItem(at: library.images, to: target.images)
+        for (source, copy) in [(library.images, target.images), (library.crops, target.crops)]
+        where FileManager.default.fileExists(atPath: source.path) {
+            try FileManager.default.copyItem(at: source, to: copy)
         }
     }
 

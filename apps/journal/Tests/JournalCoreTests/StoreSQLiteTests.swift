@@ -126,6 +126,23 @@ import Testing
         }
     }
 
+    @Test func cropsAreSavedUnderCropsAndStayInside() async throws {
+        try await withTempDir { dir in
+            let library = LibraryLocation(folder: dir.appending(path: "Journal"))
+            let images = ImageLibrary(location: library)
+            let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3])
+
+            let id = try images.importCrop(pngData: png)
+            #expect(id.hasSuffix(".png") && !id.contains("/"))
+            let url = try images.cropURL(for: id)
+            #expect(url.deletingLastPathComponent().standardizedFileURL == library.crops.standardizedFileURL)
+            #expect(try Data(contentsOf: url) == png)
+            for escape in ["../journal.sqlite", "../Images/a.jpg", "a/../../../x.png", ""] {
+                #expect(throws: CocoaError.self) { try images.cropURL(for: escape) }
+            }
+        }
+    }
+
     @Test func archiveIsAnOpenableLibrary() async throws {
         try await withTempDir { dir in
             let library = LibraryLocation(folder: dir.appending(path: "Journal"))
@@ -133,6 +150,7 @@ import Testing
             let photo = dir.appending(path: "page.jpg")
             try Data("synthetic page".utf8).write(to: photo)
             let name = try ImageLibrary(location: library).importFile(photo)
+            let crop = try ImageLibrary(location: library).importCrop(pngData: Data("synthetic crop".utf8))
             let page = PageRecord(order: 1, imageFile: name, status: .reviewed, transcript: "· Mend the net")
             try await store.save(page)
             try await store.saveWordBoxes([WordBox(text: "Mend", rect: NormalizedRect(x: 0.1, y: 0.1, width: 0.1, height: 0.05), line: 0)], for: page.id)
@@ -143,7 +161,9 @@ import Testing
             let copy = try SQLiteStore(url: LibraryLocation(folder: archive).database)
             #expect(try await copy.pages() == [page])
             #expect(try await copy.wordBoxes(for: page.id).count == 1)
-            #expect(try Data(contentsOf: ImageLibrary(location: LibraryLocation(folder: archive)).url(for: name)) == Data("synthetic page".utf8))
+            let copied = ImageLibrary(location: LibraryLocation(folder: archive))
+            #expect(try Data(contentsOf: copied.url(for: name)) == Data("synthetic page".utf8))
+            #expect(try Data(contentsOf: copied.cropURL(for: crop)) == Data("synthetic crop".utf8))
             await #expect(throws: (any Error).self) { try await store.archive(library: library, to: archive) }
         }
     }
