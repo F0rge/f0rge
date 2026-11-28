@@ -30,6 +30,13 @@ import Testing
         #expect(docs[0].pageIDs.count == 2)
     }
 
+    @Test func backFilledDayJoinsItsEarlierDocument() {
+        let docs = JournalDocument.assemble([reviewed("01/04/2026\n- a\n02/04/2026\n- b"), reviewed("01/04/2026\n- forgot this")])
+        #expect(docs.map(\.kind) == [.day(JournalDate(year: 2026, month: 4, day: 1)), .day(JournalDate(year: 2026, month: 4, day: 2))])
+        #expect(docs[0].text == "- a\n- forgot this")
+        #expect(docs[0].pageIDs.count == 2)
+    }
+
     @Test func monthlyAndUndatedPagesAreTheirOwnDocuments() {
         let docs = JournalDocument.assemble([
             reviewed("06/04/2026\n- Kite day"),

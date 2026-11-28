@@ -61,8 +61,9 @@ public struct JournalDocument: Sendable, Hashable, Codable, Identifiable {
     /// Paragraphs, one per entry, signifiers kept.
     public var text: String { entries.map(\.rendered).joined(separator: "\n") }
 
-    /// Cuts days at date headings across page boundaries; a repeated heading for the same day
-    /// continues it. Monthly-review and undated pages each become their own document.
+    /// Cuts days at date headings across page boundaries; a repeated heading for a day continues that day's
+    /// document, even when other days came in between (a back-filled day). Monthly-review and undated pages
+    /// each become their own document.
     // ponytail: no de-hyphenation when a word is split across lines; joined with a space.
     public static func assemble(_ pages: [ReviewedPage]) -> [JournalDocument] {
         var docs: [JournalDocument] = []
@@ -85,8 +86,9 @@ public struct JournalDocument: Sendable, Hashable, Codable, Identifiable {
             }
             for (i, line) in p.page.lines.enumerated() {
                 if line.kind == .heading, let date = line.date {
-                    if let c = current, docs[c].kind == .day(date) {
-                        if !docs[c].pageIDs.contains(p.id) { docs[c].pageIDs.append(p.id) }
+                    if let d = docs.lastIndex(where: { $0.kind == .day(date) }) {
+                        if !docs[d].pageIDs.contains(p.id) { docs[d].pageIDs.append(p.id) }
+                        current = d
                     } else {
                         docs.append(JournalDocument(id: "\(p.id.uuidString):\(i)", kind: .day(date), pageIDs: [p.id], entries: []))
                         current = docs.count - 1
