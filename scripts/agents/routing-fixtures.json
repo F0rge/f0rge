@@ -635,7 +635,8 @@
     "reviewers": [
       "f0rge-quality-testing",
       "f0rge-backend",
-      "f0rge-data"
+      "f0rge-data",
+      "f0rge-security"
     ]
   },
   {
@@ -703,6 +704,24 @@
     "owner": "f0rge-quality-testing",
     "reviewers": [
       "f0rge-quality-testing"
+    ]
+  },
+  {
+    "path": "apps/journal/Tests/JournalCoreTests/StoreTests.swift",
+    "owner": "f0rge-data",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-backend",
+      "f0rge-data"
+    ]
+  },
+  {
+    "path": "apps/journal/Tests/JournalCoreTests/SchemaMigrationTests.swift",
+    "owner": "f0rge-data",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-backend",
+      "f0rge-data"
     ]
   }
 ]
