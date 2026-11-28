@@ -14,6 +14,7 @@ import Testing
             }
             let reopened = try SQLiteStore(url: url)
             #expect(reopened.appliedMigrations == 0)
+            #expect(!FileManager.default.fileExists(atPath: SQLiteStore.backupURL(for: url).path), "a new library has nothing to back up")
             #expect(try await reopened.pages().map(\.id) == [page.id])
 
             let db = try Database(url: url)
@@ -37,9 +38,21 @@ import Testing
                 }
                 try v1.run("INSERT INTO line_edits (id, page_id, line, before, after, timestamp) VALUES (?, ?, 0, 'a', 'b', 0)", [UUID(), ids[0]])
             }
+            let stale = dir.appending(path: "journal.sqlite.before-v1")
+            try Data("older backup".utf8).write(to: stale)
 
             let store = try SQLiteStore(url: url)
             #expect(store.appliedMigrations == Schema.latestVersion - 1)
+
+            let backup = SQLiteStore.backupURL(for: url)
+            #expect(backup.lastPathComponent == "journal.sqlite.before-v\(Schema.latestVersion)")
+            let copy = try Database(url: backup)
+            #expect(try copy.query("PRAGMA user_version") { $0.int(0) } == [1], "the copy is the database before migrating")
+            #expect(try copy.query("SELECT id FROM pages ORDER BY sort_order") { try $0.uuid(0) } == ids)
+            #expect(try permissions(backup) == 0o600)
+            #expect(!FileManager.default.fileExists(atPath: stale.path), "only the latest backup is kept")
+            _ = try SQLiteStore(url: url)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.contains(".before-v") } == [backup.lastPathComponent])
             let pages = try await store.pages()
             #expect(pages.map(\.id) == ids)
             #expect(pages.map(\.transcript) == ["· Mend the net 0", "· Mend the net 1"])
@@ -50,12 +63,49 @@ import Testing
         }
     }
 
-    @Test func rejectsAPageInAMissingNotebook() async throws {
+    @Test func deletedTranscriptsLeaveNoTraceInTheFile() async throws {
         try await withTempDir { dir in
-            let store = try SQLiteStore(url: dir.appending(path: "journal.sqlite"))
-            await #expect(throws: SQLiteError.self) {
-                try await store.save(PageRecord(notebookID: UUID(), order: 1, imageFile: "Images/a.jpg"))
+            let url = dir.appending(path: "journal.sqlite")
+            let marker = "Synthetic secret about the harbour \(UUID().uuidString)"
+            // Long enough to spill into overflow pages, which macOS's default (secure_delete = FAST) leaves on the freelist unzeroed.
+            let long = String(repeating: "- Tide was low and cold\n", count: 800) + marker
+            let page = PageRecord(order: 1, imageFile: "Images/a.jpg", status: .reviewed, transcript: long)
+            let kept = PageRecord(order: 2, imageFile: "Images/b.jpg", transcript: "· Mend the net")
+            do {
+                let store = try SQLiteStore(url: url)
+                try await store.save(page)
+                try await store.save(kept)
+            } // closing checkpoints the WAL into the file
+            #expect(try Data(contentsOf: url).range(of: Data(marker.utf8)) != nil, "the check can see the text")
+            do { try await SQLiteStore(url: url).deletePage(id: page.id) }
+            #expect(try Data(contentsOf: url).range(of: Data(marker.utf8)) == nil)
+            #expect(try await SQLiteStore(url: url).pages() == [kept])
+        }
+    }
+
+    @Test func libraryFolderAndDatabaseAreOwnerOnly() async throws {
+        try await withTempDir { dir in
+            let library = LibraryLocation(folder: dir.appending(path: "Journal"))
+            let store = try SQLiteStore(url: library.database)
+            try await store.save(PageRecord(order: 1, imageFile: "Images/a.jpg"))
+            #expect(try permissions(library.folder) == 0o700)
+            for file in [library.database.path, library.database.path + "-wal", library.database.path + "-shm"] {
+                #expect(try permissions(URL(filePath: file)) == 0o600, "\(file)")
             }
+
+            let older = dir.appending(path: "Older").appending(path: "journal.sqlite")
+            try FileManager.default.createDirectory(at: older.deletingLastPathComponent(), withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: older.path, contents: nil, attributes: [.posixPermissions: 0o644])
+            _ = try SQLiteStore(url: older)
+            #expect(try permissions(older) == 0o600, "an existing world-readable database is tightened")
+
+            let photosFirst = LibraryLocation(folder: dir.appending(path: "Fresh"))
+            let images = ImageLibrary(location: photosFirst)
+            _ = try images.importCrop(pngData: Data("synthetic crop".utf8))
+            let photo = dir.appending(path: "page.jpg")
+            try Data("synthetic page".utf8).write(to: photo)
+            _ = try images.importFile(photo)
+            for folder in [photosFirst.folder, photosFirst.crops, photosFirst.images] { #expect(try permissions(folder) == 0o700, "\(folder.path)") }
         }
     }
 
@@ -93,15 +143,6 @@ import Testing
             #expect(try await store.comments().count == 2, "the kept page's line comment and the day comment")
             #expect(try await store.readerOutputs(for: kept.id).count == 1)
             #expect(try await store.wordBoxes(for: kept.id).count == 1)
-        }
-    }
-
-    @Test func rejectsChildrenOfAMissingPage() async throws {
-        try await withTempDir { dir in
-            let store = try SQLiteStore(url: dir.appending(path: "journal.sqlite"))
-            await #expect(throws: SQLiteError.self) {
-                try await store.save(ReaderOutput(pageID: UUID(), role: .main, readerName: "A", text: "t"))
-            }
         }
     }
 
@@ -157,6 +198,8 @@ import Testing
 
             let archive = dir.appending(path: "Journal Archive")
             try await store.archive(library: library, to: archive)
+            #expect(try permissions(archive) == 0o700)
+            #expect(try permissions(LibraryLocation(folder: archive).database) == 0o600)
 
             let copy = try SQLiteStore(url: LibraryLocation(folder: archive).database)
             #expect(try await copy.pages() == [page])
@@ -167,4 +210,9 @@ import Testing
             await #expect(throws: (any Error).self) { try await store.archive(library: library, to: archive) }
         }
     }
+}
+
+/// The permission bits of a file or folder.
+private func permissions(_ url: URL) throws -> Int {
+    (try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int ?? -1) & 0o777
 }

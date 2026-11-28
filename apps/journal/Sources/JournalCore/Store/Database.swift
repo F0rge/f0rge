@@ -5,6 +5,9 @@ public struct SQLiteError: Error, Sendable, Equatable, CustomStringConvertible {
     public var code: Int32
     public var message: String
     public var description: String { "SQLite \(code): \(message)" }
+
+    /// A row points at a page or notebook that does not exist (SQLITE_CONSTRAINT_FOREIGNKEY).
+    public static let foreignKey = SQLiteError(code: 787, message: "FOREIGN KEY constraint failed")
 }
 
 /// Thin wrapper over the SQLite3 C API. Not thread-safe: `SQLiteStore` owns it inside an actor.

@@ -121,9 +121,13 @@ enum Schema {
 
     static var latestVersion: Int { migrations.count }
 
+    static func version(_ db: Database) throws -> Int {
+        try db.query("PRAGMA user_version") { $0.int(0) }.first ?? 0
+    }
+
     /// Applies pending migrations, each in its own transaction. Returns how many ran.
     static func migrate(_ db: Database) throws -> Int {
-        let current = try db.query("PRAGMA user_version") { $0.int(0) }.first ?? 0
+        let current = try version(db)
         guard current <= latestVersion else {
             throw SQLiteError(code: 0, message: "Library schema \(current) is newer than this app (\(latestVersion)).")
         }

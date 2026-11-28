@@ -1,16 +1,44 @@
 import Foundation
 
-/// `PageStore` in one SQLite file. Opening creates the parent folder and runs pending migrations.
+/// `PageStore` in one SQLite file. Opening creates the parent folder (owner-only), makes the database owner-only,
+/// and runs pending migrations after copying an existing database to `<name>.before-v<latest>`.
 public actor SQLiteStore: PageStore {
     private let db: Database
     /// Migrations applied by this open; 0 when the file was already current.
     nonisolated let appliedMigrations: Int
 
     public init(url: URL) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         db = try Database(url: url)
-        try db.execute("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
+        // Before WAL mode: SQLite gives -wal and -shm the main file's permissions when it creates them.
+        for path in [url.path, url.path + "-wal", url.path + "-shm"] where fm.fileExists(atPath: path) {
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+        }
+        // secure_delete = ON also zeroes freed overflow pages (macOS defaults to FAST, which leaves them), so deleted transcripts do not linger.
+        try db.execute("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;")
+        let version = try Schema.version(db)
+        if version > 0, version < Schema.latestVersion { try Self.backUp(db, url) }
         appliedMigrations = try Schema.migrate(db)
+    }
+
+    /// The copy taken before migrating an existing database, e.g. `journal.sqlite.before-v2` for an upgrade to version 2.
+    static func backupURL(for url: URL) -> URL {
+        url.deletingLastPathComponent().appending(path: "\(url.lastPathComponent).before-v\(Schema.latestVersion)")
+    }
+
+    /// Writes a consistent copy with `VACUUM INTO`, then removes older `.before-v*` copies; throws (so nothing migrates) if the copy fails.
+    private static func backUp(_ db: Database, _ url: URL) throws {
+        let fm = FileManager.default
+        let backup = backupURL(for: url)
+        try? fm.removeItem(at: backup) // left by an earlier open whose migration failed; the database is unchanged since
+        try db.run("VACUUM INTO ?", [backup.path])
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backup.path)
+        let prefix = url.lastPathComponent + ".before-v"
+        for name in try fm.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
+        where name.hasPrefix(prefix) && name != backup.lastPathComponent {
+            try fm.removeItem(at: url.deletingLastPathComponent().appending(path: name))
+        }
     }
 
     // MARK: Pages
@@ -223,12 +251,13 @@ public actor SQLiteStore: PageStore {
 
     /// Writes a consistent copy of the library into `folder`, which must not exist yet:
     /// `journal.sqlite` (a compacted snapshot via `VACUUM INTO`) plus copies of `Images/` and `Crops/`.
-    /// The result has the `LibraryLocation` layout, so `SQLiteStore(url:)` can open it.
+    /// The result has the `LibraryLocation` layout, so `SQLiteStore(url:)` can open it. The folder is owner-only (0700).
     // ponytail: a plain folder, not a zip; files are copied after the snapshot, so one imported meanwhile is included but unreferenced.
     public func archive(library: LibraryLocation, to folder: URL) throws {
         let target = LibraryLocation(folder: folder)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         try db.run("VACUUM INTO ?", [target.database.path])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.database.path)
         for (source, copy) in [(library.images, target.images), (library.crops, target.crops)]
         where FileManager.default.fileExists(atPath: source.path) {
             try FileManager.default.copyItem(at: source, to: copy)
