@@ -24,6 +24,14 @@ import Testing
         #expect(docs[2].pageIDs == [p2.id])
     }
 
+    @Test func startIsTheFirstPageAndLineOfTheDocument() {
+        let p1 = reviewed("- carried over\n01/04/2026\n- a"), p2 = reviewed("Review", .monthlyReview)
+        let docs = JournalDocument.assemble([p1, p2])
+        #expect(docs.map { $0.start?.page } == [p1.id, p1.id, p2.id])
+        #expect(docs.map { $0.start?.line } == [0, 1, 0])
+        #expect(JournalDocument(id: "not-a-start", kind: .undated, pageIDs: [], entries: []).start == nil)
+    }
+
     @Test func repeatedHeadingContinuesTheDay() {
         let docs = JournalDocument.assemble([reviewed("05/04/2026\n- one"), reviewed("05/04/2026\n- two")])
         #expect(docs.count == 1)
