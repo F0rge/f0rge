@@ -194,6 +194,8 @@ private final class Running: @unchecked Sendable {
     func cancelWatchdog() { lock.withLock { watchdog?.cancel() } }
 
     /// SIGTERM, then SIGKILL after two seconds.
+    // ponytail: signals the direct child only. A grandchild that keeps stdout open delays `run` until it exits;
+    // both CLIs run as single processes with their shell tools off. Spawn in a new process group if that changes.
     func stop() {
         guard process.isRunning else { return }
         process.terminate()
