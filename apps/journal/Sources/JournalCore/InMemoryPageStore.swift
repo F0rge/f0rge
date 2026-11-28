@@ -6,6 +6,7 @@ public actor InMemoryPageStore: PageStore {
     private var outputs: [ReaderOutput] = []
     private var correctionList: [CorrectionRecord] = []
     private var edits: [LineEdit] = []
+    private var boxes: [PageID: [WordBox]] = [:]
     private var commentList: [Comment] = []
     private var entries: [GlossaryEntry] = []
     private var currentProfile: JournalProfile
@@ -30,6 +31,9 @@ public actor InMemoryPageStore: PageStore {
 
     public func lineEdits(for page: PageID) -> [LineEdit] { edits.filter { $0.pageID == page } }
     public func save(_ edit: LineEdit) { upsert(&edits, edit) }
+
+    public func saveWordBoxes(_ boxes: [WordBox], for page: PageID) { self.boxes[page] = boxes }
+    public func wordBoxes(for page: PageID) -> [WordBox] { boxes[page] ?? [] }
 
     public func comments() -> [Comment] { commentList }
     public func save(_ comment: Comment) { upsert(&commentList, comment) }
