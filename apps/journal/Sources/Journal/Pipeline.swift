@@ -165,14 +165,14 @@ extension AppModel {
                 let provider = role == .main ? readers.mainProvider : readers.secondProvider
                 switch result {
                 case let .success(text):
-                    log.info("Page \(page.order): \(role.rawValue) reader \(name, privacy: .public) answered")
+                    log.info("Page \(page.order): \(role.rawValue, privacy: .public) reader \(name, privacy: .public) answered")
                     let out = ReaderOutput(pageID: id, role: role, readerName: name, text: text)
                     outputs[id, default: []].removeAll { $0.role == role }
                     outputs[id, default: []].append(out)
                     try await services.store.save(out)
                     if let provider { setOnline(provider) }
                 case let .failure(error):
-                    log.info("Page \(page.order): \(role.rawValue) reader \(name, privacy: .public) \(error is ReaderError ? "offline" : "failed")")
+                    log.info("Page \(page.order): \(role.rawValue, privacy: .public) reader \(name, privacy: .public) \(error is ReaderError ? "offline" : "failed", privacy: .public)")
                     if case let ReaderError.unavailable(reason) = error {
                         offline = name
                         if let provider { accounts[account(provider)] = .offline(reason) }
