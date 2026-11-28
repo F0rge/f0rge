@@ -24,6 +24,14 @@ public actor InMemoryPageStore: PageStore {
         guard notebookList.contains(where: { $0.id == page.notebookID }) else { throw SQLiteError.foreignKey }
         upsert(&pageList, page)
     }
+    public func deletePage(id: PageID) {
+        pageList.removeAll { $0.id == id }
+        deleteReaderOutputs(for: id)
+        correctionList.removeAll { $0.pageID == id }
+        edits.removeAll { $0.pageID == id }
+        boxes[id] = nil
+        commentList.removeAll { if case let .line(page, _) = $0.anchor { page == id } else { false } }
+    }
 
     public func readerOutputs(for page: PageID) -> [ReaderOutput] { outputs.filter { $0.pageID == page } }
     public func save(_ output: ReaderOutput) throws {
@@ -31,6 +39,7 @@ public actor InMemoryPageStore: PageStore {
         outputs.removeAll { $0.pageID == output.pageID && $0.role == output.role }
         outputs.append(output)
     }
+    public func deleteReaderOutputs(for page: PageID) { outputs.removeAll { $0.pageID == page } }
 
     public func corrections() -> [CorrectionRecord] { correctionList }
     public func save(_ correction: CorrectionRecord) throws {

@@ -62,6 +62,59 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
         }
     }
 
+    @Test(arguments: StoreKind.allCases) func deletingReaderOutputsClearsOnlyThatPage(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            let page = PageRecord(order: 1, imageFile: "Images/a.jpg"), other = PageRecord(order: 2, imageFile: "Images/b.jpg")
+            try await store.save(page)
+            try await store.save(other)
+            for p in [page, other] {
+                for role in [ReaderRole.main, .second] { try await store.save(ReaderOutput(pageID: p.id, role: role, readerName: "A", text: "t", createdAt: at)) }
+            }
+            try await store.deleteReaderOutputs(for: page.id)
+            try await store.deleteReaderOutputs(for: UUID()) // missing page: nothing to do
+
+            #expect(try await store.readerOutputs(for: page.id).isEmpty)
+            #expect(try await store.readerOutputs(for: other.id).count == 2)
+            #expect(try await store.pages().count == 2, "the page itself stays")
+            try await store.save(ReaderOutput(pageID: page.id, role: .main, readerName: "B", text: "again", createdAt: at))
+            #expect(try await store.readerOutputs(for: page.id).map(\.text) == ["again"])
+        }
+    }
+
+    @Test(arguments: StoreKind.allCases) func deletingAPageCascades(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            let page = PageRecord(order: 1, imageFile: "Images/a.jpg"), kept = PageRecord(order: 2, imageFile: "Images/b.jpg")
+            try await store.save(page)
+            try await store.save(kept)
+            for p in [page, kept] {
+                try await store.save(ReaderOutput(pageID: p.id, role: .main, readerName: "A", text: "t"))
+                try await store.save(CorrectionRecord(pageID: p.id, line: 0, tokens: 0..<1, mainReading: "a", final: "b", resolution: .typed))
+                try await store.save(LineEdit(pageID: p.id, line: 0, before: "a", after: "b"))
+                try await store.saveWordBoxes([WordBox(text: "a", rect: NormalizedRect(x: 0, y: 0, width: 0.1, height: 0.1), line: 0)], for: p.id)
+                try await store.save(Comment(anchor: .line(page: p.id, line: 0), text: "c"))
+            }
+            let dayComment = Comment(anchor: .day(JournalDate(year: 2026, month: 2, day: 2)), text: "day")
+            try await store.save(dayComment)
+
+            try await store.deletePage(id: page.id)
+            try await store.deletePage(id: UUID()) // missing page: nothing to do
+
+            #expect(try await store.pages().map(\.id) == [kept.id])
+            #expect(try await store.readerOutputs(for: page.id).isEmpty)
+            #expect(try await store.lineEdits(for: page.id).isEmpty)
+            #expect(try await store.wordBoxes(for: page.id).isEmpty)
+            #expect(try await store.corrections().map(\.pageID) == [kept.id])
+            #expect(try await store.comments().count == 2, "the kept page's line comment and the day comment")
+            #expect(try await store.comments().contains(dayComment))
+            #expect(try await store.readerOutputs(for: kept.id).count == 1)
+            #expect(try await store.lineEdits(for: kept.id).count == 1)
+            #expect(try await store.wordBoxes(for: kept.id).count == 1)
+            await #expect(throws: SQLiteError.foreignKey) { try await store.save(LineEdit(pageID: page.id, line: 0, before: "a", after: "b")) }
+        }
+    }
+
     @Test(arguments: StoreKind.allCases) func correctionsRoundTripAndUndo(kind: StoreKind) async throws {
         try await withTempDir { dir in
             let store = try kind.make(in: dir)

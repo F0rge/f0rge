@@ -59,8 +59,7 @@ public actor SQLiteStore: PageStore {
         ])
     }
 
-    /// Deletes the page and, by cascade, its outputs, corrections, line edits, word boxes and line comments.
-    /// The image file stays; remove it with `ImageLibrary.delete`.
+    /// Children go by `ON DELETE CASCADE`.
     public func deletePage(id: PageID) throws {
         try db.run("DELETE FROM pages WHERE id = ?", [id])
     }
@@ -78,6 +77,10 @@ public actor SQLiteStore: PageStore {
             "page_id": output.pageID, "role": output.role.rawValue, "reader_name": output.readerName,
             "text": output.text, "created_at": output.createdAt,
         ])
+    }
+
+    public func deleteReaderOutputs(for page: PageID) throws {
+        try db.run("DELETE FROM reader_outputs WHERE page_id = ?", [page])
     }
 
     // MARK: Corrections and line edits

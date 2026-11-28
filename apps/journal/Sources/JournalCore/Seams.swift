@@ -148,10 +148,15 @@ public struct Comment: Sendable, Hashable, Codable, Identifiable {
 public protocol PageStore: Sendable {
     func pages() async throws -> [PageRecord]
     func save(_ page: PageRecord) async throws
+    /// Deletes the page with its reader outputs, corrections, line edits, word boxes and line comments.
+    /// Day comments stay. The image file stays; remove it with `ImageLibrary.delete`. A missing page does nothing.
+    func deletePage(id: PageID) async throws
 
     /// Latest output per role wins on save.
     func readerOutputs(for page: PageID) async throws -> [ReaderOutput]
     func save(_ output: ReaderOutput) async throws
+    /// Removes every role's output for the page, e.g. before reading it again.
+    func deleteReaderOutputs(for page: PageID) async throws
 
     func corrections() async throws -> [CorrectionRecord]
     func save(_ correction: CorrectionRecord) async throws

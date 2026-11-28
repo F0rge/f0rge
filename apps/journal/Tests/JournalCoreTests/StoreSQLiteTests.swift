@@ -132,35 +132,6 @@ import Testing
         }
     }
 
-    @Test func deletingAPageCascades() async throws {
-        try await withTempDir { dir in
-            let store = try SQLiteStore(url: dir.appending(path: "journal.sqlite"))
-            let page = PageRecord(order: 1, imageFile: "Images/a.jpg"), kept = PageRecord(order: 2, imageFile: "Images/b.jpg")
-            try await store.save(page)
-            try await store.save(kept)
-            for p in [page, kept] {
-                try await store.save(ReaderOutput(pageID: p.id, role: .main, readerName: "A", text: "t"))
-                try await store.save(CorrectionRecord(pageID: p.id, line: 0, tokens: 0..<1, mainReading: "a", final: "b", resolution: .typed))
-                try await store.save(LineEdit(pageID: p.id, line: 0, before: "a", after: "b"))
-                try await store.saveWordBoxes([WordBox(text: "a", rect: NormalizedRect(x: 0, y: 0, width: 0.1, height: 0.1), line: 0)], for: p.id)
-                try await store.save(Comment(anchor: .line(page: p.id, line: 0), text: "c"))
-            }
-            let dayComment = Comment(anchor: .day(JournalDate(year: 2026, month: 2, day: 2)), text: "day")
-            try await store.save(dayComment)
-
-            try await store.deletePage(id: page.id)
-
-            #expect(try await store.pages().map(\.id) == [kept.id])
-            #expect(try await store.readerOutputs(for: page.id).isEmpty)
-            #expect(try await store.lineEdits(for: page.id).isEmpty)
-            #expect(try await store.wordBoxes(for: page.id).isEmpty)
-            #expect(try await store.corrections().map(\.pageID) == [kept.id])
-            #expect(try await store.comments().count == 2, "the kept page's line comment and the day comment")
-            #expect(try await store.readerOutputs(for: kept.id).count == 1)
-            #expect(try await store.wordBoxes(for: kept.id).count == 1)
-        }
-    }
-
     @Test func imageLibraryCopiesByteForByte() async throws {
         try await withTempDir { dir in
             let library = LibraryLocation(folder: dir.appending(path: "Journal"))
