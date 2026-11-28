@@ -6,7 +6,8 @@ name: CI
 #   python      )
 #   typescript  )  one `nx affected` line each; skipped when no Project of that language is affected
 #   rust        )
-#   swift       )  (macOS runner)
+#   swift       macOS runner: builds, tests and bundles the Apple apps through their scripts (no Node).
+#               Images do not wait for it; merge-gate does.
 #   image       pull requests: once per affected App, after the language jobs pass, build every
 #               deployable Project's image for the App's Host, start it and expect its health
 #               endpoint to answer. Read-only: it cannot push.
@@ -142,23 +143,23 @@ jobs:
     permissions:
       contents: read
     env:
-      NX_BASE: ${{ needs.plan.outputs.base }}
-      NX_HEAD: ${{ needs.plan.outputs.head }}
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer # pinned: the runner's default Xcode moves
+    # The scripts, not `nx affected`: the plan job already decided, and this avoids a cold 560 MB npm ci and cache churn on macOS.
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/setup-node-workspace
-      - run: swift --version
-      - run: npx nx affected -t build,test --exclude='*,!tag:platform:swift'
+      - run: bash apps/journal/scripts/swift.sh --version
+      - run: bash apps/journal/scripts/swift.sh build
+      - run: bash apps/journal/scripts/swift.sh test
+      - run: bash apps/journal/scripts/bundle.sh # catches a broken bundle script
 
   image:
     name: image (${{ matrix.app }})
     # Only after the tests: a language job that ran must have passed. One that was skipped
     # (its language not affected, or its tree already tested) does not block; hence the status
     # check is written out.
-    needs: [plan, python, typescript, rust, swift]
+    needs: [plan, python, typescript, rust]
     if: ${{ github.event_name == 'pull_request' && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.apps != '[]' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
@@ -182,7 +183,7 @@ jobs:
   # reaches a pull request.
   image-push:
     name: image-push (${{ matrix.app }})
-    needs: [plan, python, typescript, rust, swift]
+    needs: [plan, python, typescript, rust]
     if: ${{ github.event_name == 'push' && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.apps != '[]' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
