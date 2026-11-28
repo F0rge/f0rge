@@ -17,7 +17,7 @@ struct DayList: View {
                 SelectList(label: "Days", items: days, selection: $model.selectedDayID) { doc in
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text(DayFormat.title(doc)).font(Primer.bodyStrong)
+                            RowTitle(text: DayFormat.title(doc))
                             if !model.comments(for: doc).isEmpty {
                                 Image(systemName: "text.bubble").font(.system(size: 10)).foregroundStyle(Primer.fgMuted).accessibilityLabel("Has comments")
                             }
@@ -93,14 +93,10 @@ struct DayText: View {
                 }
                 HStack(spacing: 8) {
                     ForEach(doc.pageIDs, id: \.self) { id in
-                        if let page = model.page(id), let url = model.imageURL(page), let image = NSImage(contentsOf: url) {
-                            Button { model.edit(page: id) } label: {
-                                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).frame(width: 120)
-                                    .clipShape(RoundedRectangle(cornerRadius: Primer.radius))
-                                    .overlay(RoundedRectangle(cornerRadius: Primer.radius).strokeBorder(Primer.borderDefault))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Photo of page \(page.order)")
+                        if let page = model.page(id) {
+                            Button { model.edit(page: id) } label: { PageThumbnail(url: model.imageURL(page)) }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Photo of page \(page.order)")
                         }
                     }
                 }
@@ -134,7 +130,31 @@ struct DayText: View {
     }
 }
 
+/// A page photo 120pt wide, decoded small and off the main actor.
+struct PageThumbnail: View {
+    let url: URL?
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+            } else {
+                Primer.canvasSubtle.aspectRatio(0.7, contentMode: .fit)
+            }
+        }
+        .frame(width: 120)
+        .clipShape(RoundedRectangle(cornerRadius: Primer.radius))
+        .overlay(RoundedRectangle(cornerRadius: Primer.radius).strokeBorder(Primer.borderDefault))
+        .task(id: url) {
+            let url = url
+            image = await Task.detached { url.flatMap { try? PageImaging.load($0, maxEdge: 360) }.map { NSImage(cgImage: $0, size: .zero) } }.value
+        }
+    }
+}
+
 /// Comments on the day and on its lines, plus a field for a new day comment.
+
 struct DayComments: View {
     @Environment(AppModel.self) private var model
     let doc: JournalDocument

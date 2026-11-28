@@ -92,7 +92,6 @@ final class ReviewSession {
     let parsed: ParsedPage
     let fixes: [GlossaryFix]
     let doubts: [ReviewDoubt]
-    let secondName: String?
     let imageURL: URL?
 
     var settled: [Int: Settled] = [:]
@@ -109,7 +108,7 @@ final class ReviewSession {
         parsed = review.parsed
         fixes = review.fixes
         doubts = review.doubts
-        secondName = review.doubts.first { $0.secondLabel != nil && $0.secondLabel != "Glossary" }?.secondLabel
+
         self.imageURL = imageURL
     }
 

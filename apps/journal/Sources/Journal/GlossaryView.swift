@@ -65,18 +65,17 @@ struct GlossaryList: View {
     }
 
     private func list(_ rows: [GlossaryRow]) -> some View {
-        SelectList(label: "Glossary", items: rows, selection: Binding(get: { model.selectedGlossary }, set: { model.selectedGlossary = $0 })) { row in
+        SelectList(label: "Glossary", items: rows, selection: Binding(get: { model.selectedGlossary }, set: { model.selectedGlossary = $0 }),
+                   scrolls: false) { row in
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text(row.term).font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault)
+                    RowTitle(text: row.term).foregroundStyle(Primer.fgDefault)
                     Spacer()
                     if row.suggestion != nil { Circle().fill(Primer.accentFg).frame(width: 8, height: 8).accessibilityLabel("Suggested") }
                 }
                 if !row.sub.isEmpty { Text(row.sub).font(Primer.small).foregroundStyle(Primer.fgMuted).lineLimit(1) }
             }
         }
-        .scrollDisabled(true)
-        .frame(height: CGFloat(rows.count) * 56)
     }
 }
 
@@ -90,7 +89,8 @@ struct GlossaryDetail: View {
             if key.hasPrefix("suggestion:"), let s = model.suggestions.first(where: { "suggestion:\($0.term)" == key }) {
                 suggestion(s)
             } else if let entry = model.glossary.first(where: { "entry:\($0.id)" == key }) {
-                EntryDetail(entry: entry)
+                // A fresh view per entry, so a note typed for one entry is saved on switching and never shown on the next.
+                EntryDetail(entry: entry).id(entry.id)
             } else {
                 StateView(kind: .empty("text.alignleft", model.glossary.isEmpty && model.suggestions.isEmpty ? "No glossary words yet" : "Select a word"))
             }
@@ -222,7 +222,6 @@ struct EntryDetail: View {
             .frame(maxWidth: 760, alignment: .leading)
         }
         .onAppear { note = entry.note ?? "" }
-        .onChange(of: entry.id) { note = entry.note ?? "" }
         .onDisappear { if note != (entry.note ?? "") { update { $0.note = note.isEmpty ? nil : note } } }
     }
 
@@ -236,7 +235,8 @@ struct EntryDetail: View {
 extension AppModel {
     /// Each corrected misread behind a suggestion, with its page.
     func evidence(for s: GlossarySuggestion) -> [(page: Int, from: String, to: String)] {
-        corrections.filter { $0.resolution.teaches && $0.final.lowercased() == s.term.lowercased() }.compactMap { c in
+        corrections.filter { $0.resolution.suggestsGlossary && $0.final.lowercased() == s.term.lowercased() }.compactMap { c in
+
             guard let from = [c.mainReading, c.secondReading].compactMap({ $0 }).first(where: { s.misreads.contains($0) }) else { return nil }
             return (page(c.pageID)?.order ?? 0, from, c.final)
         }

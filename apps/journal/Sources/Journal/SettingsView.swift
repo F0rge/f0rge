@@ -3,11 +3,16 @@ import JournalCore
 import SwiftUI
 
 /// Settings: label-left, control-right rows with no descriptions, in Readers, Journal and Storage tabs.
+/// The main window shows the model's signifier sheet (Name It from Review lands there); the Settings
+/// window keeps its own, so one sheet never opens in both.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    var inSettingsWindow = false
+    @State private var windowSheet: SignifierDraft?
 
     var body: some View {
         @Bindable var model = model
+        let sheet = inSettingsWindow ? $windowSheet : $model.signifierSheet
         ScrollView {
             VStack(spacing: 24) {
                 Segmented(label: "Settings", options: SettingsTab.allCases.map { ($0, $0.rawValue) }, selection: $model.settingsTab)
@@ -19,7 +24,7 @@ struct SettingsView: View {
                     case .ready:
                         switch model.settingsTab {
                         case .readers: ReadersTab()
-                        case .journal: JournalTab()
+                        case .journal: JournalTab(sheet: sheet)
                         case .storage: StorageTab()
                         }
                     }
@@ -30,7 +35,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Primer.canvasDefault)
-        .sheet(item: $model.signifierSheet) { draft in SignifierSheet(draft: draft) }
+        .sheet(item: sheet) { draft in SignifierSheet(draft: draft) }
     }
 }
 
@@ -91,7 +96,13 @@ struct ReadersTab: View {
                 Row(label: "Ollama") { status(model.accounts[.ollama]) }
                 Row(label: "OpenRouter") {
                     status(model.accounts[.openRouter])
-                    if model.accounts[.openRouter]?.isReady != true {
+                    if model.accounts[.openRouter]?.isReady == true {
+                        Menu("Key") {
+                            Button("Replace…") { keyFor = .openRouter }
+                            Button("Remove", role: .destructive) { model.removeKey(for: .openRouter) }
+                        }
+                        .fixedSize()
+                    } else {
                         Button("Add Key…") { keyFor = .openRouter }.buttonStyle(.primer)
                     }
                 }
@@ -223,6 +234,7 @@ private struct OpenRouterModelRow: View {
 
 struct JournalTab: View {
     @Environment(AppModel.self) private var model
+    @Binding var sheet: SignifierDraft?
     @State private var naming = false
     @State private var newName = ""
 
@@ -250,7 +262,7 @@ struct JournalTab: View {
                     FlowLayout(spacing: 6, lineSpacing: 6) {
                         ForEach(model.profile.signifiers) { s in
                             Button {
-                                model.signifierSheet = SignifierDraft(symbol: s.symbol, name: s.name, meaning: s.meaning, original: s)
+                                sheet = SignifierDraft(symbol: s.symbol, name: s.name, meaning: s.meaning, original: s)
                             } label: {
                                 HStack(spacing: 6) {
                                     Text(s.symbol).font(Primer.mono).foregroundStyle(Primer.fgMuted)
@@ -264,7 +276,7 @@ struct JournalTab: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel("Edit \(s.name)")
                         }
-                        Button { model.signifierSheet = SignifierDraft(symbol: "", name: "", meaning: .note) } label: {
+                        Button { sheet = SignifierDraft(symbol: "", name: "", meaning: .note) } label: {
                             Text("+").foregroundStyle(Primer.fgMuted).frame(width: 28, height: 28)
                                 .overlay(RoundedRectangle(cornerRadius: Primer.radius).strokeBorder(Primer.borderDefault, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
                                 .contentShape(Rectangle())
@@ -318,7 +330,9 @@ struct Crop: View {
         .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Primer.borderDefault))
         .accessibilityLabel("Mark from page \(page.order)")
         .task(id: page.id) {
-            image = model.imageURL(page).flatMap(NSImage.init(contentsOf:))
+            // A small decode off the main actor: the crop shows a mark about 34pt high.
+            let url = model.imageURL(page)
+            image = await Task.detached { url.flatMap { try? PageImaging.load($0, maxEdge: 1200) }.map { NSImage(cgImage: $0, size: .zero) } }.value
             rect = await model.markRect(page: page.id, line: line)
         }
     }
@@ -342,18 +356,13 @@ struct SignifierSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(draft.original == nil ? "New Signifier" : "Edit Signifier").font(Primer.bodyStrong).frame(maxWidth: .infinity)
 
-            HStack(spacing: 6) {
-                if draft.fromUnknown {
+            // ponytail: "Choose on Page…" (drawing a box round an example) is not built, so it is not shown.
+            if draft.fromUnknown {
+                HStack(spacing: 6) {
                     ForEach(Array(unknown.prefix(3).enumerated()), id: \.offset) { _, u in Crop(page: u.page, line: u.line).frame(width: 96, height: 34) }
                 }
-                // ponytail: drawing a box round an example on a page is not built yet.
-                Button(draft.fromUnknown ? "+" : "Choose on Page…") {}
-                    .buttonStyle(.plain).font(Primer.small).foregroundStyle(Primer.fgMuted)
-                    .padding(.horizontal, 10).frame(height: 36)
-                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Primer.borderDefault, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
-                    .disabled(true)
-                    .accessibilityLabel("Choose an example on a page")
             }
+
 
             HStack(alignment: .top, spacing: 10) {
                 TextField("", text: Binding(get: { draft.symbol }, set: { draft.symbol = String($0.prefix(2)) }))

@@ -6,7 +6,6 @@ import UniformTypeIdentifiers
 struct ImportView: View {
     @Environment(AppModel.self) private var model
     @State private var targeted = false
-    @State private var adjusting: ImportItem?
 
     var body: some View {
         @Bindable var model = model
@@ -52,7 +51,7 @@ struct ImportView: View {
                 if !model.queue.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(Array(model.queue.enumerated()), id: \.element.id) { i, item in
-                            QueueRow(item: item) { adjusting = item }
+                            QueueRow(item: item)
                                 .overlay(alignment: .top) { if i > 0 { Rectangle().fill(Primer.borderDefault).frame(height: 1) } }
                         }
                     }
@@ -76,7 +75,7 @@ struct ImportView: View {
             }
             return true
         }
-        .sheet(item: $adjusting) { item in SplitSheet(item: item) }
+
         .fileImporter(isPresented: $model.showImporter, allowedContentTypes: [.folder, .image], allowsMultipleSelection: true) { result in
             if case let .success(urls) = result { model.importFiles(urls) }
         }
@@ -86,7 +85,6 @@ struct ImportView: View {
 struct QueueRow: View {
     @Environment(AppModel.self) private var model
     let item: ImportItem
-    var adjust: () -> Void
     @State private var thumbnail: NSImage?
 
     var body: some View {
@@ -106,8 +104,8 @@ struct QueueRow: View {
 
             Text(page.map { "Page \($0.order)" } ?? "Page").font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if item.source != nil, item.status != .reading {
-                Button("Adjust Split…", action: adjust).buttonStyle(.primerInvisible)
+            if model.canAdjustSplit(item.id) {
+                Button("Adjust Split…") { model.splitPageID = item.id }.buttonStyle(.primerInvisible)
             }
             switch item.status {
             case .queued:
@@ -144,7 +142,7 @@ struct QueueRow: View {
 struct SplitSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let item: ImportItem
+    let pageID: PageID
     @State private var split = 0.5
     @State private var image: NSImage?
 
@@ -171,16 +169,18 @@ struct SplitSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.buttonStyle(.primer).keyboardShortcut(.cancelAction)
-                Button("Split") { model.adjustSplit(item.id, to: split); dismiss() }
+                Button("Split") { model.adjustSplit(pageID, to: split); dismiss() }
                     .buttonStyle(.primerPrimary).keyboardShortcut(.defaultAction)
             }
         }
         .padding(18)
         .frame(width: 560)
         .task {
-            guard let source = item.source, let images = model.services?.images else { return }
-            split = source.split
-            let data = try? await Task.detached { try PhotoImport.preview(original: source.original, quarterTurns: source.quarterTurns, library: images) }.value
+            guard let page = model.page(pageID), let original = page.sourceImage, let images = model.services?.images else { return }
+            split = page.splitFraction ?? 0.5
+            let turns = page.quarterTurns
+            let data = try? await Task.detached { try PhotoImport.preview(original: original, quarterTurns: turns, library: images) }.value
+
             image = data.flatMap(NSImage.init(data:))
         }
     }

@@ -58,54 +58,96 @@ extension AppModel {
         do {
             let result = try await Task.detached { try PhotoImport.run(url, library: images, keepOriginal: keep) }.value
             var order = pages.map(\.order).max() ?? 0
-            let new = result.pages.map { file in
+            let new = result.pages.enumerated().map { i, file in
                 order += 1
-                return PageRecord(notebookID: currentNotebookID, order: order, imageFile: file)
+                return PageRecord(notebookID: currentNotebookID, order: order, imageFile: file, sourceImage: result.original,
+                                  quarterTurns: result.quarterTurns, splitFraction: result.split, side: result.split == nil ? nil : i)
             }
             pages += new
-            for page in new { try await services.store.save(page) }
-            log.info("Imported a photo as \(new.count) page(s), split: \(result.split.map { String(format: "%.3f", $0) } ?? "none", privacy: .public)")
-            let source = result.original.flatMap { original in
-                result.split.map { ImportItem.Source(original: original, quarterTurns: result.quarterTurns, split: $0, pages: new.map(\.id)) }
+            do {
+                for page in new { try await services.store.save(page) }
+            } catch {
+                // Nothing half-imported stays behind.
+                let ids = new.map(\.id)
+                pages.removeAll { ids.contains($0.id) }
+                for page in new {
+                    try? await services.store.deletePage(id: page.id)
+                    try? images.delete(page.imageFile)
+                }
+                if let original = result.original { try? images.delete(original) }
+                throw error
             }
+            log.info("Imported a photo as \(new.count) page(s), split: \(result.split.map { String(format: "%.3f", $0) } ?? "none", privacy: .public)")
             for page in new.reversed() {
-                queue.insert(ImportItem(id: page.id, status: readOnImport ? .queued : .waiting, source: source), at: 0)
+                queue.insert(ImportItem(id: page.id, status: readOnImport ? .queued : .waiting), at: 0)
             }
             pump()
         } catch {
-            log.error("Import failed: \(Self.message(error), privacy: .public)")
+            log.error("Import failed: \(Self.message(error), privacy: .private)")
             self.error = "\(url.lastPathComponent): \(Self.message(error))"
         }
     }
 
-    /// Cuts both pages of a spread again and reads them afresh.
+    /// Both pages cut from the same photo as `page`, left first; empty unless it is a split spread.
+    func spread(of page: PageRecord) -> [PageRecord] {
+        guard let source = page.sourceImage, page.splitFraction != nil else { return [] }
+        return pages.filter { $0.sourceImage == source }.sorted { ($0.side ?? 0) < ($1.side ?? 0) }
+    }
+
+    /// A spread whose original is kept can be cut again while none of its pages is reading or reviewed.
+    func canAdjustSplit(_ id: PageID) -> Bool {
+        guard let page = page(id) else { return false }
+        let spread = spread(of: page)
+        return !spread.isEmpty && !spread.contains { p in
+            p.status == .reviewed || queue.contains { $0.id == p.id && $0.status == .reading }
+        }
+    }
+
+    /// Cuts both pages of a spread again and reads them afresh. Their readings, corrections, line edits and
+    /// word boxes are deleted with the old cut; line comments are kept.
     func adjustSplit(_ id: PageID, to split: Double) {
-        guard let services, let source = queue.first(where: { $0.id == id })?.source else { return }
-        let images = services.images
+        guard let services, canAdjustSplit(id), let page = page(id), let original = page.sourceImage else { return }
+        let spread = spread(of: page), ids = spread.map(\.id)
+        let images = services.images, turns = page.quarterTurns
+        // Held out of the reading queue while their files are rewritten.
+        let held = queue.filter { ids.contains($0.id) }.map { ($0.id, $0.status) }
+        for i in queue.indices where ids.contains(queue[i].id) { queue[i].status = .waiting }
+        if let open = session?.page.id, ids.contains(open) {
+            closeSession()
+            select(page: reviewPages.first { !ids.contains($0.id) }?.id)
+        }
         Task {
             do {
-                try await Task.detached {
-                    try PhotoImport.resplit(original: source.original, quarterTurns: source.quarterTurns, split: split, library: images)
-                }.value
+                try await Task.detached { try PhotoImport.resplit(original: original, quarterTurns: turns, split: split, library: images) }.value
             } catch {
+                for (id, status) in held { setItem(id, status) }
                 self.error = Self.message(error)
                 return
             }
-            for pid in source.pages {
-                outputs[pid] = []
-                boxCache[pid] = nil
-                if session?.page.id == pid { selectedPageID = nil; select(page: nil) }
-                if var page = page(pid) {
-                    page.status = .queued
-                    replace(page)
+            for var p in spread {
+                p.status = .queued
+                p.transcript = nil
+                p.splitFraction = split
+                let lineComments = comments.filter { if case let .line(page, _) = $0.anchor { page == p.id } else { false } }
+                outputs[p.id] = []
+                boxCache[p.id] = nil
+                corrections.removeAll { $0.pageID == p.id }
+                if let i = pages.firstIndex(where: { $0.id == p.id }) { pages[i] = p }
+                let saved = p
+                write { store in
+                    try await store.deletePage(id: saved.id)
+                    try await store.save(saved)
+                    for c in lineComments { try await store.save(c) }
                 }
-                if let i = queue.firstIndex(where: { $0.id == pid }) {
-                    queue[i].source?.split = split
+                if let i = queue.firstIndex(where: { $0.id == p.id }) {
                     queue[i].revision += 1
                     queue[i].status = readOnImport ? .queued : .waiting
+                } else {
+                    queue.insert(ImportItem(id: p.id, status: readOnImport ? .queued : .waiting), at: 0)
                 }
             }
-            if let current = session, source.pages.contains(current.page.id) { selectedPageID = reviewPages.first?.id }
+            log.info("Split adjusted to \(String(format: "%.3f", split), privacy: .public)")
+            refreshDerived()
             pump()
         }
     }
@@ -190,7 +232,11 @@ extension AppModel {
             try await services.store.saveWordBoxes(boxes, for: id)
             boxCache[id] = boxes
             log.info("Page \(page.order): \(build.items.count) doubt(s), \(boxes.count) box(es) saved")
-            guard var current = self.page(id), current.status == .queued else { return }
+            guard var current = self.page(id), current.status == .queued else {
+                setItem(id, self.page(id) == nil ? .failed("The page was removed.") : .ready)
+                return
+            }
+
             current.status = .toReview
             replace(current)
             setItem(id, .ready)
@@ -291,4 +337,14 @@ extension AppModel {
             self.error = Self.message(error)
         }
     }
+
+    func removeKey(for account: Account) {
+        do {
+            try Keychain().delete(account: account == .openRouter ? Keychain.openRouter : Keychain.anthropic)
+            accounts[account] = .noKey
+        } catch {
+            self.error = Self.message(error)
+        }
+    }
+
 }

@@ -23,7 +23,7 @@ struct TasksView: View {
                             Counter(value: tasks(t).count)
                         }
                         .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 10)
-                        .overlay(alignment: .bottom) { if tab == t { Rectangle().fill(Color(red: 0.99, green: 0.55, blue: 0.45)).frame(height: 2) } }
+                        .overlay(alignment: .bottom) { if tab == t { Rectangle().fill(Primer.borderActive).frame(height: 2) } }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

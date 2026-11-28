@@ -49,6 +49,9 @@ struct RootView: View {
         } message: {
             Text(model.error ?? "")
         }
+        .sheet(isPresented: Binding(get: { model.splitPageID != nil }, set: { if !$0 { model.splitPageID = nil } })) {
+            if let id = model.splitPageID { SplitSheet(pageID: id) }
+        }
     }
 
     /// NavigationSplitView cannot show sidebar + detail without the list, so hiding the list hides both.
@@ -139,7 +142,9 @@ struct Sidebar: View {
             .padding(.horizontal, 8)
             .frame(height: 30)
             .background(RoundedRectangle(cornerRadius: Primer.radius).fill(on ? Primer.neutralMuted : .clear))
+            .overlay { if on && focused { FocusRing() } }
             .contentShape(Rectangle())
+
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? [.isSelected] : [])

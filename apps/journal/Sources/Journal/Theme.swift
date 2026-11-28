@@ -10,11 +10,11 @@ enum Primer {
     static let canvasDefault = dynamic(0xffffff, 0x0d1117)
     static let canvasSubtle = dynamic(0xf6f8fa, 0x151b23)
     static let borderDefault = dynamic(0xd1d9e0, 0x3d444d)
-    static let borderMuted = dynamic(0xd1d9e0, 0x3d444d, lightAlpha: 0.7, darkAlpha: 0.7)
+    /// UnderlineNav's selected-tab underline (`underlineNav-borderColor-active`).
+    static let borderActive = dynamic(0xfd8c73, 0xf78166)
     static let neutralMuted = dynamic(0x818b98, 0x656c76, lightAlpha: 0.15, darkAlpha: 0.2)
     static let neutralCounter = dynamic(0x818b98, 0x656c76, lightAlpha: 0.2, darkAlpha: 0.3)
     static let controlPressed = dynamic(0xe6eaef, 0x262c36)
-    static let controlSelected = dynamic(0xeaeef2, 0x262c36)
 
     static let accentFg = dynamic(0x0969da, 0x4493f8)
     static let accentSubtle = dynamic(0xddf4ff, 0x388bfd, lightAlpha: 1, darkAlpha: 0.15)
@@ -216,25 +216,18 @@ struct Segmented<Value: Hashable>: View {
     }
 }
 
-/// Primer ToggleSwitch, sized like the mockup.
+/// A settings row with the label left and the system switch, in Primer's accent, right. The system control
+/// keeps keyboard focus, Space to toggle and VoiceOver.
 struct PrimerSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack {
-            configuration.label
+            configuration.label.accessibilityHidden(true)
             Spacer(minLength: 8)
-            Capsule()
-                .fill(configuration.isOn ? Primer.accentFg : Primer.borderDefault)
-                .frame(width: 36, height: 20)
-                .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-                    Circle().fill(Color.white).frame(width: 16, height: 16).padding(2)
-                }
-                .animation(.easeOut(duration: 0.15), value: configuration.isOn)
-                .onTapGesture { configuration.isOn.toggle() }
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .tint(Primer.accentFg)
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isToggle)
-        .accessibilityValue(configuration.isOn ? "On" : "Off")
-        .accessibilityAction { configuration.isOn.toggle() }
     }
 }
 
@@ -260,6 +253,25 @@ extension View {
         clipShape(RoundedRectangle(cornerRadius: Primer.radius))
             .overlay(RoundedRectangle(cornerRadius: Primer.radius).strokeBorder(Primer.borderDefault))
     }
+}
+
+/// Keyboard focus on a selected row: a 2pt accent ring inside its bounds, never a side bar.
+struct FocusRing: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: Primer.radius).strokeBorder(Primer.accentFg, lineWidth: 2).accessibilityHidden(true)
+    }
+}
+
+extension EnvironmentValues {
+    /// True inside the selected row of a `SelectList`.
+    @Entry var listRowSelected = false
+}
+
+/// A list row's title: semibold when the row is selected, so selection does not rest on colour alone.
+struct RowTitle: View {
+    var text: String
+    @Environment(\.listRowSelected) private var selected
+    var body: some View { Text(text).font(selected ? Primer.bodyStrong : Primer.body) }
 }
 
 struct StatusDot: View {
@@ -352,36 +364,21 @@ struct StateView: View {
     }
 }
 
-/// A list with Primer grey selection (no accent bar) and arrow-key movement.
+/// A list with Primer grey selection (no accent bar), a focus ring while it has focus, and arrow-key movement.
+/// `scrolls: false` lays the rows out at their natural height inside an outer scroll view.
 struct SelectList<Item: Identifiable, Row: View>: View {
     var label: String
     var items: [Item]
     @Binding var selection: Item.ID?
     var separators = true
+    var scrolls = true
     @ViewBuilder var row: (Item) -> Row
     @FocusState private var focused: Bool
 
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                        let on = item.id == selection
-                        Button { selection = item.id; focused = true } label: {
-                            row(item)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
-                                .background(on ? Primer.neutralMuted : Color.clear)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .overlay(alignment: .top) { if separators { Rectangle().fill(Primer.borderDefault).frame(height: 1) } }
-                        .id(item.id)
-                        .accessibilityAddTraits(on ? [.isSelected] : [])
-                        .accessibilitySortPriority(Double(items.count - index))
-                    }
-                }
+            Group {
+                if scrolls { ScrollView { rows } } else { rows }
             }
             .focusable()
             .focused($focused)
@@ -401,7 +398,31 @@ struct SelectList<Item: Identifiable, Row: View>: View {
             .accessibilityLabel(label)
         }
     }
+
+    private var rows: some View {
+        LazyVStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                let on = item.id == selection
+                Button { selection = item.id; focused = true } label: {
+                    row(item)
+                        .environment(\.listRowSelected, on)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(on ? Primer.neutralMuted : Color.clear)
+                        .overlay { if on && focused { FocusRing().padding(2) } }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .overlay(alignment: .top) { if separators { Rectangle().fill(Primer.borderDefault).frame(height: 1) } }
+                .id(item.id)
+                .accessibilityAddTraits(on ? [.isSelected] : [])
+                .accessibilitySortPriority(Double(items.count - index))
+            }
+        }
+    }
 }
+
 
 /// Wraps words onto lines like text, so each word can be its own view (and anchor a popover).
 struct FlowLayout: Layout {
