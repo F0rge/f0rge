@@ -2,7 +2,8 @@ import "server-only";
 import { formatCustomerPrice, isZarCurrency } from "./order-money";
 import { offerLive } from "./made-to-order";
 import { materialSample } from "./material-samples";
-import { selectedImages } from "./product-variants";
+import { selectedImages, variantChoices } from "./product-variants";
+import { cardAxes, legacyFinishAxis, type CardAxis } from "./card-options";
 import { coversMinimum, sellCount, sellRules, type SellRules } from "./sell-rules";
 
 type MedusaRegion = { id: string; currency_code: string };
@@ -296,8 +297,8 @@ export function saleOriginal(variant: MedusaVariant): number | null {
 export type ListedVariant = {
   id: string;
   name: string;
-  /** Option values, such as ["Gold", "160 cm"]. */
-  options: string[];
+  /** Public value selected for each Medusa option axis. */
+  options: Record<string, string>;
   price: number | null;
   priceLabel: string;
   /** The pre-sale price while a sale price list applies. */
@@ -313,20 +314,28 @@ export type ListedPiece = Pick<StoreProduct, "id" | "title" | "categories"> & {
   price: number | null;
   priceLabel: string;
   justArrived: boolean;
+  optionAxes: CardAxis[];
   variants: ListedVariant[];
 };
 
 export function listedPiece(product: StoreProduct): ListedPiece {
+  const variants = product.variants.map((variant) => ({
+    id: variant.id, name: variant.title || variant.sku || product.title, options: variantChoices(variant),
+    price: variant.calculated_price?.calculated_amount ?? null, priceLabel: priceLabel(variant),
+    was: saleOriginal(variant), swatch: swatchHex(variant.metadata?.swatch_hex),
+    availability: variantAvailability(variant), images: selectedImages(product, variant),
+  }));
+  const optionAxes = cardAxes(product);
+  const legacy = legacyFinishAxis(product, variants, optionAxes);
+  if (legacy) {
+    optionAxes.push(legacy);
+    for (const variant of variants) variant.options[legacy.id] = variant.swatch!;
+  }
   return {
     id: product.id, title: product.title, categories: product.categories, href: productPath(product),
     price: lowestPricedVariant(product.variants)?.calculated_price?.calculated_amount ?? null,
     priceLabel: fromPrice(product),
     justArrived: !!product.tags?.some(({ value }) => value === "just-arrived"),
-    variants: product.variants.map((variant) => ({
-      id: variant.id, name: variant.title || variant.sku || product.title, options: (variant.options ?? []).map(({ value }) => value),
-      price: variant.calculated_price?.calculated_amount ?? null, priceLabel: priceLabel(variant),
-      was: saleOriginal(variant), swatch: swatchHex(variant.metadata?.swatch_hex),
-      availability: variantAvailability(variant), images: selectedImages(product, variant),
-    })),
+    optionAxes, variants,
   };
 }

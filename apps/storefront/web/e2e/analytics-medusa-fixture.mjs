@@ -57,7 +57,12 @@ function products() {
     ] }),
     piece({ uuid: '44444444-4444-4444-8444-444444444444', id: 'prod_vale_bedside', title: 'Vale Bedside Table', categories: [...category('custom-label', 'Custom label'), ...category('bedroom', 'Bedroom')], variants: [variant('variant_vale_bedside', 'VALE-BEDSIDE', 6877.39, 1)] }),
     piece({ uuid: '55555555-5555-4555-8555-555555555555', id: 'prod_wren_coffee', title: 'Wren Coffee Table', image: '/demo/arc-detail.jpg', categories: category('coffee-console-tables', 'Coffee & Console Tables'), variants: [variant('variant_wren_coffee', 'WREN-COFFEE', 7817.39, 0, madeToOrder)] }),
-    piece({ uuid: '66666666-6666-4666-8666-666666666666', id: 'prod_yara_lamp', title: 'Yara Floor Lamp', image: '/demo/arc-front.jpg', variants: [variant('variant_yara_lamp', 'YARA-LAMP', 1999, 3)] }),
+    piece({ uuid: '66666666-6666-4666-8666-666666666666', id: 'prod_yara_lamp', title: 'Yara Floor Lamp', image: '/demo/arc-front.jpg', options: [{ id: 'shade_fabric', title: 'Fabric', values: [] }],
+      variants: ['Linen', 'Silk'].map((fabric, index) => ({
+        ...variant(index ? 'variant_yara_silk' : 'variant_yara_lamp', index ? 'YARA-SILK' : 'YARA-LAMP', index ? 2499 : 1999, 3),
+        title: fabric, options: [{ option_id: 'shade_fabric', id: fabric, value: fabric }],
+        thumbnail: index ? '/demo/arc-detail.jpg' : '/demo/arc-front.jpg',
+      })) }),
   ]
   if (includeAvanzi) {
     catalogue.push(piece({ uuid: '7d36b7b6-9871-44c5-b330-b808221f8005', id: 'prod_avanzi', title: 'Avanzi L-Shaped Sofa', image: '/hero-sofas.jpg', categories: category('sofas-armchairs', 'Sofas & Armchairs'), variants: [variant('variant_avanzi', 'FIXTURE-AVANZI', 12000, 1)] }))

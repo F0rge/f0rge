@@ -1,0 +1,109 @@
+.picker {
+  position: absolute;
+  inset: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.badge,
+.panel {
+  max-width: 100%;
+  color: var(--foreground);
+  background: var(--background);
+  border: 1px solid rgb(0 0 0 / 8%);
+}
+
+.badge {
+  height: auto;
+  min-height: 35px;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 999px;
+  box-shadow: 0 1px 6px rgb(0 0 0 / 12%);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: start;
+  white-space: normal;
+  pointer-events: auto;
+  transition: none;
+}
+
+.chevron { transition: transform 150ms ease-out; }
+.badge[aria-expanded="true"] .chevron { transform: rotate(180deg); }
+
+.panel {
+  width: 185px;
+  min-height: 0;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 10px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 12%);
+  transform-origin: 20px 0;
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity 140ms ease-out, transform 160ms cubic-bezier(.2,.8,.25,1);
+}
+
+.panel[inert] {
+  opacity: 0;
+  transform: translateY(-4px) scale(.98);
+  pointer-events: none;
+  transition: opacity 100ms ease-in, transform 100ms ease-in;
+}
+
+.axis { padding: 5px 8px 2px; font-size: 12px; font-weight: 600; }
+.option {
+  justify-content: flex-start;
+  gap: 7px;
+  width: 100%;
+  height: auto;
+  min-height: 34px;
+  padding: 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.2;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.option[aria-pressed="true"] { background: var(--muted); }
+.option:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.sample {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 1px solid rgb(0 0 0 / 14%);
+  border-radius: 50%;
+  background-position: center;
+  background-size: cover;
+}
+.sample[data-kind="fabric"], .sample[data-kind="material"] { border-radius: 4px; }
+
+.previousPhoto {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--muted);
+  pointer-events: none;
+}
+.fading { animation: fade-photo 160ms ease-out both; }
+@keyframes fade-photo { to { opacity: 0; } }
+
+@media (min-width: 768px) {
+  .picker { inset: 12px; }
+  .badge { padding: 7px 11px; font-size: 13px; }
+  .option { padding-inline: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chevron, .panel, .panel[inert] { transition: none; }
+  .previousPhoto { visibility: hidden; }
+  .fading { animation-duration: 1ms; }
+}

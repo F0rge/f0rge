@@ -1,15 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import Image from "next/image";
 import { Button, cn } from "@f0rge/ui";
 import { TrackedProductLink } from "./analytics/tracked-product-link";
 import { PieceImage } from "./piece-image";
-import { cardAlert, finishChoices, startVariant, type CardAlert } from "@/lib/card-alert";
+import { cardAlert, startVariant, type CardAlert } from "@/lib/card-alert";
+import { cardOptionGroups } from "@/lib/card-options";
 import type { ListedPiece } from "@/lib/medusa";
 import { formatZar } from "@/lib/order-money";
 import { variantHref } from "@/lib/shop-filters";
+import { CardOptionPicker } from "./card-option-picker";
+import styles from "./product-card.module.css";
 
 // One observer marks cards as seen so their alert bar and struck price animate in (CSS in app/style.css).
 // <html data-card-motion> is what hides them until then, so a failed bundle or no IntersectionObserver leaves them visible.
@@ -54,11 +57,16 @@ function PhotoCount({ count, position, dark, inBar }: { count: number; position:
   </span>;
 }
 
-function Photos({ piece, images, href, alert, eager }: { piece: ListedPiece; images: string[]; href: string; alert: CardAlert | null; eager: boolean }) {
+function Photos({ piece, images, href, alert, eager, previousPhoto }: {
+  piece: ListedPiece; images: string[]; href: string; alert: CardAlert | null; eager: boolean;
+  previousPhoto?: string;
+}) {
   const track = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; left: number; moved: boolean } | null>(null);
   const dragged = useRef(false);
   const [position, setPosition] = useState(0);
+  const [fade, setFade] = useState<"waiting" | "fading" | "done">("waiting");
+  const overlay = previousPhoto && previousPhoto !== images[0] && images.length > 0 && fade !== "done";
   // Announced only after the shopper moves; nothing scrolls the track on its own.
   const [announcement, setAnnouncement] = useState("");
   const multiple = images.length > 1;
@@ -95,13 +103,14 @@ function Photos({ piece, images, href, alert, eager }: { piece: ListedPiece; ima
     {images.length === 0
       ? link(<PieceImage product={{ title: piece.title }} />, "block size-full")
       : <div
-        ref={track}
+        ref={track} data-photo-track
         className="flex size-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain [scrollbar-width:none] motion-safe:scroll-smooth [&::-webkit-scrollbar]:hidden"
         onScroll={(event) => {
           const element = event.currentTarget;
           if (!element.clientWidth) return;
           const next = Math.round(element.scrollLeft / element.clientWidth);
           if (next === position) return;
+          if (overlay) setFade("done");
           setPosition(next);
           setAnnouncement(`Photo ${next + 1} of ${images.length}`);
         }}
@@ -136,9 +145,13 @@ function Photos({ piece, images, href, alert, eager }: { piece: ListedPiece; ima
         }}
       >
         {link(images.map((url, index) => <Image key={url} src={url} alt={`${piece.title}, photo ${index + 1} of ${images.length}`}
-          unoptimized loading={eager && index === 0 ? "eager" : "lazy"} fetchPriority={index > 0 ? "low" : eager ? "high" : undefined} draggable={false} width={800} height={1000}
+          unoptimized loading={(eager || previousPhoto) && index === 0 ? "eager" : "lazy"} fetchPriority={index > 0 ? "low" : eager ? "high" : undefined} draggable={false} width={800} height={1000}
+          onLoad={index === 0 && overlay ? () => setFade("fading") : undefined}
+          onError={index === 0 && overlay ? () => setFade("done") : undefined}
           className="size-full flex-none snap-start snap-always object-contain select-none" />), "flex size-full cursor-pointer")}
       </div>}
+    {overlay && <Image unoptimized data-previous-photo aria-hidden alt="" src={previousPhoto} width={800} height={1000}
+      className={cn(styles.previousPhoto, fade === "fading" && styles.fading)} onAnimationEnd={() => setFade("done")} />}
     {multiple && <span aria-live="polite" className="sr-only">{announcement}</span>}
     {alert && <div data-alert-bar className={cn(
       "pointer-events-none absolute inset-x-2 bottom-2 flex h-[30px] items-center justify-between gap-2 rounded-[calc(var(--radius)*.8)] px-2.5 text-[11px] font-semibold tracking-[.02em] shadow-[0_2px_10px_rgb(0_0_0/.08)] backdrop-blur-md backdrop-saturate-[1.3] md:inset-x-3 md:bottom-3 md:h-9 md:px-3 md:text-xs",
@@ -159,7 +172,6 @@ function Photos({ piece, images, href, alert, eager }: { piece: ListedPiece; ima
   </>;
 }
 
-/** The shop card (approved design E2 · Caption): photo with an optional alert bar, finish dots, then name and price. */
 export function ProductCard({ piece, initialVariantId, featured = false, eager = false }: {
   piece: ListedPiece;
   initialVariantId?: string;
@@ -169,30 +181,47 @@ export function ProductCard({ piece, initialVariantId, featured = false, eager =
 }) {
   const card = useRef<HTMLLIElement>(null);
   const start = startVariant(piece, initialVariantId);
-  // The shopper's finish choice, by id, so a new filter result neither remounts the card nor loses the choice.
-  const [chosen, setChosen] = useState<string>();
-  const shown = piece.variants.find(({ id }) => id === chosen) ?? start;
+  const [choice, setChoice] = useState<{ id: string; previousPhoto?: string }>();
+  const chosen = piece.variants.find(({ id }) => id === choice?.id);
+  const shown = chosen ?? start;
   useEffect(() => {
     if (card.current) return watchSeen(card.current);
   }, []);
 
-  const finishes = finishChoices(piece);
+  const groups = cardOptionGroups(piece, shown);
   const alert = cardAlert(piece, shown);
   const sale = alert?.kind === "sale";
-  const changed = shown?.id !== start?.id;
+  function choose(id: string) {
+    if (id === shown?.id) {
+      if (!chosen) setChoice({ id });
+      return;
+    }
+    // Capture the photo actually in view, including after swiping the old gallery.
+    const gallery = card.current?.querySelector<HTMLDivElement>("[data-photo-track]");
+    let previousPhoto: string | undefined;
+    if (gallery?.clientWidth && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const position = Math.round(gallery.scrollLeft / gallery.clientWidth);
+      const image = gallery.querySelectorAll("img")[position];
+      previousPhoto = image?.complete && image.naturalWidth ? image.currentSrc
+        : gallery.parentElement?.querySelector<HTMLImageElement>("[data-previous-photo]")?.currentSrc;
+    }
+    setChoice({ id, previousPhoto });
+  }
   const productHref = piece.href.split("?")[0];
   // The product page starts on the first variant when the URL has no selection.
   const href = shown && shown.id !== piece.variants[0]?.id ? variantHref(productHref, shown.id) : productHref;
   const nameLink = <TrackedProductLink href={href} productId={piece.id} className="underline-offset-3 hover:underline">{piece.title}</TrackedProductLink>;
+  const allOptions = href !== productHref && <TrackedProductLink href={productHref} productId={piece.id} impression={false} prefetch={false}
+    aria-label={`View all options for ${piece.title}`}
+    className="inline-flex min-h-6 w-fit items-center text-sm text-muted-foreground underline underline-offset-3 hover:text-foreground">
+    View all options
+  </TrackedProductLink>;
 
   return <li ref={card} data-product-card className={cn("min-w-0", featured && "col-span-full md:grid md:grid-cols-[2fr_3fr] md:items-center md:gap-10")}>
     <div className="group/media relative aspect-[4/5] overflow-hidden rounded-[var(--radius)] bg-muted has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-ring">
-      <Photos key={shown?.id} piece={piece} images={shown?.images ?? []} href={href} alert={alert} eager={eager} />
-      {finishes.length > 0 && <div role="group" aria-label={`Finishes of ${piece.title}`} className="absolute top-2 right-2 flex rounded-full bg-background/90 px-[3px] py-px shadow-[0_1px_3px_rgb(0_0_0/.12)] md:top-3 md:right-3 md:px-1 md:py-0.5">
-        {finishes.map(({ swatch, name, variant }) => <button key={swatch} type="button" aria-pressed={shown?.swatch === swatch} aria-label={name} title={name}
-          style={{ "--swatch": swatch } as CSSProperties} onClick={() => setChosen(variant.id)}
-          className="relative size-6 cursor-pointer rounded-full before:absolute before:inset-[5px] before:rounded-full before:bg-(--swatch) before:shadow-[inset_0_0_0_1px_rgb(0_0_0/.15)] focus-visible:outline-2 focus-visible:outline-ring aria-pressed:before:inset-1.5 aria-pressed:before:shadow-[inset_0_0_0_1px_rgb(0_0_0/.15),0_0_0_1.5px_#fff,0_0_0_2.75px_var(--foreground)]" />)}
-      </div>}
+      <Photos key={shown?.id} piece={piece} images={shown?.images ?? []} href={href} alert={alert} eager={eager}
+        previousPhoto={chosen && choice?.previousPhoto} />
+      {groups.length > 0 && <CardOptionPicker title={piece.title} groups={groups} onChoose={choose}>{allOptions}</CardOptionPicker>}
     </div>
     <div className={cn("grid gap-0.5 pt-2.5 md:pt-3.5", featured && "md:gap-2 md:pt-0")}>
       <h3 className={cn("line-clamp-2 text-[15px]/5 font-medium md:text-base/6", featured && "md:text-2xl/8")}>{nameLink}</h3>
@@ -202,13 +231,9 @@ export function ProductCard({ piece, initialVariantId, featured = false, eager =
             <s data-strike className="relative text-[.9em] text-muted-foreground no-underline after:absolute after:inset-x-[-1px] after:top-[52%] after:h-px after:origin-left after:bg-current">
               <span className="sr-only">Was </span>{formatZar(shown.was)}
             </s></>
-          : <span className="font-medium">{changed && shown ? shown.priceLabel : piece.priceLabel}</span>}
+          : <span className="font-medium">{chosen?.priceLabel ?? piece.priceLabel}</span>}
       </p>
-      {href !== productHref && <TrackedProductLink href={productHref} productId={piece.id} impression={false} prefetch={false}
-        aria-label={`View all options for ${piece.title}`}
-        className="inline-flex min-h-6 w-fit items-center text-sm text-muted-foreground underline underline-offset-3 hover:text-foreground">
-        View all options
-      </TrackedProductLink>}
+      {groups.length === 0 && allOptions}
       {featured && <TrackedProductLink href={href} productId={piece.id} impression={false}
         className="mt-4 hidden h-9 w-1/2 items-center justify-center rounded-lg bg-primary px-2.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 md:inline-flex">
         View piece

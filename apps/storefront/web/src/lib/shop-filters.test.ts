@@ -3,11 +3,11 @@ import type { ListedPiece, ListedVariant } from "./medusa";
 import { readShopFilters, shopFacetCount, shopMatches, writeShopFilters } from "./shop-filters";
 
 const variant = (id: string, price: number, availability: ListedVariant["availability"]): ListedVariant => ({
-  id, name: id, options: [], price, priceLabel: `R${price}`, was: null, swatch: null, availability, images: [`/${id}.jpg`],
+  id, name: id, options: {}, price, priceLabel: `R${price}`, was: null, swatch: null, availability, images: [`/${id}.jpg`],
 });
 
 const pieces: ListedPiece[] = [{
-  id: "table", title: "Dining table", href: "/product/group-table", price: 7499, priceLabel: "From R7499", justArrived: false,
+  id: "table", title: "Dining table", href: "/product/group-table", price: 7499, priceLabel: "From R7499", justArrived: false, optionAxes: [],
   categories: [{ id: "dining", name: "Dining Room", handle: "dining-room" }],
   variants: [variant("gold", 7499, "made-to-order"), variant("silver", 7500, "in-stock")],
 }];

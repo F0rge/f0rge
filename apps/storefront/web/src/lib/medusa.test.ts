@@ -1,4 +1,5 @@
 import { assert, describe, expect, it, vi } from "vitest";
+import { cardOptionGroups } from "./card-options";
 import { productPageCopy, productStructuredData } from "./product-seo";
 import { pickVariant, productVariantOptions } from "./product-variants";
 
@@ -106,12 +107,17 @@ describe("public material names", () => {
         { id: sand.id, value: "Sand Fabric", sourceValue: sand.value }, { id: taupe.id, value: "Taupe Fabric", sourceValue: taupe.value },
       ]);
       expect(listedPiece(page).variants.map(({ id, name, options }) => ({ id, name, options }))).toEqual([
-        { id: "variant_taupe", name: "Taupe Fabric", options: ["Taupe Fabric"] },
-        { id: "variant_sand", name: "Sand Fabric", options: ["Sand Fabric"] },
-        { id: "variant_same_finish", name: "Sand Fabric", options: ["Sand Fabric"] },
-        { id: "variant_same_name", name: "Sand Fabric", options: ["Sand Fabric"] },
-        { id: "variant_new", name: "New upholstery", options: ["New upholstery"] },
+        { id: "variant_taupe", name: "Taupe Fabric", options: { opt_upholstery: "Taupe Fabric" } },
+        { id: "variant_sand", name: "Sand Fabric", options: { opt_upholstery: "Sand Fabric" } },
+        { id: "variant_same_finish", name: "Sand Fabric", options: { opt_upholstery: "Sand Fabric" } },
+        { id: "variant_same_name", name: "Sand Fabric", options: { opt_upholstery: "Sand Fabric" } },
+        { id: "variant_new", name: "New upholstery", options: { opt_upholstery: "New upholstery" } },
       ]);
+      const piece = listedPiece(page);
+      const [cardAxis] = cardOptionGroups(piece, piece.variants[2]);
+      expect(cardAxis.choices.map(({ label }) => label)).toEqual(["Sand Fabric", "Taupe Fabric", "New upholstery"]);
+      expect(cardAxis.choices[0]).toMatchObject({ label: "Sand Fabric", swatchImage: "/swatches/p20305-thumb.webp", variantId: "variant_same_finish", selected: true });
+      expect(cardAxis.choices[1]).toMatchObject({ label: "Taupe Fabric", swatchImage: "/swatches/p20306-thumb.webp", variantId: "variant_taupe" });
       expect(productVariantOptions(page, "source")[0].availableValues).toEqual(["Solo 111", "Solo 451", "Sand Fabric", "New upholstery"]);
       expect(pickVariant(page.variants, page.variants[0], axis.id, "Sand Fabric")?.id).toBe("variant_same_name");
       expect(productPageCopy(page, page.variants[0]).title).toContain("Taupe Fabric");
@@ -173,18 +179,76 @@ describe("listed piece", () => {
       id: "prod_simone", handle: "firstout-group-51632a5c-8dfc-55d5-9d12-b1e05f4ac5ee", title: "Simone King Bed", description: null,
       tags: [{ value: "bedroom" }, { value: "just-arrived" }],
       variants: [
-        variant({ metadata: { swatch_hex: "#9b9592" }, calculated_price: price(25_000, 29_600, "sale"), options: [{ id: "opt_val_grey", value: "Grey velvet" }] }),
+        variant({ metadata: { swatch_hex: "#9b9592" }, calculated_price: price(25_000, 29_600, "sale"), options: [{ id: "opt_val_grey", option_id: "colour", value: "Grey velvet" }] }),
         variant({ id: "variant_simone_gold", title: "Gold velvet", metadata: { swatch_hex: "#B8902E" } }),
       ],
     };
     const piece = listedPiece(product);
     expect(piece.justArrived).toBe(true);
     expect(piece.variants.map(({ name, options, was, swatch }) => ({ name, options, was, swatch }))).toEqual([
-      { name: "Grey velvet", options: ["Grey velvet"], was: 29_600, swatch: "#9b9592" },
-      { name: "Gold velvet", options: [], was: null, swatch: null },
+      { name: "Grey velvet", options: { colour: "Grey velvet" }, was: 29_600, swatch: "#9b9592" },
+      { name: "Gold velvet", options: {}, was: null, swatch: null },
     ]);
     expect(listedPiece({ ...product, tags: undefined }).justArrived).toBe(false);
   });
+  it("uses real size and colour values and keeps compatible selections when switching axes", () => {
+    const sized = (id: string, colour: string, size: string, amount: number, stock: number) => variant({
+      id, options: [{ id: colour, value: colour, option_id: "colour" }, { id: size, value: size, option_id: "size" }],
+      metadata: { swatch_hex: colour === "Gold" ? "#ccaa00" : "#999999" },
+      inventory_quantity: stock, calculated_price: price(amount, amount, null),
+    });
+    const product: StoreProduct = {
+      id: "table", handle: "table", title: "Table", description: null,
+      options: [{ id: "size", title: "Size" }, { id: "colour", title: "Colour",
+        values: ["Bronze", "Silver", "Gold"].map((value) => ({ id: value, value })) }],
+      variants: [
+        sized("gold-small", "Gold", "160 cm", 100, 1), sized("silver-small", "Silver", "160 cm", 200, 1),
+        sized("silver-large", "Silver", "200 cm", 250, 1), sized("silver-large-unavailable", "Silver", "200 cm", 50, 0),
+      ],
+    };
+    const piece = listedPiece(product);
+    const [sizes, colours] = cardOptionGroups(piece, piece.variants[0]);
+    expect(sizes.kind).toBe("size");
+    expect(sizes.choices.map(({ label, variantId, swatch }) => [label, variantId, swatch])).toEqual([
+      ["160 cm", "gold-small", undefined], ["200 cm", "silver-large", undefined],
+    ]);
+    expect(colours.kind).toBe("colour");
+    expect(colours.choices.map(({ label, variantId, swatch }) => [label, variantId, swatch])).toEqual([
+      ["Silver", "silver-small", "#999999"], ["Gold", "gold-small", "#ccaa00"],
+    ]);
+    expect(cardOptionGroups(piece, piece.variants[3])[0].choices[1]).toMatchObject({ selected: true, variantId: "silver-large-unavailable" });
+    expect(listedPiece({ ...product, variants: [product.variants[0]] }).optionAxes).toEqual([]);
+  });
+
+  it("keeps named swatches selectable on legacy variants without axes and avoids inferring finishes from sizes", () => {
+    const gold = variant({ id: "gold", title: "Gold", metadata: { swatch_hex: "#eecc00" } });
+    const silver = variant({ id: "silver", title: "Silver", metadata: { swatch_hex: "#888888" } });
+    const product: StoreProduct = { id: "old", title: "Old table", handle: "old", description: null, variants: [gold, silver] };
+    const legacy = listedPiece(product);
+    expect(cardOptionGroups(legacy, legacy.variants[0])).toMatchObject([{ kind: "finish", choices: [
+      { label: "Gold", swatch: "#eecc00", variantId: "gold", selected: true },
+      { label: "Silver", swatch: "#888888", variantId: "silver", selected: false },
+    ] }]);
+    const sizeOnly = listedPiece({ ...product, options: [{ id: "size", title: "Size" }],
+      variants: [gold, silver].map((sku, index) => ({ ...sku, options: [{ id: sku.id, option_id: "size", value: index ? "Small" : "Large" }] })) });
+    expect(sizeOnly.optionAxes.map(({ kind }) => kind)).toEqual(["size"]);
+  });
+
+  it("uses the approved fabric kind and swatches when a generic upholstery axis has photographic samples", () => {
+    const samples = [
+      ["P20305", "Sand Fabric"], ["P20306", "Taupe Fabric"],
+    ];
+    const piece = listedPiece({
+      id: "swank", handle: "swank", title: "Swank Chair", description: null,
+      options: [{ id: "upholstery", title: "Upholstery" }],
+      variants: samples.map(([sku, value]) => variant({ id: sku, sku, options: [{ id: value, option_id: "upholstery", value }] })),
+    });
+    expect(cardOptionGroups(piece, piece.variants[0])).toMatchObject([{ kind: "fabric", choices: [
+      { selected: true, label: "Sand Fabric", swatchImage: "/swatches/p20305-thumb.webp" },
+      { selected: false, label: "Taupe Fabric", swatchImage: "/swatches/p20306-thumb.webp" },
+    ] }]);
+  });
+
   it("does not list stock that cannot make up the minimum order as available", () => {
     const product: StoreProduct = {
       id: "prod_pairs", handle: "firstout-11111111-1111-4111-8111-111111111111", title: "Pairs", description: null,
