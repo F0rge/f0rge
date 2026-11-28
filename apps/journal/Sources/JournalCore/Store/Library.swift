@@ -33,6 +33,7 @@ public struct LibraryLocation: Sendable, Hashable {
 
 /// Page photos inside the library. Names are relative to the library folder (`Images/<UUID>.jpg`),
 /// which is what `PageRecord.imageFile` stores.
+/// Folders it creates, the library folder included when it does not exist yet, are owner-only (0700).
 public struct ImageLibrary: Sendable {
     public var location: LibraryLocation
 
@@ -42,7 +43,7 @@ public struct ImageLibrary: Sendable {
 
     /// Copies the file byte for byte under a new, stable name and returns that name. The original is left alone.
     public func importFile(_ source: URL) throws -> String {
-        try FileManager.default.createDirectory(at: location.images, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: location.images, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let ext = source.pathExtension.lowercased()
         let name = "Images/" + UUID().uuidString + (ext.isEmpty ? "" : ".\(ext)")
         try FileManager.default.copyItem(at: source, to: try url(for: name))
@@ -56,7 +57,7 @@ public struct ImageLibrary: Sendable {
     /// Saves a signifier example crop as `Crops/<UUID>.png` and returns the file name (`<UUID>.png`),
     /// which is what `Signifier.exampleCropIDs` stores.
     public func importCrop(pngData: Data) throws -> String {
-        try FileManager.default.createDirectory(at: location.crops, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: location.crops, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let id = UUID().uuidString + ".png"
         try pngData.write(to: try cropURL(for: id), options: .withoutOverwriting)
         return id
