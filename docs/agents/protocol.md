@@ -11,7 +11,7 @@ Before review, read the shared and affected-area review references mapped in `do
 ## Authority and scope
 
 The ADRs are canonical; profiles and routing metadata do not accept, amend or waive them.
-P-001 through P-064 are accepted; C-001 and C-002 remain conditional.
+P-001 through P-065 are accepted (one number in that range is unused); C-001 and C-002 remain conditional.
 Follow the accepted new-app standards. Maintain existing apps with their current commands and safeguards until an authorized migration changes them.
 Legacy implementations are migration inventory, not approved exceptions or instructions to migrate automatically.
 Surface policy conflicts and unclassified paths to the orchestrator before changing the affected scope.

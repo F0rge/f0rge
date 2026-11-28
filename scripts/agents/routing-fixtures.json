@@ -620,5 +620,89 @@
       "f0rge-frontend",
       "f0rge-security"
     ]
+  },
+  {
+    "path": "apps/journal/Sources/Journal/JournalApp.swift",
+    "owner": "f0rge-frontend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-frontend"
+    ]
+  },
+  {
+    "path": "apps/journal/Sources/JournalCore/Store/Schema.swift",
+    "owner": "f0rge-data",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-backend",
+      "f0rge-data"
+    ]
+  },
+  {
+    "path": "apps/journal/Sources/JournalCore/Readers/OllamaReader.swift",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-backend",
+      "f0rge-security"
+    ]
+  },
+  {
+    "path": "apps/journal/Sources/JournalCore/Parsing.swift",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-backend"
+    ]
+  },
+  {
+    "path": "apps/journal/Tests/JournalCoreTests/ParsingTests.swift",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-backend"
+    ]
+  },
+  {
+    "path": "apps/journal/project.json",
+    "owner": "f0rge-delivery",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-devops",
+      "f0rge-delivery",
+      "f0rge-security"
+    ]
+  },
+  {
+    "path": "apps/journal/Package.swift",
+    "owner": "f0rge-delivery",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-delivery"
+    ]
+  },
+  {
+    "path": "apps/journal/scripts/bundle.sh",
+    "owner": "f0rge-delivery",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-delivery"
+    ]
+  },
+  {
+    "path": "apps/journal/AGENTS.md",
+    "owner": "f0rge-quality-testing",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-delivery",
+      "f0rge-security"
+    ]
+  },
+  {
+    "path": "apps/journal/docs/brief.md",
+    "owner": "f0rge-quality-testing",
+    "reviewers": [
+      "f0rge-quality-testing"
+    ]
   }
 ]
