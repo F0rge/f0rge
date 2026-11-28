@@ -36,11 +36,89 @@ public struct DoubtFlag: Sendable, Hashable, Codable {
     }
 }
 
+/// One thing to review: every flag on the same span merged, with all their reasons.
+public struct ReviewItem: Sendable, Hashable {
+    public enum Kind: Sendable, Hashable {
+        /// Words in the main reading.
+        case words
+        /// Words only the second reader saw, inserted at `tokens.lowerBound`.
+        case insertWords
+        /// The line-start marks.
+        case mark
+        /// A line only the second reader has, before `line`.
+        case insertLine
+    }
+
+    public var line: Int
+    public var tokens: Range<Int>
+    public var kind: Kind
+    public var reasons: [DoubtReason]
+    /// The other reading to offer: the second reader's words, mark or line, else a glossary term.
+    public var alternative: String?
+
+    public init(line: Int, tokens: Range<Int>, kind: Kind, reasons: [DoubtReason], alternative: String? = nil) {
+        self.line = line
+        self.tokens = tokens
+        self.kind = kind
+        self.reasons = reasons
+        self.alternative = alternative
+    }
+}
+
+extension DoubtFlag {
+    /// One item per span, for display. Word flags merge when their spans overlap (the item covers both),
+    /// insertions when they sit at the same position, mark flags per line. Missing lines never merge.
+    /// A reader's alternative wins over a glossary term.
+    // ponytail: a merged reader alternative covers only its own flag's span, not the union.
+    public static func merged(_ flags: [DoubtFlag]) -> [ReviewItem] {
+        var items: [ReviewItem] = []
+        for flag in flags.sorted(by: Doubt.order) {
+            let kind = flag.kind
+            let match = kind == .insertLine ? nil : items.lastIndex { item in
+                guard item.line == flag.line, item.kind == kind else { return false }
+                switch kind {
+                case .words: return item.tokens.overlaps(flag.tokens) || item.tokens == flag.tokens
+                case .insertWords: return item.tokens.lowerBound == flag.tokens.lowerBound
+                case .mark, .insertLine: return true
+                }
+            }
+            guard let i = match else {
+                items.append(ReviewItem(line: flag.line, tokens: flag.tokens, kind: kind, reasons: [flag.reason], alternative: flag.alternative.text))
+                continue
+            }
+            items[i].tokens = min(items[i].tokens.lowerBound, flag.tokens.lowerBound)..<max(items[i].tokens.upperBound, flag.tokens.upperBound)
+            items[i].reasons.append(flag.reason)
+            if let alt = flag.alternative.text, items[i].alternative == nil || flag.alternative.fromReader { items[i].alternative = alt }
+        }
+        return items
+    }
+
+    var kind: ReviewItem.Kind {
+        switch reason {
+        case .signifierDisagreement, .unknownSignifier: .mark
+        case .missingLine: .insertLine
+        case .disagreement: tokens.isEmpty ? .insertWords : .words
+        case .unclear, .invalidDate, .dateBeforePrevious, .glossaryMisread, .glossaryNearMatch: .words
+        }
+    }
+
+    private var alternative: (text: String?, fromReader: Bool) {
+        switch reason {
+        case let .disagreement(_, second), let .signifierDisagreement(_, second), let .missingLine(second): (second, true)
+        case let .glossaryMisread(term), let .glossaryNearMatch(term): (term, false)
+        case .unclear, .unknownSignifier, .invalidDate, .dateBeforePrevious: (nil, false)
+        }
+    }
+}
+
 /// The main reading after glossary fixes, with everything to review.
 public struct PageReview: Sendable, Hashable {
     public var page: ParsedPage
     public var fixes: [GlossaryFix]
     public var flags: [DoubtFlag]
+
+    /// `flags` merged to one item per span, for display.
+    public var items: [ReviewItem] { DoubtFlag.merged(flags) }
 }
 
 public enum Doubt {
@@ -99,7 +177,7 @@ public enum Doubt {
         return flags.sorted(by: order)
     }
 
-    private static func order(_ l: DoubtFlag, _ r: DoubtFlag) -> Bool {
+    static func order(_ l: DoubtFlag, _ r: DoubtFlag) -> Bool {
         (l.line, l.tokens.lowerBound, l.tokens.upperBound) < (r.line, r.tokens.lowerBound, r.tokens.upperBound)
     }
 
