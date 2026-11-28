@@ -1388,3 +1388,14 @@ html:has(.firstout-shell) {
   .firstout-tender-grid {
     grid-template-columns: 1fr 1fr;
   }}
+
+/* A vertical Carbon Stack is a CSS grid, and a grid item's automatic minimum width is its
+   content: one wide table (min-width 36rem on phones) widened the whole column, the page
+   header with it, and .firstout-main clipped the rest. Let the items shrink to the page so
+   only the table container scrolls. */
+/* ponytail: scoped to pages that opt in (the sales order page). The same rule on
+   .firstout-main .cds--stack-vertical would fix every page; do that once each page has been
+   looked at on a phone. */
+.firstout-shrink-stack > * {
+  min-width: 0;
+}

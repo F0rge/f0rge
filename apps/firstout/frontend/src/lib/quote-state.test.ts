@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { acceptedQuoteOrderLink, defaultValidUntil, isQuoteOpen, quoteActions, quoteState } from "./quote-state";
+import { acceptedQuoteOrderLink, quoteStateFilterOptions, defaultValidUntil, isQuoteOpen, quoteActions, quoteState } from "./quote-state";
 
 describe("quote state", () => {
   it("reads open quotes past their date as expired and keeps closed statuses", () => {
@@ -42,5 +42,12 @@ describe("accepted quote link", () => {
       .toEqual({ href: "/orders/so-1", label: "Open SO-0007" });
     expect(acceptedQuoteOrderLink({ sales_order_id: null, so_number: null }))
       .toEqual({ href: "/orders", label: "Find it in Orders" });
+  });
+});
+
+describe("status filter per list view", () => {
+  it("offers only states each view can hold", () => {
+    expect(quoteStateFilterOptions(false).map((o) => o.value)).toEqual(["open", "expired", "cancelled"]);
+    expect(quoteStateFilterOptions(true).map((o) => o.value)).toEqual(["converted", "accepted"]);
   });
 });

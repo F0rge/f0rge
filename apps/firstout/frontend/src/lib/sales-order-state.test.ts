@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { depositProblem, invoiceLinkLabel, lineStock, remainingOnOrder, salesOrderActions, zarToMinorUnits } from "./sales-order-state";
+import { depositProblem, invoiceLinkLabel, lineStock, remainingOnOrder, SALES_ORDER_STATUS, salesOrderActions, zarToMinorUnits } from "./sales-order-state";
 
 const staff = { permissions: ["sales.orders"] };
 const order = {
@@ -148,5 +148,12 @@ describe("storefront orders", () => {
       .toBeNull();
     expect(salesOrderActions({ ...paid, status: "invoiced", storefront_handoff_status: "failed" }, staff).invoiceBlockedByHandoff)
       .toBeNull();
+  });
+});
+
+describe("status labels", () => {
+  it("never shows a raw status word", () => {
+    expect(SALES_ORDER_STATUS.awaiting_stock.label).toBe("Awaiting stock");
+    expect(Object.values(SALES_ORDER_STATUS).every(({ label }) => /^[A-Z][a-z ]+$/.test(label))).toBe(true);
   });
 });

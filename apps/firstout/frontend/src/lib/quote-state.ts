@@ -17,6 +17,17 @@ export const QUOTE_STATES: readonly {
   { value: "cancelled", label: "Cancelled", tag: "red" },
 ];
 
+/**
+ * The Status filter's choices for one list view. The list splits on the server's
+ * is_converted: Open lists open, expired and cancelled quotes; "Converted or accepted"
+ * lists the rest. Offering a state the view can never hold returned an empty list.
+ */
+export function quoteStateFilterOptions(viewingConverted: boolean): { value: QuoteState; label: string }[] {
+  const finished = (value: QuoteState) => value === "converted" || value === "accepted";
+  return QUOTE_STATES.filter(({ value }) => finished(value) === viewingConverted)
+    .map(({ value, label }) => ({ value, label }));
+}
+
 export function quoteStateInfo(state: QuoteState) {
   return QUOTE_STATES.find((item) => item.value === state) ?? QUOTE_STATES[0];
 }

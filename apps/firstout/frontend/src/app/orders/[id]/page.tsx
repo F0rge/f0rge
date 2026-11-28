@@ -29,7 +29,6 @@ import {
   getSalesOrder,
   remainderInvoiceSalesOrder,
   type SalesOrder,
-  type SalesOrderStatus,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { referenceQueries } from "@/lib/queries";
@@ -38,19 +37,13 @@ import {
   invoiceLinkLabel,
   lineStock,
   remainingOnOrder,
+  SALES_ORDER_STATUS,
   salesOrderActions,
 } from "@/lib/sales-order-state";
 import { formatSourceAmount } from "@/lib/source-history";
 
 import { ActionModal, ConfirmOrderModal } from "../order-dialogs";
 
-const STATUS: Record<SalesOrderStatus, { label: string; tag: "gray" | "blue" | "magenta" | "green" | "red" }> = {
-  draft: { label: "Draft", tag: "gray" },
-  open: { label: "Open", tag: "blue" },
-  awaiting_stock: { label: "Awaiting stock", tag: "magenta" },
-  invoiced: { label: "Invoiced", tag: "green" },
-  cancelled: { label: "Cancelled", tag: "red" },
-};
 
 export default function SalesOrderPage() {
   const { id } = useParams<{ id: string }>();
@@ -77,7 +70,7 @@ export default function SalesOrderPage() {
 
   const actions = salesOrderActions(order, user);
   const money = (value: string) => formatSourceAmount(value, order);
-  const status = STATUS[order.status];
+  const status = SALES_ORDER_STATUS[order.status];
   const locationName = (locationId: string | null) =>
     locationId === order.location_id && order.location_name
       ? order.location_name
@@ -93,7 +86,7 @@ export default function SalesOrderPage() {
   const hasDeposits = Number(order.amount_paid) > 0;
 
   return (
-    <Stack gap={6}>
+    <Stack gap={6} className="firstout-shrink-stack">
       <div className="firstout-page-header">
         <div>
           <h1 className="cds--type-heading-05">

@@ -1,4 +1,16 @@
-import type { SalesOrder, SalesOrderLine } from "./api";
+import type { SalesOrder, SalesOrderLine, SalesOrderStatus } from "./api";
+
+/** One label and tag colour per status, for the list and the order page alike. */
+export const SALES_ORDER_STATUS: Record<
+  SalesOrderStatus,
+  { label: string; tag: "gray" | "blue" | "magenta" | "green" | "red" }
+> = {
+  draft: { label: "Draft", tag: "gray" },
+  open: { label: "Open", tag: "blue" },
+  awaiting_stock: { label: "Awaiting stock", tag: "magenta" },
+  invoiced: { label: "Invoiced", tag: "green" },
+  cancelled: { label: "Cancelled", tag: "red" },
+};
 import { can, type PermissionHolder } from "./permissions";
 
 /**

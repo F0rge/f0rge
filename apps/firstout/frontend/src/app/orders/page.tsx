@@ -19,6 +19,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  Tag,
   TextInput,
 } from "@carbon/react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -46,7 +47,7 @@ import {
 import { ErrorNotice } from "@/components/error-notice";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
-import { remainingOnOrder, zarToMinorUnits } from "@/lib/sales-order-state";
+import { remainingOnOrder, SALES_ORDER_STATUS, zarToMinorUnits } from "@/lib/sales-order-state";
 import { formatSourceAmount } from "@/lib/source-history";
 
 import { ConfirmOrderModal } from "./order-dialogs";
@@ -250,7 +251,7 @@ export default function OrdersPage() {
         balance: order.status === "invoiced"
           ? "On the invoice"
           : remainingOnOrder(order) === null ? "—" : formatSourceAmount(order.balance, order),
-        status: order.is_archive ? `${order.status} · Imported history` : order.status,
+        status: order.status,
         actions: "",
       })),
     [orders],
@@ -398,6 +399,13 @@ export default function OrdersPage() {
                         <TableCell key={cell.id}>
                           {cell.info.header === "so_number" ? (
                             <Link className="cds--link" href={`/orders/${row.id}`}>{cell.value}</Link>
+                          ) : cell.info.header === "status" && order ? (
+                            <>
+                              <Tag size="sm" type={SALES_ORDER_STATUS[order.status].tag}>
+                                {SALES_ORDER_STATUS[order.status].label}
+                              </Tag>
+                              {order.is_archive ? " Imported history" : null}
+                            </>
                           ) : cell.info.header === "actions" && order?.is_archive ? (
                             "Imported history"
                           ) : cell.info.header === "actions" && order && canMutate ? (
