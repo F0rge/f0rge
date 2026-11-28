@@ -1,5 +1,6 @@
 import type { Quote, QuoteState } from "./api";
 import { localIsoDate } from "./dates";
+import { can, type PermissionHolder } from "./permissions";
 import { statementDueDate } from "./till-statement";
 
 export const QUOTE_VALID_DAYS = 14;
@@ -40,4 +41,18 @@ export function isQuoteOpen(quote: Pick<Quote, "status">): boolean {
 
 export function defaultValidUntil(today: string = localIsoDate()): string {
   return statementDueDate(today, QUOTE_VALID_DAYS, undefined);
+}
+
+/**
+ * What the server allows on a saved quote (services/quotes.py), for a user with
+ * `sales.quotes`. Accept and cancel take draft or sent; an expired status takes neither.
+ */
+export function quoteActions(quote: Pick<Quote, "status">, user: PermissionHolder) {
+  const allowed = can(user, "sales.quotes");
+  const live = quote.status === "draft" || quote.status === "sent";
+  return {
+    markSent: allowed && quote.status === "draft",
+    accept: allowed && live,
+    cancel: allowed && live,
+  };
 }

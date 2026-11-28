@@ -2788,6 +2788,19 @@ export async function previewQuotePdf(id: string, quoteNumber: string): Promise<
   await downloadApiFile(`/api/v1/quotes/${id}/pdf`, `${quoteNumber}.pdf`, "open");
 }
 
+export function markQuoteSent(id: string): Promise<Quote> {
+  return apiFetch<Quote>(`/quotes/${id}/mark-sent`, { method: "POST" });
+}
+
+/** Creates the sales order (copying the quote's lines) and returns it. */
+export function acceptQuote(id: string, payload: AcceptQuotePayload): Promise<SalesOrder> {
+  return apiFetch<SalesOrder>(`/quotes/${id}/accept`, { method: "POST", body: JSON.stringify(payload) });
+}
+
+export function cancelQuote(id: string): Promise<Quote> {
+  return apiFetch<Quote>(`/quotes/${id}/cancel`, { method: "POST" });
+}
+
 export function listSalesOrders(params?: ListParams): Promise<Page<SalesOrderListItem>> {
   return apiFetch<Page<SalesOrderListItem>>(`/orders?${buildListQuery(params)}`);
 }

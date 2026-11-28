@@ -1,16 +1,19 @@
 "use client";
 
 import { Button, InlineNotification, Modal, Stack, Tag, TextInput } from "@carbon/react";
-import { Copy, Download, Purchase, TrashCan, View } from "@carbon/icons-react";
+import { Checkmark, Close, Copy, Download, Purchase, Send, TrashCan, View } from "@carbon/icons-react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
+import { ActionModal, StockLocationFields, type StockChoice } from "@/app/orders/order-dialogs";
 import { CartEditor, mergeCartBySku, type CartLine } from "@/components/cart-editor";
 import { PageLoading } from "@/components/page-loading";
 import {
+  acceptQuote,
   ApiError,
   can,
+  cancelQuote,
   canMutateQuotes,
   canUseTill,
   createQuote,
@@ -20,6 +23,7 @@ import {
   formatZarAmount,
   getQuote,
   getSku,
+  markQuoteSent,
   previewQuotePdf,
   previewQuotePrices,
   replaceQuote,
@@ -35,7 +39,7 @@ import { useAuth } from "@/lib/auth";
 import { quantityRuleRefusal, type QuantityRuleRefusal } from "@/lib/sale-quantity-rule";
 import { referenceQueries, useSaleReference } from "@/lib/queries";
 import { anyLineBlocked, mayBePriced } from "@/lib/sale-preview";
-import { defaultValidUntil, isQuoteOpen, quoteState, quoteStateInfo } from "@/lib/quote-state";
+import { defaultValidUntil, isQuoteOpen, quoteActions, quoteState, quoteStateInfo } from "@/lib/quote-state";
 import { rememberedColleague } from "@/lib/sales-staff";
 
 const WALK_IN_CUSTOMER_NAME = "Walk-in customer";
@@ -130,8 +134,12 @@ function QuoteForm({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<QuantityRuleRefusal | null>(null);
-  const canBreakBatches = can(useAuth().user, "sales.price_override");
+  const { user } = useAuth();
+  const canBreakBatches = can(user, "sales.price_override");
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [acceptOpen, setAcceptOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [stock, setStock] = useState<StockChoice>({ holdStock: true, locationId: "" });
   const [pricing, setPricing] = useState<{ key: string; preview?: SalePricePreview; error?: string } | null>(null);
   const [pricingAttempt, setPricingAttempt] = useState(0);
   const missingLines = (quote?.lines ?? []).filter((line) => !skus.some((sku) => sku.id === line.sku_id));
@@ -250,6 +258,11 @@ function QuoteForm({
     }
   }
 
+  async function markSent() {
+    await withSaved(async (saved) => onSaved(await markQuoteSent(saved.id)));
+  }
+
+  const actions = quote ? quoteActions(quote, user) : { markSent: false, accept: false, cancel: false };
   const state = quote ? quoteStateInfo(quoteState(quote)) : null;
   const title = quote ? quote.quote_number : "New quote";
 
@@ -260,6 +273,7 @@ function QuoteForm({
           <h1 className="cds--type-heading-05">
             {title}{" "}
             {state && <Tag type={state.tag}>{state.label}</Tag>}
+            {quote?.status === "sent" && <Tag type="cyan">Sent</Tag>}
             {dirty && <Tag type="warm-gray">Unsaved changes</Tag>}
           </h1>
           <p className="cds--type-body-01">
@@ -287,6 +301,22 @@ function QuoteForm({
               Download PDF
             </Button>
           )}
+          {actions.cancel && (
+            <Button kind="danger--ghost" renderIcon={Close} disabled={saving} onClick={() => setCancelOpen(true)}>
+              Cancel quote
+            </Button>
+          )}
+          {actions.markSent && (
+            <Button kind="ghost" renderIcon={Send} disabled={saving || (dirty && !valid)} onClick={() => void markSent()}>
+              Mark sent
+            </Button>
+          )}
+          {actions.accept && (
+            <Button kind="tertiary" renderIcon={Checkmark} disabled={saving || (dirty && !valid)}
+              onClick={() => void withSaved(() => setAcceptOpen(true))}>
+              Accept
+            </Button>
+          )}
           {editable && canSell && (
             <Button kind="secondary" renderIcon={Purchase} disabled={saving || !valid}
               onClick={() => void withSaved((saved) => router.push(`/till?quote=${saved.id}`))}>
@@ -311,9 +341,17 @@ function QuoteForm({
             kind="info"
             lowContrast
             hideCloseButton
-            title={quote.status === "converted" ? "Converted to an invoice." : `This quote is ${quote.status}.`}
+            title={quote.status === "converted"
+              ? "Converted to an invoice."
+              : quote.status === "accepted"
+                ? "Accepted into a sales order."
+                : `This quote is ${quote.status}.`}
             subtitle="It can't be edited or deleted. Duplicate it to quote again."
           />
+          {quote.status === "accepted" && (
+            // ponytail: the API does not link a quote to its sales order; find it in the list.
+            <div><Button kind="tertiary" href="/orders">Find it in Orders</Button></div>
+          )}
           {quote.converted_invoice_id && (
             <div>
               <Button kind="tertiary" href={`/invoices/${quote.converted_invoice_id}`}>
@@ -386,6 +424,41 @@ function QuoteForm({
           </CartEditor>
         </fieldset>
       )}
+
+      <ActionModal
+        open={acceptOpen}
+        heading={`Accept ${quote?.quote_number ?? "quote"}`}
+        primaryText="Create sales order"
+        primaryDisabled={!stock.locationId}
+        onClose={() => setAcceptOpen(false)}
+        onSubmit={async () => {
+          if (!quote) return;
+          const order = await acceptQuote(quote.id, { hold_stock: stock.holdStock, location_id: stock.locationId });
+          setAcceptOpen(false);
+          router.push(`/orders/${order.id}`);
+        }}
+      >
+        <p>Creates a sales order with this quote&apos;s lines and prices. The quote becomes read-only.</p>
+        <StockLocationFields idPrefix="accept-quote" value={stock} onChange={setStock} />
+      </ActionModal>
+
+      <ActionModal
+        open={cancelOpen}
+        danger
+        heading={`Cancel ${quote?.quote_number ?? "quote"}?`}
+        primaryText="Cancel quote"
+        secondaryText="Keep quote"
+        onClose={() => setCancelOpen(false)}
+        onSubmit={async () => {
+          if (!quote) return;
+          const cancelled = await cancelQuote(quote.id);
+          setCancelOpen(false);
+          setDirty(false);
+          onSaved(cancelled);
+        }}
+      >
+        <p>The quote stays on record as cancelled and can no longer be edited, accepted or sold.</p>
+      </ActionModal>
 
       <Modal
         open={deleteOpen}
