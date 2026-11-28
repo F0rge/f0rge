@@ -97,6 +97,26 @@ enum Schema {
             document TEXT NOT NULL CHECK (json_valid(document))
         );
         """,
+        // 2: notebooks, with existing pages in "Notebook 1" (Notebook.defaultID); dismissed glossary suggestions.
+        """
+        CREATE TABLE notebooks (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            created_order INTEGER NOT NULL UNIQUE
+        );
+        INSERT INTO notebooks (id, name, created_order) VALUES ('00000000-0000-0000-0000-000000000001', 'Notebook 1', 0);
+
+        -- Nullable only because SQLite cannot add a REFERENCES column with a non-null default; the store always writes it.
+        ALTER TABLE pages ADD COLUMN notebook_id TEXT REFERENCES notebooks (id);
+        UPDATE pages SET notebook_id = '00000000-0000-0000-0000-000000000001';
+        CREATE INDEX pages_notebook ON pages (notebook_id);
+
+        CREATE TABLE dismissed_suggestions (
+            term TEXT NOT NULL,
+            misreads_key TEXT NOT NULL,
+            PRIMARY KEY (term, misreads_key)
+        );
+        """,
     ]
 
     static var latestVersion: Int { migrations.count }

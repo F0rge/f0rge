@@ -22,6 +22,43 @@ import Testing
         }
     }
 
+    @Test func version1UpgradesWithPagesInTheDefaultNotebook() async throws {
+        try await withTempDir { dir in
+            let url = dir.appending(path: "journal.sqlite")
+            let ids = [UUID(), UUID()]
+            do {
+                let v1 = try Database(url: url)
+                try v1.execute("PRAGMA foreign_keys = ON;")
+                try v1.execute(Schema.migrations[0])
+                try v1.execute("PRAGMA user_version = 1")
+                for (i, id) in ids.enumerated() {
+                    try v1.run("INSERT INTO pages (id, sort_order, image_file, type, status, transcript, imported_at) VALUES (?, ?, ?, 'daily', 'reviewed', ?, ?)",
+                               [id, i + 1, "Images/\(i).jpg", "· Mend the net \(i)", Date(timeIntervalSinceReferenceDate: 800_000_000)])
+                }
+                try v1.run("INSERT INTO line_edits (id, page_id, line, before, after, timestamp) VALUES (?, ?, 0, 'a', 'b', 0)", [UUID(), ids[0]])
+            }
+
+            let store = try SQLiteStore(url: url)
+            #expect(store.appliedMigrations == Schema.latestVersion - 1)
+            let pages = try await store.pages()
+            #expect(pages.map(\.id) == ids)
+            #expect(pages.map(\.transcript) == ["· Mend the net 0", "· Mend the net 1"])
+            #expect(pages.allSatisfy { $0.notebookID == Notebook.defaultID })
+            #expect(try await store.notebooks() == [Notebook(id: Notebook.defaultID, name: "Notebook 1")])
+            #expect(try await store.lineEdits(for: ids[0]).count == 1, "children survive the upgrade")
+            #expect(try await store.dismissedSuggestions().isEmpty)
+        }
+    }
+
+    @Test func rejectsAPageInAMissingNotebook() async throws {
+        try await withTempDir { dir in
+            let store = try SQLiteStore(url: dir.appending(path: "journal.sqlite"))
+            await #expect(throws: SQLiteError.self) {
+                try await store.save(PageRecord(notebookID: UUID(), order: 1, imageFile: "Images/a.jpg"))
+            }
+        }
+    }
+
     @Test func refusesANewerSchema() async throws {
         try await withTempDir { dir in
             let url = dir.appending(path: "journal.sqlite")

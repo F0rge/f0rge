@@ -16,15 +16,17 @@ public actor SQLiteStore: PageStore {
     // MARK: Pages
 
     public func pages() throws -> [PageRecord] {
-        try db.query("SELECT id, sort_order, image_file, type, status, transcript, imported_at FROM pages ORDER BY sort_order, rowid") { r in
-            PageRecord(id: try r.uuid(0), order: r.int(1), imageFile: r.text(2), type: try Self.decode(PageType.self, r.text(3)),
+        try db.query("""
+            SELECT id, sort_order, image_file, type, status, transcript, imported_at, notebook_id FROM pages ORDER BY sort_order, rowid
+            """) { r in
+            PageRecord(id: try r.uuid(0), notebookID: try r.uuid(7), order: r.int(1), imageFile: r.text(2), type: try Self.decode(PageType.self, r.text(3)),
                        status: try Self.decode(PageStatus.self, r.text(4)), transcript: r.optionalText(5), importedAt: r.date(6))
         }
     }
 
     public func save(_ page: PageRecord) throws {
         try upsert("pages", key: ["id"], [
-            "id": page.id, "sort_order": page.order, "image_file": page.imageFile, "type": page.type.rawValue,
+            "id": page.id, "notebook_id": page.notebookID, "sort_order": page.order, "image_file": page.imageFile, "type": page.type.rawValue,
             "status": page.status.rawValue, "transcript": page.transcript, "imported_at": page.importedAt,
         ])
     }
@@ -155,6 +157,33 @@ public actor SQLiteStore: PageStore {
 
     public func deleteGlossaryEntry(id: UUID) throws {
         try db.run("DELETE FROM glossary_entries WHERE id = ?", [id])
+    }
+
+    public func dismissedSuggestions() throws -> [DismissedSuggestion] {
+        try db.query("SELECT term, misreads_key FROM dismissed_suggestions ORDER BY rowid") { r in
+            DismissedSuggestion(term: r.text(0), misreadsKey: r.text(1))
+        }
+    }
+
+    public func dismiss(_ suggestion: DismissedSuggestion) throws {
+        try db.run("INSERT OR IGNORE INTO dismissed_suggestions (term, misreads_key) VALUES (?, ?)", [suggestion.term, suggestion.misreadsKey])
+    }
+
+    // MARK: Notebooks
+
+    public func notebooks() throws -> [Notebook] {
+        try db.query("SELECT id, name FROM notebooks ORDER BY created_order") { r in Notebook(id: try r.uuid(0), name: r.text(1)) }
+    }
+
+    public func createNotebook(name: String) throws -> Notebook {
+        let notebook = Notebook(name: name)
+        try db.run("INSERT INTO notebooks (id, name, created_order) VALUES (?, ?, (SELECT COALESCE(MAX(created_order), -1) + 1 FROM notebooks))",
+                   [notebook.id, name])
+        return notebook
+    }
+
+    public func renameNotebook(id: UUID, to name: String) throws {
+        try db.run("UPDATE notebooks SET name = ? WHERE id = ?", [name, id])
     }
 
     // MARK: Profile

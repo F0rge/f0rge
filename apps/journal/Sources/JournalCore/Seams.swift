@@ -43,9 +43,45 @@ public enum PageStatus: String, Sendable, Hashable, Codable {
     case queued, toReview, reviewed
 }
 
+/// A physical notebook; pages belong to one. Listed in the order they were created.
+public struct Notebook: Sendable, Hashable, Codable, Identifiable {
+    /// "Notebook 1": every store starts with it, and pages default to it.
+    public static let defaultID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+
+    public var id: UUID
+    public var name: String
+
+    public init(id: UUID = UUID(), name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+/// A glossary suggestion you dismissed; it stays hidden until its misreads change.
+/// Check a suggestion with `dismissed.contains(DismissedSuggestion(suggestion))`.
+public struct DismissedSuggestion: Sendable, Hashable, Codable {
+    /// The term, normalized like glossary keys.
+    public var term: String
+    /// The misreads, normalized, sorted and joined by newlines.
+    public var misreadsKey: String
+
+    public init(term: String, misreadsKey: String) {
+        self.term = term
+        self.misreadsKey = misreadsKey
+    }
+
+    public init(_ suggestion: GlossarySuggestion) {
+        func key(_ s: String) -> String {
+            s.split(separator: " ").map { Words.normalized(String($0)) }.filter { !$0.isEmpty }.joined(separator: " ")
+        }
+        self.init(term: key(suggestion.term), misreadsKey: suggestion.misreads.map(key).sorted().joined(separator: "\n"))
+    }
+}
+
 /// An imported page. `transcript` is the reviewed text in reader format (`ParsedPage.text`).
 public struct PageRecord: Sendable, Hashable, Codable, Identifiable {
     public var id: PageID
+    public var notebookID: UUID
     /// Position in the journal, for day assembly.
     public var order: Int
     /// Page crop, relative to the library folder.
@@ -55,9 +91,10 @@ public struct PageRecord: Sendable, Hashable, Codable, Identifiable {
     public var transcript: String?
     public var importedAt: Date
 
-    public init(id: PageID = UUID(), order: Int, imageFile: String, type: PageType = .daily, status: PageStatus = .queued,
-                transcript: String? = nil, importedAt: Date = Date()) {
+    public init(id: PageID = UUID(), notebookID: UUID = Notebook.defaultID, order: Int, imageFile: String, type: PageType = .daily,
+                status: PageStatus = .queued, transcript: String? = nil, importedAt: Date = Date()) {
         self.id = id
+        self.notebookID = notebookID
         self.order = order
         self.imageFile = imageFile
         self.type = type
@@ -121,6 +158,7 @@ public protocol PageStore: Sendable {
     /// For undo.
     func deleteCorrection(id: UUID) async throws
 
+    /// The page's line edits in the order first saved, to replay when an unfinished page is reopened.
     func lineEdits(for page: PageID) async throws -> [LineEdit]
     func save(_ edit: LineEdit) async throws
 
@@ -135,6 +173,16 @@ public protocol PageStore: Sendable {
     func glossary() async throws -> [GlossaryEntry]
     func save(_ entry: GlossaryEntry) async throws
     func deleteGlossaryEntry(id: UUID) async throws
+
+    /// In dismissal order; dismissing the same suggestion again keeps one.
+    func dismissedSuggestions() async throws -> [DismissedSuggestion]
+    func dismiss(_ suggestion: DismissedSuggestion) async throws
+
+    /// In creation order, starting with `Notebook.defaultID`.
+    func notebooks() async throws -> [Notebook]
+    func createNotebook(name: String) async throws -> Notebook
+    /// Renaming a missing notebook does nothing.
+    func renameNotebook(id: UUID, to name: String) async throws
 
     func profile() async throws -> JournalProfile
     func save(_ profile: JournalProfile) async throws

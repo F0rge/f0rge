@@ -9,6 +9,8 @@ public actor InMemoryPageStore: PageStore {
     private var boxes: [PageID: [WordBox]] = [:]
     private var commentList: [Comment] = []
     private var entries: [GlossaryEntry] = []
+    private var dismissed: [DismissedSuggestion] = []
+    private var notebookList = [Notebook(id: Notebook.defaultID, name: "Notebook 1")]
     private var currentProfile: JournalProfile
     private var documents: [JournalDocument] = []
 
@@ -42,6 +44,19 @@ public actor InMemoryPageStore: PageStore {
     public func glossary() -> [GlossaryEntry] { entries }
     public func save(_ entry: GlossaryEntry) { upsert(&entries, entry) }
     public func deleteGlossaryEntry(id: UUID) { entries.removeAll { $0.id == id } }
+
+    public func dismissedSuggestions() -> [DismissedSuggestion] { dismissed }
+    public func dismiss(_ suggestion: DismissedSuggestion) { if !dismissed.contains(suggestion) { dismissed.append(suggestion) } }
+
+    public func notebooks() -> [Notebook] { notebookList }
+    public func createNotebook(name: String) -> Notebook {
+        let notebook = Notebook(name: name)
+        notebookList.append(notebook)
+        return notebook
+    }
+    public func renameNotebook(id: UUID, to name: String) {
+        if let i = notebookList.firstIndex(where: { $0.id == id }) { notebookList[i].name = name }
+    }
 
     public func profile() -> JournalProfile { currentProfile }
     public func save(_ profile: JournalProfile) { currentProfile = profile }

@@ -93,10 +93,51 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
             try await store.save(b)
             var edit = LineEdit(pageID: a.id, line: 4, before: "· Call Ana", after: "· Call Ana re boat", timestamp: at)
             try await store.save(edit)
+            let later = LineEdit(pageID: a.id, line: 1, before: "- Tide low", after: "- Tide was low", timestamp: at)
+            try await store.save(later)
             edit.after = "x Call Ana re boat"
             try await store.save(edit)
-            #expect(try await store.lineEdits(for: a.id) == [edit])
+            #expect(try await store.lineEdits(for: a.id) == [edit, later], "replay order is first-saved order")
             #expect(try await store.lineEdits(for: b.id).isEmpty)
+        }
+    }
+
+    @Test(arguments: StoreKind.allCases) func notebooksStartWithDefaultAndHoldPages(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            #expect(try await store.notebooks() == [Notebook(id: Notebook.defaultID, name: "Notebook 1")])
+
+            let second = try await store.createNotebook(name: "Notebook 2")
+            let third = try await store.createNotebook(name: "Travel")
+            try await store.renameNotebook(id: second.id, to: "Winter")
+            try await store.renameNotebook(id: UUID(), to: "Nowhere")
+            #expect(try await store.notebooks().map(\.name) == ["Notebook 1", "Winter", "Travel"])
+            #expect(try await store.notebooks().map(\.id) == [Notebook.defaultID, second.id, third.id])
+
+            let first = PageRecord(order: 1, imageFile: "Images/a.jpg")
+            var moved = PageRecord(notebookID: third.id, order: 2, imageFile: "Images/b.jpg", importedAt: at)
+            try await store.save(first)
+            try await store.save(moved)
+            moved.notebookID = second.id
+            try await store.save(moved)
+            #expect(try await store.pages().map(\.notebookID) == [Notebook.defaultID, second.id])
+        }
+    }
+
+    @Test(arguments: StoreKind.allCases) func dismissedSuggestionsPersistOnce(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            #expect(try await store.dismissedSuggestions().isEmpty)
+            let suggestion = GlossarySuggestion(term: "Brindle Works", misreads: ["Bundle Works", "Brindle Warks"], count: 2)
+            let dismissed = DismissedSuggestion(suggestion)
+            try await store.dismiss(dismissed)
+            try await store.dismiss(DismissedSuggestion(GlossarySuggestion(term: "brindle works", misreads: ["Brindle Warks", "Bundle, Works"], count: 3)))
+            let quirk = DismissedSuggestion(GlossarySuggestion(term: "11", misreads: ["77"], count: 2))
+            try await store.dismiss(quirk)
+
+            #expect(try await store.dismissedSuggestions() == [dismissed, quirk], "same term and misreads in another form dismiss once")
+            let grown = GlossarySuggestion(term: "Brindle Works", misreads: ["Bundle Works", "Brindle Warks", "Brindel Works"], count: 4)
+            #expect(!Set(try await store.dismissedSuggestions()).contains(DismissedSuggestion(grown)), "a new misread brings it back")
         }
     }
 
