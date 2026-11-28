@@ -192,16 +192,6 @@ struct DayComments: View {
 }
 
 extension AppModel {
-    // ponytail: line comments show on every day of their page; per-day line ranges are not tracked.
-    func comments(for doc: JournalDocument) -> [Comment] {
-        comments.filter { c in
-            switch c.anchor {
-            case let .day(d): doc.kind == .day(d)
-            case let .line(page, _): doc.pageIDs.contains(page)
-            }
-        }.sorted { $0.createdAt < $1.createdAt }
-    }
-
     func pagesLabel(_ doc: JournalDocument) -> String {
         let numbers = doc.pageIDs.compactMap { page($0)?.order }
         return numbers.count == 1 ? "Page \(numbers[0])" : "Pages " + numbers.map(String.init).joined(separator: ", ")
@@ -212,34 +202,62 @@ extension AppModel {
 @MainActor
 enum Exporter {
     static func markdown(_ docs: [JournalDocument], profile: JournalProfile, name: String) {
-        let text = docs.map { "## \(DayFormat.title($0, long: true))\n\n" + $0.entries.map { "- " + $0.rendered }.joined(separator: "\n") }
-            .joined(separator: "\n\n")
+        let text = docs.map(markdown).joined(separator: "\n")
         save(name: name, ext: "md") { try Data(text.utf8).write(to: $0) }
     }
 
+    /// One Markdown file per day (or monthly review, or undated page) in a folder you choose.
+    static func markdownFiles(_ docs: [JournalDocument]) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Export"
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        do {
+            var used: [String: Int] = [:]
+            for doc in docs {
+                var name = switch doc.kind {
+                case let .day(d): DateFormat.yearMonthDay.format(d)
+                case .monthlyReview: "Monthly review"
+                case .undated: "Undated"
+                }
+                used[name, default: 0] += 1
+                if used[name]! > 1 { name += " \(used[name]!)" }
+                try Data(markdown(doc).utf8).write(to: folder.appending(path: "\(name).md"), options: .atomic)
+            }
+            NSWorkspace.shared.activateFileViewerSelecting([folder])
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    private static func markdown(_ doc: JournalDocument) -> String {
+        "# \(DayFormat.title(doc, long: true))\n\n" + doc.entries.map { "- " + $0.rendered }.joined(separator: "\n") + "\n"
+    }
+
+    /// One PDF page per document.
     static func pdf(_ docs: [JournalDocument], profile: JournalProfile, name: String) {
-        let view = VStack(alignment: .leading, spacing: 16) {
-            ForEach(docs) { doc in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(DayFormat.title(doc, long: true)).font(.system(size: 16, weight: .semibold))
+        save(name: name, ext: "pdf") { url in
+            guard let ctx = CGContext(url as CFURL, mediaBox: nil, nil) else { throw CocoaError(.fileWriteUnknown) }
+            for doc in docs {
+                let view = VStack(alignment: .leading, spacing: 4) {
+                    Text(DayFormat.title(doc, long: true)).font(.system(size: 16, weight: .semibold)).padding(.bottom, 8)
                     ForEach(Array(doc.entries.enumerated()), id: \.offset) { _, e in Text(e.rendered).font(.system(size: 12)) }
                 }
+                .padding(40)
+                .frame(width: 595, alignment: .topLeading)
+                .frame(minHeight: 842, alignment: .topLeading)
+                .foregroundStyle(.black)
+                .background(.white)
+                ImageRenderer(content: view).render { size, draw in
+                    var box = CGRect(origin: .zero, size: size)
+                    ctx.beginPage(mediaBox: &box)
+                    draw(ctx)
+                    ctx.endPage()
+                }
             }
-        }
-        .padding(40)
-        .frame(width: 595, alignment: .leading)
-        .foregroundStyle(.black)
-        .background(.white)
-        save(name: name, ext: "pdf") { url in
-            let renderer = ImageRenderer(content: view)
-            renderer.render { size, draw in
-                var box = CGRect(origin: .zero, size: size)
-                guard let ctx = CGContext(url as CFURL, mediaBox: &box, nil) else { return }
-                ctx.beginPDFPage(nil)
-                draw(ctx)
-                ctx.endPDFPage()
-                ctx.closePDF()
-            }
+            ctx.closePDF()
         }
     }
 

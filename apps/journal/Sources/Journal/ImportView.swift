@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct ImportView: View {
     @Environment(AppModel.self) private var model
     @State private var targeted = false
+    @State private var adjusting: ImportItem?
 
     var body: some View {
         @Bindable var model = model
@@ -41,10 +42,17 @@ struct ImportView: View {
                     }
                 }
 
+                if model.importing > 0 {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        PrimerLabel(text: "Importing \(model.importing)")
+                    }
+                }
+
                 if !model.queue.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(Array(model.queue.enumerated()), id: \.element.id) { i, item in
-                            QueueRow(item: item)
+                            QueueRow(item: item) { adjusting = item }
                                 .overlay(alignment: .top) { if i > 0 { Rectangle().fill(Primer.borderDefault).frame(height: 1) } }
                         }
                     }
@@ -68,6 +76,7 @@ struct ImportView: View {
             }
             return true
         }
+        .sheet(item: $adjusting) { item in SplitSheet(item: item) }
         .fileImporter(isPresented: $model.showImporter, allowedContentTypes: [.folder, .image], allowsMultipleSelection: true) { result in
             if case let .success(urls) = result { model.importFiles(urls) }
         }
@@ -77,9 +86,11 @@ struct ImportView: View {
 struct QueueRow: View {
     @Environment(AppModel.self) private var model
     let item: ImportItem
+    var adjust: () -> Void
     @State private var thumbnail: NSImage?
 
     var body: some View {
+        let page = model.page(item.id)
         HStack(spacing: 12) {
             Group {
                 if let thumbnail {
@@ -88,13 +99,19 @@ struct QueueRow: View {
                     Primer.canvasSubtle
                 }
             }
-            .frame(width: 60, height: 40)
+            .frame(width: 40, height: 56)
             .clipShape(RoundedRectangle(cornerRadius: 4))
             .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Primer.borderDefault))
             .accessibilityHidden(true)
 
-            Text(title).font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault).frame(maxWidth: .infinity, alignment: .leading)
+            Text(page.map { "Page \($0.order)" } ?? "Page").font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if item.source != nil, item.status != .reading {
+                Button("Adjust Split…", action: adjust).buttonStyle(.primerInvisible)
+            }
             switch item.status {
+            case .queued:
+                PrimerLabel(text: "Queued")
             case .reading:
                 ProgressView().controlSize(.small)
                 PrimerLabel(text: "Reading")
@@ -103,23 +120,69 @@ struct QueueRow: View {
             case .ready:
                 Button("Review") {
                     model.section = .review
-                    model.select(page: item.pageID)
+                    model.select(page: item.id)
                 }
                 .buttonStyle(.plain).foregroundStyle(Primer.accentFg).font(.system(size: 14, weight: .medium))
             case .offline:
                 PrimerLabel(text: "Offline", tone: .attention)
+                Button("Retry") { model.retry(item.id) }.buttonStyle(.primer)
             case let .failed(message):
                 PrimerLabel(text: "Error", tone: .danger).help(message)
                 Button("Retry") { model.retry(item.id) }.buttonStyle(.primer)
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
-        .accessibilityElement(children: .combine)
-        .task(id: item.file) { thumbnail = NSImage(contentsOf: item.file) }
+        .accessibilityElement(children: .contain)
+        .task(id: "\(item.id)-\(item.revision)") {
+            guard let url = page.flatMap(model.imageURL) else { return }
+            thumbnail = await Task.detached { (try? PageImaging.load(url, maxEdge: 160)).map { NSImage(cgImage: $0, size: .zero) } }.value
+        }
     }
+}
 
-    private var title: String {
-        item.pageID.flatMap { model.page($0) }.map { "Page \($0.order)" } ?? item.name
+/// Where a spread is cut into two pages: drag the line or use the slider.
+struct SplitSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let item: ImportItem
+    @State private var split = 0.5
+    @State private var image: NSImage?
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text("Adjust Split").font(Primer.bodyStrong)
+            Group {
+                if let image {
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+                        .overlay {
+                            GeometryReader { geo in
+                                Rectangle().fill(Primer.accentFg).frame(width: 2).position(x: geo.size.width * split, y: geo.size.height / 2)
+                                    .frame(height: geo.size.height)
+                                Color.clear.contentShape(Rectangle())
+                                    .gesture(DragGesture(minimumDistance: 0).onChanged { split = min(max($0.location.x / geo.size.width, 0.1), 0.9) })
+                            }
+                        }
+                } else {
+                    ProgressView().frame(height: 300)
+                }
+            }
+            .frame(maxHeight: 420)
+            Slider(value: $split, in: 0.1...0.9).accessibilityLabel("Split position")
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.buttonStyle(.primer).keyboardShortcut(.cancelAction)
+                Button("Split") { model.adjustSplit(item.id, to: split); dismiss() }
+                    .buttonStyle(.primerPrimary).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(18)
+        .frame(width: 560)
+        .task {
+            guard let source = item.source, let images = model.services?.images else { return }
+            split = source.split
+            let data = try? await Task.detached { try PhotoImport.preview(original: source.original, quarterTurns: source.quarterTurns, library: images) }.value
+            image = data.flatMap(NSImage.init(data:))
+        }
     }
 }
 

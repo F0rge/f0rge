@@ -1,14 +1,14 @@
 import Foundation
 import JournalCore
 
-/// A highlighted span the user settles in the word box.
+/// A highlighted span the user settles in the word box: one core `ReviewItem`.
 struct ReviewDoubt: Identifiable, Hashable {
-    enum Kind { case words, mark, insertWords, insertLine }
+    typealias Kind = ReviewItem.Kind
     /// Position in reading order.
     let id: Int
     let line: Int
     let tokens: Range<Int>
-    let reason: DoubtReason
+    let reasons: [DoubtReason]
     let kind: Kind
     /// The main reading ("" when the main reader wrote nothing there).
     let main: String
@@ -17,105 +17,59 @@ struct ReviewDoubt: Identifiable, Hashable {
     /// Who offered it: the second reader's name or "Glossary".
     let secondLabel: String?
     var box: NormalizedRect?
+
+    /// A `¿` the readers agree on: the other reading is "New Signifier…".
+    var isUnknownMark: Bool { reasons.contains(.unknownSignifier) && second == ReviewBuild.newSignifier }
 }
 
-/// Core flags turned into reviewable doubts, one per span.
+/// The core's review items turned into doubts, with their word boxes.
 struct ReviewBuild {
+    static let newSignifier = "New Signifier…"
+
     var parsed: ParsedPage
     var fixes: [GlossaryFix]
-    var doubts: [ReviewDoubt] = []
+    var items: [ReviewItem]
+    var doubts: [ReviewDoubt]
 
-    init(parsed: ParsedPage, fixes: [GlossaryFix], flags: [DoubtFlag], secondName: String?) {
+    init(parsed: ParsedPage, fixes: [GlossaryFix], items: [ReviewItem], secondName: String?) {
         self.parsed = parsed
         self.fixes = fixes
-        var kept: [ReviewDoubt] = []
-        for flag in flags {
-            let d = Self.doubt(flag, id: 0, parsed: parsed, secondName: secondName)
-            // ponytail: overlapping flags on one span collapse to one; the one offering another reading wins.
-            if let i = kept.firstIndex(where: { Self.overlaps($0, d) }) {
-                if kept[i].second == nil, d.second != nil { kept[i] = d }
-                continue
+        self.items = items
+        doubts = items.enumerated().map { i, item in
+            let fromReader = item.reasons.contains {
+                switch $0 {
+                case .disagreement, .signifierDisagreement, .missingLine: true
+                default: false
+                }
             }
-            kept.append(d)
-        }
-        doubts = kept.enumerated().map { i, d in
-            ReviewDoubt(id: i, line: d.line, tokens: d.tokens, reason: d.reason, kind: d.kind, main: d.main, second: d.second, secondLabel: d.secondLabel)
-        }
-    }
-
-    private static func doubt(_ flag: DoubtFlag, id: Int, parsed: ParsedPage, secondName: String?) -> ReviewDoubt {
-        let line = parsed.lines.indices.contains(flag.line) ? parsed.lines[flag.line] : nil
-        let words = line.map { $0.tokens[flag.tokens.clamped(to: 0..<$0.tokens.count)].map(\.text).joined(separator: " ") } ?? ""
-        let kind: ReviewDoubt.Kind
-        var main = words
-        var second: String?
-        var label = secondName
-        switch flag.reason {
-        case let .disagreement(_, s):
-            kind = flag.tokens.isEmpty ? .insertWords : .words
-            second = s
-        case let .signifierDisagreement(m, s):
-            kind = .mark
-            main = m
-            second = s
-        case .unknownSignifier:
-            kind = .mark
-            main = JournalProfile.unknownSymbol
-            second = "New Signifier…"
-            label = nil
-        case let .missingLine(s):
-            kind = .insertLine
-            main = ""
-            second = s
-        case let .glossaryMisread(term), let .glossaryNearMatch(term):
-            kind = .words
-            second = term
-            label = "Glossary"
-        case .unclear, .invalidDate, .dateBeforePrevious:
-            kind = .words
-        }
-        return ReviewDoubt(id: id, line: flag.line, tokens: flag.tokens, reason: flag.reason, kind: kind, main: main,
-                           second: second, secondLabel: second == nil ? nil : label)
-    }
-
-    private static func overlaps(_ a: ReviewDoubt, _ b: ReviewDoubt) -> Bool {
-        guard a.line == b.line, a.kind == b.kind else { return false }
-        switch a.kind {
-        case .mark, .insertLine: return true
-        case .words: return a.tokens.overlaps(b.tokens)
-        case .insertWords: return a.tokens.lowerBound == b.tokens.lowerBound
+            var second = item.alternative
+            if second == nil, item.reasons.contains(.unknownSignifier) { second = Self.newSignifier }
+            let label: String? = second == nil || second == Self.newSignifier ? nil : fromReader ? secondName : "Glossary"
+            let main = switch item.kind {
+            case .words: Self.spanText(item, in: parsed)
+            case .mark: parsed.lines.indices.contains(item.line) ? parsed.lines[item.line].marks : ""
+            case .insertWords, .insertLine: ""
+            }
+            return ReviewDoubt(id: i, line: item.line, tokens: item.tokens, reasons: item.reasons, kind: item.kind, main: main,
+                               second: second, secondLabel: label)
         }
     }
 
-    /// Word boxes for each doubt: the detected words at its token positions, else the line band.
-    // ponytail: assumes detected line i is transcript line i; real alignment (reading order + fuzzy text)
-    // and the main-reader position request belong in JournalCore.
-    mutating func attachBoxes(_ boxes: [WordBox]) {
-        let count = max(parsed.lines.count, 1)
+    /// The words an item covers; what its stored word box is keyed by. Empty for marks and insertions.
+    static func spanText(_ item: ReviewItem, in page: ParsedPage) -> String {
+        guard item.kind == .words, page.lines.indices.contains(item.line) else { return "" }
+        let tokens = page.lines[item.line].tokens
+        return tokens[item.tokens.clamped(to: 0..<tokens.count)].map(\.text).joined(separator: " ")
+    }
+
+    /// Boxes saved by the reading pipeline, one per item, matched by line and words; else any box on the line.
+    mutating func attach(_ boxes: [WordBox]) {
         for i in doubts.indices {
             let d = doubts[i]
-            let lineBoxes = boxes.filter { $0.line == d.line }.map(\.rect)
-            let line = parsed.lines.indices.contains(d.line) ? parsed.lines[d.line] : nil
-            let marks = (line?.modifiers.count ?? 0) + (line?.signifier == nil ? 0 : 1)
-            let band = union(lineBoxes) ?? NormalizedRect(x: 0.06, y: 0.08 + 0.84 * Double(d.line) / Double(count), width: 0.88, height: 0.84 / Double(count))
-            let picked: [NormalizedRect] = switch d.kind {
-            case .words: Array(lineBoxes.dropFirst(marks + d.tokens.lowerBound).prefix(d.tokens.count))
-            case .mark: Array(lineBoxes.prefix(marks))
-            case .insertWords: Array(lineBoxes.dropFirst(marks + d.tokens.lowerBound).prefix(1))
-            case .insertLine: []
-            }
-            doubts[i].box = union(picked) ?? band
+            let text = d.kind == .words ? d.main : ""
+            doubts[i].box = boxes.first { $0.line == d.line && $0.text == text }?.rect
+                ?? WordBoxAlignment.union(boxes.filter { $0.line == d.line }.map(\.rect))
         }
-    }
-
-    private func union(_ rects: [NormalizedRect]) -> NormalizedRect? {
-        guard let first = rects.first else { return nil }
-        var minX = first.x, minY = first.y, maxX = first.x + first.width, maxY = first.y + first.height
-        for r in rects.dropFirst() {
-            minX = min(minX, r.x); minY = min(minY, r.y)
-            maxX = max(maxX, r.x + r.width); maxY = max(maxY, r.y + r.height)
-        }
-        return NormalizedRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 }
 
