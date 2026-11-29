@@ -8580,6 +8580,8 @@ export interface components {
             photo_token: string | null;
             /** Shop Category */
             shop_category: string | null;
+            /** Shop Subcategory */
+            shop_subcategory: string | null;
             dimensions_cm: components["schemas"]["OpsCatalogueDimensions"] | null;
             /** Piece Count */
             piece_count: number | null;
@@ -16422,6 +16424,7 @@ export interface operations {
                 include_second_detail_photo?: boolean;
                 include_swatch?: boolean;
                 include_sell_rules?: boolean;
+                include_shop_subcategory?: boolean;
             };
             header?: {
                 authorization?: string | null;

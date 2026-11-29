@@ -3743,6 +3743,16 @@
             }
           },
           {
+            "name": "include_shop_subcategory",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Shop Subcategory"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -26608,6 +26618,19 @@
             ],
             "title": "Shop Category"
           },
+          "shop_subcategory": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shop Subcategory"
+          },
           "dimensions_cm": {
             "anyOf": [
               {
@@ -26726,6 +26749,7 @@
           "made_to_order_offer",
           "photo_token",
           "shop_category",
+          "shop_subcategory",
           "dimensions_cm",
           "piece_count",
           "gallery_photo_tokens",

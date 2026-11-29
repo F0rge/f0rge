@@ -22,6 +22,7 @@ from app.models.ops_commerce_acknowledgement import OpsCommerceAcknowledgement
 from app.models.product_group import ProductGroup, ProductGroupVariant
 from app.models.sku import Sku
 from app.models.team import Team
+from tests.catalogue_lists import ensure_category
 
 
 @pytest.mark.asyncio
@@ -603,3 +604,79 @@ async def test_shop_section_follows_the_category_row_through_a_rename(
     sofas.shop_category = None
     await async_db.flush()
     assert "SS-SOFA" not in await _feed(async_client, async_db, monkeypatch)
+
+
+@pytest.mark.asyncio
+async def test_feed_sends_shop_subcategory_only_when_requested_and_on_the_shop(
+    async_client: AsyncClient,
+    async_db: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sofas = await ensure_category(async_db, "Sofas")
+    corner = await ensure_category(async_db, "  Corner sofas ", parent_id=sofas.id)
+    retired = await ensure_category(async_db, "Retired", parent_id=sofas.id, archived=True)
+    bedroom = await ensure_category(async_db, "Bedroom")
+    beds = await ensure_category(async_db, "Beds", parent_id=bedroom.id)
+
+    def sku(ref: str, category: SkuCategory, sub: SkuCategory | None = None) -> Sku:
+        return _shop_sku(
+            ref,
+            category.name,
+            category_id=category.id,
+            subcategory_id=sub.id if sub else None,
+            storefront_published=True,
+        )
+
+    skus = {
+        "SC-CORNER": sku("SC-CORNER", sofas, corner),
+        "SC-PLAIN": sku("SC-PLAIN", sofas),
+        # An archived sub-category falls back to the top-level name, as for no sub-category.
+        "SC-RETIRED": sku("SC-RETIRED", sofas, retired),
+        # Group members with different sub-categories take the first SKU code's value.
+        "SC-G-1": sku("SC-G-1", bedroom, beds),
+        "SC-G-2": sku("SC-G-2", sofas, corner),
+    }
+    async_db.add_all(skus.values())
+    group = ProductGroup(title="Bed", options={"Finish": ["1", "2"]})
+    async_db.add(group)
+    await async_db.flush()
+    for index, ref in enumerate(["SC-G-1", "SC-G-2"], start=1):
+        async_db.add(
+            ProductGroupVariant(
+                product_group_id=group.id,
+                source_sku_id=skus[ref].id,
+                options={"Finish": str(index)},
+                option_signature=f'{{"Finish":"{index}"}}',
+            )
+        )
+    await async_db.flush()
+    opt_in = "?include_shop_subcategory=true"
+
+    # Neither auto-publish nor curated: no shop_category, so no shop_subcategory either.
+    off = await _feed(async_client, async_db, monkeypatch, opt_in)
+    assert off and all("shop_subcategory" not in row for row in off.values())
+
+    monkeypatch.setattr(settings, "ops_commerce_auto_publish_enabled", True)
+    plain = await _feed(async_client, async_db, monkeypatch)
+    assert all("shop_subcategory" not in row for row in plain.values())
+    on = await _feed(async_client, async_db, monkeypatch, opt_in)
+    assert {ref: row["shop_subcategory"] for ref, row in on.items()} == {
+        "SC-CORNER": "Corner sofas",
+        "SC-PLAIN": "Sofas",
+        "SC-RETIRED": "Sofas",
+        "SC-G-1": "Beds",
+        "SC-G-2": "Beds",
+    }
+    # The opt-in adds exactly one key.
+    assert set(on["SC-CORNER"]) == set(plain["SC-CORNER"]) | {"shop_subcategory"}
+
+    # Curated mode carries shop_category too, so it carries the shelf as well.
+    monkeypatch.setattr(settings, "ops_commerce_auto_publish_enabled", False)
+    team = await async_db.scalar(select(Team))
+    team.storefront_curated_catalogue = True
+    skus["SC-CORNER"].storefront_catalogue_selected = True
+    await async_db.flush()
+    curated = await _feed(async_client, async_db, monkeypatch, opt_in)
+    assert {ref: row["shop_subcategory"] for ref, row in curated.items()} == {
+        "SC-CORNER": "Corner sofas"
+    }

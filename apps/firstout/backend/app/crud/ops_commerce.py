@@ -44,6 +44,23 @@ SHOP_CATEGORY = (
     .scalar_subquery()
 )
 
+# The shop shelf name: the SKU's active sub-category, else its top-level category (archived
+# or not, as SHOP_CATEGORY reads it). Names are String(64), so trimmed they fit; blank is null.
+_SUBCATEGORY = aliased(SkuCategory)
+_TOP_CATEGORY = aliased(SkuCategory)
+SHOP_SUBCATEGORY = func.coalesce(
+    select(func.nullif(func.btrim(_SUBCATEGORY.name), ""))
+    .where(
+        _SUBCATEGORY.id == Sku.subcategory_id,
+        _SUBCATEGORY.team_id == Sku.team_id,
+        _SUBCATEGORY.is_archived.is_(False),
+    )
+    .scalar_subquery(),
+    select(func.nullif(func.btrim(_TOP_CATEGORY.name), ""))
+    .where(_TOP_CATEGORY.id == Sku.category_id, _TOP_CATEGORY.team_id == Sku.team_id)
+    .scalar_subquery(),
+)
+
 # The auto-publish rule, per SKU: a shop category, a Firstout photo, and not hidden.
 ON_SHOP = (
     SHOP_CATEGORY.is_not(None)
@@ -73,6 +90,7 @@ class PublishedSkuSnapshot:
     made_to_order_offer: Optional[dict[str, object]]
     photo_storage_key: Optional[str]
     shop_category: Optional[str]
+    shop_subcategory: Optional[str]
     gallery_photo_keys: tuple[str, ...]
     dimensions_cm: dict[str, Optional[Decimal]]
     piece_count: Optional[int]
@@ -183,6 +201,7 @@ class OpsCommerceCRUD:
                 Sku.second_detail_photo_storage_key,
                 Sku.sell_multiple,
                 Sku.min_sell_qty,
+                SHOP_SUBCATEGORY,
             )
             .outerjoin(LocationStock, LocationStock.sku_id == Sku.id)
             .outerjoin(ProductGroupVariant, ProductGroupVariant.source_sku_id == Sku.id)
@@ -201,11 +220,14 @@ class OpsCommerceCRUD:
         rows = result.all()
         # Members whose categories map to different shop categories take the first member's
         # (by SKU code), so every variant of one product carries the same shop category.
+        # The shelf name follows the same first member.
         group_categories: dict[uuid.UUID, str] = {}
+        group_subcategories: dict[uuid.UUID, Optional[str]] = {}
         if auto_publish or curated:
             for row in rows:
                 if row[7] is not None:
                     group_categories.setdefault(row[7], row[16])
+                    group_subcategories.setdefault(row[7], row[29])
         acknowledgements: dict[uuid.UUID, list[str]] = {}
         acknowledgement_revisions: dict[uuid.UUID, datetime] = {}
         if rows:
@@ -288,6 +310,11 @@ class OpsCommerceCRUD:
                 photo_storage_key=row[17][0] if row[17] else row[15],
                 shop_category=(
                     (group_categories[row[7]] if row[7] is not None else row[16])
+                    if auto_publish or curated
+                    else None
+                ),
+                shop_subcategory=(
+                    (group_subcategories[row[7]] if row[7] is not None else row[29])
                     if auto_publish or curated
                     else None
                 ),
