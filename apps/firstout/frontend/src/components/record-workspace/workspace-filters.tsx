@@ -3,7 +3,7 @@
 import { Add, Close, Filter } from "@carbon/icons-react";
 import { Button, Search, Select, SelectItem, TextInput } from "@carbon/react";
 import { useState } from "react";
-import { fieldOperators, quickFilterValue, workspaceScalar, workspaceStateForKey } from "@/lib/record-workspace";
+import { fieldOperators, filterValueLabel, quickFilterValue, workspaceScalar, workspaceStateForKey } from "@/lib/record-workspace";
 import type {
   WorkspaceFilter,
   WorkspaceQuery,
@@ -183,32 +183,34 @@ export function WorkspaceFilters({
           <span className={styles.matchLabel}>
             Match {query.match === "any" ? "any condition" : "all conditions"}
           </span>
-          {query.filters.map((rule, index) => (
-            <button
-              key={`${rule.field}-${index}`}
-              onClick={() =>
-                update({
-                  filters: query.filters.filter((_, at) => at !== index),
-                })
-              }
-              aria-label={`Remove ${fields.find((field) => field.key === rule.field)?.label ?? rule.field} filter`}
-            >
-              {fields.find((field) => field.key === rule.field)?.label ??
-                rule.field}{" "}
-              {
-                fieldOperators(
-                  fields.find((field) => field.key === rule.field)?.type ??
-                    "text",
-                ).find((op) => op.value === rule.operator)?.label
-              }{" "}
-              {rule.value === null ||
-              rule.operator === "empty" ||
-              rule.operator === "not_empty"
-                ? ""
-                : String(rule.value)}
-              <Close size={12} aria-hidden="true" />
-            </button>
-          ))}
+          {query.filters.map((rule, index) => {
+            const field = fields.find((item) => item.key === rule.field);
+            const label = field?.label ?? rule.field;
+            return (
+              <button
+                key={`${rule.field}-${index}`}
+                onClick={() =>
+                  update({
+                    filters: query.filters.filter((_, at) => at !== index),
+                  })
+                }
+                aria-label={`Remove ${label} filter`}
+              >
+                {label}{" "}
+                {
+                  fieldOperators(field?.type ?? "text").find(
+                    (op) => op.value === rule.operator,
+                  )?.label
+                }{" "}
+                {rule.value === null ||
+                rule.operator === "empty" ||
+                rule.operator === "not_empty"
+                  ? ""
+                  : filterValueLabel(field, rule.value)}
+                <Close size={12} aria-hidden="true" />
+              </button>
+            );
+          })}
           <Button
             kind="ghost"
             size="sm"

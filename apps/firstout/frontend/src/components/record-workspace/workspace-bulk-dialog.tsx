@@ -11,7 +11,11 @@ import {
 } from "@carbon/react";
 import { useState } from "react";
 import { ApiError } from "@/lib/api";
-import { bulkPatch, type BulkFieldChange } from "@/lib/record-workspace";
+import {
+  bulkPatch,
+  filterValueLabel,
+  type BulkFieldChange,
+} from "@/lib/record-workspace";
 import {
   executeWorkspace,
   preflightWorkspace,
@@ -224,15 +228,19 @@ export function WorkspaceBulkDialog({
             {editing && (
               <dl className={styles.details}>
                 {Object.entries(bulkPatch(fields, changes)).map(
-                  ([key, value]) => (
-                    <div key={key}>
-                      <dt>
-                        {fields.find((field) => field.key === key)?.label ??
-                          key}
-                      </dt>
-                      <dd>{value === null ? "Clear value" : String(value)}</dd>
-                    </div>
-                  ),
+                  ([key, value]) => {
+                    const field = fields.find((item) => item.key === key);
+                    return (
+                      <div key={key}>
+                        <dt>{field?.label ?? key}</dt>
+                        <dd>
+                          {value === null
+                            ? "Clear value"
+                            : filterValueLabel(field, value)}
+                        </dd>
+                      </div>
+                    );
+                  },
                 )}
               </dl>
             )}
