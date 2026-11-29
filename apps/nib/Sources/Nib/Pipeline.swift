@@ -367,6 +367,8 @@ extension AppModel {
                 return true
             }
             boxesTried.insert(id)
+            // Asked for, found or not: `markRect` does not ask for these marks again.
+            marksTried[id, default: []].formUnion(build.items.filter { $0.kind == .mark }.map(\.line))
             log.info("Page \(page.order): \(build.items.count) doubt(s), \(boxes.lines.count) line anchor(s) and \(boxes.words.count) box(es) saved")
             boxCache[id] = boxes
             markRects[id] = nil
@@ -399,7 +401,7 @@ extension AppModel {
 
     /// Its own retry, not the readers': that one probes every reader account, which is too much to run every minute for
     /// a Mac that never starts Ollama. With boxes Off it finds nothing to do and stops.
-    private func scheduleBoxRetry() {
+    func scheduleBoxRetry() {
         guard !boxRetryScheduled else { return }
         boxRetryScheduled = true
         Task {
@@ -453,8 +455,7 @@ extension AppModel {
         if waiting { accounts[.claudeSubscription] = .waitingForBrowser }
         ollamaModels = await models
         // Pulled since it was found missing: locate again without waiting for a relaunch.
-        let boxModel = UserDefaults.standard.string(forKey: ReaderSettings.boxModel) ?? WordLocator.defaultModel
-        if boxModelMissing, ollamaModels.contains(where: { $0.name == boxModel }) {
+        if boxModelMissing, ollamaModels.contains(where: { $0.name == boxModelSetting }) {
             boxModelMissing = false
             locateMissingBoxes()
         }

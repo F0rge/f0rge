@@ -68,7 +68,7 @@ struct ReviewBuild {
     mutating func attach(_ boxes: PageBoxes) { doubts = Self.boxed(doubts, boxes) }
 
     static func boxed(_ doubts: [ReviewDoubt], _ boxes: PageBoxes) -> [ReviewDoubt] {
-        let grounded = doubts.indices.filter { doubts[$0].kind == .words || doubts[$0].kind == .mark }
+        let grounded = doubts.indices.filter { (doubts[$0].kind == .words && !doubts[$0].tokens.isEmpty) || doubts[$0].kind == .mark }
         var out = doubts.map { d -> ReviewDoubt in var d = d; d.box = nil; return d }
         let keys = grounded.map { (line: doubts[$0].line, text: doubts[$0].kind == .mark ? "" : doubts[$0].main) }
         for (i, rect) in zip(grounded, WordBox.matched(keys, in: boxes.words)) { out[i].box = rect }
