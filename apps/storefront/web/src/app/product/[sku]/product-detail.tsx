@@ -2,7 +2,7 @@
 
 import { Button, Stepper, cn } from "@f0rge/ui";
 import Link from "next/link";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import type { MedusaVariant, StoreProduct } from "@/lib/medusa";
 import { PieceImage } from "@/components/piece-image";
 import { bagRequest, useBag } from "@/components/bag";
@@ -30,7 +30,7 @@ function formatPrice(variant?: MedusaVariant): string {
   return amount == null ? "Price unavailable" : formatCustomerPrice(amount, variant?.calculated_price?.currency_code);
 }
 
-export function ProductDetail({ product, initialVariantId }: { product: StoreProduct; initialVariantId?: string }) {
+export function ProductDetail({ product, initialVariantId, children }: { product: StoreProduct; initialVariantId?: string; children: ReactNode }) {
   const attentionRef = useProductAttention(product.id);
   const { choice, capture } = useStorefrontAnalytics();
   const [variantId, setVariantId] = useState(initialVariantId ?? product.variants[0]?.id);
@@ -146,7 +146,10 @@ export function ProductDetail({ product, initialVariantId }: { product: StorePro
           </dl>}
         </div>}
 
-        <VariantSelector product={product} active={variant} onSelect={selectOption} />
+        {product.variants.length > 1 && <div className="space-y-2">
+          <VariantSelector product={product} active={variant} onSelect={selectOption} />
+          {children}
+        </div>}
 
         <DimensionsFit title={product.title} sku={variant?.sku} gallery={gallery} measurements={measurements} />
 

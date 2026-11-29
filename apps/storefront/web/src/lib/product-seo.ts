@@ -183,6 +183,23 @@ function variantOffer(variant: MedusaVariant, url: string, sku: string | null) {
   };
 }
 
+// Merchant Center maps legacy product length to schema.org depth.
+function dimensionsInCm(product: StoreProduct, variant: MedusaVariant) {
+  return publishedDimensions(product, variant).map(({ axis, value, unit }) => ({
+    axis: axis === "length" ? "depth" as const : axis,
+    name: axis === "length" ? "Length" : undefined,
+    value: unit === "mm" ? value / 10 : value,
+  }));
+}
+
+/** Numeric crawler attributes describe only the selected SKU or facts shared by the entire page. */
+export function productMeasurementMeta(product: StoreProduct, selected?: MedusaVariant): Record<string, number> {
+  const [first = [], ...others] = (selected ? [selected] : product.variants).map((variant) => dimensionsInCm(product, variant));
+  return Object.fromEntries(first.filter(({ axis, value }) =>
+    others.every((measurements) => measurements.some((other) => other.axis === axis && other.value === value)))
+    .map(({ axis, value }) => [`${axis}_cm`, value]));
+}
+
 function variantProduct(
   product: StoreProduct, variant: MedusaVariant, name: string, description: string | null,
   canonicalUrl: string, axes: ReturnType<typeof productVariantOptions>,
@@ -197,8 +214,15 @@ function variantProduct(
   });
   const values = options.map(({ value }) => value);
   const properties = Object.fromEntries(options.flatMap(({ key, value }) => key ? [[key, value]] : []));
-  const otherOptions = options.flatMap(({ key, name, value }) =>
-    key ? [] : [{ "@type": "PropertyValue", name, value }]);
+  const measurements = dimensionsInCm(product, variant);
+  const unit = { unitCode: "CMT", unitText: "cm" };
+  const dimensions = Object.fromEntries(measurements.flatMap(({ axis, name, value }) =>
+    axis === "diameter" ? [] : [[axis, { "@type": "QuantitativeValue", name, value, ...unit }]]));
+  const additionalProperty = [
+    ...options.flatMap(({ key, name, value }) => key ? [] : [{ "@type": "PropertyValue", name, value }]),
+    ...measurements.flatMap(({ axis, value }) => axis === "diameter"
+      ? [{ "@type": "PropertyValue", name: "Diameter", value, ...unit }] : []),
+  ];
   const sku = publicText(variant.sku);
   const images = publicImages(product, variant, canonicalUrl);
   const material = publicText(variant.material || product.material);
@@ -213,7 +237,8 @@ function variantProduct(
     ...(images.length ? { image: images } : {}),
     ...(material ? { material } : {}),
     ...properties,
-    ...(otherOptions.length ? { additionalProperty: otherOptions } : {}),
+    ...dimensions,
+    ...(additionalProperty.length ? { additionalProperty } : {}),
     ...(offers ? { offers } : {}),
   };
 }

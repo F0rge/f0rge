@@ -9,9 +9,11 @@ function positive(value: number | null | undefined): value is number {
 
 /** Older records publish a full L × W × H tuple. Keep its axes and units as supplied. */
 function legacyValues(product: StoreProduct, variant?: MedusaVariant) {
-  const length = variant?.length ?? product.length;
-  const width = variant?.width ?? product.width;
-  const height = variant?.height ?? product.height;
+  // A grouped product may carry the default SKU's dimensions. Each sibling needs its own tuple.
+  const shared = product.variants.length <= 1 ? product : undefined;
+  const length = variant?.length ?? shared?.length;
+  const width = variant?.width ?? shared?.width;
+  const height = variant?.height ?? shared?.height;
   if (!positive(length) || !positive(width) || !positive(height)) return null;
   return { length, width, height };
 }

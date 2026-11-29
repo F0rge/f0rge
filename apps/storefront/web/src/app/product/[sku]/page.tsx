@@ -5,12 +5,13 @@ import { Suspense } from "react";
 import { RotateCcw, Truck } from "lucide-react";
 import { ProductCard } from "@/components/product-card";
 import { getStoreProduct, listStoreProducts, listedPiece, productPath, type StoreProduct } from "@/lib/medusa";
-import { productPageCopy, productShareImage, productStructuredData } from "@/lib/product-seo";
+import { productMeasurementMeta, productPageCopy, productShareImage, productStructuredData } from "@/lib/product-seo";
 import { POLICY_DRAFT_NOTICE, RETURNS_SUMMARY, currentCustomerPolicies } from "@/lib/customer-policies";
 import { COLLECTION_ADDRESS } from "@/lib/checkout-fulfillment";
 import { AVANZI_SOFA_PATH } from "@/lib/shop-categories";
 import { publicPageMetadata } from "@/lib/storefront-metadata";
 import { ProductDetail } from "./product-detail";
+import { VariantLinks } from "./variant-links";
 
 export const dynamic = "force-dynamic";
 
@@ -28,11 +29,12 @@ export async function generateMetadata({ params, searchParams }: ProductPageProp
   const product = await getStoreProduct(sku);
   if (!product) return {};
   const selected = selectedVariant(product, variant);
-  return publicPageMetadata({
+  const metadata = publicPageMetadata({
     ...productPageCopy(product, selected),
     path: productPath(product),
     image: productShareImage(product, selected),
   });
+  return { ...metadata, other: { ...metadata.other, ...productMeasurementMeta(product, selected) } };
 }
 
 // Same category first, then everything else, in Medusa's order (Array.sort is stable).
@@ -92,7 +94,9 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
   const structuredData = productStructuredData(product, path);
   return <>
     {structuredData && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData }} />}
-    <ProductDetail key={variantId ?? product.id} product={product} initialVariantId={variantId} />
+    <ProductDetail key={variantId ?? product.id} product={product} initialVariantId={variantId}>
+      <VariantLinks path={path} variants={product.variants} />
+    </ProductDetail>
     {path === AVANZI_SOFA_PATH && <section aria-labelledby="avanzi-fit-title" className="mx-auto w-full max-w-7xl space-y-2 px-6 pb-8">
       <h2 id="avanzi-fit-title" className="text-lg font-semibold">Will the Avanzi fit your room?</h2>
       <p className="max-w-prose text-muted-foreground">

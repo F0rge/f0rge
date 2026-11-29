@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MadeToOrderOffer, MedusaVariant, StoreProduct } from "./medusa";
-import { productMetaDescription, productPageCopy, productShareImage, productStructuredData } from "./product-seo";
+import { productMeasurementMeta, productMetaDescription, productPageCopy, productShareImage, productStructuredData } from "./product-seo";
 
 const origin = "https://www.daskasas.co.za";
 const path = "/product/firstout-group-11111111-1111-4111-8111-111111111111";
@@ -177,6 +177,72 @@ describe("product share images", () => {
 });
 
 describe("product structured data", () => {
+  const units = { unitCode: "CMT", unitText: "cm" };
+  const quantity = (value: number) => ({ "@type": "QuantitativeValue", value, ...units });
+
+  it("publishes the measured width, depth and height with numeric centimetre units", () => {
+    expect(schema()).toMatchObject({ width: quantity(135), depth: quantity(38), height: quantity(45) });
+    expect(productMeasurementMeta(product)).toEqual({ width_cm: 135, depth_cm: 38, height_cm: 45 });
+  });
+
+  it("preserves finish properties and publishes only the known axes for each SKU", () => {
+    const finishes = ["Gold", "Silver", "Black"];
+    const measurements = [
+      { diameter: 150.5, height: 76, width: null, depth: null },
+      { diameter: null, height: 76, width: 99, depth: -1 },
+      { diameter: Infinity, height: 76, width: NaN, depth: 0 },
+    ];
+    const table = {
+      ...product, options: [{ id: "finish", title: "Metal finish" }],
+      variants: finishes.map((value, i) => ({
+        ...variant, id: value, sku: value, options: [{ id: value, option_id: "finish", value }],
+        metadata: { dimensions_cm: measurements[i] },
+      })),
+    };
+    const result = schema(table);
+    expect(result).not.toHaveProperty("height");
+    const [round, rectangular, partial] = result.hasVariant;
+    expect(round.additionalProperty).toEqual([
+      { "@type": "PropertyValue", name: "Metal finish", value: "Gold" },
+      { "@type": "PropertyValue", name: "Diameter", value: 150.5, ...units },
+    ]);
+    expect(round).toMatchObject({ material: "Solid oak", height: quantity(76) });
+    expect(round).not.toHaveProperty("width");
+    expect(round).not.toHaveProperty("depth");
+    expect(rectangular.width).toEqual(quantity(99));
+    for (const sku of [rectangular, partial]) {
+      expect(sku.additionalProperty).toEqual([{ "@type": "PropertyValue", name: "Metal finish", value: sku.sku }]);
+      expect(sku).not.toHaveProperty("depth");
+    }
+    expect(partial).not.toHaveProperty("width");
+    expect(JSON.stringify(result)).not.toMatch(/circumference/i);
+    expect(productMeasurementMeta(table)).toEqual({ height_cm: 76 });
+    expect(productMeasurementMeta(table, table.variants[0])).toEqual({ diameter_cm: 150.5, height_cm: 76 });
+    expect(productMeasurementMeta(table, table.variants[1])).toEqual({ width_cm: 99, height_cm: 76 });
+  });
+
+  it("converts unit-qualified legacy length to depth and never fills a sibling from the group", () => {
+    const oak = { ...variant, metadata: null, width: 735 };
+    const legacy: StoreProduct = { ...product, length: 1500, width: 700, height: 745, metadata: { dimension_unit: "mm" }, variants: [oak] };
+    expect(schema(legacy)).toMatchObject({ width: quantity(73.5), height: quantity(74.5), depth: { ...quantity(150), name: "Length" } });
+    expect(productMeasurementMeta(legacy)).toEqual({ depth_cm: 150, width_cm: 73.5, height_cm: 74.5 });
+    const unknownUnit = { ...legacy, metadata: null };
+    expect(productMeasurementMeta(unknownUnit)).toEqual({});
+    expect(schema(unknownUnit)).not.toHaveProperty("depth");
+    const group = {
+      ...legacy, options: [{ id: "size", title: "Size" }],
+      variants: [
+        { ...oak, length: 1200, height: 700, options: [{ id: "small", option_id: "size", value: "Small" }] },
+        { ...oak, id: "large", sku: "LARGE", options: [{ id: "large", option_id: "size", value: "Large" }] },
+      ],
+    };
+    const [complete, missing] = schema(group).hasVariant;
+    expect(complete.depth).toEqual({ ...quantity(120), name: "Length" });
+    for (const axis of ["depth", "width", "height"]) expect(missing).not.toHaveProperty(axis);
+    expect(productMeasurementMeta(group)).toEqual({});
+    expect(productMeasurementMeta(group, group.variants[1])).toEqual({});
+  });
+
   it("uses the canonical page, listed exact ZAR price and the approved attached image order", () => {
     const relative = "/catalogue/linden-alt.jpg";
     const source = {
