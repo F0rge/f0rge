@@ -301,11 +301,15 @@ extension AppModel {
         if let id, !boxQueue.contains(id) { boxQueue.append(id) }
         guard boxTask == nil, !boxRetryScheduled, !boxModelMissing, services?.locator() != nil else { return }
         boxTask = Task {
-            while let id = boxQueue.first {
+            // Taken off before locating, so a page queued again meanwhile (its reading changed) is located again.
+            while !boxQueue.isEmpty {
+                let id = boxQueue.removeFirst()
                 let next = await locate(id)
                 if Task.isCancelled { return } // the setting changed; its own pass took over
-                guard next else { break }
-                boxQueue.removeAll { $0 == id }
+                guard next else {
+                    if !boxQueue.contains(id) { boxQueue.insert(id, at: 0) }
+                    break
+                }
             }
             boxTask = nil
         }
@@ -345,8 +349,8 @@ extension AppModel {
     }
 
     /// Locates and stores one page's boxes. False stops the queue: Ollama is down (kept for the box timer) or the model
-    /// is missing. A page that fails is skipped until the next launch; one read again, removed or reached after boxes
-    /// were turned Off meanwhile is dropped (a new reading queues it again).
+    /// is missing. A page that fails is skipped until the next launch; one removed, or reached after the setting
+    /// changed, is dropped; one whose reading changed meanwhile goes to the back of the queue.
     private func locate(_ id: PageID) async -> Bool {
         guard let services, let locator = services.locator(), let page = page(id), page.status == .toReview,
               let main = output(id, .main), let url = imageURL(page) else { return true }
@@ -356,8 +360,12 @@ extension AppModel {
         let build = makeReview(page: page, main: main, second: second)
         do {
             let boxes = try await Self.locate(build.items, page: build.parsed, locator: locator, image: url)
-            guard !Task.isCancelled, services.locator() != nil, self.page(id) != nil, output(id, .main) == main,
-                  output(id, .second) == second else { return true }
+            guard !Task.isCancelled, services.locator() != nil, self.page(id) != nil else { return true }
+            // Its reading changed meanwhile (read again, or marks relabelled): located again from the new one.
+            guard output(id, .main) == main, output(id, .second) == second else {
+                if !boxQueue.contains(id) { boxQueue.append(id) }
+                return true
+            }
             boxesTried.insert(id)
             log.info("Page \(page.order): \(build.items.count) doubt(s), \(boxes.lines.count) line anchor(s) and \(boxes.words.count) box(es) saved")
             boxCache[id] = boxes
@@ -369,20 +377,23 @@ extension AppModel {
             }
             if let session, session.page.id == id { session.attach(boxes) }
             return true
-        } catch LocatorError.unavailable {
-            log.info("Page \(page.order): grounding model unavailable")
-            scheduleBoxRetry()
-            return false
-        } catch LocatorError.notInstalled {
-            log.info("Grounding model not installed")
-            boxModelMissing = true
-            return false
-        } catch is CancellationError {
-            return false
         } catch {
-            log.info("Page \(page.order): word boxes failed")
-            boxesTried.insert(id)
-            return true
+            // A changed setting cancelled it: an old model's error says nothing about the new one.
+            if Task.isCancelled || error is CancellationError { return true }
+            switch error as? LocatorError {
+            case .unavailable?:
+                log.info("Page \(page.order): grounding model unavailable")
+                scheduleBoxRetry()
+                return false
+            case .notInstalled?:
+                log.info("Grounding model not installed")
+                boxModelMissing = true
+                return false
+            default:
+                log.info("Page \(page.order): word boxes failed")
+                boxesTried.insert(id)
+                return true
+            }
         }
     }
 
@@ -441,6 +452,12 @@ extension AppModel {
         accounts = probed
         if waiting { accounts[.claudeSubscription] = .waitingForBrowser }
         ollamaModels = await models
+        // Pulled since it was found missing: locate again without waiting for a relaunch.
+        let boxModel = UserDefaults.standard.string(forKey: ReaderSettings.boxModel) ?? WordLocator.defaultModel
+        if boxModelMissing, ollamaModels.contains(where: { $0.name == boxModel }) {
+            boxModelMissing = false
+            locateMissingBoxes()
+        }
     }
 
     /// Settings › Readers › Claude › Subscription: the CLI opens the browser; status is probed again after.
