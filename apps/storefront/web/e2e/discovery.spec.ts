@@ -43,14 +43,17 @@ test('the homepage keeps its canonical and private pages have no canonical', asy
   }
 })
 
-test('the homepage explains what customers can shop and where they can visit', async ({ page }) => {
+test('the homepage describes the catalogue and keeps the shared showroom link working', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
 
-  const introduction = page.getByRole('region', { name: 'Furniture store in Bedfordview' })
-  await expect(introduction.getByText('Shop sofas, armchairs, dining tables and bedroom furniture online, or visit our showroom at Bedford Square.')).toBeInViewport()
+  await expect(page).toHaveTitle('DasKasas | Sofas, Dining Tables & Bedroom Furniture')
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute('content',
+    'Shop sofas, armchairs, dining tables, beds and coffee tables online at DasKasas.')
+  const introduction = page.getByRole('region', { name: 'Rooms worth coming home to.' })
+  await expect(introduction.getByText('Shop sofas, armchairs, dining tables and bedroom furniture online.')).toBeInViewport()
   await expect(introduction.getByRole('link', { name: 'Shop all' })).toHaveAttribute('href', '/shop')
-  await introduction.getByRole('link', { name: 'Visit the showroom' }).click()
+  await page.getByRole('link', { name: 'Visit our showroom at Bedford Square, Bedfordview.' }).click()
   await expect(page.getByRole('heading', { name: 'Visit the showroom' })).toBeVisible()
   await expect(page).toHaveURL(/#visit$/)
 })

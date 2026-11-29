@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 
 const port = Number(process.env.STOREFRONT_ANALYTICS_MEDUSA_PORT || 9011)
 const includeAvanzi = process.env.STOREFRONT_TEST_AVANZI_GUIDANCE === 'true'
+const includeHomepageHero = process.env.STOREFRONT_TEST_HOMEPAGE_HERO === 'true'
 const category = (handle, name) => [{ id: `cat_${handle}`, name, handle }]
 // `was` puts the variant on a sale price list, as Medusa reports it.
 const variant = (id, sku, amount, inventory, metadata = null, was = null) => ({
@@ -67,7 +68,43 @@ function products() {
   if (includeAvanzi) {
     catalogue.push(piece({ uuid: '7d36b7b6-9871-44c5-b330-b808221f8005', id: 'prod_avanzi', title: 'Avanzi L-Shaped Sofa', image: '/hero-sofas.jpg', categories: category('sofas-armchairs', 'Sofas & Armchairs'), variants: [variant('variant_avanzi', 'FIXTURE-AVANZI', 12000, 1)] }))
   }
+  if (includeHomepageHero) catalogue.push(...homepagePieces())
   return catalogue
+}
+
+function homepagePieces() {
+  return [
+    piece({
+      uuid: 'f69f8533-f56e-494b-a616-f2ccd562ad8d',
+      id: 'prod_homepage_delphine',
+      title: 'Delphine Sofa',
+      image: '/merchandising/homepage/delphine-studio.webp',
+      categories: category('sofas-armchairs', 'Sofas & Armchairs'),
+      variants: [variant('variant_homepage_delphine', 'P20254PC6', 109000, 1)],
+    }),
+    piece({
+      uuid: 'group-bad816cb-bf66-531f-8efc-493e4727eda4',
+      id: 'prod_homepage_alexa',
+      title: 'Alexa Dining Chair',
+      image: '/merchandising/homepage/alexa-studio.webp',
+      categories: category('dining-room', 'Dining Room'),
+      variants: [
+        variant('variant_homepage_alexa_white', 'P62132X2', 3490, 2),
+        variant('variant_01M81S4NKXZYN1DP2TA580BT1Z', 'P62129X2', 2290, 2),
+      ],
+    }),
+    piece({
+      uuid: 'group-1264ca15-15cc-50e6-8bda-9cf667b1f203',
+      id: 'prod_homepage_swank',
+      title: 'Swank Chair',
+      image: '/merchandising/homepage/swank-studio.webp',
+      categories: category('sofas-armchairs', 'Sofas & Armchairs'),
+      variants: [
+        variant('variant_homepage_swank_taupe', 'P20306', 5990, 2),
+        variant('variant_01M81S4JBGG9C17QASRCZZYK4M', 'P20305', 5990, 2),
+      ],
+    }),
+  ]
 }
 // Sold in pairs with five in stock, so the most a shopper can take is four.
 // Unlisted: served only by handle or id, so the listing and analytics counts stay as they are.

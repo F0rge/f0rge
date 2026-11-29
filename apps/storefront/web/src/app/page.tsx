@@ -1,34 +1,88 @@
 import type { Metadata } from "next";
-import Image from "next/image";
 import Link from "next/link";
 import { Clock, Mail, MapPin, Phone } from "lucide-react";
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, Button } from "@f0rge/ui";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@f0rge/ui";
 import { StorefrontMotion } from "@/components/storefront-motion";
 import { ProductCard } from "@/components/product-card";
 import { CategoryTiles } from "@/components/category-tiles";
+import { HomepageHero, type FeaturedPiece } from "@/components/homepage-hero";
 import { COLLECTION_ADDRESS, DELIVERY_DESCRIPTION } from "@/lib/checkout-fulfillment";
 import { homepageStructuredData } from "@/lib/homepage-structured-data";
-import { listStoreProducts, listedPiece, type StoreProduct } from "@/lib/medusa";
+import { listStoreProducts, listedPiece, productPath, type StoreProduct } from "@/lib/medusa";
 import { POLICY_DRAFT_NOTICE, RETURNS_SUMMARY, currentCustomerPolicies } from "@/lib/customer-policies";
 import { SHOWROOM } from "@/lib/showroom";
+import { variantHref } from "@/lib/shop-filters";
 import { publicPageMetadata } from "@/lib/storefront-metadata";
 
 export const dynamic = "force-dynamic";
 
-const heroImage = {
-  url: "/merchandising/home-ivory-salon.webp",
-  alt: "Ivory Salon with the Avanzi sofa, Carmella armchair and Canberra coffee table",
-  width: 1672,
-  height: 941,
+const delphineRoomImage = {
+  url: "/merchandising/homepage/delphine-room.webp",
+  alt: "Delphine sectional with timber side tables in a panelled living room",
+  width: 1340,
+  height: 893,
 };
 
 export const metadata: Metadata = publicPageMetadata({
-  title: "DasKasas | Furniture Store in Bedfordview",
+  title: "DasKasas | Sofas, Dining Tables & Bedroom Furniture",
   absoluteTitle: true,
-  description: "Shop sofas, armchairs, dining tables and bedroom furniture online, or visit the DasKasas showroom at Bedford Square.",
+  description: "Shop sofas, armchairs, dining tables, beds and coffee tables online at DasKasas.",
   path: "/",
-  image: heroImage,
+  image: delphineRoomImage,
 });
+
+const featuredPieces: Omit<FeaturedPiece, "href">[] = [
+  {
+    sku: "P20254PC6",
+    name: "Delphine Sofa",
+    room: { src: delphineRoomImage.url, alt: delphineRoomImage.alt },
+    studio: {
+      src: "/merchandising/homepage/delphine-studio.webp",
+      alt: "Delphine Sofa with timber side tables in the studio",
+    },
+  },
+  {
+    sku: "P62129X2",
+    name: "Alexa Dining Chair",
+    room: {
+      src: "/merchandising/homepage/alexa-room.webp",
+      alt: "Alexa Dining Chair in Navy Velvet next to a dining table",
+    },
+    studio: {
+      src: "/merchandising/homepage/alexa-studio.webp",
+      alt: "Alexa Dining Chair in Navy Velvet in the studio",
+    },
+  },
+  {
+    sku: "P20305",
+    name: "Swank Chair",
+    room: {
+      src: "/merchandising/homepage/swank-room.webp",
+      alt: "Swank Chair in Sand Fabric beside a sunlit window",
+    },
+    studio: {
+      src: "/merchandising/homepage/swank-studio.webp",
+      alt: "Swank Chair in Sand Fabric in the studio",
+    },
+  },
+];
+
+function availableFeaturedPieces(products: StoreProduct[]): FeaturedPiece[] {
+  const linksBySku = new Map<string, string>();
+  for (const product of products) {
+    const href = productPath(product);
+    for (const variant of product.variants) {
+      if (variant.sku) {
+        linksBySku.set(variant.sku, product.variants.length === 1 ? href : variantHref(href, variant.id));
+      }
+    }
+  }
+
+  return featuredPieces.flatMap((piece) => {
+    const href = linksBySku.get(piece.sku);
+    return href ? [{ ...piece, href }] : [];
+  });
+}
 
 const faqs: { question: string; answer: string; returnPolicy?: true }[] = [
   {
@@ -131,24 +185,7 @@ export default async function HomePage() {
 
   return <StorefrontMotion>
     {structuredData && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData }} />}
-    <section aria-labelledby="hero-title" className="relative overflow-hidden bg-background">
-      <div className="mx-auto max-w-7xl lg:grid lg:grid-cols-12 lg:gap-x-8 lg:px-8">
-        <div className="px-6 pt-10 pb-16 sm:pb-24 lg:col-span-7 lg:px-0 lg:pt-40 lg:pb-48 xl:col-span-6">
-          <div className="mx-auto max-w-2xl lg:mx-0">
-            <h1 id="hero-title" className="text-3xl font-bold tracking-tight sm:text-4xl">Furniture store in Bedfordview</h1>
-            <p className="mt-4 max-w-lg text-base text-muted-foreground sm:text-lg">Shop sofas, armchairs, dining tables and bedroom furniture online, or visit our showroom at Bedford Square.</p>
-            <div className="mt-10 flex flex-wrap items-center gap-4">
-              <Button size="lg" className="px-4" nativeButton={false} role="link" render={<Link href="/shop" />}>Shop all</Button>
-              <Button size="lg" variant="outline" className="px-4" nativeButton={false} role="link" render={<Link href="/#visit" />}>Visit the showroom</Button>
-            </div>
-          </div>
-        </div>
-        <div className="lg:col-span-5 lg:self-center xl:col-span-6">
-          <Image src={heroImage.url} alt={heroImage.alt} width={heroImage.width} height={heroImage.height}
-            sizes="(min-width: 1280px) 594px, (min-width: 1024px) 42vw, 100vw" loading="eager" fetchPriority="high" className="aspect-video w-full object-contain" />
-        </div>
-      </div>
-    </section>
+    <HomepageHero pieces={availableFeaturedPieces(products)} />
 
     <SelectedPieces products={products} />
     <CategoryTiles products={products} title="Shop by category" description="Every piece in the showroom, by room." />
