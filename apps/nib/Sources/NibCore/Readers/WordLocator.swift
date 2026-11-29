@@ -1,7 +1,7 @@
 import Foundation
 
-/// Boxes for doubtful words, from the page alone: the word's Vision box, else the gap between its Vision-boxed
-/// neighbours, else its word in the ink, else its line's band. A word whose line cannot be placed gets no box
+/// Boxes for doubtful words, from the page alone: the word's Vision box, else its word in the ink, else the gap
+/// between its Vision-boxed neighbours, else its line's band. A word whose line cannot be placed gets no box
 /// rather than a guess.
 public struct WordLocator: Sendable {
     public var detector: any WordBoxDetector
@@ -28,11 +28,12 @@ public struct WordLocator: Sendable {
             if !tokens.isEmpty, tokens.allSatisfy({ boxes[$0] != nil }), let rect = WordBoxAlignment.union(tokens.compactMap { boxes[$0] }) {
                 return LocatedBox(rect: rect, source: .vision)
             }
-            if let rect = WordBoxAlignment.between(tokens, of: line, boxes: boxes) {
-                return LocatedBox(rect: rect, source: .interpolated)
-            }
+            // Measured ink beats a gap split by character counts.
             if !tokens.isEmpty, let inkTokens = inkLine?.tokens, let rect = WordBoxAlignment.union(Array(inkTokens[tokens])) {
                 return LocatedBox(rect: rect, source: .ink)
+            }
+            if let rect = WordBoxAlignment.between(tokens, of: line, boxes: boxes) {
+                return LocatedBox(rect: rect, source: .interpolated)
             }
             // The ink row covers the whole line, ascenders to descenders, and only as wide as its writing.
             return (inkLine?.band ?? bands[flag.line]).map { LocatedBox(rect: $0, source: .lineBand) }

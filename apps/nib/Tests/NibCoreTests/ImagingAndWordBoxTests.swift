@@ -289,6 +289,21 @@ struct InkLayoutTests {
         #expect(abs((located[2]?.rect.x ?? 0) * 900 - 140) <= 3, "the band starts at this page's writing")
     }
 
+    /// Regression: a word between two Vision-boxed neighbours got a gap split by character counts even when the ink
+    /// showed exactly where it was.
+    @Test func measuredInkBeatsCharacterCounts() async throws {
+        let page = Synthetic.inkPage([[4, 3, 8]])
+        let url = try Synthetic.writeJPEG(page.image)
+        defer { Synthetic.remove(url) }
+        func normalized(_ r: CGRect) -> NormalizedRect { NormalizedRect(x: r.minX / 900, y: r.minY / 1200, width: r.width / 900, height: r.height / 1200) }
+        let vision = [WordBox(text: "Mend", rect: normalized(page.words[0][0]), line: 0), WordBox(text: "fence", rect: normalized(page.words[0][2]), line: 0)]
+        let located = await WordLocator(detector: WordBoxTests.FixedDetector(words: vision))
+            .boxes(for: [DoubtFlag(line: 0, tokens: 1..<2, reason: .unclear)], page: ParsedPage(parsing: "Mend the fence", profile: .default), image: url)
+        let box = try #require(located[0])
+        #expect(box.source == .ink)
+        #expect(abs(box.rect.x * 900 - page.words[0][1].minX) <= 3 && abs((box.rect.x + box.rect.width) * 900 - page.words[0][1].maxX) <= 3)
+    }
+
     @Test func noFacingPageNoCut() {
         let page = Synthetic.inkPage([[1, 3], [2, 2]])
         let layout = InkLayout(image: page.image)
