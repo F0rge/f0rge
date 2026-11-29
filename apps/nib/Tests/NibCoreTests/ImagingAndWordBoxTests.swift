@@ -245,6 +245,29 @@ struct InkLayoutTests {
         #expect(even.words(in: even.rows()[0], count: 3)?.count == 3)
     }
 
+    /// One row of solid ink blocks (y 30..<66) on a blank 400×100 mask.
+    func blocks(_ xs: [Range<Int>]) -> InkLayout {
+        var ink = [Bool](repeating: false, count: 400 * 100)
+        for x in xs { for y in 30..<66 { for i in x { ink[y * 400 + i] = true } } }
+        return InkLayout(width: 400, height: 100, ink: ink)
+    }
+
+    /// Regression: the bullet is dropped as a speck, so the split counting it cut "bravo" at a pen lift instead and
+    /// every box moved one word left.
+    @Test func aMissingBulletIsNotReplacedByAPenLift() throws {
+        let layout = blocks([20..<100, 130..<170, 182..<212, 242..<330]) // alpha, bra|vo (12 px lift), charlie
+        let page = ParsedPage(parsing: "· alpha bravo charlie", profile: .default)
+        let line = try #require(layout.lines(page: page, visionBands: [nil], tokenBoxes: [[nil, nil, nil]])[0])
+        #expect(line.tokens?.map { Int(($0.x * 400).rounded()) } == [20, 130, 242])
+    }
+
+    /// Regression: with no gap left inside a word to compare with, a pen lift passed as a word gap.
+    @Test func aPenLiftIsNoWordGap() {
+        #expect(blocks([20..<100, 108..<180]).words(in: blocks([20..<100, 108..<180]).rows()[0], count: 2) == nil)
+        let spaced = blocks([20..<100, 120..<180])
+        #expect(spaced.words(in: spaced.rows()[0], count: 2)?.map(\.lowerBound) == [20, 120])
+    }
+
     /// Regression: a page crop catching the facing page's line ends beside the gutter joined them to this page's rows,
     /// and a word split counted a fragment as the first word.
     @Test func facingPageTextIsLeftOut() async throws {

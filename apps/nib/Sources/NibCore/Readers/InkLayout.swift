@@ -99,10 +99,18 @@ public struct InkLayout: Sendable {
         return page.lines.indices.map { l in
             guard let r = map[l] else { return nil }
             let row = rows[r], line = page.lines[l]
+            // The line's marks lead the row, unless the speck filter took them (a bullet "·" is dot-sized). A split
+            // counting them is kept only when each piece it drops is mark-sized, else a pen lift inside a word could
+            // stand in for a missing bullet and shift every word box one word left.
             let marks = (line.signifier == nil ? 0 : 1) + line.modifiers.count
-            let counts = marks > 0 ? [line.tokens.count + marks, line.tokens.count] : [line.tokens.count]
-            var tokens = counts.lazy.compactMap { n in self.words(in: row, count: n).map { Array($0.suffix(line.tokens.count)) } }.first
-                .map { $0.map { rect(x: $0, row: row) } }
+            var pieces: [ClosedRange<Int>]?
+            if marks > 0, let split = words(in: row, count: line.tokens.count + marks),
+               split.prefix(marks).allSatisfy({ $0.count <= row.bottom - row.top + 1 }) {
+                pieces = Array(split.suffix(line.tokens.count))
+            } else {
+                pieces = words(in: row, count: line.tokens.count)
+            }
+            var tokens = pieces.map { $0.map { rect(x: $0, row: row) } }
             // A word Vision boxed must sit in its own ink word, else the split is off.
             if let t = tokens, zip(t, tokenBoxes[l]).contains(where: { ink, vision in
                 vision.map { v in !(ink.x...(ink.x + ink.width)).contains(v.x + v.width / 2) } ?? false
@@ -177,7 +185,10 @@ public struct InkLayout: Sendable {
     }
 
     /// The row's ink cut into `count` words at its widest gaps, as column ranges; nil unless those gaps clearly
-    /// stand out: each at least 1.5× any gap left inside a word, and none left inside a word as wide as a word gap.
+    /// stand out: each at least 1.5× any gap left inside a word, none left inside a word as wide as a word gap, and
+    /// each at least a quarter of the row's height, wider than a pen lift. On a real page, gaps inside words measured
+    /// 0.02–0.16 of the row height and word gaps 0.27–0.85; the floor matters most when every gap is cut and there
+    /// is no gap left inside a word to compare with.
     // ponytail: gaps are measured in the middle 60 % of the row, so ascenders and descenders reaching into the
     // gap do not close it; cursive joined across a word gap reads as one word and the line keeps its band.
     public func words(in row: Row, count: Int) -> [ClosedRange<Int>]? {
@@ -199,7 +210,7 @@ public struct InkLayout: Sendable {
         let narrowestCut = byWidth.prefix(count - 1).last?.count ?? .max
         let widestKept = byWidth.dropFirst(count - 1).first?.count ?? 0
         guard Double(narrowestCut) >= 1.5 * Double(widestKept), Double(widestKept) < 0.6 * Double(h),
-              count == 1 || Double(narrowestCut) >= 0.15 * Double(h) else { return nil }
+              count == 1 || Double(narrowestCut) >= 0.25 * Double(h) else { return nil }
         var out: [ClosedRange<Int>] = [], start = first
         for cut in byWidth.prefix(count - 1).sorted(by: { $0.lowerBound < $1.lowerBound }) {
             out.append(start...(cut.lowerBound - 1))
