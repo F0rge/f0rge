@@ -178,34 +178,41 @@ struct Counter: View {
     }
 }
 
-/// Primer SegmentedControl over any set of values.
+/// Primer SegmentedControl over any set of values. With `icon`, a segment shows that SF Symbol and keeps its
+/// title as help and VoiceOver label (Primer's icon-only segments), for narrow columns.
 struct Segmented<Value: Hashable>: View {
     var label: String
     var options: [(value: Value, title: String)]
     @Binding var selection: Value
     var fill = false
+    var icon: ((Value) -> String?)? = nil
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(options, id: \.value) { option in
                 let on = option.value == selection
+                let symbol = icon?(option.value)
                 Button { selection = option.value } label: {
-                    Text(option.title)
-                        .font(.system(size: fill ? 12 : 13, weight: .medium))
-                        .foregroundStyle(on ? Primer.fgDefault : Primer.fgMuted)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .padding(.horizontal, fill ? 4 : 12)
-                        .frame(maxWidth: fill ? .infinity : nil, minHeight: 26)
-                        .background {
-                            if on {
-                                RoundedRectangle(cornerRadius: Primer.radius).fill(Primer.canvasDefault)
-                                    .overlay(RoundedRectangle(cornerRadius: Primer.radius).strokeBorder(Primer.borderDefault))
-                            }
+                    Group {
+                        if let symbol { Image(systemName: symbol) } else { Text(option.title) }
+                    }
+                    .font(.system(size: fill ? 12 : 13, weight: .medium))
+                    .foregroundStyle(on ? Primer.fgDefault : Primer.fgMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .padding(.horizontal, fill ? 4 : 12)
+                    .frame(maxWidth: fill ? .infinity : nil, minHeight: 26)
+                    .background {
+                        if on {
+                            RoundedRectangle(cornerRadius: Primer.radius).fill(Primer.canvasDefault)
+                                .overlay(RoundedRectangle(cornerRadius: Primer.radius).strokeBorder(Primer.borderDefault))
                         }
-                        .contentShape(Rectangle())
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help(symbol == nil ? "" : option.title)
+                .accessibilityLabel(option.title)
                 .accessibilityAddTraits(on ? [.isSelected] : [])
             }
         }

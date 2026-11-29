@@ -19,6 +19,15 @@ extension GlossaryKind {
         case .quirk: "Quirks"
         }
     }
+    /// The kind filter's segment: five text labels do not fit the list column.
+    var icon: String {
+        switch self {
+        case .person: "person.2"
+        case .project: "folder"
+        case .acronym: "textformat.abc"
+        case .quirk: "scribble.variable"
+        }
+    }
 }
 
 struct GlossaryList: View {
@@ -39,7 +48,7 @@ struct GlossaryList: View {
             VStack(spacing: 8) {
                 TextField("Filter", text: $filter).primerField().accessibilityLabel("Filter glossary")
                 Segmented(label: "Kind", options: [(GlossaryKind?.none, "All")] + GlossaryKind.allCases.map { (Optional($0), $0.plural) },
-                          selection: $model.glossaryFilter, fill: true)
+                          selection: $model.glossaryFilter, fill: true, icon: { $0?.icon })
             }
             .padding(12)
             if suggested.isEmpty, entries.isEmpty {
