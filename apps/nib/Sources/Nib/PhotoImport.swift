@@ -55,12 +55,10 @@ enum PhotoImport {
         }
     }
 
-    /// Where a line's start mark sits, from the line's band.
-    // ponytail: the left 22 % of the page at the line's height; a mark indented further is cut off. "Choose on Page…" would fix it.
-    static func markRect(line band: NormalizedRect) -> NormalizedRect {
-        let pad = band.height * 0.3
-        let y = max(0, band.y - pad), x = max(0, band.x - 0.02)
-        return NormalizedRect(x: x, y: y, width: min(0.22, 1 - x), height: min(band.height + 2 * pad, 1 - y))
+    /// A grounded mark box with half its size of paper around it, for a signifier example crop.
+    static func markCrop(_ mark: NormalizedRect) -> NormalizedRect {
+        let x = max(0, mark.x - mark.width / 2), y = max(0, mark.y - mark.height / 2)
+        return NormalizedRect(x: x, y: y, width: min(1, mark.x + mark.width * 1.5) - x, height: min(1, mark.y + mark.height * 1.5) - y)
     }
 
     /// `rect` (normalized, top-left origin) cut from the page image as PNG, for a signifier example crop.

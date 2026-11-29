@@ -379,8 +379,9 @@ struct Crop: View {
             // A small decode off the main actor: the crop shows a mark about 34pt high.
             let url = model.imageURL(page)
             image = await Task.detached { url.flatMap { try? PageImaging.load($0, maxEdge: 1200) }.map { NSImage(cgImage: $0, size: .zero) } }.value
-            rect = await model.markRect(page: page.id, line: line)
         }
+        // Again when the page's boxes arrive: a waiting page gets its mark box from the pipeline.
+        .task(id: model.boxCache[page.id]) { rect = await model.markRect(page: page.id, line: line) }
     }
 }
 

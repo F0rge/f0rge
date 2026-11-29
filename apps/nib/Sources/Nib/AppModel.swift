@@ -108,8 +108,10 @@ final class AppModel {
     var boxModelMissing = false
     /// Pages located (found boxes or not) or failed this launch, so they are not asked again until relaunch.
     var boxesTried: Set<PageID> = []
-    /// Line-start mark crops, by page and line.
+    /// Signifier example crops around grounded marks, by page and line.
     var markRects: [PageID: [Int: NormalizedRect]] = [:]
+    /// Lines whose mark was asked for on its own (`markRect`) this launch, by page.
+    var marksTried: [PageID: Set<Int>] = [:]
 
     // Days and Glossary
     var selectedDayID: String?
@@ -646,25 +648,41 @@ final class AppModel {
         return result
     }
 
-    /// Where a line's start mark is on its page photo: the start of the line's stored box. A page read before line boxes
-    /// were stored has its lines boxed once (one model call) and kept. nil when the line cannot be placed or boxes are Off.
+    /// A signifier example crop: the line's start mark, grounded by the model, with a little paper around it. A page
+    /// with line anchors but no mark box has the mark grounded on its own (one crop call, never the line call); a page
+    /// still waiting for its boxes is queued for the normal locate, which fills it. nil when there is no mark box yet,
+    /// or boxes are Off: no mark box, no crop.
     // ponytail: stored line indices are the main reading's; a reviewed page whose lines were inserted may be off by one.
     func markRect(page id: PageID, line: Int) async -> NormalizedRect? {
-        if let rect = markRects[id]?[line] { return rect }
         guard let services, let locator = services.locator(), let page = page(id) else { return nil }
-        var band = await storedBoxes(id).lines[line]
-        if band == nil, !boxesTried.contains(id), boxCache[id]?.lines.isEmpty ?? true, let url = imageURL(page) {
+        if let rect = markRects[id]?[line] { return rect }
+        let stored = await storedBoxes(id)
+        var mark = WordBox.matched([(line: line, text: "")], in: stored.words)[0]
+        if mark == nil {
+            guard !stored.lines.isEmpty else {
+                if page.status == .toReview, !boxesTried.contains(id) { locateBoxes(id) }
+                return nil
+            }
+            guard marksTried[id]?.contains(line) != true, let url = imageURL(page) else { return nil }
+            marksTried[id, default: []].insert(line)
             let parsed = ParsedPage(parsing: pageText(page), profile: profile)
-            // Unavailable: tried again next time. Otherwise asked once per launch, found or not.
-            guard let lines = try? await Self.locate([], page: parsed, locator: locator, image: url).lines else { return nil }
-            boxesTried.insert(id)
-            guard !lines.isEmpty else { return nil }
-            boxCache[id, default: PageBoxes()].lines = lines
-            write { store in try await store.saveLineBoxes(lines, for: id) }
-            band = lines[line]
+            let flag = DoubtFlag(line: line, tokens: 0..<0, reason: .unknownSignifier)
+            // Unstructured, so a crop view that reloads meanwhile does not cancel the call.
+            let call = Task { try await locator.boxes(for: [flag], page: parsed, image: url, lines: stored.lines) }
+            guard let located = try? await call.value else { marksTried[id]?.remove(line); return nil }
+            // Off, or the page read again or removed meanwhile: dropped.
+            guard services.locator() != nil, self.page(id) != nil, boxCache[id]?.lines == stored.lines,
+                  let rect = located.doubts.first ?? nil else { return nil }
+            var boxes = boxCache[id] ?? stored
+            boxes.words.append(WordBox(text: "", rect: rect, line: line))
+            boxCache[id] = boxes
+            let words = boxes.words
+            write { store in try await store.saveWordBoxes(words, for: id) }
+            if let session, session.page.id == id { session.attach(boxes) }
+            mark = rect
         }
-        guard let band else { return nil }
-        let rect = PhotoImport.markRect(line: band)
+        guard let mark else { return nil }
+        let rect = PhotoImport.markCrop(mark)
         markRects[id, default: [:]][line] = rect
         return rect
     }
