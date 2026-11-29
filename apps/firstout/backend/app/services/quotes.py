@@ -17,6 +17,7 @@ from app.services.sku_archive import SkuArchiveService
 from app.crud.quote import QuoteCRUD
 from app.crud.sku import SkuCRUD
 from app.models.quote import OPEN_QUOTE_STATUSES, Quote, QuoteLine, QuoteStatus
+from app.models.sales_order import SalesOrder
 from app.models.sales_staff import SalesStaff
 from app.models.tax_invoice import TaxInvoice
 from app.schemas.page import Page, PageParams
@@ -459,10 +460,23 @@ class QuotesService:
         )
         return staff, invoices
 
+    async def _sales_orders(self, quotes: list[Quote]) -> dict[uuid.UUID, tuple[uuid.UUID, str]]:
+        """The sales order each accepted quote created (sales_orders.quote_id), newest first."""
+        quote_ids = [quote.id for quote in quotes if quote.status == QuoteStatus.ACCEPTED]
+        if not quote_ids:
+            return {}
+        rows = await self.db.execute(
+            select(SalesOrder.quote_id, SalesOrder.id, SalesOrder.so_number)
+            .where(SalesOrder.quote_id.in_(quote_ids))
+            .order_by(SalesOrder.created_at)
+        )
+        return {quote_id: (order_id, number) for quote_id, order_id, number in rows.all()}
+
     async def _items(self, quotes: list[Quote]) -> list[QuoteListItem]:
         staff, invoices = await self._labels(quotes)
+        orders = await self._sales_orders(quotes)
         today = datetime.date.today()
-        return [self._to_list_item(quote, staff, invoices, today) for quote in quotes]
+        return [self._to_list_item(quote, staff, invoices, today, orders) for quote in quotes]
 
     def _to_list_item(
         self,
@@ -470,8 +484,12 @@ class QuotesService:
         staff: dict[uuid.UUID, str],
         invoices: dict[uuid.UUID, str],
         today: datetime.date,
+        orders: Optional[dict[uuid.UUID, tuple[uuid.UUID, str]]] = None,
     ) -> QuoteListItem:
+        order = (orders or {}).get(quote.id)
         return QuoteListItem(
+            sales_order_id=order[0] if order else None,
+            so_number=order[1] if order else None,
             id=quote.id,
             quote_number=quote.quote_number,
             customer_id=quote.customer_id,
@@ -503,7 +521,10 @@ class QuotesService:
         viewer_user_id: Optional[uuid.UUID] = None,
     ) -> QuoteResponse:
         _, invoices = await self._labels([quote])
+        order = (await self._sales_orders([quote])).get(quote.id)
         response = QuoteResponse(
+            sales_order_id=order[0] if order else None,
+            so_number=order[1] if order else None,
             id=quote.id,
             quote_number=quote.quote_number,
             customer_id=quote.customer_id,

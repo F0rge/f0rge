@@ -35,6 +35,7 @@ from app.services.pricing import (
     pdf_unit_header,
 )
 from app.services.settings import SettingsService
+from app.services.settlement import cents
 from f0rge_core.exceptions import ConflictError, NotFoundError
 from f0rge_db.crud import unit_of_work
 
@@ -194,6 +195,9 @@ class CreditNoteService:
             # A credit note reverses VAT at the invoice's rate, never today's (ADR 0003).
             vat_rate=invoice.vat_rate,
         )
+        # The only writer of amount_credited: every credit note is created here, with the
+        # invoice row locked by the caller, so its balance always matches account 1200.
+        invoice.amount_credited = cents(invoice.amount_credited + total_inc_vat)
         await self.crud.add_and_flush(credit_note)
         sales_parts: list[tuple[str, Decimal, Decimal]] = []
         for sku_id, amount in sales_splits:

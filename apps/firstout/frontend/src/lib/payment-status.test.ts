@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  formatInvoiceBalance,
+  invoiceBalance,
   invoiceStatusTag,
   partialPaymentError,
   settlementStatusLabel,
@@ -16,6 +18,26 @@ describe("settlement status", () => {
     expect(settlementTagType("paid")).toBe("green");
     expect(settlementStatusLabel("unknown")).toBe("Not imported");
     expect(settlementTagType("unknown")).toBe("gray");
+  });
+
+  it("labels a fully credited invoice apart from paid and overdue", () => {
+    expect(settlementStatusLabel("credited")).toBe("Credited");
+    expect(settlementTagType("credited")).toBe("cyan");
+    const credited = { payment_status: "credited" as const, on_account: true, is_archive: false, status: "credited" as const };
+    expect(invoiceStatusTag(credited)).toEqual({ label: "Credited", type: "cyan" });
+  });
+});
+
+describe("invoice balance", () => {
+  it("reads a negative balance as credit owed to the customer", () => {
+    expect(invoiceBalance("-115.00")).toEqual({ label: "In credit", amount: "R 115.00" });
+    expect(formatInvoiceBalance("-115.00")).toBe("In credit R 115.00");
+  });
+
+  it("reads zero and positive balances as owing", () => {
+    expect(invoiceBalance("0.00")).toEqual({ label: "Balance owing", amount: "R 0.00" });
+    expect(invoiceBalance("-0.00")).toEqual({ label: "Balance owing", amount: "R 0.00" });
+    expect(formatInvoiceBalance("1150.50")).toBe("R 1150.50");
   });
 });
 
@@ -41,6 +63,13 @@ describe("invoiceStatusTag", () => {
 
 describe("partialPaymentError", () => {
   const balance = "1150.00";
+
+  it("refuses any payment once credit leaves nothing owing", () => {
+    expect(partialPaymentError({ amount: "10.00", balance: "0.00", documentNumber: "INV-0001" }))
+      .toBe("INV-0001 has nothing left to pay.");
+    expect(partialPaymentError({ amount: "10.00", balance: "-115.00", documentNumber: "INV-0001" }))
+      .toBe("INV-0001 has nothing left to pay.");
+  });
 
   it("accepts a smaller amount and the exact balance", () => {
     const input = { balance, documentNumber: "INV-0001" };

@@ -1,10 +1,11 @@
 "use client";
 
-import { Button, InlineNotification, Stack, Tag } from "@carbon/react";
-import { useRouter } from "next/navigation";
+import { Button, Stack, Tag } from "@carbon/react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 
+import { ErrorNotice } from "@/components/error-notice";
 import {
   RecordDetail,
   RecordDetails,
@@ -21,16 +22,22 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { referenceQueries } from "@/lib/queries";
-import { QUOTE_STATES, isQuoteOpen, quoteStateInfo } from "@/lib/quote-state";
+import { isQuoteOpen, quoteStateFilterOptions, quoteStateInfo } from "@/lib/quote-state";
 import { workspaceIdentity } from "@/lib/record-workspace";
 
 export default function QuotesPage() {
   const { user } = useAuth();
-  return <QuotesContent key={workspaceIdentity(user)} />;
+  return (
+    <Suspense>
+      <QuotesContent key={workspaceIdentity(user)} />
+    </Suspense>
+  );
 }
 
 function QuotesContent() {
   const router = useRouter();
+  // The workspace keeps its lifecycle in the URL; the converted view holds only quotes the API won't delete.
+  const viewingConverted = useSearchParams().get("lifecycle") === "archived";
   const { user } = useAuth();
   const canMutate = canMutateQuotes(user);
   const canSell = canUseTill(user);
@@ -58,7 +65,7 @@ function QuotesContent() {
     breadcrumb: "Sell",
     description: "Quotes you can edit, print, and open in the till.",
     defaultSort: "created_at",
-    lifecycle: { activeLabel: "Open", archivedLabel: "Converted" },
+    lifecycle: { activeLabel: "Open", archivedLabel: "Converted or accepted" },
     columns: [
       { key: "quote_number", label: "Reference", sortable: true, render: (item) => item.quote_number },
       { key: "customer_name", label: "Customer", sortable: true, render: (item) => item.customer_name },
@@ -81,7 +88,7 @@ function QuotesContent() {
     filters: [
       {
         key: "state", label: "Status", type: "enum", quick: true, allLabel: "All statuses",
-        options: QUOTE_STATES.map(({ value, label }) => ({ value, label })),
+        options: quoteStateFilterOptions(viewingConverted),
       },
       {
         key: "sales_staff_id", label: "Sales colleague", type: "enum", quick: true, allLabel: "All colleagues",
@@ -92,7 +99,7 @@ function QuotesContent() {
       { key: "valid_until", label: "Valid until", type: "date" },
       { key: "total_inc_vat", label: "Total", type: "number" },
     ],
-    actions: canMutate ? [{ key: "delete", label: "Delete", danger: true }] : [],
+    actions: canMutate && !viewingConverted ? [{ key: "delete", label: "Delete", danger: true }] : [],
     getTitle: (item) => item.quote_number,
     getSubtitle: (item) => item.customer_name,
     canEdit: (item) => canMutate && isQuoteOpen(item),
@@ -100,15 +107,7 @@ function QuotesContent() {
 
   return (
     <Stack gap={6}>
-      {error ? (
-        <InlineNotification
-          kind="error"
-          title="Error"
-          subtitle={error}
-          onCloseButtonClick={() => setError(null)}
-          lowContrast
-        />
-      ) : null}
+      <ErrorNotice error={error} onClose={() => setError(null)} />
       <RecordWorkspace<QuoteListItem>
         adapter={adapter}
         onCreate={canMutate ? () => router.push("/quotes/new") : undefined}
@@ -131,6 +130,11 @@ function QuotesContent() {
                     <a href={`/invoices/${item.converted_invoice_id}`}>
                       {item.converted_invoice_number ?? "Open invoice"}
                     </a>
+                  </RecordDetail>
+                )}
+                {item.sales_order_id && (
+                  <RecordDetail label="Sales order">
+                    <a href={`/orders/${item.sales_order_id}`}>{item.so_number ?? "Open sales order"}</a>
                   </RecordDetail>
                 )}
               </RecordDetails>

@@ -27,7 +27,7 @@ import {
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { referenceQueries } from "@/lib/queries";
-import { invoiceStatusTag } from "@/lib/payment-status";
+import { formatInvoiceBalance, invoiceStatusTag } from "@/lib/payment-status";
 import { workspaceIdentity } from "@/lib/record-workspace";
 import { formatSettlementAmount } from "@/lib/source-history";
 
@@ -43,6 +43,7 @@ const STATUS_FILTER = [
   { value: "unpaid", label: "Unpaid" },
   { value: "on_statement", label: "On statement" },
   { value: "overdue", label: "Overdue" },
+  { value: "credited", label: "Credited" },
 ] as const;
 
 function plural(count: number, word: string): string {
@@ -60,7 +61,8 @@ function SourceTag({ invoice }: { invoice: InvoiceListItem }) {
 }
 
 function invoicesAdapter(colleagues: readonly SalesStaffOption[]) {
-  const settled = (item: InvoiceListItem, value: string) => formatSettlementAmount(value, item.is_archive);
+  const settled = (item: InvoiceListItem, value: string, format?: (amount: string) => string) =>
+    formatSettlementAmount(value, item.is_archive, format);
   return {
     resource: "invoices",
     title: "Invoices",
@@ -95,12 +97,13 @@ function invoicesAdapter(colleagues: readonly SalesStaffOption[]) {
         render: (item) => formatZarAmount(item.total_inc_vat),
       },
       { key: "amount_paid", label: "Paid", numeric: true, render: (item) => settled(item, item.amount_paid) },
+      { key: "amount_credited", label: "Credited", numeric: true, render: (item) => settled(item, item.amount_credited) },
       {
         key: "balance",
         label: "Balance owing",
         numeric: true,
         sortable: true,
-        render: (item) => settled(item, item.balance),
+        render: (item) => settled(item, item.balance, formatInvoiceBalance),
       },
       { key: "status", label: "Status", sortable: true, render: (item) => <StatusTag invoice={item} /> },
       { key: "source", label: "Source", sortable: true, render: (item) => <SourceTag invoice={item} /> },
@@ -227,7 +230,7 @@ function InvoicesContent() {
                 <RecordDetail label="Due date">{item.due_date}</RecordDetail>
                 <RecordDetail label="Sales colleague">{item.sales_staff_name}</RecordDetail>
                 <RecordDetail label="Total">{formatZarAmount(item.total_inc_vat)}</RecordDetail>
-                <RecordDetail label="Balance owing">{formatSettlementAmount(item.balance, item.is_archive)}</RecordDetail>
+                <RecordDetail label="Balance owing">{formatSettlementAmount(item.balance, item.is_archive, formatInvoiceBalance)}</RecordDetail>
                 <RecordDetail label="Status"><StatusTag invoice={item} /></RecordDetail>
                 <RecordDetail label="Source"><SourceTag invoice={item} /></RecordDetail>
               </RecordDetails>
@@ -253,7 +256,7 @@ function InvoicesContent() {
                     Record payment
                   </Button>
                 ) : null}
-                {canMutate && live ? (
+                {canMutate && live && !(Number(item.amount_credited) > 0) ? (
                   <Button kind="ghost" size="sm" href={`/invoices/${item.id}?action=credit`}>
                     Issue credit note
                   </Button>

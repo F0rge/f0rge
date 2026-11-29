@@ -422,6 +422,20 @@ async def test_paid_handoff_stock_conflict_is_durable_and_retry_acknowledges_onl
     assert await async_db.scalar(select(func.count()).select_from(TaxInvoice)) == 0
     assert await async_db.scalar(select(func.count()).select_from(SalesOrderPayment)) == 0
 
+    # The import invoices this order; staff invoicing it now would break every retry.
+    sales_order_id = await async_db.scalar(
+        select(OpsCommerceOrder.sales_order_id).where(OpsCommerceOrder.id == UUID(handoff["id"]))
+    )
+    order_detail = await owner_client.get(f"/api/v1/orders/{sales_order_id}")
+    assert order_detail.json()["storefront_handoff_status"] == "stock_conflict"
+    manual = await owner_client.post(f"/api/v1/orders/{sales_order_id}/invoice")
+    assert manual.status_code == 409
+    assert manual.json()["detail"] == (
+        "This storefront order is invoiced by its import, which is stock conflict. "
+        "Retry the import instead."
+    )
+    assert await async_db.scalar(select(func.count()).select_from(TaxInvoice)) == 0
+
     await async_db.execute(
         LocationStock.__table__.update()
         .where(LocationStock.sku_id == UUID(sku_id))
@@ -437,6 +451,9 @@ async def test_paid_handoff_stock_conflict_is_durable_and_retry_acknowledges_onl
     assert await async_db.scalar(select(func.count()).select_from(OpsCommerceAcknowledgement)) == 1
     stock = await async_db.scalar(select(LocationStock).where(LocationStock.sku_id == UUID(sku_id)))
     assert stock is not None and stock.on_hand == 0
+
+    imported_detail = await owner_client.get(f"/api/v1/orders/{sales_order_id}")
+    assert imported_detail.json()["storefront_handoff_status"] == "imported"
 
     repeated = await owner_client.post(f"/api/v1/storefront/orders/{handoff['id']}/retry")
     assert repeated.status_code == 200

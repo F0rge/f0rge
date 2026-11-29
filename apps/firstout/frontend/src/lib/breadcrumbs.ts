@@ -12,6 +12,7 @@ const detailLabels: Record<string, string> = {
   "/invoices": "Invoice",
   "/bills": "Bill",
   "/quotes": "Quote",
+  "/orders": "Sales order",
 };
 const newLabels: Record<string, string> = {
   "/quotes": "New quote",

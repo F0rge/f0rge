@@ -19,15 +19,18 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     event,
+    func,
     select,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.sql import ColumnElement
 
 from app.database import Base
 from app.models.tenant import TenantOwnedMixin
-from app.services.settlement import SettlementStatus, settlement_status
+from app.services.settlement import SettlementStatus, cents, invoice_settlement_status
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
 
@@ -51,6 +54,10 @@ class TaxInvoice(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     # database default only lets the previous release insert during a deploy (P-020).
     vat_rate: Mapped[Decimal] = mapped_column(Numeric(5, 4), nullable=False)
     amount_paid: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
+    # Running total of credit notes against this invoice, kept like amount_paid.
+    amount_credited: Mapped[Decimal] = mapped_column(
+        Numeric(14, 2), nullable=False, default=0, server_default=text("0")
+    )
     payment_status: Mapped[SettlementStatus] = mapped_column(
         Enum(
             SettlementStatus,
@@ -110,6 +117,25 @@ class TaxInvoice(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
         back_populates="invoice",
         uselist=False,
     )
+
+    @hybrid_property
+    def balance(self) -> Decimal:
+        """Left to collect after payments and credit notes, in cents; negative when in credit.
+
+        Rounded because ``total_inc_vat`` keeps four decimals: a 0.0049 residue must not
+        read as owing (``balance > 0``) in SQL or Python.
+        """
+        return cents(
+            (self.total_inc_vat or Decimal(0))
+            - (self.amount_paid or Decimal(0))
+            - (self.amount_credited or Decimal(0))
+        )
+
+    @balance.inplace.expression
+    @classmethod
+    def _balance_expression(cls) -> ColumnElement[Decimal]:
+        # round(numeric, 2) rounds half away from zero, like cents().
+        return func.round(cls.total_inc_vat - cls.amount_paid - cls.amount_credited, 2)
 
     __table_args__ = (
         UniqueConstraint("invoice_number", name="uq_tax_invoices_invoice_number"),
@@ -180,7 +206,9 @@ def _snapshot_commission_exclusion(_mapper, connection, target: InvoiceLine) -> 
 @event.listens_for(TaxInvoice, "before_insert")
 @event.listens_for(TaxInvoice, "before_update")
 def _sync_invoice_payment_status(_mapper, _connection, target: TaxInvoice) -> None:
-    target.payment_status = settlement_status(target.amount_paid, target.total_inc_vat)
+    target.payment_status = invoice_settlement_status(
+        target.amount_paid, target.amount_credited, target.total_inc_vat
+    )
 
 
 from app.models.customer import Customer  # noqa: E402

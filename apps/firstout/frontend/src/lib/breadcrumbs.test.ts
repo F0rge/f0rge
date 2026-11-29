@@ -59,6 +59,7 @@ describe("application breadcrumbs", () => {
       { label: "Quotes", href: "/quotes" },
       { label: "Quote" },
     ]);
+    expect(breadcrumbsForPath("/orders/opaque-id").at(-1)?.label).toBe("Sales order");
     expect(breadcrumbsForPath("/proformas/read").at(-1)?.label).toBe("Read document");
     expect(breadcrumbsForPath("/bills/new").at(-1)?.label).toBe("Create bill");
     expect(breadcrumbsForPath("/invoices/new").at(-1)?.label).toBe("Create invoice");

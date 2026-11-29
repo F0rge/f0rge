@@ -58,6 +58,7 @@ from app.services.pick_allocator import (
 )
 from app.services.pick_sheet import build_pick_sheet_pdf
 from app.services.settings import SettingsService, parse_pick_priority
+from app.services.settlement import assert_invoice_fulfillable
 from app.services.till_invoice_pick import TillInvoicePick, is_invoice_reserved
 from app.services.transfers import TransferService
 from app.services.sku_archive import SkuArchiveService
@@ -496,10 +497,10 @@ class PickService:
         from app.services.archive_documents import assert_operational_document
 
         assert_operational_document(invoice)
-        if invoice.amount_paid != invoice.total_inc_vat:
-            raise ValidationError("Invoice is not fully paid")
+        assert_invoice_fulfillable(invoice)
+        deliverable = await self.deliveries.deliverable_invoice_lines(invoice)
         kit_sku_id, kit_qty, needs = await self._explode_document_lines(
-            [(line.sku_id, line.qty) for line in invoice.lines if line.sku_id is not None]
+            [(line.sku_id, qty) for line, qty in deliverable if line.sku_id is not None]
         )
         return _PickOrigin(
             source_type=PickSourceType.INVOICE,

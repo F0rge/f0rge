@@ -79,7 +79,8 @@ class CustomerCRUD(BaseCRUD):
         if not customer_ids:
             return {}
 
-        balance = TaxInvoice.total_inc_vat - TaxInvoice.amount_paid
+        # Positive balances only: credit on one invoice is not netted against another.
+        balance = TaxInvoice.balance
         live = TaxInvoice.is_archive.is_(False)
         open_balance = and_(balance > 0, live)
         overdue_clause = invoice_overdue_predicate(as_of)

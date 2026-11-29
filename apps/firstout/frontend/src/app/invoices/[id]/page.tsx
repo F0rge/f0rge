@@ -25,6 +25,7 @@ import {
   TextArea,
   TextInput,
 } from "@carbon/react";
+import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
@@ -61,7 +62,7 @@ import { referenceQueries } from "@/lib/queries";
 import { formatDiscount } from "@/lib/sale-preview";
 import { localIsoDate } from "@/lib/dates";
 import { formatArchiveCurrency, formatSettlementAmount } from "@/lib/source-history";
-import { invoiceStatusTag, partialPaymentError } from "@/lib/payment-status";
+import { invoiceBalance, invoiceStatusTag, partialPaymentError } from "@/lib/payment-status";
 
 function hasPositiveBalance(balance: string): boolean {
   return Number(balance) > 0;
@@ -360,6 +361,7 @@ export default function InvoiceDetailPage() {
   const showPayment = !invoice.is_archive && canMutate && hasPositiveBalance(invoice.balance);
   const showCreditNote = !invoice.is_archive && canMutate && !creditNote;
   const statusTag = invoiceStatusTag(invoice);
+  const balance = invoiceBalance(invoice.balance);
   const formatInvoiceAmount = invoice.is_archive ? formatArchiveCurrency : formatZarAmount;
   const canEditNote = !invoice.is_archive && canMutate;
   const noteChanged = noteDraft.trim() !== (invoice.note_internal ?? "");
@@ -437,7 +439,7 @@ export default function InvoiceDetailPage() {
             {invoice.is_archived ? (
               <OverflowMenuItem itemText="Restore" disabled={actionLoading} onClick={() => void handleArchive(false)} />
             ) : (
-              <OverflowMenuItem itemText="Archive" disabled={actionLoading} onClick={() => setArchiveOpen(true)} />
+              <OverflowMenuItem itemText="Archive" disabled={actionLoading} onClick={() => { setError(null); setArchiveOpen(true); }} />
             )}
           </OverflowMenu>
         ) : null}
@@ -556,8 +558,16 @@ export default function InvoiceDetailPage() {
             Total: {formatInvoiceAmount(invoice.total_inc_vat)}
           </p>
           <p className="cds--type-body-01">Paid: {formatSettlementAmount(invoice.amount_paid, invoice.is_archive)}</p>
+          {!invoice.is_archive && Number(invoice.amount_credited) > 0 ? (
+            <p className="cds--type-body-01">
+              Credited: {formatZarAmount(invoice.amount_credited)}
+              {creditNote ? <> (<Link href="/credit-notes">{creditNote.credit_note_number}</Link>)</> : null}
+            </p>
+          ) : null}
           <p className="cds--type-body-01">
-            Balance owing: {formatSettlementAmount(invoice.balance, invoice.is_archive)}
+            {invoice.is_archive
+              ? `Balance owing: ${formatSettlementAmount(invoice.balance, true)}`
+              : `${balance.label}: ${balance.amount}`}
           </p>
         </div>
         {invoice.note_printed ? (

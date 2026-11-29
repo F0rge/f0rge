@@ -67,6 +67,7 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { localIsoDate } from "@/lib/dates";
+import { formatInvoiceBalance, invoiceBalance } from "@/lib/payment-status";
 import { reportsView, type ReportTabId } from "@/lib/reports-sections";
 
 function monthStartIso(): string {
@@ -280,7 +281,8 @@ function ReportsScreen() {
     }
   }, [user, loadReports]);
 
-  function agedRows(report: AgedReport | null) {
+  // Receivables can be negative (a customer in credit after a credit note); show those as credit.
+  function agedRows(report: AgedReport | null, formatBalance: (amount: string) => string = formatZarAmount) {
     return (
       report?.lines.map((line) => ({
         id: line.document_number,
@@ -289,7 +291,7 @@ function ReportsScreen() {
         issue_date: line.issue_date,
         days_outstanding: String(line.days_outstanding),
         bucket: line.bucket,
-        balance_zar: formatZarAmount(line.balance_zar),
+        balance_zar: formatBalance(line.balance_zar),
       })) ?? []
     );
   }
@@ -393,9 +395,10 @@ function ReportsScreen() {
         {agedAr ? (
           <Stack gap={4}>
             <p className="cds--type-body-01">
-              Total outstanding: {formatZarAmount(agedAr.total_zar)}
+              {invoiceBalance(agedAr.total_zar).label === "In credit" ? "Customers in credit" : "Total outstanding"}:{" "}
+              {invoiceBalance(agedAr.total_zar).amount}
             </p>
-            <DataTable rows={agedRows(agedAr)} headers={[...AGED_HEADERS]}>
+            <DataTable rows={agedRows(agedAr, formatInvoiceBalance)} headers={[...AGED_HEADERS]}>
               {({ rows, headers, getTableProps, getHeaderProps, getRowProps }) => (
                 <TableContainer title="Aged accounts receivable">
                   <Table {...getTableProps()}>

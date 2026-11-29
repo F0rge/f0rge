@@ -19,37 +19,38 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  Tag,
   TextInput,
 } from "@carbon/react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 
 import {
   ApiError,
   canMutateDeliveries,
   canMutateOrders,
-  cancelSalesOrder,
-  confirmSalesOrder,
   createPick,
   formatZarAmount,
   getSalesOrder,
   getStorefrontRefundStatus,
-  isActiveLocation,
   listStorefrontHandoffs,
   listSalesOrders,
   retryStorefrontHandoff,
   requestStorefrontRefund,
   updateStorefrontCollectionStatus,
-  remainderInvoiceSalesOrder,
   type SalesOrderListItem,
   type StorefrontRefund,
   type StorefrontHandoff,
   type StorefrontRefundStatus,
 } from "@/lib/api";
+import { ErrorNotice } from "@/components/error-notice";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
-import { referenceQueries } from "@/lib/queries";
+import { remainingOnOrder, SALES_ORDER_STATUS, zarToMinorUnits } from "@/lib/sales-order-state";
 import { formatSourceAmount } from "@/lib/source-history";
+
+import { ConfirmOrderModal } from "./order-dialogs";
 
 const TABLE_HEADERS = [
   { key: "so_number", header: "Reference" },
@@ -61,16 +62,6 @@ const TABLE_HEADERS = [
   { key: "status", header: "Status" },
   { key: "actions", header: "Action" },
 ] as const;
-
-function zarToMinorUnits(value: string): number | null {
-  const normalized = value.trim();
-  const match = /^(0|[1-9]\d*)(?:\.(\d{1,2}))?$/.exec(normalized);
-  if (!match) return null;
-  const whole = Number(match[1]);
-  const cents = Number((match[2] || "").padEnd(2, "0"));
-  const minor = whole * 100 + cents;
-  return Number.isSafeInteger(minor) ? minor : null;
-}
 
 function selectedLineRefund(status: StorefrontRefundStatus, quantities: Record<string, string>): {
   valid: boolean;
@@ -104,9 +95,6 @@ export default function OrdersPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [confirmRow, setConfirmRow] = useState<SalesOrderListItem | null>(null);
-  const [locationId, setLocationId] = useState("");
-  const [holdStock, setHoldStock] = useState(true);
-  const [depositAmount, setDepositAmount] = useState("");
   const [retryingHandoffId, setRetryingHandoffId] = useState<string | null>(null);
   const [collectingHandoffId, setCollectingHandoffId] = useState<string | null>(null);
   const [refundHandoff, setRefundHandoff] = useState<StorefrontHandoff | null>(null);
@@ -117,30 +105,29 @@ export default function OrdersPage() {
   const [refundCancelOrder, setRefundCancelOrder] = useState(false);
   const [refundSaving, setRefundSaving] = useState(false);
   const [refundIdempotencyKey, setRefundIdempotencyKey] = useState("");
-  const [refundError, setRefundError] = useState<string | null>(null);
   const refundViewSequence = useRef(0);
   const activeRefundHandoffId = useRef<string | null>(null);
 
   const client = useQueryClient();
+  // Staff orders and Storefront handoffs load separately: a failing handoff call must
+  // not hide the sales orders.
   const ordersQuery = useQuery({
-    queryKey: ["sales-orders", { canMutate, canReadHandoffs, page, pageSize }],
-    queryFn: async () => ({
-      page: canMutate ? await listSalesOrders({ limit: pageSize, offset: (page - 1) * pageSize }) : { items: [], total: 0 },
-      handoffs: canReadHandoffs ? (await listStorefrontHandoffs()).items : [],
-    }),
+    queryKey: ["sales-orders", "list", { page, pageSize }],
+    queryFn: () => listSalesOrders({ limit: pageSize, offset: (page - 1) * pageSize }),
     enabled: Boolean(user),
     placeholderData: keepPreviousData,
   });
-  const orders = useMemo(() => ordersQuery.data?.page.items ?? [], [ordersQuery.data]);
-  const total = ordersQuery.data?.page.total ?? 0;
-  const handoffs = ordersQuery.data?.handoffs ?? [];
+  const handoffsQuery = useQuery({
+    queryKey: ["sales-orders", "storefront-handoffs"],
+    queryFn: async () => (await listStorefrontHandoffs()).items,
+    enabled: Boolean(user) && canReadHandoffs,
+  });
+  const orders = useMemo(() => ordersQuery.data?.items ?? [], [ordersQuery.data]);
+  const total = ordersQuery.data?.total ?? 0;
+  const handoffs = handoffsQuery.data ?? [];
   const loading = ordersQuery.isFetching;
-  const locationsQuery = useQuery({ ...referenceQueries.locations, enabled: Boolean(user && confirmRow) });
-  const { error, setError } = usePageError(
-    ordersQuery.error ?? locationsQuery.error,
-    ordersQuery.error ? "Failed to load orders" : "Failed to load locations",
-  );
-  const locations = useMemo(() => (locationsQuery.data ?? []).filter(isActiveLocation), [locationsQuery.data]);
+  const handoffsLoading = handoffsQuery.isFetching;
+  const { error, setError } = usePageError(ordersQuery.error, "Failed to load orders");
   const loadOrders = async () => {
     setError(null);
     await client.invalidateQueries({ queryKey: ["sales-orders"] });
@@ -155,7 +142,7 @@ export default function OrdersPage() {
     setRefundMethod("amount");
     setRefundCancelOrder(false);
     setRefundStatus(null);
-    setRefundError(null);
+    setError(null);
     setRefundIdempotencyKey(crypto.randomUUID());
     void getStorefrontRefundStatus(handoff.id)
       .then((status) => {
@@ -165,7 +152,7 @@ export default function OrdersPage() {
       })
       .catch((err) => {
         if (refundViewSequence.current === sequence && activeRefundHandoffId.current === handoff.id) {
-          setRefundError(err instanceof Error ? err.message : "Could not load refund balance");
+          setError(err instanceof Error ? err.message : "Could not load refund balance");
         }
       });
   };
@@ -175,7 +162,7 @@ export default function OrdersPage() {
     activeRefundHandoffId.current = null;
     setRefundHandoff(null);
     setRefundStatus(null);
-    setRefundError(null);
+    setError(null);
   };
 
   const submitRefund = async () => {
@@ -193,7 +180,7 @@ export default function OrdersPage() {
       (refundCancelOrder && amountMinor !== refundStatus.available_refund_minor) ||
       (refundMethod === "lines" && !lineRefund.valid)) return;
     setRefundSaving(true);
-    setRefundError(null);
+    setError(null);
     try {
       const request = {
         idempotency_key: refundIdempotencyKey,
@@ -205,7 +192,7 @@ export default function OrdersPage() {
         result = await requestStorefrontRefund(handoffId, request);
       } catch (err) {
         if (isCurrentView()) {
-          setRefundError(err instanceof ApiError ? err.message : "Refund request could not be submitted");
+          setError(err instanceof ApiError ? err.message : "Refund request could not be submitted");
         }
         return;
       }
@@ -220,7 +207,7 @@ export default function OrdersPage() {
             ...current,
             items: current.items.some((item) => item.id === result.id) ? current.items : [...current.items, result],
           } : current);
-          setRefundError("Refund request was accepted, but its balance could not be refreshed. Reopen this handoff to reload its status. The current request key keeps a repeat submission of the same details idempotent.");
+          setError("Refund request was accepted, but its balance could not be refreshed. Reopen this handoff to reload its status. The current request key keeps a repeat submission of the same details idempotent.");
         }
         return;
       }
@@ -232,7 +219,7 @@ export default function OrdersPage() {
       setRefundIdempotencyKey(crypto.randomUUID());
     } catch (err) {
       if (isCurrentView()) {
-        setRefundError(err instanceof ApiError ? err.message : "Refund request could not be submitted");
+        setError(err instanceof ApiError ? err.message : "Refund request could not be submitted");
       }
     } finally {
       setRefundSaving(false);
@@ -261,18 +248,20 @@ export default function OrdersPage() {
         items: order.items_label,
         total_inc_vat: formatSourceAmount(order.total_inc_vat, order),
         amount_paid: formatSourceAmount(order.amount_paid, order),
-        balance: formatSourceAmount(order.balance, order),
-        status: order.is_archive ? `${order.status} · Imported history` : order.status,
-        actions: order.id,
+        balance: order.status === "invoiced"
+          ? "On the invoice"
+          : remainingOnOrder(order) === null ? "—" : formatSourceAmount(order.balance, order),
+        status: order.status,
+        actions: "",
       })),
     [orders],
   );
 
   return (
     <Stack gap={5}>
-      {error ? <InlineNotification kind="error" title={error} hideCloseButton /> : null}
-      <h1>{canMutate ? "Sales orders" : canCollect ? "Storefront collection" : "Storefront refunds"}</h1>
-      {canMutate && orders.some((order) => order.is_archive) ? (
+      <ErrorNotice error={error} onClose={() => setError(null)} />
+      <h1>Sales orders</h1>
+      {orders.some((order) => order.is_archive) ? (
         <InlineNotification
           kind="info"
           title="This is imported history"
@@ -285,7 +274,16 @@ export default function OrdersPage() {
         <section aria-labelledby="storefront-handoffs-heading">
           <Stack gap={3}>
             <h2 id="storefront-handoffs-heading">Storefront handoffs</h2>
-            {handoffs.length === 0 && (loading ? (
+            {handoffsQuery.error ? (
+              <InlineNotification
+                kind="error"
+                title="Could not load Storefront handoffs"
+                subtitle={handoffsQuery.error.message}
+                hideCloseButton
+                lowContrast
+              />
+            ) : null}
+            {!handoffsQuery.error && handoffs.length === 0 && (handoffsLoading ? (
               <LoadingRegion label="Loading Storefront handoffs…">
                 <SkeletonText paragraph lineCount={3} width="65%" />
               </LoadingRegion>
@@ -372,9 +370,9 @@ export default function OrdersPage() {
           </Stack>
         </section>
       ) : null}
-      {canMutate && loading && orders.length === 0 ? (
+      {loading && orders.length === 0 ? (
         <PageLoading label="Loading orders…" columns={TABLE_HEADERS.map(({ header }) => header)} pagination />
-      ) : canMutate ? <>
+      ) : <>
       <DataTable rows={rows} headers={[...TABLE_HEADERS]}>
         {({ rows: tableRows, headers, getHeaderProps, getRowProps, getTableProps }) => (
           <TableContainer aria-busy={loading}>
@@ -399,15 +397,25 @@ export default function OrdersPage() {
                     <TableRow key={key} {...rowProps}>
                       {row.cells.map((cell) => (
                         <TableCell key={cell.id}>
-                          {cell.info.header === "actions" && order?.is_archive ? (
+                          {cell.info.header === "so_number" ? (
+                            <Link className="cds--link" href={`/orders/${row.id}`}>{cell.value}</Link>
+                          ) : cell.info.header === "status" && order ? (
+                            <>
+                              <Tag size="sm" type={SALES_ORDER_STATUS[order.status].tag}>
+                                {SALES_ORDER_STATUS[order.status].label}
+                              </Tag>
+                              {order.is_archive ? " Imported history" : null}
+                            </>
+                          ) : cell.info.header === "actions" && order?.is_archive ? (
                             "Imported history"
                           ) : cell.info.header === "actions" && order && canMutate ? (
                             <Stack gap={2} orientation="horizontal">
                               {order.status === "draft" ? (
-                                <Button size="sm" onClick={() => setConfirmRow(order)}>
+                                <Button size="sm" onClick={() => { setError(null); setConfirmRow(order); }}>
                                   Confirm
                                 </Button>
                               ) : null}
+                              {/* Deposits, invoice and cancel live on the order page, in dialogs. */}
                               {order.status === "open" || order.status === "awaiting_stock" ? (
                                 <>
                                   <Button
@@ -439,32 +447,6 @@ export default function OrdersPage() {
                                   >
                                     Create picks
                                   </Button>
-                                  <Button
-                                    size="sm"
-                                    kind="tertiary"
-                                    onClick={() =>
-                                      void remainderInvoiceSalesOrder(order.id)
-                                        .then(loadOrders)
-                                        .catch((err) =>
-                                          setError(err instanceof ApiError ? err.message : "Invoice failed"),
-                                        )
-                                    }
-                                  >
-                                    Remainder invoice
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    kind="ghost"
-                                    onClick={() =>
-                                      void cancelSalesOrder(order.id)
-                                        .then(loadOrders)
-                                        .catch((err) =>
-                                          setError(err instanceof ApiError ? err.message : "Cancel failed"),
-                                        )
-                                    }
-                                  >
-                                    Cancel
-                                  </Button>
                                 </>
                               ) : null}
                             </Stack>
@@ -491,58 +473,15 @@ export default function OrdersPage() {
           setPageSize(nextSize);
         }}
       />
-      </> : null}
-      <Modal
-        open={Boolean(confirmRow)}
-        modalHeading="Confirm sales order"
-        primaryButtonText="Confirm"
-        secondaryButtonText="Cancel"
-        onRequestClose={() => setConfirmRow(null)}
-        onRequestSubmit={() => {
-          if (!confirmRow || confirmRow.is_archive) {
-            return;
-          }
-          void confirmSalesOrder(confirmRow.id, {
-            location_id: locationId || undefined,
-            hold_stock: holdStock && Boolean(locationId),
-            deposit: depositAmount ? { amount: depositAmount, tender: "eft" } : undefined,
-          })
-            .then(() => {
-              setConfirmRow(null);
-              return loadOrders();
-            })
-            .catch((err) => setError(err instanceof ApiError ? err.message : "Confirm failed"));
+      </>}
+      <ConfirmOrderModal
+        order={confirmRow}
+        onClose={() => setConfirmRow(null)}
+        onConfirmed={async () => {
+          setConfirmRow(null);
+          await loadOrders();
         }}
-      >
-        <Stack gap={4}>
-          <Select
-            id="confirm-location"
-            labelText="Hold location"
-            value={locationId}
-            onChange={(event) => setLocationId(event.target.value)}
-          >
-            <SelectItem value="" text="No hold" />
-            {locations.map((location) => (
-              <SelectItem key={location.id} value={location.id} text={`${location.name} (${location.type})`} />
-            ))}
-          </Select>
-          <Select
-            id="confirm-hold"
-            labelText="Hold stock"
-            value={holdStock ? "yes" : "no"}
-            onChange={(event) => setHoldStock(event.target.value === "yes")}
-          >
-            <SelectItem value="yes" text="Yes" />
-            <SelectItem value="no" text="No" />
-          </Select>
-          <TextInput
-            id="confirm-deposit"
-            labelText="Deposit (optional)"
-            value={depositAmount}
-            onChange={(event) => setDepositAmount(event.target.value)}
-          />
-        </Stack>
-      </Modal>
+      />
       <Modal
         open={Boolean(refundHandoff)}
         modalHeading={`Storefront refund${refundHandoff ? ` · ${refundHandoff.external_order_id}` : ""}`}
@@ -553,8 +492,7 @@ export default function OrdersPage() {
         onRequestSubmit={() => void submitRefund()}
       >
         <Stack gap={4}>
-          {refundError ? <InlineNotification kind="error" title={refundError} hideCloseButton /> : null}
-          {!refundStatus && !refundError ? <p role="status">Loading captured and reserved refund balance…</p> : null}
+          {!refundStatus && !error ? <p role="status">Loading captured and reserved refund balance…</p> : null}
           {refundStatus ? <>
             <p>Captured: {formatZarAmount((refundStatus.captured_amount_minor / 100).toFixed(2))}</p>
             <p>Already refunded: {formatZarAmount((refundStatus.confirmed_refund_minor / 100).toFixed(2))}</p>

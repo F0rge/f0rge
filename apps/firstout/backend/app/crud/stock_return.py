@@ -104,6 +104,19 @@ class StockReturnCRUD(BaseCRUD):
             )
         ).scalar_one_or_none()
 
+    async def returned_qty_by_invoice_line(self, invoice_id: uuid.UUID) -> dict[uuid.UUID, int]:
+        """Quantities taken back by completed returns, per invoice line (drafts don't count)."""
+        rows = await self.db.execute(
+            select(StockReturnLine.invoice_line_id, func.sum(StockReturnLine.qty))
+            .join(StockReturn, StockReturn.id == StockReturnLine.return_id)
+            .where(
+                StockReturn.invoice_id == invoice_id,
+                StockReturn.status == StockReturnStatus.COMPLETED,
+            )
+            .group_by(StockReturnLine.invoice_line_id)
+        )
+        return {line_id: int(qty) for line_id, qty in rows.all()}
+
     async def get_next_return_number(self) -> str:
         from app.services.document_numbering import DocumentNumberingService
 

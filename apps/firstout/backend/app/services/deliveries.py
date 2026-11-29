@@ -11,6 +11,7 @@ from app.crud.layby import LaybyCRUD
 from app.crud.location import LocationCRUD
 from app.crud.sales_order import SalesOrderCRUD
 from app.crud.sku import SkuCRUD
+from app.crud.stock_return import StockReturnCRUD
 from app.crud.tax_invoice import TaxInvoiceCRUD
 from app.models.delivery import (
     Delivery,
@@ -20,7 +21,7 @@ from app.models.delivery import (
 )
 from app.models.layby import LaybyStatus
 from app.models.sales_order import SalesOrderStatus
-from app.models.tax_invoice import InvoiceLine
+from app.models.tax_invoice import InvoiceLine, TaxInvoice
 from app.schemas.delivery import (
     DeliveryComplete,
     DeliveryCreate,
@@ -32,6 +33,7 @@ from app.schemas.delivery import (
 )
 from app.schemas.page import Page, PageParams
 from app.services.storefront_fulfillment import StorefrontFulfillmentService
+from app.services.settlement import assert_invoice_fulfillable
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
 
@@ -198,19 +200,19 @@ class DeliveriesService:
         from app.services.archive_documents import assert_operational_document
 
         assert_operational_document(invoice)
-        if invoice.amount_paid != invoice.total_inc_vat:
-            raise ValidationError("Invoice is not fully paid")
+        assert_invoice_fulfillable(invoice)
 
         existing = await self.crud.get_active_by_invoice_id(invoice.id)
         if existing is not None:
             raise ConflictError("Delivery already exists for this invoice")
 
-        sku_ids = [line.sku_id for line in invoice.lines if line.sku_id is not None]
+        deliverable = await self.deliverable_invoice_lines(invoice)
+        sku_ids = [line.sku_id for line, _qty in deliverable if line.sku_id is not None]
         skus_by_id = await self._load_skus(sku_ids)
         lines = (
             lines_override
             if lines_override is not None
-            else self._lines_from_invoice(invoice.lines, skus_by_id)
+            else self._lines_from_invoice(deliverable, skus_by_id)
         )
 
         return Delivery(
@@ -225,6 +227,24 @@ class DeliveriesService:
             created_by_user_id=user_id,
             lines=lines,
         )
+
+    async def deliverable_invoice_lines(self, invoice: TaxInvoice) -> list[tuple[InvoiceLine, int]]:
+        """Each invoice line with what is still to fulfil: invoiced qty less completed returns.
+
+        The one rule deliveries and picks share. Lines returned in full are left out; an
+        invoice with nothing left is refused.
+        """
+        returned = await StockReturnCRUD(self.db).returned_qty_by_invoice_line(invoice.id)
+        lines = [
+            (line, line.qty - returned.get(line.id, 0))
+            for line in invoice.lines
+            if line.qty - returned.get(line.id, 0) > 0
+        ]
+        if not lines:
+            raise ValidationError(
+                f"{invoice.invoice_number} was returned in full, so there is nothing to fulfil."
+            )
+        return lines
 
     async def _create_from_layby(
         self,
@@ -309,17 +329,17 @@ class DeliveriesService:
 
     @staticmethod
     def _lines_from_invoice(
-        invoice_lines: list[InvoiceLine],
+        invoice_lines: list[tuple[InvoiceLine, int]],
         skus_by_id: dict[uuid.UUID, Sku],
     ) -> list[DeliveryLine]:
         models: list[DeliveryLine] = []
-        for sort_order, line in enumerate(invoice_lines):
+        for sort_order, (line, qty) in enumerate(invoice_lines):
             sku = skus_by_id.get(line.sku_id) if line.sku_id is not None else None
             models.append(
                 DeliveryLine(
                     sku_id=line.sku_id,
                     description=DeliveriesService._invoice_line_description(line, sku),
-                    qty=line.qty,
+                    qty=qty,
                     sort_order=sort_order,
                 )
             )

@@ -23916,6 +23916,12 @@
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Amount Paid"
           },
+          "amount_credited": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount Credited",
+            "default": "0"
+          },
           "balance": {
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
@@ -23927,6 +23933,7 @@
               "unpaid",
               "partially_paid",
               "paid",
+              "credited",
               "unknown"
             ],
             "title": "Payment Status"
@@ -23954,6 +23961,7 @@
               "unpaid",
               "on_statement",
               "overdue",
+              "credited",
               "unknown"
             ],
             "title": "Status",
@@ -24023,6 +24031,7 @@
           "vat_amount",
           "total_inc_vat",
           "amount_paid",
+          "amount_credited",
           "balance",
           "payment_status",
           "on_account",
@@ -24165,6 +24174,12 @@
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Amount Paid"
           },
+          "amount_credited": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount Credited",
+            "default": "0"
+          },
           "balance": {
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
@@ -24176,6 +24191,7 @@
               "unpaid",
               "partially_paid",
               "paid",
+              "credited",
               "unknown"
             ],
             "title": "Payment Status"
@@ -24203,6 +24219,7 @@
               "unpaid",
               "on_statement",
               "overdue",
+              "credited",
               "unknown"
             ],
             "title": "Status",
@@ -24306,6 +24323,7 @@
           "total_inc_vat",
           "vat_rate",
           "amount_paid",
+          "amount_credited",
           "balance",
           "payment_status",
           "on_account",
@@ -30348,6 +30366,29 @@
             ],
             "title": "Converted Invoice Number"
           },
+          "sales_order_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sales Order Id"
+          },
+          "so_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "So Number"
+          },
           "is_converted": {
             "type": "boolean",
             "title": "Is Converted",
@@ -30393,6 +30434,8 @@
           "issue_date",
           "converted_invoice_id",
           "converted_invoice_number",
+          "sales_order_id",
+          "so_number",
           "is_converted",
           "state",
           "item_count",
@@ -30626,6 +30669,29 @@
             ],
             "title": "Converted Invoice Number"
           },
+          "sales_order_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sales Order Id"
+          },
+          "so_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "So Number"
+          },
           "prices_include_vat": {
             "type": "boolean",
             "title": "Prices Include Vat"
@@ -30666,6 +30732,8 @@
           "issue_date",
           "converted_invoice_id",
           "converted_invoice_number",
+          "sales_order_id",
+          "so_number",
           "prices_include_vat",
           "lines",
           "created_at",
@@ -32345,6 +32413,35 @@
             ],
             "title": "Invoice Id"
           },
+          "invoice_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Number"
+          },
+          "storefront_handoff_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "processing",
+                  "stock_conflict",
+                  "imported",
+                  "failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storefront Handoff Status"
+          },
           "hold_stock": {
             "type": "boolean",
             "title": "Hold Stock"
@@ -32439,6 +32536,8 @@
           "location_id",
           "location_name",
           "invoice_id",
+          "invoice_number",
+          "storefront_handoff_status",
           "hold_stock",
           "awaiting_stock",
           "status",

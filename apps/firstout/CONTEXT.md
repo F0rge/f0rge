@@ -90,6 +90,24 @@ _Avoid_: Sale date, invoice date
 The moment a tax invoice gets its number and issue date; from then on its lines and amounts change only through a credit note.
 _Avoid_: Posting, finalising, proforma
 
+### Receivables
+
+**Credit note**:
+A document that reverses part or all of one tax invoice at that invoice's VAT rate; an invoice has at most one.
+_Avoid_: Refund, return (that is the stock coming back), void
+
+**Balance**:
+What is left to collect on a tax invoice: its total less payments and its Credit note. Negative when the customer is In credit.
+_Avoid_: Amount outstanding, remaining, total − paid
+
+**Credited**:
+A tax invoice whose Credit note covers its whole total; there is nothing to collect and nothing to fulfil. A partly credited invoice is unpaid, partly paid or paid on what remains.
+_Avoid_: Paid, refunded, cancelled
+
+**In credit**:
+A customer whose invoice has a negative Balance: payments and the Credit note together exceed its total, as when a paid invoice is credited. The credit stays on that invoice; it is not set against the customer's other invoices.
+_Avoid_: Overpaid, negative owing, store credit
+
 ### Stock
 
 **On hand**:

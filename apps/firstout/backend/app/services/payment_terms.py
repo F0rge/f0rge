@@ -60,7 +60,7 @@ def invoice_overdue_predicate(as_of: datetime.date):
 
     from app.models.tax_invoice import TaxInvoice
 
-    balance = TaxInvoice.total_inc_vat - TaxInvoice.amount_paid
+    balance = TaxInvoice.balance
     legacy_cutoff = as_of - datetime.timedelta(days=DEFAULT_TERMS_DAYS)
     return and_(
         TaxInvoice.is_archive.is_(False),
