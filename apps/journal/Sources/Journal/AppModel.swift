@@ -373,14 +373,14 @@ final class AppModel {
         settle([d], finals: [final], resolution: resolution)
     }
 
-    /// ⌥↩: the other reading.
+    /// ⌥↩: the other reading; for an unknown mark with none, New Signifier.
     func acceptSecond() {
-        guard let session, let d = session.selectedDoubt, let second = d.second else { return }
-        if d.isUnknownMark {
+        guard let session, let d = session.selectedDoubt else { return }
+        if let second = d.second {
+            settle([d], finals: [second], resolution: .choseSecond)
+        } else if d.offersNewSignifier {
             newSignifierFromUnknown()
-            return
         }
-        settle([d], finals: [second], resolution: .choseSecond)
     }
 
     func acceptAll() {

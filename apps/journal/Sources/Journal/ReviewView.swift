@@ -343,25 +343,33 @@ struct DoubtPopover: View {
                 .buttonStyle(PrimerButtonStyle(kind: .primary, height: 30))
             }
             if let second = doubt.second {
-                Button { model.acceptSecond() } label: {
-                    HStack(spacing: 8) {
-                        Text(second.isEmpty ? "—" : second).foregroundStyle(Primer.fgDefault)
-                        Spacer()
-                        Text([doubt.secondLabel, "⌥↩"].compactMap { $0 }.joined(separator: "  ")).font(Primer.small).foregroundStyle(Primer.fgMuted)
-                    }
-                    .font(Primer.body)
-                    .padding(.horizontal, 8)
-                    .frame(height: 30)
-                    .background(RoundedRectangle(cornerRadius: Primer.radius).fill(Primer.canvasSubtle))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(second.isEmpty ? "Remove the word, \(doubt.secondLabel ?? "")" : "Use \(second), \(doubt.secondLabel ?? "other reading")")
+                option(second.isEmpty ? "—" : second, detail: [doubt.secondLabel, "⌥↩"].compactMap { $0 }.joined(separator: "  ")) { model.acceptSecond() }
+                    .accessibilityLabel(second.isEmpty ? "Remove the word, \(doubt.secondLabel ?? "")" : "Use \(second), \(doubt.secondLabel ?? "other reading")")
+            }
+            if doubt.offersNewSignifier {
+                option("New Signifier…", detail: doubt.second == nil ? "⌥↩" : nil) { model.newSignifierFromUnknown() }
             }
         }
         .padding(8)
         .frame(width: 290)
         .onAppear { focused = true }
+    }
+
+    /// A row under the field: the other reading, or New Signifier.
+    private func option(_ text: String, detail: String?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(text).foregroundStyle(Primer.fgDefault)
+                Spacer()
+                if let detail { Text(detail).font(Primer.small).foregroundStyle(Primer.fgMuted) }
+            }
+            .font(Primer.body)
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: Primer.radius).fill(Primer.canvasSubtle))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

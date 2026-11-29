@@ -72,7 +72,7 @@ struct ReviewMenuItems: View {
         let canStepWords = session.map { $0.focusedLine == nil && $0.commentingLine == nil && !$0.open.isEmpty } ?? false
         Button("Accept") { model.acceptDraft() }.keyboardShortcut(.return, modifiers: []).disabled(!boxOpen)
         Button("Use Other Reading") { model.acceptSecond() }.keyboardShortcut(.return, modifiers: .option)
-            .disabled(!boxOpen || session?.selectedDoubt?.second == nil)
+            .disabled(!boxOpen || (session?.selectedDoubt.map { $0.second == nil && !$0.offersNewSignifier } ?? true))
         Button("Next Word") { model.moveSelection(1) }.keyboardShortcut(.tab, modifiers: []).disabled(!canStepWords)
         Button("Previous Word") { model.moveSelection(-1) }.keyboardShortcut(.tab, modifiers: .shift).disabled(!canStepWords)
         Button("Accept All") { model.acceptAll() }.keyboardShortcut(.return, modifiers: [.shift, .command])
