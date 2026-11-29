@@ -53,8 +53,37 @@ extension WordBox {
 
 /// Places doubts on the page photo (`WordLocator`; the demo has a fake). Rects are normalized with a top-left origin.
 public protocol BoxLocator: Sendable {
-    /// One entry per flag, in order; nil where no box would be right.
-    func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL) async throws -> [LocatedBox?]
+    /// A box for each word or mark doubt, grounded on the thing itself; nil where none would be right.
+    /// For a signifier example crop, ask for one mark flag: `DoubtFlag(line: l, tokens: 0..<0, reason: .unknownSignifier)`.
+    /// - Parameter lines: line anchors kept from an earlier call (`LocatedBoxes.lines`), so the lines are not boxed
+    ///   again; empty boxes them now when a flag needs them.
+    /// - Throws: `LocatorError` or `CancellationError`.
+    func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL, lines: [Int: NormalizedRect]) async throws -> LocatedBoxes
+}
+
+public struct LocatedBoxes: Sendable, Hashable {
+    /// Each transcript line's box: only where to crop around a doubt, never shown. About a third sit half a line or more
+    /// off their line on a real page; the padded crop still holds the target. Empty when the lines could not be boxed.
+    public var lines: [Int: NormalizedRect]
+    /// One per flag, in order: the word(s) or the line-start mark, grounded in a crop around its line. nil when the model
+    /// did not find it, the line has no anchor, or the flag has nothing on the page (an insertion).
+    public var doubts: [NormalizedRect?]
+
+    public init(lines: [Int: NormalizedRect] = [:], doubts: [NormalizedRect?] = []) {
+        self.lines = lines
+        self.doubts = doubts
+    }
+}
+
+/// Why a page got no boxes. Anything else (an invalid or cut-off reply) gives nil boxes, not an error.
+public enum LocatorError: Error, Sendable, Equatable {
+    /// Ollama is not running or is busy: retry later.
+    case unavailable(String)
+    /// The model is not installed, or is an Ollama cloud model (never sent pages): retry only after the setting changes
+    /// or at the next launch.
+    case notInstalled(String)
+    /// This page failed (its image, or an Ollama error such as HTTP 500): move on to the next page.
+    case failed(String)
 }
 
 public enum PageStatus: String, Sendable, Hashable, Codable {

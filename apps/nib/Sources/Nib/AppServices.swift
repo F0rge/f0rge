@@ -197,18 +197,23 @@ actor FakeReader: Reader {
 /// A drawn line's first words are its marks, then one box per transcript token.
 struct FakeLocator: BoxLocator {
     var boxes: [String: [WordBox]]
-    func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL) async throws -> [LocatedBox?] {
+    func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL, lines: [Int: NormalizedRect]) async throws -> LocatedBoxes {
         let drawn = boxes.first { image.lastPathComponent.hasSuffix($0.key) }?.value ?? []
-        return flags.map { flag in
+        func union(_ rects: [NormalizedRect]) -> NormalizedRect? {
+            guard let x0 = rects.map(\.x).min(), let y0 = rects.map(\.y).min(),
+                  let x1 = rects.map({ $0.x + $0.width }).max(), let y1 = rects.map({ $0.y + $0.height }).max() else { return nil }
+            return NormalizedRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+        }
+        var out = LocatedBoxes()
+        for i in page.lines.indices { out.lines[i] = union(drawn.filter { $0.line == i }.map(\.rect)) }
+        out.doubts = flags.map { flag in
             guard page.lines.indices.contains(flag.line) else { return nil }
             let line = page.lines[flag.line], rects = drawn.filter { $0.line == flag.line }.map(\.rect)
-            let words = Array(rects.dropFirst(line.modifiers.count + (line.signifier == nil ? 0 : 1)))
+            let marks = line.modifiers.count + (line.signifier == nil ? 0 : 1), words = Array(rects.dropFirst(marks))
             let span = flag.tokens.clamped(to: 0..<min(words.count, line.tokens.count))
-            let picked = span.isEmpty ? rects : Array(words[span])
-            guard let x0 = picked.map(\.x).min(), let y0 = picked.map(\.y).min(),
-                  let x1 = picked.map({ $0.x + $0.width }).max(), let y1 = picked.map({ $0.y + $0.height }).max() else { return nil }
-            return LocatedBox(rect: NormalizedRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0), source: span.isEmpty ? .line : .word)
+            return span.isEmpty ? union(Array(rects.prefix(marks))) : union(Array(words[span]))
         }
+        return out
     }
 }
 #endif

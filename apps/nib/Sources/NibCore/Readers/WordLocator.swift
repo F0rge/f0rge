@@ -1,27 +1,10 @@
 import CoreGraphics
 import Foundation
 
-/// Where a doubt's box came from.
-public enum BoxSource: String, Sendable, Hashable, Codable {
-    /// The word itself, grounded in a crop around its line.
-    case word
-    /// The whole line: a line-level doubt, or a word the model could not find in its line.
-    case line
-}
-
-public struct LocatedBox: Sendable, Hashable, Codable {
-    public var rect: NormalizedRect
-    public var source: BoxSource
-
-    public init(rect: NormalizedRect, source: BoxSource) {
-        self.rect = rect
-        self.source = source
-    }
-}
-
 /// Boxes for doubts from a local grounding model (Qwen3-VL on Ollama): one call boxes the transcript's lines on the
-/// page, then one call per doubtful word boxes it in a crop around its line. Replies are validated, never repaired:
-/// a page whose line reply is invalid twice gets no boxes, and a word the model cannot find gets its line's box.
+/// page, then one call per doubtful word or line-start mark boxes it in a crop around its line. Line boxes are only crop
+/// anchors (a third drift off their line on real pages); every returned doubt box is grounded on its target or nil.
+/// Replies are validated, never repaired: a page whose line reply is invalid twice gets no boxes.
 public struct WordLocator: BoxLocator {
     public static let defaultModel = "qwen3-vl:8b-instruct"
     public var model: String
@@ -40,65 +23,89 @@ public struct WordLocator: BoxLocator {
     /// Every image costs ~1,100 tokens; with a page of line boxes as the answer, 8K is ample.
     static let contextTokens = 8192
 
-    /// One entry per flag, in order; nil where no box would be right. Line-level flags (empty token range) get the line box.
     /// - Parameter image: the page crop the transcript was read from.
-    /// - Throws: `ReaderError.unavailable` when Ollama or the model is missing, so callers keep the boxes they have.
-    public func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL) async throws -> [LocatedBox?] {
-        let none = [LocatedBox?](repeating: nil, count: flags.count)
-        guard !flags.isEmpty, !page.lines.isEmpty, let cg = try? PageImaging.load(image, maxEdge: ReaderImages.maxEdge),
-              let lines = try await lineBoxes(page, cg) else { return none }
-        let heights = lines.compactMap { $0?.height }.sorted()
-        guard !heights.isEmpty else { return none }
+    public func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL, lines known: [Int: NormalizedRect]) async throws -> LocatedBoxes {
+        if OllamaReader.isCloud(model) { throw LocatorError.notInstalled("\(model) runs in Ollama's cloud; boxes only use local models") }
+        var out = LocatedBoxes(lines: known, doubts: Array(repeating: nil, count: flags.count))
+        let targets = flags.map { Self.target($0, in: page) }
+        guard targets.contains(where: { $0 != nil }) else { return out } // nothing on the page to box: no calls
+        let cg: CGImage
+        do { cg = try PageImaging.load(image, maxEdge: ReaderImages.maxEdge) } catch { throw LocatorError.failed("Could not load the page image") }
+        if out.lines.isEmpty { out.lines = try await lineBoxes(page, cg) }
+        let heights = out.lines.values.map(\.height).sorted()
+        guard !heights.isEmpty else { return out }
         let pad = heights[heights.count / 2] // a line above and below: crops off the target line were the only misses
-        var out: [LocatedBox?] = []
-        for flag in flags {
-            guard lines.indices.contains(flag.line), let line = lines[flag.line] else { out.append(nil); continue }
-            let tokens = page.lines[flag.line].tokens, span = flag.tokens.clamped(to: 0..<tokens.count)
-            guard !span.isEmpty else { out.append(LocatedBox(rect: line, source: .line)); continue }
-            let word = tokens[span].map(\.text).joined(separator: " ")
-            let rect = try await wordBox(word, lineText: Self.written(page.lines[flag.line]), line: line, pad: pad, in: cg)
-            out.append(rect.map { LocatedBox(rect: $0, source: .word) } ?? LocatedBox(rect: line, source: .line))
+        for (i, flag) in flags.enumerated() {
+            guard let prompt = targets[i], let line = out.lines[flag.line] else { continue }
+            out.doubts[i] = try await box(prompt, line: line, pad: pad, in: cg)
         }
         return out
     }
 
+    /// The grounding prompt for a flag's word(s) or line-start mark; nil for an insertion (nothing on the page to box).
+    static func target(_ flag: DoubtFlag, in page: ParsedPage) -> String? {
+        guard page.lines.indices.contains(flag.line) else { return nil }
+        let line = page.lines[flag.line], text = written(line)
+        switch flag.kind {
+        case .mark: return markPrompt(line: text)
+        case .words:
+            let span = flag.tokens.clamped(to: 0..<line.tokens.count)
+            return span.isEmpty ? nil : wordPrompt(line.tokens[span].map(\.text).joined(separator: " "), line: text)
+        case .insertWords, .insertLine: return nil
+        }
+    }
+
     // MARK: - Calls
 
-    /// A box per transcript line (nil where the model could not find it), or nil when both reply formats were invalid.
-    func lineBoxes(_ page: ParsedPage, _ cg: CGImage) async throws -> [NormalizedRect?]? {
-        let jpeg = try PageImaging.readerJPEG(cg, maxEdge: Self.pageEdge)
+    /// A box per transcript line the model found, keyed by line; empty when both reply formats were invalid.
+    func lineBoxes(_ page: ParsedPage, _ cg: CGImage) async throws -> [Int: NormalizedRect] {
+        let jpeg = try Self.jpeg(cg, maxEdge: Self.pageEdge)
         let lines = page.lines.map(Self.written)
         for native in [false, true] {
             guard let reply = try await ask(Self.linesPrompt(lines, native: native), jpeg, maxTokens: 2048),
                   let boxes = Self.parseLines(reply, count: lines.count) else { continue }
-            return boxes
+            var keyed: [Int: NormalizedRect] = [:]
+            for (i, box) in boxes.enumerated() { keyed[i] = box }
+            return keyed
         }
-        return nil
+        return [:]
     }
 
-    /// The word's box in page coordinates, or nil when the model did not find it.
-    func wordBox(_ word: String, lineText: String, line: NormalizedRect, pad: Double, in cg: CGImage) async throws -> NormalizedRect? {
+    /// The target's box in page coordinates, grounded in a crop of its line; nil when the model did not find it.
+    func box(_ prompt: String, line: NormalizedRect, pad: Double, in cg: CGImage) async throws -> NormalizedRect? {
         let px = Self.pixels(Self.crop(line: line, pad: pad), width: cg.width, height: cg.height)
         let crop = Self.normalized(px, width: cg.width, height: cg.height) // exactly the area sent
-        guard let image = cg.cropping(to: px),
-              let reply = try await ask(Self.wordPrompt(word, line: lineText), try PageImaging.readerJPEG(image), maxTokens: 128)
-        else { return nil }
-        let centre = (line.y + line.height / 2 - crop.y) / crop.height * 1000
-        return Self.parseWord(reply, nearY: centre).map { Self.mapped($0, from: crop) }
+        guard let image = cg.cropping(to: px), let reply = try await ask(prompt, try Self.jpeg(image), maxTokens: 128) else { return nil }
+        return Self.parseWord(reply, nearY: Self.centre(of: line, in: crop)).map { Self.mapped($0, from: crop) }
     }
 
-    /// The model's answer; nil for a cut-off or failed call (no boxes rather than a guess). Unavailability throws.
+    /// The model's answer; nil for a cut-off or unexpected reply (no boxes rather than a guess).
     private func ask(_ prompt: String, _ jpeg: Data, maxTokens: Int) async throws -> String? {
+        let model = model
         do {
             return try await OllamaReader.chat(baseURL, session, model: model, prompt: prompt, images: [jpeg.base64EncodedString()],
-                                               options: ["temperature": 0, "num_ctx": Self.contextTokens, "num_predict": maxTokens])
-        } catch let error as ReaderError {
+                                               options: ["temperature": 0, "num_ctx": Self.contextTokens, "num_predict": maxTokens]) { code in
+                switch code {
+                case 404: throw LocatorError.notInstalled("Ollama has no model \(model)")
+                case 429, 503: throw LocatorError.unavailable("Ollama is busy (HTTP \(code))")
+                default: throw LocatorError.failed("Ollama HTTP \(code)") // never the body
+                }
+            }
+        } catch let ReaderError.unavailable(reason) {
+            throw LocatorError.unavailable(reason) // not reachable
+        } catch let error as LocatorError {
             throw error
         } catch is CancellationError {
             throw CancellationError()
+        } catch is URLError {
+            throw LocatorError.failed("Ollama request failed")
         } catch {
             return nil
         }
+    }
+
+    static func jpeg(_ image: CGImage, maxEdge: Int = 2000) throws -> Data {
+        do { return try PageImaging.readerJPEG(image, maxEdge: maxEdge) } catch { throw LocatorError.failed("Could not encode the page image") }
     }
 
     // MARK: - Prompts
@@ -128,6 +135,11 @@ public struct WordLocator: BoxLocator {
             + #"Output JSON only: [{"bbox_2d": [x1, y1, x2, y2], "label": "word"}]"#
     }
 
+    static func markPrompt(line: String) -> String {
+        #"Locate the small handwritten symbol at the very start of the middle line of this image, which reads "\#(line)". "#
+            + #"Output JSON only: [{"bbox_2d": [x1, y1, x2, y2], "label": "symbol"}]"#
+    }
+
     // MARK: - Replies (0-1000 coordinates relative to the image sent)
 
     /// Line boxes from a keyed `{"1": [...]}` or native `[{"bbox_2d": [...], "label": "1"}]` reply, normalized to the page.
@@ -155,12 +167,25 @@ public struct WordLocator: BoxLocator {
         return boxes.map { $0.map { mapped($0, from: NormalizedRect(x: 0, y: 0, width: 1, height: 1)) } }
     }
 
-    /// Qwen sometimes ignores the ink and returns evenly spaced boxes of one width. Healthy pages share an x-range
-    /// (10-unit bins) across 2-4 lines; collapsed ones across 18-27.
+    /// Qwen sometimes ignores the ink and tiles the page with boxes of one x-range at an even step (spike page p43:
+    /// 18-27 boxes on one x-range, evenly spaced). Healthy pages also share an x-range: the left edge on 5-24 lines (one
+    /// real page put all 24 at x1 = 53), the whole x-range on at most 4 on the spike pages, more on a page of full-width
+    /// lines. Their spacing follows the ink (ascenders, headings, blank lines), so collapse = more than 8 boxes on one
+    /// x-range (10-unit bins) whose centres step evenly (within 5% or 2 units of their median step) 8 times in a row.
     static func collapsed(_ boxes: [[Double]]) -> Bool {
-        var shared: [[Int]: Int] = [:]
-        for b in boxes { shared[[Int(b[0] / 10), Int(b[2] / 10)], default: 0] += 1 }
-        return (shared.values.max() ?? 0) > 8
+        let groups = Dictionary(grouping: boxes) { "\(Int($0[0] / 10)) \(Int($0[2] / 10))" }.values
+        return groups.contains { group in
+            guard group.count > 8 else { return false }
+            let ys = group.map { ($0[1] + $0[3]) / 2 }.sorted()
+            let gaps = zip(ys.dropFirst(), ys).map { $0 - $1 }
+            let step = gaps.sorted()[gaps.count / 2], slack = max(2, step * 0.05)
+            var run = 0, longest = 0
+            for gap in gaps {
+                run = abs(gap - step) <= slack ? run + 1 : 0
+                longest = max(longest, run)
+            }
+            return longest >= 8
+        }
     }
 
     /// The valid `bbox_2d` nearest `nearY` (vertical centre, crop units): the crop also holds a line above and below.
@@ -189,6 +214,11 @@ public struct WordLocator: BoxLocator {
     }
 
     // MARK: - Geometry
+
+    /// The line's vertical centre in the crop's 0-1000 units: 500 unless the crop is clamped at the page top or bottom.
+    static func centre(of line: NormalizedRect, in crop: NormalizedRect) -> Double {
+        (line.y + line.height / 2 - crop.y) / crop.height * 1000
+    }
 
     /// The line's box widened by 1% of the page each side and `pad` above and below, inside the page.
     static func crop(line: NormalizedRect, pad: Double) -> NormalizedRect {

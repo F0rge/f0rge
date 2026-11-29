@@ -342,20 +342,16 @@ final class AppModel {
         return ReviewBuild(parsed: result.page, fixes: result.fixes, items: result.items, secondName: second?.readerName)
     }
 
-    /// The rows to store for a page: every line's box (one model call boxes them all), then a tight box for each doubtful
-    /// word the model found. A word it could not find stores nothing; it shows its line's band (`ReviewBuild.boxed`).
-    /// - Throws: `ReaderError.unavailable` when Ollama or the model is missing, so the caller keeps what is stored.
+    /// The rows to store for a page: the line anchors the model used, then a tight box for each doubtful word it found.
+    /// A word it could not find stores nothing.
+    /// - Throws: `LocatorError` (see its cases for retry), so the caller keeps what is stored.
     nonisolated static func locate(_ items: [ReviewItem], page: ParsedPage, locator: any BoxLocator, image: URL) async throws -> PageBoxes {
         let words = items.filter { $0.kind == .words && !$0.tokens.isEmpty }
-        // ponytail: line flags need a reason; the locator ignores it.
-        let flags = page.lines.indices.map { DoubtFlag(line: $0, tokens: 0..<0, reason: .unclear) }
-            + words.map { DoubtFlag(line: $0.line, tokens: $0.tokens, reason: $0.reasons[0]) }
-        let located = try await locator.boxes(for: flags, page: page, image: image)
-        var boxes = PageBoxes()
-        for (i, box) in zip(page.lines.indices, located) { boxes.lines[i] = box?.rect }
-        boxes.words = zip(words, located.dropFirst(page.lines.count)).compactMap { item, box -> WordBox? in
-            guard let box, box.source == .word else { return nil }
-            return WordBox(text: ReviewBuild.spanText(item, in: page), rect: box.rect, line: item.line)
+        let flags = words.map { DoubtFlag(line: $0.line, tokens: $0.tokens, reason: $0.reasons[0]) }
+        let located = try await locator.boxes(for: flags, page: page, image: image, lines: [:])
+        var boxes = PageBoxes(lines: located.lines)
+        boxes.words = zip(words, located.doubts).compactMap { item, rect -> WordBox? in
+            rect.map { WordBox(text: ReviewBuild.spanText(item, in: page), rect: $0, line: item.line) }
         }
         return boxes
     }

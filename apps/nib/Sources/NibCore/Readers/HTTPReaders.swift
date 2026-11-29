@@ -29,15 +29,25 @@ public struct OllamaReader: Reader {
                                    options: ["temperature": 0, "num_ctx": Self.contextTokens(images: images.count)])
     }
 
-    /// One `/api/chat` turn through `OllamaQueue`, `images` as base64. A 404 means the model is not installed.
+    /// Ollama cloud models (`gpt-oss:120b-cloud`, `…:cloud`) run on ollama.com: pages never go to them.
+    static func isCloud(_ model: String) -> Bool {
+        let m = model.lowercased()
+        return m.hasSuffix("-cloud") || m.hasSuffix(":cloud")
+    }
+
+    /// One `/api/chat` turn through `OllamaQueue`, `images` as base64. A cloud model is refused before any request.
+    /// - Parameter status: maps a non-2xx status to the caller's error (it must throw for those); by default a 404 (model
+    ///   not installed) and a busy server are `ReaderError.unavailable`, anything else a `ReaderFailure`.
     static func chat(_ baseURL: URL, _ session: URLSession, model: String, prompt: String, images: [String],
-                     options: [String: Any]) async throws -> String {
+                     options: [String: Any], status: ((Int) throws -> Void)? = nil) async throws -> String {
+        if isCloud(model) { throw ReaderError.unavailable("\(model) runs in Ollama's cloud; Nib only sends pages to local models") }
         let body: [String: Any] = [
             "model": model, "stream": false, "think": false, "keep_alive": keepAlive, "options": options,
             "messages": [["role": "user", "content": prompt, "images": images]],
         ]
         let request = try HTTP.post(baseURL.appending(path: "api/chat"), body)
         let (data, response) = try await OllamaQueue.shared.run { try await HTTP.send(request, session, "Ollama") }
+        if let status, !(200..<300).contains(response.statusCode) { try status(response.statusCode) }
         if response.statusCode == 404 { throw ReaderError.unavailable("Ollama has no model \(model)") }
         try HTTP.check(response, data, "Ollama")
         struct Reply: Decodable {
@@ -64,12 +74,18 @@ public struct OllamaReader: Reader {
         }
     }
 
-    /// Installed models and their size on disk in bytes (about what loading takes), for the model picker.
+    /// Installed local models and their size on disk in bytes (about what loading takes), for the model picker.
+    /// Cloud models (a `remote_host` or `remote_model`, or a cloud name) are left out: they would send pages off the Mac.
     public func models() async throws -> [(name: String, size: Int64)] {
-        struct Tags: Decodable { struct Model: Decodable { var name: String; var size: Int64? }; var models: [Model] }
+        struct Tags: Decodable {
+            struct Model: Decodable { var name: String; var size: Int64?; var remote_host: String?; var remote_model: String? }
+            var models: [Model]
+        }
         let (data, response) = try await HTTP.send(HTTP.get(baseURL.appending(path: "api/tags")), session, "Ollama")
         try HTTP.check(response, data, "Ollama")
-        return try HTTP.decode(Tags.self, data, "Ollama").models.map { ($0.name, $0.size ?? 0) }
+        return try HTTP.decode(Tags.self, data, "Ollama").models
+            .filter { $0.remote_host == nil && $0.remote_model == nil && !Self.isCloud($0.name) }
+            .map { ($0.name, $0.size ?? 0) }
     }
 }
 

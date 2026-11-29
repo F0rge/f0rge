@@ -33,18 +33,20 @@ extension HTTPReaderTests {
         return [a.x - b.x, a.y - b.y, a.width - b.width, a.height - b.height].allSatisfy { abs($0) < 1e-9 }
     }
 
-    @Test func locatorBoxesLinesOnThePageThenWordsInTheirLineCrop() async throws {
+    @Test func locatorBoxesLinesOnThePageThenWordsAndMarksInTheirLineCrop() async throws {
         let calls = Calls()
         calls.stub { prompt in
             prompt.contains("keyed by line number") ? (200, "```json\n\(Self.keyed)\n```")
                 // Two hits: the one on the middle line (centre 500) wins over one on the line above.
                 : (200, #"[{"bbox_2d":[100,50,300,250],"label":"word"},{"bbox_2d":[400,400,600,600],"label":"word"}]"#)
         }
-        let flags = [DoubtFlag(line: 0, tokens: 2..<3, reason: .unclear), DoubtFlag(line: 1, tokens: 0..<0, reason: .unknownSignifier)]
-        let boxes = try await WordLocator(session: StubProtocol.session).boxes(for: flags, page: Self.threeLines, image: image)
+        let flags = [DoubtFlag(line: 0, tokens: 2..<3, reason: .unclear), DoubtFlag(line: 1, tokens: 0..<0, reason: .unknownSignifier),
+                     DoubtFlag(line: 2, tokens: 1..<1, reason: .disagreement(main: "", second: "now")),
+                     DoubtFlag(line: 2, tokens: 0..<0, reason: .missingLine(second: "· Buy bread"))]
+        let located = try await WordLocator(session: StubProtocol.session).boxes(for: flags, page: Self.threeLines, image: image, lines: [:])
 
-        #expect(calls.bodies.count == 2, "one line call, one word call; the line flag needs no call")
-        let lines = calls.bodies[0], word = calls.bodies[1]
+        try #require(calls.bodies.count == 3, "one line call, one word call, one mark call; insertions need none")
+        let lines = calls.bodies[0], word = calls.bodies[1], mark = calls.bodies[2]
         #expect(lines["model"] as? String == "qwen3-vl:8b-instruct")
         #expect(lines["think"] as? Bool == false)
         #expect(lines["stream"] as? Bool == false)
@@ -64,24 +66,75 @@ extension HTTPReaderTests {
         let px = WordLocator.pixels(WordLocator.crop(line: line, pad: 0.1), width: 1400, height: 1000)
         let crop = try #require(Calls.image(word))
         #expect((crop.width, crop.height) == (Int(px.width), Int(px.height)), "the crop is the line padded by the median line height")
+        #expect(Calls.prompt(mark) == WordLocator.markPrompt(line: "· Call Mara"))
+        #expect(Calls.prompt(mark).contains("small handwritten symbol at the very start of the middle line"))
 
-        let area = WordLocator.normalized(px, width: 1400, height: 1000)
-        #expect(boxes[0]?.source == .word)
-        #expect(close(boxes[0]?.rect, WordLocator.mapped([400, 400, 600, 600], from: area)))
-        #expect(boxes[1] == LocatedBox(rect: NormalizedRect(x: 0.05, y: 0.3, width: 0.45, height: 0.1), source: .line))
+        #expect(located.lines.count == 3)
+        #expect(located.lines[1] == NormalizedRect(x: 0.05, y: 0.3, width: 0.45, height: 0.1), "anchors are returned for storage")
+        #expect(close(located.doubts[0], WordLocator.mapped([400, 400, 600, 600], from: WordLocator.normalized(px, width: 1400, height: 1000))))
+        let markLine = NormalizedRect(x: 0.05, y: 0.3, width: 0.45, height: 0.1)
+        let markArea = WordLocator.normalized(WordLocator.pixels(WordLocator.crop(line: markLine, pad: 0.1), width: 1400, height: 1000),
+                                              width: 1400, height: 1000)
+        #expect(close(located.doubts[1], WordLocator.mapped([400, 400, 600, 600], from: markArea)), "the mark itself, not its line")
+        #expect(located.doubts[2] == nil)
+        #expect(located.doubts[3] == nil)
     }
 
-    @Test func aWordNotFoundGetsItsLineAndAMissingModelThrows() async throws {
+    @Test func storedLineAnchorsSkipTheLineCallAndInsertionsAloneCallNothing() async throws {
+        let calls = Calls()
+        calls.stub { _ in (200, #"[{"bbox_2d":[10,400,60,600],"label":"symbol"}]"#) }
+        let anchors = [1: NormalizedRect(x: 0.05, y: 0.3, width: 0.45, height: 0.1)]
+        let mark = DoubtFlag(line: 1, tokens: 0..<0, reason: .unknownSignifier)
+        let located = try await WordLocator(session: StubProtocol.session).boxes(for: [mark], page: Self.threeLines, image: image, lines: anchors)
+        #expect(calls.bodies.count == 1, "the mark call only")
+        #expect(located.lines == anchors)
+        #expect(located.doubts[0] != nil)
+
+        let insert = DoubtFlag(line: 0, tokens: 0..<0, reason: .missingLine(second: "· Buy bread"))
+        let none = try await WordLocator(session: StubProtocol.session).boxes(for: [insert], page: Self.threeLines, image: image, lines: [:])
+        #expect(calls.bodies.count == 1, "no call at all")
+        #expect(none == LocatedBoxes(lines: [:], doubts: [nil]))
+    }
+
+    @Test func aWordNotFoundHasNoBox() async throws {
         let calls = Calls()
         calls.stub { $0.contains("keyed by line number") ? (200, Self.keyed) : (200, "[]") }
         let flag = DoubtFlag(line: 2, tokens: 0..<1, reason: .unclear)
-        let boxes = try await WordLocator(session: StubProtocol.session).boxes(for: [flag], page: Self.threeLines, image: image)
-        #expect(boxes == [LocatedBox(rect: NormalizedRect(x: 0.05, y: 0.5, width: 0.35, height: 0.1), source: .line)])
+        let located = try await WordLocator(session: StubProtocol.session).boxes(for: [flag], page: Self.threeLines, image: image, lines: [:])
+        #expect(located.doubts == [nil], "never its line's band")
+        #expect(located.lines.count == 3)
+    }
 
-        calls.stub { _ in (404, "") }
-        await #expect(throws: ReaderError.unavailable("Ollama has no model qwen3-vl:8b-instruct")) {
-            try await WordLocator(session: StubProtocol.session).boxes(for: [flag], page: Self.threeLines, image: self.image)
+    @Test func errorsSayWhetherToRetry() async throws {
+        let flag = DoubtFlag(line: 2, tokens: 0..<1, reason: .unclear)
+        func boxes(_ model: String = WordLocator.defaultModel) async throws -> LocatedBoxes {
+            try await WordLocator(model: model, session: StubProtocol.session).boxes(for: [flag], page: Self.threeLines, image: image, lines: [:])
         }
+        let calls = Calls()
+        calls.stub { _ in (404, "") }
+        await #expect(throws: LocatorError.notInstalled("Ollama has no model qwen3-vl:8b-instruct")) { try await boxes() }
+        calls.stub { _ in (500, "") }
+        await #expect(throws: LocatorError.failed("Ollama HTTP 500")) { try await boxes() }
+        calls.stub { _ in (503, "") }
+        await #expect(throws: LocatorError.unavailable("Ollama is busy (HTTP 503)")) { try await boxes() }
+        // Nothing listens on port 1.
+        await #expect(throws: LocatorError.unavailable("Ollama is not reachable")) {
+            try await WordLocator(baseURL: URL(string: "http://127.0.0.1:1")!).boxes(for: [flag], page: Self.threeLines, image: self.image, lines: [:])
+        }
+        let bad = Synthetic.temporaryFile("page.jpg")
+        try Data("not an image".utf8).write(to: bad)
+        defer { Synthetic.remove(bad) }
+        await #expect(throws: LocatorError.failed("Could not load the page image")) {
+            try await WordLocator(session: StubProtocol.session).boxes(for: [flag], page: Self.threeLines, image: bad, lines: [:])
+        }
+
+        // Cloud models are refused before any request: pages never leave the Mac.
+        let cloud = Calls()
+        cloud.stub { _ in (200, Self.keyed) }
+        for name in ["gpt-oss:120b-cloud", "qwen3-vl:cloud"] {
+            await #expect(throws: LocatorError.notInstalled("\(name) runs in Ollama's cloud; boxes only use local models")) { try await boxes(name) }
+        }
+        #expect(cloud.bodies.isEmpty)
     }
 
     @Test func aCollapsedReplyIsRetriedInTheNativeFormatThenGivenUp() async throws {
@@ -91,18 +144,58 @@ extension HTTPReaderTests {
         let collapsed = "{" + (1...n).map { #""\#($0)":[100,\#($0 * 70),900,\#($0 * 70 + 30)]"# }.joined(separator: ",") + "}"
         let native = "[" + (1...n).map { #"{"bbox_2d":[\#(100 + $0 * 3),\#($0 * 70),\#(500 + $0 * 30),\#($0 * 70 + 30)],"label":"\#($0)"}"# }
             .joined(separator: ",") + "]"
-        let flags = [DoubtFlag(line: 3, tokens: 0..<0, reason: .unknownSignifier)]
+        let flags = [DoubtFlag(line: 3, tokens: 0..<1, reason: .unclear)]
         let calls = Calls()
-        calls.stub { $0.contains("keyed by line number") ? (200, collapsed) : (200, native) }
-        let boxes = try await WordLocator(session: StubProtocol.session).boxes(for: flags, page: page, image: image)
-        #expect(calls.bodies.count == 2)
+        calls.stub { $0.contains("keyed by line number") ? (200, collapsed) : $0.contains("bbox_2d\": [x1") && $0.contains("numbered") ? (200, native) : (200, "[]") }
+        let located = try await WordLocator(session: StubProtocol.session).boxes(for: flags, page: page, image: image, lines: [:])
+        try #require(calls.bodies.count == 3, "keyed, native, then the word")
         #expect(Calls.prompt(calls.bodies[1]).contains(#""label": "1""#))
-        #expect(close(boxes[0]?.rect, NormalizedRect(x: 0.112, y: 0.28, width: 0.508, height: 0.03)))
+        #expect(close(located.lines[3], NormalizedRect(x: 0.112, y: 0.28, width: 0.508, height: 0.03)))
 
         let again = Calls()
         again.stub { _ in (200, collapsed) }
-        #expect(try await WordLocator(session: StubProtocol.session).boxes(for: flags, page: page, image: image) == [nil])
+        #expect(try await WordLocator(session: StubProtocol.session).boxes(for: flags, page: page, image: image, lines: [:])
+            == LocatedBoxes(lines: [:], doubts: [nil]))
         #expect(again.bodies.count == 2, "one retry, then no boxes for the page")
+    }
+
+    @Test func aCropClampedAtThePageEdgeKeepsTheBoxNearestItsLine() async throws {
+        // Lines at the very top and bottom: their crops are cut by the page edge, so the line is not at the crop's centre.
+        let edges = #"{"1":[50,20,600,80],"2":[50,460,600,520],"3":[50,920,600,980]}"#
+        let top = NormalizedRect(x: 0.05, y: 0.02, width: 0.55, height: 0.06), bottom = NormalizedRect(x: 0.05, y: 0.92, width: 0.55, height: 0.06)
+        let topArea = WordLocator.normalized(WordLocator.pixels(WordLocator.crop(line: top, pad: 0.06), width: 1400, height: 1000), width: 1400, height: 1000)
+        let bottomArea = WordLocator.normalized(WordLocator.pixels(WordLocator.crop(line: bottom, pad: 0.06), width: 1400, height: 1000),
+                                                width: 1400, height: 1000)
+        let topY = WordLocator.centre(of: top, in: topArea), bottomY = WordLocator.centre(of: bottom, in: bottomArea)
+        #expect(topY < 400)
+        #expect(bottomY > 600)
+        // A hit at the crop's centre (a neighbouring line) and one on the line itself.
+        func reply(_ y: Double) -> String { #"[{"bbox_2d":[400,450,600,550]},{"bbox_2d":[100,\#(Int(y) - 40),300,\#(Int(y) + 40)]}]"# }
+        let calls = Calls()
+        calls.stub { prompt in
+            prompt.contains("keyed by line number") ? (200, edges) : (200, reply(prompt.contains("plants") ? topY : bottomY))
+        }
+        let flags = [DoubtFlag(line: 0, tokens: 2..<3, reason: .unclear), DoubtFlag(line: 2, tokens: 2..<3, reason: .unclear)]
+        let located = try await WordLocator(session: StubProtocol.session).boxes(for: flags, page: Self.threeLines, image: image, lines: [:])
+        #expect(close(located.doubts[0], WordLocator.mapped([100, Double(Int(topY) - 40), 300, Double(Int(topY) + 40)], from: topArea)))
+        #expect(close(located.doubts[1], WordLocator.mapped([100, Double(Int(bottomY) - 40), 300, Double(Int(bottomY) + 40)], from: bottomArea)))
+    }
+
+    @Test func ollamaModelsLeaveOutCloudModels() async throws {
+        StubProtocol.handler = { _ in
+            let tags = #"{"models":[{"name":"qwen3-vl:8b-instruct","size":6200000000},"#
+                + #"{"name":"gpt-oss:120b-cloud","remote_model":"gpt-oss:120b","remote_host":"https://ollama.com:443","size":384},"#
+                + #"{"name":"mirror:latest","remote_host":"https://ollama.com:443"},{"name":"other:cloud"}]}"#
+            return (200, Data(tags.utf8))
+        }
+        #expect(try await OllamaReader(session: StubProtocol.session).models().map(\.name) == ["qwen3-vl:8b-instruct"])
+
+        let calls = Calls()
+        calls.stub { _ in (200, "text") }
+        await #expect(throws: ReaderError.unavailable("gpt-oss:120b-cloud runs in Ollama's cloud; Nib only sends pages to local models")) {
+            try await OllamaReader(model: "gpt-oss:120b-cloud", session: StubProtocol.session).read(image: self.image, prompt: "p", attachments: [])
+        }
+        #expect(calls.bodies.isEmpty, "no request sent")
     }
 
     @Test func lineRepliesAreValidatedNotRepaired() {
@@ -110,6 +203,9 @@ extension HTTPReaderTests {
         #expect(WordLocator.parseLines(#"{"1":[50,100,600,200],"2":[],"3":[50,500,400,600]}"#, count: 3)?[1] == .some(nil))
         #expect(WordLocator.parseLines(#"{"1":[50,100,600,200],"2":[50,300,500,400]}"#, count: 3) == nil, "count mismatch")
         #expect(WordLocator.parseLines(#"{"0":[50,100,600,200],"1":[],"2":[]}"#, count: 3) == nil, "keys must be 1...count")
+        #expect(WordLocator.parseLines(Self.keyed.dropLast() + #","4":[50,700,400,800]}"#, count: 3) == nil, "no keys beyond count")
+        #expect(WordLocator.parseLines(#"[{"bbox_2d":[50,100,600,200],"label":"1"},{"bbox_2d":[],"label":"2"},{"bbox_2d":[],"label":"3"},"#
+            + #"{"bbox_2d":[],"label":"4"}]"#, count: 3) == nil, "no labels beyond count")
         #expect(WordLocator.parseLines(#"{"1":[50,100,1200,200],"2":[],"3":[]}"#, count: 3) == nil, "outside 0-1000")
         #expect(WordLocator.parseLines(#"{"1":[600,100,50,200],"2":[],"3":[]}"#, count: 3) == nil, "x1 < x2")
         #expect(WordLocator.parseLines(#"{"1":[50,100,600],"2":[],"3":[]}"#, count: 3) == nil, "four numbers")
@@ -120,6 +216,28 @@ extension HTTPReaderTests {
         #expect(!WordLocator.collapsed(even(8)))
         #expect(WordLocator.collapsed(even(9)))
         #expect(!WordLocator.collapsed(staggered))
+    }
+
+    @Test func aPageOfFullWidthLinesIsNotCollapsedButAnEvenTilingIs() {
+        // Healthy: 20 full-width lines on one x-range (as on a dense prose page), spaced by the ink: headings, blank
+        // lines, tall and short writing.
+        let steps: [Double] = [40, 37, 44, 70, 36, 41, 38, 46, 35, 80, 42, 37, 45, 39, 72, 36, 43, 40, 47]
+        var y = 30.0, healthy: [[Double]] = [[53, y, 948, y + 32]]
+        for s in steps {
+            y += s
+            let x2: Double = 948 + Double(Int(y) % 2), y2: Double = y + 28 + Double(Int(y) % 9)
+            healthy.append([53, y, x2, y2])
+        }
+        #expect(!WordLocator.collapsed(healthy))
+        // Collapsed: the same x-range tiled at one step, give or take a unit of rounding.
+        let tiled = (0..<24).map { i -> [Double] in
+            let top = Double(i * 41 + i % 2)
+            return [53, top, 948, top + 40]
+        }
+        #expect(WordLocator.collapsed(tiled))
+        // An even run broken by a real gap every few lines is ink, not a tiling.
+        let runs = (0..<24).map { i -> [Double] in let top = Double(i * 41 + (i / 6) * 30); return [53, top, 948, top + 41] }
+        #expect(!WordLocator.collapsed(runs))
     }
 
     @Test func wordRepliesKeepTheBoxNearestTheMiddleLine() {
