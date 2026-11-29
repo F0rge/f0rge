@@ -17,9 +17,9 @@ public struct OllamaReader: Reader {
     public var name: String { model }
 
     /// A bounded context so the KV cache stays small next to a ~19 GB model (Gemma 4 allows 262K, which Ollama may
-    /// otherwise size by memory). A read is the profile prompt with up to three example transcripts (a few thousand
-    /// tokens), up to five images at Gemma 4's largest image budget (~1K tokens each) plus crops, and a page of reply.
-    static let contextTokens = 16384
+    /// otherwise size by memory): 16K covers the prompt, example transcripts, a page of reply and about eight images
+    /// (~1K tokens each at Gemma 4's largest image budget); more example pages or crops grow it, up to 32K.
+    static func contextTokens(images: Int) -> Int { min(32768, max(16384, 8192 + 1024 * images)) }
     /// Unload the model soon after the last page instead of holding ~20 GB; pages read back to back keep it loaded.
     static let keepAlive = "3m"
 
@@ -27,15 +27,21 @@ public struct OllamaReader: Reader {
         let images = try await ReaderImages.withCopies(of: image, attachments) { _, copies in try copies.map(HTTP.base64) }
         let body: [String: Any] = [
             "model": model, "stream": false, "think": false, "keep_alive": Self.keepAlive,
-            "options": ["temperature": 0, "num_ctx": Self.contextTokens],
+            "options": ["temperature": 0, "num_ctx": Self.contextTokens(images: images.count)],
             "messages": [["role": "user", "content": prompt, "images": images]],
         ]
         let request = try HTTP.post(baseURL.appending(path: "api/chat"), body), session = session
         let (data, response) = try await OllamaQueue.shared.run { try await HTTP.send(request, session, "Ollama") }
         if response.statusCode == 404 { throw ReaderError.unavailable("Ollama has no model \(model)") }
         try HTTP.check(response, data, "Ollama")
-        struct Reply: Decodable { struct Message: Decodable { var content: String }; var message: Message }
-        return try HTTP.decode(Reply.self, data, "Ollama").message.content
+        struct Reply: Decodable {
+            struct Message: Decodable { var content: String }
+            var message: Message, done_reason: String?
+        }
+        let reply = try HTTP.decode(Reply.self, data, "Ollama")
+        // Hitting the context limit cuts the reading short; never save a truncated page as a normal reading.
+        if reply.done_reason == "length" { throw ReaderFailure("\(model)'s answer was cut off") }
+        return reply.message.content
     }
 
     /// `.running(version:)` when the server answers, otherwise `.offline`.

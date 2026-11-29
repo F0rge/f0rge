@@ -60,6 +60,16 @@ final class StubProtocol: URLProtocol {
         #expect(message?["content"] as? String == "Transcribe")
     }
 
+    @Test func ollamaRefusesACutOffReading() async throws {
+        StubProtocol.handler = { _ in (200, Data(#"{"message":{"role":"assistant","content":"• Water"},"done_reason":"length"}"#.utf8)) }
+        await #expect(throws: ReaderFailure.self) {
+            try await OllamaReader(session: StubProtocol.session).read(image: self.image, prompt: "p", attachments: [])
+        }
+        #expect(OllamaReader.contextTokens(images: 2) == 16384)
+        #expect(OllamaReader.contextTokens(images: 14) == 22528)
+        #expect(OllamaReader.contextTokens(images: 40) == 32768)
+    }
+
     @Test func ollamaGetsMetadataFreeDownscaledCopies() async throws {
         let photo = try Synthetic.writePhotoWithLocation()
         defer { Synthetic.remove(photo) }
