@@ -55,7 +55,7 @@ enum PhotoImport {
         }
     }
 
-    /// Where a line's start mark sits, from the line's band or boxed words.
+    /// Where a line's start mark sits, from the line's band.
     // ponytail: the left 22 % of the page at the line's height; a mark indented further is cut off. "Choose on Page…" would fix it.
     static func markRect(line band: NormalizedRect) -> NormalizedRect {
         let pad = band.height * 0.3

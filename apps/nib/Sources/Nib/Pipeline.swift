@@ -132,6 +132,7 @@ extension AppModel {
                 outputs[p.id] = []
                 boxCache[p.id] = nil
                 freshBoxes.remove(p.id)
+                markRects[p.id] = nil
                 corrections.removeAll { $0.pageID == p.id }
                 if let i = pages.firstIndex(where: { $0.id == p.id }) { pages[i] = p }
                 let saved = p

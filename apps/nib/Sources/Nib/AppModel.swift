@@ -99,6 +99,8 @@ final class AppModel {
     var boxCache: [PageID: [WordBox]] = [:]
     /// Pages whose boxes this launch's code computed.
     var freshBoxes: Set<PageID> = []
+    /// Line-start mark crops located this launch, by page and line.
+    var markRects: [PageID: [Int: NormalizedRect]] = [:]
 
     // Days and Glossary
     var selectedDayID: String?
@@ -622,12 +624,17 @@ final class AppModel {
         return result
     }
 
-    /// Where a line's start mark is on its page photo, from the stored word boxes or line band.
-    func markRect(page: PageID, line: Int) async -> NormalizedRect? {
-        if boxCache[page] == nil { boxCache[page] = (try? await services?.store.wordBoxes(for: page)) ?? [] }
-        let boxes = boxCache[page] ?? []
-        let band = boxes.first { $0.line == line && $0.text.isEmpty }?.rect ?? WordBoxAlignment.union(boxes.filter { $0.line == line }.map(\.rect))
-        return band.map(PhotoImport.markRect(line:))
+    /// Where a line's start mark is on its page photo: the start of the line's band, located afresh by `WordLocator`
+    /// (never a stored box, which older code may have guessed). nil when the line cannot be placed. Cached per launch.
+    func markRect(page id: PageID, line: Int) async -> NormalizedRect? {
+        if let rect = markRects[id]?[line] { return rect }
+        guard let services, let page = page(id), let url = imageURL(page) else { return nil }
+        let parsed = ParsedPage(parsing: pageText(page), profile: profile)
+        let flag = DoubtFlag(line: line, tokens: 0..<0, reason: .unknownSignifier)
+        guard let band = await WordLocator(detector: services.detector).boxes(for: [flag], page: parsed, image: url).first??.rect else { return nil }
+        let rect = PhotoImport.markRect(line: band)
+        markRects[id, default: [:]][line] = rect
+        return rect
     }
 
     func newSignifierFromUnknown() {
