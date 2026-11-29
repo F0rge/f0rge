@@ -17,7 +17,7 @@ public struct WordLocator: Sendable {
         let tokenBoxes = WordBoxAlignment.tokenBoxes(page: page, words: words)
         let bands = WordBoxAlignment.lineBands(tokenBoxes: tokenBoxes)
         let ink: [InkLayout.Line?] = await Task.detached(priority: .userInitiated) {
-            guard let cg = try? PageImaging.load(image) else { return [] }
+            guard let cg = try? PageImaging.load(image, maxEdge: InkLayout.workingEdge) else { return [] }
             return InkLayout(image: cg).lines(page: page, visionBands: bands, tokenBoxes: tokenBoxes)
         }.value
         return flags.map { flag in
