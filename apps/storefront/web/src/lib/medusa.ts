@@ -1,5 +1,6 @@
 import "server-only";
 import { formatCustomerPrice, isZarCurrency } from "./order-money";
+import { publicComponentDimensions, type ComponentDimensions } from "./product-dimensions";
 import { offerLive } from "./made-to-order";
 import { materialSample } from "./material-samples";
 import { selectedImages, variantChoices } from "./product-variants";
@@ -44,6 +45,8 @@ export type MedusaVariant = {
   metadata?: {
     suitable_image_urls?: string[] | string;
     dimensions_cm?: DimensionsCm | null;
+    component_dimensions_cm?: ComponentDimensions[] | null;
+    colour_name?: string | null;
     lead_time_days?: number | string;
     care_instructions?: string;
     made_to_order_offer?: MadeToOrderOffer | null;
@@ -177,6 +180,8 @@ function publicProduct(product: StoreProduct): StoreProduct {
       metadata: {
         suitable_image_urls: variant.metadata?.suitable_image_urls,
         dimensions_cm: variant.metadata?.dimensions_cm,
+        component_dimensions_cm: publicComponentDimensions(variant.metadata?.component_dimensions_cm),
+        colour_name: typeof variant.metadata?.colour_name === "string" ? variant.metadata.colour_name.trim() : undefined,
         lead_time_days: variant.metadata?.lead_time_days,
         care_instructions: variant.metadata?.care_instructions,
         made_to_order_offer: variant.metadata?.storefront_made_to_order_offer as MadeToOrderOffer | null | undefined,

@@ -1,7 +1,7 @@
 import { ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
 import { fitPhoto, type FitPhoto } from "@/lib/fit-photos";
-import type { Measurement } from "@/lib/product-dimensions";
+import { centimetreMeasurements, type ComponentDimensions, type Measurement } from "@/lib/product-dimensions";
 import styles from "./dimensions-fit.module.css";
 
 const axisLabel = { diameter: "Diameter", width: "Width", height: "Height", depth: "Depth", length: "Length" };
@@ -80,14 +80,15 @@ function AnnotatedPhoto({ photo, title, horizontal, height, circumference, onErr
   </figure>;
 }
 
-export function DimensionsFit({ title, sku, gallery, measurements }: {
+export function DimensionsFit({ title, sku, gallery, measurements, components }: {
   title: string;
   sku?: string | null;
   gallery: string[];
   measurements: Measurement[];
+  components?: ComponentDimensions[] | null;
 }) {
   const [failedPhoto, setFailedPhoto] = useState<string>();
-  if (!measurements.length) return null;
+  if (!measurements.length && !components?.length) return null;
   const diameter = measurements.find(({ axis }) => axis === "diameter");
   const width = measurements.find(({ axis }) => axis === "width");
   const height = measurements.find(({ axis }) => axis === "height");
@@ -95,20 +96,27 @@ export function DimensionsFit({ title, sku, gallery, measurements }: {
   const summary = horizontal ?? height ?? measurements[0];
   const circumference = diameter && `≈ ${(Math.PI * diameter.value).toFixed(1)} ${diameter.unit}`;
   const photo = fitPhoto(sku, gallery);
-  const annotate = photo && photo.url !== failedPhoto && (horizontal || height) && !measurements.some(({ axis }) => axis === "length");
+  const annotate = !components?.length && photo && photo.url !== failedPhoto && (horizontal || height) && !measurements.some(({ axis }) => axis === "length");
 
   return <details open data-dimensions-fit className={styles.panel}>
     <summary>
       <span>Dimensions &amp; fit</span>
-      <span className={styles.summaryValue}>{amount(summary)} {axisSummary[summary.axis]}</span>
+      <span className={styles.summaryValue}>{components?.length ? components.length + (components.length === 1 ? " piece" : " pieces") : `${amount(summary)} ${axisSummary[summary.axis]}`}</span>
       <ChevronDown aria-hidden="true" size={16} className={styles.chevron} />
     </summary>
     {annotate && <AnnotatedPhoto photo={photo} title={title} horizontal={horizontal} height={height} circumference={circumference} onError={setFailedPhoto} />}
-    <dl className={styles.measurements} aria-label={sku ? `Measurements for SKU ${sku}` : "Measurements"}>
+    {components?.length ? components.map((component, index) => <section key={index} className="mt-3">
+      <h3 className="text-sm font-medium">{component.label}</h3>
+      <dl className={styles.measurements} aria-label={`Measurements for ${component.label}`}>
+        {centimetreMeasurements(component).map(measurement => <div key={measurement.axis}>
+          <dt>{axisLabel[measurement.axis]}</dt><dd>{amount(measurement)}</dd>
+        </div>)}
+      </dl>
+    </section>) : <dl className={styles.measurements} aria-label={sku ? `Measurements for SKU ${sku}` : "Measurements"}>
       {measurements.map((measurement) => <div key={measurement.axis}>
         <dt>{axisLabel[measurement.axis]}</dt><dd>{amount(measurement)}</dd>
       </div>)}
       {circumference && <div><dt>Calculated circumference</dt><dd>{circumference}</dd></div>}
-    </dl>
+    </dl>}
   </details>;
 }

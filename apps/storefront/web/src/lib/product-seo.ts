@@ -226,6 +226,7 @@ function variantProduct(
   const sku = publicText(variant.sku);
   const images = publicImages(product, variant, canonicalUrl);
   const material = publicText(variant.material || product.material);
+  const colour = publicText(variant.metadata?.colour_name);
   const offers = variantOffer(variant, url.href, sku);
   return {
     "@type": "Product",
@@ -236,6 +237,7 @@ function variantProduct(
     ...(description ? { description } : {}),
     ...(images.length ? { image: images } : {}),
     ...(material ? { material } : {}),
+    ...(colour ? { color: colour } : {}),
     ...properties,
     ...dimensions,
     ...(additionalProperty.length ? { additionalProperty } : {}),

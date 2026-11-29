@@ -185,6 +185,12 @@ describe("product structured data", () => {
     expect(productMeasurementMeta(product)).toEqual({ width_cm: 135, depth_cm: 38, height_cm: 45 });
   });
 
+  it("publishes the SKU colour when there is no colour option", () => {
+    expect(schema()).not.toHaveProperty("color");
+    expect(schema({ ...product, variants: [{ ...variant, metadata: { colour_name: "Ivory and brushed gold" } }] }).color)
+      .toBe("Ivory and brushed gold");
+  });
+
   it("preserves finish properties and publishes only the known axes for each SKU", () => {
     const finishes = ["Gold", "Silver", "Black"];
     const measurements = [
@@ -276,7 +282,7 @@ describe("product structured data", () => {
       ...product,
       options: [{ id: "finish", title: "Colour" }],
       variants: [
-        { ...variant, options: choices("Natural") },
+        { ...variant, options: choices("Natural"), metadata: { ...variant.metadata, colour_name: "Natural with gold" } },
         { ...variant, id: "variant_linden_ash", sku: "LINDEN-ASH", options: choices("Grey"),
           calculated_price: { calculated_amount: 4499, currency_code: "zar" }, inventory_quantity: 0,
           images: [{ id: "img_ash", url: ashImage }], metadata: { made_to_order_offer: offer() } },

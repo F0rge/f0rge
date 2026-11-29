@@ -1,10 +1,32 @@
-import type { MedusaVariant, StoreProduct } from "./medusa";
+import type { DimensionsCm, MedusaVariant, StoreProduct } from "./medusa";
 
 type Axis = "width" | "depth" | "height" | "diameter" | "length";
 export type Measurement = { axis: Axis; value: number; unit: "cm" | "mm" };
 
 function positive(value: number | null | undefined): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+const measuredAxes = ["diameter", "width", "depth", "height"] as const;
+export type ComponentDimensions = { label: string } & Partial<DimensionsCm>;
+
+export function centimetreMeasurements(dimensions: Partial<DimensionsCm>): Measurement[] {
+  return measuredAxes.flatMap(axis => {
+    const value = dimensions[axis];
+    return positive(value) ? [{ axis, value, unit: "cm" as const }] : [];
+  });
+}
+
+/** Only the component label and its verified, positive axes belong in the public product. */
+export function publicComponentDimensions(value: unknown): ComponentDimensions[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(component => {
+    if (!component || typeof component.label !== "string") return [];
+    const label = component.label.trim();
+    const axes = centimetreMeasurements(component);
+    if (!label || !axes.length) return [];
+    return [{ label, ...Object.fromEntries(axes.map(({ axis, value }) => [axis, value])) }];
+  });
 }
 
 /** Older records publish a full L × W × H tuple. Keep its axes and units as supplied. */
@@ -19,14 +41,9 @@ function legacyValues(product: StoreProduct, variant?: MedusaVariant) {
 }
 
 export function publishedDimensions(product: StoreProduct, variant?: MedusaVariant): Measurement[] {
+  if (variant?.metadata?.component_dimensions_cm?.length) return [];
   const measured = variant?.metadata?.dimensions_cm;
-  if (measured) {
-    const axes = ["diameter", "width", "depth", "height"] as const;
-    return axes.flatMap((axis) => {
-      const value = measured[axis];
-      return positive(value) ? [{ axis, value, unit: "cm" as const }] : [];
-    });
-  }
+  if (measured) return centimetreMeasurements(measured);
   const unit = product.metadata?.dimension_unit;
   if (unit !== "cm" && unit !== "mm") return [];
   const legacy = legacyValues(product, variant);
@@ -40,7 +57,7 @@ export function publishedDimensions(product: StoreProduct, variant?: MedusaVaria
 /** Preserve the old visible size text when its unit cannot support a measurement guide. */
 export function unqualifiedLegacySize(product: StoreProduct, variant?: MedusaVariant): string | null {
   const unit = product.metadata?.dimension_unit;
-  if (variant?.metadata?.dimensions_cm || unit === "cm" || unit === "mm") return null;
+  if (variant?.metadata?.component_dimensions_cm?.length || variant?.metadata?.dimensions_cm || unit === "cm" || unit === "mm") return null;
   const legacy = legacyValues(product, variant);
   return legacy ? [Object.values(legacy).join(" × "), unit].filter(Boolean).join(" ") : null;
 }
