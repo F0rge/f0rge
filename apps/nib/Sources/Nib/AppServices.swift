@@ -1,0 +1,195 @@
+import Foundation
+import NibCore
+
+/// The one composition root: the SQLite library with Vision and the readers chosen in Settings.
+/// Debug builds can swap in the in-memory sample library with `-NibDemo`.
+struct AppServices: Sendable {
+    var store: any PageStore
+    var location: LibraryLocation
+    var detector: any WordBoxDetector
+    /// The readers for the current settings and the providers available now; nil when none is. Called for every
+    /// page, so a settings change applies to the next read.
+    var readers: @Sendable (_ available: (Provider) -> Bool) -> Readers?
+    /// Photos to push through Import on launch: `-NibImport <file or folder>`, or the demo's own.
+    var launchImports: [URL] = []
+    /// Delete launch imports once copied (the demo's generated photos).
+    var launchImportsAreTemporary = false
+
+    var images: ImageLibrary { ImageLibrary(location: location) }
+
+    /// `-NibLibrary <folder>` opens that folder instead of `~/Library/Application Support/Nib`.
+    static func make() async throws -> AppServices {
+        #if DEBUG
+        if let demo = Demo.requested { return try await demo.services() }
+        #endif
+        var location = LibraryLocation.default
+        if let path = UserDefaults.standard.string(forKey: "NibLibrary") {
+            // Created and standardized up front: ImageLibrary's folder guard compares standardized paths,
+            // and standardizing drops /private only from paths that exist.
+            let folder = URL(filePath: (path as NSString).expandingTildeInPath, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            location = LibraryLocation(folder: folder.standardizedFileURL)
+        } else if let id = Bundle.main.bundleIdentifier {
+            try JournalRename.moveLibrary(in: .applicationSupportDirectory)
+            JournalRename.copySettings(into: id)
+        }
+        let imports = UserDefaults.standard.string(forKey: "NibImport").map { [URL(filePath: ($0 as NSString).expandingTildeInPath)] } ?? []
+        return AppServices(store: try SQLiteStore(url: location.database), location: location, detector: VisionWordBoxDetector(),
+                           readers: { ReaderSettings.readers(available: $0) }, launchImports: imports)
+    }
+}
+
+/// The main and second reader for one page.
+struct Readers: Sendable {
+    var main: any Reader
+    var second: (any Reader)?
+    var mainProvider: Provider
+    var secondProvider: Provider?
+}
+
+enum Provider: String, CaseIterable, Sendable {
+    case claude, codex, ollama, openRouter
+
+    var title: String {
+        switch self {
+        case .claude: "Claude"
+        case .codex: "Codex"
+        case .ollama: "Ollama"
+        case .openRouter: "OpenRouter"
+        }
+    }
+}
+
+/// Reader choices in UserDefaults; Settings binds the same keys with @AppStorage.
+enum ReaderSettings {
+    static let main = "reader.main"
+    static let second = "reader.second"
+    /// "subscription" (Claude Code CLI) or "apiKey".
+    static let claudeMode = "reader.claudeMode"
+    static let claudeModel = "reader.claudeModel"
+    static let claudeFallback = "reader.claudeFallback"
+    static let none = "none"
+    static let defaultOllamaModel = "gemma4:31b-it-qat"
+
+    static func ollamaModel(_ role: ReaderRole) -> String { "reader.\(role.rawValue).ollamaModel" }
+    static func openRouterModel(_ role: ReaderRole) -> String { "reader.\(role.rawValue).openRouterModel" }
+
+    static var usesClaudeKey: Bool { UserDefaults.standard.string(forKey: claudeMode) == "apiKey" }
+
+    /// Main defaults to Claude; the second reader defaults to `none` (Off), since a local model can fill a Mac's memory.
+    static func provider(_ role: ReaderRole) -> Provider? {
+        let raw = UserDefaults.standard.string(forKey: role == .main ? main : second)
+        switch role {
+        case .main: return raw.flatMap(Provider.init) ?? .claude
+        case .second: return raw.flatMap(Provider.init)
+        }
+    }
+
+    static func reader(_ provider: Provider, role: ReaderRole) -> any Reader {
+        let d = UserDefaults.standard
+        switch provider {
+        case .claude:
+            guard usesClaudeKey else { return ClaudeCLIReader() }
+            return AnthropicAPIReader(model: d.string(forKey: claudeModel).flatMap { $0.isEmpty ? nil : $0 } ?? AnthropicAPIReader.defaultModel,
+                                      serverSideFallback: d.bool(forKey: claudeFallback))
+        case .codex: return CodexCLIReader()
+        // A fallback reader takes the model set for the other role when its own role has none.
+        case .ollama: return OllamaReader(model: model(ollamaModel, role) ?? defaultOllamaModel)
+        case .openRouter: return OpenRouterReader(model: model(openRouterModel, role) ?? "")
+        }
+    }
+
+    private static func model(_ key: (ReaderRole) -> String, _ role: ReaderRole) -> String? {
+        [role, role == .main ? .second : .main].compactMap { UserDefaults.standard.string(forKey: key($0)) }.first { !$0.isEmpty }
+    }
+
+    /// See `ReaderPick`: unavailable chosen readers fall back to signed-in Codex, Claude, then OpenRouter (key and model set).
+    static func readers(available: (Provider) -> Bool) -> Readers? {
+        guard let pick = ReaderPick.choose(main: provider(.main)!, second: provider(.second), fallbacks: [.codex, .claude, .openRouter],
+                                           available: { available($0) && ($0 != .openRouter || model(openRouterModel, .main) != nil) })
+        else { return nil }
+        return Readers(main: reader(pick.main, role: .main), second: pick.second.map { reader($0, role: .second) },
+                       mainProvider: pick.main, secondProvider: pick.second)
+    }
+}
+
+#if DEBUG
+/// `-NibDemo sample|empty|error|slow|import` opens an in-memory library seeded with invented pages.
+enum Demo: String {
+    case sample, empty, error, slow, `import`
+
+    struct LoadError: LocalizedError {
+        var errorDescription: String? { "The library could not be opened." }
+    }
+
+    /// A snapshot run without `-NibDemo` walks the sample library.
+    static var requested: Demo? {
+        let d = UserDefaults.standard
+        guard let raw = d.string(forKey: "NibDemo") ?? (d.string(forKey: "NibSnapshot") == nil ? nil : "sample") else { return nil }
+        return Demo(rawValue: raw) ?? .sample
+    }
+
+    func services() async throws -> AppServices {
+        switch self {
+        case .error: throw LoadError()
+        case .slow: try await Task.sleep(for: .seconds(4))
+        default: break
+        }
+        let location = LibraryLocation(folder: FileManager.default.temporaryDirectory.appending(path: "NibSample", directoryHint: .isDirectory))
+        try FileManager.default.createDirectory(at: location.images, withIntermediateDirectories: true)
+
+        let store = InMemoryPageStore()
+        var boxes: [String: [WordBox]] = [:]
+        var imports: [URL] = []
+        if self != .empty {
+            boxes = try await Sample.seed(store, location: location)
+            if self == .import {
+                for (i, page) in Sample.importPages.enumerated() {
+                    let url = location.folder.appending(path: "incoming-\(i + 1).png")
+                    _ = try PlaceholderPage.render(page.truth, to: url, seed: 50 + i)
+                    imports.append(url)
+                }
+            }
+        }
+        let main = FakeReader(name: "Claude", delay: .seconds(1.5), failures: 0) { _ in Sample.genericMain }
+        // The second reader starts offline for one read so Import shows the offline state and Retry.
+        let second = FakeReader(name: "Gemma", delay: .seconds(2.5), failures: self == .import ? 1 : 0) { _ in Sample.genericSecond }
+        return AppServices(store: store, location: location, detector: FakeDetector(boxes: boxes),
+                           readers: { _ in Readers(main: main, second: second, mainProvider: .claude, secondProvider: .ollama) },
+                           launchImports: imports, launchImportsAreTemporary: true)
+    }
+}
+
+/// A reader that answers from canned synthetic text, optionally offline for its first reads.
+actor FakeReader: Reader {
+    nonisolated let name: String
+    private let delay: Duration
+    private var failures: Int
+    private let text: @Sendable (String) -> String
+
+    init(name: String, delay: Duration, failures: Int, text: @escaping @Sendable (String) -> String) {
+        self.name = name
+        self.delay = delay
+        self.failures = failures
+        self.text = text
+    }
+
+    func read(image: URL, prompt: String, attachments: [URL]) async throws -> String {
+        try await Task.sleep(for: delay)
+        if failures > 0 {
+            failures -= 1
+            throw ReaderError.unavailable("\(name) is offline")
+        }
+        return text(image.lastPathComponent)
+    }
+}
+
+/// Word boxes recorded when the placeholder pages were drawn, keyed by file name; Vision for anything else.
+struct FakeDetector: WordBoxDetector {
+    var boxes: [String: [WordBox]]
+    func detect(image: URL) async throws -> [WordBox] {
+        if let known = boxes.first(where: { image.lastPathComponent.hasSuffix($0.key) }) { return known.value }
+        return try await VisionWordBoxDetector().detect(image: image)
+    }
+}
+#endif

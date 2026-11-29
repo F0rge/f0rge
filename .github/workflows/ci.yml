@@ -149,10 +149,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: bash apps/journal/scripts/swift.sh --version
-      - run: bash apps/journal/scripts/swift.sh build
-      - run: bash apps/journal/scripts/swift.sh test
-      - run: bash apps/journal/scripts/bundle.sh # catches a broken bundle script
+      - run: bash apps/nib/scripts/swift.sh --version
+      - run: bash apps/nib/scripts/swift.sh build
+      - run: bash apps/nib/scripts/swift.sh test
+      - run: bash apps/nib/scripts/bundle.sh # catches a broken bundle script
 
   image:
     name: image (${{ matrix.app }})

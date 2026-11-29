@@ -1,0 +1,152 @@
+# Nib: transcribe a handwritten bullet journal on the Mac
+
+Brief for P-008. Status: approved by Leo on 2026-11-28 after the grilling session and the clickable mockup. All names and project terms in examples are invented; no journal content is committed.
+
+## Problem Statement
+
+I keep a daily bullet journal in messy English cursive (about 500 pages, about two new pages a week). I want a digital copy I can search. Scanning is a chore, and every model I tested misreads my handwriting without saying when it is unsure.
+
+## Solution
+
+A personal macOS app, Nib, with three panes (sidebar, list, editor), styled with GitHub Primer's visual language.
+
+1. Photograph a spread with the iPhone straight into the app (Continuity Camera), or drop in a folder.
+2. The app splits it into pages, and two models read each page.
+3. Words the readers disagree on, or mark as unclear, are highlighted. I click one, pick a reading or type my own, and press Done.
+4. Corrections feed a glossary of my recurring names, projects and acronyms, each with the misreadings it has had. Readers see it next time; known misreadings are caught or fixed after reading; glossary words link to every day that mentions them.
+5. Pages become one note per journal day, searchable, with the page photo attached.
+
+Everything stays on the Mac: a SQLite database plus the photos in the app's folder.
+
+## User Stories
+
+1. As the journal owner, I want to take a photo with my iPhone from inside the app, so that pages land in the app at full resolution.
+2. As the journal owner, I want to drop a folder of photos onto the app, so that I can import the backlog in one go.
+3. As the journal owner, I want spreads split into pages and straightened automatically, with a manual fix, so that each page is read on its own.
+4. As the journal owner, I want a long import to keep running and resume after I quit, so that the backlog runs unattended.
+5. As the journal owner, I want two readers per page, so that disagreements point at likely mistakes.
+6. As the journal owner, I want to choose the readers from Ollama, OpenRouter, Codex and Claude, so that I can trade cost, privacy and quality.
+7. As the journal owner, I want my signifiers and line breaks kept, so that task states are not lost.
+8. As the journal owner, I want impossible dates flagged, so that "month 17" is caught.
+9. As the journal owner, I want to fix a highlighted word with one click, or by typing, so that review is fast.
+10. As the journal owner, I want to see the page photo beside the transcript, so that I can check against the ink.
+11. As the journal owner, I want a "To review" list with counts, so that I can work through the backlog in sittings.
+12. As the journal owner, I want glossary suggestions from my corrections that I approve or dismiss, so that the same misreads happen less often.
+13. As the journal owner, I want one note per day, searchable, so that I can find anything I wrote.
+14. As the journal owner, I want monthly review and undated pages kept as their own notes, so that nothing is dropped.
+15. As the journal owner, I want to export a day or a notebook as PDF, so that I can keep a copy outside the app.
+16. As someone who journals differently, I want to edit signifiers and the date format, so that the app follows my notation.
+17. As the journal owner, I want the transcript to be plain text I click and type into, with no buttons on each line; a yellow word opens a small box where I click it, holding the word to edit, Accept (↵) and the other reader's version, and it moves straight on to the next yellow word; Accept all settles the rest, so that a clean page takes seconds.
+18. As the journal owner, I want a small set of Mac-standard shortcuts, all listed in the app's menus, so that I never need the mouse:
+    - ↩ accept, ⌥↩ the other reading, ⇥ / ⇧⇥ next or previous word, ⇧⌘↩ accept all;
+    - ⌘↩ done and open the next page, ⌘] / ⌘[ next or previous page;
+    - ⇧⌘K add comment, ⌥⌘I show or hide the photo, ⌘Z undo;
+    - esc closes whatever is open: the word box, a comment, or editing a line.
+19. As the journal owner, I want to comment on a line (⇧⌘K, or the icon shown only on the line I am in; esc cancels, ⌘↩ saves) or on a day, so that I can add context or follow-ups without changing what I wrote.
+20. As the journal owner, I want all open and migrated tasks across days in one list, with how often each was migrated, so that I can see what keeps slipping.
+21. As the journal owner, I want each glossary word to list every day that mentions it, so that I can follow a person or project through the journal.
+22. As the journal owner, I want to choose per glossary word whether a known misreading is highlighted or fixed silently, so that unambiguous fixes cost no attention and ambiguous ones stay visible.
+23. As the journal owner, I want every yellow word boxed on the page photo, and clicking a yellow word (or its box) to show a magnified view of that word, so that I can see the ink I'm judging without hunting for it.
+
+## Implementation Decisions
+
+- **New ADR first:** Apple-platform apps use SwiftUI and may use local SQLite. They have no Host, so P-006 and P-016 do not apply. They follow Primer through its design tokens, because P-026's "actual Primer" components exist only for React. Marrow is not touched.
+- **Placement:** Nx project `nib` at `apps/nib`, tagged `platform:swift`. CI builds and tests on a macOS runner. No CD.
+- **App:** macOS SwiftUI, run from my own build. Not sandboxed, because the Codex and Claude readers start their command-line tools.
+- **Storage:** SQLite for pages, transcripts, corrections, glossary and profile. Original photos and page crops are files in the app's folder. No server and no sync. Before a schema migration the store backs itself up.
+- **Capture:** Continuity Camera plus folder import. Stills only. Readers get metadata-free JPEG page crops of about 2000 px.
+- **Readers:** one interface with four adapters (Ollama, OpenRouter with its key in the Keychain, Codex CLI, Claude CLI). Defaults: Claude main, Gemma 4 31B second. Output is plain text in the profile's conventions, parsed by the app.
+- **Accounts (Settings › Readers):** the app never stores a subscription password or token itself.
+  - **Claude, subscription:** "Sign in…" runs `claude auth login --claudeai`. The browser opens and Claude Code keeps the session. The app reads `claude auth status --json` for status and reads pages with `claude -p`.
+  - **Claude, API key:** the key is pasted into the app and kept in the macOS Keychain.
+  - **Codex:** uses the existing ChatGPT login (`codex login`, checked with `codex login status`) and reads pages with `codex exec -i`.
+  - **OpenRouter:** API key, kept in the Keychain.
+  - **Ollama:** found at localhost:11434; the app shows its version and lets you pick an installed model.
+  - Each account shows Signed in / Not signed in / Waiting for browser / Running / No key.
+  - A reader that loses its sign-in goes "offline" and its pages retry once it is back.
+- **Settings tabs:**
+  - Readers: accounts, main and second reader with their model, reading toggles, number of example pages.
+  - Journal: signifiers (and which count as tasks), date format, page types, current notebook.
+  - Storage: library location, size, keep originals, Time Machine warning, export to Markdown or PDF, archive.
+- **Doubt:** reader disagreement, `[?]` marks and date rules. Self-reported confidence is not used.
+- **Glossary:** an entry is a term, a kind (person, project, acronym, quirk), the misreadings collected from my fixes, a mode ("highlight", the default, or "fix silently"), and an optional note. It is used in four places:
+  1. it goes in the reader prompt;
+  2. known misreadings are matched after reading;
+  3. a near-match (small edit distance) is flagged even when both readers agree;
+  4. its mentions become links between days.
+  Quirks (for example "11 looks like 77") become rules. A quirk fix on a date applies only when the fixed date is valid. The glossary only helps with recurring words. Ordinary one-off misreads are caught by reader disagreement and by sending the last 3 corrected pages to the main reader as examples. No fine-tuning.
+- **Word boxes:**
+  - Apple Vision text detection runs on each page, on the Mac and free.
+  - Its lines are aligned to transcript lines by reading order and fuzzy text, then its word boxes are mapped to transcript words.
+  - A doubtful word with no usable box gets one extra request to the main reader, asking only for that word's position on the page crop.
+  - If that fails too, the app shows the estimated line band.
+  - Tested on page 37: Vision boxed 10 of 15 doubtful words accurately and missed or merged about a quarter of the lines.
+  - Boxes are stored per word in SQLite. The zoom view crops the full-resolution original.
+- **Corrections:** every doubtful word is stored as one record:
+  - each reader's reading, the final word and the word box;
+  - how it was settled: accepted the main reading, chose the other reading, typed a new word, Accept All, or fixed silently by the glossary;
+  - when.
+  An edit to a plain line is stored as a before/after diff. Only corrections you actually looked at (accepted, chose, typed) feed worked examples. Glossary suggestions come only from typed words and chosen other readings. Accept All and silent fixes are recorded but never teach, because you didn't check them. Corrections can be undone (⌘Z).
+- **Mac conventions:**
+  - every command is in the menu bar with its shortcut;
+  - the toolbar holds the page title and its dates, with back/forward arrows at the leading edge;
+  - the photo is an inspector you toggle;
+  - the word box is a popover that points at its word;
+  - Done opens the next page, the way Mail opens the next message.
+  The app keeps Primer's colours and type.
+- **Panes (Review and Days):** sidebar, list, main pane, and a trailing pane (the photo in Review, comments in Days), following Apple's split view guidance and W3C's window-splitter pattern:
+  - 1-point dividers with a 9-point invisible grab area.
+  - Minimum and maximum widths for each pane. Sidebar 180–320, list 200–380, photo 240–560, comments 220–440.
+  - Dragging a pane below half its minimum snaps it shut. Dragging the divider back out reopens it.
+  - Double-click a divider to collapse or restore its pane.
+  - Dividers take keyboard focus: arrows resize, ⇧ for bigger steps, Enter collapses or restores, Home/End go to minimum/maximum.
+  - Every pane can also be toggled from the toolbar and the View menu: ⌃⌘S sidebar, ⌃⌘L list, ⌥⌘I photo or comments.
+  - Opening and closing panes is animated (about 0.2 s); dragging is not.
+  - Sizes and collapsed states are remembered per window. The sidebar collapses on its own when the window gets narrow, and is never hidden by default.
+  - In SwiftUI: NavigationSplitView for the sidebar and list, with column visibility and widths stored in SceneStorage; .inspector for the trailing pane.
+- **Signifiers:**
+  - **Model:** a signifier is a symbol, a name, a meaning, and example crops of your handwritten mark. The meaning is one of four:
+    - Task, with a state: open, done, moved, scheduled or cancelled. It feeds the Tasks view.
+    - Note.
+    - Modifier: it stacks before another mark, like a priority *.
+    - Sub-item: the line belongs to the line above, like ↳.
+
+    Readers get the symbol, its name and the example crops.
+  - **Discovery first:** readers write `¿` for a line-start mark they don't recognise. Repeated unknown marks gather as one "Unknown mark" row in Settings › Journal, with crops and a count. "Name It…" opens the sheet with the crops attached and a guessed symbol and meaning (an indented hook guesses Sub-item). "Update 7 past lines" relabels the lines that already used it. A one-off unknown mark is also shown in review as a yellow `¿`, whose word box offers "New signifier…".
+  - **Manual:** + opens the same sheet with no crops. "Choose on Page…" lets you draw a box round an example on any page. Symbols can be typed or picked from a palette (↳ → ○ • * ! ? ✓ < ~). A duplicate symbol is refused.
+  - **Edit and delete:** clicking a chip opens the sheet. Deleting turns that mark's lines into notes; nothing is silently dropped.
+  - **Evidence:** page 41 uses ↳ for sub-items seven times. Gemma wrote ">", which would have turned them into migrated tasks; OCRia wrote "1)".
+- **Comments:** anchored to a line or a day, stored in SQLite, never part of the transcript.
+- **Tasks:** derived from signifiers across days. Migrations are linked by matching text on later days.
+- **Style:** Primer's colours, type, buttons, labels and navigation list, built in SwiftUI. Primer has no SwiftUI library, so the app uses Primer's design tokens.
+- **Days:** split at date headings across pages. Each day note links the photo of every page it touches.
+
+## Testing Decisions
+
+- One pure core module, tested with fixtures from the sample pages: profile and transcript parsing, the disagreement diff, date rules, glossary suggestions, day assembly.
+- Reader adapters are tested against recorded responses and a stub CLI.
+- No Swift test prior art in the repo, so this project sets the pattern.
+
+## Testable outcomes
+
+1. A Continuity Camera photo of a spread becomes two pages in "To review".
+2. A word the readers disagree on is highlighted, and both readings are offered.
+3. A heading read as `03/17/2026` is flagged.
+4. A name I correct twice is suggested for the glossary, and once approved it is in the next main-reader prompt.
+5. A day spanning two pages becomes one note linked to both photos.
+6. With Ollama stopped, its pages show "offline" and retry when it is back.
+6b. Clicking a yellow word shows its magnified box from the original photo; a word Vision could not box still gets a box via the main reader or a line band.
+7. Loading, empty, error and success states exist for every screen (P-009).
+
+## Out of Scope
+
+Paperless or any server, sync, video capture, fine-tuning, an iPhone app, multiple users, App Store distribution.
+
+## Further Notes
+
+- **Evidence (2026-11-28):**
+  - OCRia-1 ignored instructions and dropped signifiers.
+  - Gemma 4 31B follows the profile but still swaps words.
+  - Claude read the full-resolution photo best.
+- **Sample pages** stay on Leo's Mac and are never committed.
+- **Risk:** with everything on the Mac, the journal copy is only as safe as the Mac's backup.
