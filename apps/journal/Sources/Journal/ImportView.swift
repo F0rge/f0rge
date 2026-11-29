@@ -63,7 +63,6 @@ struct ImportView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Primer.canvasDefault)
-        .navigationTitle("Import")
         // Continuity Camera (File › Import from iPhone) delivers here.
         .importsItemProviders([.image]) { [model] providers in
             for provider in providers {

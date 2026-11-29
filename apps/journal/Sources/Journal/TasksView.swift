@@ -53,7 +53,6 @@ struct TasksView: View {
         .frame(maxWidth: 980, maxHeight: .infinity, alignment: .topLeading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Primer.canvasDefault)
-        .navigationTitle("Tasks")
     }
 
     private func tasks(_ tab: Tab) -> [TrackedTask] {

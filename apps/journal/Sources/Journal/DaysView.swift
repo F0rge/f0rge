@@ -46,8 +46,6 @@ struct DayDetail: View {
             }
         }
         .background(Primer.canvasDefault)
-        .navigationTitle(doc.map { DayFormat.title($0, long: true) } ?? "Days")
-        .navigationSubtitle(doc.map { model.pagesLabel($0) } ?? "")
         .toolbar {
             PageArrows()
             ToolbarItemGroup(placement: .primaryAction) {

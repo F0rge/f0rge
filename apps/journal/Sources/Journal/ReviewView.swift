@@ -56,8 +56,6 @@ struct ReviewDetail: View {
             }
         }
         .background(Primer.canvasDefault)
-        .navigationTitle(model.session.map { "Page \($0.page.order)" } ?? "To review")
-        .navigationSubtitle(model.session.map { ([model.notebookName($0.page)] + [$0.dateRange]).compactMap { $0 }.joined(separator: " · ") } ?? "")
         .toolbar { ReviewToolbar() }
         .inspector(isPresented: $model.inspectorShown) {
             Group {

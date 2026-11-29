@@ -96,7 +96,6 @@ struct GlossaryDetail: View {
             }
         }
         .background(Primer.canvasDefault)
-        .navigationTitle("Glossary")
     }
 
     private func suggestion(_ s: GlossarySuggestion) -> some View {
