@@ -149,7 +149,7 @@ test('colour and size select real SKUs, prices and photos on one grouped page', 
   await expect(canonical).toHaveAttribute('href', new RegExp(`${path}$`))
 })
 
-test('a grouped card links to both its displayed SKU and all product options', async ({ page }) => {
+test('the card picker selects a SKU even when a pointer click does not move focus', async ({ page }) => {
   const path = '/product/firstout-group-33333333-3333-4333-8333-333333333333'
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/shop/dining-room')
@@ -157,21 +157,31 @@ test('a grouped card links to both its displayed SKU and all product options', a
   const card = page.getByRole('list', { name: 'Pieces' }).getByRole('listitem')
   const productTitle = card.getByRole('heading', { name: 'Umbra Dining Table' }).getByRole('link')
   const productPhoto = card.getByRole('link').filter({ has: page.getByRole('img') })
-  const allOptions = card.getByRole('link', { name: 'View all options for Umbra Dining Table' })
+  const badge = card.getByRole('button', { name: /2 colours.*2 sizes/i })
   await expect(productTitle).toHaveAttribute('href', `${path}?variant=variant_umbra_gold_large`)
   await expect(productPhoto).toHaveAttribute('href', `${path}?variant=variant_umbra_gold_large`)
-  await card.getByRole('button', { name: /2 colours.*2 sizes/i }).click()
-  await expect(allOptions).toHaveAttribute('href', path)
-  await expect.poll(async () => (await allOptions.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(24)
+  await badge.click()
+  await badge.focus()
+  const size = card.getByRole('group', { name: 'Choose size' }).getByRole('button', { name: '160 cm' })
+  await size.evaluate((option) => {
+    // Exercise the focus sequence of a mouse press that doesn't focus the choice.
+    option.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    }, { once: true })
+  })
+  await size.click()
+  await expect(badge).toHaveAttribute('aria-expanded', 'false')
+  await expect(badge).toBeFocused()
+  await expect(productTitle).toHaveAttribute('href', `${path}?variant=variant_umbra_gold_small`)
+  await expect(productPhoto).toHaveAttribute('href', `${path}?variant=variant_umbra_gold_small`)
+  await badge.click()
+  await expect(card.getByRole('link', { name: /View all options/ })).toHaveCount(0)
   expect(await noHorizontalScroll(page)).toBe(true)
-  await allOptions.press('Enter')
-  await expect(page).toHaveURL(new RegExp(`${path}$`))
-  await expect(page.locator('#product-sku')).toHaveText('SKU UMBRA-TABLE')
-
-  await page.goBack()
+  await page.keyboard.press('Escape')
   await productTitle.click()
-  await expect(page).toHaveURL(new RegExp(`${path}\\?variant=variant_umbra_gold_large$`))
-  await expect(page.locator('#product-sku')).toHaveText('SKU UMBRA-GOLD-200')
+  await expect(page).toHaveURL(/\?variant=variant_umbra_gold_small$/)
+  await expect(page.locator('#product-sku')).toHaveText('SKU UMBRA-GOLD-160')
 })
 
 for (const path of [tilda, wren, vale]) {
