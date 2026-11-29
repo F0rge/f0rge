@@ -25,7 +25,7 @@ if (enabled) {
     testSuite: ({ getContainer, api }) => {
       it("enrolls through HTTP, confirms only by POST and emits one restock after the minimum is available", async () => {
         const container = getContainer();
-        const messages: { subject: string; text: string; to: string[] }[] = [];
+        const messages: { subject: string; html: string; text: string; to: string[] }[] = [];
         let refuseOneSend = false;
         const outbound = jest.spyOn(global, "fetch").mockImplementation(async (url, init) => {
           if (url !== "https://api.resend.com/emails") throw new Error("Unexpected outbound request");
@@ -45,8 +45,9 @@ if (enabled) {
           await linkSalesChannelsToApiKeyWorkflow(container).run({ input: { id: key.id, add: [channel.id] } });
           const sourceSkuId = randomUUID();
           const handle = "firstout-" + sourceSkuId;
+          const hero = "https://medusa.firstout.co.za/static/synthetic-chair.jpg";
           const { result: [product] } = await createProductsWorkflow(container).run({ input: { products: [{
-            title: "Synthetic chair", external_id: handle, handle, status: ProductStatus.PUBLISHED,
+            title: "Synthetic chair", external_id: handle, handle, status: ProductStatus.PUBLISHED, images: [{ url: hero }],
             sales_channels: [{ id: channel.id }], options: [{ title: "Finish", values: ["Oak"] }],
             variants: [{ title: "Oak", sku: "CHAIR", manage_inventory: true, options: { Finish: "Oak" }, prices: [{ amount: 500, currency_code: "zar" }],
               metadata: { source_sku_id: sourceSkuId, source_price_includes_tax: true, source_available_quantity: 2, source_projected_quantity: 2,
@@ -70,6 +71,7 @@ if (enabled) {
           await dispatchStockAlerts(container);
           expect(messages).toHaveLength(1);
           expect(messages[0].subject).toBe("Confirm your Synthetic chair stock alert");
+          expect(messages[0].html).toContain(`src="${hero}" alt="Synthetic chair · Oak · CHAIR"`);
           const token = messages[0].text.match(/#token=([A-Za-z0-9._-]+)/)?.[1];
           expect(token).toBeTruthy();
           expect((await api.post("/store/stock-alerts/confirm", { token }, session)).status).toBe(200);
@@ -106,6 +108,7 @@ if (enabled) {
           expect(messages).toHaveLength(3);
           expect(messages.slice(1).flatMap((message) => message.to).sort()).toEqual([accountEmail, contact.email].sort());
           expect(messages[1].text).toContain("/product/" + sourceSkuId + "?variant=" + variantId);
+          expect(messages[1].html).toContain(`src="${hero}" alt="Synthetic chair · Oak · CHAIR"`);
         } finally { outbound.mockRestore(); }
       });
     },

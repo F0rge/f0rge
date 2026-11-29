@@ -2,7 +2,7 @@ import type { MedusaContainer } from "@medusajs/framework/types";
 import { ContainerRegistrationKeys, getVariantAvailability } from "@medusajs/framework/utils";
 import type { Knex } from "knex";
 import { availabilityMaxAgeMs } from "./checkout-holds";
-import { publicationProblems, sellRules, type PublicationProduct, type PublicationVariant } from "./publication";
+import { publicationProblems, sellRules, suitableImageUrls, type PublicationProduct, type PublicationVariant } from "./publication";
 import type { StockAlertPiece } from "./stock-alert-email";
 
 type ShopVariant = PublicationVariant & {
@@ -10,6 +10,8 @@ type ShopVariant = PublicationVariant & {
   thumbnail?: string;
   product?: Omit<PublicationProduct, "sales_channels"> & {
     handle: string; sales_channels: { id: string; name?: string; is_disabled?: boolean }[];
+    thumbnail?: string | null;
+    variants?: { id: string }[];
   };
 };
 export type AlertVariant = StockAlertPiece & {
@@ -17,6 +19,22 @@ export type AlertVariant = StockAlertPiece & {
   orderable: boolean;
   stocked: boolean;
 };
+
+export function stockAlertPhotoUrls(variant: ShopVariant, product: NonNullable<ShopVariant["product"]>): string[] {
+  const variantUrls = (variant.images ?? []).map(image => image.url);
+  const productUrls = (product.images ?? []).map(image => image.url);
+  const approved = suitableImageUrls(variant.metadata?.suitable_image_urls);
+  if (approved?.length) {
+    const attached = new Set([...variantUrls, ...productUrls]);
+    return approved.filter((url): url is string => typeof url === "string" && attached.has(url));
+  }
+  // A product gallery can contain every finish. Only an individual SKU can inherit it.
+  const candidates = [...variantUrls, variant.thumbnail];
+  if (product.variants?.length === 1 && product.variants[0].id === variant.id) {
+    candidates.push(...productUrls, product.thumbnail ?? undefined);
+  }
+  return candidates.filter((url): url is string => Boolean(url));
+}
 
 export function alertAvailability(metadata: Record<string, unknown>, available: number | null, now = Date.now()) {
   const { minimum, multiple } = sellRules(metadata);
@@ -52,7 +70,8 @@ export async function findAlertVariant(
     entity: "product_variant", filters: { id: ids },
     fields: ["id", "sku", "title", "thumbnail", "metadata", "options.value", "options.option.title",
       "prices.amount", "prices.currency_code", "images.url", "product.handle", "product.title", "product.status",
-      "product.options.title", "product.images.url", "product.sales_channels.id", "product.sales_channels.name",
+      "product.options.title", "product.images.url", "product.thumbnail", "product.variants.id",
+      "product.sales_channels.id", "product.sales_channels.name",
       "product.sales_channels.is_disabled"],
   });
   const publicVariants = (data as ShopVariant[]).flatMap((variant) => {
@@ -72,7 +91,7 @@ export async function findAlertVariant(
   return {
     variantId: variant.id, sourceSkuId: String(metadata.source_sku_id),
     name, handle: product.handle, variantLabel: [...new Set([...labels, variant.sku])].join(" · "),
-    imageUrl: variant.thumbnail || variant.images?.[0]?.url,
+    imageUrls: stockAlertPhotoUrls(variant, product),
     ...alertAvailability(metadata, availability[variant.id]?.availability ?? 0),
   };
 }

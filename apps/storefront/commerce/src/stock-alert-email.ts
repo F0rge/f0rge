@@ -3,7 +3,7 @@ export type StockAlertPiece = {
   variantLabel: string;
   variantId: string;
   handle: string;
-  imageUrl?: string;
+  imageUrls?: string[];
 };
 
 export type StockAlertEmail = { subject: string; html: string; text: string };
@@ -57,7 +57,7 @@ export function renderStockAlertEmail(
     : "You asked for this one-time email when this piece was out of stock.";
   const text = ["DasKasas", title, intro, `${name}\n${piece.variantLabel}`, `${button}\n${url.href}`,
     footer, "DasKasas · Bedford Square, Bedfordview"].join("\n\n");
-  const image = productImage(piece.imageUrl, origin);
+  const image = piece.imageUrls?.map(candidate => productImage(candidate, origin)).find(Boolean);
   const html = `<!doctype html>
 <html lang="en-ZA" xmlns="http://www.w3.org/1999/xhtml">
 <head>
@@ -80,8 +80,8 @@ export function renderStockAlertEmail(
           <h1 style="margin:0 0 14px;color:#22221f;font:normal 38px/1.1 Georgia,'Times New Roman',serif;">${escapeHtml(title)}</h1>
           <p style="margin:0 0 20px;color:#505049;">${escapeHtml(intro)}</p>
           <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" bgcolor="#f8f7f3" style="width:100%;background:#f8f7f3;border:1px solid #e7e4db;">
+            ${image ? `<tr><td align="center" bgcolor="#ffffff"><img src="${escapeHtml(image)}" alt="${escapeHtml([name, piece.variantLabel].filter(Boolean).join(" · "))}" width="540" style="display:block;width:100%;max-width:540px;height:auto;border:0;font:15px/1.4 Arial,Helvetica,sans-serif;color:#24241f;"></td></tr>` : ""}
             <tr>
-              ${image ? `<td width="78" valign="middle" style="padding:10px 0 10px 10px;"><img src="${escapeHtml(image)}" alt="" width="68" style="display:block;border:0;width:68px;height:auto;"></td>` : ""}
               <td valign="middle" style="padding:12px;color:#24241f;font:15px/1.4 Arial,Helvetica,sans-serif;word-break:break-word;">
                 <strong>${escapeHtml(name)}</strong><br><span style="color:#5f5e55;font-size:13px;">${escapeHtml(piece.variantLabel)}</span>
               </td>
