@@ -95,3 +95,44 @@ public struct ImageLibrary: Sendable {
         } catch CocoaError.fileNoSuchFile {}
     }
 }
+
+/// One-time carry-over from the app's former name, Journal (bundle id `com.f0rge.journal`).
+// ponytail: no Keychain carry-over; no items were ever stored under the `com.f0rge.journal` service.
+public enum JournalRename {
+    public struct MoveError: LocalizedError {
+        public var underlying: any Error
+        public var errorDescription: String? {
+            "The Journal library could not be moved to Nib (\(underlying.localizedDescription)). Both folders are in ~/Library/Application Support."
+        }
+    }
+
+    /// Renames `parent/Journal` to `parent/Nib` when only the old folder exists. Never merges or deletes.
+    /// Throws rather than letting the store create an empty `Nib` that would hide the old library on later launches.
+    @discardableResult
+    public static func moveLibrary(in parent: URL) throws -> Bool {
+        let fm = FileManager.default
+        let old = parent.appending(path: "Journal", directoryHint: .isDirectory)
+        let new = parent.appending(path: "Nib", directoryHint: .isDirectory)
+        guard !fm.fileExists(atPath: new.path), fm.fileExists(atPath: old.path) else { return false }
+        do {
+            try fm.moveItem(at: old, to: new)
+        } catch {
+            throw MoveError(underlying: error)
+        }
+        return true
+    }
+
+    static let copiedKey = "copiedJournalSettings"
+
+    /// Copies the old defaults domain into `domain` once, keeping any value already set there. The old domain stays.
+    // ponytail: a marker key rather than "new domain is empty": AppKit writes window frames before the library loads.
+    @discardableResult
+    public static func copySettings(into domain: String, from old: String = "com.f0rge.journal", defaults: UserDefaults = .standard) -> Bool {
+        let current = defaults.persistentDomain(forName: domain) ?? [:]
+        guard current[copiedKey] == nil, let previous = defaults.persistentDomain(forName: old) else { return false }
+        var merged = previous.merging(current) { _, kept in kept }
+        merged[copiedKey] = true
+        defaults.setPersistentDomain(merged, forName: domain)
+        return true
+    }
+}

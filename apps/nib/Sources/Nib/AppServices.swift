@@ -28,6 +28,9 @@ struct AppServices: Sendable {
             let folder = URL(filePath: (path as NSString).expandingTildeInPath, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             location = LibraryLocation(folder: folder.standardizedFileURL)
+        } else if let id = Bundle.main.bundleIdentifier {
+            try JournalRename.moveLibrary(in: .applicationSupportDirectory)
+            JournalRename.copySettings(into: id)
         }
         let imports = UserDefaults.standard.string(forKey: "NibImport").map { [URL(filePath: ($0 as NSString).expandingTildeInPath)] } ?? []
         return AppServices(store: try SQLiteStore(url: location.database), location: location, detector: VisionWordBoxDetector(),
