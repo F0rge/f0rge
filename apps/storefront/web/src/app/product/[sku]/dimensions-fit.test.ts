@@ -51,6 +51,26 @@ describe("product fit measurement fallbacks", () => {
     expect(render(product, empty)).toBe("");
   });
 
+  it("draws each calibrated set component using its own measurements and studio crop", () => {
+    const selected = { ...variant, sku: "P62726PC6", metadata: { component_dimensions_cm: [
+      { label: "Smaller table", diameter: 50, height: 42 },
+      { label: "Larger table", diameter: 90, height: 36 },
+    ] } };
+    const photo = "https://medusa.firstout.co.za/static/1795961117832-firstout-edc3c004-3168-429f-a054-4c0d41c653fd-1.jpg";
+    const html = render(product, selected, [photo]);
+    const sections = html.split("<section").slice(1);
+    expect(sections).toHaveLength(2);
+    expect(sections[0]).toContain("Smaller table with measurement guides");
+    expect(sections[0]).toContain("Diameter 50 cm");
+    expect(sections[0]).toContain('viewBox="678 263 416 395"');
+    expect(sections[1]).toContain("Larger table with measurement guides");
+    expect(sections[1]).toContain("Diameter 90 cm");
+    expect(sections[1]).toContain('viewBox="104 258 632 423"');
+    const changed = render(product, selected, [photo.replace("-1.jpg", "-2.jpg")]);
+    expect(changed).not.toContain("<figure");
+    expect(changed).toContain("Measurements for Smaller table");
+  });
+
   it("shows each part of a set with its own units and omits the legacy size for the whole set", () => {
     const selected = { ...variant, metadata: {
       dimensions_cm: { width: 130, height: 32, depth: 40, diameter: null },

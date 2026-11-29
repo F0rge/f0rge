@@ -6,7 +6,7 @@ const groupHandle = process.env.STOREFRONT_TEST_GROUP_HANDLE
 test('a published operational SKU appears in the catalogue and on its product page', async ({ page }) => {
   test.skip(!sourceSkuId, 'Set STOREFRONT_TEST_SKU_ID to a published Firstout SKU ID')
 
-  await page.goto('/')
+  await page.goto('/shop')
   const productLink = page.locator(`a[href="/product/${sourceSkuId}"]`).first()
   await expect(productLink).toBeVisible()
   await productLink.click()

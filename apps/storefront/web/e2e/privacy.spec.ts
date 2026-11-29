@@ -48,12 +48,12 @@ test('analytics is off by default, Reject is as prominent as Accept, and Reject 
 
 test('the footer reopens the choice, and no consent control floats over the first piece or the bag drawer', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/')
+  await page.goto('/shop')
   await choices(page).getByRole('button', { name: 'Reject optional analytics' }).click()
   await expect(choices(page)).toBeHidden()
   await expect(page.getByRole('button', { name: 'Privacy settings' })).toHaveCount(0)
 
-  const firstPiece = page.locator('#selected-pieces a').first()
+  const firstPiece = page.getByRole('list', { name: 'Pieces' }).getByRole('heading', { level: 3 }).first().getByRole('link')
   await firstPiece.evaluate((element) => element.scrollIntoView({ block: 'end' }))
   await expect.poll(() => uncovered(firstPiece)).toBe(true)
 
