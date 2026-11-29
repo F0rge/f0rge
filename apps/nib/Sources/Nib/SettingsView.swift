@@ -71,7 +71,7 @@ struct Row<Trailing: View>: View {
 struct ReadersTab: View {
     @Environment(AppModel.self) private var model
     @AppStorage(ReaderSettings.main) private var mainReader = Provider.claude.rawValue
-    @AppStorage(ReaderSettings.second) private var secondReader = Provider.ollama.rawValue
+    @AppStorage(ReaderSettings.second) private var secondReader = ReaderSettings.none
     @AppStorage(ReaderSettings.claudeMode) private var claudeMode = "subscription"
     @AppStorage(ReaderSettings.claudeModel) private var claudeModel = AnthropicAPIReader.defaultModel
     @AppStorage(ReaderSettings.claudeFallback) private var claudeFallback = false
@@ -180,7 +180,7 @@ struct ReadersTab: View {
     private func picker(_ value: Binding<String>, none: Bool) -> some View {
         Picker("", selection: value) {
             ForEach(Provider.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
-            if none { Text("None").tag(ReaderSettings.none) }
+            if none { Text("Off").tag(ReaderSettings.none) }
         }
         .labelsHidden().fixedSize()
     }
@@ -219,19 +219,25 @@ extension Account: Identifiable { var id: Self { self } }
 
 private struct OllamaModelRow: View {
     @AppStorage private var model: String
-    let models: [String]
+    let models: [(name: String, size: Int64)]
 
-    init(key: String, models: [String]) {
+    init(key: String, models: [(name: String, size: Int64)]) {
         _model = AppStorage(wrappedValue: ReaderSettings.defaultOllamaModel, key)
         self.models = models
     }
 
     var body: some View {
+        let names = models.map(\.name)
         Row(label: "Model") {
             Picker("", selection: $model) {
-                ForEach(models.contains(model) ? models : [model] + models, id: \.self) { Text($0).tag($0) }
+                ForEach(names.contains(model) ? names : [model] + names, id: \.self) { Text($0).tag($0) }
             }
             .labelsHidden().fixedSize()
+        }
+        // Loading a model bigger than half the Mac's memory leaves too little for everything else.
+        if let size = models.first(where: { $0.name == model })?.size, size > ProcessInfo.processInfo.physicalMemory / 2 {
+            Text("Needs about \(Int((Double(size) / 1e9).rounded())) GB; may slow this Mac.")
+                .font(Primer.small).foregroundStyle(Primer.attentionFg)
         }
     }
 }

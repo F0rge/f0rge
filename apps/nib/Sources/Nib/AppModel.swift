@@ -80,7 +80,7 @@ final class AppModel {
 
     // Readers and import
     var accounts: [Account: ReaderStatus] = [:]
-    var ollamaModels: [String] = []
+    var ollamaModels: [(name: String, size: Int64)] = []
     var queue: [ImportItem] = []
     var importing = 0
     var showImporter = false

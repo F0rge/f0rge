@@ -53,6 +53,8 @@ final class StubProtocol: URLProtocol {
         #expect(body["think"] as? Bool == false)
         #expect(body["stream"] as? Bool == false)
         #expect((body["options"] as? [String: Any])?["temperature"] as? Int == 0)
+        #expect((body["options"] as? [String: Any])?["num_ctx"] as? Int == 16384)
+        #expect(body["keep_alive"] as? String == "3m")
         let message = (body["messages"] as? [[String: Any]])?.first
         #expect((message?["images"] as? [String])?.count == 2)
         #expect(message?["content"] as? String == "Transcribe")
@@ -91,11 +93,29 @@ final class StubProtocol: URLProtocol {
         StubProtocol.handler = { request in
             request.url!.path == "/api/version"
                 ? (200, Data(#"{"version":"0.40.19"}"#.utf8))
-                : (200, Data(#"{"models":[{"name":"gemma4:31b-it-qat"},{"name":"other:7b"}]}"#.utf8))
+                : (200, Data(#"{"models":[{"name":"gemma4:31b-it-qat","size":18851736234},{"name":"other:7b"}]}"#.utf8))
         }
         let reader = OllamaReader(session: StubProtocol.session)
         #expect(await reader.status() == .running(version: "0.40.19"))
-        #expect(try await reader.models() == ["gemma4:31b-it-qat", "other:7b"])
+        let models = try await reader.models()
+        #expect(models.map(\.name) == ["gemma4:31b-it-qat", "other:7b"])
+        #expect(models.map(\.size) == [18_851_736_234, 0])
+    }
+
+    @Test func ollamaRequestsRunOneAtATime() async throws {
+        // ponytail: shared counters under a lock; the closures run on the cooperative pool.
+        nonisolated(unsafe) var inFlight = 0, most = 0
+        let lock = NSLock()
+        let queue = OllamaQueue()
+        let work: @Sendable () async throws -> Int = {
+            lock.withLock { inFlight += 1; most = max(most, inFlight) }
+            try await Task.sleep(for: .milliseconds(100))
+            lock.withLock { inFlight -= 1 }
+            return 1
+        }
+        async let a = queue.run(work), b = queue.run(work), c = queue.run(work)
+        #expect(try await a + b + c == 3)
+        #expect(lock.withLock { most } == 1)
     }
 
     @Test func connectionRefusedIsOffline() async throws {

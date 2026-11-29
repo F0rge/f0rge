@@ -75,12 +75,12 @@ enum ReaderSettings {
 
     static var usesClaudeKey: Bool { UserDefaults.standard.string(forKey: claudeMode) == "apiKey" }
 
-    /// Main defaults to Claude, second to Gemma on Ollama; the second reader can be `none`.
+    /// Main defaults to Claude; the second reader defaults to `none` (Off), since a local model can fill a Mac's memory.
     static func provider(_ role: ReaderRole) -> Provider? {
         let raw = UserDefaults.standard.string(forKey: role == .main ? main : second)
         switch role {
         case .main: return raw.flatMap(Provider.init) ?? .claude
-        case .second: return raw == none ? nil : raw.flatMap(Provider.init) ?? .ollama
+        case .second: return raw.flatMap(Provider.init)
         }
     }
 

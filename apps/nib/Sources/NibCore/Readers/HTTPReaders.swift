@@ -16,13 +16,22 @@ public struct OllamaReader: Reader {
 
     public var name: String { model }
 
+    /// A bounded context so the KV cache stays small next to a ~19 GB model (Gemma 4 allows 262K, which Ollama may
+    /// otherwise size by memory). A read is the profile prompt with up to three example transcripts (a few thousand
+    /// tokens), up to five images at Gemma 4's largest image budget (~1K tokens each) plus crops, and a page of reply.
+    static let contextTokens = 16384
+    /// Unload the model soon after the last page instead of holding ~20 GB; pages read back to back keep it loaded.
+    static let keepAlive = "3m"
+
     public func read(image: URL, prompt: String, attachments: [URL]) async throws -> String {
         let images = try await ReaderImages.withCopies(of: image, attachments) { _, copies in try copies.map(HTTP.base64) }
         let body: [String: Any] = [
-            "model": model, "stream": false, "think": false, "options": ["temperature": 0],
+            "model": model, "stream": false, "think": false, "keep_alive": Self.keepAlive,
+            "options": ["temperature": 0, "num_ctx": Self.contextTokens],
             "messages": [["role": "user", "content": prompt, "images": images]],
         ]
-        let (data, response) = try await HTTP.send(HTTP.post(baseURL.appending(path: "api/chat"), body), session, "Ollama")
+        let request = try HTTP.post(baseURL.appending(path: "api/chat"), body), session = session
+        let (data, response) = try await OllamaQueue.shared.run { try await HTTP.send(request, session, "Ollama") }
         if response.statusCode == 404 { throw ReaderError.unavailable("Ollama has no model \(model)") }
         try HTTP.check(response, data, "Ollama")
         struct Reply: Decodable { struct Message: Decodable { var content: String }; var message: Message }
@@ -43,12 +52,25 @@ public struct OllamaReader: Reader {
         }
     }
 
-    /// Installed model names, for the model picker.
-    public func models() async throws -> [String] {
-        struct Tags: Decodable { struct Model: Decodable { var name: String }; var models: [Model] }
+    /// Installed models and their size on disk in bytes (about what loading takes), for the model picker.
+    public func models() async throws -> [(name: String, size: Int64)] {
+        struct Tags: Decodable { struct Model: Decodable { var name: String; var size: Int64? }; var models: [Model] }
         let (data, response) = try await HTTP.send(HTTP.get(baseURL.appending(path: "api/tags")), session, "Ollama")
         try HTTP.check(response, data, "Ollama")
-        return try HTTP.decode(Tags.self, data, "Ollama").models.map(\.name)
+        return try HTTP.decode(Tags.self, data, "Ollama").models.map { ($0.name, $0.size ?? 0) }
+    }
+}
+
+/// One Ollama request at a time, app-wide: two at once can load a second context (or model) and stall a 32 GB Mac.
+actor OllamaQueue {
+    static let shared = OllamaQueue()
+    private var tail: Task<Void, Never>?
+
+    func run<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) async throws -> T {
+        let previous = tail
+        let task = Task { await previous?.value; return try await work() }
+        tail = Task { _ = try? await task.value }
+        return try await task.value
     }
 }
 
