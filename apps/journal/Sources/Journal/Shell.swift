@@ -79,6 +79,8 @@ struct RootView: View {
 struct Sidebar: View {
     @Environment(AppModel.self) private var model
     @FocusState private var focused: Bool
+    /// VoiceOver follows the selected item, as in `SelectList`: the focusable container has no press action.
+    @AccessibilityFocusState private var voiceOver: Section?
     @State private var naming = false
     @State private var newName = ""
 
@@ -122,7 +124,9 @@ struct Sidebar: View {
             case .down: model.section = order[min(i + 1, order.count - 1)]
             default: break
             }
+            voiceOver = model.section
         }
+        .onChange(of: focused) { _, now in if now { voiceOver = model.section } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Main")
         .notebookNamer(isPresented: $naming, name: $newName)
@@ -149,6 +153,7 @@ struct Sidebar: View {
 
         }
         .buttonStyle(.plain)
+        .accessibilityFocused($voiceOver, equals: section)
         .accessibilityAddTraits(on ? [.isSelected] : [])
         .accessibilityValue(count.map { "\($0)" } ?? "")
     }

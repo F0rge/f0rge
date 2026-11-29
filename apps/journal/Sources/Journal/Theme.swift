@@ -381,6 +381,9 @@ struct SelectList<Item: Identifiable, Row: View>: View {
     var scrolls = true
     @ViewBuilder var row: (Item) -> Row
     @FocusState private var focused: Bool
+    /// Keyboard focus sits on the container, which has no press action; VoiceOver focus goes to the selected
+    /// row's button instead, so VO-Space presses a row.
+    @AccessibilityFocusState private var voiceOver: Item.ID?
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -400,8 +403,10 @@ struct SelectList<Item: Identifiable, Row: View>: View {
                 }
                 guard next >= 0 else { return }
                 selection = items[next].id
+                voiceOver = items[next].id
                 proxy.scrollTo(items[next].id)
             }
+            .onChange(of: focused) { _, now in if now { voiceOver = selection } }
             .accessibilityLabel(label)
         }
     }
@@ -423,6 +428,7 @@ struct SelectList<Item: Identifiable, Row: View>: View {
                 .buttonStyle(.plain)
                 .overlay(alignment: .top) { if separators { Rectangle().fill(Primer.borderDefault).frame(height: 1) } }
                 .id(item.id)
+                .accessibilityFocused($voiceOver, equals: item.id)
                 .accessibilityAddTraits(on ? [.isSelected] : [])
                 .accessibilitySortPriority(Double(items.count - index))
             }
