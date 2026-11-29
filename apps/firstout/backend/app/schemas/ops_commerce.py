@@ -37,6 +37,9 @@ class OpsProductResponse(BaseModel):
     made_to_order_offer: Optional[OpsMadeToOrderOfferResponse] = None
     photo_token: Optional[str] = None
     shop_category: Optional[str] = None
+    # The shop shelf: sub-category name, else top-level category name. Sent only with
+    # include_shop_subcategory and only on rows that carry shop_category.
+    shop_subcategory: Optional[str] = Field(default=None, min_length=1, max_length=64)
     dimensions_cm: Optional[OpsCatalogueDimensions] = None
     piece_count: Optional[int] = None
     gallery_photo_tokens: Optional[list[str]] = None

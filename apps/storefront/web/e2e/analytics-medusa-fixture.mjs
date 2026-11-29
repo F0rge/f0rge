@@ -3,6 +3,8 @@ import { createServer } from 'node:http'
 const port = Number(process.env.STOREFRONT_ANALYTICS_MEDUSA_PORT || 9011)
 const includeAvanzi = process.env.STOREFRONT_TEST_AVANZI_GUIDANCE === 'true'
 const includeHomepageHero = process.env.STOREFRONT_TEST_HOMEPAGE_HERO === 'true'
+// Dining Room gets two sub-category shelves (5 chairs, 2 tables); every other category stays without one.
+const includeSubcategories = process.env.STOREFRONT_TEST_SUBCATEGORIES === 'true'
 const category = (handle, name) => [{ id: `cat_${handle}`, name, handle }]
 // `was` puts the variant on a sale price list, as Medusa reports it.
 const variant = (id, sku, amount, inventory, metadata = null, was = null) => ({
@@ -44,7 +46,8 @@ function products() {
   const catalogue = [
     piece({ uuid: '11111111-1111-4111-8111-111111111111', id: 'prod_test_chair', title: 'Test chair', image: '/demo/arc-front.jpg', extraImages: ['/demo/arc-angle.jpg'], tags: ['just-arrived'], categories: category('sofas-armchairs', 'Sofas & Armchairs'), variants: [variant('variant_test_chair', 'TEST-CHAIR', 2400, 1)] }),
     piece({ uuid: '22222222-2222-4222-8222-222222222222', id: 'prod_tilda_sofa', title: 'Tilda Sofa', image: '/hero-sofas.jpg', material: 'Bouclé', length: 220, width: 95, height: 80, metadata: { dimension_unit: 'cm' }, categories: category('sofas-armchairs', 'Sofas & Armchairs'), variants: [variant('variant_tilda_sofa', 'TILDA-SOFA', 18999, 2, { piece_count: 2 }, 22999)] }),
-    piece({ uuid: 'group-33333333-3333-4333-8333-333333333333', id: 'prod_umbra_table', title: 'Umbra Dining Table', image: '/demo/arc-angle.jpg', categories: category('dining-room', 'Dining Room'), options, variants: [
+    piece({ uuid: 'group-33333333-3333-4333-8333-333333333333', id: 'prod_umbra_table', title: 'Umbra Dining Table', image: '/demo/arc-angle.jpg', categories: category('dining-room', 'Dining Room'), options,
+      metadata: includeSubcategories ? { shop_subcategory: 'Dining tables' } : null, variants: [
       umbraVariant('variant_umbra_table', 'UMBRA-TABLE', 'Silver', '200 cm', 37773.92, 1, [
         '/demo/arc-angle.jpg',
         '/demo/arc-front.jpg',
@@ -69,6 +72,7 @@ function products() {
     catalogue.push(piece({ uuid: '7d36b7b6-9871-44c5-b330-b808221f8005', id: 'prod_avanzi', title: 'Avanzi L-Shaped Sofa', image: '/hero-sofas.jpg', categories: category('sofas-armchairs', 'Sofas & Armchairs'), variants: [variant('variant_avanzi', 'FIXTURE-AVANZI', 12000, 1)] }))
   }
   if (includeHomepageHero) catalogue.push(...homepagePieces())
+  if (includeSubcategories) catalogue.push(...subcategoryPieces())
   return catalogue
 }
 
@@ -106,6 +110,21 @@ function homepagePieces() {
     }),
   ]
 }
+function subcategoryPieces() {
+  const dining = (n, title, amount, shop_subcategory, image) => piece({
+    uuid: `${n}${n}${n}${n}${n}${n}${n}${n}-5ab0-4ab0-8ab0-${n.repeat(12)}`, id: `prod_shelf_${n}`, title, image,
+    metadata: { shop_subcategory }, categories: category('dining-room', 'Dining Room'), variants: [variant(`variant_shelf_${n}`, `SHELF-${n}`, amount, 2)],
+  })
+  return [
+    dining('1', 'Alba Dining Chair', 4590, 'Dining chairs', '/demo/arc-front.jpg'),
+    dining('2', 'Amahle Dining Chair', 2490, ' Dining chairs ', '/demo/arc-angle.jpg'),
+    dining('3', 'Casablanca Dining Chair', 6990, 'Dining chairs', '/demo/arc-detail.jpg'),
+    dining('4', 'Ines Dining Chair', 3290, 'Dining chairs', '/demo/arc-front.jpg'),
+    dining('5', 'Kora Dining Chair', 5490, 'Dining chairs', '/demo/arc-angle.jpg'),
+    dining('6', 'Chela Dining Table', 24990, 'Dining tables', '/merchandising/category-dining-room.webp'),
+  ]
+}
+
 // Sold in pairs with five in stock, so the most a shopper can take is four.
 // Unlisted: served only by handle or id, so the listing and analytics counts stay as they are.
 const pairSold = () => piece({ uuid: '77777777-7777-4777-8777-777777777777', id: 'prod_pella_chair', title: 'Pella Dining Chair', image: '/demo/arc-front.jpg', categories: category('dining-room', 'Dining Room'), variants: [variant('variant_pella_chair', 'PELLA-CHAIR', 2450, 5, { sell_multiple: 2, min_quantity: 2 })] })

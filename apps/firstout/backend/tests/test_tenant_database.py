@@ -514,6 +514,8 @@ async def test_http_directory_media_trade_inverse_and_public_isolation(
             # Each company's own category rows carry the shop section the feed reads.
             sofas = await ensure_category(session, "Sofas")
             bedroom = await ensure_category(session, "Bedroom")
+            # A per-company shelf name: the feed must read only its own company's row.
+            corner = await ensure_category(session, f"Corner {team.hex[:8]}", parent_id=sofas.id)
             sku = Sku(
                 our_ref=f"HTTP-{team}",
                 our_barcode=f"HTTP-{team}",
@@ -524,6 +526,7 @@ async def test_http_directory_media_trade_inverse_and_public_isolation(
                 storefront_published=True,
                 category="Sofas",
                 category_id=sofas.id,
+                subcategory_id=corner.id,
             )
             sku.photo_storage_key = object_storage.save_bytes(
                 "http/photo.jpg", b"synthetic-image-" + str(team).encode()
@@ -687,6 +690,14 @@ async def test_http_directory_media_trade_inverse_and_public_isolation(
             assert sorted(
                 (row["source_sku_id"], row["shop_category"]) for row in auto.json()["products"]
             ) == sorted([(str(skus[a]), "sofas-armchairs"), (str(groupeds[a]), "bedroom")])
+            shelves = await client.get(
+                "/api/v1/ops-commerce/v1/products?include_shop_subcategory=true", headers=headers
+            )
+            assert shelves.status_code == 200, shelves.text
+            assert sorted(
+                (row["source_sku_id"], row["shop_subcategory"])
+                for row in shelves.json()["products"]
+            ) == sorted([(str(skus[a]), f"Corner {a.hex[:8]}"), (str(groupeds[a]), "Bedroom")])
             grouped_photo = await client.get(photo.format(groupeds[b]), headers=headers)
             assert grouped_photo.status_code == 404, grouped_photo.text
             assert (await client.get(photo.format(skus[a]), headers=headers)).status_code == 200

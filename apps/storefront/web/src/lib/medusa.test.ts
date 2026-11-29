@@ -101,6 +101,23 @@ describe("public product attributes", () => {
   });
 });
 
+describe("shop sub-category", () => {
+  it("survives the public projection into the listed piece as trimmed text, and null or junk means none", async () => {
+    const handle = (n: number) => `firstout-${String(n).repeat(8)}-1111-4111-8111-111111111111`;
+    const values: unknown[] = ["  Dining chairs ", null, "   ", 42, "x".repeat(65), "TV units"];
+    const fetchStore = vi.spyOn(globalThis, "fetch").mockImplementation(async input =>
+      new URL(String(input)).pathname === "/store/regions"
+        ? Response.json({ regions: [{ id: "reg_fixture", currency_code: "zar" }] })
+        : Response.json({ products: values.map((value, index) => ({ id: `prod_${index}`, handle: handle(index + 1), title: "Chair", description: null,
+          metadata: { shop_subcategory: value, internal_note: "staff only" }, variants: [variant()] })), count: values.length }));
+    try {
+      const products = await listStoreProducts();
+      expect(products[0].metadata).not.toHaveProperty("internal_note");
+      expect(products.map((product) => listedPiece(product).subcategory)).toEqual(["Dining chairs", undefined, undefined, undefined, undefined, "TV units"]);
+    } finally { fetchStore.mockRestore(); }
+  });
+});
+
 describe("public material names", () => {
   it("projects reviewed labels to the product, listing and search metadata using the original option and variant IDs", async () => {
     const handle = "firstout-group-11111111-1111-4111-8111-111111111111";

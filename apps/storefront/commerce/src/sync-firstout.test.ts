@@ -836,3 +836,116 @@ test("a new product and a new variant on an existing product carry the selling r
     { product_variants: { sku: string; metadata: Record<string, unknown> }[] };
   expect(added.product_variants).toEqual([expect.objectContaining({ sku: "ARC-CHAR", metadata: expect.objectContaining({ sell_multiple: 2, min_quantity: 4 }) })]);
 });
+
+const subcategoryWrites = (calls: { workflow: string; input: WorkflowInput }[]) => calls.filter((call) =>
+  call.workflow === "updateProductsWorkflow" && "shop_subcategory" in ((call.input.update as { metadata?: object }).metadata || {}));
+
+test("the shop sub-category backfills, follows renames, clears on null, and an older feed or unchanged run writes nothing", async () => {
+  const placed = { ...table, shop_category: "coffee-console-tables" as const };
+  const existing = stagedTable();
+  const { calls, state, container } = fakeMedusa([existing], [{ ...placed, shop_subcategory: "Coffee tables" }]);
+
+  // First sync after release: no source revision changed, the value is still written.
+  await syncFirstout(container);
+  expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining("&include_shop_subcategory=true"), expect.anything());
+  expect(existing.metadata).toMatchObject({ shop_subcategory: "Coffee tables" });
+  expect(subcategoryWrites(calls).at(-1)?.input.update).toEqual({ metadata: { shop_subcategory: "Coffee tables" } });
+  const written = subcategoryWrites(calls).length;
+
+  await syncFirstout(container);
+  expect(subcategoryWrites(calls)).toHaveLength(written);
+
+  state.feed = [placed]; // An older Firstout sends no sub-category: the stored one stays.
+  await syncFirstout(container);
+  expect(existing.metadata).toMatchObject({ shop_subcategory: "Coffee tables" });
+  expect(subcategoryWrites(calls)).toHaveLength(written);
+
+  state.feed = [{ ...placed, shop_subcategory: "Side tables" }];
+  await syncFirstout(container);
+  expect(existing.metadata).toMatchObject({ shop_subcategory: "Side tables" });
+
+  state.feed = [{ ...placed, shop_subcategory: null }];
+  await syncFirstout(container);
+  expect(existing.metadata).toMatchObject({ shop_subcategory: null });
+  const cleared = subcategoryWrites(calls).length;
+  await syncFirstout(container);
+  expect(subcategoryWrites(calls)).toHaveLength(cleared);
+});
+
+test("a product never given a sub-category is not rewritten when Firstout reports null", async () => {
+  const existing = stagedTable();
+  const { calls, container } = fakeMedusa([existing], [{ ...table, shop_category: "coffee-console-tables", shop_subcategory: null }]);
+  await syncFirstout(container);
+  expect(subcategoryWrites(calls)).toEqual([]);
+  expect(existing.metadata).not.toHaveProperty("shop_subcategory");
+});
+
+/** Rejects sub-category writes to prod_table while `reject()` is true; restores the shared mock afterwards. */
+async function withRejectedTableSubcategory(reject: () => boolean, body: () => Promise<void>) {
+  const mock = flows.updateProductsWorkflow as unknown as jest.Mock;
+  const original = mock.getMockImplementation()!;
+  mock.mockImplementation((scope: unknown) => ({ run: async (args: { input: { selector: { id: unknown }; update: { metadata?: object } } }) => {
+    if (reject() && args.input.selector.id === "prod_table" && "shop_subcategory" in (args.input.update.metadata || {})) {
+      throw new Error("publication hook rejected the product");
+    }
+    return original(scope).run(args);
+  } }));
+  try {
+    await body();
+  } finally {
+    mock.mockImplementation(original);
+  }
+}
+
+test("a rejected sub-category write is logged and retried without failing the sync or other products", async () => {
+  const existing = stagedTable();
+  const { calls, logger, container } = fakeMedusa([existing], [
+    { ...base, shop_category: "sofas-armchairs", shop_subcategory: "Sofas" },
+    { ...table, shop_category: "coffee-console-tables", shop_subcategory: "Coffee tables" },
+  ]);
+  let reject = true;
+  await withRejectedTableSubcategory(() => reject, async () => {
+    await expect(syncFirstout(container)).resolves.toBeUndefined();
+    expect(existing.metadata).not.toHaveProperty("shop_subcategory");
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(`Firstout sub-category for firstout-${table.source_sku_id} was not synced`));
+    const sofa = subcategoryWrites(calls).find((call) => (call.input.selector as { id: string }).id !== "prod_table");
+    expect(sofa?.input.update).toEqual({ metadata: { shop_subcategory: "Sofas" } });
+
+    reject = false;
+    await syncFirstout(container);
+    expect(existing.metadata).toMatchObject({ shop_subcategory: "Coffee tables" });
+  });
+});
+
+test("in the curated catalogue a rejected sub-category write still only warns", async () => {
+  const existing = stagedTable();
+  const { logger, state, container } = fakeMedusa([existing], [{ ...table, shop_category: "coffee-console-tables", shop_subcategory: "Coffee tables" }]);
+  state.curated = true;
+  await withRejectedTableSubcategory(() => true, async () => {
+    await expect(syncFirstout(container)).resolves.toBeUndefined();
+  });
+  expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(`Firstout sub-category for firstout-${table.source_sku_id} was not synced`));
+  expect(existing.metadata).not.toHaveProperty("shop_subcategory");
+});
+
+test("a group takes its first row's sub-category, and a blank name syncs as none instead of rejecting the feed", async () => {
+  const charcoal = { ...base, source_sku_id: "da9cdb14-9126-408d-a3bd-ab8352d2d810", sku: "ARC-CHAR", options: { Colour: "Charcoal" } };
+  const existing = stagedTable();
+  existing.metadata = { shop_subcategory: "Coffee tables" };
+  const { calls, container } = fakeMedusa([existing], [
+    { ...base, shop_category: "sofas-armchairs", shop_subcategory: "Sofas" },
+    { ...charcoal, shop_category: "sofas-armchairs", shop_subcategory: "Armchairs" },
+    // Parsed from the wire, as the sync does: a BOM-only name is not a contract break.
+    { ...table, shop_category: "coffee-console-tables", shop_subcategory: "\uFEFF" as string },
+  ]);
+
+  await syncFirstout(container);
+  const sofa = (await (container.resolve(ContainerRegistrationKeys.QUERY) as { graph: (q: object) => Promise<{ data: FakeProduct[] }> })
+    .graph({ entity: "product" })).data.find((product) => product.external_id === `firstout-group-${base.product_group_id}`)!;
+  expect(sofa.metadata).toMatchObject({ shop_subcategory: "Sofas" });
+  expect(existing.metadata).toMatchObject({ shop_subcategory: null });
+  expect(existing.variants![0].metadata).toMatchObject({ source_sku_id: table.source_sku_id });
+  expect(subcategoryWrites(calls).map((call) => call.input.update)).toEqual(expect.arrayContaining([
+    { metadata: { shop_subcategory: "Sofas" } }, { metadata: { shop_subcategory: null } },
+  ]));
+});

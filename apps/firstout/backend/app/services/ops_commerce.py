@@ -96,6 +96,7 @@ class OpsCommerceService:
         include_second_detail_photo: bool = False,
         include_swatch: bool = False,
         include_sell_rules: bool = False,
+        include_shop_subcategory: bool = False,
     ) -> OpsProductsResponse:
         company_id = await self._authorize(
             authorization=authorization,
@@ -131,6 +132,11 @@ class OpsCommerceService:
                         else {}
                     ),
                     **({"shop_category": sku.shop_category} if auto_publish or curated else {}),
+                    **(
+                        {"shop_subcategory": sku.shop_subcategory}
+                        if include_shop_subcategory and (auto_publish or curated)
+                        else {}
+                    ),
                     **(
                         {
                             "dimensions_cm": sku.dimensions_cm

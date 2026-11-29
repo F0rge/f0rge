@@ -294,6 +294,10 @@ Side Chair (R 1 990, minimum 4, nine in stock). The spec covers stepping and the
 stock cap on the product page, "Not available to order" with the "cannot cover
 the minimum" message, a minimum above the batch size, a bag already off the rule,
 bag stepping, and an unchanged piece without rules.
+The sub-category shelf specs in `listing.spec.ts` need a second fixture run:
+start it with `STOREFRONT_TEST_SUBCATEGORIES=true node e2e/analytics-medusa-fixture.mjs`
+and run `STOREFRONT_TEST_SUBCATEGORIES=true npx playwright test --config playwright.config.ts e2e/listing.spec.ts -g "sub-category shelves"`.
+It is separate because the extra Dining Room pieces change counts other specs assert.
 Then run `STOREFRONT_ANALYTICS_E2E=true npx playwright test --config playwright.config.ts e2e/analytics.spec.ts`.
 The test-only token is safe only because the browser test intercepts ingestion;
 do not use it for live browsing or a production PostHog project. The tests verify

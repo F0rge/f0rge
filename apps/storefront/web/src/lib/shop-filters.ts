@@ -29,6 +29,8 @@ export type ShopFilters = {
   categories: CategoryHandle[];
   price: PriceBand[];
   availability: Availability[];
+  /** Slug of the selected sub-category on a category page with shelves. */
+  type: string | null;
   sort: SortKey;
 };
 
@@ -38,8 +40,9 @@ export type ShopMatch = ListedPiece & { variant?: ListedVariant };
 export const SORT_OPTIONS = Object.entries(SORTS).map(([value, { label }]) => ({ value, label }));
 const isSort = (value: string | null): value is SortKey => value !== null && Object.hasOwn(SORTS, value);
 
-export function readShopFilters(params: Search, showCategoryFilter: boolean, availabilityChoices: Availability[]): ShopFilters {
+export function readShopFilters(params: Search, showCategoryFilter: boolean, availabilityChoices: Availability[], typeChoices: string[] = []): ShopFilters {
   const sort = params.get("sort");
+  const type = params.get("type");
   const categories = params.getAll("categories");
   const price = params.getAll("price");
   const availability = params.getAll("availability");
@@ -47,6 +50,7 @@ export function readShopFilters(params: Search, showCategoryFilter: boolean, ava
     categories: showCategoryFilter ? SHOP_CATEGORIES.map(({ handle }) => handle).filter((handle) => categories.includes(handle)) : [],
     price: PRICE_BANDS.map(({ value }) => value).filter((value) => price.includes(value)),
     availability: availabilityChoices.filter((value) => availability.includes(value)),
+    type: !showCategoryFilter && type !== null && typeChoices.includes(type) ? type : null,
     sort: isSort(sort) ? sort : "name",
   };
 }
@@ -57,6 +61,8 @@ export function writeShopFilters(source: URLSearchParams, filters: ShopFilters):
     params.delete(key);
     for (const value of filters[key]) params.append(key, value);
   }
+  params.delete("type");
+  if (filters.type) params.set("type", filters.type);
   params.delete("sort");
   if (filters.sort !== "name") params.set("sort", filters.sort);
   return params.toString();
@@ -72,6 +78,7 @@ export function shopMatches(pieces: ListedPiece[], filters: ShopFilters): ShopMa
   const prices = PRICE_BANDS.filter(({ value }) => filters.price.includes(value));
   const matches: ShopMatch[] = [];
   for (const piece of pieces) {
+    if (filters.type && subcategorySlug(piece.subcategory) !== filters.type) continue;
     if (filters.categories.length && !piece.categories?.some(({ handle }) => filters.categories.some((selected) => selected === handle))) continue;
     if (!hasVariantFilter) {
       matches.push(piece);
@@ -95,4 +102,38 @@ type FilterGroup = "categories" | "price" | "availability";
 
 export function shopFacetCount<Group extends FilterGroup>(pieces: ListedPiece[], filters: ShopFilters, group: Group, value: ShopFilters[Group][number]): number {
   return shopMatches(pieces, { ...filters, sort: "name", [group]: [value] }).length;
+}
+
+/** URL slug of a sub-category name: "Dining chairs" -> "dining-chairs". Empty for no name. */
+export const subcategorySlug = (name = "") =>
+  name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+/** A name inside a sentence: "Dining Room" -> "dining room", "TV units" stays. */
+export const inSentence = (name: string) => name.replace(/\b[A-Z](?=[a-z])/g, (letter) => letter.toLowerCase());
+
+export type ShelfType = { slug: string; name: string };
+export type Shelf = ShelfType & { pieces: ShopMatch[] };
+
+/** The sub-categories of a category's pieces, or none when fewer than two: shelves need at least two. */
+export function shelfTypes(pieces: ListedPiece[]): ShelfType[] {
+  // ponytail: names that share a slug ("TV units", "Tv units") share the shelf and its first name.
+  const types = new Map<string, string>();
+  for (const { subcategory } of pieces) {
+    const slug = subcategorySlug(subcategory);
+    if (slug && !types.has(slug)) types.set(slug, subcategory!);
+  }
+  return types.size > 1 ? [...types].map(([slug, name]) => ({ slug, name })) : [];
+}
+
+/** Matching pieces grouped by sub-category, largest first, then by name; unassigned pieces last as "More pieces". */
+export function shopShelves(matches: ShopMatch[], types: ShelfType[]): Shelf[] {
+  const shelves = new Map<string, Shelf>();
+  for (const piece of matches) {
+    const type = types.find(({ slug }) => slug === subcategorySlug(piece.subcategory)) ?? { slug: "", name: "More pieces" };
+    const shelf = shelves.get(type.slug) ?? { ...type, pieces: [] };
+    shelf.pieces.push(piece);
+    shelves.set(type.slug, shelf);
+  }
+  return [...shelves.values()].sort((a, b) => (!a.slug ? 1 : !b.slug ? -1 : 0) ||
+    b.pieces.length - a.pieces.length || a.name.localeCompare(b.name, "en-ZA"));
 }

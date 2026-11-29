@@ -56,6 +56,11 @@ const productSchema = z.object({
   // One of the four shop categories, from Firstout's mapping. Absent (auto-publish off, or an
   // older Firstout) means categories are left alone.
   shop_category: z.enum(shopCategoryHandles).optional(),
+  // Opt-in (include_shop_subcategory=true) shelf name within the shop category. Null clears it;
+  // absent (an older Firstout, or auto-publish off) leaves the stored name alone. A group takes
+  // its first row's value, so members that disagree are not rejected. Cosmetic, so it fails
+  // soft: a name that trims to nothing reads as null instead of rejecting the whole feed.
+  shop_subcategory: z.string().nullable().transform((value) => value?.trim() || null).optional(),
 }).strict().refine(
   ({ gallery_photo_tokens: studio, setting_photo_token: setting }) =>
     !setting || (studio !== undefined && !studio.includes(setting)),
