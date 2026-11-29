@@ -11,8 +11,11 @@ Run from `apps/nib`, or call `apps/nib/scripts/swift.sh` from any directory. It 
 ```bash
 scripts/swift.sh build       # debug build
 scripts/swift.sh test        # NibCoreTests
-nx run nib:run               # launch the app from the build
+nx run nib:install           # build and install ~/Applications/Nib.app
+nx run nib:run               # install, then open it
 ```
+
+Run `npx nx run nib:install` once, and again after pulling changes; then open Nib from Raycast, Spotlight or Launchpad.
 
 Nx project `nib` (`platform:swift`, `scope:nib`); CI runs `scripts/swift.sh` build, test and bundle on a macOS runner. `scripts/bundle.sh` wraps the executable into `build/Nib.app`: bundle id and Keychain service `com.f0rge.nib`, data folder `~/Library/Application Support/Nib`, launch arguments `-NibLibrary`, `-NibImport`, `-NibDemo` and `-NibSnapshot`.
 

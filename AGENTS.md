@@ -44,7 +44,7 @@ Room sensor dashboard on the Pi (Coolify). Backend port 5001, frontend port 5000
 
 ## apps/nib
 
-Nib is a personal macOS SwiftUI app that transcribes a handwritten bullet journal, governed by ADR [P-065](docs/adr/frontend.md#p-065) (Apple-platform apps: SwiftUI, local SQLite, no Host). Nx project `nib` (`platform:swift`, `scope:nib`); CI builds and tests it on a macOS runner and it has no CD, so it is not in the App table below. Plain SwiftPM: run `swift build|test|run` from `apps/nib` with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. See [apps/nib/AGENTS.md](apps/nib/AGENTS.md). Never commit journal photos, transcripts or the database; fixtures are synthetic.
+Nib is a personal macOS SwiftUI app that transcribes a handwritten bullet journal, governed by ADR [P-065](docs/adr/frontend.md#p-065) (Apple-platform apps: SwiftUI, local SQLite, no Host). Nx project `nib` (`platform:swift`, `scope:nib`); CI builds and tests it on a macOS runner and it has no CD, so it is not in the App table below. Plain SwiftPM: run `swift build|test|run` from `apps/nib` with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. To use it, run `npx nx run nib:install` once (and after pulling changes), then open Nib from Raycast, Spotlight or Launchpad. See [apps/nib/AGENTS.md](apps/nib/AGENTS.md). Never commit journal photos, transcripts or the database; fixtures are synthetic.
 
 ## apps/firstout
 

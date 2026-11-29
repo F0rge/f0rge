@@ -21,10 +21,15 @@
       "cache": false,
       "options": { "cwd": "apps/nib", "command": "bash scripts/bundle.sh" }
     },
+    "install": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "cwd": "apps/nib", "command": "bash scripts/install.sh" }
+    },
     "run": {
       "executor": "nx:run-commands",
       "cache": false,
-      "options": { "cwd": "apps/nib", "command": "bash scripts/bundle.sh && open build/Nib.app" }
+      "options": { "cwd": "apps/nib", "command": "bash scripts/install.sh && open \"$HOME/Applications/Nib.app\"" }
     }
   }
 }
