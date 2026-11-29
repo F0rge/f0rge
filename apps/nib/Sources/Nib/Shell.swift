@@ -90,7 +90,8 @@ struct Sidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Label("Nib", systemImage: "pencil.tip").font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault)
+            Label { Text("Nib") } icon: { NibMark().frame(width: 16, height: 16).accessibilityHidden(true) }
+                .font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault)
                 .padding(.horizontal, 8).padding(.bottom, 12)
             item(.review, icon: "tray", count: model.load.isReady ? model.reviewPages.count : nil)
             item(.days, icon: "calendar")
@@ -156,6 +157,28 @@ struct Sidebar: View {
         .accessibilityFocused($voiceOver, equals: section)
         .accessibilityAddTraits(on ? [.isSelected] : [])
         .accessibilityValue(count.map { "\($0)" } ?? "")
+    }
+}
+
+/// The app icon's nib (`Resources/AppIcon.icon/Assets/nib.svg`): a Reuleaux triangle with rounded corners,
+/// split by a slit with a breather hole. Geometry in the icon's 200-unit design grid.
+struct NibMark: Shape {
+    func path(in rect: CGRect) -> Path {
+        // Each side is an 84-radius arc centred on the opposite corner.
+        var reuleaux = Path()
+        reuleaux.move(to: CGPoint(x: 58, y: 70))
+        for (cx, cy, from) in [(100.0, 142.7, -120.0), (58.0, 70.0, 0.0), (142.0, 70.0, 120.0)] {
+            reuleaux.addArc(center: CGPoint(x: cx, y: cy), radius: 84, startAngle: .degrees(from), endAngle: .degrees(from + 60), clockwise: false)
+        }
+        reuleaux.closeSubpath()
+        // The SVG strokes the outline 6 wide with round joins, which rounds the three corners.
+        let nib = reuleaux.union(reuleaux.strokedPath(StrokeStyle(lineWidth: 6, lineJoin: .round)))
+            .subtracting(Path(CGRect(x: 97, y: 50, width: 6, height: 100)))
+            .subtracting(Path(ellipseIn: CGRect(x: 91, y: 85, width: 18, height: 18)))
+        // Fit the outline's box (x 55...145, y ~55.7...145.7) to the rect, centred.
+        let box = nib.boundingRect, scale = min(rect.width / box.width, rect.height / box.height)
+        return nib.applying(CGAffineTransform(translationX: rect.midX, y: rect.midY)
+            .scaledBy(x: scale, y: scale).translatedBy(x: -box.midX, y: -box.midY))
     }
 }
 
