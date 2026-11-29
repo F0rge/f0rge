@@ -229,6 +229,17 @@ struct InkLayoutTests {
         #expect(InkLayout.mapRows(lineCount: 5, rows: withFooter, anchors: [(1, 1)]) == [0, 1, 2, 3, 4])
     }
 
+    /// Regression: two lines merged into one tall row and a line wrapped onto two rows leave the count equal,
+    /// so a count-only mapping put every line between them one row off.
+    @Test func aTallRowStopsTheMapping() {
+        let rows = [0, 40, 80, 160, 200].enumerated().map { i, top in
+            InkLayout.Row(top: top, bottom: top + (i == 2 ? 70 : 30), peak: top + 15, left: 0, right: 10)
+        }
+        #expect(InkLayout.mapRows(lineCount: 5, rows: rows, anchors: []) == [nil, nil, nil, nil, nil])
+        #expect(InkLayout.mapRows(lineCount: 5, rows: rows, anchors: [(0, 0), (4, 4)]) == [0, nil, nil, nil, 4])
+        #expect(InkLayout.mapRows(lineCount: 5, rows: rows, anchors: [(3, 3)]) == [nil, nil, nil, 3, 4])
+    }
+
     @Test func wordsSplitOnlyAtClearGaps() {
         let layout = InkLayout(image: Synthetic.inkPage(rows).image)
         let found = layout.rows()

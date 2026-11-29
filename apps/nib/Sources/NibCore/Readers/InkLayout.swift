@@ -120,22 +120,29 @@ public struct InkLayout: Sendable {
     }
 
     /// Transcript line → row index. Anchors are (line, row) pairs in increasing order of both.
+    /// A stretch holding a row over 1.6× the typical height is not mapped: two lines merged into one row there could
+    /// cancel out a line wrapped onto two rows elsewhere and leave the counts equal but every line between them off by one.
     static func mapRows(lineCount: Int, rows: [Row], anchors: [(line: Int, row: Int)]) -> [Int?] {
         var out = [Int?](repeating: nil, count: lineCount)
+        guard !rows.isEmpty else { return out }
+        let typical = Double(rows.map { $0.bottom - $0.top }.sorted()[rows.count / 2])
+        func even(_ r: ClosedRange<Int>) -> Bool { rows[r].allSatisfy { Double($0.bottom - $0.top) <= 1.6 * typical } }
         guard let first = anchors.first, let last = anchors.last else {
-            return rows.count == lineCount ? rows.indices.map { $0 } : out
+            return rows.count == lineCount && even(0...(rows.count - 1)) ? rows.indices.map { $0 } : out
         }
         for a in anchors { out[a.line] = a.row }
-        for (a, b) in zip(anchors, anchors.dropFirst()) where b.row - a.row == b.line - a.line {
+        for (a, b) in zip(anchors, anchors.dropFirst()) where b.row - a.row == b.line - a.line && even(a.row...b.row) {
             for k in 0..<(b.line - a.line) { out[a.line + k] = a.row + k }
         }
-        let gap = 2.5 * Double(rows.map { $0.bottom - $0.top }.sorted()[rows.count / 2])
+        let gap = 2.5 * typical
         var top = first.row
         while top > 0, Double(rows[top].top - rows[top - 1].bottom) <= gap { top -= 1 }
-        if first.row - top == first.line { for k in 0..<first.line { out[k] = top + k } }
+        if first.row - top == first.line, even(top...first.row) { for k in 0..<first.line { out[k] = top + k } }
         var bottom = last.row
         while bottom < rows.count - 1, Double(rows[bottom + 1].top - rows[bottom].bottom) <= gap { bottom += 1 }
-        if bottom - last.row == lineCount - 1 - last.line { for k in 0..<(lineCount - last.line) { out[last.line + k] = last.row + k } }
+        if bottom - last.row == lineCount - 1 - last.line, even(last.row...bottom) {
+            for k in 0..<(lineCount - last.line) { out[last.line + k] = last.row + k }
+        }
         return out
     }
 
