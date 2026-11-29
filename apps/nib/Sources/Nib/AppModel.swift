@@ -1,0 +1,732 @@
+import AppKit
+import Foundation
+import NibCore
+import UniformTypeIdentifiers
+
+enum Section: Hashable {
+    case review, days, tasks, glossary, importer, settings
+    case notebook(Notebook)
+
+    var title: String {
+        switch self {
+        case .review: "To review"
+        case .days: "Days"
+        case .tasks: "Tasks"
+        case .glossary: "Glossary"
+        case .importer: "Import"
+        case .settings: "Settings"
+        case let .notebook(notebook): notebook.name
+        }
+    }
+
+    /// Sections with a list column between the sidebar and the detail.
+    var hasList: Bool {
+        switch self {
+        case .review, .days, .glossary, .notebook: true
+        case .tasks, .importer, .settings: false
+        }
+    }
+}
+
+enum SettingsTab: String, CaseIterable { case readers = "Readers", journal = "Journal", storage = "Storage" }
+
+/// One page moving through Import and reading.
+struct ImportItem: Identifiable {
+    enum Status: Equatable { case queued, reading, ready, waiting, failed(String), offline(String) }
+
+    let id: PageID
+    var status: Status
+    /// Bumped when the page image is cut again, so thumbnails reload.
+    var revision = 0
+}
+
+/// Reader accounts in Settings › Readers.
+enum Account: Hashable { case claudeSubscription, claudeKey, codex, ollama, openRouter }
+
+/// The app's state and actions, shared by the window, the menus and Settings.
+@Observable @MainActor
+final class AppModel {
+    enum Load { case loading, failed(String), ready }
+
+    private let makeServices: @Sendable () async throws -> AppServices
+    private(set) var services: AppServices?
+    private(set) var load: Load = .loading
+    weak var undoManager: UndoManager?
+
+    var section: Section = .review
+    var sidebarShown = true
+    var listShown = true
+    var inspectorShown = true
+
+    var pages: [PageRecord] = [] { didSet { invalidateCaches() } }
+    var outputs: [PageID: [ReaderOutput]] = [:] { didSet { invalidateCaches() } }
+    private(set) var profile: JournalProfile = .default { didSet { invalidateCaches() } }
+    private(set) var glossary: [GlossaryEntry] = [] { didSet { invalidateCaches() } }
+    var corrections: [CorrectionRecord] = []
+    private(set) var comments: [Comment] = []
+    private(set) var days: [JournalDocument] = []
+    private(set) var tasks: [TrackedTask] = []
+    private(set) var suggestions: [GlossarySuggestion] = []
+    private var dismissed: Set<DismissedSuggestion> = []
+    /// Line comment → the day its line belongs to.
+    private var lineCommentDays: [UUID: String] = [:]
+    private(set) var notebooks: [Notebook] = []
+    private(set) var currentNotebookID = Notebook.defaultID
+    var error: String?
+    /// Store writes run one after another, in the order issued.
+    @ObservationIgnored private var lastWrite: Task<Void, Never>?
+    @ObservationIgnored private var unknownCache: (marks: [(page: PageRecord, line: Int)], count: Int)?
+    @ObservationIgnored private var openCountCache: [PageID: Int] = [:]
+
+    // Readers and import
+    var accounts: [Account: ReaderStatus] = [:]
+    var ollamaModels: [String] = []
+    var queue: [ImportItem] = []
+    var importing = 0
+    var showImporter = false
+    var pumping = false
+    var retryScheduled = false
+    private var launchImported = false
+
+    // Review
+    var selectedPageID: PageID?
+    /// A reviewed page reopened with Edit, listed alongside the pages to review.
+    var editingPageID: PageID?
+    private(set) var session: ReviewSession?
+    private(set) var sessionError: String?
+    var doneNote: (done: String, next: String?)?
+    var boxCache: [PageID: [WordBox]] = [:]
+
+    // Days and Glossary
+    var selectedDayID: String?
+    var selectedGlossary: String?
+    var glossaryFilter: GlossaryKind?
+
+    // Settings
+    var settingsTab: SettingsTab = .readers
+    var signifierSheet: SignifierDraft?
+    /// The page whose spread the Adjust Split sheet cuts again.
+    var splitPageID: PageID?
+
+    init(makeServices: @escaping @Sendable () async throws -> AppServices) {
+        self.makeServices = makeServices
+    }
+
+    // MARK: Loading
+
+    func start() async {
+        guard services == nil else { return }
+        Task.detached(priority: .utility) { CLIRunner.removeStaleScratchDirectories() }
+        await reload()
+    }
+
+    func reload() async {
+        load = .loading
+        do {
+            let s: AppServices
+            if let existing = services { s = existing } else { s = try await makeServices() }
+            services = s
+            pages = try await s.store.pages()
+            profile = try await s.store.profile()
+            glossary = try await s.store.glossary()
+            corrections = try await s.store.corrections()
+            comments = try await s.store.comments()
+            days = try await s.store.days()
+            notebooks = try await s.store.notebooks()
+            dismissed = Set(try await s.store.dismissedSuggestions())
+            let stored = UserDefaults.standard.string(forKey: "notebook").flatMap(UUID.init)
+            currentNotebookID = notebooks.first { $0.id == stored }?.id ?? Notebook.defaultID
+            for page in pages where page.status != .reviewed {
+                outputs[page.id] = try await s.store.readerOutputs(for: page.id)
+            }
+            refreshDerived()
+            load = .ready
+            if selectedPageID == nil { selectedPageID = reviewPages.first?.id }
+            if selectedDayID == nil { selectedDayID = dayList.first?.id }
+            if let id = selectedPageID { await openPage(id) }
+            requeue()
+            if !s.launchImports.isEmpty, !launchImported {
+                launchImported = true
+                importFiles(s.launchImports, temporary: s.launchImportsAreTemporary)
+            }
+        } catch {
+            log.error("Library failed to open: \(Self.message(error), privacy: .private)")
+            load = .failed(Self.message(error))
+        }
+    }
+
+    static func message(_ error: any Error) -> String {
+        (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+    }
+
+    func refreshDerived() {
+        tasks = TrackedTask.derive(from: days, profile: profile)
+        suggestions = Glossary(glossary).suggestions(from: corrections).filter { !dismissed.contains(DismissedSuggestion($0)) }
+        lineCommentDays = [:]
+        for c in comments { if case let .line(page, line) = c.anchor { lineCommentDays[c.id] = dayID(page: page, line: line) } }
+    }
+
+    /// Runs a store write after the ones issued before it; failures surface as an alert instead of being lost.
+    func write(_ work: @escaping @Sendable (any PageStore) async throws -> Void) {
+        guard let store = services?.store else { return }
+        let previous = lastWrite
+        lastWrite = Task {
+            await previous?.value
+            do { try await work(store) } catch { self.error = Self.message(error) }
+        }
+    }
+
+    /// Values that parse every page are cached until pages, readings, profile or glossary change.
+    private func invalidateCaches() {
+        unknownCache = nil
+        openCountCache = [:]
+    }
+
+    func imageURL(_ page: PageRecord) -> URL? { try? services?.images.url(for: page.imageFile) }
+    func page(_ id: PageID) -> PageRecord? { pages.first { $0.id == id } }
+
+    func replace(_ page: PageRecord) {
+        if let i = pages.firstIndex(where: { $0.id == page.id }) { pages[i] = page }
+        write { store in try await store.save(page) }
+    }
+
+    // MARK: Lists and counts
+
+    var reviewPages: [PageRecord] {
+        pages.filter { $0.status == .toReview || $0.id == editingPageID }
+    }
+
+    var openTaskCount: Int { tasks.filter { $0.state == .open || $0.state == .scheduled }.count }
+
+    /// Open doubts per page for the list badges; the open page counts live.
+    func openCount(_ page: PageRecord) -> Int {
+        if let session, session.page.id == page.id { return session.open.count }
+        _ = (pages, outputs, glossary) // read even on a cache hit, so the badge redraws when they change
+        if let n = openCountCache[page.id] { return n }
+        let n = output(page.id, .main).map { makeReview(page: page, main: $0, second: output(page.id, .second)).doubts.count } ?? 0
+        openCountCache[page.id] = n
+        return n
+    }
+
+    func output(_ page: PageID, _ role: ReaderRole) -> ReaderOutput? { outputs[page]?.first { $0.role == role } }
+
+    func snippet(_ page: PageRecord) -> String {
+        ParsedPage(parsing: pageText(page), profile: profile).lines.first { $0.kind != .heading }?.text ?? ""
+    }
+
+    /// The reviewed transcript, else the main reading.
+    func pageText(_ page: PageRecord) -> String { page.transcript ?? output(page.id, .main)?.text ?? "" }
+
+    /// Newest first; a notebook section shows only that notebook's days.
+    var dayList: [JournalDocument] {
+        guard case let .notebook(notebook) = section else { return days.reversed() }
+        let ids = Set(pages.filter { $0.notebookID == notebook.id }.map(\.id))
+        return days.filter { $0.pageIDs.contains(where: ids.contains) }.reversed()
+    }
+
+    // MARK: Notebooks
+
+    var currentNotebook: Notebook? { notebooks.first { $0.id == currentNotebookID } }
+
+    func setNotebook(_ id: UUID) {
+        currentNotebookID = id
+        UserDefaults.standard.set(id.uuidString, forKey: "notebook")
+    }
+
+    /// New pages go into the new notebook.
+    func createNotebook(_ name: String) {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, let store = services?.store else { return }
+        Task {
+            do {
+                let notebook = try await store.createNotebook(name: name)
+                notebooks.append(notebook)
+                setNotebook(notebook.id)
+            } catch { self.error = Self.message(error) }
+        }
+    }
+
+    func notebookName(_ page: PageRecord) -> String? {
+        notebooks.count > 1 ? notebooks.first { $0.id == page.notebookID }?.name : nil
+    }
+
+    // MARK: Review
+
+    func select(page id: PageID?) {
+        guard let id, id != session?.page.id else { return }
+        selectedPageID = id
+        Task { await openPage(id) }
+    }
+
+    func stepPage(_ delta: Int) {
+        switch section {
+        case .days, .notebook:
+            let list = dayList
+            guard let i = list.firstIndex(where: { $0.id == selectedDayID }), list.indices.contains(i + delta) else { return }
+            selectedDayID = list[i + delta].id
+        default:
+            let list = reviewPages
+            guard let i = list.firstIndex(where: { $0.id == selectedPageID }), list.indices.contains(i + delta) else { return }
+            select(page: list[i + delta].id)
+        }
+    }
+
+    func canStep(_ delta: Int) -> Bool {
+        switch section {
+        case .days, .notebook:
+            guard let i = dayList.firstIndex(where: { $0.id == selectedDayID }) else { return false }
+            return dayList.indices.contains(i + delta)
+        case .review:
+            guard let i = reviewPages.firstIndex(where: { $0.id == selectedPageID }) else { return false }
+            return reviewPages.indices.contains(i + delta)
+        default: return false
+        }
+    }
+
+    /// Closes the page open in Review, e.g. before its image is cut again.
+    func closeSession() {
+        session = nil
+        sessionError = nil
+        selectedPageID = nil
+    }
+
+    func openPage(_ id: PageID) async {
+        guard let services, let page = page(id) else { session = nil; return }
+        sessionError = nil
+        if session?.page.id != id { session = nil }
+        let main = page.status == .reviewed
+            ? ReaderOutput(pageID: id, role: .main, readerName: "", text: page.transcript ?? "")
+            : output(id, .main)
+        guard let main, page.status != .queued else {
+            sessionError = "This page has not been read yet."
+            return
+        }
+        var review = makeReview(page: page, main: main, second: page.status == .reviewed ? nil : output(id, .second))
+        if boxCache[id] == nil { boxCache[id] = (try? await services.store.wordBoxes(for: id)) ?? [] }
+        if boxCache[id]?.isEmpty == true, !review.items.isEmpty, let url = imageURL(page) {
+            // Read before boxes were stored: Vision and line bands only, no reader requests.
+            let boxes = await Self.locate(review.items, page: review.parsed, detector: services.detector, reader: nil, image: url)
+            boxCache[id] = boxes
+            write { store in try await store.saveWordBoxes(boxes, for: id) }
+        }
+        let edits = page.status == .reviewed ? [] : (try? await services.store.lineEdits(for: id)) ?? []
+        guard selectedPageID == id else { return }
+        review.attach(boxCache[id] ?? [])
+        let session = ReviewSession(page: page, review: review, imageURL: imageURL(page))
+        // An unfinished page keeps the line edits and corrections of an earlier sitting.
+        for e in edits where session.parsed.lines.indices.contains(e.line) { session.edits[e.line] = e.after }
+        for c in corrections where c.pageID == id && c.resolution != .glossaryFix {
+            if let d = session.doubts.first(where: { $0.line == c.line && $0.tokens == c.tokens }) {
+                session.settled[d.id] = .init(final: c.final, correctionID: c.id)
+            }
+        }
+        session.selected = nil
+        self.session = session
+    }
+
+    func makeReview(page: PageRecord, main: ReaderOutput, second: ReaderOutput?) -> ReviewBuild {
+        let mainPage = ParsedPage(parsing: main.text, profile: profile)
+        if page.status == .reviewed {
+            return ReviewBuild(parsed: mainPage, fixes: [], items: [], secondName: nil)
+        }
+        let previous = pages.last { $0.order < page.order }
+        let previousHeading = previous.flatMap { ParsedPage(parsing: pageText($0), profile: profile).lastHeading }
+        let result = Doubt.review(main: mainPage, second: second.map { ParsedPage(parsing: $0.text, profile: profile) },
+                                  glossary: Glossary(glossary), previousHeading: previousHeading)
+        return ReviewBuild(parsed: result.page, fixes: result.fixes, items: result.items, secondName: second?.readerName)
+    }
+
+    /// One box per review item: Vision, then the reader (if given), then the line band. Stored keyed by line and words.
+    nonisolated static func locate(_ items: [ReviewItem], page: ParsedPage, detector: any WordBoxDetector, reader: (any Reader)?,
+                                   image: URL) async -> [WordBox] {
+        let flags = items.map { DoubtFlag(line: $0.line, tokens: $0.tokens, reason: $0.reasons[0]) }
+        let located = await WordLocator(detector: detector, reader: reader).boxes(for: flags, page: page, image: image)
+        return zip(items, located).map { WordBox(text: ReviewBuild.spanText($0, in: page), rect: $1.rect, line: $0.line) }
+    }
+
+    func pick(_ doubt: ReviewDoubt) {
+        guard let session else { return }
+        session.selected = session.selected == doubt.id ? nil : doubt.id
+        session.draft = session.settled[doubt.id]?.final ?? doubt.main
+        session.focusedLine = nil
+        session.commentingLine = nil
+        if session.selected != nil { inspectorShown = true }
+    }
+
+    func moveSelection(_ delta: Int) {
+        guard let session, !session.open.isEmpty else { return }
+        let open = session.open
+        let i = open.firstIndex { $0.id == session.selected } ?? (delta > 0 ? -1 : 0)
+        let next = open[(i + delta + open.count) % open.count]
+        session.selected = next.id
+        session.draft = next.main
+        session.focusedLine = nil
+        session.commentingLine = nil
+        inspectorShown = true
+    }
+
+    /// ↩: the typed word (main reading unless edited).
+    func acceptDraft() {
+        guard let session, let d = session.selectedDoubt else { return }
+        let final = session.draft.trimmingCharacters(in: .whitespaces)
+        let resolution: Resolution = final == d.main ? .acceptedMain : final == d.second ? .choseSecond : .typed
+        settle([d], finals: [final], resolution: resolution)
+    }
+
+    /// ⌥↩: the other reading; for an unknown mark with none, New Signifier.
+    func acceptSecond() {
+        guard let session, let d = session.selectedDoubt else { return }
+        if let second = d.second {
+            settle([d], finals: [second], resolution: .choseSecond)
+        } else if d.offersNewSignifier {
+            newSignifierFromUnknown()
+        }
+    }
+
+    func acceptAll() {
+        guard let session, !session.open.isEmpty else { return }
+        let open = session.open
+        settle(open, finals: open.map(\.main), resolution: .acceptAll)
+    }
+
+    /// Each settled word is saved at once; ⌘Z deletes the records again.
+    private func settle(_ doubts: [ReviewDoubt], finals: [String], resolution: Resolution) {
+        guard let session else { return }
+        var records: [CorrectionRecord] = []
+        for (d, final) in zip(doubts, finals) {
+            let record = CorrectionRecord(pageID: session.page.id, line: d.line, tokens: d.tokens, mainReading: d.main, secondReading: d.second,
+                                          final: final, resolution: resolution, wordBox: d.box)
+            session.settled[d.id] = .init(final: final, correctionID: record.id)
+            records.append(record)
+        }
+        corrections += records
+        let saved = records
+        write { store in for r in saved { try await store.save(r) } }
+        let last = doubts.last!.id
+        let next = session.open.first { $0.id > last } ?? session.open.first
+        session.selected = resolution == .acceptAll ? nil : next?.id
+        session.draft = next?.main ?? ""
+        refreshDerived()
+        registerUnsettle(page: session.page.id, doubts: doubts.map(\.id), records: records,
+                         name: resolution == .acceptAll ? "Accept All" : "Accept")
+    }
+
+    private func registerUnsettle(page: PageID, doubts: [Int], records: [CorrectionRecord], name: String) {
+        undoManager?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated { model.unsettle(page: page, doubts: doubts, records: records, name: name) }
+        }
+        undoManager?.setActionName(name)
+    }
+
+    private func unsettle(page: PageID, doubts: [Int], records: [CorrectionRecord], name: String) {
+        let ids = Set(records.map(\.id))
+        corrections.removeAll { ids.contains($0.id) }
+        write { store in for id in ids { try await store.deleteCorrection(id: id) } }
+        if let session, session.page.id == page {
+            for id in doubts { session.settled[id] = nil }
+            session.selected = doubts.first
+            session.draft = session.selectedDoubt?.main ?? ""
+        }
+        refreshDerived()
+        // Redo puts the same records back.
+        undoManager?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated { model.resettle(page: page, doubts: doubts, records: records, name: name) }
+        }
+        undoManager?.setActionName(name)
+    }
+
+    private func resettle(page: PageID, doubts: [Int], records: [CorrectionRecord], name: String) {
+        corrections += records
+        write { store in for r in records { try await store.save(r) } }
+        if let session, session.page.id == page {
+            for (id, r) in zip(doubts, records) { session.settled[id] = .init(final: r.final, correctionID: r.id) }
+            session.selected = nil
+        }
+        refreshDerived()
+        registerUnsettle(page: page, doubts: doubts, records: records, name: name)
+    }
+
+    /// ⌘↩: saves an open comment, otherwise finishes the page and opens the next, like Mail.
+    func done() {
+        guard let session else { return }
+        if session.commentingLine != nil { saveComment(); return }
+        if let line = session.focusedLine { commitLineEdit(line) }
+        acceptAll()
+        let transcript = session.transcript(profile: profile)
+        var page = session.page
+        let wasReviewed = page.status == .reviewed
+        page.status = .reviewed
+        page.transcript = transcript
+        let fixes = wasReviewed ? [] : session.fixes.map {
+            CorrectionRecord(pageID: page.id, line: $0.line, tokens: $0.tokens, mainReading: $0.original, final: $0.term, resolution: .glossaryFix)
+        }
+        corrections += fixes
+        if let i = pages.firstIndex(where: { $0.id == page.id }) { pages[i] = page }
+        let updated = page
+        write { store in
+            try await store.save(updated)
+            for f in fixes { try await store.save(f) }
+        }
+        rebuildDays()
+        // The page's corrections now live in its transcript, so undoing one would no longer change the page.
+        undoManager?.removeAllActions(withTarget: self)
+        if editingPageID == page.id { editingPageID = nil }
+        let next = reviewPages.first { $0.order > page.order } ?? reviewPages.first
+        doneNote = ("Page \(page.order) done.", next.map { "Opening page \($0.order)." })
+        self.session = nil
+        selectedPageID = next?.id
+        if let next { Task { await openPage(next.id) } }
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if self.doneNote?.done == "Page \(page.order) done." { self.doneNote = nil }
+        }
+    }
+
+    /// Saved at once; replayed when an unfinished page is opened again.
+    func commitLineEdit(_ line: Int) {
+        guard let session, let after = session.edits[line] else { return }
+        let before = session.wordsText(line)
+        guard after != before else { session.edits[line] = nil; return }
+        let edit = LineEdit(pageID: session.page.id, line: line, before: before, after: after)
+        write { store in try await store.save(edit) }
+    }
+
+    func startComment() {
+        guard let session else { return }
+        let line = session.focusedLine ?? session.selectedDoubt?.line ?? session.lastFocusedLine
+        guard let line else { return }
+        session.selected = nil
+        session.commentingLine = line
+        session.commentDraft = ""
+    }
+
+    func saveComment() {
+        guard let session, let line = session.commentingLine else { return }
+        let text = session.commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        session.commentingLine = nil
+        session.commentDraft = ""
+        guard !text.isEmpty else { return }
+        addComment(Comment(anchor: .line(page: session.page.id, line: line), text: text))
+    }
+
+    func addComment(_ comment: Comment) {
+        comments.append(comment)
+        write { store in try await store.save(comment) }
+        refreshDerived()
+    }
+
+    func comments(page: PageID, line: Int) -> [Comment] {
+        comments.filter { $0.anchor == .line(page: page, line: line) }.sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// Day comments, and line comments whose line falls in this day.
+    func comments(for doc: JournalDocument) -> [Comment] {
+        comments.filter { c in
+            switch c.anchor {
+            case let .day(d): doc.kind == .day(d)
+            case .line: lineCommentDays[c.id] == doc.id
+            }
+        }.sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// The document holding a page's line: the latest entry or day start on that page at or above the line.
+    private func dayID(page: PageID, line: Int) -> String? {
+        var best: (line: Int, id: String)?
+        func consider(_ l: Int, _ id: String) { if l <= line, l >= (best?.line ?? -1) { best = (l, id) } }
+        for doc in days {
+            if let start = doc.start, start.page == page { consider(start.line, doc.id) }
+            for e in doc.entries where e.pageID == page { if let l = e.line { consider(l, doc.id) } }
+        }
+        return best?.id ?? days.first { $0.pageIDs.contains(page) }?.id
+    }
+
+    private func rebuildDays() {
+        let reviewed = pages.filter { $0.status == .reviewed }.map {
+            ReviewedPage(id: $0.id, type: $0.type, page: ParsedPage(parsing: $0.transcript ?? "", profile: profile))
+        }
+        days = JournalDocument.assemble(reviewed)
+        let docs = days
+        write { store in try await store.replaceDays(docs) }
+        refreshDerived()
+    }
+
+    /// Days › Edit: reopen a reviewed page in Review.
+    func edit(page id: PageID) {
+        editingPageID = id
+        section = .review
+        selectedPageID = id
+        Task { await openPage(id) }
+    }
+
+    // MARK: Glossary
+
+    func addSuggestion(_ s: GlossarySuggestion, kind: GlossaryKind) {
+        if var entry = glossary.first(where: { $0.term.lowercased() == s.term.lowercased() }) {
+            entry.misreads += s.misreads
+            save(entry)
+        } else {
+            let entry = GlossaryEntry(term: s.term, kind: kind, misreads: s.misreads)
+            save(entry)
+            selectedGlossary = "entry:\(entry.id)"
+        }
+    }
+
+    /// Hidden until its misreads change.
+    func dismiss(_ s: GlossarySuggestion) {
+        let d = DismissedSuggestion(s)
+        dismissed.insert(d)
+        write { store in try await store.dismiss(d) }
+        refreshDerived()
+        selectedGlossary = nil
+    }
+
+    func save(_ entry: GlossaryEntry) {
+        if let i = glossary.firstIndex(where: { $0.id == entry.id }) { glossary[i] = entry } else { glossary.append(entry) }
+        write { store in try await store.save(entry) }
+        refreshDerived()
+    }
+
+    func openGlossary(_ id: UUID) {
+        section = .glossary
+        glossaryFilter = nil
+        selectedGlossary = "entry:\(id)"
+    }
+
+    func openDay(_ id: String) {
+        section = .days
+        selectedDayID = id
+    }
+
+    // MARK: Profile
+
+    /// Lines the main readers wrote with `¿`, for the Unknown mark row and its crops.
+    var unknownMarks: [(page: PageRecord, line: Int)] { unknown.marks }
+
+    /// Lines "Update N past lines" would relabel.
+    var unknownMarkCount: Int { unknown.count }
+
+    private var unknown: (marks: [(page: PageRecord, line: Int)], count: Int) {
+        _ = (pages, outputs, profile) // read even on a cache hit, so views redraw when they change
+        if let unknownCache { return unknownCache }
+        let marks = pages.flatMap { page -> [(page: PageRecord, line: Int)] in
+            ParsedPage(parsing: pageText(page), profile: profile).lines.enumerated()
+                .filter { $0.element.signifier == JournalProfile.unknownSymbol }.map { (page, $0.offset) }
+        }
+        let result = (marks: marks, count: ParsedPage.countLines(using: JournalProfile.unknownSymbol, in: pages.map(pageText), profile: profile))
+        unknownCache = result
+        return result
+    }
+
+    /// Where a line's start mark is on its page photo, from the stored word boxes or line band.
+    func markRect(page: PageID, line: Int) async -> NormalizedRect? {
+        if boxCache[page] == nil { boxCache[page] = (try? await services?.store.wordBoxes(for: page)) ?? [] }
+        let boxes = boxCache[page] ?? []
+        let band = boxes.first { $0.line == line && $0.text.isEmpty }?.rect ?? WordBoxAlignment.union(boxes.filter { $0.line == line }.map(\.rect))
+        return band.map(PhotoImport.markRect(line:))
+    }
+
+    func newSignifierFromUnknown() {
+        section = .settings
+        settingsTab = .journal
+        signifierSheet = SignifierDraft(symbol: "↳", name: "", meaning: .subItem, fromUnknown: true)
+    }
+
+    func saveSignifier(_ draft: SignifierDraft) throws(ProfileError) {
+        var next = profile
+        let signifier = Signifier(symbol: draft.symbol.trimmingCharacters(in: .whitespaces), name: draft.name.trimmingCharacters(in: .whitespaces),
+                                  meaning: draft.meaning, exampleCropIDs: draft.original?.exampleCropIDs ?? [])
+        if let original = draft.original, let i = next.signifiers.firstIndex(where: { $0.symbol == original.symbol }) {
+            next.signifiers[i] = signifier
+        } else {
+            next.signifiers.append(signifier)
+        }
+        try next.validate()
+        let marks = draft.fromUnknown ? Array(unknownMarks.prefix(3)) : []
+        if draft.fromUnknown, draft.updatePast { relabel(from: JournalProfile.unknownSymbol, to: signifier.symbol, profile: next) }
+        if let old = draft.original?.symbol, old != signifier.symbol { relabel(from: old, to: signifier.symbol, profile: next) }
+        setProfile(next)
+        if !marks.isEmpty { saveMarkCrops(marks, symbol: signifier.symbol) }
+    }
+
+    /// Cuts the unknown mark from up to three pages and keeps the crops as the signifier's examples.
+    private func saveMarkCrops(_ marks: [(page: PageRecord, line: Int)], symbol: String) {
+        guard let images = services?.images else { return }
+        Task {
+            var ids: [String] = []
+            for m in marks {
+                guard let rect = await markRect(page: m.page.id, line: m.line), let url = imageURL(m.page) else { continue }
+                if let id = try? await Task.detached(operation: { try images.importCrop(pngData: try PhotoImport.cropPNG(url, rect: rect)) }).value {
+                    ids.append(id)
+                }
+            }
+            guard !ids.isEmpty, let i = profile.signifiers.firstIndex(where: { $0.symbol == symbol }) else { return }
+            var next = profile
+            next.signifiers[i].exampleCropIDs += ids
+            profile = next
+            let saved = next
+            write { store in try await store.save(saved) }
+        }
+    }
+
+    /// Deleting a signifier turns its lines into notes and drops it where it was a modifier; no words are lost.
+    func deleteSignifier(_ symbol: String) {
+        guard let signifier = profile.signifier(for: symbol) else { return }
+        var next = profile
+        next.signifiers.removeAll { $0.symbol == symbol }
+        rewrite(using: symbol, profile: next) { ParsedPage.deleting(signifier, in: $0, profile: next) }
+        setProfile(next)
+    }
+
+    func setDateFormat(_ format: DateFormat) {
+        var next = profile
+        next.dateFormat = format
+        setProfile(next)
+    }
+
+    private func setProfile(_ next: JournalProfile) {
+        profile = next
+        write { store in try await store.save(next) }
+        rebuildDays()
+        if let id = selectedPageID { Task { await openPage(id) } }
+    }
+
+    /// Rewrites a line-start mark in stored transcripts and main readings that use it.
+    private func relabel(from old: String, to new: String, profile next: JournalProfile) {
+        rewrite(using: old, profile: next) { ParsedPage.relabel($0, from: old, to: new, profile: next) }
+    }
+
+    /// Applies `change` to every stored transcript and main reading that uses `symbol`.
+    private func rewrite(using symbol: String, profile next: JournalProfile, _ change: (String) -> String) {
+        func uses(_ text: String) -> Bool { ParsedPage.countLines(using: symbol, in: [text], profile: next) > 0 }
+        for i in pages.indices {
+            if let t = pages[i].transcript, uses(t) {
+                pages[i].transcript = change(t)
+                let page = pages[i]
+                write { store in try await store.save(page) }
+            }
+            if var main = output(pages[i].id, .main), uses(main.text) {
+                main.text = change(main.text)
+
+                outputs[pages[i].id]?.removeAll { $0.role == .main }
+                outputs[pages[i].id, default: []].append(main)
+                let saved = main
+                write { store in try await store.save(saved) }
+            }
+        }
+    }
+}
+
+extension ImportItem.Status {
+    var isOffline: Bool { if case .offline = self { true } else { false } }
+}
+
+/// The New/Edit Signifier sheet's form.
+struct SignifierDraft: Identifiable {
+    let id = UUID()
+    var symbol: String
+    var name: String
+    var meaning: SignifierMeaning
+    var original: Signifier?
+    var fromUnknown = false
+    var updatePast = true
+}

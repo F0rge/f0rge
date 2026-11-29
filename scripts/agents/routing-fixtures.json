@@ -622,7 +622,7 @@
     ]
   },
   {
-    "path": "apps/journal/Sources/Journal/JournalApp.swift",
+    "path": "apps/nib/Sources/Nib/NibApp.swift",
     "owner": "f0rge-frontend",
     "reviewers": [
       "f0rge-quality-testing",
@@ -630,7 +630,7 @@
     ]
   },
   {
-    "path": "apps/journal/Sources/JournalCore/Store/Schema.swift",
+    "path": "apps/nib/Sources/NibCore/Store/Schema.swift",
     "owner": "f0rge-data",
     "reviewers": [
       "f0rge-quality-testing",
@@ -640,7 +640,7 @@
     ]
   },
   {
-    "path": "apps/journal/Sources/JournalCore/Readers/OllamaReader.swift",
+    "path": "apps/nib/Sources/NibCore/Readers/OllamaReader.swift",
     "owner": "f0rge-backend",
     "reviewers": [
       "f0rge-quality-testing",
@@ -649,7 +649,7 @@
     ]
   },
   {
-    "path": "apps/journal/Sources/JournalCore/Parsing.swift",
+    "path": "apps/nib/Sources/NibCore/Parsing.swift",
     "owner": "f0rge-backend",
     "reviewers": [
       "f0rge-quality-testing",
@@ -657,7 +657,7 @@
     ]
   },
   {
-    "path": "apps/journal/Tests/JournalCoreTests/ParsingTests.swift",
+    "path": "apps/nib/Tests/NibCoreTests/ParsingTests.swift",
     "owner": "f0rge-backend",
     "reviewers": [
       "f0rge-quality-testing",
@@ -665,7 +665,7 @@
     ]
   },
   {
-    "path": "apps/journal/project.json",
+    "path": "apps/nib/project.json",
     "owner": "f0rge-delivery",
     "reviewers": [
       "f0rge-quality-testing",
@@ -675,7 +675,7 @@
     ]
   },
   {
-    "path": "apps/journal/Package.swift",
+    "path": "apps/nib/Package.swift",
     "owner": "f0rge-delivery",
     "reviewers": [
       "f0rge-quality-testing",
@@ -683,7 +683,7 @@
     ]
   },
   {
-    "path": "apps/journal/scripts/bundle.sh",
+    "path": "apps/nib/scripts/bundle.sh",
     "owner": "f0rge-delivery",
     "reviewers": [
       "f0rge-quality-testing",
@@ -691,7 +691,7 @@
     ]
   },
   {
-    "path": "apps/journal/AGENTS.md",
+    "path": "apps/nib/AGENTS.md",
     "owner": "f0rge-quality-testing",
     "reviewers": [
       "f0rge-quality-testing",
@@ -700,14 +700,14 @@
     ]
   },
   {
-    "path": "apps/journal/docs/brief.md",
+    "path": "apps/nib/docs/brief.md",
     "owner": "f0rge-quality-testing",
     "reviewers": [
       "f0rge-quality-testing"
     ]
   },
   {
-    "path": "apps/journal/Tests/JournalCoreTests/StoreTests.swift",
+    "path": "apps/nib/Tests/NibCoreTests/StoreTests.swift",
     "owner": "f0rge-data",
     "reviewers": [
       "f0rge-quality-testing",
@@ -716,7 +716,7 @@
     ]
   },
   {
-    "path": "apps/journal/Tests/JournalCoreTests/SchemaMigrationTests.swift",
+    "path": "apps/nib/Tests/NibCoreTests/SchemaMigrationTests.swift",
     "owner": "f0rge-data",
     "reviewers": [
       "f0rge-quality-testing",
@@ -725,7 +725,7 @@
     ]
   },
   {
-    "path": "apps/journal/Sources/JournalCore/Seams.swift",
+    "path": "apps/nib/Sources/NibCore/Seams.swift",
     "owner": "f0rge-backend",
     "reviewers": [
       "f0rge-quality-testing",
@@ -734,7 +734,7 @@
     ]
   },
   {
-    "path": "apps/journal/Sources/JournalCore/InMemoryPageStore.swift",
+    "path": "apps/nib/Sources/NibCore/InMemoryPageStore.swift",
     "owner": "f0rge-backend",
     "reviewers": [
       "f0rge-quality-testing",
@@ -743,7 +743,7 @@
     ]
   },
   {
-    "path": "apps/journal/Sources/Journal/SettingsView.swift",
+    "path": "apps/nib/Sources/Nib/SettingsView.swift",
     "owner": "f0rge-frontend",
     "reviewers": [
       "f0rge-quality-testing",
@@ -752,7 +752,7 @@
     ]
   },
   {
-    "path": "apps/journal/Sources/Journal/AppServices.swift",
+    "path": "apps/nib/Sources/Nib/AppServices.swift",
     "owner": "f0rge-frontend",
     "reviewers": [
       "f0rge-quality-testing",

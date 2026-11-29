@@ -1,0 +1,30 @@
+{
+  "name": "nib",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "sourceRoot": "apps/nib",
+  "tags": ["platform:swift", "scope:nib"],
+  "targets": {
+    "build": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", { "runtime": "bash apps/nib/scripts/swift.sh --version" }],
+      "options": { "cwd": "apps/nib", "command": "bash scripts/swift.sh build" }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "inputs": ["default", { "runtime": "bash apps/nib/scripts/swift.sh --version" }],
+      "options": { "cwd": "apps/nib", "command": "bash scripts/swift.sh test" }
+    },
+    "bundle": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "cwd": "apps/nib", "command": "bash scripts/bundle.sh" }
+    },
+    "run": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "cwd": "apps/nib", "command": "bash scripts/bundle.sh && open build/Nib.app" }
+    }
+  }
+}

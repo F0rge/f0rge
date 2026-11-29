@@ -42,9 +42,9 @@ Service names, health paths, the migration command and start commands live in th
 
 Room sensor dashboard on the Pi (Coolify). Backend port 5001, frontend port 5000. SQLite stays `/app/data/readings.db` on volume `environment-monitor_sensor_data`. See [apps/environment-monitor/AGENTS.md](apps/environment-monitor/AGENTS.md). Public repo: never commit the sensor DB, CSV exports, or `.env`.
 
-## apps/journal
+## apps/nib
 
-Nib is a personal macOS SwiftUI app that transcribes a handwritten bullet journal, governed by ADR [P-065](docs/adr/frontend.md#p-065) (Apple-platform apps: SwiftUI, local SQLite, no Host). Nx project `journal` (`platform:swift`, `scope:journal`); CI builds and tests it on a macOS runner and it has no CD, so it is not in the App table below. Plain SwiftPM: run `swift build|test|run` from `apps/journal` with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. See [apps/journal/AGENTS.md](apps/journal/AGENTS.md). Never commit journal photos, transcripts or the database; fixtures are synthetic.
+Nib is a personal macOS SwiftUI app that transcribes a handwritten bullet journal, governed by ADR [P-065](docs/adr/frontend.md#p-065) (Apple-platform apps: SwiftUI, local SQLite, no Host). Nx project `nib` (`platform:swift`, `scope:nib`); CI builds and tests it on a macOS runner and it has no CD, so it is not in the App table below. Plain SwiftPM: run `swift build|test|run` from `apps/nib` with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. See [apps/nib/AGENTS.md](apps/nib/AGENTS.md). Never commit journal photos, transcripts or the database; fixtures are synthetic.
 
 ## apps/firstout
 
@@ -75,7 +75,7 @@ Do not open a `develop` branch workflow. A remote `develop` ref may still exist;
 
 Two workflows, read top to bottom. Terms (Project, App, Host, Artifact, Release) are defined in [the Delivery glossary](.github/CONTEXT.md).
 
-- **CI** ([`ci.yml`](.github/workflows/ci.yml)): a plan job asks Nx what is affected. Language jobs (Python, TypeScript, Rust, Swift) run only when their language is affected. The Swift job runs `apps/journal/scripts/swift.sh` build, test and bundle directly on a macOS runner, without `nx affected`. After the language jobs pass, one image job per affected App builds each deployable Project's Artifact, starts it and calls its health endpoint. `merge-gate` is the single required check; when it passes it marks the tested tree, and `main` skips the language jobs when every new commit's tree is already marked. No browser e2e in CI.
+- **CI** ([`ci.yml`](.github/workflows/ci.yml)): a plan job asks Nx what is affected. Language jobs (Python, TypeScript, Rust, Swift) run only when their language is affected. The Swift job runs `apps/nib/scripts/swift.sh` build, test and bundle directly on a macOS runner, without `nx affected`. After the language jobs pass, one image job per affected App builds each deployable Project's Artifact, starts it and calls its health endpoint. `merge-gate` is the single required check; when it passes it marks the tested tree, and `main` skips the language jobs when every new commit's tree is already marked. No browser e2e in CI.
 - **CD** ([`cd.yml`](.github/workflows/cd.yml)): the last job of CI on `main`. One job per affected App releases that commit's Artifacts to its Host, migrations first. A failed Release puts each service back on the image it ran before and fails the run.
 - **Per Project**: a deploy block in `project.json` (`metadata.deploy`) names the Host and its services. `node .github/deploy/deployables.mjs` lists every App.
 - **By hand**: `gh workflow run cd.yml -f app=<app> -f commit=<sha>`. Details and accepted ceilings: [`.github/deploy/README.md`](.github/deploy/README.md).

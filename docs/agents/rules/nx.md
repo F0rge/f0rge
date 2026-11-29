@@ -12,7 +12,7 @@ A Project that should be released also needs a deploy block; see [the deploy pag
    - Python: `platform:py` + `scope:shared|marrow|…`
    - TypeScript: `platform:ts` + matching `scope:`
    - Rust: `platform:rust` + matching `scope:`, with [the Rust target contract](../../../.github/rust/README.md)
-   - Swift: `platform:swift` + `scope:journal`; CI runs Swift jobs on a macOS runner
+   - Swift: `platform:swift` + `scope:nib`; CI runs Swift jobs on a macOS runner
    - Exception: `marrow-ios` — `scope:marrow` only (no `platform:` — Linux CI ignores it)
 2. Node/Python/Cargo manifests need their matching platform tags. Guard: `.github/scripts/check-nx-projects.sh`; the Rust job also validates every Cargo project before affected selection. Follow [Rust/Nx registration](../../../.github/rust/README.md) for targets, local dependencies and workspace inputs.
 3. Never create a root `uv.lock` (`@nxlv/python` flips to workspace mode).
@@ -30,7 +30,7 @@ Pipeline overview: [root `AGENTS.md`](../../../AGENTS.md#cicd).
 
 - `ci.yml` starts with one plan job. It runs the cheap repository guards, then `.github/scripts/plan.mjs` asks Nx what is affected and emits four booleans (Python, TypeScript, Rust, Swift) and the matrix of affected Apps with their Host.
 - A language job is skipped unless its boolean is true. On `main` it is also skipped when every new commit's tree already passed `merge-gate`. It runs one `nx affected` invocation, filtered by tag: `npx nx affected -t=lint,format-check,test --exclude='*,!tag:platform:py'`. `affected` does **not** take `--projects` — that flag is forwarded into the task and breaks tsc/ruff.
-- The Swift job is the exception: it runs on a macOS runner and calls `apps/journal/scripts/swift.sh` build, test and bundle directly, without `nx affected`.
+- The Swift job is the exception: it runs on a macOS runner and calls `apps/nib/scripts/swift.sh` build, test and bundle directly, without `nx affected`.
 - After the language jobs pass (a skipped one does not block), one image job per affected App runs the `image` target (defined once in `nx.json` `targetDefaults`, declared as `"image": {}` by each deployable Project) on every deployable Project of that App. The target runs `.github/scripts/image.mjs`, which reads the Project's deploy block to build, start and health-check the image; on `main` it also pushes it. It is not cached. `npx nx run <project>:image` runs the same check locally.
 - With `projectsAffectedByDependencyUpdates: "auto"`, a bump that changes only `package-lock.json` selects the Projects Nx links to the changed packages, so a lockfile-only bump of tooling such as `nx`, `@nx/*` or `@nxlv/python` does not select the Python or Rust Projects it runs. A change to a root `package.json` range selects everything.
 - Nx alone decides what is affected. Do not add a second change detector (path filters, hand-kept project lists).

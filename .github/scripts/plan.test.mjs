@@ -10,7 +10,7 @@ const graph = {
     'shop-rewrite': node('platform:rust', 'scope:shop'),
     'sensor-api': node('platform:py', 'scope:sensor'),
     'shared-ui': node('platform:ts', 'scope:shared'),
-    'journal': node('platform:swift', 'scope:journal'),
+    'nib': node('platform:swift', 'scope:nib'),
     'ios': node('scope:shop'),
   },
 };
@@ -39,7 +39,7 @@ test('a Project of the App that is not deployable does not release the App', () 
 });
 
 test('a Swift project starts the Swift job and releases no App', () => {
-  assert.deepEqual(plan(['journal'], graph, apps), { py: false, ts: false, rust: false, swift: true, apps: [] });
+  assert.deepEqual(plan(['nib'], graph, apps), { py: false, ts: false, rust: false, swift: true, apps: [] });
 });
 
 test('several Apps are each listed once', () => {
