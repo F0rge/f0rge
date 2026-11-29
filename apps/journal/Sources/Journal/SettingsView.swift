@@ -85,12 +85,28 @@ struct ReadersTab: View {
         VStack(spacing: 20) {
             RowGroup {
                 Row(label: "Claude") {
-                    status(model.accounts[claudeMode == "apiKey" ? .claudeKey : .claudeSubscription])
-                    Menu(claudeMode == "apiKey" ? "API Key" : "Subscription") {
-                        Button("Subscription") { model.signInClaude() }
-                        Button("API Key…") { keyFor = .claudeKey }
+                    let apiKey = claudeMode == "apiKey"
+                    let s = model.accounts[apiKey ? .claudeKey : .claudeSubscription]
+                    status(s)
+                    if s?.isReady == true {
+                        // ponytail: no Sign Out for the subscription; the CLI keeps its own sign-in (AGENTS.md).
+                        Menu(apiKey ? "API Key" : "Subscription") {
+                            if apiKey {
+                                Button("Replace…") { keyFor = .claudeKey }
+                                Button("Use Subscription") { model.signInClaude() }
+                                Button("Sign Out", role: .destructive) { model.removeKey(for: .claudeKey) }
+                            } else {
+                                Button("Use API Key…") { keyFor = .claudeKey }
+                            }
+                        }
+                        .fixedSize()
+                    } else if s != nil, s != .waitingForBrowser {
+                        Menu("Sign In…") {
+                            Button("Subscription") { model.signInClaude() }
+                            Button("API Key…") { keyFor = .claudeKey }
+                        }
+                        .fixedSize()
                     }
-                    .fixedSize()
                 }
                 Row(label: "Codex") { status(model.accounts[.codex]) }
                 Row(label: "Ollama") { status(model.accounts[.ollama]) }
