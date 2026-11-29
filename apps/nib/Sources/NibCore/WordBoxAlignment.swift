@@ -12,6 +12,24 @@ public enum BoxSource: String, Sendable, Hashable, Codable {
     case lineBand
 }
 
+extension WordBox {
+    /// Stored boxes for doubts keyed by line and text, in reading order: the k-th doubt with a line and text takes the
+    /// k-th stored box with them. When the counts differ (a word repeated on a line and only some copies boxed), none
+    /// of those doubts gets a box: there is no telling which copy a box belongs to.
+    public static func matched(_ keys: [(line: Int, text: String)], in boxes: [WordBox]) -> [NormalizedRect?] {
+        func key(_ line: Int, _ text: String) -> String { "\(line)\u{0}\(text)" }
+        let stored = Dictionary(grouping: boxes) { key($0.line, $0.text) }
+        let wanted = Dictionary(grouping: keys) { key($0.line, $0.text) }.mapValues(\.count)
+        var seen: [String: Int] = [:]
+        return keys.map { k in
+            let id = key(k.line, k.text), n = seen[id, default: 0]
+            seen[id] = n + 1
+            guard let s = stored[id], s.count == wanted[id] else { return nil }
+            return s[n].rect
+        }
+    }
+}
+
 public struct LocatedBox: Sendable, Hashable, Codable {
     public var rect: NormalizedRect
     public var source: BoxSource

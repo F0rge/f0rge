@@ -60,14 +60,11 @@ struct ReviewBuild {
         return tokens[item.tokens.clamped(to: 0..<tokens.count)].map(\.text).joined(separator: " ")
     }
 
-    /// Boxes saved by the reading pipeline, matched by line and words. An item without its own box shows none:
-    /// another word's box on the same line would point at the wrong word.
+    /// Boxes saved by the reading pipeline, matched by line, words and order (`WordBox.matched`). An item without its
+    /// own box shows none: another word's box on the same line would point at the wrong word.
     mutating func attach(_ boxes: [WordBox]) {
-        for i in doubts.indices {
-            let d = doubts[i]
-            let text = d.kind == .words ? d.main : ""
-            doubts[i].box = boxes.first { $0.line == d.line && $0.text == text }?.rect
-        }
+        let rects = WordBox.matched(doubts.map { ($0.line, $0.kind == .words ? $0.main : "") }, in: boxes)
+        for i in doubts.indices { doubts[i].box = rects[i] }
     }
 }
 

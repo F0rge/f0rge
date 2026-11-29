@@ -177,6 +177,16 @@ struct WordBoxTests {
         #expect(close(located[2]?.rect, NormalizedRect(x: 0, y: 0.19, width: 1, height: 0.06)))
     }
 
+    /// Regression: two doubtful copies of the same word on a line both took the first copy's box.
+    @Test func storedBoxesMatchRepeatedWordsInOrder() {
+        let a = NormalizedRect(x: 0.1, y: 0.1, width: 0.05, height: 0.03), b = NormalizedRect(x: 0.5, y: 0.1, width: 0.05, height: 0.03)
+        let mark = NormalizedRect(x: 0, y: 0.1, width: 1, height: 0.03)
+        let stored = [WordBox(text: "the", rect: a, line: 0), WordBox(text: "the", rect: b, line: 0), WordBox(text: "", rect: mark, line: 0)]
+        #expect(WordBox.matched([(0, ""), (0, "the"), (0, "the"), (1, "the")], in: stored) == [mark, a, b, nil])
+        // Only one of two copies boxed: which one is unknown, so neither shows a box.
+        #expect(WordBox.matched([(0, "the"), (0, "the")], in: [stored[1]]) == [nil, nil])
+    }
+
     @Test func betweenNeedsBothNeighbours() {
         let line = ParsedPage(parsing: "Call Tomas about", profile: .default).lines[0]
         let r = NormalizedRect(x: 0.1, y: 0.1, width: 0.1, height: 0.04)
