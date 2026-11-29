@@ -18,14 +18,13 @@ struct ReviewDoubt: Identifiable, Hashable {
     let secondLabel: String?
     var box: NormalizedRect?
 
-    /// A `¿` the readers agree on: the other reading is "New Signifier…".
-    var isUnknownMark: Bool { reasons.contains(.unknownSignifier) && second == ReviewBuild.newSignifier }
+    /// A mark the main reader did not know (`¿`; the parser reads any symbol missing from the profile as `¿`).
+    /// The word box offers "New Signifier…" beside the other reading, if there is one.
+    var offersNewSignifier: Bool { reasons.contains(.unknownSignifier) }
 }
 
 /// The core's review items turned into doubts, with their word boxes.
 struct ReviewBuild {
-    static let newSignifier = "New Signifier…"
-
     var parsed: ParsedPage
     var fixes: [GlossaryFix]
     var items: [ReviewItem]
@@ -42,9 +41,8 @@ struct ReviewBuild {
                 default: false
                 }
             }
-            var second = item.alternative
-            if second == nil, item.reasons.contains(.unknownSignifier) { second = Self.newSignifier }
-            let label: String? = second == nil || second == Self.newSignifier ? nil : fromReader ? secondName : "Glossary"
+            let second = item.alternative
+            let label: String? = second == nil ? nil : fromReader ? secondName : "Glossary"
             let main = switch item.kind {
             case .words: Self.spanText(item, in: parsed)
             case .mark: parsed.lines.indices.contains(item.line) ? parsed.lines[item.line].marks : ""

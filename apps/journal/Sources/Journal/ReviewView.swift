@@ -56,8 +56,6 @@ struct ReviewDetail: View {
             }
         }
         .background(Primer.canvasDefault)
-        .navigationTitle(model.session.map { "Page \($0.page.order)" } ?? "To review")
-        .navigationSubtitle(model.session.map { ([model.notebookName($0.page)] + [$0.dateRange]).compactMap { $0 }.joined(separator: " · ") } ?? "")
         .toolbar { ReviewToolbar() }
         .inspector(isPresented: $model.inspectorShown) {
             Group {
@@ -288,13 +286,14 @@ struct DoubtWord: View {
                 .overlay(alignment: .bottom) { Rectangle().fill(Primer.attentionFg).frame(height: 2) }
                 .overlay { if on { RoundedRectangle(cornerRadius: 3).stroke(Primer.accentFg, lineWidth: 2).padding(-2) } }
                 .contentShape(Rectangle())
+                // On the word itself, below its bounds, so the arrow points at the word or mark.
+                .popover(isPresented: Binding(get: { session.selected == doubt.id },
+                                              set: { if !$0, session.selected == doubt.id { session.selected = nil } }),
+                         attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                    DoubtPopover(session: session, doubt: doubt)
+                }
         }
         .buttonStyle(.plain)
-        .popover(isPresented: Binding(get: { session.selected == doubt.id },
-                                      set: { if !$0, session.selected == doubt.id { session.selected = nil } }),
-                 arrowEdge: .bottom) {
-            DoubtPopover(session: session, doubt: doubt)
-        }
         .accessibilityLabel("Check \(doubt.main.isEmpty ? "missing words" : doubt.main)")
         .accessibilityHint(doubt.second.map { "Other reading: \($0)" } ?? "Unclear")
     }
@@ -345,25 +344,33 @@ struct DoubtPopover: View {
                 .buttonStyle(PrimerButtonStyle(kind: .primary, height: 30))
             }
             if let second = doubt.second {
-                Button { model.acceptSecond() } label: {
-                    HStack(spacing: 8) {
-                        Text(second.isEmpty ? "—" : second).foregroundStyle(Primer.fgDefault)
-                        Spacer()
-                        Text([doubt.secondLabel, "⌥↩"].compactMap { $0 }.joined(separator: "  ")).font(Primer.small).foregroundStyle(Primer.fgMuted)
-                    }
-                    .font(Primer.body)
-                    .padding(.horizontal, 8)
-                    .frame(height: 30)
-                    .background(RoundedRectangle(cornerRadius: Primer.radius).fill(Primer.canvasSubtle))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(second.isEmpty ? "Remove the word, \(doubt.secondLabel ?? "")" : "Use \(second), \(doubt.secondLabel ?? "other reading")")
+                option(second.isEmpty ? "—" : second, detail: [doubt.secondLabel, "⌥↩"].compactMap { $0 }.joined(separator: "  ")) { model.acceptSecond() }
+                    .accessibilityLabel(second.isEmpty ? "Remove the word, \(doubt.secondLabel ?? "")" : "Use \(second), \(doubt.secondLabel ?? "other reading")")
+            }
+            if doubt.offersNewSignifier {
+                option("New Signifier…", detail: doubt.second == nil ? "⌥↩" : nil) { model.newSignifierFromUnknown() }
             }
         }
         .padding(8)
         .frame(width: 290)
         .onAppear { focused = true }
+    }
+
+    /// A row under the field: the other reading, or New Signifier.
+    private func option(_ text: String, detail: String?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(text).foregroundStyle(Primer.fgDefault)
+                Spacer()
+                if let detail { Text(detail).font(Primer.small).foregroundStyle(Primer.fgMuted) }
+            }
+            .font(Primer.body)
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: Primer.radius).fill(Primer.canvasSubtle))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -447,6 +454,10 @@ struct Zoom: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 10))
+            // The magnified photo extends far past the clip; it must not take clicks meant for the photo's word boxes.
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isImage)
             .background(RoundedRectangle(cornerRadius: 10).fill(Primer.canvasSubtle))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Primer.borderDefault))
     }

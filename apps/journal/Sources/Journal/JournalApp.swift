@@ -14,7 +14,6 @@ struct JournalApp: App {
         }
         .windowToolbarStyle(.unified)
         .commands {
-            SidebarCommands()
             ImportFromDevicesCommands()
             CommandGroup(replacing: .newItem) {
                 Button("Import Photos…") {
@@ -41,12 +40,18 @@ struct JournalApp: App {
     }
 }
 
-/// View menu: list and photo toggles (the sidebar toggle comes from SidebarCommands, ⌃⌘S).
-/// NavigationSplitView cannot show the sidebar without the list, so hiding the list hides both.
+/// View menu: sidebar, list and photo toggles. SidebarCommands is not used: it could not see the split view's
+/// state and stayed a disabled "Show Sidebar". NavigationSplitView cannot show the sidebar without the list,
+/// so showing the sidebar shows the list, and hiding the list hides both.
 struct PaneMenuItems: View {
     let model: AppModel
     var body: some View {
-        Button(!model.listShown ? "Show List" : model.sidebarShown ? "Hide Sidebar and List" : "Hide List") { model.listShown.toggle() }
+        let sidebar = model.sidebarShown && (model.listShown || !model.section.hasList)
+        Button(sidebar ? "Hide Sidebar" : "Show Sidebar") {
+            if sidebar { model.sidebarShown = false } else { model.sidebarShown = true; model.listShown = true }
+        }
+        .keyboardShortcut("s", modifiers: [.control, .command])
+        Button(!model.listShown ? "Show List" : sidebar ? "Hide Sidebar and List" : "Hide List") { model.listShown.toggle() }
             .keyboardShortcut("l", modifiers: [.control, .command])
             .disabled(!model.section.hasList)
         Button(model.inspectorShown ? "Hide Photo" : "Show Photo") { model.inspectorShown.toggle() }
@@ -67,7 +72,7 @@ struct ReviewMenuItems: View {
         let canStepWords = session.map { $0.focusedLine == nil && $0.commentingLine == nil && !$0.open.isEmpty } ?? false
         Button("Accept") { model.acceptDraft() }.keyboardShortcut(.return, modifiers: []).disabled(!boxOpen)
         Button("Use Other Reading") { model.acceptSecond() }.keyboardShortcut(.return, modifiers: .option)
-            .disabled(!boxOpen || session?.selectedDoubt?.second == nil)
+            .disabled(!boxOpen || (session?.selectedDoubt.map { $0.second == nil && !$0.offersNewSignifier } ?? true))
         Button("Next Word") { model.moveSelection(1) }.keyboardShortcut(.tab, modifiers: []).disabled(!canStepWords)
         Button("Previous Word") { model.moveSelection(-1) }.keyboardShortcut(.tab, modifiers: .shift).disabled(!canStepWords)
         Button("Accept All") { model.acceptAll() }.keyboardShortcut(.return, modifiers: [.shift, .command])

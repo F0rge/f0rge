@@ -11,20 +11,22 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var model = model
+        // macOS titles a three-column window from the content column (as Mail does), so the list column carries
+        // the page or day title; Detail carries it too for when the list is hidden and for two-column sections.
         Group {
             if model.section.hasList {
                 NavigationSplitView(columnVisibility: threeColumns) {
                     Sidebar().navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
                 } content: {
-                    ListColumn().navigationSplitViewColumnWidth(min: 200, ideal: 250, max: 380)
+                    ListColumn().windowTitle().navigationSplitViewColumnWidth(min: 200, ideal: 250, max: 380)
                 } detail: {
-                    Detail()
+                    Detail().windowTitle().detailToolbar()
                 }
             } else {
                 NavigationSplitView(columnVisibility: twoColumns) {
                     Sidebar().navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
                 } detail: {
-                    Detail()
+                    Detail().windowTitle().detailToolbar()
                 }
             }
         }
@@ -77,6 +79,8 @@ struct RootView: View {
 struct Sidebar: View {
     @Environment(AppModel.self) private var model
     @FocusState private var focused: Bool
+    /// VoiceOver follows the selected item, as in `SelectList`: the focusable container has no press action.
+    @AccessibilityFocusState private var voiceOver: Section?
     @State private var naming = false
     @State private var newName = ""
 
@@ -120,7 +124,9 @@ struct Sidebar: View {
             case .down: model.section = order[min(i + 1, order.count - 1)]
             default: break
             }
+            voiceOver = model.section
         }
+        .onChange(of: focused) { _, now in if now { voiceOver = model.section } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Main")
         .notebookNamer(isPresented: $naming, name: $newName)
@@ -147,6 +153,7 @@ struct Sidebar: View {
 
         }
         .buttonStyle(.plain)
+        .accessibilityFocused($voiceOver, equals: section)
         .accessibilityAddTraits(on ? [.isSelected] : [])
         .accessibilityValue(count.map { "\($0)" } ?? "")
     }
@@ -195,9 +202,9 @@ struct Detail: View {
     var body: some View {
         switch model.load {
         case .loading:
-            StateView(kind: .loading("Opening your journal…")).background(Primer.canvasDefault).navigationTitle(model.section.title)
+            StateView(kind: .loading("Opening your journal…")).background(Primer.canvasDefault)
         case let .failed(message):
-            StateView(kind: .error(message, retry: { Task { await model.reload() } })).background(Primer.canvasDefault).navigationTitle(model.section.title)
+            StateView(kind: .error(message, retry: { Task { await model.reload() } })).background(Primer.canvasDefault)
         case .ready:
             switch model.section {
             case .review: ReviewDetail()
@@ -205,9 +212,41 @@ struct Detail: View {
             case .tasks: TasksView()
             case .glossary: GlossaryDetail()
             case .importer: ImportView()
-            case .settings: SettingsView().navigationTitle("Settings")
+            case .settings: SettingsView()
             }
         }
+    }
+}
+
+extension AppModel {
+    /// The toolbar title and subtitle: the open page or day, else the section.
+    var windowTitle: (title: String, subtitle: String) {
+        guard load.isReady else { return (section.title, "") }
+        switch section {
+        case .review:
+            guard let s = session else { return (section.title, "") }
+            return ("Page \(s.page.order)", [notebookName(s.page), s.dateRange].compactMap { $0 }.joined(separator: " · "))
+        case .days, .notebook:
+            guard let doc = days.first(where: { $0.id == selectedDayID }) else { return (section.title, "") }
+            return (DayFormat.title(doc, long: true), pagesLabel(doc))
+        default:
+            return (section.title, "")
+        }
+    }
+}
+
+extension View {
+    func windowTitle() -> some View { modifier(WindowTitle()) }
+
+    /// No toolbar backdrop over the detail: it drew an empty grey band above the page. The list column has none either.
+    func detailToolbar() -> some View { toolbarBackground(.hidden, for: .windowToolbar) }
+}
+
+private struct WindowTitle: ViewModifier {
+    @Environment(AppModel.self) private var model
+    func body(content: Content) -> some View {
+        let t = model.windowTitle
+        content.navigationTitle(t.title).navigationSubtitle(t.subtitle)
     }
 }
 
