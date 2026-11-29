@@ -18,11 +18,8 @@ describe("photographic material samples", () => {
     assert.isDefined(kidman);
     expect(kidman).toEqual(swank);
     expect(kidman.label).toBe("Sand Fabric");
-    expect(kidman.sourceLabel).toContain("Swank");
-    expect(kidman.swatch).not.toBe(kidman.detail);
-    for (const url of [kidman.swatch, kidman.detail]) {
-      expect(existsSync(fileURLToPath(new URL(`../../public${url}`, import.meta.url)))).toBe(true);
-    }
+    expect(kidman.swatch).toBe("/swatches/p20305-thumb.webp");
+    expect(existsSync(fileURLToPath(new URL(`../../public${kidman.swatch}`, import.meta.url)))).toBe(true);
   });
 
   it("keeps the exact white upholstery material and shared frame information", () => {
@@ -31,10 +28,8 @@ describe("photographic material samples", () => {
       kind: "material",
       label: "White Faux Leather",
       optionNote: "Silver frame",
-      width: 194,
-      height: 194,
+      swatchSize: 144,
       swatch: "/swatches/p62132x2-thumb.webp",
-      detail: "/swatches/p62132x2.webp",
     });
     expect(materialSample("P62132X2", "Upholstery", "White Faux Leather")).toEqual(sample);
   });

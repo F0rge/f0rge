@@ -21,12 +21,11 @@ describe("storefront variant presentation", () => {
     const html = render(piece(["Upholstery material"], [
       ["P20307PC3", ["Solo 111"]], ["P20302PC3", ["Taupe Fabric"]], ["NEW", ["New upholstery"]],
     ]));
-    expect(html).toContain("See fabric close-up");
     expect(html).toContain('aria-label="Sand Fabric"');
     expect(html).toContain('aria-label="Taupe Fabric"');
     expect(html).toContain('aria-label="New upholstery"');
     expect(html.match(/<img /g)).toHaveLength(2);
-    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain("aria-expanded");
   });
 
   it("keeps frame details in the labels if a new chair finish makes the shared note inapplicable", () => {
@@ -40,15 +39,17 @@ describe("storefront variant presentation", () => {
     expect(html).not.toContain(">Silver frame<");
   });
 
-  it("compares all reviewed Alexa upholstery materials and shows the common silver frame once", () => {
+  it("shows all reviewed Alexa swatches and the shared silver frame without a separate panel", () => {
     const html = render(piece(["Upholstery"], [
       ["P62131X2", ["Light Grey"]], ["P62132X2", ["White Faux Leather"]], ["P62129X2", ["Navy Velvet"]],
     ]));
     expect(html).toContain(">Upholstery material</legend>");
-    expect(html).toContain(">Compare materials</button>");
+    expect(html).not.toContain("aria-expanded");
     expect(html).toContain('aria-label="Light Grey Fabric"');
     expect(html).toContain('aria-label="White Faux Leather"');
     expect(html).toContain('aria-label="Navy Velvet"');
+    expect(html.match(/type="radio"/g)).toHaveLength(3);
+    expect(html.match(/<img /g)).toHaveLength(3);
     expect(html.match(/>Silver frame</g)).toHaveLength(1);
   });
 
