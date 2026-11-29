@@ -11,3 +11,4 @@
 **/*.tsbuildinfo
 **/coverage
 **/.DS_Store
+apps/storefront/commerce/static
