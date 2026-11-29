@@ -25,7 +25,7 @@ import Testing
 
     @Test func version1UpgradesWithPagesInTheDefaultNotebook() async throws {
         try await withTempDir { dir in
-            let url = dir.appending(path: "journal.sqlite")
+            let url = dir.appending(path: "nib.sqlite")
             let ids = [UUID(), UUID()]
             do {
                 let v1 = try Database(url: url)
@@ -38,14 +38,14 @@ import Testing
                 }
                 try v1.run("INSERT INTO line_edits (id, page_id, line, before, after, timestamp) VALUES (?, ?, 0, 'a', 'b', 0)", [UUID(), ids[0]])
             }
-            let stale = dir.appending(path: "journal.sqlite.before-v1")
+            let stale = dir.appending(path: "nib.sqlite.before-v1")
             try Data("older backup".utf8).write(to: stale)
 
             let store = try SQLiteStore(url: url)
             #expect(store.appliedMigrations == Schema.latestVersion - 1)
 
             let backup = SQLiteStore.backupURL(for: url)
-            #expect(backup.lastPathComponent == "journal.sqlite.before-v\(Schema.latestVersion)")
+            #expect(backup.lastPathComponent == "nib.sqlite.before-v\(Schema.latestVersion)")
             let copy = try Database(url: backup)
             #expect(try copy.query("PRAGMA user_version") { $0.int(0) } == [1], "the copy is the database before migrating")
             #expect(try copy.query("SELECT id FROM pages ORDER BY sort_order") { try $0.uuid(0) } == ids)
@@ -65,7 +65,7 @@ import Testing
 
     @Test func version2UpgradesWithPagesThatHaveNoOrigin() async throws {
         try await withTempDir { dir in
-            let url = dir.appending(path: "journal.sqlite")
+            let url = dir.appending(path: "nib.sqlite")
             let id = UUID(), notebook = UUID()
             do {
                 let v2 = try Database(url: url)
@@ -102,7 +102,7 @@ import Testing
 
     @Test func deletedTranscriptsLeaveNoTraceInTheFile() async throws {
         try await withTempDir { dir in
-            let url = dir.appending(path: "journal.sqlite")
+            let url = dir.appending(path: "nib.sqlite")
             let marker = "Synthetic secret about the harbour \(UUID().uuidString)"
             // Long enough to spill into overflow pages, which macOS's default (secure_delete = FAST) leaves on the freelist unzeroed.
             let long = String(repeating: "- Tide was low and cold\n", count: 800) + marker
@@ -130,7 +130,7 @@ import Testing
                 #expect(try permissions(URL(filePath: file)) == 0o600, "\(file)")
             }
 
-            let older = dir.appending(path: "Older").appending(path: "journal.sqlite")
+            let older = dir.appending(path: "Older").appending(path: "nib.sqlite")
             try FileManager.default.createDirectory(at: older.deletingLastPathComponent(), withIntermediateDirectories: true)
             FileManager.default.createFile(atPath: older.path, contents: nil, attributes: [.posixPermissions: 0o644])
             _ = try SQLiteStore(url: older)
@@ -148,7 +148,7 @@ import Testing
 
     @Test func refusesANewerSchema() async throws {
         try await withTempDir { dir in
-            let url = dir.appending(path: "journal.sqlite")
+            let url = dir.appending(path: "nib.sqlite")
             try Database(url: url).execute("PRAGMA user_version = \(Schema.latestVersion + 1)")
             #expect(throws: SQLiteError.newerSchema) { try SQLiteStore(url: url) }
             #expect(SQLiteError.newerSchema.localizedDescription == "This library was created by a newer version of Nib.")
@@ -160,7 +160,7 @@ import Testing
         #expect(SQLiteError(code: 5, message: "database is locked").localizedDescription.contains("in use"))
         #expect(SQLiteError(code: 266, message: "disk I/O error").localizedDescription.contains("disk"), "extended code SQLITE_IOERR_READ")
         try await withTempDir { dir in
-            let url = dir.appending(path: "journal.sqlite")
+            let url = dir.appending(path: "nib.sqlite")
             try Data(repeating: 0x5A, count: 4096).write(to: url)
             #expect(throws: SQLiteError.self) { try SQLiteStore(url: url) }
             do { _ = try SQLiteStore(url: url) } catch {
@@ -186,7 +186,7 @@ import Testing
             try images.delete(name)
             #expect(!FileManager.default.fileExists(atPath: try images.url(for: name).path))
             try images.delete(name) // already gone
-            #expect(throws: CocoaError.self) { try images.url(for: "Images/../journal.sqlite") }
+            #expect(throws: CocoaError.self) { try images.url(for: "Images/../nib.sqlite") }
         }
     }
 
@@ -209,7 +209,7 @@ import Testing
             }
             let crop = try images.importCrop(pngData: Data("synthetic crop".utf8))
             #expect(try Data(contentsOf: images.cropURL(for: crop)) == Data("synthetic crop".utf8))
-            #expect(throws: CocoaError.self) { try images.url(for: "Images/../journal.sqlite") }
+            #expect(throws: CocoaError.self) { try images.url(for: "Images/../nib.sqlite") }
             #expect(throws: CocoaError.self) { try images.url(for: "Images") }
             #expect(throws: CocoaError.self) { try images.cropURL(for: "../Images/a.jpg") }
         }
@@ -226,7 +226,7 @@ import Testing
             let url = try images.cropURL(for: id)
             #expect(url.deletingLastPathComponent().standardizedFileURL == library.crops.standardizedFileURL)
             #expect(try Data(contentsOf: url) == png)
-            for escape in ["../journal.sqlite", "../Images/a.jpg", "a/../../../x.png", ""] {
+            for escape in ["../nib.sqlite", "../Images/a.jpg", "a/../../../x.png", ""] {
                 #expect(throws: CocoaError.self) { try images.cropURL(for: escape) }
             }
         }
