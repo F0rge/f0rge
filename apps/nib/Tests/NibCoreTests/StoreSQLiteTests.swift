@@ -82,8 +82,7 @@ import Testing
             }
 
             let store = try SQLiteStore(url: url)
-            #expect(store.appliedMigrations == 1)
-            #expect(Schema.latestVersion == 3)
+            #expect(store.appliedMigrations == Schema.latestVersion - 2)
             let copy = try Database(url: SQLiteStore.backupURL(for: url))
             #expect(try copy.query("PRAGMA user_version") { $0.int(0) } == [2], "backed up before migrating")
             #expect(try copy.query("SELECT id FROM pages") { try $0.uuid(0) } == [id])
@@ -97,6 +96,40 @@ import Testing
             (split.sourceImage, split.quarterTurns, split.splitFraction, split.side) = ("Images/spread.jpg", 2, 0.5, 0)
             try await store.save(split)
             #expect(try await SQLiteStore(url: url).pages() == [split])
+        }
+    }
+
+    @Test func version3UpgradesWithEveryWordBoxCleared() async throws {
+        try await withTempDir { dir in
+            let url = dir.appending(path: "journal.sqlite")
+            let id = UUID()
+            do {
+                let v3 = try Database(url: url)
+                try v3.execute("PRAGMA foreign_keys = ON;")
+                for m in Schema.migrations[0..<3] { try v3.execute(m) }
+                try v3.execute("PRAGMA user_version = 3")
+                try v3.run("""
+                    INSERT INTO pages (id, sort_order, image_file, type, status, transcript, imported_at, notebook_id)
+                    VALUES (?, 1, 'Images/a.jpg', 'daily', 'toReview', NULL, 0, '00000000-0000-0000-0000-000000000001')
+                    """, [id])
+                // A guessed word box from older code, and a line box stored as a newline row by an unreleased build.
+                try v3.run("INSERT INTO word_boxes (page_id, position, text, line, x, y, width, height) VALUES (?, 0, 'Mend', 0, 0.1, 0.1, 0.1, 0.05)", [id])
+                try v3.run("INSERT INTO word_boxes (page_id, position, text, line, x, y, width, height) VALUES (?, 1, ?, 0, 0, 0.1, 1, 0.05)", [id, "\n"])
+            }
+
+            let store = try SQLiteStore(url: url)
+            #expect(store.appliedMigrations == 1)
+            #expect(Schema.latestVersion == 4)
+            let copy = try Database(url: SQLiteStore.backupURL(for: url))
+            #expect(try copy.query("PRAGMA user_version") { $0.int(0) } == [3], "backed up before migrating")
+            #expect(try copy.query("SELECT count(*) FROM word_boxes") { $0.int(0) } == [2], "the backup keeps the old boxes")
+
+            #expect(try await store.pages().map(\.id) == [id])
+            #expect(try await store.wordBoxes(for: id).isEmpty, "no guessed box survives")
+            #expect(try await store.lineBoxes(for: id).isEmpty, "so the page counts as never boxed by the model")
+            let line = NormalizedRect(x: 0, y: 0.1, width: 1, height: 0.05)
+            try await store.saveLineBoxes([0: line], for: id)
+            #expect(try await SQLiteStore(url: url).lineBoxes(for: id) == [0: line])
         }
     }
 

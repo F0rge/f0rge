@@ -312,8 +312,7 @@ extension AppModel {
         guard let services, services.locator() != nil else { return }
         Task {
             for page in pages where page.status == .toReview && !boxesTried.contains(page.id) {
-                if boxCache[page.id] == nil { boxCache[page.id] = (try? await services.store.wordBoxes(for: page.id)) ?? [] }
-                if boxCache[page.id]?.contains(where: \.isLine) != true { locateBoxes(page.id) }
+                if await storedBoxes(page.id).lines.isEmpty { locateBoxes(page.id) }
             }
         }
     }
@@ -323,7 +322,7 @@ extension AppModel {
     private func locate(_ id: PageID) async {
         // Line boxes already cached: located since it was queued (a page can be queued twice while one is in flight).
         guard let services, let locator = services.locator(), let page = page(id), page.status == .toReview,
-              boxCache[id]?.contains(where: \.isLine) != true, let main = output(id, .main), let url = imageURL(page) else { return }
+              boxCache[id]?.lines.isEmpty ?? true, let main = output(id, .main), let url = imageURL(page) else { return }
         let second = output(id, .second)
         let build = makeReview(page: page, main: main, second: second)
         guard !build.items.isEmpty else { boxesTried.insert(id); return }
@@ -331,11 +330,14 @@ extension AppModel {
             let boxes = try await Self.locate(build.items, page: build.parsed, locator: locator, image: url)
             guard self.page(id) != nil, output(id, .main) == main, output(id, .second) == second else { return }
             boxesTried.insert(id)
-            log.info("Page \(page.order): \(build.items.count) doubt(s), \(boxes.count) box(es) saved")
+            log.info("Page \(page.order): \(build.items.count) doubt(s), \(boxes.lines.count) line and \(boxes.words.count) word box(es) saved")
             boxCache[id] = boxes
             markRects[id] = nil
             // Queued with the other writes, so a split adjusted after this check deletes these rows with the page.
-            write { store in try await store.saveWordBoxes(boxes, for: id) }
+            write { store in
+                try await store.saveWordBoxes(boxes.words, for: id)
+                try await store.saveLineBoxes(boxes.lines, for: id) // last: line boxes mark the page as boxed
+            }
             if let session, session.page.id == id { session.attach(boxes) }
         } catch {
             log.info("Page \(page.order): word boxes unavailable")

@@ -201,6 +201,9 @@ public protocol PageStore: Sendable {
     /// Replaces the page's word boxes; returned in the order saved (reading order).
     func saveWordBoxes(_ boxes: [WordBox], for page: PageID) async throws
     func wordBoxes(for page: PageID) async throws -> [WordBox]
+    /// Replaces the page's line boxes from the grounding model, keyed by transcript line. None stored: never boxed by the model.
+    func saveLineBoxes(_ boxes: [Int: NormalizedRect], for page: PageID) async throws
+    func lineBoxes(for page: PageID) async throws -> [Int: NormalizedRect]
 
     func comments() async throws -> [Comment]
     func save(_ comment: Comment) async throws

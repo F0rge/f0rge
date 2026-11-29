@@ -64,28 +64,29 @@ struct ReviewBuild {
 
     /// Boxes saved by the pipeline (`AppModel.locate`): each line's box, plus tight boxes for words the model found,
     /// matched by line, words and order (`WordBox.matched`). A doubt without a word box gets its line's band. A page
-    /// with no line boxes shows none: it was never located by the model (rows stored by older code are not trusted).
-    mutating func attach(_ boxes: [WordBox]) { doubts = Self.boxed(doubts, boxes) }
+    /// with no line boxes shows none: it was never boxed by the model.
+    mutating func attach(_ boxes: PageBoxes) { doubts = Self.boxed(doubts, boxes) }
 
-    static func boxed(_ doubts: [ReviewDoubt], _ boxes: [WordBox]) -> [ReviewDoubt] {
-        let lines = Dictionary(boxes.filter(\.isLine).map { ($0.line, $0.rect) }, uniquingKeysWith: { a, _ in a })
-        let words = lines.isEmpty ? [NormalizedRect?](repeating: nil, count: doubts.count)
-            : WordBox.matched(doubts.map { ($0.line, $0.kind == .words ? $0.main : WordBox.lineText) }, in: boxes.filter { !$0.isLine })
+    static func boxed(_ doubts: [ReviewDoubt], _ boxes: PageBoxes) -> [ReviewDoubt] {
+        let wordDoubts = boxes.lines.isEmpty ? [] : doubts.indices.filter { doubts[$0].kind == .words }
+        var words = [NormalizedRect?](repeating: nil, count: doubts.count)
+        for (i, rect) in zip(wordDoubts, WordBox.matched(wordDoubts.map { (doubts[$0].line, doubts[$0].main) }, in: boxes.words)) {
+            words[i] = rect
+        }
         return zip(doubts, words).map { d, word in
             var d = d
-            d.box = word ?? lines[d.line]
+            d.box = word ?? boxes.lines[d.line]
             d.boxIsLine = word == nil
             return d
         }
     }
 }
 
-extension WordBox {
-    /// A line's own box is stored as a word box with this text, which no doubt's words can be (tokens never hold a
-    /// newline, and older code never wrote it): so line boxes need no schema change, and their presence marks a page
-    /// whose boxes came from the grounding model.
-    static let lineText = "\n"
-    var isLine: Bool { text == Self.lineText }
+/// A page's stored boxes from the grounding model: every transcript line's box, and a tight box for each doubtful word
+/// it found. No line boxes means the page was never boxed by the model.
+struct PageBoxes: Equatable, Sendable {
+    var lines: [Int: NormalizedRect] = [:]
+    var words: [WordBox] = []
 }
 
 /// The page open in Review: what is settled, edited, selected and being commented.
@@ -128,7 +129,7 @@ final class ReviewSession {
     }
 
     /// Boxes located after the page opened.
-    func attach(_ boxes: [WordBox]) { doubts = ReviewBuild.boxed(doubts, boxes) }
+    func attach(_ boxes: PageBoxes) { doubts = ReviewBuild.boxed(doubts, boxes) }
 
     var open: [ReviewDoubt] { doubts.filter { settled[$0.id] == nil } }
     var selectedDoubt: ReviewDoubt? { selected.flatMap { id in doubts.first { $0.id == id } } }

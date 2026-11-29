@@ -146,6 +146,23 @@ public actor SQLiteStore: PageStore {
         }
     }
 
+    public func saveLineBoxes(_ boxes: [Int: NormalizedRect], for page: PageID) throws {
+        try db.transaction {
+            try db.run("DELETE FROM line_boxes WHERE page_id = ?", [page])
+            for (line, r) in boxes {
+                try db.run("INSERT INTO line_boxes (page_id, line, x, y, width, height) VALUES (?, ?, ?, ?, ?, ?)",
+                           [page, line, r.x, r.y, r.width, r.height])
+            }
+        }
+    }
+
+    public func lineBoxes(for page: PageID) throws -> [Int: NormalizedRect] {
+        let rows = try db.query("SELECT line, x, y, width, height FROM line_boxes WHERE page_id = ?", [page]) { r in
+            (r.int(0), NormalizedRect(x: r.double(1), y: r.double(2), width: r.double(3), height: r.double(4)))
+        }
+        return Dictionary(uniqueKeysWithValues: rows)
+    }
+
     // MARK: Comments
 
     public func comments() throws -> [Comment] {

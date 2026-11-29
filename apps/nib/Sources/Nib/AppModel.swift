@@ -97,7 +97,7 @@ final class AppModel {
     private(set) var sessionError: String?
     var doneNote: (done: String, next: String?)?
     /// Stored word and line boxes per page, as loaded or last saved.
-    var boxCache: [PageID: [WordBox]] = [:]
+    var boxCache: [PageID: PageBoxes] = [:]
     /// Pages waiting for the grounding model, one at a time (`locateBoxes`).
     var boxQueue: [PageID] = []
     var locatingBoxes = false
@@ -314,10 +314,10 @@ final class AppModel {
         }
         var review = makeReview(page: page, main: main, second: page.status == .reviewed ? nil : output(id, .second))
         // Stored boxes only: the pipeline locates them after reading, and they attach here when ready.
-        if boxCache[id] == nil { boxCache[id] = (try? await services.store.wordBoxes(for: id)) ?? [] }
+        let boxes = await storedBoxes(id)
         let edits = page.status == .reviewed ? [] : (try? await services.store.lineEdits(for: id)) ?? []
         guard selectedPageID == id else { return }
-        review.attach(services.locator() == nil ? [] : boxCache[id] ?? [])
+        review.attach(services.locator() == nil ? PageBoxes() : boxCache[id] ?? boxes)
         let session = ReviewSession(page: page, review: review, imageURL: imageURL(page))
         // An unfinished page keeps the line edits and corrections of an earlier sitting.
         for e in edits where session.parsed.lines.indices.contains(e.line) { session.edits[e.line] = e.after }
@@ -345,18 +345,29 @@ final class AppModel {
     /// The rows to store for a page: every line's box (one model call boxes them all), then a tight box for each doubtful
     /// word the model found. A word it could not find stores nothing; it shows its line's band (`ReviewBuild.boxed`).
     /// - Throws: `ReaderError.unavailable` when Ollama or the model is missing, so the caller keeps what is stored.
-    nonisolated static func locate(_ items: [ReviewItem], page: ParsedPage, locator: any BoxLocator, image: URL) async throws -> [WordBox] {
+    nonisolated static func locate(_ items: [ReviewItem], page: ParsedPage, locator: any BoxLocator, image: URL) async throws -> PageBoxes {
         let words = items.filter { $0.kind == .words && !$0.tokens.isEmpty }
         // ponytail: line flags need a reason; the locator ignores it.
         let flags = page.lines.indices.map { DoubtFlag(line: $0, tokens: 0..<0, reason: .unclear) }
             + words.map { DoubtFlag(line: $0.line, tokens: $0.tokens, reason: $0.reasons[0]) }
         let located = try await locator.boxes(for: flags, page: page, image: image)
-        let lines = zip(page.lines.indices, located).compactMap { i, box in box.map { WordBox(text: WordBox.lineText, rect: $0.rect, line: i) } }
-        let found = zip(words, located.dropFirst(page.lines.count)).compactMap { item, box -> WordBox? in
+        var boxes = PageBoxes()
+        for (i, box) in zip(page.lines.indices, located) { boxes.lines[i] = box?.rect }
+        boxes.words = zip(words, located.dropFirst(page.lines.count)).compactMap { item, box -> WordBox? in
             guard let box, box.source == .word else { return nil }
             return WordBox(text: ReviewBuild.spanText(item, in: page), rect: box.rect, line: item.line)
         }
-        return lines + found
+        return boxes
+    }
+
+    /// The page's stored boxes, read once and cached.
+    func storedBoxes(_ id: PageID) async -> PageBoxes {
+        if let cached = boxCache[id] { return cached }
+        guard let store = services?.store else { return PageBoxes() }
+        let boxes = PageBoxes(lines: (try? await store.lineBoxes(for: id)) ?? [:], words: (try? await store.wordBoxes(for: id)) ?? [])
+        if let cached = boxCache[id] { return cached } // the pipeline stored newer ones meanwhile
+        boxCache[id] = boxes
+        return boxes
     }
 
     func pick(_ doubt: ReviewDoubt) {
@@ -638,19 +649,16 @@ final class AppModel {
     func markRect(page id: PageID, line: Int) async -> NormalizedRect? {
         if let rect = markRects[id]?[line] { return rect }
         guard let services, let locator = services.locator(), let page = page(id) else { return nil }
-        if boxCache[id] == nil { boxCache[id] = (try? await services.store.wordBoxes(for: id)) ?? [] }
-        var band = boxCache[id]?.first { $0.isLine && $0.line == line }?.rect
-        if band == nil, !boxesTried.contains(id), !(boxCache[id] ?? []).contains(where: \.isLine), let url = imageURL(page) {
+        var band = await storedBoxes(id).lines[line]
+        if band == nil, !boxesTried.contains(id), boxCache[id]?.lines.isEmpty ?? true, let url = imageURL(page) {
             let parsed = ParsedPage(parsing: pageText(page), profile: profile)
             // Unavailable: tried again next time. Otherwise asked once per launch, found or not.
-            guard let lines = try? await Self.locate([], page: parsed, locator: locator, image: url) else { return nil }
+            guard let lines = try? await Self.locate([], page: parsed, locator: locator, image: url).lines else { return nil }
             boxesTried.insert(id)
             guard !lines.isEmpty else { return nil }
-            // Word boxes are kept only beside line boxes: rows without any are from older code.
-            let stored = boxCache[id] ?? [], rows = lines + (stored.contains(where: \.isLine) ? stored.filter { !$0.isLine } : [])
-            boxCache[id] = rows
-            write { store in try await store.saveWordBoxes(rows, for: id) }
-            band = rows.first { $0.isLine && $0.line == line }?.rect
+            boxCache[id, default: PageBoxes()].lines = lines
+            write { store in try await store.saveLineBoxes(lines, for: id) }
+            band = lines[line]
         }
         guard let band else { return nil }
         let rect = PhotoImport.markRect(line: band)

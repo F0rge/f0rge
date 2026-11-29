@@ -97,6 +97,7 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
                 try await store.save(CorrectionRecord(pageID: p.id, line: 0, tokens: 0..<1, mainReading: "a", final: "b", resolution: .typed))
                 try await store.save(LineEdit(pageID: p.id, line: 0, before: "a", after: "b"))
                 try await store.saveWordBoxes([WordBox(text: "a", rect: NormalizedRect(x: 0, y: 0, width: 0.1, height: 0.1), line: 0)], for: p.id)
+                try await store.saveLineBoxes([0: NormalizedRect(x: 0, y: 0, width: 1, height: 0.1)], for: p.id)
                 try await store.save(Comment(anchor: .line(page: p.id, line: 0), text: "c"))
             }
             let dayComment = Comment(anchor: .day(JournalDate(year: 2026, month: 2, day: 2)), text: "day")
@@ -109,12 +110,14 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
             #expect(try await store.readerOutputs(for: page.id).isEmpty)
             #expect(try await store.lineEdits(for: page.id).isEmpty)
             #expect(try await store.wordBoxes(for: page.id).isEmpty)
+            #expect(try await store.lineBoxes(for: page.id).isEmpty)
             #expect(try await store.corrections().map(\.pageID) == [kept.id])
             #expect(try await store.comments().count == 2, "the kept page's line comment and the day comment")
             #expect(try await store.comments().contains(dayComment))
             #expect(try await store.readerOutputs(for: kept.id).count == 1)
             #expect(try await store.lineEdits(for: kept.id).count == 1)
             #expect(try await store.wordBoxes(for: kept.id).count == 1)
+            #expect(try await store.lineBoxes(for: kept.id).count == 1)
             await #expect(throws: SQLiteError.foreignKey) { try await store.save(LineEdit(pageID: page.id, line: 0, before: "a", after: "b")) }
         }
     }
@@ -193,9 +196,11 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
             }
             await #expect(throws: SQLiteError.foreignKey) { try await store.save(LineEdit(pageID: missing, line: 0, before: "a", after: "b")) }
             await #expect(throws: SQLiteError.foreignKey) { try await store.saveWordBoxes([box], for: missing) }
+            await #expect(throws: SQLiteError.foreignKey) { try await store.saveLineBoxes([0: box.rect], for: missing) }
             await #expect(throws: SQLiteError.foreignKey) { try await store.save(Comment(anchor: .line(page: missing, line: 0), text: "c")) }
 
             try await store.saveWordBoxes([], for: missing) // nothing to insert, nothing to reject
+            try await store.saveLineBoxes([:], for: missing)
             try await store.save(Comment(anchor: .day(JournalDate(year: 2026, month: 2, day: 2)), text: "day comments need no page"))
             #expect(try await store.pages().isEmpty)
             #expect(try await store.readerOutputs(for: missing).isEmpty)
@@ -238,6 +243,24 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
             try await store.saveWordBoxes([boxes[2]], for: page.id)
             #expect(try await store.wordBoxes(for: page.id) == [boxes[2]])
             #expect(try await store.wordBoxes(for: UUID()).isEmpty)
+        }
+    }
+
+    @Test(arguments: StoreKind.allCases) func lineBoxesReplaceByLine(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            let page = PageRecord(order: 1, imageFile: "Images/a.jpg")
+            try await store.save(page)
+            #expect(try await store.lineBoxes(for: page.id).isEmpty, "never boxed")
+            let lines = [0: NormalizedRect(x: 0.05, y: 0.2, width: 0.9, height: 0.04), 2: NormalizedRect(x: 0.05, y: 0.3, width: 0.7, height: 0.04)]
+            let words = [WordBox(text: "Mend", rect: NormalizedRect(x: 0.1, y: 0.2, width: 0.08, height: 0.03), line: 0)]
+            try await store.saveWordBoxes(words, for: page.id)
+            try await store.saveLineBoxes(lines, for: page.id)
+            #expect(try await store.lineBoxes(for: page.id) == lines)
+            #expect(try await store.wordBoxes(for: page.id) == words, "line and word boxes are stored apart")
+            try await store.saveLineBoxes([1: lines[2]!], for: page.id)
+            #expect(try await store.lineBoxes(for: page.id) == [1: lines[2]!])
+            #expect(try await store.wordBoxes(for: page.id) == words)
         }
     }
 
