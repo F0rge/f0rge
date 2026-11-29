@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where the library lives: `nib.sqlite`, `Images/` and `Crops/` in one folder.
+/// Where the library lives: `journal.sqlite`, `Images/` and `Crops/` in one folder.
 public struct LibraryLocation: Sendable, Hashable {
     public var folder: URL
 
@@ -13,7 +13,7 @@ public struct LibraryLocation: Sendable, Hashable {
         LibraryLocation(folder: URL.applicationSupportDirectory.appending(path: "Nib", directoryHint: .isDirectory))
     }
 
-    public var database: URL { folder.appending(path: "nib.sqlite") }
+    public var database: URL { folder.appending(path: "journal.sqlite") }
     public var images: URL { folder.appending(path: "Images", directoryHint: .isDirectory) }
     /// Signifier example crops.
     public var crops: URL { folder.appending(path: "Crops", directoryHint: .isDirectory) }

@@ -22,7 +22,7 @@ public actor SQLiteStore: PageStore {
         appliedMigrations = try Schema.migrate(db)
     }
 
-    /// The copy taken before migrating an existing database, e.g. `nib.sqlite.before-v2` for an upgrade to version 2.
+    /// The copy taken before migrating an existing database, e.g. `journal.sqlite.before-v2` for an upgrade to version 2.
     static func backupURL(for url: URL) -> URL {
         url.deletingLastPathComponent().appending(path: "\(url.lastPathComponent).before-v\(Schema.latestVersion)")
     }
@@ -257,7 +257,7 @@ public actor SQLiteStore: PageStore {
     // MARK: Archive
 
     /// Writes a consistent copy of the library into `folder`, which must not exist yet:
-    /// `nib.sqlite` (a compacted snapshot via `VACUUM INTO`) plus copies of `Images/` and `Crops/`.
+    /// `journal.sqlite` (a compacted snapshot via `VACUUM INTO`) plus copies of `Images/` and `Crops/`.
     /// The result has the `LibraryLocation` layout, so `SQLiteStore(url:)` can open it. The folder is owner-only (0700).
     // ponytail: a plain folder, not a zip; files are copied after the snapshot, so one imported meanwhile is included but unreferenced.
     public func archive(library: LibraryLocation, to folder: URL) throws {
