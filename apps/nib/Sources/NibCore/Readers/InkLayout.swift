@@ -34,7 +34,49 @@ public struct InkLayout: Sendable {
 
     public init(image: CGImage) {
         let (w, h, level) = Self.relativeLevel(image)
-        self.init(width: w, height: h, ink: Self.withoutSpecksAndEdges(level.map { $0 < Self.inkLevel }, width: w, height: h))
+        self.init(width: w, height: h, ink: Self.onlyThisPage(Self.withoutSpecksAndEdges(level.map { $0 < Self.inkLevel }, width: w, height: h), width: w))
+    }
+
+    /// The mask with the facing page's text removed. A page crop can catch the other page beside the gutter; its
+    /// lines would join this page's rows. Columns split into blocks at ink-free strips over 1 % of the width wide
+    /// (measured on a real page: the gutter strip 1.3 %, strips inside the writing 0.2–0.6 %); the block with most ink is
+    /// this page's text. When ink reaches a side of the crop (within 2 % of the width) beyond that block, the facing
+    /// page is there: everything past the widest strip between them (the gutter) goes. A narrower strip, like the one
+    /// after a column of marks, stays. No ink at a side, no cut.
+    static func onlyThisPage(_ mask: [Bool], width w: Int) -> [Bool] {
+        guard w > 0, !mask.isEmpty else { return mask }
+        let h = mask.count / w
+        var columns = [Int](repeating: 0, count: w)
+        for y in 0..<h { for x in 0..<w where mask[y * w + x] { columns[x] += 1 } }
+        let empty = max(1, h / 500) // a column with a few stray pixels is still a gutter
+        var blocks: [(range: ClosedRange<Int>, ink: Int)] = []
+        var x = 0
+        while x < w {
+            guard columns[x] > empty else { x += 1; continue }
+            let start = x
+            while x < w, columns[x] > empty { x += 1 }
+            let ink = columns[start..<x].reduce(0, +)
+            // Strips under 1 % of the width are gaps between letters or words that line up down the page.
+            if let last = blocks.last, start - last.range.upperBound <= w / 100 {
+                blocks[blocks.count - 1] = (last.range.lowerBound...(x - 1), last.ink + ink)
+            } else {
+                blocks.append((start...(x - 1), ink))
+            }
+        }
+        guard let main = blocks.indices.max(by: { blocks[$0].ink < blocks[$1].ink }) else { return mask }
+        let side = max(1, w / 50)
+        // The gutter: the widest strip between the facing page's edge block and the main block (strip i follows block i).
+        func strip(_ i: Int) -> Int { blocks[i + 1].range.lowerBound - blocks[i].range.upperBound }
+        func gutter(_ between: ClosedRange<Int>) -> Int { between.dropLast().max { strip($0) < strip($1) }! }
+        var left = 0, right = w - 1
+        if main > 0, blocks[0].range.lowerBound <= side { left = blocks[gutter(0...main)].range.upperBound + 1 }
+        if main < blocks.count - 1, blocks[blocks.count - 1].range.upperBound >= w - 1 - side {
+            right = blocks[gutter(main...(blocks.count - 1)) + 1].range.lowerBound - 1
+        }
+        guard left > 0 || right < w - 1 else { return mask }
+        var out = mask
+        for y in 0..<h { for x in 0..<w where x < left || x > right { out[y * w + x] = false } }
+        return out
     }
 
     // MARK: - Transcript lines

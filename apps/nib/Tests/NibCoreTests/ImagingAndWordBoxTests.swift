@@ -245,6 +245,33 @@ struct InkLayoutTests {
         #expect(even.words(in: even.rows()[0], count: 3)?.count == 3)
     }
 
+    /// Regression: a page crop catching the facing page's line ends beside the gutter joined them to this page's rows,
+    /// and a word split counted a fragment as the first word.
+    @Test func facingPageTextIsLeftOut() async throws {
+        let page = Synthetic.inkPage(rows, facing: true)
+        let layout = InkLayout(image: page.image)
+        #expect(layout.rows().count == 3)
+        #expect(layout.rows().allSatisfy { $0.left >= 140 })
+        let url = try Synthetic.writeJPEG(page.image)
+        defer { Synthetic.remove(url) }
+        let transcript = ParsedPage(parsing: "Mend the fence\nCall Ines\nBook table for two", profile: .default)
+        let flags = [DoubtFlag(line: 0, tokens: 0..<1, reason: .unclear), DoubtFlag(line: 2, tokens: 0..<1, reason: .unclear),
+                     DoubtFlag(line: 1, tokens: 0..<0, reason: .unknownSignifier)]
+        let located = await WordLocator(detector: WordBoxTests.FixedDetector(words: [])).boxes(for: flags, page: transcript, image: url)
+        #expect(located.map { $0?.source } == [.ink, .ink, .lineBand])
+        for (box, drawn) in zip(located, [page.words[0][0], page.words[2][0]]) {
+            let r = try #require(box?.rect)
+            #expect(abs(r.x * 900 - drawn.minX) <= 3 && abs((r.x + r.width) * 900 - drawn.maxX) <= 3, "\(r) vs \(drawn)")
+        }
+        #expect(abs((located[2]?.rect.x ?? 0) * 900 - 140) <= 3, "the band starts at this page's writing")
+    }
+
+    @Test func noFacingPageNoCut() {
+        let page = Synthetic.inkPage([[1, 3], [2, 2]])
+        let layout = InkLayout(image: page.image)
+        #expect(layout.rows().map(\.left) == [80, 80])
+    }
+
     @Test func locatorBoxesWordsFromInkWhenVisionFindsNothing() async throws {
         let page = Synthetic.inkPage(rows, ghost: true, dots: true)
         let url = try Synthetic.writeJPEG(page.image)
