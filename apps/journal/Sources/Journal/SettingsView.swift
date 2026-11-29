@@ -327,7 +327,12 @@ struct Crop: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 4))
+        // The scaled photo is far larger than the crop, and clipping only hides it: without these it took the clicks
+        // (and VoiceOver hits) meant for the buttons around it, such as the signifier sheet's Add and Name It.
+        .allowsHitTesting(false)
         .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Primer.borderDefault))
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isImage)
         .accessibilityLabel("Mark from page \(page.order)")
         .task(id: page.id) {
             // A small decode off the main actor: the crop shows a mark about 34pt high.

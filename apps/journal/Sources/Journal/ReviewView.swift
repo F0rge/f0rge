@@ -453,6 +453,10 @@ struct Zoom: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 10))
+            // The magnified photo extends far past the clip; it must not take clicks meant for the photo's word boxes.
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isImage)
             .background(RoundedRectangle(cornerRadius: 10).fill(Primer.canvasSubtle))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Primer.borderDefault))
     }
