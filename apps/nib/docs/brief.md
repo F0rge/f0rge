@@ -78,10 +78,12 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
 - **Word boxes:**
   - A local grounding model, Qwen3-VL 8B (`qwen3-vl:8b-instruct`) on Ollama, places them; nothing leaves the Mac.
   - Lines: one call with the page at 1000 px and the main reading's numbered lines; the reply is a box per line number. A reply with the wrong lines, boxes outside the page, or the same left and right edges on more than 8 lines (the model sometimes ignores the ink and stacks even boxes) is retried once in the model's native format, then the page gets no boxes.
-  - Words: only doubtful ones, one call each, in a crop of the word's line padded by one line height above and below, asking for the word in the middle line; the box nearest the crop's middle line wins. A word it cannot find shows its line's box; a line it cannot find shows nothing: a box is either right or not shown.
+  - Line boxes are only crop anchors and are never shown: about a third sit half a line or more off their line.
+  - Words and marks: only doubtful ones, one call each, in a crop of the line padded by one line height above and below, asking for the word (or the symbol at the start) of the middle line; the box nearest the crop's middle line wins. A box is either right or not shown: a word or mark the model cannot find, and an insertion, show no box and stay listed and reviewable.
   - Tested on six pages: 17 of 18 doubtful words on target; about 16-22 s per page plus 7-8 s per word, ~10 GB while running, one Ollama request at a time. (Apple Vision and measuring the ink were dropped: Vision reads little cursive, and matching it to the transcript put boxes on the wrong words.)
-  - Located once, in the background after a page is read (or read again); the page is reviewable at once and its boxes appear when ready. Stored in SQLite: every line's box plus a box per found word. Opening a page or showing a signifier crop uses stored boxes; Ollama down or the model missing keeps what is stored and retries with the offline pages. Settings › Readers › Word boxes picks the model, or Off.
-  - A found word gets a tight box; a mark, an insertion or a word the model could not find gets its line's band. The zoom view crops the full-resolution original.
+  - Located once, in the background after a page is read (or read again); the page is reviewable at once and its boxes appear when ready. Stored in SQLite: the line anchors plus a box per found word or mark. Opening a page uses stored boxes. Ollama down keeps what is stored and retries on its own 60 s timer; a model that is not installed waits for the setting to change or the next launch; a page that fails is skipped until the next launch.
+  - Settings › Readers › Word boxes picks the model, or Off. Off hides the boxes at once and makes no calls; turning it on shows the stored boxes and locates the missing ones.
+  - A signifier example crop is the mark's grounded box with a little paper around it; no mark box, no crop. The zoom view crops the full-resolution original.
 - **Corrections:** every doubtful word is stored as one record:
   - each reader's reading, the final word and the word box;
   - how it was settled: accepted the main reading, chose the other reading, typed a new word, Accept All, or fixed silently by the glossary;
@@ -135,7 +137,7 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
 4. A name I correct twice is suggested for the glossary, and once approved it is in the next main-reader prompt.
 5. A day spanning two pages becomes one note linked to both photos.
 6. With Ollama stopped, its pages show "offline" and retry when it is back.
-6b. Clicking a yellow word shows its magnified box from the original photo; a word Vision could not box gets a box between its neighbours, from the ink, or its line band, and none when its line cannot be placed.
+6b. Clicking a yellow word shows its magnified box from the original photo; a word or mark the model could not find shows no box and is still reviewable.
 7. Loading, empty, error and success states exist for every screen (P-009).
 
 ## Out of Scope
