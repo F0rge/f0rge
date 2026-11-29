@@ -79,6 +79,9 @@ For local development, use independent Firstout and Medusa PostgreSQL databases
 and a Redis instance. Copy each `.env.example` to a local `.env`, then set a
 disposable Firstout machine token and its Team UUID on both sides. Bind
 `OPS_COMMERCE_ALLOWED_HOST` to the hostname used by `FIRSTOUT_OPS_URL`.
+The local `.env` files are git-ignored, and so is `commerce/static/`, where
+local Medusa file storage writes synced product photos; only the
+`.env.example` files are committed.
 
 ```bash
 cd apps/storefront/commerce

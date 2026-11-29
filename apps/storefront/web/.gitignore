@@ -2,4 +2,6 @@
 test-results/
 playwright-report/
 *.tsbuildinfo
-.env.local
+.env
+.env.*
+!.env.example
