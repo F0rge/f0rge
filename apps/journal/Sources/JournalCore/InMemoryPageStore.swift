@@ -1,0 +1,100 @@
+import Foundation
+
+/// `PageStore` in memory, for tests and SwiftUI previews. Rejects what `SQLiteStore`'s foreign keys reject,
+/// with the same `SQLiteError.foreignKey`.
+public actor InMemoryPageStore: PageStore {
+    private var pageList: [PageRecord] = []
+    private var outputs: [ReaderOutput] = []
+    private var correctionList: [CorrectionRecord] = []
+    private var edits: [LineEdit] = []
+    private var boxes: [PageID: [WordBox]] = [:]
+    private var commentList: [Comment] = []
+    private var entries: [GlossaryEntry] = []
+    private var dismissed: [DismissedSuggestion] = []
+    private var notebookList = [Notebook(id: Notebook.defaultID, name: "Notebook 1")]
+    private var currentProfile: JournalProfile
+    private var documents: [JournalDocument] = []
+
+    public init(profile: JournalProfile = .default) {
+        currentProfile = profile
+    }
+
+    public func pages() -> [PageRecord] { pageList.sorted { $0.order < $1.order } }
+    public func save(_ page: PageRecord) throws {
+        guard notebookList.contains(where: { $0.id == page.notebookID }) else { throw SQLiteError.foreignKey }
+        upsert(&pageList, page)
+    }
+    public func deletePage(id: PageID) {
+        pageList.removeAll { $0.id == id }
+        deleteReaderOutputs(for: id)
+        correctionList.removeAll { $0.pageID == id }
+        edits.removeAll { $0.pageID == id }
+        boxes[id] = nil
+        commentList.removeAll { if case let .line(page, _) = $0.anchor { page == id } else { false } }
+    }
+
+    public func readerOutputs(for page: PageID) -> [ReaderOutput] { outputs.filter { $0.pageID == page } }
+    public func save(_ output: ReaderOutput) throws {
+        try requirePage(output.pageID)
+        outputs.removeAll { $0.pageID == output.pageID && $0.role == output.role }
+        outputs.append(output)
+    }
+    public func deleteReaderOutputs(for page: PageID) { outputs.removeAll { $0.pageID == page } }
+
+    public func corrections() -> [CorrectionRecord] { correctionList }
+    public func save(_ correction: CorrectionRecord) throws {
+        try requirePage(correction.pageID)
+        upsert(&correctionList, correction)
+    }
+    public func deleteCorrection(id: UUID) { correctionList.removeAll { $0.id == id } }
+
+    public func lineEdits(for page: PageID) -> [LineEdit] { edits.filter { $0.pageID == page } }
+    public func save(_ edit: LineEdit) throws {
+        try requirePage(edit.pageID)
+        upsert(&edits, edit)
+    }
+
+    public func saveWordBoxes(_ boxes: [WordBox], for page: PageID) throws {
+        if !boxes.isEmpty { try requirePage(page) } // no rows to insert, nothing for SQLite to reject
+        self.boxes[page] = boxes
+    }
+    public func wordBoxes(for page: PageID) -> [WordBox] { boxes[page] ?? [] }
+
+    public func comments() -> [Comment] { commentList }
+    public func save(_ comment: Comment) throws {
+        if case let .line(page, _) = comment.anchor { try requirePage(page) }
+        upsert(&commentList, comment)
+    }
+    public func deleteComment(id: UUID) { commentList.removeAll { $0.id == id } }
+
+    public func glossary() -> [GlossaryEntry] { entries }
+    public func save(_ entry: GlossaryEntry) { upsert(&entries, entry) }
+    public func deleteGlossaryEntry(id: UUID) { entries.removeAll { $0.id == id } }
+
+    public func dismissedSuggestions() -> [DismissedSuggestion] { dismissed }
+    public func dismiss(_ suggestion: DismissedSuggestion) { if !dismissed.contains(suggestion) { dismissed.append(suggestion) } }
+
+    public func notebooks() -> [Notebook] { notebookList }
+    public func createNotebook(name: String) -> Notebook {
+        let notebook = Notebook(name: name)
+        notebookList.append(notebook)
+        return notebook
+    }
+    public func renameNotebook(id: UUID, to name: String) {
+        if let i = notebookList.firstIndex(where: { $0.id == id }) { notebookList[i].name = name }
+    }
+
+    public func profile() -> JournalProfile { currentProfile }
+    public func save(_ profile: JournalProfile) { currentProfile = profile }
+
+    public func days() -> [JournalDocument] { documents }
+    public func replaceDays(_ documents: [JournalDocument]) { self.documents = documents }
+
+    private func requirePage(_ id: PageID) throws {
+        guard pageList.contains(where: { $0.id == id }) else { throw SQLiteError.foreignKey }
+    }
+
+    private func upsert<T: Identifiable>(_ list: inout [T], _ item: T) {
+        if let i = list.firstIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
+    }
+}

@@ -1,6 +1,6 @@
 # Architecture decision records
 
-This index is the repo copy of the 7 November 2026 register: 64 accepted decisions (`P-001`–`P-064`) and 2 conditional selections (`C-001`, `C-002`). The IDs are the temporary register IDs. They are not older ADR numbers.
+This index is the repo copy of the 7 November 2026 register, plus `P-065` accepted by Leo on 28 November 2026: 64 accepted decisions (`P-001`–`P-065`, one number in that range unused) and 2 conditional selections (`C-001`, `C-002`). The IDs are the temporary register IDs. They are not older ADR numbers.
 
 These files become the canonical decisions after review, approval, and merge. Until then they are the proposal in this pull request. The planning Page remains a planning aid and is not a second policy copy.
 
@@ -21,6 +21,8 @@ The decisions were reconstructed from the 7 November 2026 architecture conversat
 New apps use the accepted stack: Rust and Actix Web for HTTP, Diesel for PostgreSQL, PostgreSQL as the database, a standalone React frontend with strict TypeScript, Vite, actual Primer, TanStack Query, TanStack Router, and TanStack Form. Shared UI bricks are Primer components, not a lookalike. Follow [P-005](governance.md#p-005) for Leo's review and automatic squash merging; a reviewed merge releases the affected Apps ([P-006](governance.md#p-006)). Every PR includes the ADR Check for its touched domains required by P-003, written with the [`pr` skill](../../.agents/skills/pr/SKILL.md). The table below is the decision index, not a compliance assessment. ADR compliance is judged in review, not by CI ([P-004](governance.md#p-004)).
 
 Apps already in the tree — Marrow, Firstout, environment-monitor, DasKasas storefront, Airflow, and the Swift iOS client — keep their current commands and safety rules. Their Python, Next.js, Medusa, Carbon, shadcn, Mantine, and SQLite files are legacy inventory. They are not approved exceptions and they are not migrated by these records.
+
+New native macOS or iOS apps follow [P-065](frontend.md#p-065) instead: SwiftUI, optionally local SQLite, and Primer's design tokens.
 
 `C-001` (generated Zod from a Rust contract into TanStack Form) and `C-002` (Vitest, Storybook browser tests, Playwright journeys) stay conditional.
 
@@ -110,6 +112,7 @@ Every pull request into `main` includes an ADR Check for the domains it touches 
 | P-062 | Workflow ownership and recovery | Accepted | Each workflow has an owner, runtime/freshness expectations and safe recovery procedure. Actionable failures go to owner; important unresolved issues escalate through Chief of Staff to Leo. | [P-062](workflows.md#p-062) |
 | P-063 | Small workflow messages and retained data | Accepted | Exchange small IDs/statuses; durable data remains app-owned behind authorized interfaces. Retain inputs/outputs long enough for required retries/reruns. | [P-063](workflows.md#p-063) |
 | P-064 | Versioned inputs and reproducible replay | Accepted | Record input references, data periods and workflow/processing versions. Distinguish original replay from new recalculation; report exact replay unavailable when necessary. | [P-064](workflows.md#p-064) |
+| P-065 | Native Apple-platform apps | Accepted | New native macOS/iOS apps use SwiftUI; a single-user, on-device app may use local SQLite and has no Host, so P-006, P-016, P-020 and the Host records do not apply; it migrates on open. Primer through its design tokens; accessibility, local build and macOS CI apply. | [P-065](frontend.md#p-065) |
 | C-001 | Generated Zod forms (conditional) | Conditional | Generated Zod runtime validation is the proposed frontend direction, only after proving Rust-contract → TanStack Form integration. | [C-001](frontend.md#c-001) |
 | C-002 | Frontend test tools (conditional) | Conditional | Proposed test standard: Vitest for logic; Storybook real-browser shared UI tests; Playwright critical whole-app journeys against production builds. React Testing Library selectively, subject to repo compatibility. | [C-002](frontend.md#c-002) |
 

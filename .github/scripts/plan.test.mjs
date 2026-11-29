@@ -10,6 +10,7 @@ const graph = {
     'shop-rewrite': node('platform:rust', 'scope:shop'),
     'sensor-api': node('platform:py', 'scope:sensor'),
     'shared-ui': node('platform:ts', 'scope:shared'),
+    'journal': node('platform:swift', 'scope:journal'),
     'ios': node('scope:shop'),
   },
 };
@@ -19,22 +20,26 @@ const apps = [
 ];
 
 test('nothing affected starts no language job and no App', () => {
-  assert.deepEqual(plan([], graph, apps), { py: false, ts: false, rust: false, apps: [] });
+  assert.deepEqual(plan([], graph, apps), { py: false, ts: false, rust: false, swift: false, apps: [] });
 });
 
 test('a project without a platform tag starts no language job', () => {
-  assert.deepEqual(plan(['ios'], graph, apps), { py: false, ts: false, rust: false, apps: [] });
+  assert.deepEqual(plan(['ios'], graph, apps), { py: false, ts: false, rust: false, swift: false, apps: [] });
 });
 
 test('one affected deployable Project selects its whole App, with its Host', () => {
   assert.deepEqual(plan(['shop-web'], graph, apps), {
-    py: false, ts: true, rust: false,
+    py: false, ts: true, rust: false, swift: false,
     apps: [{ app: 'shop', host: 'railway', projects: 'shop-api,shop-web' }],
   });
 });
 
 test('a Project of the App that is not deployable does not release the App', () => {
-  assert.deepEqual(plan(['shop-rewrite', 'shared-ui'], graph, apps), { py: false, ts: true, rust: true, apps: [] });
+  assert.deepEqual(plan(['shop-rewrite', 'shared-ui'], graph, apps), { py: false, ts: true, rust: true, swift: false, apps: [] });
+});
+
+test('a Swift project starts the Swift job and releases no App', () => {
+  assert.deepEqual(plan(['journal'], graph, apps), { py: false, ts: false, rust: false, swift: true, apps: [] });
 });
 
 test('several Apps are each listed once', () => {

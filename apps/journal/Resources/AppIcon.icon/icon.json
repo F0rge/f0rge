@@ -1,0 +1,10 @@
+{
+  "fill" : { "solid" : "srgb:0.12157,0.13725,0.15686,1.00000" },
+  "groups" : [
+    {
+      "layers" : [ { "image-name" : "nib.svg", "name" : "nib", "glass" : false } ],
+      "shadow" : { "kind" : "none", "opacity" : 0.5 }
+    }
+  ],
+  "supported-platforms" : { "squares" : ["macOS"] }
+}

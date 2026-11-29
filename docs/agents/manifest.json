@@ -247,6 +247,8 @@
         "**/uv.lock",
         "**/requirements*.txt",
         "**/project.json",
+        "**/Package.swift",
+        "**/Package.resolved",
         "**/tsconfig*.json",
         "**/eslint.config.*",
         "eslint/**",
@@ -259,7 +261,8 @@
         "**/vite.config.*",
         "apps/marrow/ios/Config/**",
         "apps/marrow/ios/ExportOptions.plist",
-        "apps/marrow/ios/Marrow.xcodeproj/**"
+        "apps/marrow/ios/Marrow.xcodeproj/**",
+        "apps/journal/scripts/**"
       ],
       "owner": "f0rge-delivery",
       "reason": "Packaging, dependencies, build configuration and the CI/CD workflows."
@@ -294,7 +297,10 @@
         "apps/firstout/backend/app/commands/import_clerk_staff.py",
         "apps/firstout/backend/app/commands/tenant_cutover.py",
         "apps/environment-monitor/backend/migrate_to_sqlite.py",
-        "apps/environment-monitor/restore-all-historical-data.py"
+        "apps/environment-monitor/restore-all-historical-data.py",
+        "apps/journal/Sources/JournalCore/Store/**",
+        "apps/journal/Tests/**/Store*",
+        "apps/journal/Tests/**/*Migration*"
       ],
       "owner": "f0rge-data",
       "reason": "Application database structures, migrations and migration behavior tests."
@@ -328,7 +334,9 @@
         "libs/backend/db/**",
         "libs/backend/storage/**",
         "apps/*/backend/**",
-        "apps/storefront/commerce/**"
+        "apps/storefront/commerce/**",
+        "apps/journal/Sources/JournalCore/**",
+        "apps/journal/Tests/**"
       ],
       "owner": "f0rge-backend",
       "reason": "Application services, API behavior tests and shared backend plumbing."
@@ -341,6 +349,13 @@
       ],
       "owner": "f0rge-quality-testing",
       "reason": "Existing cross-domain product documentation and evidence, with domain review."
+    },
+    {
+      "patterns": [
+        "apps/journal/**"
+      ],
+      "owner": "f0rge-frontend",
+      "reason": "Journal SwiftUI app and its remaining files; core, store, tests, docs and build configuration route earlier."
     }
   ],
   "reviewerRules": [
@@ -390,7 +405,9 @@
       "patterns": [
         "libs/backend/**",
         "apps/*/backend/**",
-        "apps/storefront/commerce/**"
+        "apps/storefront/commerce/**",
+        "apps/journal/Sources/JournalCore/**",
+        "apps/journal/Tests/**"
       ],
       "reviewers": [
         "f0rge-backend"
@@ -401,7 +418,8 @@
         "libs/ui/**",
         "apps/*/frontend/**",
         "apps/storefront/web/**",
-        "apps/marrow/ios/**"
+        "apps/marrow/ios/**",
+        "apps/journal/Sources/Journal/**"
       ],
       "reviewers": [
         "f0rge-frontend"
@@ -416,7 +434,12 @@
         "apps/*/backend/data/**",
         "libs/backend/db/**",
         "apps/storefront/commerce/src/modules/*/models/**",
-        "apps/storefront/commerce/src/modules/*/migrations/**"
+        "apps/storefront/commerce/src/modules/*/migrations/**",
+        "apps/journal/Sources/JournalCore/Store/**",
+        "apps/journal/Tests/**/Store*",
+        "apps/journal/Tests/**/*Migration*",
+        "apps/journal/Sources/JournalCore/Seams.swift",
+        "apps/journal/Sources/JournalCore/InMemoryPageStore.swift"
       ],
       "reviewers": [
         "f0rge-data"
@@ -429,7 +452,10 @@
         "**/package.json",
         "**/package-lock.json",
         "**/uv.lock",
-        "**/requirements*.txt"
+        "**/requirements*.txt",
+        "**/Package.swift",
+        "**/Package.resolved",
+        "apps/journal/scripts/**"
       ],
       "reviewers": [
         "f0rge-delivery"
@@ -481,7 +507,11 @@
         "**/*secret*",
         "apps/*/backend/migrations/**",
         "apps/*/backend/alembic/**",
-        "libs/backend/db/**"
+        "libs/backend/db/**",
+        "apps/journal/Sources/JournalCore/Store/**",
+        "apps/journal/Sources/JournalCore/Readers/**",
+        "apps/journal/Sources/Journal/SettingsView.swift",
+        "apps/journal/Sources/Journal/AppServices.swift"
       ],
       "reviewers": [
         "f0rge-security"

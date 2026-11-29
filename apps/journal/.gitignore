@@ -1,0 +1,11 @@
+.build/
+.swiftpm/
+*.app
+build/
+# Backstop: journal photos and the database never belong in the repo.
+*.sqlite*
+*.heic
+*.HEIC
+*.jpg
+*.jpeg
+*.png

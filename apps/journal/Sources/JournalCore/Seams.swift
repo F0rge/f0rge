@@ -1,0 +1,211 @@
+import Foundation
+
+// Interfaces for phase 2. Adapters live in Readers/ (Ollama, OpenRouter, Codex, Claude, Vision)
+// and the SQLite store in Store/.
+
+public enum ReaderError: Error, Sendable, Equatable {
+    /// Signed out, stopped or unreachable: the reader goes offline and its pages retry when it is back.
+    case unavailable(String)
+}
+
+/// A model that transcribes a page image into the reader output format.
+public protocol Reader: Sendable {
+    /// Shown in Settings and stored with each output, e.g. "Claude" or "gemma4:31b".
+    var name: String { get }
+    /// - Parameters:
+    ///   - image: the page crop.
+    ///   - prompt: from `ReaderPrompt.build`.
+    ///   - attachments: example page images, then signifier crops, in prompt order.
+    /// - Throws: `ReaderError.unavailable` when the reader cannot be reached; anything else is a failed read.
+    func read(image: URL, prompt: String, attachments: [URL]) async throws -> String
+}
+
+/// A word found on the page image, with the index of the detected line it belongs to (reading order).
+public struct WordBox: Sendable, Hashable, Codable {
+    public var text: String
+    public var rect: NormalizedRect
+    public var line: Int
+
+    public init(text: String, rect: NormalizedRect, line: Int) {
+        self.text = text
+        self.rect = rect
+        self.line = line
+    }
+}
+
+/// On-device text detection (Apple Vision) giving word boxes for the zoom view.
+public protocol WordBoxDetector: Sendable {
+    /// Words in reading order; rects are normalized with a top-left origin.
+    func detect(image: URL) async throws -> [WordBox]
+}
+
+public enum PageStatus: String, Sendable, Hashable, Codable {
+    case queued, toReview, reviewed
+}
+
+/// A physical notebook; pages belong to one. Listed in the order they were created.
+public struct Notebook: Sendable, Hashable, Codable, Identifiable {
+    /// "Notebook 1": every store starts with it, and pages default to it.
+    public static let defaultID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+
+    public var id: UUID
+    public var name: String
+
+    public init(id: UUID = UUID(), name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+/// A glossary suggestion you dismissed; it stays hidden until its misreads change.
+/// Check a suggestion with `dismissed.contains(DismissedSuggestion(suggestion))`.
+public struct DismissedSuggestion: Sendable, Hashable, Codable {
+    /// The term, normalized like glossary keys.
+    public var term: String
+    /// The misreads, normalized, sorted and joined by newlines.
+    public var misreadsKey: String
+
+    public init(term: String, misreadsKey: String) {
+        self.term = term
+        self.misreadsKey = misreadsKey
+    }
+
+    public init(_ suggestion: GlossarySuggestion) {
+        func key(_ s: String) -> String {
+            s.split(separator: " ").map { Words.normalized(String($0)) }.filter { !$0.isEmpty }.joined(separator: " ")
+        }
+        self.init(term: key(suggestion.term), misreadsKey: suggestion.misreads.map(key).sorted().joined(separator: "\n"))
+    }
+}
+
+/// An imported page. `transcript` is the reviewed text in reader format (`ParsedPage.text`).
+public struct PageRecord: Sendable, Hashable, Codable, Identifiable {
+    public var id: PageID
+    public var notebookID: UUID
+    /// Position in the journal, for day assembly.
+    public var order: Int
+    /// Page crop, relative to the library folder.
+    public var imageFile: String
+    public var type: PageType
+    public var status: PageStatus
+    public var transcript: String?
+    public var importedAt: Date
+    /// The original photo the crop was made from, relative to the library folder; nil for pages imported before it was kept.
+    public var sourceImage: String?
+    /// Clockwise quarter turns applied to the source photo.
+    public var quarterTurns: Int
+    /// Where a two-page spread was split, as a fraction of the rotated photo's width; nil means no split.
+    public var splitFraction: Double?
+    /// Which half of a split spread this page is: 0 left, 1 right; nil when not split.
+    public var side: Int?
+
+    public init(id: PageID = UUID(), notebookID: UUID = Notebook.defaultID, order: Int, imageFile: String, type: PageType = .daily,
+                status: PageStatus = .queued, transcript: String? = nil, importedAt: Date = Date(),
+                sourceImage: String? = nil, quarterTurns: Int = 0, splitFraction: Double? = nil, side: Int? = nil) {
+        self.id = id
+        self.notebookID = notebookID
+        self.order = order
+        self.imageFile = imageFile
+        self.type = type
+        self.status = status
+        self.transcript = transcript
+        self.importedAt = importedAt
+        self.sourceImage = sourceImage
+        self.quarterTurns = quarterTurns
+        self.splitFraction = splitFraction
+        self.side = side
+    }
+}
+
+public enum ReaderRole: String, Sendable, Hashable, Codable {
+    case main, second
+}
+
+public struct ReaderOutput: Sendable, Hashable, Codable {
+    public var pageID: PageID
+    public var role: ReaderRole
+    public var readerName: String
+    public var text: String
+    public var createdAt: Date
+
+    public init(pageID: PageID, role: ReaderRole, readerName: String, text: String, createdAt: Date = Date()) {
+        self.pageID = pageID
+        self.role = role
+        self.readerName = readerName
+        self.text = text
+        self.createdAt = createdAt
+    }
+}
+
+/// A comment on a line or a day; never part of the transcript.
+public struct Comment: Sendable, Hashable, Codable, Identifiable {
+    public enum Anchor: Sendable, Hashable, Codable {
+        case line(page: PageID, line: Int)
+        case day(JournalDate)
+    }
+
+    public var id: UUID
+    public var anchor: Anchor
+    public var text: String
+    public var createdAt: Date
+
+    public init(id: UUID = UUID(), anchor: Anchor, text: String, createdAt: Date = Date()) {
+        self.id = id
+        self.anchor = anchor
+        self.text = text
+        self.createdAt = createdAt
+    }
+}
+
+/// Persistence for the library. `save` inserts or replaces by identity.
+public protocol PageStore: Sendable {
+    func pages() async throws -> [PageRecord]
+    func save(_ page: PageRecord) async throws
+    /// Deletes the page with its reader outputs, corrections, line edits, word boxes and line comments.
+    /// Day comments stay. The image file stays; remove it with `ImageLibrary.delete`. A missing page does nothing.
+    func deletePage(id: PageID) async throws
+
+    /// Latest output per role wins on save.
+    func readerOutputs(for page: PageID) async throws -> [ReaderOutput]
+    func save(_ output: ReaderOutput) async throws
+    /// Removes every role's output for the page, e.g. before reading it again.
+    func deleteReaderOutputs(for page: PageID) async throws
+
+    func corrections() async throws -> [CorrectionRecord]
+    func save(_ correction: CorrectionRecord) async throws
+    /// For undo.
+    func deleteCorrection(id: UUID) async throws
+
+    /// The page's line edits in the order first saved, to replay when an unfinished page is reopened.
+    func lineEdits(for page: PageID) async throws -> [LineEdit]
+    func save(_ edit: LineEdit) async throws
+
+    /// Replaces the page's word boxes; returned in the order saved (reading order).
+    func saveWordBoxes(_ boxes: [WordBox], for page: PageID) async throws
+    func wordBoxes(for page: PageID) async throws -> [WordBox]
+
+    func comments() async throws -> [Comment]
+    func save(_ comment: Comment) async throws
+    func deleteComment(id: UUID) async throws
+
+    func glossary() async throws -> [GlossaryEntry]
+    func save(_ entry: GlossaryEntry) async throws
+    func deleteGlossaryEntry(id: UUID) async throws
+
+    /// In dismissal order; dismissing the same suggestion again keeps one.
+    func dismissedSuggestions() async throws -> [DismissedSuggestion]
+    func dismiss(_ suggestion: DismissedSuggestion) async throws
+
+    /// In creation order, starting with `Notebook.defaultID`.
+    func notebooks() async throws -> [Notebook]
+    func createNotebook(name: String) async throws -> Notebook
+    /// Renaming a missing notebook does nothing.
+    func renameNotebook(id: UUID, to name: String) async throws
+
+    func profile() async throws -> JournalProfile
+    func save(_ profile: JournalProfile) async throws
+
+    func days() async throws -> [JournalDocument]
+    /// Replaces all documents with a fresh `JournalDocument.assemble` result.
+    func replaceDays(_ documents: [JournalDocument]) async throws
+}
