@@ -375,7 +375,7 @@ struct DoubtPopover: View {
     }
 }
 
-/// The page photo with a box over every open doubt, and a magnified view of the selected word.
+/// The page photo with a box over each open doubt the model grounded, and a magnified view of the selected one.
 struct PhotoInspector: View {
     @Environment(AppModel.self) private var model
     let session: ReviewSession
@@ -415,17 +415,15 @@ struct PhotoInspector: View {
         ForEach(session.open) { d in
             if let r = d.box {
                 let on = session.selected == d.id
-                // A word gets a tight outline; a line's box is a lighter band with a hairline, since the word is somewhere in it.
                 Button { if !on { model.pick(d) } } label: {
                     RoundedRectangle(cornerRadius: 3)
-                        .fill(on ? Primer.accentFg.opacity(d.boxIsLine ? 0.1 : 0.15) : Primer.attentionSubtle.opacity(d.boxIsLine ? 0.25 : 0.35))
-                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(on ? Primer.accentFg : Primer.attentionFg, lineWidth: d.boxIsLine ? 1 : 2)
-                            .opacity(d.boxIsLine && !on ? 0.5 : 1))
+                        .fill(on ? Primer.accentFg.opacity(0.15) : Primer.attentionSubtle.opacity(0.35))
+                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(on ? Primer.accentFg : Primer.attentionFg, lineWidth: 2))
                 }
                 .buttonStyle(.plain)
                 .frame(width: r.width * size.width, height: r.height * size.height)
                 .position(x: (r.x + r.width / 2) * size.width, y: (r.y + r.height / 2) * size.height)
-                .accessibilityLabel("Show \(d.main.isEmpty ? "missing words" : d.main)\(d.boxIsLine ? ", line" : "")")
+                .accessibilityLabel(d.kind == .mark ? "Show mark \(d.main)" : "Show \(d.main)")
             }
         }
     }
