@@ -131,7 +131,7 @@ extension AppModel {
                 let lineComments = comments.filter { if case let .line(page, _) = $0.anchor { page == p.id } else { false } }
                 outputs[p.id] = []
                 boxCache[p.id] = nil
-                freshBoxes.remove(p.id)
+                boxesTried.remove(p.id)
                 markRects[p.id] = nil
                 corrections.removeAll { $0.pageID == p.id }
                 if let i = pages.firstIndex(where: { $0.id == p.id }) { pages[i] = p }
@@ -246,12 +246,6 @@ extension AppModel {
                 try await services.store.save(main)
             }
 
-            let build = makeReview(page: page, main: main, second: readers.second == nil ? nil : output(id, .second))
-            let boxes = await Self.locate(build.items, page: build.parsed, locator: services.locator, image: image)
-            try await services.store.saveWordBoxes(boxes, for: id)
-            boxCache[id] = boxes
-            freshBoxes.insert(id)
-            log.info("Page \(page.order): \(build.items.count) doubt(s), \(boxes.count) box(es) saved")
             guard var current = self.page(id), current.status == .queued else {
                 setItem(id, self.page(id) == nil ? .failed("The page was removed.") : .ready)
                 return
@@ -261,6 +255,9 @@ extension AppModel {
             replace(current)
             setItem(id, .ready)
             if selectedPageID == nil { select(page: id) }
+            // Reviewable now; the boxes show when located.
+            boxCache[id] = nil
+            locateBoxes(id)
         } catch {
             setItem(id, .failed(Self.message(error)))
         }
@@ -292,6 +289,67 @@ extension AppModel {
         let crops = profile.signifiers.flatMap(\.exampleCropIDs).compactMap { try? services?.images.cropURL(for: $0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
         return (ReaderPrompt.build(profile: profile, glossary: useGlossary ? glossary : [], examples: examples), images, crops)
+    }
+
+    // MARK: Word boxes
+
+    /// Queues a page for the grounding model after reading (or reading again). Pages are located one at a time, in
+    /// the background; Ollama calls queue behind an Ollama reader's, so reading the next page waits for at most one.
+    func locateBoxes(_ id: PageID) {
+        if !boxQueue.contains(id) { boxQueue.append(id) }
+        guard !locatingBoxes else { return }
+        locatingBoxes = true
+        Task {
+            while !boxQueue.isEmpty { await locate(boxQueue.removeFirst()) }
+            locatingBoxes = false
+        }
+    }
+
+    /// Pages to review with no line boxes stored: read before this code, located while Ollama was down, or by older
+    /// code. Run at launch, when the model setting changes, and every minute while Ollama or the model is missing.
+    // ponytail: a page the model cannot box at all stores nothing, so it is asked again once per launch.
+    func locateMissingBoxes() {
+        guard let services, services.locator() != nil else { return }
+        Task {
+            for page in pages where page.status == .toReview && !boxesTried.contains(page.id) {
+                if boxCache[page.id] == nil { boxCache[page.id] = (try? await services.store.wordBoxes(for: page.id)) ?? [] }
+                if boxCache[page.id]?.contains(where: \.isLine) != true { locateBoxes(page.id) }
+            }
+        }
+    }
+
+    /// Locates and stores one page's boxes. Ollama or the model missing keeps what is stored and retries with the
+    /// offline pages; a page read again or removed meanwhile is skipped (its new reading queues it again).
+    private func locate(_ id: PageID) async {
+        // Line boxes already cached: located since it was queued (a page can be queued twice while one is in flight).
+        guard let services, let locator = services.locator(), let page = page(id), page.status == .toReview,
+              boxCache[id]?.contains(where: \.isLine) != true, let main = output(id, .main), let url = imageURL(page) else { return }
+        let second = output(id, .second)
+        let build = makeReview(page: page, main: main, second: second)
+        guard !build.items.isEmpty else { boxesTried.insert(id); return }
+        do {
+            let boxes = try await Self.locate(build.items, page: build.parsed, locator: locator, image: url)
+            guard self.page(id) != nil, output(id, .main) == main, output(id, .second) == second else { return }
+            boxesTried.insert(id)
+            log.info("Page \(page.order): \(build.items.count) doubt(s), \(boxes.count) box(es) saved")
+            boxCache[id] = boxes
+            markRects[id] = nil
+            // Queued with the other writes, so a split adjusted after this check deletes these rows with the page.
+            write { store in try await store.saveWordBoxes(boxes, for: id) }
+            if let session, session.page.id == id { session.attach(boxes) }
+        } catch {
+            log.info("Page \(page.order): word boxes unavailable")
+            boxQueue.removeAll()
+            // Its own retry, not the readers': that one probes every reader account, which is too much to run every
+            // minute for a Mac that never starts Ollama.
+            guard !boxRetryScheduled else { return }
+            boxRetryScheduled = true
+            Task {
+                try? await Task.sleep(for: .seconds(60))
+                boxRetryScheduled = false
+                locateMissingBoxes()
+            }
+        }
     }
 
     /// Offline pages retry every minute until their reader is back.

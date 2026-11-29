@@ -86,7 +86,7 @@ enum DebugSnapshot {
                         .overlay { GeometryReader { geo in
                             ForEach(session.open) { d in
                                 if let r = d.box {
-                                    RoundedRectangle(cornerRadius: 3).strokeBorder(session.selected == d.id ? Primer.accentFg : Primer.attentionFg, lineWidth: 2)
+                                    RoundedRectangle(cornerRadius: 3).strokeBorder(session.selected == d.id ? Primer.accentFg : Primer.attentionFg, lineWidth: d.boxIsLine ? 1 : 2)
                                         .frame(width: r.width * geo.size.width, height: r.height * geo.size.height)
                                         .position(x: (r.x + r.width / 2) * geo.size.width, y: (r.y + r.height / 2) * geo.size.height)
                                 }

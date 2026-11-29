@@ -6,7 +6,8 @@ import NibCore
 struct AppServices: Sendable {
     var store: any PageStore
     var location: LibraryLocation
-    var locator: any BoxLocator
+    /// The word-box locator for the current settings; nil when Settings › Readers › Word boxes is Off.
+    var locator: @Sendable () -> (any BoxLocator)?
     /// The readers for the current settings and the providers available now; nil when none is. Called for every
     /// page, so a settings change applies to the next read.
     var readers: @Sendable (_ available: (Provider) -> Bool) -> Readers?
@@ -34,7 +35,7 @@ struct AppServices: Sendable {
             JournalRename.copySettings(into: id)
         }
         let imports = UserDefaults.standard.string(forKey: "NibImport").map { [URL(filePath: ($0 as NSString).expandingTildeInPath)] } ?? []
-        return AppServices(store: try SQLiteStore(url: location.database), location: location, locator: WordLocator(),
+        return AppServices(store: try SQLiteStore(url: location.database), location: location, locator: { ReaderSettings.locator() },
                            readers: { ReaderSettings.readers(available: $0) }, launchImports: imports)
     }
 }
@@ -70,6 +71,13 @@ enum ReaderSettings {
     static let claudeFallback = "reader.claudeFallback"
     static let none = "none"
     static let defaultOllamaModel = "gemma4:31b-it-qat"
+    /// The Ollama grounding model for word boxes, or `none` (Off).
+    static let boxModel = "boxes.model"
+
+    static func locator() -> (any BoxLocator)? {
+        let model = UserDefaults.standard.string(forKey: boxModel) ?? WordLocator.defaultModel
+        return model == none ? nil : WordLocator(model: model)
+    }
 
     static func ollamaModel(_ role: ReaderRole) -> String { "reader.\(role.rawValue).ollamaModel" }
     static func openRouterModel(_ role: ReaderRole) -> String { "reader.\(role.rawValue).openRouterModel" }
@@ -154,7 +162,8 @@ enum Demo: String {
         let main = FakeReader(name: "Claude", delay: .seconds(1.5), failures: 0) { _ in Sample.genericMain }
         // The second reader starts offline for one read so Import shows the offline state and Retry.
         let second = FakeReader(name: "Gemma", delay: .seconds(2.5), failures: self == .import ? 1 : 0) { _ in Sample.genericSecond }
-        return AppServices(store: store, location: location, locator: FakeLocator(boxes: boxes),
+        let locator = FakeLocator(boxes: boxes)
+        return AppServices(store: store, location: location, locator: { locator },
                            readers: { _ in Readers(main: main, second: second, mainProvider: .claude, secondProvider: .ollama) },
                            launchImports: imports, launchImportsAreTemporary: true)
     }

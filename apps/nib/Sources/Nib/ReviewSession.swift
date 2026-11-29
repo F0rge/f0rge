@@ -17,6 +17,8 @@ struct ReviewDoubt: Identifiable, Hashable {
     /// Who offered it: the second reader's name or "Glossary".
     let secondLabel: String?
     var box: NormalizedRect?
+    /// `box` is the whole line's (a mark, an insertion, or a word the model could not find), drawn as a band.
+    var boxIsLine = false
 
     /// A mark the main reader did not know (`¿`; the parser reads any symbol missing from the profile as `¿`).
     /// The word box offers "New Signifier…" beside the other reading, if there is one.
@@ -60,14 +62,30 @@ struct ReviewBuild {
         return tokens[item.tokens.clamped(to: 0..<tokens.count)].map(\.text).joined(separator: " ")
     }
 
-    /// Boxes saved by the reading pipeline, matched by line, words and order (`WordBox.matched`). An item without its
-    /// own box shows none: another word's box on the same line would point at the wrong word.
+    /// Boxes saved by the pipeline (`AppModel.locate`): each line's box, plus tight boxes for words the model found,
+    /// matched by line, words and order (`WordBox.matched`). A doubt without a word box gets its line's band. A page
+    /// with no line boxes shows none: it was never located by the model (rows stored by older code are not trusted).
     mutating func attach(_ boxes: [WordBox]) { doubts = Self.boxed(doubts, boxes) }
 
     static func boxed(_ doubts: [ReviewDoubt], _ boxes: [WordBox]) -> [ReviewDoubt] {
-        let rects = WordBox.matched(doubts.map { ($0.line, $0.kind == .words ? $0.main : "") }, in: boxes)
-        return zip(doubts, rects).map { d, rect in var d = d; d.box = rect; return d }
+        let lines = Dictionary(boxes.filter(\.isLine).map { ($0.line, $0.rect) }, uniquingKeysWith: { a, _ in a })
+        let words = lines.isEmpty ? [NormalizedRect?](repeating: nil, count: doubts.count)
+            : WordBox.matched(doubts.map { ($0.line, $0.kind == .words ? $0.main : WordBox.lineText) }, in: boxes.filter { !$0.isLine })
+        return zip(doubts, words).map { d, word in
+            var d = d
+            d.box = word ?? lines[d.line]
+            d.boxIsLine = word == nil
+            return d
+        }
     }
+}
+
+extension WordBox {
+    /// A line's own box is stored as a word box with this text, which no doubt's words can be (tokens never hold a
+    /// newline, and older code never wrote it): so line boxes need no schema change, and their presence marks a page
+    /// whose boxes came from the grounding model.
+    static let lineText = "\n"
+    var isLine: Bool { text == Self.lineText }
 }
 
 /// The page open in Review: what is settled, edited, selected and being commented.
