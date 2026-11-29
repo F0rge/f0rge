@@ -120,7 +120,7 @@ async function opsGet(path: string): Promise<{ response: Response; companyId: st
 
 async function fetchOpsProducts(): Promise<OpsProductsResponse> {
   const { response, companyId } = await opsGet(
-    "/products?catalogue_version=2&include_setting_photo=true&include_detail_photo=true&include_swatch=true&include_second_detail_photo=true&include_sell_rules=true",
+    "/products?catalogue_version=2&include_setting_photo=true&include_detail_photo=true&include_swatch=true&include_second_detail_photo=true&include_sell_rules=true&include_shop_subcategory=true",
   );
   return parseOpsProducts(await response.json(), companyId);
 }
@@ -603,6 +603,8 @@ export async function syncFirstoutPhotos(container: MedusaContainer, source: Ops
 
 /** Product metadata: the Firstout name the sync last set as the title. */
 const FIRSTOUT_TITLE_METADATA_KEY = "firstout_title";
+/** Product metadata the storefront reads to shelve a product within its shop category. */
+const SHOP_SUBCATEGORY_METADATA_KEY = "shop_subcategory";
 
 type MerchandisedProduct = {
   id: string; external_id: string | null; title?: string | null; metadata: Record<string, unknown> | null;
@@ -614,16 +616,35 @@ type MerchandisedProduct = {
  * never touching any other category. Renames a product only while its title is still the
  * Firstout name the sync last set, so a staff edit in Medusa Admin always wins. Only rows
  * carrying shop_category (Firstout auto-publish on) are touched; otherwise nothing is written.
+ * Separately, a group whose first row carries shop_subcategory gets it in product metadata.
  */
 export async function syncFirstoutMerchandising(container: MedusaContainer, source: OpsProduct[], curated = false): Promise<void> {
   const query = container.resolve(ContainerRegistrationKeys.QUERY);
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER);
-  const groups = groupOpsProducts(source).filter((group) => group.rows[0].shop_category);
-  if (!groups.length) return;
+  const all = groupOpsProducts(source);
+  const groups = all.filter((group) => group.rows[0].shop_category);
+  const shelved = all.filter((group) => group.rows[0].shop_subcategory !== undefined);
+  if (!groups.length && !shelved.length) return;
   const { data } = await query.graph({ entity: "product", fields: ["id", "external_id", "title", "metadata", "categories.id"] });
   const products = new Map((data as MerchandisedProduct[])
     .filter((product) => product.external_id?.startsWith(SOURCE_PREFIX))
     .map((product) => [product.external_id!, product]));
+
+  // Compared on every run, so the first run backfills and a rename reaches the shop without a
+  // source revision. A missing key and null both mean "none". Best effort per product.
+  for (const group of shelved) {
+    const product = products.get(group.externalId);
+    const subcategory = group.rows[0].shop_subcategory ?? null;
+    if (!product || (product.metadata?.[SHOP_SUBCATEGORY_METADATA_KEY] ?? null) === subcategory) continue;
+    try {
+      // Metadata merges in Medusa, so only this key is written.
+      await updateProductsWorkflow(container).run({ input: { selector: { id: product.id }, update: {
+        metadata: { [SHOP_SUBCATEGORY_METADATA_KEY]: subcategory },
+      } } });
+    } catch (error) {
+      logger.warn(`Firstout sub-category for ${group.externalId} was not synced and will be retried: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 
   const placed = groups.filter((group) => products.has(group.externalId));
   if (placed.length) {

@@ -135,6 +135,18 @@ pieces not published by hand are withdrawn on the next sync.
 
 A published piece with no category appears only under **Shop all**.
 
+Sub-categories: with `include_shop_subcategory=true` each row may carry
+`shop_subcategory`, the Firstout sub-category name (Firstout caps it at 64
+characters) that shelves the product within its shop category. A group takes
+its first row's value. The name is trimmed, and a blank one counts as null, so
+a bad name never rejects the feed or pauses checkout. The sync writes it to product metadata `shop_subcategory`, which the
+category pages read through the Store API. It compares on every run, so the
+first run backfills every product and a rename in Firstout reaches the shop on
+the next sync without a source revision; an unchanged value writes nothing.
+Null clears the key to null; a feed without the field (an older Firstout, or
+auto-publish off) leaves it alone. A failed write is logged and retried next
+run, outside the inventory lock.
+
 The four category names and handles are also written in the web code,
 `web/src/lib/shop-categories.ts`, which drives the header, footer, category
 pages, sitemap and old-link redirects. Renaming a category, changing its handle

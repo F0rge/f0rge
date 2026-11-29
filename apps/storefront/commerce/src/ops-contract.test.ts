@@ -174,6 +174,30 @@ test("an opted-in finish colour is lowercase #rrggbb, null clears it, absent lea
   }
 });
 
+test("an opted-in shop sub-category is trimmed, a blank name reads as null, absent leaves it alone", () => {
+  const read = (overrides: Record<string, unknown>) => parseOpsProducts({
+    ...contract, products: [{ ...contract.products[0], ...overrides }],
+  }, contract.company_id).products[0];
+
+  expect(read({ shop_subcategory: "Armchairs" }).shop_subcategory).toBe("Armchairs");
+  expect(read({ shop_subcategory: "  Armchairs " }).shop_subcategory).toBe("Armchairs");
+  expect(read({ shop_subcategory: "x".repeat(65) }).shop_subcategory).toHaveLength(65);
+  expect(read({ shop_subcategory: null }).shop_subcategory).toBeNull();
+  expect(read({}).shop_subcategory).toBeUndefined();
+  // Cosmetic: a name JS trims to nothing never rejects the feed (and so never closes checkout).
+  for (const blank of ["﻿", "\t", " ", "", " \n"]) {
+    expect(read({ shop_subcategory: blank }).shop_subcategory).toBeNull();
+  }
+  for (const malformed of [3, ["Armchairs"], { name: "Armchairs" }]) {
+    expect(() => read({ shop_subcategory: malformed })).toThrow();
+  }
+  // A group whose members disagree is not rejected; the sync uses the first row.
+  const second = { ...contract.products[0], source_sku_id: "da9cdb14-9126-408d-a3bd-ab8352d2d810", sku: "ARC-002", options: { Colour: "Charcoal" } };
+  expect(parseOpsProducts({ ...contract, products: [
+    { ...contract.products[0], shop_subcategory: "Armchairs" }, { ...second, shop_subcategory: "Sofas" },
+  ] }, contract.company_id).products).toHaveLength(2);
+});
+
 test("opted-in selling rules are positive integers, null clears them, absent leaves them alone", () => {
   const read = (overrides: Record<string, unknown>) => parseOpsProducts({
     ...contract, products: [{ ...contract.products[0], ...overrides }],
