@@ -114,5 +114,8 @@
         "inferDependencies": true
       }
     }
-  ]
+  ],
+  "affected": {
+    "legacy": true
+  }
 }
