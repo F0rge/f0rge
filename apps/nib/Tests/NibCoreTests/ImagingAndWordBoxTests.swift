@@ -88,9 +88,15 @@ struct WordBoxTests {
         #expect(buy.rect.x < first.rect.x, "word ranges give separate boxes")
     }
 
+    func close(_ a: NormalizedRect?, _ b: NormalizedRect) -> Bool {
+        guard let a else { return false }
+        return [a.x - b.x, a.y - b.y, a.width - b.width, a.height - b.height].allSatisfy { abs($0) < 1e-9 }
+    }
+
     func box(_ text: String, line: Int, x: Double) -> WordBox {
         WordBox(text: text, rect: NormalizedRect(x: x, y: 0.1 + Double(line) * 0.1, width: 0.1, height: 0.04), line: line)
     }
+
 
     @Test func alignsAroundAMissingLineAndMisreads() {
         let page = ParsedPage(parsing: "· Buy oranges tomorrow\nCall Tomas about garden\n· Finish the report\nx Walk the dog", profile: .default)
@@ -102,32 +108,43 @@ struct WordBoxTests {
         ]
         let boxes = WordBoxAlignment.tokenBoxes(page: page, words: words)
         #expect(boxes[0].allSatisfy { $0 != nil })
-        #expect(boxes[0][2]?.x == 0.3, "fuzzy match boxes the misread word")
+        #expect(boxes[0][2]?.x == 0.3, "a close misread still matches")
         #expect(boxes[1].allSatisfy { $0 == nil })
         #expect(boxes[2].map { $0?.x } == [0.1, 0.2, 0.3])
         #expect(boxes[3].map { $0?.x } == [0.5, 0.6, 0.7])
 
         let bands = WordBoxAlignment.lineBands(tokenBoxes: boxes)
         #expect(bands.count == 4)
-        #expect(abs(bands[1].y - 0.14) < 1e-9 && abs(bands[1].height - 0.16) < 1e-9, "missing line sits between its neighbours")
-        #expect(bands[1].width == 1)
+        #expect(close(bands[0], NormalizedRect(x: 0, y: 0.1, width: 1, height: 0.04)))
+        #expect(bands[1] == nil, "a line Vision missed has no band: guessing its height put boxes on blank paper")
     }
 
-    @Test func bandsWithoutAnyBoxSplitThePage() {
-        let bands = WordBoxAlignment.lineBands(tokenBoxes: [[nil], [nil, nil], [nil], [nil]])
-        #expect(bands.map(\.y) == [0, 0.25, 0.5, 0.75])
+    /// Regression: Vision reads bleed-through as lines of short junk ("ot", "ont"), which matched short transcript words
+    /// at the old 0.5 similarity and dragged a line Vision missed onto the ghost line.
+    @Test func bleedThroughDoesNotPlaceAMissedLine() async {
+        let page = ParsedPage(parsing: "· Buy oranges tomorrow\n· Meet Ana at the pier on Monday\n· Walk the dog", profile: .default)
+        let words = [
+            box("Buy", line: 0, x: 0.1), box("oranges", line: 0, x: 0.2), box("tomorrow", line: 0, x: 0.3),
+            // Vision missed line 1; this is the back of the page showing through, read as text.
+            box("29nl", line: 1, x: 0.1), box("ot", line: 1, x: 0.2), box("the", line: 1, x: 0.3), box("ont", line: 1, x: 0.4), box("y69", line: 1, x: 0.5),
+            box("Walk", line: 2, x: 0.1), box("the", line: 2, x: 0.2), box("dog", line: 2, x: 0.3),
+        ]
+        let boxes = WordBoxAlignment.tokenBoxes(page: page, words: words)
+        #expect(boxes[1].allSatisfy { $0 == nil })
+        #expect(boxes[2].map { $0?.x } == [0.1, 0.2, 0.3])
+        let located = await WordLocator(detector: FixedDetector(words: words))
+            .boxes(for: [DoubtFlag(line: 1, tokens: 2..<3, reason: .unclear), DoubtFlag(line: 1, tokens: 0..<0, reason: .unknownSignifier)],
+                   page: page, image: URL(filePath: "/nonexistent.jpg"))
+        #expect(located == [nil, nil], "no box beats a box on the wrong line")
     }
 
-    @Test func parsesOnlyStrictPositionReplies() {
-        #expect(WordBoxAlignment.parsePosition(#"{"x":0.1,"y":0.2,"w":0.05,"h":0.03}"#) == NormalizedRect(x: 0.1, y: 0.2, width: 0.05, height: 0.03))
-        #expect(WordBoxAlignment.parsePosition("```json\n{\"x\":0.1,\"y\":0.2,\"w\":0.05,\"h\":0.03}\n```") != nil)
-        #expect(WordBoxAlignment.parsePosition(#"{"found":false}"#) == nil)
-        #expect(WordBoxAlignment.parsePosition(#"Sure! {"x":0.1,"y":0.2,"w":0.05,"h":0.03}"#) == nil)
-        #expect(WordBoxAlignment.parsePosition(#"{"x":0.9,"y":0.2,"w":0.5,"h":0.03}"#) == nil)
-        #expect(WordBoxAlignment.parsePosition(#"{"x":120,"y":40,"w":30,"h":10}"#) == nil)
-        #expect(WordBoxAlignment.parsePosition(#"{"x":0.1,"y":0.2,"w":0.05,"h":0.03,"note":"hi"}"#) == nil)
-        #expect(WordBoxAlignment.parsePosition(#"{"x":true,"y":0.2,"w":0.05,"h":0.03}"#) == nil)
-        #expect(WordBoxAlignment.parsePosition(#"{"x":0.1,"y":0.2,"w":0,"h":0.03}"#) == nil)
+    @Test func shortWordsMustMatchExactly() {
+        #expect(WordBoxAlignment.score("at", "ot") == 0)
+        #expect(WordBoxAlignment.score("on", "ont") == 0)
+        #expect(WordBoxAlignment.score("a", "a") == 0)
+        #expect(WordBoxAlignment.score("the", "the") == 1)
+        #expect(WordBoxAlignment.score("tomorrow", "tomorow") > 0.8)
+        #expect(WordBoxAlignment.score("about", "abt") == 0)
     }
 
     struct FixedDetector: WordBoxDetector {
@@ -135,28 +152,35 @@ struct WordBoxTests {
         func detect(image: URL) async throws -> [WordBox] { words }
     }
 
-    struct FixedReader: Reader {
-        var reply: String
-        var name: String { "fixed" }
-        func read(image: URL, prompt: String, attachments: [URL]) async throws -> String { reply }
-    }
-
-    @Test func locatorFallsBackFromVisionToReaderToBand() async {
-        let page = ParsedPage(parsing: "· Buy oranges\nCall Tomas", profile: .default)
-        let detector = FixedDetector(words: [box("Buy", line: 0, x: 0.1), box("oranges", line: 0, x: 0.2)])
+    /// The doubtful word is usually the one Vision misread, so it has no match of its own; its matched neighbours
+    /// bound where it is. Before, such a word went to the main reader for a guessed position.
+    @Test func locatorPlacesAWordBetweenItsNeighbours() async {
+        let page = ParsedPage(parsing: "· Call Tomas about the garden\nx Walk the dog", profile: .default)
+        let words = [
+            WordBox(text: "Call", rect: NormalizedRect(x: 0.10, y: 0.20, width: 0.08, height: 0.04), line: 0),
+            WordBox(text: "Tomas", rect: NormalizedRect(x: 0.20, y: 0.21, width: 0.10, height: 0.04), line: 0),
+            WordBox(text: "abt", rect: NormalizedRect(x: 0.36, y: 0.20, width: 0.04, height: 0.04), line: 0),
+            WordBox(text: "the", rect: NormalizedRect(x: 0.44, y: 0.19, width: 0.05, height: 0.04), line: 0),
+            WordBox(text: "garden", rect: NormalizedRect(x: 0.51, y: 0.20, width: 0.10, height: 0.04), line: 0),
+        ]
         let flags = [
             DoubtFlag(line: 0, tokens: 1..<2, reason: .unclear),
+            DoubtFlag(line: 0, tokens: 2..<3, reason: .unclear),
+            DoubtFlag(line: 0, tokens: 0..<0, reason: .unknownSignifier),
             DoubtFlag(line: 1, tokens: 1..<2, reason: .unclear),
-            DoubtFlag(line: 1, tokens: 0..<0, reason: .unknownSignifier),
         ]
-        let image = URL(filePath: "/nonexistent.jpg")
-        let withReader = WordLocator(detector: detector, reader: FixedReader(reply: #"{"x":0.3,"y":0.5,"w":0.1,"h":0.04}"#))
-        let boxes = await withReader.boxes(for: flags, page: page, image: image)
-        #expect(boxes.map(\.source) == [.vision, .reader, .lineBand])
-        #expect(boxes[0].rect.x == 0.2)
-        #expect(boxes[1].rect == NormalizedRect(x: 0.3, y: 0.5, width: 0.1, height: 0.04))
+        let located = await WordLocator(detector: FixedDetector(words: words)).boxes(for: flags, page: page, image: URL(filePath: "/nonexistent.jpg"))
+        #expect(located.map { $0?.source } == [.vision, .interpolated, .lineBand, nil])
+        #expect(close(located[0]?.rect, words[1].rect))
+        // "about" fills the gap from Tomas (ends 0.30) to "the" (starts 0.44) but for the spaces either side: 5 of 7 characters.
+        #expect(close(located[1]?.rect, NormalizedRect(x: 0.30 + 0.14 / 7, y: 0.19, width: 0.14 * 5 / 7, height: 0.06)))
+        #expect(close(located[2]?.rect, NormalizedRect(x: 0, y: 0.19, width: 1, height: 0.06)))
+    }
 
-        let badReader = WordLocator(detector: detector, reader: FixedReader(reply: "It is near the middle."))
-        #expect(await badReader.boxes(for: flags, page: page, image: image).map(\.source) == [.vision, .lineBand, .lineBand])
+    @Test func betweenNeedsBothNeighbours() {
+        let line = ParsedPage(parsing: "Call Tomas about", profile: .default).lines[0]
+        let r = NormalizedRect(x: 0.1, y: 0.1, width: 0.1, height: 0.04)
+        #expect(WordBoxAlignment.between(2..<3, of: line, boxes: [r, r, nil]) == nil)
+        #expect(WordBoxAlignment.between(0..<1, of: line, boxes: [nil, r, r]) == nil)
     }
 }

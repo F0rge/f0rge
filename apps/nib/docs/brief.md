@@ -77,9 +77,9 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
   Quirks (for example "11 looks like 77") become rules. A quirk fix on a date applies only when the fixed date is valid. The glossary only helps with recurring words. Ordinary one-off misreads are caught by reader disagreement and by sending the last 3 corrected pages to the main reader as examples. No fine-tuning.
 - **Word boxes:**
   - Apple Vision text detection runs on each page, on the Mac and free.
-  - Its lines are aligned to transcript lines by reading order and fuzzy text, then its word boxes are mapped to transcript words.
-  - A doubtful word with no usable box gets one extra request to the main reader, asking only for that word's position on the page crop.
-  - If that fails too, the app shows the estimated line band.
+  - Its words are aligned to transcript words in reading order. Matching is strict (short words must be equal), and a transcript line is placed only on the detected line holding at least two of its words (or all of them), because Vision also reads bleed-through from the back of the page.
+  - A doubtful word with no box of its own sits in the gap between its boxed neighbours, split by character counts.
+  - Otherwise the app shows the line's band, and on a line Vision did not find, no box at all: a box is either right or not shown. (Asking the main reader for coordinates was dropped: its guesses landed on blank paper.)
   - Tested on page 37: Vision boxed 10 of 15 doubtful words accurately and missed or merged about a quarter of the lines.
   - Boxes are stored per word in SQLite. The zoom view crops the full-resolution original.
 - **Corrections:** every doubtful word is stored as one record:
@@ -135,7 +135,7 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
 4. A name I correct twice is suggested for the glossary, and once approved it is in the next main-reader prompt.
 5. A day spanning two pages becomes one note linked to both photos.
 6. With Ollama stopped, its pages show "offline" and retry when it is back.
-6b. Clicking a yellow word shows its magnified box from the original photo; a word Vision could not box still gets a box via the main reader or a line band.
+6b. Clicking a yellow word shows its magnified box from the original photo; a word Vision could not box gets a box between its neighbours or its line band, and none when Vision did not find its line.
 7. Loading, empty, error and success states exist for every screen (P-009).
 
 ## Out of Scope

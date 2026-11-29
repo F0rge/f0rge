@@ -97,6 +97,8 @@ final class AppModel {
     private(set) var sessionError: String?
     var doneNote: (done: String, next: String?)?
     var boxCache: [PageID: [WordBox]] = [:]
+    /// Pages whose boxes this launch's code computed.
+    var freshBoxes: Set<PageID> = []
 
     // Days and Glossary
     var selectedDayID: String?
@@ -303,13 +305,14 @@ final class AppModel {
             return
         }
         var review = makeReview(page: page, main: main, second: page.status == .reviewed ? nil : output(id, .second))
-        if boxCache[id] == nil { boxCache[id] = (try? await services.store.wordBoxes(for: id)) ?? [] }
-        if boxCache[id]?.isEmpty == true, !review.items.isEmpty, let url = imageURL(page) {
-            // Read before boxes were stored: Vision and line bands only, no reader requests.
-            let boxes = await Self.locate(review.items, page: review.parsed, detector: services.detector, reader: nil, image: url)
+        if !freshBoxes.contains(id), !review.items.isEmpty, let url = imageURL(page) {
+            // Once per launch, so boxes stored by older code (or none at all) are replaced. Vision only, about 0.5 s.
+            let boxes = await Self.locate(review.items, page: review.parsed, detector: services.detector, image: url)
             boxCache[id] = boxes
+            freshBoxes.insert(id)
             write { store in try await store.saveWordBoxes(boxes, for: id) }
         }
+        if boxCache[id] == nil { boxCache[id] = (try? await services.store.wordBoxes(for: id)) ?? [] }
         let edits = page.status == .reviewed ? [] : (try? await services.store.lineEdits(for: id)) ?? []
         guard selectedPageID == id else { return }
         review.attach(boxCache[id] ?? [])
@@ -337,12 +340,13 @@ final class AppModel {
         return ReviewBuild(parsed: result.page, fixes: result.fixes, items: result.items, secondName: second?.readerName)
     }
 
-    /// One box per review item: Vision, then the reader (if given), then the line band. Stored keyed by line and words.
-    nonisolated static func locate(_ items: [ReviewItem], page: ParsedPage, detector: any WordBoxDetector, reader: (any Reader)?,
-                                   image: URL) async -> [WordBox] {
+    /// A box per review item that Vision can place (see `WordLocator`); none for the rest. Stored keyed by line and words.
+    nonisolated static func locate(_ items: [ReviewItem], page: ParsedPage, detector: any WordBoxDetector, image: URL) async -> [WordBox] {
         let flags = items.map { DoubtFlag(line: $0.line, tokens: $0.tokens, reason: $0.reasons[0]) }
-        let located = await WordLocator(detector: detector, reader: reader).boxes(for: flags, page: page, image: image)
-        return zip(items, located).map { WordBox(text: ReviewBuild.spanText($0, in: page), rect: $1.rect, line: $0.line) }
+        let located = await WordLocator(detector: detector).boxes(for: flags, page: page, image: image)
+        return zip(items, located).compactMap { item, box in
+            box.map { WordBox(text: ReviewBuild.spanText(item, in: page), rect: $0.rect, line: item.line) }
+        }
     }
 
     func pick(_ doubt: ReviewDoubt) {

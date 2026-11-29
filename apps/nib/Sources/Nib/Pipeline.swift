@@ -131,6 +131,7 @@ extension AppModel {
                 let lineComments = comments.filter { if case let .line(page, _) = $0.anchor { page == p.id } else { false } }
                 outputs[p.id] = []
                 boxCache[p.id] = nil
+                freshBoxes.remove(p.id)
                 corrections.removeAll { $0.pageID == p.id }
                 if let i = pages.firstIndex(where: { $0.id == p.id }) { pages[i] = p }
                 let saved = p
@@ -245,9 +246,10 @@ extension AppModel {
             }
 
             let build = makeReview(page: page, main: main, second: readers.second == nil ? nil : output(id, .second))
-            let boxes = await Self.locate(build.items, page: build.parsed, detector: services.detector, reader: readers.main, image: image)
+            let boxes = await Self.locate(build.items, page: build.parsed, detector: services.detector, image: image)
             try await services.store.saveWordBoxes(boxes, for: id)
             boxCache[id] = boxes
+            freshBoxes.insert(id)
             log.info("Page \(page.order): \(build.items.count) doubt(s), \(boxes.count) box(es) saved")
             guard var current = self.page(id), current.status == .queued else {
                 setItem(id, self.page(id) == nil ? .failed("The page was removed.") : .ready)

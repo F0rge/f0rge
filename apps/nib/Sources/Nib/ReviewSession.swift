@@ -60,13 +60,13 @@ struct ReviewBuild {
         return tokens[item.tokens.clamped(to: 0..<tokens.count)].map(\.text).joined(separator: " ")
     }
 
-    /// Boxes saved by the reading pipeline, one per item, matched by line and words; else any box on the line.
+    /// Boxes saved by the reading pipeline, matched by line and words. An item without its own box shows none:
+    /// another word's box on the same line would point at the wrong word.
     mutating func attach(_ boxes: [WordBox]) {
         for i in doubts.indices {
             let d = doubts[i]
             let text = d.kind == .words ? d.main : ""
             doubts[i].box = boxes.first { $0.line == d.line && $0.text == text }?.rect
-                ?? WordBoxAlignment.union(boxes.filter { $0.line == d.line }.map(\.rect))
         }
     }
 }
