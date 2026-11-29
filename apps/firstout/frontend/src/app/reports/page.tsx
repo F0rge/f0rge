@@ -138,6 +138,36 @@ const CASH_SUMMARY_HEADERS = [
   { key: "net_zar", header: "Net" },
 ] as const;
 
+/**
+ * A report date filter. Carbon writes a typed, pasted or picked date into the input itself, so
+ * DatePickerInput's onChange misses it: dates come from DatePicker's onChange. An emptied field
+ * still reports "" through the input, which falls back to the default date.
+ */
+function ReportDatePicker({ id, labelText, value, onChange }: {
+  id: string;
+  labelText: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <DatePicker
+      datePickerType="single"
+      dateFormat="Y-m-d"
+      value={value}
+      onChange={([date]) => onChange(date ? localIsoDate(date) : "")}
+    >
+      <DatePickerInput
+        id={id}
+        labelText={labelText}
+        placeholder="YYYY-MM-DD"
+        onChange={(event) => {
+          if (!event.target.value) onChange("");
+        }}
+      />
+    </DatePicker>
+  );
+}
+
 function ReportLoading({ title, columns, sections = [title] }: {
   title: string;
   columns: readonly string[] | number;
@@ -1047,33 +1077,12 @@ function ReportsScreen() {
 
       <Stack gap={4} orientation="horizontal">
         {view.asOfLabel && (
-          <DatePicker datePickerType="single" dateFormat="Y-m-d" value={asOf}>
-            <DatePickerInput
-              id="as-of"
-              labelText={view.asOfLabel}
-              placeholder="YYYY-MM-DD"
-              onChange={(event) => setAsOf(event.target.value)}
-            />
-          </DatePicker>
+          <ReportDatePicker id="as-of" labelText={view.asOfLabel} value={asOf} onChange={setAsOf} />
         )}
         {view.rangeLabels && (
           <>
-            <DatePicker datePickerType="single" dateFormat="Y-m-d" value={fromDate}>
-              <DatePickerInput
-                id="from-date"
-                labelText={view.rangeLabels.from}
-                placeholder="YYYY-MM-DD"
-                onChange={(event) => setFromDate(event.target.value)}
-              />
-            </DatePicker>
-            <DatePicker datePickerType="single" dateFormat="Y-m-d" value={toDate}>
-              <DatePickerInput
-                id="to-date"
-                labelText={view.rangeLabels.to}
-                placeholder="YYYY-MM-DD"
-                onChange={(event) => setToDate(event.target.value)}
-              />
-            </DatePicker>
+            <ReportDatePicker id="from-date" labelText={view.rangeLabels.from} value={fromDate} onChange={setFromDate} />
+            <ReportDatePicker id="to-date" labelText={view.rangeLabels.to} value={toDate} onChange={setToDate} />
           </>
         )}
         <Button kind="primary" disabled={loading} onClick={() => void loadReports()}>
