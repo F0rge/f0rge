@@ -54,7 +54,7 @@ function hasFiniteMadeToOrderOffer(value: unknown): boolean {
     typeof offer.expires_at === "string" && Number.isFinite(Date.parse(offer.expires_at)) &&
     Date.parse(offer.expires_at) > Date.now();
 }
-function suitableImageUrls(value: unknown): unknown[] | null {
+export function suitableImageUrls(value: unknown): unknown[] | null {
   if (Array.isArray(value)) return value;
   if (typeof value !== "string") return null;
   try {
