@@ -29,13 +29,13 @@ function decodePayload(token: string): Record<string, unknown> | null {
   } catch { return null; }
 }
 
-export async function customerMedusaFetch(context: Pick<CustomerContext, "token">, path: string, method = "GET", body?: unknown): Promise<{ status: number; payload: Record<string, unknown> }> {
+export async function customerMedusaFetch(context: Pick<CustomerContext, "token"> | null, path: string, method = "GET", body?: unknown): Promise<{ status: number; payload: Record<string, unknown> }> {
   if (!publishableKey) throw new CustomerAuthError(503, "Customer account is unavailable");
   const response = await fetch(`${backendUrl}${path}`, {
     method,
     headers: {
       "x-publishable-api-key": publishableKey,
-      authorization: `Bearer ${context.token}`,
+      ...(context ? { authorization: `Bearer ${context.token}` } : {}),
       "x-storefront-bff-secret": process.env.STOREFRONT_BFF_SECRET || "",
       ...(body === undefined ? {} : { "content-type": "application/json" }),
     },

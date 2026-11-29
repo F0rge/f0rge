@@ -17,6 +17,7 @@ import { customerFacingCopy, purchaseFeedback } from "@/lib/purchase-feedback";
 import { addableRange, batchPriceParts, coversMinimum, sellRules } from "@/lib/sell-rules";
 import { SHOP_CATEGORIES } from "@/lib/shop-categories";
 import { DimensionsFit } from "./dimensions-fit";
+import { StockAlert } from "./stock-alert";
 import { VariantSelector } from "./variant-selector";
 
 const assurances = [
@@ -30,7 +31,7 @@ function formatPrice(variant?: MedusaVariant): string {
   return amount == null ? "Price unavailable" : formatCustomerPrice(amount, variant?.calculated_price?.currency_code);
 }
 
-export function ProductDetail({ product, initialVariantId, children }: { product: StoreProduct; initialVariantId?: string; children: ReactNode }) {
+export function ProductDetail({ product, initialVariantId, children, clerkConfigured }: { product: StoreProduct; initialVariantId?: string; children: ReactNode; clerkConfigured: boolean }) {
   const attentionRef = useProductAttention(product.id);
   const { choice, capture } = useStorefrontAnalytics();
   const [variantId, setVariantId] = useState(initialVariantId ?? product.variants[0]?.id);
@@ -59,6 +60,7 @@ export function ProductDetail({ product, initialVariantId, children }: { product
   // Sold in multiples: the bag total for this variant stays a multiple, at least the minimum.
   const rules = sellRules(variant?.metadata);
   const orderable = coversMinimum(rules, skuCapacity);
+  const canRequestAlert = !!variant?.calculated_price && !orderable;
   const availability = !variant ? "This combination is unavailable"
     : skuCapacity > 0 && !orderable ? "Not available to order"
       : quantity > 0 ? "In stock" : offerAvailable ? `Made to order · ${offer.min_lead_time_days}–${offer.max_lead_time_days} days` : "Out of stock";
@@ -159,7 +161,7 @@ export function ProductDetail({ product, initialVariantId, children }: { product
             : `Only ${skuCapacity} available, fewer than the minimum order of ${leastToAdd}.`}</p>}
           {canAdd && <div className="flex justify-start"><Stepper label="Quantity" value={chosenQuantity} min={leastToAdd} max={maxQuantity} step={rules.multiple} onChange={setRequested} /></div>}
           {/* Mantine's unlayered button reset makes buttons inherit their font, so the wrapper carries it. */}
-          <div className="text-sm font-medium">
+          {canRequestAlert ? <StockAlert key={variant.id} variant={variant} productTitle={product.title} clerkConfigured={clerkConfigured} availability={availability} /> : <div className="text-sm font-medium">
             <Button size="lg" type="button" className="h-12 w-full" disabled={!canAdd || adding} onClick={async () => {
               if (!variant) return;
               setAdding(true); setBagMessage("");
@@ -183,7 +185,7 @@ export function ProductDetail({ product, initialVariantId, children }: { product
               }
               finally { setAdding(false); }
             }}>{adding ? "Adding…" : "Add to bag"}</Button>
-          </div>
+          </div>}
           {feedback && <p ref={feedbackRef} role={feedback.role} tabIndex={feedback.tabIndex} className="rounded-lg border border-destructive p-4 text-sm text-destructive outline-none focus-visible:ring-2 focus-visible:ring-ring">{feedback.message}</p>}
         </div>
 

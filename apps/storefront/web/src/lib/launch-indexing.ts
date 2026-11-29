@@ -2,7 +2,7 @@ import { currentCustomerPolicies } from "./customer-policies";
 import { ORGANIZATION_LOGO_PATH } from "./homepage-structured-data";
 import { SHOP_CATEGORIES } from "./shop-categories";
 
-const PRIVATE_PREFIXES = ["/account", "/checkout", "/bag", "/sign-in", "/sign-up", "/order", "/api"];
+const PRIVATE_PREFIXES = ["/account", "/checkout", "/bag", "/sign-in", "/sign-up", "/order", "/stock-alerts", "/api"];
 
 type IndexingEnv = Record<string, string | undefined>;
 

@@ -31,6 +31,7 @@ const modules: Record<string, unknown>[] = process.env.REDIS_URL ? [
 ] : []
 
 modules.push({ resolve: "./src/modules/storefront-refund-cutover" })
+modules.push({ resolve: "./src/modules/storefront-stock-alerts" })
 
 const notificationProviders: Record<string, unknown>[] = []
 if (process.env.STOREFRONT_SENDGRID_API_KEY && process.env.STOREFRONT_SENDGRID_FROM) {

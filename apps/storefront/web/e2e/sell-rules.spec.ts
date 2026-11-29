@@ -46,7 +46,7 @@ test('stock that cannot make up the minimum is stated instead of offering a quan
   await expect(page.getByRole('article').getByRole('status')).toHaveText('Not available to order')
   await expect(page.getByText('Only 1 available, fewer than the minimum order of 2.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Increase Quantity' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Add to bag' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Email me when available' })).toBeVisible()
 })
 
 test('the bag steps a pair-sold line by two and never below the minimum', async ({ page }) => {
@@ -104,8 +104,10 @@ test('a minimum above the batch size starts the page at the minimum and keeps th
 
   // With four in the bag the minimum is met, so a further pair is enough.
   await page.getByRole('button', { name: 'Add to bag' }).click()
-  await expect(page.getByRole('dialog', { name: 'Your bag' }).getByLabel('Quantity of Pella Side Chair: 4')).toBeVisible()
+  const drawer = page.getByRole('dialog', { name: 'Your bag' })
+  await expect(drawer.getByLabel('Quantity of Pella Side Chair: 4')).toBeVisible()
   await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
   await expect(page.getByLabel('Quantity: 2')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Decrease Quantity' })).toBeDisabled()
   await page.getByRole('button', { name: 'Increase Quantity' }).click()

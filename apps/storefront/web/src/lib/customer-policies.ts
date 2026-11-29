@@ -448,6 +448,7 @@ const INFORMATION_REGULATOR = [
 const PURPOSES = [
   "To take, deliver and support your order: we process the order, arrange delivery or collection, send order and delivery emails, and handle returns, refunds and faults. We need the information to carry out our contract with you (POPIA section 11(1)(b)).",
   "To run your account, if you choose to have one: sign-in, saved delivery addresses and your order history. This also carries out our contract with you.",
+  "If you request a stock alert, we use your email address and chosen product option to confirm the request and let you know when it is available. We do this with your consent (section 11(1)(a)).",
   "To keep the records the law requires, such as tax and accounting records (section 11(1)(c)).",
   "To keep the shop secure and prevent fraud and misuse. This is our legitimate interest (section 11(1)(f)), and you may object to it.",
   "To learn which pieces and shop filters are useful, only if you accept optional analytics. Your consent is the basis (section 11(1)(a)), and you may withdraw it at any time.",
@@ -459,6 +460,7 @@ const PURPOSES = [
 const RECIPIENTS = [
   "When you pay by card, Paystack receives your name, email address, the order amount and the card details you enter on its payment page. Paystack is based in Nigeria and also operates in South Africa.",
   "SendGrid (Twilio) sends our order and delivery emails. It receives your name, email address and order details. It is based in the United States.",
+  "Resend delivers stock alerts and their confirmation emails. It receives the email address and product option associated with your request and processes them in the United States.",
   "Clerk runs account sign-in. It receives your email address and sign-in activity. It is based in the United States.",
   "Railway hosts our website, shop system and database, which hold all the information described here. It is based in the United States, and our database runs in its United States (California) region.",
   "PostHog receives analytics events, only if you accept optional analytics. We use PostHog's EU cloud, hosted in the European Union.",
@@ -471,6 +473,7 @@ const TRANSFERS = [
   "Some of these providers are outside South Africa. POPIA section 72 allows this only on certain grounds. The ground we rely on for each provider is:",
   "Paystack (Nigeria, when a payment is not processed in South Africa) and SendGrid (United States): the transfer is necessary to carry out your purchase (section 72(1)(c)).",
   "Clerk (United States) and Railway (United States): an agreement that binds the provider to protection substantially similar to POPIA, including limits on passing the information on (section 72(1)(a)).",
+  "Resend (United States): with your consent when you request a stock alert, we send your address and selected option to Resend to deliver that alert (section 72(1)(b)).",
   "PostHog (European Union): your consent to optional analytics (section 72(1)(b)) and an agreement as above (section 72(1)(a)). PostHog is also bound there by the EU General Data Protection Regulation.",
 ];
 
@@ -497,6 +500,7 @@ function privacyBlocks(document: CustomerPolicyDocument | null): PolicyBlock[] {
     heading("What we collect"),
     paragraph("When you check out: your name, email address and phone number, your delivery address or that you will collect, the pieces you order, and a payment reference."),
     paragraph("When you create an account: your email address and the one-time sign-in codes Clerk sends you. If you save a delivery address, we keep it with your account."),
+    paragraph("When you request a stock alert: your email address (from your account if signed in), the product option you chose and confirmation of the request."),
     paragraph("When you contact us by email, phone or in the showroom: your contact details and what you tell us."),
     paragraph("If you accept optional analytics: which pages and pieces you view, the shop filters you use, how long a product is in view, the website that sent you, and a random visitor number. Analytics never records search text, personal details or payment data."),
     paragraph("From others: Paystack tells us whether your payment went through, and Clerk tells us when you are signed in."),
@@ -519,6 +523,7 @@ function privacyBlocks(document: CustomerPolicyDocument | null): PolicyBlock[] {
     // POPIA s14: kept no longer than the purpose or a legal duty needs.
     heading("How long we keep it"),
     paragraph("Order, tax, and payment records are kept for as long as South African tax and accounting law requires and for as long as a return, refund, or dispute about that order is open. Account details are kept while the account is open and then for as long as those legal duties remain. Optional analytics are not collected unless you accept them, and they are not kept for a purpose that acceptance did not cover."),
+    paragraph("Unconfirmed requests expire after 24 hours. We keep a confirmed alert until we send the one-time availability email, you ask us to cancel, or the piece has been continuously removed from the online shop for 30 days. To cancel, contact us with the email address and piece you chose."),
     // POPIA s69 and POPIA Regulations reg 6.4 (2025): opt-out is not consent.
     heading("Marketing", "marketing"),
     paragraph("We do not send you marketing by email, SMS, WhatsApp or any other electronic message unless you opt in. Opting in means ticking a separate box that is never ticked for you. You can stop at any time, free of charge. Order, delivery and account emails are not marketing."),
@@ -594,10 +599,10 @@ function paiaBlocks(document: CustomerPolicyDocument | null): PolicyBlock[] {
     paragraph("If you disagree with our decision, you may complain to the Information Regulator or apply to court."),
     // s51(1)(c)(i)-(v).
     heading("Personal information we process"),
-    paragraph("Purposes: to take, deliver and support orders, run customer accounts, keep the records the law requires, keep the shop secure, and, only with consent, measure which pieces and filters are useful. The privacy policy sets out the lawful basis for each."),
+    paragraph("Purposes: to take, deliver and support orders, run customer accounts, send requested stock alerts, keep the records the law requires, keep the shop secure, and, only with consent, measure which pieces and filters are useful. The privacy policy sets out the lawful basis for each."),
     paragraph("People and information: customers and website visitors (names, contact details, delivery addresses, orders, payment references, accounts, and analytics if accepted); suppliers and makers (business and contact details, bank details and orders); staff, if we have staff (identity, contact, employment, pay and tax details)."),
-    paragraph("Recipients: Paystack, SendGrid, Clerk, Railway and PostHog as described in the privacy policy, whoever delivers an order, our professional advisers such as accountants, and public bodies when the law requires, such as the South African Revenue Service."),
-    paragraph("Planned transfers outside South Africa: to Clerk, SendGrid and Railway in the United States, PostHog in the European Union, and Paystack in Nigeria when a payment is not processed in South Africa. The privacy policy gives the POPIA section 72 ground for each."),
+    paragraph("Recipients: Paystack, SendGrid, Resend, Clerk, Railway and PostHog as described in the privacy policy, whoever delivers an order, our professional advisers such as accountants, and public bodies when the law requires, such as the South African Revenue Service."),
+    paragraph("Planned transfers outside South Africa: to Clerk, SendGrid, Resend and Railway in the United States, PostHog in the European Union, and Paystack in Nigeria when a payment is not processed in South Africa. The privacy policy gives the POPIA section 72 ground for each."),
     paragraph(`Security measures: ${SAFEGUARDS.join(" ")}`),
     // s51(2)-(3).
     heading("Availability of this manual"),

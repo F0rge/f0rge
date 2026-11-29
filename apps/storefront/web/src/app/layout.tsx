@@ -7,6 +7,7 @@ import { BagProvider } from "@/components/bag";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 import { collectorSkinAttribute } from "@/lib/collector-skin";
+import { clerkCustomerAuthConfigured } from "@/lib/customer-auth";
 import { currentCustomerPolicies } from "@/lib/customer-policies";
 import { storefrontIndexable } from "@/lib/launch-indexing";
 import "./style.css";
@@ -29,7 +30,7 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  const clerkConfigured = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY && process.env.CLERK_SECRET_KEY && process.env.STOREFRONT_CLERK_JWT_TEMPLATE);
+  const clerkConfigured = clerkCustomerAuthConfigured();
   const storefront = <UiProvider><StorefrontAnalyticsProvider><BagProvider>
     <a className="skip-link" href="#main-content">Skip to content</a>
     <SiteHeader clerkConfigured={clerkConfigured} />

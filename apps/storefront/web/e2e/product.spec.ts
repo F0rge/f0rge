@@ -18,7 +18,7 @@ test('an in-stock piece shows its facts, caps quantity at stock and adds to the 
   await expect(page.locator('#product-sku')).toHaveText('SKU TILDA-SOFA')
   await expect(article.getByRole('status')).toHaveText('In stock')
   await expect(article.getByText('Pieces included', { exact: true })).toHaveCount(0)
-  await expect(article.getByRole('definition')).toHaveText(['Bouclé', '220 × 95 × 80 cm'])
+  await expect(article.getByRole('definition')).toHaveText(['Bouclé', '220 cm', '95 cm', '80 cm'])
   await expect(page.locator('[data-main-image] img')).toHaveAttribute('alt', 'Tilda Sofa, view 1 of 1')
 
   const increase = page.getByRole('button', { name: 'Increase Quantity' })
@@ -120,7 +120,7 @@ test('colour and size select real SKUs, prices and photos on one grouped page', 
   await expect(page.locator('[data-main-image] img')).toHaveAttribute('src', '/hero-sofas.jpg')
   await expect(page.locator('#product-price')).toHaveText(/^R\s36\s500,00$/)
   await expect(article.getByRole('status')).toHaveText('Out of stock')
-  await expect(page.getByRole('button', { name: 'Add to bag' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Email me when available' })).toBeVisible()
 
   await size.getByRole('button', { name: '160 cm' }).click()
   await expect(page.locator('#product-sku')).toHaveText('SKU UMBRA-GOLD-160')

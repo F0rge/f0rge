@@ -75,8 +75,18 @@ export function groupOpsProducts(source: OpsProduct[]): SourceGroup[] {
 
 export function catalogueExternalIds(source: OpsProduct[], curated = false): string[] {
   return groupOpsProducts(source)
-    .filter((group) => curated ? group.rows.some(isCatalogueRow) : group.rows.every(isCatalogueRow))
+    .filter(({ rows }) => curated
+      ? rows.some(isCatalogueRow) || rows.every(hasReviewedAlertGallery)
+      : rows.every(isCatalogueRow))
     .map((group) => group.externalId);
+}
+
+// Only the explicitly reviewed Firstout catalogue can introduce an entirely
+// sold-out product. Ordinary SKU photos do not grant that permission.
+function hasReviewedAlertGallery(row: OpsProduct): boolean {
+  if (row.gallery_photo_tokens?.length !== 3) return false;
+  const tokens = [...row.gallery_photo_tokens, row.setting_photo_token, row.detail_photo_token, row.second_detail_photo_token];
+  return tokens.every(token => typeof token === "string" && token.length > 0) && new Set(tokens).size === 6;
 }
 
 function variantTitle(row: OpsProduct): string {
@@ -556,7 +566,7 @@ function hasVerifiedStudioGallery(product: PhotoProduct, variant: PhotoVariant, 
  * Only missing photo revisions are uploaded. A curated SKU is ready for
  * publication when all its reviewed images are attached in the approved order.
  */
-export async function syncFirstoutPhotos(container: MedusaContainer, source: OpsProduct[]): Promise<Set<string>> {
+export async function syncFirstoutPhotos(container: MedusaContainer, source: OpsProduct[], requireFullGallery = new Set<string>()): Promise<Set<string>> {
   const ready = new Set<string>();
   const withPhotos = new Map(source.flatMap((row) =>
     row.gallery_photo_tokens?.length || row.photo_token ? [[row.source_sku_id, row] as const] : []));
@@ -583,7 +593,7 @@ export async function syncFirstoutPhotos(container: MedusaContainer, source: Ops
         }
       } catch (error) {
         // An optional photo can retry while the verified studio gallery stays visible.
-        if (hasVerifiedStudioGallery(product, variant, row)) ready.add(row.source_sku_id);
+        if (!requireFullGallery.has(row.source_sku_id) && hasVerifiedStudioGallery(product, variant, row)) ready.add(row.source_sku_id);
         logger.warn(`Firstout photo for SKU ${sourceSkuId} was not synced and will be retried: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
@@ -673,10 +683,13 @@ export async function syncFirstout(container: MedusaContainer): Promise<void> {
       logger.warn(`Firstout names and categories skipped this run: ${error instanceof Error ? error.message : String(error)}`);
     }
     try {
-      const galleries = await syncFirstoutPhotos(container, source);
+      const groups = groupOpsProducts(source);
+      const alertOnly = new Set(groups.filter(({ rows }) => curated && !rows.some(isCatalogueRow) && rows.every(hasReviewedAlertGallery))
+        .flatMap(({ rows }) => rows.map(row => row.source_sku_id)));
+      const galleries = await syncFirstoutPhotos(container, source, alertOnly);
       if (curated) {
         const eligible = new Set(catalogueExternalIds(source, true));
-        const ready = groupOpsProducts(source).filter((group) => eligible.has(group.externalId) &&
+        const ready = groups.filter((group) => eligible.has(group.externalId) &&
           group.rows.every((row) => !row.gallery_photo_tokens?.length || galleries.has(row.source_sku_id)));
         await locking.execute("storefront:inventory", async () => publishCatalogue(container, new Set(ready.map((group) => group.externalId)), channelId));
       }
