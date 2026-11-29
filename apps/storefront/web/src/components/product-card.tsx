@@ -211,17 +211,12 @@ export function ProductCard({ piece, initialVariantId, featured = false, eager =
   // The product page starts on the first variant when the URL has no selection.
   const href = shown && shown.id !== piece.variants[0]?.id ? variantHref(productHref, shown.id) : productHref;
   const nameLink = <TrackedProductLink href={href} productId={piece.id} className="underline-offset-3 hover:underline">{piece.title}</TrackedProductLink>;
-  const allOptions = href !== productHref && <TrackedProductLink href={productHref} productId={piece.id} impression={false} prefetch={false}
-    aria-label={`View all options for ${piece.title}`}
-    className="inline-flex min-h-6 w-fit items-center text-sm text-muted-foreground underline underline-offset-3 hover:text-foreground">
-    View all options
-  </TrackedProductLink>;
 
   return <li ref={card} data-product-card className={cn("min-w-0", featured && "col-span-full md:grid md:grid-cols-[2fr_3fr] md:items-center md:gap-10")}>
     <div className="group/media relative aspect-[4/5] overflow-hidden rounded-[var(--radius)] bg-muted has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-ring">
       <Photos key={shown?.id} piece={piece} images={shown?.images ?? []} href={href} alert={alert} eager={eager}
         previousPhoto={chosen && choice?.previousPhoto} />
-      {groups.length > 0 && <CardOptionPicker title={piece.title} groups={groups} onChoose={choose}>{allOptions}</CardOptionPicker>}
+      {groups.length > 0 && <CardOptionPicker title={piece.title} groups={groups} onChoose={choose} />}
     </div>
     <div className={cn("grid gap-0.5 pt-2.5 md:pt-3.5", featured && "md:gap-2 md:pt-0")}>
       <h3 className={cn("line-clamp-2 text-[15px]/5 font-medium md:text-base/6", featured && "md:text-2xl/8")}>{nameLink}</h3>
@@ -233,7 +228,11 @@ export function ProductCard({ piece, initialVariantId, featured = false, eager =
             </s></>
           : <span className="font-medium">{chosen?.priceLabel ?? piece.priceLabel}</span>}
       </p>
-      {groups.length === 0 && allOptions}
+      {groups.length === 0 && href !== productHref && <TrackedProductLink href={productHref} productId={piece.id} impression={false} prefetch={false}
+        aria-label={`View all options for ${piece.title}`}
+        className="inline-flex min-h-6 w-fit items-center text-sm text-muted-foreground underline underline-offset-3 hover:text-foreground">
+        View all options
+      </TrackedProductLink>}
       {featured && <TrackedProductLink href={href} productId={piece.id} impression={false}
         className="mt-4 hidden h-9 w-1/2 items-center justify-center rounded-lg bg-primary px-2.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 md:inline-flex">
         View piece

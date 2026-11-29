@@ -25,16 +25,25 @@ describe("photographic material samples", () => {
     }
   });
 
-  it("preserves the native dimensions of smaller colour crops and the shared frame information", () => {
+  it("keeps the exact white upholstery material and shared frame information", () => {
     const sample = materialSample("P62132X2", "Upholstery", "White PU / silver frame");
     expect(sample).toMatchObject({
-      kind: "colour",
+      kind: "material",
       label: "White Faux Leather",
       optionNote: "Silver frame",
-      width: 119,
-      height: 119,
+      width: 194,
+      height: 194,
+      swatch: "/swatches/p62132x2-thumb.webp",
+      detail: "/swatches/p62132x2.webp",
     });
-    expect(sample?.detail).toBe(sample?.swatch);
     expect(materialSample("P62132X2", "Upholstery", "White Faux Leather")).toEqual(sample);
+  });
+
+  it("maps Alexa's grey material to only its reviewed SKU and upholstery values", () => {
+    const sample = materialSample("P62131X2", "Upholstery", "Light Grey Fabric");
+    expect(sample).toMatchObject({ label: "Light Grey Fabric", kind: "material" });
+    expect(materialSample("P62131X2", "Upholstery", "Light Grey")).toEqual(sample);
+    expect(materialSample("P62131X2", "Upholstery", "Grey / silver frame")).toEqual(sample);
+    expect(materialSample("P62132X2", "Upholstery", "Light Grey Fabric")).toBeUndefined();
   });
 });

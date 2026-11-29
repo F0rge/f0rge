@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Blend, Check, ChevronDown, Layers, Ruler } from "lucide-react";
 import { Button } from "@f0rge/ui";
 import type { CardOptionGroup } from "@/lib/card-options";
@@ -7,11 +7,10 @@ import styles from "./product-card.module.css";
 const icons = { colour: Blend, fabric: Layers, finish: Layers, material: Layers, size: Ruler };
 const plurals = { colour: "colours", fabric: "fabrics", finish: "finishes", material: "materials", size: "sizes" };
 
-export function CardOptionPicker({ title, groups, onChoose, children }: {
+export function CardOptionPicker({ title, groups, onChoose }: {
   title: string;
   groups: CardOptionGroup[];
   onChoose: (variantId: string) => void;
-  children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const picker = useRef<HTMLDivElement>(null);
@@ -37,7 +36,10 @@ export function CardOptionPicker({ title, groups, onChoose, children }: {
   }
 
   return <div ref={picker} className={styles.picker}
-    onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
+    onBlur={(event) => {
+      // A pointer press can clear focus without focusing the option before its click.
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    }}
     onKeyDown={(event) => {
       if (open && event.key === "Escape") {
         event.preventDefault();
@@ -58,7 +60,6 @@ export function CardOptionPicker({ title, groups, onChoose, children }: {
           <span>{choice.label}</span>{choice.selected && <Check aria-hidden className="ml-auto size-3.5" />}
         </Button>)}
       </div>)}
-      {children}
     </div>
   </div>;
 }

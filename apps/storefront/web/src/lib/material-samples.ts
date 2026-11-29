@@ -13,6 +13,7 @@ export type MaterialSample = {
 type Crop = {
   label: string;
   legacyValue?: string;
+  previousLabel?: string;
   width: number;
   sourceSku?: string;
 };
@@ -98,14 +99,14 @@ const groups: readonly SampleGroup[] = [
   },
   {
     axis: "Upholstery",
-    kind: "colour",
-    groupTitle: "Upholstery colour",
+    kind: "material",
+    groupTitle: "Upholstery material",
     optionNote: "Silver frame",
-    sourceLabel: "Colour samples from the original Alexa chair photographs.",
+    sourceLabel: "Upholstery photographed on the Alexa dining chairs.",
     crops: {
-      P62131X2: { label: "Light Grey", legacyValue: "Grey / silver frame", width: 121 },
-      P62132X2: { label: "White Faux Leather", legacyValue: "White PU / silver frame", width: 119 },
-      P62129X2: { label: "Navy Velvet", legacyValue: "Navy velvet / silver frame", width: 138 },
+      P62131X2: { label: "Light Grey Fabric", legacyValue: "Grey / silver frame", previousLabel: "Light Grey", width: 204 },
+      P62132X2: { label: "White Faux Leather", legacyValue: "White PU / silver frame", width: 194 },
+      P62129X2: { label: "Navy Velvet", legacyValue: "Navy velvet / silver frame", width: 224 },
     },
   },
   {
@@ -128,7 +129,7 @@ const groups: readonly SampleGroup[] = [
   },
 ];
 
-/** Accept the exact previous label during catalogue sync. Unreviewed options use their own labels. */
+/** Accept exact previous labels during catalogue sync. Unreviewed options use their own labels. */
 export function materialSample(
   sku: string | null | undefined,
   optionTitle: string,
@@ -137,7 +138,7 @@ export function materialSample(
   if (!sku) return undefined;
   const group = groups.find(({ axis, crops }) => axis === optionTitle && Object.hasOwn(crops, sku));
   const crop = group?.crops[sku];
-  if (!group || !crop || (crop.label !== optionValue && crop.legacyValue !== optionValue)) return undefined;
+  if (!group || !crop || ![crop.label, crop.legacyValue, crop.previousLabel].includes(optionValue)) return undefined;
 
   const prefix = `/swatches/${(crop.sourceSku ?? sku).toLowerCase()}`;
   const detail = `${prefix}.webp`;

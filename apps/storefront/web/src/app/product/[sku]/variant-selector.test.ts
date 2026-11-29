@@ -34,16 +34,20 @@ describe("storefront variant presentation", () => {
       ["P62131X2", ["Grey / silver frame"]], ["P62132X2", ["White Faux Leather"]],
       ["NEW", ["Grey / wood frame"]],
     ]));
-    expect(html).toContain('aria-label="Light Grey · Silver frame"');
+    expect(html).toContain('aria-label="Light Grey Fabric · Silver frame"');
     expect(html).toContain('aria-label="White Faux Leather · Silver frame"');
     expect(html).toContain('aria-label="Grey / wood frame"');
     expect(html).not.toContain(">Silver frame<");
   });
 
-  it("shows the common silver frame once for all reviewed Alexa colours", () => {
+  it("compares all reviewed Alexa upholstery materials and shows the common silver frame once", () => {
     const html = render(piece(["Upholstery"], [
       ["P62131X2", ["Light Grey"]], ["P62132X2", ["White Faux Leather"]], ["P62129X2", ["Navy Velvet"]],
     ]));
+    expect(html).toContain(">Upholstery material</legend>");
+    expect(html).toContain(">Compare materials</button>");
+    expect(html).toContain('aria-label="Light Grey Fabric"');
+    expect(html).toContain('aria-label="White Faux Leather"');
     expect(html).toContain('aria-label="Navy Velvet"');
     expect(html.match(/>Silver frame</g)).toHaveLength(1);
   });
