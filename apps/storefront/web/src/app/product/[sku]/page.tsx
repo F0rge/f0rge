@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import { RotateCcw, Truck } from "lucide-react";
 import { ProductCard } from "@/components/product-card";
 import { getStoreProduct, listStoreProducts, listedPiece, productPath, type StoreProduct } from "@/lib/medusa";
-import { productPageCopy, productShareImage, productStructuredData } from "@/lib/product-seo";
+import { productMeasurementMeta, productPageCopy, productShareImage, productStructuredData } from "@/lib/product-seo";
 import { POLICY_DRAFT_NOTICE, RETURNS_SUMMARY, currentCustomerPolicies } from "@/lib/customer-policies";
 import { COLLECTION_ADDRESS } from "@/lib/checkout-fulfillment";
 import { AVANZI_SOFA_PATH } from "@/lib/shop-categories";
@@ -28,11 +28,12 @@ export async function generateMetadata({ params, searchParams }: ProductPageProp
   const product = await getStoreProduct(sku);
   if (!product) return {};
   const selected = selectedVariant(product, variant);
-  return publicPageMetadata({
+  const metadata = publicPageMetadata({
     ...productPageCopy(product, selected),
     path: productPath(product),
     image: productShareImage(product, selected),
   });
+  return { ...metadata, other: { ...metadata.other, ...productMeasurementMeta(product, selected) } };
 }
 
 // Same category first, then everything else, in Medusa's order (Array.sort is stable).

@@ -14,9 +14,9 @@ const variant: MedusaVariant = {
   metadata: { dimensions_cm: { diameter: 150, height: 76, width: null, depth: null } },
 };
 
-function render(piece: StoreProduct, selected: MedusaVariant) {
+function render(piece: StoreProduct, selected: MedusaVariant, gallery: string[] = []) {
   return renderToStaticMarkup(createElement(DimensionsFit, {
-    title: piece.title, gallery: [], sku: selected.sku, measurements: publishedDimensions(piece, selected),
+    title: piece.title, gallery, sku: selected.sku, measurements: publishedDimensions(piece, selected),
   }));
 }
 
@@ -25,9 +25,23 @@ describe("product fit measurement fallbacks", () => {
     const html = render(product, variant);
     expect(html).toContain("<dt>Diameter</dt><dd>150 cm</dd>");
     expect(html).toContain("<dt>Height</dt><dd>76 cm</dd>");
-    expect(html).toContain("<dt>Circumference</dt><dd>≈ 471.2 cm</dd>");
+    expect(html).toContain("<dt>Calculated circumference</dt><dd>≈ 471.2 cm</dd>");
     expect(html).not.toContain("<figure");
     expect(html).not.toContain("Width");
+  });
+
+  it("renders every SKU measurement as labelled HTML alongside a calibrated photo", () => {
+    const selected = {
+      ...variant, sku: "P62131X2",
+      metadata: { dimensions_cm: { width: 47, depth: 60, height: 91, diameter: null } },
+    };
+    const photo = "https://medusa.firstout.co.za/static/1795356279004-firstout-9a240afe-0c94-4213-92c5-23c32a57488d-1.jpg";
+    const html = render(product, selected, [photo]);
+    expect(html).toContain("<figure");
+    expect(html).toContain('aria-label="Measurements for SKU P62131X2"');
+    expect(html).toContain("<dt>Width</dt><dd>47 cm</dd>");
+    expect(html).toContain("<dt>Depth</dt><dd>60 cm</dd>");
+    expect(html).toContain("<dt>Height</dt><dd>91 cm</dd>");
   });
 
   it("uses only positive measurements published for this variant", () => {
@@ -40,7 +54,9 @@ describe("product fit measurement fallbacks", () => {
   it("retains complete legacy dimensions with their original axis order and unit", () => {
     const legacy = { ...variant, metadata: null, width: 750 };
     const html = render(product, legacy);
-    expect(html).toContain("<dt>Size (L × W × H)</dt><dd>1000 × 750 × 700 mm</dd>");
+    expect(html).toContain("<dt>Length</dt><dd>1000 mm</dd>");
+    expect(html).toContain("<dt>Width</dt><dd>750 mm</dd>");
+    expect(html).toContain("<dt>Height</dt><dd>700 mm</dd>");
     expect(unqualifiedLegacySize(product, legacy)).toBeNull();
     const unknownUnit = { ...product, metadata: null };
     expect(render(unknownUnit, legacy)).toBe("");

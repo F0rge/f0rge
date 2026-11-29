@@ -45,7 +45,7 @@ function AnnotatedPhoto({ photo, title, horizontal, height, circumference, onErr
   const side = x + width + 10;
   const middle = (yOnPhoto(top) + yOnPhoto(bottom)) / 2;
   const horizontalText = horizontal && `${axisLabel[horizontal.axis]} ${amount(horizontal)}`;
-  const legend = [title, horizontalText, height && `Height ${amount(height)}`, rim && `Circumference ${circumference}`].filter(Boolean).join(", ");
+  const legend = `${title} with measurement guides${rim ? " and a traced circular rim" : ""}`;
   const rimX = rim && xOnPhoto(rim.cx + rim.rx * Math.SQRT1_2);
   const rimY = rim && yOnPhoto(rim.cy - rim.ry * Math.SQRT1_2);
   const rimLeader = rimX !== undefined && rimY !== undefined ? `M${rimX} ${rimY} L${rimX + 16} 18 H258` : undefined;
@@ -80,16 +80,6 @@ function AnnotatedPhoto({ photo, title, horizontal, height, circumference, onErr
   </figure>;
 }
 
-function FitMeasurements({ measurements, circumference }: { measurements: Measurement[]; circumference?: string }) {
-  const legacy = measurements.some(({ axis }) => axis === "length");
-  return <dl className={styles.measurements}>
-    {legacy
-      ? <div><dt>Size (L × W × H)</dt><dd>{measurements.map(({ value }) => value).join(" × ")} {measurements[0].unit}</dd></div>
-      : measurements.map((measurement) => <div key={measurement.axis}><dt>{axisLabel[measurement.axis]}</dt><dd>{amount(measurement)}</dd></div>)}
-    {circumference && <div><dt>Circumference</dt><dd>{circumference}</dd></div>}
-  </dl>;
-}
-
 export function DimensionsFit({ title, sku, gallery, measurements }: {
   title: string;
   sku?: string | null;
@@ -106,8 +96,6 @@ export function DimensionsFit({ title, sku, gallery, measurements }: {
   const circumference = diameter && `≈ ${(Math.PI * diameter.value).toFixed(1)} ${diameter.unit}`;
   const photo = fitPhoto(sku, gallery);
   const annotate = photo && photo.url !== failedPhoto && (horizontal || height) && !measurements.some(({ axis }) => axis === "length");
-  const listed = annotate ? measurements.filter((measurement) => measurement !== horizontal && measurement !== height) : measurements;
-  const listedCircumference = annotate && photo.rim ? undefined : circumference;
 
   return <details open data-dimensions-fit className={styles.panel}>
     <summary>
@@ -116,6 +104,11 @@ export function DimensionsFit({ title, sku, gallery, measurements }: {
       <ChevronDown aria-hidden="true" size={16} className={styles.chevron} />
     </summary>
     {annotate && <AnnotatedPhoto photo={photo} title={title} horizontal={horizontal} height={height} circumference={circumference} onError={setFailedPhoto} />}
-    {(listed.length > 0 || listedCircumference) && <FitMeasurements measurements={listed} circumference={listedCircumference} />}
+    <dl className={styles.measurements} aria-label={sku ? `Measurements for SKU ${sku}` : "Measurements"}>
+      {measurements.map((measurement) => <div key={measurement.axis}>
+        <dt>{axisLabel[measurement.axis]}</dt><dd>{amount(measurement)}</dd>
+      </div>)}
+      {circumference && <div><dt>Calculated circumference</dt><dd>{circumference}</dd></div>}
+    </dl>
   </details>;
 }
