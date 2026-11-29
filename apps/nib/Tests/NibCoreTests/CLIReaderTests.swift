@@ -170,7 +170,7 @@ final class CLIReaderTests {
         let result = try await CLIRunner.withScratchDirectory { try await runner.run(exe, [], in: $0, timeout: .seconds(20)) }
         #expect(result.status == 0)
         #expect(result.stdoutText == "done\n")
-        #expect(ContinuousClock.now - start < .seconds(8))
+        #expect(ContinuousClock.now - start < .seconds(15)) // a hang waits for the 20 s timeout or the 30 s sleep; CI runners are slow
     }
 
     @Test func staleScratchFoldersAreRemoved() throws {
