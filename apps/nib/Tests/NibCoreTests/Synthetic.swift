@@ -30,6 +30,35 @@ enum Synthetic {
         return ctx.makeImage()!
     }
 
+    /// "Handwriting" as dark letter blocks: one array of word lengths (in letters) per row, 80 px apart, words 40 px
+    /// apart, letters 14×36 px with 4 px between them. Optionally faint bleed-through blocks between the rows and a
+    /// dark dot grid. Returns the image and each word's rect in pixels (top-left origin).
+    static func inkPage(_ rows: [[Int]], ghost: Bool = false, dots: Bool = false, width: Int = 900, height: Int = 1200)
+        -> (image: CGImage, words: [[CGRect]]) {
+        let ctx = canvas(width, height)
+        let flip = { (r: CGRect) in CGRect(x: r.minX, y: CGFloat(height) - r.maxY, width: r.width, height: r.height) }
+        if dots {
+            ctx.setFillColor(CGColor(gray: 0.3, alpha: 1))
+            for y in stride(from: 12, to: height - 12, by: 25) { for x in stride(from: 12, to: width - 12, by: 25) { ctx.fill(flip(CGRect(x: x, y: y, width: 3, height: 3))) } }
+        }
+        if ghost {
+            ctx.setFillColor(CGColor(gray: 0.82, alpha: 1))
+            for i in rows.indices { for x in stride(from: 120, to: 620, by: 18) { ctx.fill(flip(CGRect(x: x, y: 100 + i * 80 + 42, width: 14, height: 30))) } }
+        }
+        ctx.setFillColor(CGColor(gray: 0.1, alpha: 1))
+        var words: [[CGRect]] = []
+        for (i, row) in rows.enumerated() {
+            var x = 80, line: [CGRect] = []
+            for letters in row {
+                for k in 0..<letters { ctx.fill(flip(CGRect(x: x + k * 18, y: 100 + i * 80, width: 14, height: 36))) }
+                line.append(CGRect(x: x, y: 100 + i * 80, width: letters * 18 - 4, height: 36))
+                x += letters * 18 - 4 + 40
+            }
+            words.append(line)
+        }
+        return (ctx.makeImage()!, words)
+    }
+
     static func temporaryFile(_ name: String) -> URL {
         FileManager.default.temporaryDirectory.appending(path: "nib-test-\(UUID().uuidString)-\(name)")
     }

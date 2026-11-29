@@ -6,7 +6,9 @@ public enum BoxSource: String, Sendable, Hashable, Codable {
     case vision
     /// Between the Vision boxes of its matched neighbours on the same line, split by character counts.
     case interpolated
-    /// The whole line: the word is somewhere on it.
+    /// The word's own stretch of ink, cut from its line's ink row at clear word gaps (`InkLayout`).
+    case ink
+    /// The whole line, from its Vision words or its ink row: the word is somewhere on it.
     case lineBand
 }
 

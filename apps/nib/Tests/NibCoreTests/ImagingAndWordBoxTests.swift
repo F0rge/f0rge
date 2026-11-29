@@ -184,3 +184,82 @@ struct WordBoxTests {
         #expect(WordBoxAlignment.between(0..<1, of: line, boxes: [nil, r, r]) == nil)
     }
 }
+
+struct InkLayoutTests {
+    let rows = [[4, 3, 5], [2, 6], [5, 2, 3, 2]]
+
+    /// The middle of each drawn row, in working pixels (the synthetic page is under the working edge, so unscaled).
+    func drawnMiddles() -> [Int] { rows.indices.map { 100 + $0 * 80 + 18 } }
+
+    @Test func bleedThroughIsNotInk() {
+        let page = Synthetic.inkPage(rows, ghost: true)
+        let found = InkLayout(image: page.image).rows()
+        #expect(found.count == 3, "faint rows from the other side of the page are not rows")
+        #expect(zip(found, drawnMiddles()).allSatisfy { ($0.top...$0.bottom).contains($1) })
+        // A looser threshold would take the faint blocks between the rows for ink.
+        let (w, h, level) = InkLayout.relativeLevel(page.image)
+        let strict = InkLayout(image: page.image).ink, loose = level.map { $0 < 0.9 }
+        let ghostBand = (150 * w)..<(165 * w)
+        #expect(!strict[ghostBand].contains(true))
+        #expect(loose[ghostBand].contains(true))
+        #expect(h == 1200)
+    }
+
+    @Test func dotGridIsRemoved() {
+        let page = Synthetic.inkPage(rows, dots: true)
+        let layout = InkLayout(image: page.image)
+        #expect(layout.rows().count == 3)
+        // Below the writing there are only dots.
+        #expect(!layout.ink[(500 * layout.width)...].contains(true))
+    }
+
+    @Test func rowsMapOnlyWhenCountsMatch() {
+        func row(_ i: Int, top: Int? = nil) -> InkLayout.Row {
+            let t = top ?? i * 40
+            return .init(top: t, bottom: t + 30, peak: t + 15, left: 0, right: 10)
+        }
+        let five = (0..<5).map { row($0) }
+        #expect(InkLayout.mapRows(lineCount: 5, rows: five, anchors: []) == [0, 1, 2, 3, 4])
+        #expect(InkLayout.mapRows(lineCount: 4, rows: five, anchors: []) == [nil, nil, nil, nil])
+        #expect(InkLayout.mapRows(lineCount: 5, rows: five, anchors: [(0, 0), (4, 4)]) == [0, 1, 2, 3, 4])
+        // Four rows between two anchors three lines apart: that stretch, and the line below, stay unplaced.
+        #expect(InkLayout.mapRows(lineCount: 5, rows: five, anchors: [(0, 0), (3, 4)]) == [0, nil, nil, 4, nil])
+        // A row far below the writing (a page number) does not count against the lines above it.
+        let withFooter = five + [row(5, top: 900)]
+        #expect(InkLayout.mapRows(lineCount: 5, rows: withFooter, anchors: [(1, 1)]) == [0, 1, 2, 3, 4])
+    }
+
+    @Test func wordsSplitOnlyAtClearGaps() {
+        let layout = InkLayout(image: Synthetic.inkPage(rows).image)
+        let found = layout.rows()
+        let split = try? #require(layout.words(in: found[2], count: 4))
+        #expect(split?.map(\.lowerBound) == [80, 206, 278, 368])
+        #expect(layout.words(in: found[2], count: 5) == nil, "a letter gap is no word gap")
+        #expect(layout.words(in: found[2], count: 3) == nil, "a word gap left inside a word")
+
+        // Gaps of 40 and 30 px: too close to tell which one ends the word.
+        var ink = [Bool](repeating: false, count: 400 * 100)
+        for x in [20..<60, 100..<140, 170..<210] { for y in 30..<66 { for i in x { ink[y * 400 + i] = true } } }
+        let even = InkLayout(width: 400, height: 100, ink: ink)
+        #expect(even.words(in: even.rows()[0], count: 2) == nil)
+        #expect(even.words(in: even.rows()[0], count: 3)?.count == 3)
+    }
+
+    @Test func locatorBoxesWordsFromInkWhenVisionFindsNothing() async throws {
+        let page = Synthetic.inkPage(rows, ghost: true, dots: true)
+        let url = try Synthetic.writeJPEG(page.image)
+        defer { Synthetic.remove(url) }
+        let transcript = ParsedPage(parsing: "Mend the fence\nCall Ines\nBook table for two", profile: .default)
+        let flags = [DoubtFlag(line: 0, tokens: 1..<2, reason: .unclear), DoubtFlag(line: 2, tokens: 3..<4, reason: .unclear)]
+        let located = await WordLocator(detector: WordBoxTests.FixedDetector(words: [])).boxes(for: flags, page: transcript, image: url)
+        #expect(located.map { $0?.source } == [.ink, .ink])
+        for (box, drawn) in zip(located, [page.words[0][1], page.words[2][3]]) {
+            let r = try #require(box?.rect)
+            #expect(abs(r.x * 900 - drawn.minX) <= 3 && abs((r.x + r.width) * 900 - drawn.maxX) <= 3, "\(r) vs \(drawn)")
+            #expect(r.y * 1200 <= drawn.minY + 2 && (r.y + r.height) * 1200 >= drawn.maxY - 2)
+        }
+        // One line too many in the transcript: the rows cannot be matched to its lines, so nothing is boxed.
+        let longer = ParsedPage(parsing: "Mend the fence\nCall Ines\nBook table for two\nFeed the cat", profile: .default)
+        #expect(await WordLocator(detector: WordBoxTests.FixedDetector(words: [])).boxes(for: flags, page: longer, image: url) == [nil, nil])
+    }
+}
