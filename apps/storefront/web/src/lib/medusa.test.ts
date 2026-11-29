@@ -249,6 +249,22 @@ describe("listed piece", () => {
     ] }]);
   });
 
+  it("offers three Alexa materials linked to their original variants", () => {
+    const rows = [
+      ["P62131X2", "Grey / silver frame"], ["P62132X2", "White Faux Leather"], ["P62129X2", "Navy Velvet"],
+    ];
+    const piece = listedPiece({
+      id: "alexa", handle: "alexa", title: "Alexa Dining Chair", description: null,
+      options: [{ id: "upholstery", title: "Upholstery" }],
+      variants: rows.map(([sku, value]) => variant({ id: sku, sku, options: [{ id: value, option_id: "upholstery", value }] })),
+    });
+    expect(cardOptionGroups(piece, piece.variants[0])).toMatchObject([{ kind: "material", choices: [
+      { label: "Light Grey Fabric", variantId: "P62131X2", swatchImage: "/swatches/p62131x2-thumb.webp", selected: true },
+      { label: "White Faux Leather", variantId: "P62132X2", swatchImage: "/swatches/p62132x2-thumb.webp", selected: false },
+      { label: "Navy Velvet", variantId: "P62129X2", swatchImage: "/swatches/p62129x2-thumb.webp", selected: false },
+    ] }]);
+  });
+
   it("does not list stock that cannot make up the minimum order as available", () => {
     const product: StoreProduct = {
       id: "prod_pairs", handle: "firstout-11111111-1111-4111-8111-111111111111", title: "Pairs", description: null,
