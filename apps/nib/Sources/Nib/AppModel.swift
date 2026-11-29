@@ -307,17 +307,13 @@ final class AppModel {
             return
         }
         var review = makeReview(page: page, main: main, second: page.status == .reviewed ? nil : output(id, .second))
-        if !freshBoxes.contains(id), !review.items.isEmpty, let url = imageURL(page) {
-            // Once per launch, so boxes stored by older code (or none at all) are replaced. Vision only, about 0.5 s.
-            let boxes = await Self.locate(review.items, page: review.parsed, detector: services.detector, image: url)
-            boxCache[id] = boxes
-            freshBoxes.insert(id)
-            write { store in try await store.saveWordBoxes(boxes, for: id) }
-        }
-        if boxCache[id] == nil { boxCache[id] = (try? await services.store.wordBoxes(for: id)) ?? [] }
+        // Boxes are located once per launch, so ones stored by older code (possibly guesses) never show: until this
+        // launch's are ready (Vision and the ink, about half a second) the page shows none.
+        let stale = !freshBoxes.contains(id) && !review.items.isEmpty
+        if !stale, boxCache[id] == nil { boxCache[id] = (try? await services.store.wordBoxes(for: id)) ?? [] }
         let edits = page.status == .reviewed ? [] : (try? await services.store.lineEdits(for: id)) ?? []
         guard selectedPageID == id else { return }
-        review.attach(boxCache[id] ?? [])
+        review.attach(stale ? [] : boxCache[id] ?? [])
         let session = ReviewSession(page: page, review: review, imageURL: imageURL(page))
         // An unfinished page keeps the line edits and corrections of an earlier sitting.
         for e in edits where session.parsed.lines.indices.contains(e.line) { session.edits[e.line] = e.after }
@@ -328,6 +324,13 @@ final class AppModel {
         }
         session.selected = nil
         self.session = session
+
+        guard stale, let url = imageURL(page) else { return }
+        let boxes = await Self.locate(review.items, page: review.parsed, detector: services.detector, image: url)
+        boxCache[id] = boxes
+        freshBoxes.insert(id)
+        write { store in try await store.saveWordBoxes(boxes, for: id) }
+        if self.session === session { session.attach(boxes) }
     }
 
     func makeReview(page: PageRecord, main: ReaderOutput, second: ReaderOutput?) -> ReviewBuild {
