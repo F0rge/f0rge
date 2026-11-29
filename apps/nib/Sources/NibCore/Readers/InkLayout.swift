@@ -193,9 +193,9 @@ public struct InkLayout: Sendable {
 
     /// The row's ink cut into `count` words at its widest gaps, as column ranges; nil unless those gaps clearly
     /// stand out: each at least 1.5× any gap left inside a word, none left inside a word as wide as a word gap, and
-    /// each at least a quarter of the row's height, wider than a pen lift. On a real page, gaps inside words measured
-    /// 0.02–0.16 of the row height and word gaps 0.27–0.85; the floor matters most when every gap is cut and there
-    /// is no gap left inside a word to compare with.
+    /// each at least 0.15 of the row's height. When every gap is cut there is no gap inside a word to compare with,
+    /// so each cut must then be a quarter of the row's height, wider than a pen lift: on a real page, gaps inside
+    /// words measured 0.02–0.16 of the row height and word gaps 0.27–0.85.
     // ponytail: gaps are measured in the middle 60 % of the row, so ascenders and descenders reaching into the
     // gap do not close it; cursive joined across a word gap reads as one word and the line keeps its band.
     public func words(in row: Row, count: Int) -> [ClosedRange<Int>]? {
@@ -217,7 +217,7 @@ public struct InkLayout: Sendable {
         let narrowestCut = byWidth.prefix(count - 1).last?.count ?? .max
         let widestKept = byWidth.dropFirst(count - 1).first?.count ?? 0
         guard Double(narrowestCut) >= 1.5 * Double(widestKept), Double(widestKept) < 0.6 * Double(h),
-              count == 1 || Double(narrowestCut) >= 0.25 * Double(h) else { return nil }
+              count == 1 || Double(narrowestCut) >= (widestKept == 0 ? 0.25 : 0.15) * Double(h) else { return nil }
         var out: [ClosedRange<Int>] = [], start = first
         for cut in byWidth.prefix(count - 1).sorted(by: { $0.lowerBound < $1.lowerBound }) {
             out.append(start...(cut.lowerBound - 1))
