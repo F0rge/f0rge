@@ -286,10 +286,11 @@ struct DoubtWord: View {
                 .overlay(alignment: .bottom) { Rectangle().fill(Primer.attentionFg).frame(height: 2) }
                 .overlay { if on { RoundedRectangle(cornerRadius: 3).stroke(Primer.accentFg, lineWidth: 2).padding(-2) } }
                 .contentShape(Rectangle())
-                // On the word itself, below its bounds, so the arrow points at the word or mark.
+                // On the word itself, so the arrow points at it: below a word, to the right of a
+                // line-start mark (centred below a mark it would spill over the page list).
                 .popover(isPresented: Binding(get: { session.selected == doubt.id },
                                               set: { if !$0, session.selected == doubt.id { session.selected = nil } }),
-                         attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                         attachmentAnchor: .rect(.bounds), arrowEdge: isMark ? .trailing : .bottom) {
                     DoubtPopover(session: session, doubt: doubt)
                 }
         }
