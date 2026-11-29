@@ -154,6 +154,22 @@ export function workspaceScalar(value: string, type: string): WorkspaceValue {
   if (type === "number") return Number(value);
   return value;
 }
+/** How a stored filter or bulk-edit value reads on screen: the option's label, never its id. */
+export function filterValueLabel(
+  field:
+    | { type: string; options?: readonly { value: string; label: string }[] }
+    | undefined,
+  value: WorkspaceValue,
+): string {
+  const text = String(value ?? "");
+  if (field?.type === "boolean" && (text === "true" || text === "false"))
+    return text === "true" ? "Yes" : "No";
+  if (field?.type !== "enum") return text;
+  const label = field.options?.find((item) => item.value === text)?.label;
+  // No option yet (list loading, failed, or record gone): keep a readable
+  // value, but never print a record id.
+  return label ?? (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(text) ? "…" : text);
+}
 export function quickFilterValue(
   type: string,
   filter?: WorkspaceFilter,

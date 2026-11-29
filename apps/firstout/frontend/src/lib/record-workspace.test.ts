@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   bulkPatch,
   fieldOperators,
+  filterValueLabel,
   isWorkspaceFilter,
   readWorkspaceQuery,
   selectionContext,
@@ -86,6 +87,26 @@ describe("record workspace URL state", () => {
     expect(
       isWorkspaceFilter({ field: "amount", operator: "gt", value: Infinity }),
     ).toBe(false);
+  });
+});
+describe("applied filter chips", () => {
+  const id = "2700201e-335a-4357-a0b0-e6b0d67c6614";
+  const supplier = {
+    type: "enum",
+    options: [{ value: id, label: "Diron Furn Manuf." }],
+  };
+  it("names the chosen option instead of printing its id", () => {
+    expect(filterValueLabel(supplier, id)).toBe("Diron Furn Manuf.");
+    expect(filterValueLabel({ type: "boolean" }, true)).toBe("Yes");
+    expect(filterValueLabel({ type: "boolean" }, "false")).toBe("No");
+  });
+  it("never prints a record id while its option is missing, but keeps readable values", () => {
+    expect(filterValueLabel({ type: "enum", options: [] }, id)).toBe("…");
+    expect(filterValueLabel({ type: "enum" }, id)).toBe("…");
+    expect(filterValueLabel({ type: "enum", options: [] }, "Oak")).toBe("Oak");
+    expect(filterValueLabel(supplier, "gone")).toBe("gone");
+    expect(filterValueLabel({ type: "number" }, 0)).toBe("0");
+    expect(filterValueLabel(undefined, "sofa")).toBe("sofa");
   });
 });
 describe("URL-owned draft transitions", () => {
