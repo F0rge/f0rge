@@ -7,8 +7,9 @@ struct AppServices: Sendable {
     var store: any PageStore
     var location: LibraryLocation
     var detector: any WordBoxDetector
-    /// The readers for the current settings. Called for every page, so a settings change applies to the next read.
-    var readers: @Sendable () -> Readers
+    /// The readers for the current settings and the providers available now; nil when none is. Called for every
+    /// page, so a settings change applies to the next read.
+    var readers: @Sendable (_ available: (Provider) -> Bool) -> Readers?
     /// Photos to push through Import on launch: `-NibImport <file or folder>`, or the demo's own.
     var launchImports: [URL] = []
     /// Delete launch imports once copied (the demo's generated photos).
@@ -34,7 +35,7 @@ struct AppServices: Sendable {
         }
         let imports = UserDefaults.standard.string(forKey: "NibImport").map { [URL(filePath: ($0 as NSString).expandingTildeInPath)] } ?? []
         return AppServices(store: try SQLiteStore(url: location.database), location: location, detector: VisionWordBoxDetector(),
-                           readers: { ReaderSettings.readers() }, launchImports: imports)
+                           readers: { ReaderSettings.readers(available: $0) }, launchImports: imports)
     }
 }
 
@@ -92,14 +93,23 @@ enum ReaderSettings {
             return AnthropicAPIReader(model: d.string(forKey: claudeModel).flatMap { $0.isEmpty ? nil : $0 } ?? AnthropicAPIReader.defaultModel,
                                       serverSideFallback: d.bool(forKey: claudeFallback))
         case .codex: return CodexCLIReader()
-        case .ollama: return OllamaReader(model: d.string(forKey: ollamaModel(role)) ?? defaultOllamaModel)
-        case .openRouter: return OpenRouterReader(model: d.string(forKey: openRouterModel(role)) ?? "")
+        // A fallback reader takes the model set for the other role when its own role has none.
+        case .ollama: return OllamaReader(model: model(ollamaModel, role) ?? defaultOllamaModel)
+        case .openRouter: return OpenRouterReader(model: model(openRouterModel, role) ?? "")
         }
     }
 
-    static func readers() -> Readers {
-        let main = provider(.main)!, second = provider(.second)
-        return Readers(main: reader(main, role: .main), second: second.map { reader($0, role: .second) }, mainProvider: main, secondProvider: second)
+    private static func model(_ key: (ReaderRole) -> String, _ role: ReaderRole) -> String? {
+        [role, role == .main ? .second : .main].compactMap { UserDefaults.standard.string(forKey: key($0)) }.first { !$0.isEmpty }
+    }
+
+    /// See `ReaderPick`: unavailable chosen readers fall back to signed-in Codex, Claude, then OpenRouter (key and model set).
+    static func readers(available: (Provider) -> Bool) -> Readers? {
+        guard let pick = ReaderPick.choose(main: provider(.main)!, second: provider(.second), fallbacks: [.codex, .claude, .openRouter],
+                                           available: { available($0) && ($0 != .openRouter || model(openRouterModel, .main) != nil) })
+        else { return nil }
+        return Readers(main: reader(pick.main, role: .main), second: pick.second.map { reader($0, role: .second) },
+                       mainProvider: pick.main, secondProvider: pick.second)
     }
 }
 
@@ -145,7 +155,7 @@ enum Demo: String {
         // The second reader starts offline for one read so Import shows the offline state and Retry.
         let second = FakeReader(name: "Gemma", delay: .seconds(2.5), failures: self == .import ? 1 : 0) { _ in Sample.genericSecond }
         return AppServices(store: store, location: location, detector: FakeDetector(boxes: boxes),
-                           readers: { Readers(main: main, second: second, mainProvider: .claude, secondProvider: .ollama) },
+                           readers: { _ in Readers(main: main, second: second, mainProvider: .claude, secondProvider: .ollama) },
                            launchImports: imports, launchImportsAreTemporary: true)
     }
 }

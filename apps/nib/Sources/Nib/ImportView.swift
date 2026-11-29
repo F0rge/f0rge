@@ -35,8 +35,8 @@ struct ImportView: View {
                 .accessibilityLabel("Drop photos here")
 
                 let offline = model.queue.filter(\.status.isOffline)
-                if let first = offline.first, case let .offline(name) = first.status {
-                    Flash(tone: .attention, icon: "exclamationmark.triangle", text: "\(name) is offline. \(offline.count) \(offline.count == 1 ? "page waits" : "pages wait") for it.") {
+                if !offline.isEmpty {
+                    Flash(tone: .attention, icon: "exclamationmark.triangle", text: "No reader is available. \(offline.count) \(offline.count == 1 ? "page waits" : "pages wait").") {
                         Button("Retry") { model.retryOffline() }.buttonStyle(.primer)
                     }
                 }

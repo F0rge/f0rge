@@ -28,3 +28,16 @@ public struct ReaderFailure: Error, Sendable, Equatable, LocalizedError {
     public init(_ message: String) { self.message = message }
     public var errorDescription: String? { message }
 }
+
+/// Readers are interchangeable: the chosen main reader when it is available, otherwise the first available fallback,
+/// then the chosen second reader (so a local model is used only when chosen). The second reader, when on, follows the
+/// same order and is never the provider actually used as main.
+public enum ReaderPick {
+    /// nil when no reader is available.
+    public static func choose<P: Equatable>(main: P, second: P?, fallbacks: [P],
+                                            available: (P) -> Bool) -> (main: P, second: P?)? {
+        guard let used = ([main] + fallbacks + [second].compactMap { $0 }).first(where: available) else { return nil }
+        let other = second.flatMap { ([$0] + fallbacks + [main]).first { $0 != used && available($0) } }
+        return (used, other)
+    }
+}

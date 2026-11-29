@@ -173,11 +173,12 @@ extension AppModel {
 
     // MARK: Reading
 
-    /// Reads queued pages one at a time, in journal order.
+    /// Reads queued pages one at a time, in journal order, after probing which readers are available.
     func pump() {
         guard !pumping else { return }
         pumping = true
         Task {
+            await refreshAccounts()
             while let id = queue.filter({ $0.status == .queued }).compactMap({ page($0.id) }).min(by: { $0.order < $1.order })?.id {
                 await read(id)
             }
@@ -189,43 +190,59 @@ extension AppModel {
         if let i = queue.firstIndex(where: { $0.id == id }) { queue[i].status = status }
     }
 
-    /// Both readers at once, then doubts and word boxes. A reader that is offline leaves the page queued for a retry.
+    /// Both readers at once, then doubts and word boxes. A reader that turns out offline is marked so and the page
+    /// goes to the next available one; with none left, the page waits for a retry.
     private func read(_ id: PageID) async {
         guard let services, let page = page(id), let photo = imageURL(page) else { setItem(id, .failed("The page photo is missing.")); return }
         setItem(id, .reading)
-        let readers = services.readers()
         // Readers get the library page file itself; they re-encode it for sending.
         let image = photo
         do {
             let input = promptInput(excluding: id)
-
-            let jobs = [(ReaderRole.main, readers.main as (any Reader)?), (.second, readers.second)]
-                .compactMap { role, reader in reader.map { (role, $0) } }
-                .filter { output(id, $0.0) == nil }
-            var offline: String?, failure: String?
-            for (role, name, result) in await Self.readAll(jobs, image: image, prompt: input.prompt, attachments: input.examples + input.crops) {
-                let provider = role == .main ? readers.mainProvider : readers.secondProvider
-                switch result {
-                case let .success(text):
-                    log.info("Page \(page.order): \(role.rawValue, privacy: .public) reader \(name, privacy: .public) answered")
-                    let out = ReaderOutput(pageID: id, role: role, readerName: name, text: text)
-                    outputs[id, default: []].removeAll { $0.role == role }
-                    outputs[id, default: []].append(out)
-                    try await services.store.save(out)
-                    if let provider { setOnline(provider) }
-                case let .failure(error):
-                    log.info("Page \(page.order): \(role.rawValue, privacy: .public) reader \(name, privacy: .public) \(error is ReaderError ? "offline" : "failed", privacy: .public)")
-                    if case let ReaderError.unavailable(reason) = error {
-                        offline = name
-                        if let provider { accounts[account(provider)] = .offline(reason) }
-                    } else {
-                        failure = "\(name): \(Self.message(error))"
+            var readers: Readers, tried: (Provider, Provider?)?, failure: String?
+            while true {
+                // A pick that does not change after a reader went offline (the demo's fixed readers) waits too.
+                guard let pick = services.readers(isAvailable), tried.map({ $0 != (pick.mainProvider, pick.secondProvider) }) ?? true else {
+                    setItem(id, .offline); scheduleOfflineRetry(); return
+                }
+                readers = pick
+                tried = (pick.mainProvider, pick.secondProvider)
+                // A reading from the same reader is kept; one from a reader no longer picked for that role is read again.
+                let jobs = [(ReaderRole.main, readers.main as (any Reader)?), (.second, readers.second)]
+                    .compactMap { role, reader in reader.map { (role, $0) } }
+                    .filter { output(id, $0.0)?.readerName != $0.1.name }
+                var offline = false
+                failure = nil
+                for (role, name, result) in await Self.readAll(jobs, image: image, prompt: input.prompt, attachments: input.examples + input.crops) {
+                    let provider = role == .main ? readers.mainProvider : readers.secondProvider
+                    switch result {
+                    case let .success(text):
+                        log.info("Page \(page.order): \(role.rawValue, privacy: .public) reader \(name, privacy: .public) answered")
+                        let out = ReaderOutput(pageID: id, role: role, readerName: name, text: text)
+                        outputs[id, default: []].removeAll { $0.role == role }
+                        outputs[id, default: []].append(out)
+                        try await services.store.save(out)
+                        if let provider { setOnline(provider) }
+                    case let .failure(error):
+                        log.info("Page \(page.order): \(role.rawValue, privacy: .public) reader \(name, privacy: .public) \(error is ReaderError ? "offline" : "failed", privacy: .public)")
+                        if case let ReaderError.unavailable(reason) = error {
+                            offline = true
+                            if let provider { accounts[account(provider)] = .offline(reason) }
+                        } else {
+                            failure = "\(name): \(Self.message(error))"
+                        }
                     }
                 }
+                if !offline { break }
             }
-            if let offline { setItem(id, .offline(offline)); scheduleOfflineRetry(); return }
             if let failure { setItem(id, .failed(failure)); return }
             guard let main = output(id, .main) else { setItem(id, .failed("No reading")); return }
+            if readers.second == nil, output(id, .second) != nil {
+                // A second reading from an earlier pick would show as this page's second reader.
+                outputs[id] = [main]
+                try await services.store.deleteReaderOutputs(for: id)
+                try await services.store.save(main)
+            }
 
             let build = makeReview(page: page, main: main, second: readers.second == nil ? nil : output(id, .second))
             let boxes = await Self.locate(build.items, page: build.parsed, detector: services.detector, reader: readers.main, image: image)
@@ -295,6 +312,9 @@ extension AppModel {
         case .openRouter: .openRouter
         }
     }
+
+    /// Unknown counts as available: the read finds out, and marks the account offline.
+    func isAvailable(_ provider: Provider) -> Bool { accounts[account(provider)]?.isReady ?? true }
 
     private func setOnline(_ provider: Provider) {
         if case .offline = accounts[account(provider)] { accounts[account(provider)] = nil }

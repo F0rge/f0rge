@@ -32,7 +32,8 @@ enum SettingsTab: String, CaseIterable { case readers = "Readers", journal = "Jo
 
 /// One page moving through Import and reading.
 struct ImportItem: Identifiable {
-    enum Status: Equatable { case queued, reading, ready, waiting, failed(String), offline(String) }
+    /// `offline`: no reader is available; the page waits for one.
+    enum Status: Equatable { case queued, reading, ready, waiting, failed(String), offline }
 
     let id: PageID
     var status: Status
