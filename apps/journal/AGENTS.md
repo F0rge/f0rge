@@ -2,7 +2,7 @@
 
 # apps/journal
 
-Personal macOS app that photographs a handwritten bullet journal, has two model readers transcribe each page, and highlights the words they disagree on for review. Everything stays on the Mac: a SQLite database plus photos in the app's folder. Spec: [`docs/brief.md`](docs/brief.md).
+Nib is a personal macOS app that photographs a handwritten bullet journal, has two model readers transcribe each page, and highlights the words they disagree on for review. Everything stays on the Mac: a SQLite database plus photos in the app's folder. Spec: [`docs/brief.md`](docs/brief.md).
 
 ## Commands
 
@@ -14,7 +14,7 @@ scripts/swift.sh test        # JournalCoreTests
 nx run journal:run           # launch the app from the build
 ```
 
-Nx project `journal` (`platform:swift`, `scope:journal`); CI runs `scripts/swift.sh` build, test and bundle on a macOS runner. `scripts/bundle.sh` wraps the executable into `Journal.app`.
+Nx project `journal` (`platform:swift`, `scope:journal`); CI runs `scripts/swift.sh` build, test and bundle on a macOS runner. `scripts/bundle.sh` wraps the executable into `build/Nib.app`. Only the user-visible name is Nib: the package, targets, executable, data folder `~/Library/Application Support/Journal` and defaults keys stay Journal, and the bundle id and Keychain service stay `com.f0rge.journal`, so existing libraries and keys keep working.
 
 ## Auth and data
 

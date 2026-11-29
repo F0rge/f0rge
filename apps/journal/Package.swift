@@ -1,7 +1,7 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-// ponytail: plain SwiftPM, no Xcode project; scripts/bundle.sh wraps the executable into Journal.app.
+// ponytail: plain SwiftPM, no Xcode project; scripts/bundle.sh wraps the executable into Nib.app.
 let package = Package(
     name: "Journal",
     platforms: [.macOS(.v14)],

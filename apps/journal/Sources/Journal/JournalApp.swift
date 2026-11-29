@@ -6,7 +6,7 @@ struct JournalApp: App {
     @State private var model = AppModel { try await AppServices.make() }
 
     var body: some Scene {
-        Window("Journal", id: "main") {
+        Window("Nib", id: "main") {
             RootView()
                 .environment(model)
                 .frame(minWidth: 760, minHeight: 480)

@@ -151,7 +151,7 @@ import Testing
             let url = dir.appending(path: "journal.sqlite")
             try Database(url: url).execute("PRAGMA user_version = \(Schema.latestVersion + 1)")
             #expect(throws: SQLiteError.newerSchema) { try SQLiteStore(url: url) }
-            #expect(SQLiteError.newerSchema.localizedDescription == "This library was created by a newer version of Journal.")
+            #expect(SQLiteError.newerSchema.localizedDescription == "This library was created by a newer version of Nib.")
         }
     }
 
@@ -164,7 +164,7 @@ import Testing
             try Data(repeating: 0x5A, count: 4096).write(to: url)
             #expect(throws: SQLiteError.self) { try SQLiteStore(url: url) }
             do { _ = try SQLiteStore(url: url) } catch {
-                #expect(error.localizedDescription == "The library file is damaged or is not a Journal library.")
+                #expect(error.localizedDescription == "The library file is damaged or is not a Nib library.")
             }
         }
     }

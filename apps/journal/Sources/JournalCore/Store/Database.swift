@@ -13,17 +13,17 @@ public struct SQLiteError: LocalizedError, Sendable, Equatable, CustomStringConv
     public static let newerSchema = SQLiteError(code: -1, message: "library schema is newer than this app")
 
     public var errorDescription: String? {
-        if self == .newerSchema { return "This library was created by a newer version of Journal." }
+        if self == .newerSchema { return "This library was created by a newer version of Nib." }
         switch code & 0xFF { // extended codes carry the primary code in the low byte
         case SQLITE_CONSTRAINT where code == Self.foreignKey.code: return "The page or notebook this belongs to no longer exists."
         case SQLITE_CONSTRAINT: return "The library refused a change that would leave it inconsistent."
-        case SQLITE_BUSY, SQLITE_LOCKED: return "The library is in use by another copy of Journal. Try again."
-        case SQLITE_READONLY, SQLITE_PERM, SQLITE_AUTH: return "Journal cannot write to the library. Check the folder's permissions."
+        case SQLITE_BUSY, SQLITE_LOCKED: return "The library is in use by another copy of Nib. Try again."
+        case SQLITE_READONLY, SQLITE_PERM, SQLITE_AUTH: return "Nib cannot write to the library. Check the folder's permissions."
         case SQLITE_FULL: return "There is not enough disk space to save the library."
         case SQLITE_CANTOPEN: return "The library could not be opened. Check that its folder still exists."
-        case SQLITE_CORRUPT, SQLITE_NOTADB: return "The library file is damaged or is not a Journal library."
+        case SQLITE_CORRUPT, SQLITE_NOTADB: return "The library file is damaged or is not a Nib library."
         case SQLITE_IOERR: return "The library could not be read from or written to disk."
-        default: return "The library contains something this version of Journal cannot read."
+        default: return "The library contains something this version of Nib cannot read."
         }
     }
 }

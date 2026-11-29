@@ -24,7 +24,7 @@
     "run": {
       "executor": "nx:run-commands",
       "cache": false,
-      "options": { "cwd": "apps/journal", "command": "bash scripts/bundle.sh && open build/Journal.app" }
+      "options": { "cwd": "apps/journal", "command": "bash scripts/bundle.sh && open build/Nib.app" }
     }
   }
 }

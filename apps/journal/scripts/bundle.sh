@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds a release Journal.app in apps/journal/build, signed with the hardened runtime, for running on this Mac.
+# Builds a release Nib.app in apps/journal/build, signed with the hardened runtime, for running on this Mac.
 # Signs ad-hoc by default. An ad-hoc signature changes with every build, so macOS asks for Keychain access
 # again; set CODESIGN_IDENTITY to a stable local identity (`security find-identity -p codesigning`) to avoid that.
 # No entitlements: spawning the reader CLIs and outgoing network need none, and Continuity Camera hands
@@ -14,9 +14,10 @@ version=$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' Sources/JournalCore/
 scripts/swift.sh build -c release
 bin=$(scripts/swift.sh build -c release --show-bin-path)
 
-app=build/Journal.app
+app=build/Nib.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
+# The app is called Nib; the SwiftPM executable, bundle id and data folder keep the name Journal.
 cp "$bin/Journal" "$app/Contents/MacOS/Journal"
 # Icon Composer document -> Assets.car (read by macOS 26 and 14/15) plus a fallback AppIcon.icns.
 # Absolute paths: actool's daemon resolves relative ones against its own working directory.
@@ -30,8 +31,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key><string>com.f0rge.journal</string>
-  <key>CFBundleName</key><string>Journal</string>
-  <key>CFBundleDisplayName</key><string>Journal</string>
+  <key>CFBundleName</key><string>Nib</string>
+  <key>CFBundleDisplayName</key><string>Nib</string>
   <key>CFBundleExecutable</key><string>Journal</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIconName</key><string>AppIcon</string>
@@ -40,7 +41,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSCameraUsageDescription</key><string>Journal uses the camera to photograph journal pages.</string>
+  <key>NSCameraUsageDescription</key><string>Nib uses the camera to photograph journal pages.</string>
 </dict>
 </plist>
 PLIST

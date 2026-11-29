@@ -90,7 +90,7 @@ struct Sidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Label("Journal", systemImage: "book.closed").font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault)
+            Label("Nib", systemImage: "pencil.tip").font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault)
                 .padding(.horizontal, 8).padding(.bottom, 12)
             item(.review, icon: "tray", count: model.load.isReady ? model.reviewPages.count : nil)
             item(.days, icon: "calendar")
