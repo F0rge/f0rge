@@ -80,7 +80,9 @@ public struct WordLocator: BoxLocator {
     }
 
     /// The model's answer; nil for a cut-off or unexpected reply (no boxes rather than a guess).
+    /// Every request goes through here, so a cancelled locate (boxes turned Off) sends nothing more.
     private func ask(_ prompt: String, _ jpeg: Data, maxTokens: Int) async throws -> String? {
+        try Task.checkCancellation()
         let model = model
         do {
             return try await OllamaReader.chat(baseURL, session, model: model, prompt: prompt, images: [jpeg.base64EncodedString()],
@@ -91,6 +93,8 @@ public struct WordLocator: BoxLocator {
                 default: throw LocatorError.failed("Ollama HTTP \(code)") // never the body
                 }
             }
+        } catch where Task.isCancelled {
+            throw CancellationError() // a request cut short by cancelling comes back as URLError.cancelled
         } catch let ReaderError.unavailable(reason) {
             throw LocatorError.unavailable(reason) // not reachable
         } catch let error as LocatorError {

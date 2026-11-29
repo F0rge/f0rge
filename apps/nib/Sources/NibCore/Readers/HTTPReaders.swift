@@ -94,11 +94,17 @@ actor OllamaQueue {
     static let shared = OllamaQueue()
     private var tail: Task<Void, Never>?
 
+    /// Runs `work` after every earlier call has finished. Cancelling the caller cancels its work: a queued call never
+    /// starts, a running one sees cancellation (URLSession stops the request). Either way the next call still runs.
     func run<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) async throws -> T {
         let previous = tail
-        let task = Task { await previous?.value; return try await work() }
-        tail = Task { _ = try? await task.value }
-        return try await task.value
+        let task = Task {
+            await previous?.value
+            try Task.checkCancellation()
+            return try await work()
+        }
+        tail = Task { _ = try? await task.value } // finishes however `task` ends, so the queue never stalls
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 }
 

@@ -181,6 +181,21 @@ extension HTTPReaderTests {
         #expect(close(located.doubts[1], WordLocator.mapped([100, Double(Int(bottomY) - 40), 300, Double(Int(bottomY) + 40)], from: bottomArea)))
     }
 
+    @Test func cancellingALocateSendsNoFurtherRequests() async throws {
+        final class Holder: @unchecked Sendable { var task: Task<LocatedBoxes, Error>? }
+        let holder = Holder(), calls = Calls()
+        calls.stub { prompt in
+            if !prompt.contains("keyed by line number") { holder.task?.cancel() } // Off while the first word is asked
+            return prompt.contains("keyed by line number") ? (200, Self.keyed) : (200, "[]")
+        }
+        let flags = (0..<3).map { DoubtFlag(line: $0, tokens: 0..<1, reason: .unclear) }
+        let image = image, page = Self.threeLines
+        let task = Task { try await WordLocator(session: StubProtocol.session).boxes(for: flags, page: page, image: image, lines: [:]) }
+        holder.task = task
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(calls.bodies.count == 2, "the line call and the word being asked; not the other two words")
+    }
+
     @Test func ollamaModelsLeaveOutCloudModels() async throws {
         StubProtocol.handler = { _ in
             let tags = #"{"models":[{"name":"qwen3-vl:8b-instruct","size":6200000000},"#

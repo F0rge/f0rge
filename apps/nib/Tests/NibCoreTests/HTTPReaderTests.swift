@@ -128,6 +128,33 @@ final class StubProtocol: URLProtocol {
         #expect(lock.withLock { most } == 1)
     }
 
+    @Test func cancellingAQueuedOllamaCallSkipsItAndTheQueueGoesOn() async throws {
+        final class Ran: @unchecked Sendable { var names: [String] = []; let lock = NSLock() }
+        let ran = Ran(), queue = OllamaQueue()
+        func job(_ name: String, sleep: Duration) -> @Sendable () async throws -> String {
+            { ran.lock.withLock { ran.names.append(name) }; try await Task.sleep(for: sleep); return name }
+        }
+        let first = Task { try await queue.run(job("first", sleep: .milliseconds(200))) }
+        try await Task.sleep(for: .milliseconds(30))
+        let queued = Task { try await queue.run(job("queued", sleep: .zero)) }
+        try await Task.sleep(for: .milliseconds(30))
+        queued.cancel()
+        let last = Task { try await queue.run(job("last", sleep: .zero)) }
+        #expect(try await first.value == "first")
+        await #expect(throws: CancellationError.self) { try await queued.value }
+        #expect(try await last.value == "last")
+        #expect(ran.lock.withLock { ran.names } == ["first", "last"], "the cancelled call never ran")
+
+        // Cancelling the running call cancels its work instead of waiting it out.
+        let start = Date()
+        let long = Task { try await queue.run(job("long", sleep: .seconds(10))) }
+        try await Task.sleep(for: .milliseconds(30))
+        long.cancel()
+        await #expect(throws: CancellationError.self) { try await long.value }
+        #expect(Date().timeIntervalSince(start) < 2)
+        #expect(try await queue.run(job("after", sleep: .zero)) == "after")
+    }
+
     @Test func connectionRefusedIsOffline() async throws {
         // Nothing listens on port 1.
         let reader = OllamaReader(baseURL: URL(string: "http://127.0.0.1:1")!)
