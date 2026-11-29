@@ -29,6 +29,7 @@ Nx project `journal` (`platform:swift`, `scope:journal`); CI runs `scripts/swift
   - `Readers/`: Ollama, OpenRouter, Codex and Claude CLI adapters, Keychain access, Vision word boxes.
 - `Sources/Journal/`: SwiftUI app.
 - `Tests/JournalCoreTests/`: core tests with synthetic fixtures, recorded responses and a stub CLI.
+- `Resources/AppIcon.icon`: Icon Composer document (open it in Xcode's Icon Composer); `scripts/bundle.sh` compiles it with `actool`.
 
 Route changed paths with `node scripts/agents/agents.mjs route <path>`.
 

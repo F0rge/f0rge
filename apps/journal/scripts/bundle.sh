@@ -18,6 +18,12 @@ app=build/Journal.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$bin/Journal" "$app/Contents/MacOS/Journal"
+# Icon Composer document -> Assets.car (read by macOS 26 and 14/15) plus a fallback AppIcon.icns.
+# Absolute paths: actool's daemon resolves relative ones against its own working directory.
+mkdir -p "$app/Contents/Resources"
+DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" xcrun actool "$PWD/Resources/AppIcon.icon" \
+  --compile "$PWD/$app/Contents/Resources" --app-icon AppIcon --platform macosx --minimum-deployment-target 14.0 \
+  --output-partial-info-plist /dev/null --output-format human-readable-text
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -27,6 +33,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>Journal</string>
   <key>CFBundleDisplayName</key><string>Journal</string>
   <key>CFBundleExecutable</key><string>Journal</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
