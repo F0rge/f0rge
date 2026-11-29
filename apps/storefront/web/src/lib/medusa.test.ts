@@ -79,6 +79,28 @@ describe("sell rules", () => {
   });
 });
 
+describe("public product attributes", () => {
+  it("only exposes each selected SKU's named colour, component labels and positive measurements", async () => {
+    const handle = "firstout-group-11111111-1111-4111-8111-111111111111";
+    const fixture = { ...variant(), metadata: { colour_name: "  Bronze  ", component_dimensions_cm: [
+      { label: "  Taller table ", height: 42, diameter: 50, width: -1, depth: "unverified", trade_note: "staff only" },
+      { label: "No valid dimensions", height: 0 }, null, { height: 70 },
+    ] } };
+    const fetchStore = vi.spyOn(globalThis, "fetch").mockImplementation(async input =>
+      new URL(String(input)).pathname === "/store/regions"
+        ? Response.json({ regions: [{ id: "reg_fixture", currency_code: "zar" }] })
+        : Response.json({ products: [{ id: "prod_set", handle, title: "Tables", description: null,
+          variants: [fixture, variant({ id: "other" })] }], count: 1 }));
+    try {
+      const product = await getStoreProduct(handle);
+      expect(product?.variants[0].metadata?.colour_name).toBe("Bronze");
+      expect(product?.variants[0].metadata?.component_dimensions_cm).toEqual([{ label: "Taller table", height: 42, diameter: 50 }]);
+      expect(product?.variants[1].metadata?.colour_name).toBeUndefined();
+      expect(product?.variants[1].metadata?.component_dimensions_cm).toEqual([]);
+    } finally { fetchStore.mockRestore(); }
+  });
+});
+
 describe("public material names", () => {
   it("projects reviewed labels to the product, listing and search metadata using the original option and variant IDs", async () => {
     const handle = "firstout-group-11111111-1111-4111-8111-111111111111";

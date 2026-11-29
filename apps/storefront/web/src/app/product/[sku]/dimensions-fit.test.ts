@@ -16,7 +16,7 @@ const variant: MedusaVariant = {
 
 function render(piece: StoreProduct, selected: MedusaVariant, gallery: string[] = []) {
   return renderToStaticMarkup(createElement(DimensionsFit, {
-    title: piece.title, gallery, sku: selected.sku, measurements: publishedDimensions(piece, selected),
+    title: piece.title, gallery, sku: selected.sku, measurements: publishedDimensions(piece, selected), components: selected.metadata?.component_dimensions_cm,
   }));
 }
 
@@ -49,6 +49,22 @@ describe("product fit measurement fallbacks", () => {
     expect(publishedDimensions(product, partial)).toEqual([{ axis: "height", value: 72, unit: "cm" }]);
     const empty = { ...variant, metadata: { dimensions_cm: { diameter: null, height: NaN, width: null, depth: null } } };
     expect(render(product, empty)).toBe("");
+  });
+
+  it("shows each part of a set with its own units and omits the legacy size for the whole set", () => {
+    const selected = { ...variant, metadata: {
+      dimensions_cm: { width: 130, height: 32, depth: 40, diameter: null },
+      component_dimensions_cm: [{ label: "Higher table", width: 130, height: 40 }, { label: "Lower table", height: 32 }],
+    } };
+    const markup = render(product, selected);
+    expect(markup).toContain("2 pieces");
+    expect(markup).toContain('aria-label="Measurements for Higher table"');
+    expect(markup).toContain('aria-label="Measurements for Lower table"');
+    expect(markup).toContain("<dt>Height</dt><dd>40 cm</dd>");
+    expect(markup).toContain("<dt>Height</dt><dd>32 cm</dd>");
+    expect(markup).not.toContain("<dt>Depth</dt>");
+    expect(publishedDimensions(product, selected)).toEqual([]);
+    expect(unqualifiedLegacySize(product, selected)).toBeNull();
   });
 
   it("retains complete legacy dimensions with their original axis order and unit", () => {

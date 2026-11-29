@@ -71,6 +71,7 @@ export function ProductDetail({ product, initialVariantId, children, clerkConfig
   const batch = variant?.calculated_price ? batchPriceParts(variant.calculated_price.calculated_amount, variant.calculated_price.currency_code, rules) : null;
   const measurements = publishedDimensions(product, variant);
   const legacySize = unqualifiedLegacySize(product, variant);
+  const colour = variant?.metadata?.colour_name;
   const material = variant?.material || product.material;
   const care = variant?.metadata?.care_instructions || product.metadata?.care_instructions;
   const description = customerFacingCopy(product.description);
@@ -139,9 +140,10 @@ export function ProductDetail({ product, initialVariantId, children, clerkConfig
           {quantity < 1 && offerAvailable && promisedWindow && <p className="text-sm text-muted-foreground">Made to order for you. Estimated ready between {promisedWindow}.</p>}
         </div>
 
-        {(description || material || legacySize || care) && <div className="space-y-3 text-muted-foreground">
+        {(description || material || colour || legacySize || care) && <div className="space-y-3 text-muted-foreground">
           {description && <p>{description}</p>}
-          {(material || legacySize || care) && <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
+          {(material || colour || legacySize || care) && <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
+            {colour && <><dt className="font-medium text-foreground">Colour</dt><dd>{colour}</dd></>}
             {material && <><dt className="font-medium text-foreground">Material</dt><dd>{material}</dd></>}
             {legacySize && <><dt className="font-medium text-foreground">Size (L × W × H)</dt><dd>{legacySize}</dd></>}
             {care && <><dt className="font-medium text-foreground">Care</dt><dd>{care}</dd></>}
@@ -153,7 +155,7 @@ export function ProductDetail({ product, initialVariantId, children, clerkConfig
           {children}
         </div>}
 
-        <DimensionsFit title={product.title} sku={variant?.sku} gallery={gallery} measurements={measurements} />
+        <DimensionsFit title={product.title} sku={variant?.sku} gallery={gallery} measurements={measurements} components={variant?.metadata?.component_dimensions_cm} />
 
         <div className="space-y-6 border-t pt-6">
           {skuCapacity > 0 && maxQuantity < leastToAdd && <p className="text-sm text-muted-foreground">{inBag > 0
