@@ -1,6 +1,6 @@
 import Foundation
 
-// Interfaces for phase 2. Adapters live in Readers/ (Ollama, OpenRouter, Codex, Claude, Vision)
+// Interfaces for phase 2. Adapters live in Readers/ (Ollama, OpenRouter, Codex, Claude, word boxes)
 // and the SQLite store in Store/.
 
 public enum ReaderError: Error, Sendable, Equatable {
@@ -20,7 +20,7 @@ public protocol Reader: Sendable {
     func read(image: URL, prompt: String, attachments: [URL]) async throws -> String
 }
 
-/// A word found on the page image, with the index of the detected line it belongs to (reading order).
+/// A doubt's stored box: its words, their rect on the page and their transcript line.
 public struct WordBox: Sendable, Hashable, Codable {
     public var text: String
     public var rect: NormalizedRect
@@ -33,10 +33,28 @@ public struct WordBox: Sendable, Hashable, Codable {
     }
 }
 
-/// On-device text detection (Apple Vision) giving word boxes for the zoom view.
-public protocol WordBoxDetector: Sendable {
-    /// Words in reading order; rects are normalized with a top-left origin.
-    func detect(image: URL) async throws -> [WordBox]
+extension WordBox {
+    /// Stored boxes for doubts keyed by line and text, in reading order: the k-th doubt with a line and text takes the
+    /// k-th stored box with them. When the counts differ (a word repeated on a line and only some copies boxed), none
+    /// of those doubts gets a box: there is no telling which copy a box belongs to.
+    public static func matched(_ keys: [(line: Int, text: String)], in boxes: [WordBox]) -> [NormalizedRect?] {
+        func key(_ line: Int, _ text: String) -> String { "\(line)\u{0}\(text)" }
+        let stored = Dictionary(grouping: boxes) { key($0.line, $0.text) }
+        let wanted = Dictionary(grouping: keys) { key($0.line, $0.text) }.mapValues(\.count)
+        var seen: [String: Int] = [:]
+        return keys.map { k in
+            let id = key(k.line, k.text), n = seen[id, default: 0]
+            seen[id] = n + 1
+            guard let s = stored[id], s.count == wanted[id] else { return nil }
+            return s[n].rect
+        }
+    }
+}
+
+/// Places doubts on the page photo (`WordLocator`; the demo has a fake). Rects are normalized with a top-left origin.
+public protocol BoxLocator: Sendable {
+    /// One entry per flag, in order; nil where no box would be right.
+    func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL) async throws -> [LocatedBox?]
 }
 
 public enum PageStatus: String, Sendable, Hashable, Codable {

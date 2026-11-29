@@ -25,12 +25,18 @@ public struct OllamaReader: Reader {
 
     public func read(image: URL, prompt: String, attachments: [URL]) async throws -> String {
         let images = try await ReaderImages.withCopies(of: image, attachments) { _, copies in try copies.map(HTTP.base64) }
+        return try await Self.chat(baseURL, session, model: model, prompt: prompt, images: images,
+                                   options: ["temperature": 0, "num_ctx": Self.contextTokens(images: images.count)])
+    }
+
+    /// One `/api/chat` turn through `OllamaQueue`, `images` as base64. A 404 means the model is not installed.
+    static func chat(_ baseURL: URL, _ session: URLSession, model: String, prompt: String, images: [String],
+                     options: [String: Any]) async throws -> String {
         let body: [String: Any] = [
-            "model": model, "stream": false, "think": false, "keep_alive": Self.keepAlive,
-            "options": ["temperature": 0, "num_ctx": Self.contextTokens(images: images.count)],
+            "model": model, "stream": false, "think": false, "keep_alive": keepAlive, "options": options,
             "messages": [["role": "user", "content": prompt, "images": images]],
         ]
-        let request = try HTTP.post(baseURL.appending(path: "api/chat"), body), session = session
+        let request = try HTTP.post(baseURL.appending(path: "api/chat"), body)
         let (data, response) = try await OllamaQueue.shared.run { try await HTTP.send(request, session, "Ollama") }
         if response.statusCode == 404 { throw ReaderError.unavailable("Ollama has no model \(model)") }
         try HTTP.check(response, data, "Ollama")
@@ -39,7 +45,7 @@ public struct OllamaReader: Reader {
             var message: Message, done_reason: String?
         }
         let reply = try HTTP.decode(Reply.self, data, "Ollama")
-        // Hitting the context limit cuts the reading short; never save a truncated page as a normal reading.
+        // Hitting the context or token limit cuts the answer short; never use a truncated answer as a normal one.
         if reply.done_reason == "length" { throw ReaderFailure("\(model)'s answer was cut off") }
         return reply.message.content
     }

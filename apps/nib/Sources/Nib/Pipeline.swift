@@ -247,7 +247,7 @@ extension AppModel {
             }
 
             let build = makeReview(page: page, main: main, second: readers.second == nil ? nil : output(id, .second))
-            let boxes = await Self.locate(build.items, page: build.parsed, detector: services.detector, image: image)
+            let boxes = await Self.locate(build.items, page: build.parsed, locator: services.locator, image: image)
             try await services.store.saveWordBoxes(boxes, for: id)
             boxCache[id] = boxes
             freshBoxes.insert(id)

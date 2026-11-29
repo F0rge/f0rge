@@ -1,12 +1,12 @@
 import Foundation
 import NibCore
 
-/// The one composition root: the SQLite library with Vision and the readers chosen in Settings.
+/// The one composition root: the SQLite library, the word-box locator and the readers chosen in Settings.
 /// Debug builds can swap in the in-memory sample library with `-NibDemo`.
 struct AppServices: Sendable {
     var store: any PageStore
     var location: LibraryLocation
-    var detector: any WordBoxDetector
+    var locator: any BoxLocator
     /// The readers for the current settings and the providers available now; nil when none is. Called for every
     /// page, so a settings change applies to the next read.
     var readers: @Sendable (_ available: (Provider) -> Bool) -> Readers?
@@ -34,7 +34,7 @@ struct AppServices: Sendable {
             JournalRename.copySettings(into: id)
         }
         let imports = UserDefaults.standard.string(forKey: "NibImport").map { [URL(filePath: ($0 as NSString).expandingTildeInPath)] } ?? []
-        return AppServices(store: try SQLiteStore(url: location.database), location: location, detector: VisionWordBoxDetector(),
+        return AppServices(store: try SQLiteStore(url: location.database), location: location, locator: WordLocator(),
                            readers: { ReaderSettings.readers(available: $0) }, launchImports: imports)
     }
 }
@@ -154,7 +154,7 @@ enum Demo: String {
         let main = FakeReader(name: "Claude", delay: .seconds(1.5), failures: 0) { _ in Sample.genericMain }
         // The second reader starts offline for one read so Import shows the offline state and Retry.
         let second = FakeReader(name: "Gemma", delay: .seconds(2.5), failures: self == .import ? 1 : 0) { _ in Sample.genericSecond }
-        return AppServices(store: store, location: location, detector: FakeDetector(boxes: boxes),
+        return AppServices(store: store, location: location, locator: FakeLocator(boxes: boxes),
                            readers: { _ in Readers(main: main, second: second, mainProvider: .claude, secondProvider: .ollama) },
                            launchImports: imports, launchImportsAreTemporary: true)
     }
@@ -184,12 +184,22 @@ actor FakeReader: Reader {
     }
 }
 
-/// Word boxes recorded when the placeholder pages were drawn, keyed by file name; Vision for anything else.
-struct FakeDetector: WordBoxDetector {
+/// Boxes from the words recorded when the placeholder pages were drawn, keyed by file name; none for other images.
+/// A drawn line's first words are its marks, then one box per transcript token.
+struct FakeLocator: BoxLocator {
     var boxes: [String: [WordBox]]
-    func detect(image: URL) async throws -> [WordBox] {
-        if let known = boxes.first(where: { image.lastPathComponent.hasSuffix($0.key) }) { return known.value }
-        return try await VisionWordBoxDetector().detect(image: image)
+    func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL) async throws -> [LocatedBox?] {
+        let drawn = boxes.first { image.lastPathComponent.hasSuffix($0.key) }?.value ?? []
+        return flags.map { flag in
+            guard page.lines.indices.contains(flag.line) else { return nil }
+            let line = page.lines[flag.line], rects = drawn.filter { $0.line == flag.line }.map(\.rect)
+            let words = Array(rects.dropFirst(line.modifiers.count + (line.signifier == nil ? 0 : 1)))
+            let span = flag.tokens.clamped(to: 0..<min(words.count, line.tokens.count))
+            let picked = span.isEmpty ? rects : Array(words[span])
+            guard let x0 = picked.map(\.x).min(), let y0 = picked.map(\.y).min(),
+                  let x1 = picked.map({ $0.x + $0.width }).max(), let y1 = picked.map({ $0.y + $0.height }).max() else { return nil }
+            return LocatedBox(rect: NormalizedRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0), source: span.isEmpty ? .line : .word)
+        }
     }
 }
 #endif

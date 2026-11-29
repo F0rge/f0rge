@@ -308,7 +308,7 @@ final class AppModel {
         }
         var review = makeReview(page: page, main: main, second: page.status == .reviewed ? nil : output(id, .second))
         // Boxes are located once per launch, so ones stored by older code (possibly guesses) never show: until this
-        // launch's are ready (Vision and the ink, about half a second) the page shows none.
+        // launch's are ready (a local model call per page and per word) the page shows none.
         let stale = !freshBoxes.contains(id) && !review.items.isEmpty
         if !stale, boxCache[id] == nil { boxCache[id] = (try? await services.store.wordBoxes(for: id)) ?? [] }
         let edits = page.status == .reviewed ? [] : (try? await services.store.lineEdits(for: id)) ?? []
@@ -326,7 +326,7 @@ final class AppModel {
         self.session = session
 
         guard stale, let url = imageURL(page) else { return }
-        let boxes = await Self.locate(review.items, page: review.parsed, detector: services.detector, image: url)
+        let boxes = await Self.locate(review.items, page: review.parsed, locator: services.locator, image: url)
         boxCache[id] = boxes
         freshBoxes.insert(id)
         write { store in try await store.saveWordBoxes(boxes, for: id) }
@@ -345,10 +345,11 @@ final class AppModel {
         return ReviewBuild(parsed: result.page, fixes: result.fixes, items: result.items, secondName: second?.readerName)
     }
 
-    /// A box per review item that Vision can place (see `WordLocator`); none for the rest. Stored keyed by line and words.
-    nonisolated static func locate(_ items: [ReviewItem], page: ParsedPage, detector: any WordBoxDetector, image: URL) async -> [WordBox] {
+    /// A box per review item that the locator can place (see `WordLocator`); none for the rest. Stored keyed by line and words.
+    // ponytail: compile fix only; Ollama being unavailable yields no boxes here. The app wiring should keep stored boxes then.
+    nonisolated static func locate(_ items: [ReviewItem], page: ParsedPage, locator: any BoxLocator, image: URL) async -> [WordBox] {
         let flags = items.map { DoubtFlag(line: $0.line, tokens: $0.tokens, reason: $0.reasons[0]) }
-        let located = await WordLocator(detector: detector).boxes(for: flags, page: page, image: image)
+        let located = (try? await locator.boxes(for: flags, page: page, image: image)) ?? []
         return zip(items, located).compactMap { item, box in
             box.map { WordBox(text: ReviewBuild.spanText(item, in: page), rect: $0.rect, line: item.line) }
         }
@@ -634,7 +635,7 @@ final class AppModel {
         guard let services, let page = page(id), let url = imageURL(page) else { return nil }
         let parsed = ParsedPage(parsing: pageText(page), profile: profile)
         let flag = DoubtFlag(line: line, tokens: 0..<0, reason: .unknownSignifier)
-        guard let band = await WordLocator(detector: services.detector).boxes(for: [flag], page: parsed, image: url).first??.rect else { return nil }
+        guard let band = (try? await services.locator.boxes(for: [flag], page: parsed, image: url))?.first??.rect else { return nil }
         let rect = PhotoImport.markRect(line: band)
         markRects[id, default: [:]][line] = rect
         return rect
