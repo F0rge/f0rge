@@ -1,45 +1,42 @@
 import Foundation
 
-/// Boxes for doubtful words: Vision first, then one question to the main reader per unboxed word, then the line band.
+/// Boxes for doubtful words, from the page alone: the word's Vision box, else its word in the ink, else the gap
+/// between its Vision-boxed neighbours, else its line's band. A word whose line cannot be placed gets no box
+/// rather than a guess.
 public struct WordLocator: Sendable {
     public var detector: any WordBoxDetector
-    /// The main reader, asked only for words Vision could not box. nil skips that step.
-    public var reader: (any Reader)?
 
-    public init(detector: any WordBoxDetector = VisionWordBoxDetector(), reader: (any Reader)?) {
+    public init(detector: any WordBoxDetector = VisionWordBoxDetector()) {
         self.detector = detector
-        self.reader = reader
     }
 
-    /// One box per flag, in order. Line-level flags (empty token range) get the line band.
+    /// One entry per flag, in order; nil where no box would be right. Line-level flags (empty token range) get the line band.
     /// - Parameter image: the page crop the transcript was read from.
-    public func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL) async -> [LocatedBox] {
+    public func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL) async -> [LocatedBox?] {
         let words = (try? await detector.detect(image: image)) ?? []
         let tokenBoxes = WordBoxAlignment.tokenBoxes(page: page, words: words)
         let bands = WordBoxAlignment.lineBands(tokenBoxes: tokenBoxes)
-        var out: [LocatedBox] = []
-        for flag in flags {
-            guard !page.lines.isEmpty else {
-                out.append(LocatedBox(rect: NormalizedRect(x: 0, y: 0, width: 1, height: 1), source: .lineBand))
-                continue
+        let ink: [InkLayout.Line?] = await Task.detached(priority: .userInitiated) {
+            guard let cg = try? PageImaging.load(image, maxEdge: InkLayout.workingEdge) else { return [] }
+            return InkLayout(image: cg).lines(page: page, visionBands: bands, tokenBoxes: tokenBoxes)
+        }.value
+        return flags.map { flag in
+            guard page.lines.indices.contains(flag.line) else { return nil }
+            let line = page.lines[flag.line], boxes = tokenBoxes[flag.line]
+            let inkLine = ink.indices.contains(flag.line) ? ink[flag.line] : nil
+            let tokens = flag.tokens.clamped(to: 0..<line.tokens.count)
+            if !tokens.isEmpty, tokens.allSatisfy({ boxes[$0] != nil }), let rect = WordBoxAlignment.union(tokens.compactMap { boxes[$0] }) {
+                return LocatedBox(rect: rect, source: .vision)
             }
-            let line = min(max(flag.line, 0), page.lines.count - 1)
-            let tokens = flag.tokens.clamped(to: 0..<page.lines[line].tokens.count)
-            if let rect = WordBoxAlignment.union(tokens.compactMap { tokenBoxes[line][$0] }) {
-                out.append(LocatedBox(rect: rect, source: .vision))
-            } else if !tokens.isEmpty, let rect = await ask(word: page.lines[line].tokens[tokens].map(\.text).joined(separator: " "),
-                                                             line: page.lines[line].text, image: image) {
-                out.append(LocatedBox(rect: rect, source: .reader))
-            } else {
-                out.append(LocatedBox(rect: bands[line], source: .lineBand))
+            // Measured ink beats a gap split by character counts.
+            if !tokens.isEmpty, let inkTokens = inkLine?.tokens, let rect = WordBoxAlignment.union(Array(inkTokens[tokens])) {
+                return LocatedBox(rect: rect, source: .ink)
             }
+            if let rect = WordBoxAlignment.between(tokens, of: line, boxes: boxes) {
+                return LocatedBox(rect: rect, source: .interpolated)
+            }
+            // The ink row covers the whole line, ascenders to descenders, and only as wide as its writing.
+            return (inkLine?.band ?? bands[flag.line]).map { LocatedBox(rect: $0, source: .lineBand) }
         }
-        return out
-    }
-
-    private func ask(word: String, line: String, image: URL) async -> NormalizedRect? {
-        guard let reader, let reply = try? await reader.read(image: image, prompt: WordBoxAlignment.positionPrompt(word: word, line: line),
-                                                             attachments: []) else { return nil }
-        return WordBoxAlignment.parsePosition(reply)
     }
 }

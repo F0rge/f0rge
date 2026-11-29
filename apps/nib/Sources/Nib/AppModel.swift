@@ -97,6 +97,10 @@ final class AppModel {
     private(set) var sessionError: String?
     var doneNote: (done: String, next: String?)?
     var boxCache: [PageID: [WordBox]] = [:]
+    /// Pages whose boxes this launch's code computed.
+    var freshBoxes: Set<PageID> = []
+    /// Line-start mark crops located this launch, by page and line.
+    var markRects: [PageID: [Int: NormalizedRect]] = [:]
 
     // Days and Glossary
     var selectedDayID: String?
@@ -303,16 +307,13 @@ final class AppModel {
             return
         }
         var review = makeReview(page: page, main: main, second: page.status == .reviewed ? nil : output(id, .second))
-        if boxCache[id] == nil { boxCache[id] = (try? await services.store.wordBoxes(for: id)) ?? [] }
-        if boxCache[id]?.isEmpty == true, !review.items.isEmpty, let url = imageURL(page) {
-            // Read before boxes were stored: Vision and line bands only, no reader requests.
-            let boxes = await Self.locate(review.items, page: review.parsed, detector: services.detector, reader: nil, image: url)
-            boxCache[id] = boxes
-            write { store in try await store.saveWordBoxes(boxes, for: id) }
-        }
+        // Boxes are located once per launch, so ones stored by older code (possibly guesses) never show: until this
+        // launch's are ready (Vision and the ink, about half a second) the page shows none.
+        let stale = !freshBoxes.contains(id) && !review.items.isEmpty
+        if !stale, boxCache[id] == nil { boxCache[id] = (try? await services.store.wordBoxes(for: id)) ?? [] }
         let edits = page.status == .reviewed ? [] : (try? await services.store.lineEdits(for: id)) ?? []
         guard selectedPageID == id else { return }
-        review.attach(boxCache[id] ?? [])
+        review.attach(stale ? [] : boxCache[id] ?? [])
         let session = ReviewSession(page: page, review: review, imageURL: imageURL(page))
         // An unfinished page keeps the line edits and corrections of an earlier sitting.
         for e in edits where session.parsed.lines.indices.contains(e.line) { session.edits[e.line] = e.after }
@@ -323,6 +324,13 @@ final class AppModel {
         }
         session.selected = nil
         self.session = session
+
+        guard stale, let url = imageURL(page) else { return }
+        let boxes = await Self.locate(review.items, page: review.parsed, detector: services.detector, image: url)
+        boxCache[id] = boxes
+        freshBoxes.insert(id)
+        write { store in try await store.saveWordBoxes(boxes, for: id) }
+        if self.session === session { session.attach(boxes) }
     }
 
     func makeReview(page: PageRecord, main: ReaderOutput, second: ReaderOutput?) -> ReviewBuild {
@@ -337,12 +345,13 @@ final class AppModel {
         return ReviewBuild(parsed: result.page, fixes: result.fixes, items: result.items, secondName: second?.readerName)
     }
 
-    /// One box per review item: Vision, then the reader (if given), then the line band. Stored keyed by line and words.
-    nonisolated static func locate(_ items: [ReviewItem], page: ParsedPage, detector: any WordBoxDetector, reader: (any Reader)?,
-                                   image: URL) async -> [WordBox] {
+    /// A box per review item that Vision can place (see `WordLocator`); none for the rest. Stored keyed by line and words.
+    nonisolated static func locate(_ items: [ReviewItem], page: ParsedPage, detector: any WordBoxDetector, image: URL) async -> [WordBox] {
         let flags = items.map { DoubtFlag(line: $0.line, tokens: $0.tokens, reason: $0.reasons[0]) }
-        let located = await WordLocator(detector: detector, reader: reader).boxes(for: flags, page: page, image: image)
-        return zip(items, located).map { WordBox(text: ReviewBuild.spanText($0, in: page), rect: $1.rect, line: $0.line) }
+        let located = await WordLocator(detector: detector).boxes(for: flags, page: page, image: image)
+        return zip(items, located).compactMap { item, box in
+            box.map { WordBox(text: ReviewBuild.spanText(item, in: page), rect: $0.rect, line: item.line) }
+        }
     }
 
     func pick(_ doubt: ReviewDoubt) {
@@ -618,12 +627,17 @@ final class AppModel {
         return result
     }
 
-    /// Where a line's start mark is on its page photo, from the stored word boxes or line band.
-    func markRect(page: PageID, line: Int) async -> NormalizedRect? {
-        if boxCache[page] == nil { boxCache[page] = (try? await services?.store.wordBoxes(for: page)) ?? [] }
-        let boxes = boxCache[page] ?? []
-        let band = boxes.first { $0.line == line && $0.text.isEmpty }?.rect ?? WordBoxAlignment.union(boxes.filter { $0.line == line }.map(\.rect))
-        return band.map(PhotoImport.markRect(line:))
+    /// Where a line's start mark is on its page photo: the start of the line's band, located afresh by `WordLocator`
+    /// (never a stored box, which older code may have guessed). nil when the line cannot be placed. Cached per launch.
+    func markRect(page id: PageID, line: Int) async -> NormalizedRect? {
+        if let rect = markRects[id]?[line] { return rect }
+        guard let services, let page = page(id), let url = imageURL(page) else { return nil }
+        let parsed = ParsedPage(parsing: pageText(page), profile: profile)
+        let flag = DoubtFlag(line: line, tokens: 0..<0, reason: .unknownSignifier)
+        guard let band = await WordLocator(detector: services.detector).boxes(for: [flag], page: parsed, image: url).first??.rect else { return nil }
+        let rect = PhotoImport.markRect(line: band)
+        markRects[id, default: [:]][line] = rect
+        return rect
     }
 
     func newSignifierFromUnknown() {

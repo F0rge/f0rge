@@ -60,14 +60,13 @@ struct ReviewBuild {
         return tokens[item.tokens.clamped(to: 0..<tokens.count)].map(\.text).joined(separator: " ")
     }
 
-    /// Boxes saved by the reading pipeline, one per item, matched by line and words; else any box on the line.
-    mutating func attach(_ boxes: [WordBox]) {
-        for i in doubts.indices {
-            let d = doubts[i]
-            let text = d.kind == .words ? d.main : ""
-            doubts[i].box = boxes.first { $0.line == d.line && $0.text == text }?.rect
-                ?? WordBoxAlignment.union(boxes.filter { $0.line == d.line }.map(\.rect))
-        }
+    /// Boxes saved by the reading pipeline, matched by line, words and order (`WordBox.matched`). An item without its
+    /// own box shows none: another word's box on the same line would point at the wrong word.
+    mutating func attach(_ boxes: [WordBox]) { doubts = Self.boxed(doubts, boxes) }
+
+    static func boxed(_ doubts: [ReviewDoubt], _ boxes: [WordBox]) -> [ReviewDoubt] {
+        let rects = WordBox.matched(doubts.map { ($0.line, $0.kind == .words ? $0.main : "") }, in: boxes)
+        return zip(doubts, rects).map { d, rect in var d = d; d.box = rect; return d }
     }
 }
 
@@ -89,7 +88,7 @@ final class ReviewSession {
     let page: PageRecord
     let parsed: ParsedPage
     let fixes: [GlossaryFix]
-    let doubts: [ReviewDoubt]
+    private(set) var doubts: [ReviewDoubt]
     let imageURL: URL?
 
     var settled: [Int: Settled] = [:]
@@ -109,6 +108,9 @@ final class ReviewSession {
 
         self.imageURL = imageURL
     }
+
+    /// Boxes located after the page opened.
+    func attach(_ boxes: [WordBox]) { doubts = ReviewBuild.boxed(doubts, boxes) }
 
     var open: [ReviewDoubt] { doubts.filter { settled[$0.id] == nil } }
     var selectedDoubt: ReviewDoubt? { selected.flatMap { id in doubts.first { $0.id == id } } }
