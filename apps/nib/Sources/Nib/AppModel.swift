@@ -100,9 +100,13 @@ final class AppModel {
     var boxCache: [PageID: PageBoxes] = [:]
     /// Pages waiting for the grounding model, one at a time (`locateBoxes`).
     var boxQueue: [PageID] = []
-    var locatingBoxes = false
+    /// Works through `boxQueue`; cancelled when the Word boxes setting changes.
+    var boxTask: Task<Void, Never>?
+    /// Ollama was down: the queue waits for the 60 s box timer.
     var boxRetryScheduled = false
-    /// Pages located this launch, found boxes or not, so a page the model cannot box is not asked again until relaunch.
+    /// The model is not installed: nothing is located until the Word boxes setting changes or the next launch.
+    var boxModelMissing = false
+    /// Pages located (found boxes or not) or failed this launch, so they are not asked again until relaunch.
     var boxesTried: Set<PageID> = []
     /// Line-start mark crops, by page and line.
     var markRects: [PageID: [Int: NormalizedRect]] = [:]
@@ -342,15 +346,18 @@ final class AppModel {
         return ReviewBuild(parsed: result.page, fixes: result.fixes, items: result.items, secondName: second?.readerName)
     }
 
-    /// The rows to store for a page: the line anchors the model used, then a tight box for each doubtful word it found.
-    /// A word it could not find stores nothing.
+    /// The rows to store for a page: the line anchors the model used, then a tight box for each doubtful word and
+    /// line-start mark it found (a mark's text is empty). Insertions and anything it could not find store nothing.
     /// - Throws: `LocatorError` (see its cases for retry), so the caller keeps what is stored.
     nonisolated static func locate(_ items: [ReviewItem], page: ParsedPage, locator: any BoxLocator, image: URL) async throws -> PageBoxes {
-        let words = items.filter { $0.kind == .words && !$0.tokens.isEmpty }
-        let flags = words.map { DoubtFlag(line: $0.line, tokens: $0.tokens, reason: $0.reasons[0]) }
+        let targets = items.filter { $0.kind == .mark || ($0.kind == .words && !$0.tokens.isEmpty) }
+        let flags = targets.map {
+            $0.kind == .mark ? DoubtFlag(line: $0.line, tokens: 0..<0, reason: .unknownSignifier)
+                : DoubtFlag(line: $0.line, tokens: $0.tokens, reason: $0.reasons[0])
+        }
         let located = try await locator.boxes(for: flags, page: page, image: image, lines: [:])
         var boxes = PageBoxes(lines: located.lines)
-        boxes.words = zip(words, located.doubts).compactMap { item, rect -> WordBox? in
+        boxes.words = zip(targets, located.doubts).compactMap { item, rect -> WordBox? in
             rect.map { WordBox(text: ReviewBuild.spanText(item, in: page), rect: $0, line: item.line) }
         }
         return boxes

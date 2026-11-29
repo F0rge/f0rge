@@ -293,64 +293,107 @@ extension AppModel {
 
     // MARK: Word boxes
 
-    /// Queues a page for the grounding model after reading (or reading again). Pages are located one at a time, in
-    /// the background; Ollama calls queue behind an Ollama reader's, so reading the next page waits for at most one.
-    func locateBoxes(_ id: PageID) {
-        if !boxQueue.contains(id) { boxQueue.append(id) }
-        guard !locatingBoxes else { return }
-        locatingBoxes = true
-        Task {
-            while !boxQueue.isEmpty { await locate(boxQueue.removeFirst()) }
-            locatingBoxes = false
+    /// Queues a page for the grounding model after reading (or reading again); no page restarts the queue. Pages are
+    /// located one at a time, in the background; Ollama calls queue behind an Ollama reader's, so reading the next page
+    /// waits for at most one. While Ollama is down the queue waits for the box timer.
+    func locateBoxes(_ id: PageID? = nil) {
+        if let id, !boxQueue.contains(id) { boxQueue.append(id) }
+        guard boxTask == nil, !boxRetryScheduled, !boxModelMissing, services?.locator() != nil else { return }
+        boxTask = Task {
+            while let id = boxQueue.first {
+                let next = await locate(id)
+                if Task.isCancelled { return } // the setting changed; its own pass took over
+                guard next else { break }
+                boxQueue.removeAll { $0 == id }
+            }
+            boxTask = nil
         }
     }
 
-    /// Pages to review with no line boxes stored: read before this code, located while Ollama was down, or by older
-    /// code. Run at launch, when the model setting changes, and every minute while Ollama or the model is missing.
+    /// Pages to review with no line anchors stored: read before this code, or located while Ollama was down. Run at
+    /// launch, when the Word boxes setting changes, and on the box timer while Ollama is down.
     // ponytail: a page the model cannot box at all stores nothing, so it is asked again once per launch.
     func locateMissingBoxes() {
-        guard let services, services.locator() != nil else { return }
+        guard let services, services.locator() != nil, !boxModelMissing else { return }
         Task {
             for page in pages where page.status == .toReview && !boxesTried.contains(page.id) {
                 if await storedBoxes(page.id).lines.isEmpty { locateBoxes(page.id) }
             }
+            locateBoxes()
         }
     }
 
-    /// Locates and stores one page's boxes. Ollama or the model missing keeps what is stored and retries with the
-    /// offline pages; a page read again or removed meanwhile is skipped (its new reading queues it again).
-    private func locate(_ id: PageID) async {
-        // Line boxes already cached: located since it was queued (a page can be queued twice while one is in flight).
+    /// Settings › Readers › Word boxes changed. Off drops the open page's boxes at once and any result still in flight;
+    /// a model (again) shows the stored boxes and locates the pages missing them.
+    func boxSettingChanged() {
+        boxTask?.cancel()
+        boxTask = nil
+        boxQueue.removeAll()
+        boxModelMissing = false
+        if let session {
+            if services?.locator() == nil {
+                session.attach(PageBoxes())
+            } else {
+                Task {
+                    let boxes = await storedBoxes(session.page.id)
+                    if self.session === session, services?.locator() != nil { session.attach(boxes) }
+                }
+            }
+        }
+        locateMissingBoxes()
+    }
+
+    /// Locates and stores one page's boxes. False stops the queue: Ollama is down (kept for the box timer) or the model
+    /// is missing. A page that fails is skipped until the next launch; one read again, removed or reached after boxes
+    /// were turned Off meanwhile is dropped (a new reading queues it again).
+    private func locate(_ id: PageID) async -> Bool {
         guard let services, let locator = services.locator(), let page = page(id), page.status == .toReview,
-              boxCache[id]?.lines.isEmpty ?? true, let main = output(id, .main), let url = imageURL(page) else { return }
+              let main = output(id, .main), let url = imageURL(page) else { return true }
+        // Located since it was queued (a page can be queued twice while one is in flight).
+        guard await storedBoxes(id).lines.isEmpty else { return true }
         let second = output(id, .second)
         let build = makeReview(page: page, main: main, second: second)
-        guard !build.items.isEmpty else { boxesTried.insert(id); return }
         do {
             let boxes = try await Self.locate(build.items, page: build.parsed, locator: locator, image: url)
-            guard self.page(id) != nil, output(id, .main) == main, output(id, .second) == second else { return }
+            guard !Task.isCancelled, services.locator() != nil, self.page(id) != nil, output(id, .main) == main,
+                  output(id, .second) == second else { return true }
             boxesTried.insert(id)
-            log.info("Page \(page.order): \(build.items.count) doubt(s), \(boxes.lines.count) line and \(boxes.words.count) word box(es) saved")
+            log.info("Page \(page.order): \(build.items.count) doubt(s), \(boxes.lines.count) line anchor(s) and \(boxes.words.count) box(es) saved")
             boxCache[id] = boxes
             markRects[id] = nil
             // Queued with the other writes, so a split adjusted after this check deletes these rows with the page.
             write { store in
                 try await store.saveWordBoxes(boxes.words, for: id)
-                try await store.saveLineBoxes(boxes.lines, for: id) // last: line boxes mark the page as boxed
+                try await store.saveLineBoxes(boxes.lines, for: id) // last: line anchors mark the page as boxed
             }
             if let session, session.page.id == id { session.attach(boxes) }
+            return true
+        } catch LocatorError.unavailable {
+            log.info("Page \(page.order): grounding model unavailable")
+            scheduleBoxRetry()
+            return false
+        } catch LocatorError.notInstalled {
+            log.info("Grounding model not installed")
+            boxModelMissing = true
+            return false
+        } catch is CancellationError {
+            return false
         } catch {
-            log.info("Page \(page.order): word boxes unavailable")
-            boxQueue.removeAll()
-            // Its own retry, not the readers': that one probes every reader account, which is too much to run every
-            // minute for a Mac that never starts Ollama.
-            guard !boxRetryScheduled else { return }
-            boxRetryScheduled = true
-            Task {
-                try? await Task.sleep(for: .seconds(60))
-                boxRetryScheduled = false
-                locateMissingBoxes()
-            }
+            log.info("Page \(page.order): word boxes failed")
+            boxesTried.insert(id)
+            return true
+        }
+    }
+
+    /// Its own retry, not the readers': that one probes every reader account, which is too much to run every minute for
+    /// a Mac that never starts Ollama. With boxes Off it finds nothing to do and stops.
+    private func scheduleBoxRetry() {
+        guard !boxRetryScheduled else { return }
+        boxRetryScheduled = true
+        Task {
+            try? await Task.sleep(for: .seconds(60))
+            boxRetryScheduled = false
+            locateMissingBoxes()
         }
     }
 

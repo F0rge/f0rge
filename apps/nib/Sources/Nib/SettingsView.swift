@@ -131,7 +131,7 @@ struct ReadersTab: View {
                 modelRow(.second, provider: secondReader)
                 OllamaModelRow(label: "Word boxes", key: ReaderSettings.boxModel, default: WordLocator.defaultModel, models: model.ollamaModels,
                                running: model.accounts[.ollama]?.isReady == true, off: true)
-                    .onChange(of: boxModel) { model.locateMissingBoxes() }
+                    .onChange(of: boxModel) { model.boxSettingChanged() }
                 if claudeMode == "apiKey", [mainReader, secondReader].contains(Provider.claude.rawValue) {
                     Row(label: "Claude model") {
                         TextField("", text: $claudeModel).primerField().frame(width: 200).accessibilityLabel("Claude model")
