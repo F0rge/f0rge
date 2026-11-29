@@ -220,9 +220,16 @@ export async function assertPublishedProductComplete(container: MedusaContainer,
   const product = data[0] as PublicationProduct & { variants?: PublicationVariant[] } | undefined;
   if (!product || !product.external_id?.startsWith("firstout-") || product.status !== ProductStatus.PUBLISHED) return;
   if (!product.variants?.length) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "Published product has no variants");
-  const hasStockedSibling = product.metadata?.[CURATED_PRODUCT_METADATA_KEY] === true && product.variants.some(variantHasAvailability);
+  const allowSoldOut = product.metadata?.[CURATED_PRODUCT_METADATA_KEY] === true &&
+    (product.variants.some(variantHasAvailability) || product.variants.every((variant) => {
+      const tokens = variant.metadata?.firstout_gallery_photo_tokens;
+      const urls = suitableImageUrls(variant.metadata?.suitable_image_urls);
+      return Array.isArray(tokens) && tokens.length === 6 && tokens.every(token => typeof token === "string" && token.length > 0) &&
+        new Set(tokens).size === 6 && urls?.length === 6 && new Set(urls).size === 6 &&
+        urls.every(url => variant.images?.some(image => image.url === url));
+    }));
   for (const variant of product.variants) {
-    const problems = publicationProblems(product, variant, null, hasStockedSibling);
+    const problems = publicationProblems(product, variant, null, allowSoldOut);
     if (problems.length) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `Variant ${variant.id} cannot be published: ${problems.join("; ")}`);
   }
 }

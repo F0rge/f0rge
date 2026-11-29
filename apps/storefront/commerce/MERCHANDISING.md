@@ -12,19 +12,33 @@ set.
 Each approved variant carries its own stock, price, centimetre measurements,
 piece count and three reviewed studio images. The first image is its hero.
 The sync verifies all three image hashes and attaches the files in source
-order before publishing the product. Firstout can append a room setting and a
-material close-up to a reviewed variant. The shop shows the studio images,
-then the setting, then the close-up when present. The setting is served from
-slot 4 and the close-up from slot 5. A close-up works without a setting. If a
+order before publishing the product. Firstout can append a room setting and two
+close-ups to a reviewed variant. The shop shows the studio images, followed by
+the setting in slot 4 and the close-ups in slots 5 and 6. A close-up works without a setting. If a
 supplemental image fails to sync, a previously verified studio gallery can
 stay published while the sync retries. Variants without a reviewed studio
 gallery keep their existing catalogue data. Internal Firstout notes stay in
 Firstout.
 
-Each visible product needs a priced, available variant. An out-of-stock
-variant in that family remains visible as an option, with purchases disabled.
+An out-of-stock variant in a priced, available family remains visible as an
+option. A fully sold-out family can also appear when it belongs to Firstout's
+reviewed catalogue and every variant has its three studio images, room setting
+and two detail images verified and linked. Purchasing stays disabled until
+the variant is orderable. Staff review and select new pieces in Firstout before
+they qualify for this path.
 Adding to a bag or editing a line checks the total requested for that SKU.
 Checkout revalidates availability and reserves stock before paying.
+
+The out-of-stock option offers a one-time stock alert. Guests confirm by
+opening their email and pressing the confirmation button. Signed-in customers
+use their verified account email. Commerce checks current sellable stock and
+the selling minimum for the selected Firstout SKU before sending the restock
+email. Subscription and delivery state are kept in the DasKasas database.
+The commerce service uses `STOREFRONT_RESEND_API_KEY`, `STOREFRONT_RESEND_FROM`
+and `STOREFRONT_STOCK_ALERT_PUBLIC_URL` (the canonical HTTPS shop origin).
+The scheduled job retries with the original email and provider idempotency key.
+An unresolved send past the provider retry window is recorded as
+`delivery_unknown` for seven days and emits a warning with no recipient details.
 
 Regrouping through Medusa can replace the operational variant and its inventory
 links. The curated sync checks for active reservations and unsettled paid or

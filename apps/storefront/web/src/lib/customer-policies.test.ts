@@ -61,7 +61,7 @@ describe("customer policies", () => {
     expect(textOf(page)).toContain(POLICY_PLACEHOLDERS.informationOfficer);
     expect(textOf(page)).toContain(POLICY_PLACEHOLDERS.informationOfficerEmail);
     expect(textOf(page)).toContain("POPIA");
-    for (const processor of ["Clerk", "PostHog", "Paystack", "SendGrid", "Railway"]) expect(textOf(page)).toContain(processor);
+    for (const processor of ["Clerk", "PostHog", "Paystack", "SendGrid", "Resend", "Railway"]) expect(textOf(page)).toContain(processor);
     // Only the showroom's public email and the Information Regulator's addresses appear before the owner document lands.
     expect(emailsIn(textOf(page))).toEqual([SHOWROOM.email, ...REGULATOR_EMAILS]);
     expect(textOf(page).toLowerCase()).not.toContain("northwind");
@@ -272,7 +272,7 @@ describe("customer policies", () => {
       // (g) cross-border transfers, where each processor is based, and the s72 ground.
       const transfers = sectionText(page, "Information sent outside South Africa");
       for (const ground of ["72(1)(a)", "72(1)(b)", "72(1)(c)"]) expect(transfers).toContain(ground);
-      for (const [processor, place] of [["Paystack", "Nigeria"], ["SendGrid", "United States"], ["Clerk", "United States"], ["Railway", "United States"], ["PostHog", "European Union"]]) {
+      for (const [processor, place] of [["Paystack", "Nigeria"], ["SendGrid", "United States"], ["Resend", "United States"], ["Clerk", "United States"], ["Railway", "United States"], ["PostHog", "European Union"]]) {
         expect(transfers).toMatch(new RegExp(`${processor}[^.]*${place}`));
         expect(sectionText(page, "Who we share it with")).toContain(processor);
       }

@@ -133,6 +133,29 @@ test("a curated product can show a sold-out option beside a stocked variant, but
   await expect(assertVariantsPurchasable(container, [soldOut.id], "sc_1")).rejects.toThrow("stock or a positive lead time is required");
 });
 
+test("a fully sold-out curated family needs six distinct attached gallery photos for each variant", async () => {
+  const urls = Array.from({ length: 6 }, (_, i) => `https://images.example.com/arc-${i}.jpg`);
+  const metadata = { ...variant.metadata, source_available_quantity: 0, firstout_gallery_photo_tokens: urls.map((_, i) => `photo-${i}`), suitable_image_urls: urls };
+  const soldOut = { ...variant, metadata, images: urls.map(url => ({ url })) };
+  const curated = { ...product, metadata: { ...product.metadata, [CURATED_PRODUCT_METADATA_KEY]: true } };
+  const graph = jest.fn();
+  const container = { resolve: () => ({ graph }) } as unknown as MedusaContainer;
+  for (const incomplete of [
+    { ...soldOut, images: soldOut.images.slice(1) },
+    { ...soldOut, metadata: { ...metadata, firstout_gallery_photo_tokens: Array(6).fill("repeated") } },
+    { ...soldOut, metadata: { ...metadata, suitable_image_urls: urls.slice(0, 5) } },
+  ]) {
+    graph.mockResolvedValueOnce({ data: [{ ...curated, variants: [soldOut, incomplete] }] });
+    await expect(assertPublishedProductComplete(container, product.id)).rejects.toThrow("cannot be published");
+  }
+  graph.mockResolvedValueOnce({ data: [{ ...curated, variants: [soldOut] }] })
+    .mockResolvedValueOnce({ data: [{ ...product, variants: [soldOut] }] })
+    .mockResolvedValueOnce({ data: [{ ...soldOut, product: curated }] });
+  await expect(assertPublishedProductComplete(container, product.id)).resolves.toBeUndefined();
+  await expect(assertPublishedProductComplete(container, product.id)).rejects.toThrow("cannot be published");
+  await expect(assertVariantsPurchasable(container, [soldOut.id], "sc_1")).rejects.toThrow("stock or a positive lead time is required");
+});
+
 test("cart writes count existing and incoming units together without disclosing the stock ceiling", async () => {
   const affected = new Set([variant.id]);
   const current = [{ variant_id: variant.id, quantity: 104 }];

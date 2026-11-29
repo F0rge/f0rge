@@ -10,6 +10,7 @@ import { POLICY_DRAFT_NOTICE, RETURNS_SUMMARY, currentCustomerPolicies } from "@
 import { COLLECTION_ADDRESS } from "@/lib/checkout-fulfillment";
 import { AVANZI_SOFA_PATH } from "@/lib/shop-categories";
 import { publicPageMetadata } from "@/lib/storefront-metadata";
+import { clerkCustomerAuthConfigured } from "@/lib/customer-auth";
 import { ProductDetail } from "./product-detail";
 import { VariantLinks } from "./variant-links";
 
@@ -94,7 +95,7 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
   const structuredData = productStructuredData(product, path);
   return <>
     {structuredData && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData }} />}
-    <ProductDetail key={variantId ?? product.id} product={product} initialVariantId={variantId}>
+    <ProductDetail key={variantId ?? product.id} product={product} initialVariantId={variantId} clerkConfigured={clerkCustomerAuthConfigured()}>
       <VariantLinks path={path} variants={product.variants} />
     </ProductDetail>
     {path === AVANZI_SOFA_PATH && <section aria-labelledby="avanzi-fit-title" className="mx-auto w-full max-w-7xl space-y-2 px-6 pb-8">

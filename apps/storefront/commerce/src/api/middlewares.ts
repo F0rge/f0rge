@@ -148,7 +148,7 @@ export async function requireStorefrontBff(req: MedusaRequest, res: MedusaRespon
     return;
   }
   const lowerPath = path.toLowerCase();
-  const protectedStoreRoute = /^\/store\/(?:carts|orders|customers|storefront-alerts)(?:\/|$)/i.test(path) ||
+  const protectedStoreRoute = /^\/store\/(?:carts|orders|customers|storefront-alerts|stock-alerts)(?:\/|$)/i.test(path) ||
     /^\/auth\/customer\/storefront-clerk(?:\/|$)/i.test(path);
   if (!protectedStoreRoute) {
     next();
@@ -170,6 +170,10 @@ export async function requireStorefrontBff(req: MedusaRequest, res: MedusaRespon
   res.setHeader("Cache-Control", "private, no-store, max-age=0");
   res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
 
+  if (lowerPath.replace(/\/$/, "") === "/store/stock-alerts" && req.headers.authorization) {
+    await authenticate("customer", ["bearer"])(req, res, next);
+    return;
+  }
   if (lowerPath.startsWith("/store/carts/")) {
     await checkCartOwner(req, res, next, path);
     return;
@@ -205,7 +209,7 @@ export default defineMiddlewares({ routes: [{
   matcher: "/store/*",
   middlewares: [(req, res, next) => {
     const path = normalizedPath(req);
-    if (path && /^\/store\/(?:carts|orders|customers|storefront-alerts)(?:\/|$)/i.test(path)) {
+    if (path && /^\/store\/(?:carts|orders|customers|storefront-alerts|stock-alerts)(?:\/|$)/i.test(path)) {
       res.setHeader("Cache-Control", "private, no-store, max-age=0");
       res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
     }

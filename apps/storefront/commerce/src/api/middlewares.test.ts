@@ -93,6 +93,8 @@ describe("storefront BFF cart ownership", () => {
     for (const path of [
       "/store/orders",
       "/store/orders%2forder_test",
+      "/store/stock-alerts",
+      "/store/stock-alerts/confirm",
       "/store/%256Frders/order_test",
       "/store/customers/me",
       "/STORE/orders/order_test",

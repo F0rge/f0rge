@@ -77,9 +77,10 @@ export function shopMatches(pieces: ListedPiece[], filters: ShopFilters): ShopMa
       matches.push(piece);
       continue;
     }
-    const variant = piece.variants.find(({ price, availability }) => availability !== null &&
-      (!filters.availability.length || filters.availability.includes(availability)) &&
+    const matching = piece.variants.filter(({ price, availability }) =>
+      (!filters.availability.length || (availability !== null && filters.availability.includes(availability))) &&
       (!prices.length || (price !== null && prices.some(({ min, max }) => price >= min && price < max))));
+    const variant = matching.find(({ availability }) => availability !== null) ?? matching[0];
     if (!variant) continue;
     matches.push({
       ...piece, price: variant.price, priceLabel: variant.priceLabel,

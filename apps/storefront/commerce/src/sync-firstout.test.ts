@@ -61,6 +61,15 @@ test("the shop collection keeps in-stock rows and a live made-to-order offer, an
   ]);
 });
 
+test("an entirely sold-out family needs all six reviewed photos on every variant in the curated feed", () => {
+  const reviewed = { ...base, available_quantity: 0, gallery_photo_tokens: ["one", "two", "three"],
+    setting_photo_token: "room", detail_photo_token: "detail", second_detail_photo_token: "reverse" };
+  expect(catalogueExternalIds([reviewed], true)).toEqual([`firstout-group-${base.product_group_id}`]);
+  expect(catalogueExternalIds([reviewed], false)).toEqual([]);
+  expect(catalogueExternalIds([reviewed, { ...reviewed, second_detail_photo_token: null }], true)).toEqual([]);
+  expect(catalogueExternalIds([{ ...reviewed, detail_photo_token: "one" }], true)).toEqual([]);
+});
+
 test("a missing tax-inclusive ZAR price is the only publication rejection the sync continues past", () => {
   const price = new Error("Variant variant_01M48YWEX49XJCTR3EWVMNVM88 cannot be published: tax-inclusive ZAR price is missing");
   const wrapped = new Error("wrapped");

@@ -24,6 +24,15 @@ describe("shop filters", () => {
     });
   });
 
+  it("finds priced sold-out options and keeps price and availability on the same variant", () => {
+    const group = [{ ...pieces[0], variants: [variant("sold-out", 7499, null), variant("available", 8500, "in-stock")] }];
+    const priceOnly = readShopFilters(new URLSearchParams("price=under-7500"), true, ["in-stock"]);
+    expect(shopMatches(group, priceOnly)[0]?.href).toBe("/product/group-table?variant=sold-out");
+    expect(shopFacetCount(group, priceOnly, "price", "under-7500")).toBe(1);
+    expect(shopMatches(group, { ...priceOnly, availability: ["in-stock"] })).toEqual([]);
+    expect(shopMatches(group, { ...priceOnly, price: ["under-7500", "7500-15000"] })[0]?.variant?.id).toBe("available");
+  });
+
   it("applies category-page price bands to individual SKUs without accepting other categories", () => {
     const raw = new URLSearchParams("categories=bedroom&price=7500-15000&price=invalid&price=7500-15000&utm_source=example");
     const filters = readShopFilters(raw, false, []);
