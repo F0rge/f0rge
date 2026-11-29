@@ -80,6 +80,30 @@ function AnnotatedPhoto({ photo, title, horizontal, height, circumference, onErr
   </figure>;
 }
 
+function MeasurementGuide({ title, photo, measurements, label }: {
+  title: string;
+  photo?: FitPhoto;
+  measurements: Measurement[];
+  label: string;
+}) {
+  const [failedPhoto, setFailedPhoto] = useState<string>();
+  const diameter = measurements.find(({ axis }) => axis === "diameter");
+  const horizontal = diameter ?? measurements.find(({ axis }) => axis === "width");
+  const height = measurements.find(({ axis }) => axis === "height");
+  const circumference = diameter && `≈ ${(Math.PI * diameter.value).toFixed(1)} ${diameter.unit}`;
+  const annotate = photo && photo.url !== failedPhoto && (horizontal || height) && !measurements.some(({ axis }) => axis === "length");
+
+  return <>
+    {annotate && <AnnotatedPhoto photo={photo} title={title} horizontal={horizontal} height={height} circumference={circumference} onError={setFailedPhoto} />}
+    <dl className={styles.measurements} aria-label={label}>
+      {measurements.map((measurement) => <div key={measurement.axis}>
+        <dt>{axisLabel[measurement.axis]}</dt><dd>{amount(measurement)}</dd>
+      </div>)}
+      {circumference && <div><dt>Calculated circumference</dt><dd>{circumference}</dd></div>}
+    </dl>
+  </>;
+}
+
 export function DimensionsFit({ title, sku, gallery, measurements, components }: {
   title: string;
   sku?: string | null;
@@ -87,16 +111,11 @@ export function DimensionsFit({ title, sku, gallery, measurements, components }:
   measurements: Measurement[];
   components?: ComponentDimensions[] | null;
 }) {
-  const [failedPhoto, setFailedPhoto] = useState<string>();
   if (!measurements.length && !components?.length) return null;
-  const diameter = measurements.find(({ axis }) => axis === "diameter");
-  const width = measurements.find(({ axis }) => axis === "width");
-  const height = measurements.find(({ axis }) => axis === "height");
-  const horizontal = diameter ?? width;
-  const summary = horizontal ?? height ?? measurements[0];
-  const circumference = diameter && `≈ ${(Math.PI * diameter.value).toFixed(1)} ${diameter.unit}`;
-  const photo = fitPhoto(sku, gallery);
-  const annotate = !components?.length && photo && photo.url !== failedPhoto && (horizontal || height) && !measurements.some(({ axis }) => axis === "length");
+  const summary = measurements.find(({ axis }) => axis === "diameter")
+    ?? measurements.find(({ axis }) => axis === "width")
+    ?? measurements.find(({ axis }) => axis === "height")
+    ?? measurements[0];
 
   return <details open data-dimensions-fit className={styles.panel}>
     <summary>
@@ -104,19 +123,11 @@ export function DimensionsFit({ title, sku, gallery, measurements, components }:
       <span className={styles.summaryValue}>{components?.length ? components.length + (components.length === 1 ? " piece" : " pieces") : `${amount(summary)} ${axisSummary[summary.axis]}`}</span>
       <ChevronDown aria-hidden="true" size={16} className={styles.chevron} />
     </summary>
-    {annotate && <AnnotatedPhoto photo={photo} title={title} horizontal={horizontal} height={height} circumference={circumference} onError={setFailedPhoto} />}
     {components?.length ? components.map((component, index) => <section key={index} className="mt-3">
-      <h3 className="text-sm font-medium">{component.label}</h3>
-      <dl className={styles.measurements} aria-label={`Measurements for ${component.label}`}>
-        {centimetreMeasurements(component).map(measurement => <div key={measurement.axis}>
-          <dt>{axisLabel[measurement.axis]}</dt><dd>{amount(measurement)}</dd>
-        </div>)}
-      </dl>
-    </section>) : <dl className={styles.measurements} aria-label={sku ? `Measurements for SKU ${sku}` : "Measurements"}>
-      {measurements.map((measurement) => <div key={measurement.axis}>
-        <dt>{axisLabel[measurement.axis]}</dt><dd>{amount(measurement)}</dd>
-      </div>)}
-      {circumference && <div><dt>Calculated circumference</dt><dd>{circumference}</dd></div>}
-    </dl>}
+      <h3 className="mb-1 text-sm font-medium">{component.label}</h3>
+      <MeasurementGuide title={`${title}, ${component.label}`} photo={fitPhoto(sku, gallery, component.label)}
+        measurements={centimetreMeasurements(component)} label={`Measurements for ${component.label}`} />
+    </section>) : <MeasurementGuide title={title} photo={fitPhoto(sku, gallery)} measurements={measurements}
+      label={sku ? `Measurements for SKU ${sku}` : "Measurements"} />}
   </details>;
 }

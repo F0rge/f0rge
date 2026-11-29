@@ -187,7 +187,8 @@ for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/')
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
-    await expect(page.locator('#selected-pieces [data-placeholder]')).toHaveText('Vale Bedside Table')
+    await expect(page.getByRole('heading', { name: 'Selected pieces', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('region', { name: 'Shop by category' }).getByRole('link')).toHaveCount(4)
     expect(await noHorizontalScroll(page)).toBe(true)
   })
 }

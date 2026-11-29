@@ -47,12 +47,39 @@ const calibrations: Readonly<Record<string, Calibration>> = {
   P62674: ["1795356279914-firstout-3cebda40-7bd0-4fef-a3ff-11de173f12c6-2.jpg", [300, 366], [12, 17, 283, 350]],
   P62683PC2: ["1795356272614-firstout-853f5295-1d16-4e50-b9af-96116c9e89dd-1.jpg", [540, 493], [11, 61, 525, 443]],
   P62721PC2: ["1795356273099-firstout-00f93cc1-a900-4275-82b1-5797b4c2b470-1.jpg", [540, 193], [15, 20, 528, 173]],
+  P62662: ["1795961109433-firstout-f95419fc-ceba-41fe-bf4e-d232f3384d20-3.jpg", [1254, 1254], [240, 35, 1006, 1162]],
+  P62671: ["1795961110371-firstout-43f4974c-b40d-443a-b8a1-eeab9a1c0b55-2.jpg", [1254, 1254], [113, 162, 1125, 1065]],
+  P62675PC2: ["1795961111085-firstout-ca7d685b-2616-4f23-906b-d401a27de589-1.jpg", [1200, 1200], [72, 434, 1133, 821]],
+  P62676PC2: ["1795961111805-firstout-224dae76-2540-48b7-b445-257af2e04694-2.jpg", [1254, 1254], [105, 205, 1178, 1027]],
+  P62680PC3: ["1795961112632-firstout-230225ac-0187-45c5-afcc-696fc37e33d9-1.jpg", [1200, 1200], [52, 317, 1151, 906]],
+  P62695: ["1795961113806-firstout-47b3cf03-96c6-46cc-b207-18f2610d9d57-2.jpg", [1254, 1254], [159, 181, 1095, 1044]],
+  P62696: ["1795961114713-firstout-4a1071ca-4899-4703-9e9c-65a946621104-1.jpg", [1039, 1200], [248, 328, 789, 1110]],
+  P62698PC2: ["1795961115289-firstout-455a6170-43a3-4808-b3d2-1681d70a3782-3.jpg", [1254, 1254], [24, 431, 1224, 820]],
+  P62699PC3: ["1795961115929-firstout-c02d0c9c-cfc0-44d1-884c-de20cfc781c6-1.jpg", [1200, 1062], [99, 220, 1053, 812], { cx: 576, cy: 309.5, rx: 477, ry: 89.5 }],
+  P62700PC2: ["1795961116649-firstout-d63210d7-249c-41de-b0f9-f6d72c7061af-1.jpg", [1200, 1200], [36, 333, 1161, 908]],
+  P62724PC2: ["1795961117254-firstout-a30edd75-1208-4d81-9247-020200de7838-1.jpg", [1200, 1200], [59, 294, 1138, 893]],
+  P62728: ["1795961119025-firstout-fb49459a-159f-4342-9d4c-99194fa93978-1.jpg", [1200, 1200], [178, 103, 1014, 1099]],
+};
+
+// Each label selects the photographed component whose published measurements it describes.
+const componentCalibrations: Readonly<Record<string, Readonly<Record<string, Calibration>>>> = {
+  P62726PC6: {
+    "Larger table": ["1795961117832-firstout-edc3c004-3168-429f-a054-4c0d41c653fd-1.jpg", [1200, 760], [124, 273, 716, 668], { cx: 420, cy: 390, rx: 296, ry: 117 }],
+    "Smaller table": ["1795961117832-firstout-edc3c004-3168-429f-a054-4c0d41c653fd-1.jpg", [1200, 760], [698, 278, 1074, 645], { cx: 886, cy: 349, rx: 188, ry: 71 }],
+  },
+  P62727PC4: {
+    "Taller table": ["1795961118402-firstout-1b461e51-2c38-4536-a56c-ce2f9242f32e-2.jpg", [1254, 1254], [264, 165, 1114, 561]],
+    "Lower table": ["1795961118402-firstout-1b461e51-2c38-4536-a56c-ce2f9242f32e-2.jpg", [1254, 1254], [38, 453, 1205, 1100]],
+  },
 };
 
 /** A changed upload needs its own calibration, even if it occupies the same gallery slot. */
-export function fitPhoto(sku: string | null | undefined, gallery: readonly string[]): FitPhoto | undefined {
-  if (!sku || !Object.hasOwn(calibrations, sku)) return undefined;
-  const [file, size, bounds, rim] = calibrations[sku];
+export function fitPhoto(sku: string | null | undefined, gallery: readonly string[], component?: string): FitPhoto | undefined {
+  if (!sku) return undefined;
+  const entries = component === undefined ? calibrations : Object.hasOwn(componentCalibrations, sku) && componentCalibrations[sku];
+  const key = component ?? sku;
+  if (!entries || !Object.hasOwn(entries, key)) return undefined;
+  const [file, size, bounds, rim] = entries[key];
   const url = studioUploads + file;
   if (gallery.includes(url)) return { url, size, bounds, rim };
 }

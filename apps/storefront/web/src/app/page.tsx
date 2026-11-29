@@ -3,12 +3,11 @@ import Link from "next/link";
 import { Clock, Mail, MapPin, Phone } from "lucide-react";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@f0rge/ui";
 import { StorefrontMotion } from "@/components/storefront-motion";
-import { ProductCard } from "@/components/product-card";
 import { CategoryTiles } from "@/components/category-tiles";
 import { HomepageHero, type FeaturedPiece } from "@/components/homepage-hero";
 import { COLLECTION_ADDRESS, DELIVERY_DESCRIPTION } from "@/lib/checkout-fulfillment";
 import { homepageStructuredData } from "@/lib/homepage-structured-data";
-import { listStoreProducts, listedPiece, productPath, type StoreProduct } from "@/lib/medusa";
+import { listStoreProducts, productPath, type StoreProduct } from "@/lib/medusa";
 import { POLICY_DRAFT_NOTICE, RETURNS_SUMMARY, currentCustomerPolicies } from "@/lib/customer-policies";
 import { SHOWROOM } from "@/lib/showroom";
 import { variantHref } from "@/lib/shop-filters";
@@ -117,21 +116,6 @@ const faqs: { question: string; answer: string; returnPolicy?: true }[] = [
   },
 ];
 
-function SelectedPieces({ products }: { products: StoreProduct[] }) {
-  // ponytail: the first five pieces in Medusa's order; add a merchandised selection if the owner wants to choose.
-  const pieces = products.slice(0, 5).map(listedPiece);
-  if (!pieces.length) return null;
-  return <section data-reveal id="selected-pieces" aria-labelledby="selected-pieces-title" className="mx-auto w-full max-w-7xl p-6">
-    <div className="mb-6 flex items-end justify-between gap-4">
-      <h2 id="selected-pieces-title" className="text-2xl font-bold tracking-tight md:text-3xl">Selected pieces</h2>
-      <Link href="/shop" className="text-sm font-medium underline-offset-4 hover:underline">Shop all</Link>
-    </div>
-    <ul className="grid grid-cols-2 gap-x-2.5 gap-y-[22px] md:gap-x-5 md:gap-y-9 lg:grid-cols-4">
-      {pieces.map((piece, index) => <ProductCard key={piece.id} piece={piece} featured={index === 0} eager={index === 0} />)}
-    </ul>
-  </section>;
-}
-
 function VisitShowroom() {
   return <section data-reveal id="visit" aria-labelledby="visit-title" className="mx-auto max-w-[1400px] px-4 py-16 md:px-6 md:py-24">
     <div className="grid gap-10 overflow-hidden rounded-xl border bg-primary p-8 text-primary-foreground md:grid-cols-2 md:p-12">
@@ -187,7 +171,6 @@ export default async function HomePage() {
     {structuredData && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData }} />}
     <HomepageHero pieces={availableFeaturedPieces(products)} />
 
-    <SelectedPieces products={products} />
     <CategoryTiles products={products} title="Shop by category" description="Every piece in the showroom, by room." />
     <VisitShowroom />
 

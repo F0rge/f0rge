@@ -12,7 +12,6 @@ import { AVANZI_SOFA_PATH } from "@/lib/shop-categories";
 import { publicPageMetadata } from "@/lib/storefront-metadata";
 import { clerkCustomerAuthConfigured } from "@/lib/customer-auth";
 import { ProductDetail } from "./product-detail";
-import { VariantLinks } from "./variant-links";
 
 export const dynamic = "force-dynamic";
 
@@ -95,9 +94,7 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
   const structuredData = productStructuredData(product, path);
   return <>
     {structuredData && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData }} />}
-    <ProductDetail key={variantId ?? product.id} product={product} initialVariantId={variantId} clerkConfigured={clerkCustomerAuthConfigured()}>
-      <VariantLinks path={path} variants={product.variants} />
-    </ProductDetail>
+    <ProductDetail key={variantId ?? product.id} product={product} initialVariantId={variantId} clerkConfigured={clerkCustomerAuthConfigured()} />
     {path === AVANZI_SOFA_PATH && <section aria-labelledby="avanzi-fit-title" className="mx-auto w-full max-w-7xl space-y-2 px-6 pb-8">
       <h2 id="avanzi-fit-title" className="text-lg font-semibold">Will the Avanzi fit your room?</h2>
       <p className="max-w-prose text-muted-foreground">

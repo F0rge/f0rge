@@ -62,18 +62,17 @@ test('gallery selection remains visible and announces its image with reduced mot
   await expect(page.getByRole('article').locator('[aria-live=polite]', { hasText: /Image \d of/ })).toContainText(/Image 2 of/)
 })
 
-test('focusing a shopping card ends its reveal and scrolling back does not replay it', async ({ page }) => {
-  test.skip(!process.env.STOREFRONT_TEST_SKU_ID, 'A published catalogue is required')
+test('focusing a showroom question ends its reveal and scrolling back does not replay it', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 500 })
   await page.goto('/')
   await page.waitForLoadState('networkidle')
-  const section = page.locator('#selected-pieces')
+  const section = page.getByRole('region', { name: 'Questions' })
   await expect(section).not.toBeInViewport()
   await section.scrollIntoViewIfNeeded()
   await expect.poll(() => section.evaluate((element) => element.getAnimations().length)).toBeGreaterThan(0)
-  const card = section.getByRole('link').nth(1)
-  await card.focus()
-  await expect(card).toBeFocused()
+  const question = section.getByRole('button').first()
+  await question.focus()
+  await expect(question).toBeFocused()
   await expectReadable(section)
   expect(await section.evaluate((element) => element.getAnimations().length)).toBe(0)
 

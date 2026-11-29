@@ -172,10 +172,9 @@ function Photos({ piece, images, href, alert, eager, previousPhoto }: {
   </>;
 }
 
-export function ProductCard({ piece, initialVariantId, featured = false, eager = false }: {
+export function ProductCard({ piece, initialVariantId, eager = false }: {
   piece: ListedPiece;
   initialVariantId?: string;
-  featured?: boolean;
   /** Load the first photo eagerly: cards in the first row. */
   eager?: boolean;
 }) {
@@ -212,15 +211,15 @@ export function ProductCard({ piece, initialVariantId, featured = false, eager =
   const href = shown && shown.id !== piece.variants[0]?.id ? variantHref(productHref, shown.id) : productHref;
   const nameLink = <TrackedProductLink href={href} productId={piece.id} className="underline-offset-3 hover:underline">{piece.title}</TrackedProductLink>;
 
-  return <li ref={card} data-product-card className={cn("min-w-0", featured && "col-span-full md:grid md:grid-cols-[2fr_3fr] md:items-center md:gap-10")}>
+  return <li ref={card} data-product-card className="min-w-0">
     <div className="group/media relative aspect-[4/5] overflow-hidden rounded-[var(--radius)] bg-muted has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-ring">
       <Photos key={shown?.id} piece={piece} images={shown?.images ?? []} href={href} alert={alert} eager={eager}
         previousPhoto={chosen && choice?.previousPhoto} />
       {groups.length > 0 && <CardOptionPicker title={piece.title} groups={groups} onChoose={choose} />}
     </div>
-    <div className={cn("grid gap-0.5 pt-2.5 md:pt-3.5", featured && "md:gap-2 md:pt-0")}>
-      <h3 className={cn("line-clamp-2 text-[15px]/5 font-medium md:text-base/6", featured && "md:text-2xl/8")}>{nameLink}</h3>
-      <p className={cn("flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm/5 tabular-nums md:text-[15px]/[22px]", featured && "md:text-lg")}>
+    <div className="grid gap-0.5 pt-2.5 md:pt-3.5">
+      <h3 className="line-clamp-2 text-[15px]/5 font-medium md:text-base/6">{nameLink}</h3>
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm/5 tabular-nums md:text-[15px]/[22px]">
         {sale && shown?.was != null
           ? <><span className="font-semibold"><span className="sr-only">Now </span>{shown.priceLabel}</span>
             <s data-strike className="relative text-[.9em] text-muted-foreground no-underline after:absolute after:inset-x-[-1px] after:top-[52%] after:h-px after:origin-left after:bg-current">
@@ -232,10 +231,6 @@ export function ProductCard({ piece, initialVariantId, featured = false, eager =
         aria-label={`View all options for ${piece.title}`}
         className="inline-flex min-h-6 w-fit items-center text-sm text-muted-foreground underline underline-offset-3 hover:text-foreground">
         View all options
-      </TrackedProductLink>}
-      {featured && <TrackedProductLink href={href} productId={piece.id} impression={false}
-        className="mt-4 hidden h-9 w-1/2 items-center justify-center rounded-lg bg-primary px-2.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 md:inline-flex">
-        View piece
       </TrackedProductLink>}
     </div>
   </li>;

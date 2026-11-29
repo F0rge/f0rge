@@ -96,6 +96,7 @@ test('colour and size select real SKUs, prices and photos on one grouped page', 
   const path = '/product/firstout-group-33333333-3333-4333-8333-333333333333'
   await page.goto(path)
   await expect(page).toHaveTitle('Umbra Dining Table | DasKasas')
+  await expect(page.getByText('View all SKUs', { exact: true })).toHaveCount(0)
   const canonical = page.locator('link[rel="canonical"]')
   const description = page.locator('meta[name="description"]')
   const groupDescription = await description.getAttribute('content')
@@ -155,6 +156,7 @@ test('the card picker selects a SKU even when a pointer click does not move focu
   await page.goto('/shop/dining-room')
   await page.getByRole('button', { name: 'Reject optional analytics' }).click()
   const card = page.getByRole('list', { name: 'Pieces' }).getByRole('listitem')
+    .filter({ has: page.getByRole('heading', { name: 'Umbra Dining Table', exact: true }) })
   const productTitle = card.getByRole('heading', { name: 'Umbra Dining Table' }).getByRole('link')
   const productPhoto = card.getByRole('link').filter({ has: page.getByRole('img') })
   const badge = card.getByRole('button', { name: /2 colours.*2 sizes/i })

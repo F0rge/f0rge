@@ -238,8 +238,8 @@ utilities through `web/postcss.config.mjs`; `tailwindcss` and `@tailwindcss/post
 are declared at the existing locked 4.3.2 versions in this workspace.
 Typography uses a local system sans-serif stack, without a remote font
 request. The wordmark uses the bundled Instrument Serif. The approved homepage and
-category photos live under `web/public/merchandising/`. Selected pieces are the first published Medusa
-products, with a tile naming the piece when it has no photo. The local demo assets
+category photos live under `web/public/merchandising/`. Catalogue cards show the piece's name
+in place of a missing photo. The local demo assets
 are not substituted for live merchandise. Showroom facts in the footer and on the
 home page come from `web/src/lib/showroom.ts`, not the owner policy document.
 `/collections` and `/support` permanently redirect to `/shop` and `/help`.
