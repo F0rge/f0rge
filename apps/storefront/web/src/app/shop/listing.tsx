@@ -48,7 +48,7 @@ export async function Listing({ category }: { category?: ShopCategory }) {
     : guide ? guide.link : undefined;
   const heading = category && "pageCopy" in category ? category.pageCopy.heading : category?.name ?? "Shop all";
   return <>
-    <ShopListing pieces={inListing.map(listedPiece)} categoryId={categoryId} shopAll={!category}
+    <ShopListing pieces={inListing.map(listedPiece)} categoryId={categoryId} categoryName={category?.name} shopAll={!category}
       heading={heading} blurb={category?.blurb ?? "Every piece for sale."} />
     {guide && <section aria-labelledby="buying-guide" className="mx-auto w-full max-w-7xl space-y-3 px-4 py-8 md:px-6">
       <h2 id="buying-guide" className="text-xl font-semibold">{guide.title}</h2>

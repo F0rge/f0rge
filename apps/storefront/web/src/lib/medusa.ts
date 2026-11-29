@@ -84,6 +84,8 @@ export type StoreProduct = {
     dimension_unit?: "cm" | "mm";
     seo_title?: string;
     seo_description?: string;
+    /** Firstout's sub-category, untrusted display text; read it through shopSubcategory. */
+    shop_subcategory?: unknown;
   } | null;
   material?: string | null;
   length?: number | null;
@@ -162,6 +164,7 @@ function publicProduct(product: StoreProduct): StoreProduct {
       dimension_unit: product.metadata?.dimension_unit,
       seo_title: product.metadata?.seo_title,
       seo_description: product.metadata?.seo_description,
+      shop_subcategory: shopSubcategory(product.metadata?.shop_subcategory),
     },
     categories: (product.categories || []).map(({ id, name, handle }) => ({ id, name, handle })),
     tags: (product.tags || []).map(({ value }) => ({ value })),
@@ -292,6 +295,12 @@ export function swatchHex(value: unknown): string | null {
   return typeof value === "string" && /^#[0-9a-f]{6}$/.test(value) ? value : null;
 }
 
+// A trimmed sub-category name of at most 64 characters; anything else (null included) means none.
+export function shopSubcategory(value: unknown): string | undefined {
+  const name = typeof value === "string" ? value.trim() : "";
+  return name && name.length <= 64 ? name : undefined;
+}
+
 // The pre-sale price, only when a sale price list sets a lower ZAR price.
 export function saleOriginal(variant: MedusaVariant): number | null {
   const price = variant.calculated_price;
@@ -319,6 +328,7 @@ export type ListedPiece = Pick<StoreProduct, "id" | "title" | "categories"> & {
   price: number | null;
   priceLabel: string;
   justArrived: boolean;
+  subcategory?: string;
   optionAxes: CardAxis[];
   variants: ListedVariant[];
 };
@@ -341,6 +351,7 @@ export function listedPiece(product: StoreProduct): ListedPiece {
     price: lowestPricedVariant(product.variants)?.calculated_price?.calculated_amount ?? null,
     priceLabel: fromPrice(product),
     justArrived: !!product.tags?.some(({ value }) => value === "just-arrived"),
+    subcategory: shopSubcategory(product.metadata?.shop_subcategory),
     optionAxes, variants,
   };
 }

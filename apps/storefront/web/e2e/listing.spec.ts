@@ -272,14 +272,12 @@ test('an unknown category is a 404 and the old query forms move to the category 
 
 test('the home page links each category with its count', async ({ page }) => {
   await page.goto('/')
-  await expect(page).toHaveTitle('DasKasas | Furniture Store in Bedfordview')
+  await expect(page).toHaveTitle('DasKasas | Sofas, Dining Tables & Bedroom Furniture')
   await expect(page.locator('meta[name="description"]')).toHaveAttribute(
-    'content', 'Shop sofas, armchairs, dining tables and bedroom furniture online, or visit the DasKasas showroom at Bedford Square.',
+    'content', 'Shop sofas, armchairs, dining tables, beds and coffee tables online at DasKasas.',
   )
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Furniture store in Bedfordview')
-  const hero = page.getByRole('img', { name: /^Ivory Salon/ })
-  await expect(hero).toHaveAttribute('srcset', /home-ivory-salon\.webp.*640w/)
-  await expect.poll(() => hero.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+  // The hero photos are covered by homepage-hero.spec.ts.
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Rooms worth coming home to.')
   const tiles = page.getByRole('region', { name: 'Shop by category' })
   await expect(tiles.getByRole('link')).toHaveText([/Sofas & Armchairs.*2 pieces/, /Dining Room.*1 piece/, /Bedroom.*1 piece/, /Coffee & Console Tables.*1 piece/])
   expect(await tiles.getByRole('link').evaluateAll((links) => links.map((link) => link.getAttribute('href')))).toEqual([
@@ -325,4 +323,111 @@ test('at 390px the filters sit in a drawer and nothing scrolls sideways', async 
   await page.goBack()
   await expect(grid(page).getByRole('heading')).toHaveText(['Test chair', 'Tilda Sofa'])
   expect(await noHorizontalScroll(page)).toBe(true)
+})
+
+// Start the fixture with STOREFRONT_TEST_SUBCATEGORIES=true: Dining Room then has 5 dining chairs and 2 dining tables
+// (Umbra and Chela, both over R15 000), and no other category has a sub-category.
+test.describe('sub-category shelves', () => {
+  test.skip(process.env.STOREFRONT_TEST_SUBCATEGORIES !== 'true', 'needs the sub-category fixture')
+  const chairs = ['Alba Dining Chair', 'Amahle Dining Chair', 'Casablanca Dining Chair', 'Ines Dining Chair', 'Kora Dining Chair']
+  const shelf = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
+  const shelfTitles = (page: Page, name: string) => shelf(page, name).getByRole('list', { name }).getByRole('heading', { level: 3 })
+  const jumps = (page: Page) => page.getByRole('navigation', { name: 'Sections' }).getByRole('link')
+
+  test('desktop overview shows one row per shelf, largest first, and View all swaps in the flat list', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    await page.goto('/shop/dining-room?utm_source=fixture')
+    await expect(jumps(page)).toHaveText(['Dining chairs5', 'Dining tables2'])
+    await expect(jumps(page).first()).toHaveAccessibleName('Dining chairs, 5 pieces')
+    await expect(page.getByRole('status').filter({ hasText: /piece/ })).toHaveText('7 pieces')
+    await expect(shelf(page, 'Dining chairs')).toContainText('5 pieces')
+    await expect(shelfTitles(page, 'Dining chairs').filter({ visible: true })).toHaveText(chairs.slice(0, 3))
+    await expect(shelfTitles(page, 'Dining tables')).toHaveText(['Chela Dining Table', 'Umbra Dining Table'])
+    await expect(shelf(page, 'Dining tables').getByRole('link', { name: /View all/ })).toHaveCount(0)
+    const tableCard = shelf(page, 'Dining tables').getByRole('listitem').first()
+    expect((await tableCard.boundingBox())!.width).toBeLessThan(500)
+
+    const viewAll = shelf(page, 'Dining chairs').getByRole('link', { name: 'View all 5 dining chairs' })
+    await viewAll.click()
+    await expect(page).toHaveURL(/\/shop\/dining-room\?utm_source=fixture&type=dining-chairs$/)
+    const back = page.getByRole('link', { name: 'All dining room' })
+    await expect(back).toBeFocused()
+    await expect(page.getByRole('heading', { level: 2, name: 'Dining chairs' })).toBeVisible()
+    await expect(page.getByRole('list', { name: 'Dining chairs' }).getByRole('heading', { level: 3 })).toHaveText(chairs)
+    await expect(page.getByRole('navigation', { name: 'Sections' })).toHaveCount(0)
+    await expect(page.getByRole('status').filter({ hasText: /piece/ })).toHaveText('5 pieces')
+
+    await back.click()
+    await expect(page).toHaveURL(/\/shop\/dining-room\?utm_source=fixture$/)
+    await expect(page.getByRole('heading', { level: 2, name: 'Dining chairs' })).toBeFocused()
+    // The back control is a navigation of its own, so browser Back returns to the list, then to the overview.
+    await page.goBack()
+    await expect(page).toHaveURL(/type=dining-chairs$/)
+    await expect(page.getByRole('list', { name: 'Dining chairs' }).getByRole('heading', { level: 3 })).toHaveText(chairs)
+    await page.goBack()
+    await expect(page).toHaveURL(/\?utm_source=fixture$/)
+    await expect(jumps(page)).toHaveCount(2)
+  })
+
+  test('phone overview shows two by two with a full-width View all, and a jump link clears the sticky header', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/shop/dining-room')
+    await expect(shelfTitles(page, 'Dining chairs').filter({ visible: true })).toHaveText(chairs.slice(0, 4))
+    const button = shelf(page, 'Dining chairs').getByRole('link', { name: 'View all 5 dining chairs' })
+    await expect(button).toHaveCount(1)
+    const box = (await button.boundingBox())!
+    expect(box.height).toBeGreaterThanOrEqual(44)
+    expect(box.width).toBeGreaterThan(340)
+    expect(await noHorizontalScroll(page)).toBe(true)
+
+    await jumps(page).filter({ hasText: 'Dining tables' }).click()
+    const heading = shelf(page, 'Dining tables').getByRole('heading', { level: 2 })
+    await expect.poll(async () => (await heading.boundingBox())!.y).toBeGreaterThan(64)
+    await expect.poll(async () => (await heading.boundingBox())!.y).toBeLessThan(140)
+    await expect(heading).toBeInViewport()
+
+    await button.click()
+    await expect(page).toHaveURL(/\?type=dining-chairs$/)
+    await expect(page.getByRole('link', { name: 'All dining room' })).toBeFocused()
+  })
+
+  test('filters apply inside shelves, hide empty ones and fall back to the empty state', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    await page.goto('/shop/dining-room')
+    const filters = page.getByRole('complementary', { name: 'Filters' })
+    await filters.getByRole('checkbox', { name: 'Under R7 500 (5)' }).check()
+    await expect(jumps(page)).toHaveAccessibleName('Dining chairs, 5 pieces')
+    await expect(shelf(page, 'Dining tables')).toHaveCount(0)
+    await expect(page.getByRole('status').filter({ hasText: /piece/ })).toHaveText('5 pieces')
+    await filters.getByRole('checkbox', { name: 'Under R7 500 (5)' }).uncheck()
+    await filters.getByRole('checkbox', { name: 'R30 000 and up (1)' }).check()
+    await expect(jumps(page)).toHaveAccessibleName('Dining tables, 1 piece')
+    await page.goto('/shop/dining-room?type=dining-tables&price=under-7500')
+    await expect(page.getByRole('heading', { level: 2, name: 'No pieces found' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'All dining room' })).toBeVisible()
+    // Its shelf is filtered out, so the back control hands focus to the listing title.
+    await page.getByRole('link', { name: 'All dining room' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Dining Room' })).toBeFocused()
+    await page.goBack()
+    await page.getByRole('complementary', { name: 'Filters' }).getByRole('button', { name: 'Clear all' }).click()
+    await expect(page).toHaveURL(/\?type=dining-tables$/)
+    await expect(page.getByRole('list', { name: 'Dining tables' }).getByRole('heading', { level: 3 })).toHaveText(['Chela Dining Table', 'Umbra Dining Table'])
+  })
+
+  test('a shared type link server-renders the list; unknown types and Shop all ignore it', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    const html = await (await page.goto('/shop/dining-room?type=dining-tables&sort=price-desc'))!.text()
+    expect(html).toMatch(/id="shop-type-back"[^>]*>[^]*?All (<!-- -->)?dining room/)
+    expect(html).toMatch(/<h2 id="shop-pieces-title"[^>]*>Dining tables<\/h2>/)
+    expect(html).not.toContain('aria-label="Sections"')
+    await expect(page.getByRole('list', { name: 'Dining tables' }).getByRole('heading', { level: 3 })).toHaveText(['Umbra Dining Table', 'Chela Dining Table'])
+    await page.goto('/shop/dining-room?type=sideboards')
+    await expect(jumps(page)).toHaveCount(2)
+    await page.goto('/shop?type=dining-chairs')
+    await expect(page.getByRole('navigation', { name: 'Sections' })).toHaveCount(0)
+    await expect(grid(page).getByRole('heading', { level: 3 })).toHaveCount(12)
+    await page.goto('/shop/bedroom?type=dining-chairs')
+    await expect(page.getByRole('navigation', { name: 'Sections' })).toHaveCount(0)
+    await expect(grid(page).getByRole('heading', { level: 3 })).toHaveText(['Vale Bedside Table'])
+  })
 })
