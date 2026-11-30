@@ -114,7 +114,8 @@ enum ReaderSettings {
     /// See `ReaderPick`: unavailable chosen readers fall back to signed-in Codex, Claude, then OpenRouter (key and model set).
     static func readers(available: (Provider) -> Bool) -> Readers? {
         guard let pick = ReaderPick.choose(main: provider(.main)!, second: provider(.second), fallbacks: [.codex, .claude, .openRouter],
-                                           available: { available($0) && ($0 != .openRouter || model(openRouterModel, .main) != nil) })
+                                           available: { available($0) && ($0 != .openRouter || model(openRouterModel, .main) != nil) },
+                                           isLocal: { $0 == .ollama })
         else { return nil }
         return Readers(main: reader(pick.main, role: .main), second: pick.second.map { reader($0, role: .second) },
                        mainProvider: pick.main, secondProvider: pick.second)
