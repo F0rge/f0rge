@@ -17,6 +17,11 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: repoRoot,
   turbopack: { root: repoRoot },
   transpilePackages: ["@f0rge/ui"],
+  images: {
+    remotePatterns: ["hamilton", "maya", "parks", "davis", "simone", "zoe"].map(
+      (piece) => new URL(`https://medusa.firstout.co.za/static/homepage-rooms-2026-11/${piece}-room.webp`),
+    ),
+  },
   async headers() {
     return [
       {

@@ -5,11 +5,13 @@ import { Clock, Mail, MapPin, Phone } from "lucide-react";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@f0rge/ui";
 import { StorefrontMotion } from "@/components/storefront-motion";
 import { CategoryTiles } from "@/components/category-tiles";
+import { CloserLook } from "@/components/closer-look";
 import { HomepageHero, type FeaturedPiece } from "@/components/homepage-hero";
 import { PublicEmailLink } from "@/components/public-email-link";
 import { COLLECTION_ADDRESS, DELIVERY_DESCRIPTION } from "@/lib/checkout-fulfillment";
 import { homepageStructuredData } from "@/lib/homepage-structured-data";
-import { listStoreProducts, productPath, type StoreProduct } from "@/lib/medusa";
+import { listStoreProducts, productPath, type MedusaVariant, type StoreProduct } from "@/lib/medusa";
+import { selectedImages } from "@/lib/product-variants";
 import { POLICY_DRAFT_NOTICE, RETURNS_SUMMARY, currentCustomerPolicies } from "@/lib/customer-policies";
 import { SHOWROOM } from "@/lib/showroom";
 import { variantHref } from "@/lib/shop-filters";
@@ -17,71 +19,88 @@ import { publicPageMetadata } from "@/lib/storefront-metadata";
 
 export const dynamic = "force-dynamic";
 
-const delphineRoomImage = {
-  url: "/merchandising/homepage/delphine-room.webp",
-  alt: "Delphine sectional with timber side tables in a panelled living room",
-  width: 1340,
-  height: 893,
-};
+const roomPhotoDirectory = "https://medusa.firstout.co.za/static/homepage-rooms-2026-11";
+const featuredPieces = [
+  {
+    sku: "P62698PC2",
+    name: "Hamilton Dining Table",
+    photo: "hamilton",
+    alt: "Hamilton’s pale dining top and gold-coloured bases in the courtyard dining room",
+    position: "57% 51%",
+  },
+  {
+    sku: "P62668X2",
+    name: "Maya Dining Chair",
+    photo: "maya",
+    alt: "The curved Maya Dining Chair seen from above beside a round stone-topped dining table",
+    position: "70% 54%",
+  },
+  {
+    sku: "P62683PC2",
+    name: "Parks Console Table",
+    photo: "parks",
+    alt: "The Parks Console Table with its pale top and dark octagonal base against a tiled entry wall",
+    position: "45% 54%",
+  },
+  {
+    sku: "P62727PC4",
+    name: "Davis Coffee Table Set",
+    photo: "davis",
+    alt: "Two overlapping grey marble Davis coffee tables with black supports in a furnished living room",
+    position: "53% 59%",
+  },
+  {
+    sku: "P62686PC4",
+    name: "Simone King Bed – Antique Gold",
+    photo: "simone",
+    alt: "The Antique Gold Simone King Bed in a sunlit bedroom",
+    position: "50% 56%",
+  },
+  {
+    sku: "P62663",
+    name: "Zoe Dining Chair",
+    photo: "zoe",
+    alt: "A pale upholstered Zoe Dining Chair in the foreground at the courtyard dining table",
+    position: "35% 54%",
+  },
+];
 
 export const metadata: Metadata = publicPageMetadata({
   title: "DasKasas | Sofas, Dining Tables & Bedroom Furniture",
   absoluteTitle: true,
   description: "Shop sofas, armchairs, dining tables, beds and coffee tables online at DasKasas.",
   path: "/",
-  image: delphineRoomImage,
+  image: {
+    url: `${roomPhotoDirectory}/${featuredPieces[0].photo}-room.webp`,
+    alt: featuredPieces[0].alt,
+    width: 1536,
+    height: 1024,
+  },
 });
 
-const featuredPieces: Omit<FeaturedPiece, "href">[] = [
-  {
-    sku: "P20254PC6",
-    name: "Delphine Sofa",
-    room: { src: delphineRoomImage.url, alt: delphineRoomImage.alt },
-    studio: {
-      src: "/merchandising/homepage/delphine-studio.webp",
-      alt: "Delphine Sofa with timber side tables in the studio",
-    },
-  },
-  {
-    sku: "P62129X2",
-    name: "Alexa Dining Chair",
-    room: {
-      src: "/merchandising/homepage/alexa-room.webp",
-      alt: "Alexa Dining Chair in Navy Velvet next to a dining table",
-    },
-    studio: {
-      src: "/merchandising/homepage/alexa-studio.webp",
-      alt: "Alexa Dining Chair in Navy Velvet in the studio",
-    },
-  },
-  {
-    sku: "P20305",
-    name: "Swank Chair",
-    room: {
-      src: "/merchandising/homepage/swank-room.webp",
-      alt: "Swank Chair in Sand Fabric beside a sunlit window",
-    },
-    studio: {
-      src: "/merchandising/homepage/swank-studio.webp",
-      alt: "Swank Chair in Sand Fabric in the studio",
-    },
-  },
-];
-
 function availableFeaturedPieces(products: StoreProduct[]): FeaturedPiece[] {
-  const linksBySku = new Map<string, string>();
+  const catalogue = new Map<string, { product: StoreProduct; variant: MedusaVariant }>();
   for (const product of products) {
-    const href = productPath(product);
     for (const variant of product.variants) {
-      if (variant.sku) {
-        linksBySku.set(variant.sku, product.variants.length === 1 ? href : variantHref(href, variant.id));
-      }
+      if (variant.sku) catalogue.set(variant.sku, { product, variant });
     }
   }
 
-  return featuredPieces.flatMap((piece) => {
-    const href = linksBySku.get(piece.sku);
-    return href ? [{ ...piece, href }] : [];
+  return featuredPieces.flatMap(({ sku, name, photo, alt, position }) => {
+    const match = catalogue.get(sku);
+    if (!match) return [];
+    const { product, variant } = match;
+    const href = productPath(product);
+    return [{
+      sku,
+      name,
+      href: product.variants.length === 1 ? href : variantHref(href, variant.id),
+      room: { src: `${roomPhotoDirectory}/${photo}-room.webp`, alt, position },
+      studio: {
+        src: selectedImages(product, variant)[0] || `/merchandising/homepage/${photo}-studio.webp`,
+        alt: `${name} in the studio`,
+      },
+    }];
   });
 }
 
@@ -167,11 +186,13 @@ function VisitShowroom() {
 
 export default async function HomePage() {
   const products = await listStoreProducts();
+  const pieces = availableFeaturedPieces(products);
   const structuredData = homepageStructuredData();
 
   return <StorefrontMotion>
     {structuredData && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData }} />}
-    <HomepageHero pieces={availableFeaturedPieces(products)} />
+    <HomepageHero pieces={pieces} />
+    <CloserLook pieces={pieces} />
 
     <CategoryTiles products={products} title="Shop by category" description="Every piece in the showroom, by room." />
     <VisitShowroom />

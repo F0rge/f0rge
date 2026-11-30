@@ -8,7 +8,7 @@ import { SHOP_CATEGORIES } from "@/lib/shop-categories";
 import styles from "./homepage-hero.module.css";
 
 type Photography = "room" | "studio";
-type Photograph = { src: string; alt: string };
+type Photograph = { src: string; alt: string; position?: string };
 
 export interface FeaturedPiece {
   sku: string;
@@ -108,12 +108,14 @@ function FeaturedGallery({ pieces }: { pieces: FeaturedPiece[] }) {
           <Link href={piece.href} className={styles.galleryProduct} aria-labelledby={titleId}>
             <div className={styles.galleryWindow}>
               <Image
-                className={`${styles.galleryPhoto}${piece.sku === "P62129X2" ? ` ${styles.alexaPhoto}` : ""}`}
+                className={styles.galleryPhoto}
+                style={{ objectPosition: photo.position }}
+                unoptimized={view === "studio"}
                 src={photo.src}
                 alt={photo.alt}
                 fill
                 sizes={pieces.length === 1 ? "(min-width: 1650px) 1512px, 92vw"
-                  : `(max-width: 720px) 75vw, (min-width: 1650px) ${index === 0 ? 630 : 435}px, ${index === 0 ? 39 : 27}vw`}
+                  : `(max-width: 720px) 75vw, (min-width: 1650px) ${index % 3 === 0 ? 630 : 435}px, ${index % 3 === 0 ? 39 : 27}vw`}
                 loading={primaryRoomPhoto ? "eager" : "lazy"}
                 fetchPriority={primaryRoomPhoto ? "high" : undefined}
                 onLoad={({ currentTarget }) => {

@@ -77,36 +77,40 @@ function products() {
 }
 
 function homepagePieces() {
+  const photos = '/merchandising/homepage'
+  const diningRoom = category('dining-room', 'Dining Room')
+  const tables = category('coffee-console-tables', 'Coffee & Console Tables')
   return [
     piece({
-      uuid: 'f69f8533-f56e-494b-a616-f2ccd562ad8d',
-      id: 'prod_homepage_delphine',
-      title: 'Delphine Sofa',
-      image: '/merchandising/homepage/delphine-studio.webp',
-      categories: category('sofas-armchairs', 'Sofas & Armchairs'),
-      variants: [variant('variant_homepage_delphine', 'P20254PC6', 109000, 1)],
+      uuid: '455a6170-43a3-4808-b3d2-1681d70a3782', id: 'prod_homepage_hamilton', title: 'Hamilton Dining Table',
+      categories: diningRoom, variants: [variant('variant_homepage_hamilton', 'P62698PC2', 29980, 0)],
     }),
     piece({
-      uuid: 'group-bad816cb-bf66-531f-8efc-493e4727eda4',
-      id: 'prod_homepage_alexa',
-      title: 'Alexa Dining Chair',
-      image: '/merchandising/homepage/alexa-studio.webp',
-      categories: category('dining-room', 'Dining Room'),
+      uuid: 'e0b625e6-494b-4b0c-96e8-04524f742258', id: 'prod_homepage_maya', title: 'Maya Dining Chair',
+      image: `${photos}/maya-studio.webp`, categories: diningRoom, variants: [variant('variant_homepage_maya', 'P62668X2', 4400, 2)],
+    }),
+    piece({
+      uuid: '853f5295-1d16-4e50-b9af-96116c9e89dd', id: 'prod_homepage_parks', title: 'Parks Console Table',
+      image: `${photos}/parks-studio.webp`, categories: tables, variants: [variant('variant_homepage_parks', 'P62683PC2', 8990, 1)],
+    }),
+    piece({
+      uuid: '1b461e51-2c38-4536-a56c-ce2f9242f32e', id: 'prod_homepage_davis', title: 'Davis Coffee Table Set',
+      image: `${photos}/davis-studio.webp`, categories: tables, variants: [variant('variant_homepage_davis', 'P62727PC4', 15990, 0)],
+    }),
+    piece({
+      uuid: 'group-51632a5c-8dfc-55d5-9d12-b1e05f4ac5ee', id: 'prod_homepage_simone', title: 'Simone King Bed',
+      image: '/swatches/p62687pc4.webp', categories: category('bedroom', 'Bedroom'),
       variants: [
-        variant('variant_homepage_alexa_white', 'P62132X2', 3490, 2),
-        variant('variant_01M81S4NKXZYN1DP2TA580BT1Z', 'P62129X2', 2290, 2),
+        { ...variant('variant_homepage_graphite_simone', 'P62687PC4', 29600, 2), title: 'Graphite Grey' },
+        {
+          ...variant('variant_01M81S4Q7WQVN0Y4AGDAV361BW', 'P62686PC4', 29600, 1),
+          title: 'Antique Gold', thumbnail: `${photos}/simone-studio.webp?finish=antique-gold`,
+        },
       ],
     }),
     piece({
-      uuid: 'group-1264ca15-15cc-50e6-8bda-9cf667b1f203',
-      id: 'prod_homepage_swank',
-      title: 'Swank Chair',
-      image: '/merchandising/homepage/swank-studio.webp',
-      categories: category('sofas-armchairs', 'Sofas & Armchairs'),
-      variants: [
-        variant('variant_homepage_swank_taupe', 'P20306', 5990, 2),
-        variant('variant_01M81S4JBGG9C17QASRCZZYK4M', 'P20305', 5990, 2),
-      ],
+      uuid: 'c8744ffc-d47e-47c2-9cfb-b2f1011bf629', id: 'prod_homepage_zoe', title: 'Zoe Dining Chair',
+      image: `${photos}/zoe-studio.webp`, categories: diningRoom, variants: [variant('variant_homepage_zoe', 'P62663', 3990, 2)],
     }),
   ]
 }
