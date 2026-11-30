@@ -349,8 +349,8 @@ struct PlainWord: View {
                 .font(font)
                 .foregroundStyle(Primer.fgDefault)
                 .underline(hover && text != Token.unreadable, color: Primer.fgMuted.opacity(0.5))
-                .padding(.horizontal, 2)
-                .background(RoundedRectangle(cornerRadius: 3).fill(target ? Primer.accentSubtle : .clear))
+                // No padding: the gaps keep the spacing of a plain sentence.
+                .background(RoundedRectangle(cornerRadius: 3).fill(target ? Primer.accentSubtle : .clear).padding(.horizontal, -2))
                 .contentShape(Rectangle())
                 .popover(isPresented: Binding(get: { session.word.map { $0.line == line && $0.index == index && !$0.insert } ?? false },
                                               set: { if !$0, target { model.closeWord() } }),
@@ -384,7 +384,7 @@ struct InsertGap: View {
         let target = session.word.map { $0.line == line && $0.index == index && $0.insert } ?? false
         Button { model.openWord(line: line, index: index, insert: true) } label: {
             Color.clear
-                .frame(width: 7, height: 20)
+                .frame(width: 4, height: 20)
                 .overlay {
                     if hover || target {
                         Image(systemName: "plus")
