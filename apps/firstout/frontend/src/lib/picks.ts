@@ -295,14 +295,23 @@ function normalizePreviewLine(value: unknown): PickPreviewLine {
   };
 }
 
+/**
+ * POST /picks/preview (`PickPreviewResponse`). The API reports a shortfall per line
+ * (`lines[].qty_short`) and each line's stock as `allocations`; this shape calls them
+ * `locations` and sets `qty_short` when any line is short.
+ */
 export function normalizePreview(value: unknown): PickPreview {
   const row = asRecord(value);
+  const lines = asList(row.lines ?? row.components).map(normalizePreviewLine);
   return {
     sku_id: pickString(row, ["sku_id", "kit_sku_id", "skuId"]),
     qty: pickNumber(row, ["qty", "kit_qty"]),
     needs_confirm: pickBool(row, ["needs_confirm", "needs_confirmation"], false),
-    qty_short: pickBool(row, ["qty_short", "short"], false) || pickNumber(row, ["qty_short"]) > 0,
-    lines: asList(row.lines ?? row.components).map(normalizePreviewLine),
+    qty_short:
+      pickBool(row, ["qty_short", "short"], false) ||
+      pickNumber(row, ["qty_short"]) > 0 ||
+      lines.some((line) => line.qty_short > 0),
+    lines,
   };
 }
 

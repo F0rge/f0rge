@@ -1,6 +1,6 @@
 # Focused explorer
 
-> **Updated, 26 November 2026.** More routes now use `RecordWorkspace` than the nine listed below: Catalogue, Bills, Invoices, Payments and Quotes as well, and since 28 November 2026 Stock on hand (`/stock`), fifteen route components in all. The catalogue and Stock on hand use a newer mode with no details pane: the table is full width and opening a row docks the SKU panel instead (`openRecord` in `record-workspace/types.ts`; see [`sku-flow.md`](sku-flow.md)). The rest of this page records the original nine-directory rollout.
+> **Updated, 26 November 2026.** More routes now use `RecordWorkspace` than the nine listed below: Catalogue, Bills, Invoices, Payments and Quotes as well, since 28 November 2026 Stock on hand (`/stock`), and since 30 November 2026 the Warehouse pages (Receive, Transit, Transfers, Picks and Deliveries, on the read-only `transfers`, `picks`, `deliveries` and `inbound-orders` resources; their stock-moving actions stay in the details pane), twenty route components in all. The catalogue and Stock on hand use a newer mode with no details pane: the table is full width and opening a row docks the SKU panel instead (`openRecord` in `record-workspace/types.ts`; see [`sku-flow.md`](sku-flow.md)). The rest of this page records the original nine-directory rollout.
 
 Nine Firstout directories use one app-local `RecordWorkspace`: Customers,
 Suppliers, Price lists, Locations, Users, Roles, Chart of accounts, Repeating

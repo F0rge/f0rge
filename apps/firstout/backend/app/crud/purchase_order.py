@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
+from collections.abc import Collection
 from typing import Optional
 
 from sqlalchemy import func, or_, select, text
@@ -33,15 +34,22 @@ class PurchaseOrderCRUD(BaseCRUD):
             )
         ).scalar_one_or_none()
 
-    async def list_all(self) -> list[PurchaseOrder]:
+    async def list_all(
+        self,
+        *,
+        statuses: Optional[Collection[PurchaseOrderStatus]] = None,
+        include_imported: bool = True,
+    ) -> list[PurchaseOrder]:
+        """Loaded for list items (supplier and lines), newest first like ``list_page``."""
+        stmt = select(PurchaseOrder).options(
+            selectinload(PurchaseOrder.supplier), selectinload(PurchaseOrder.lines)
+        )
+        if statuses is not None:
+            stmt = stmt.where(PurchaseOrder.status.in_(statuses))
+        if not include_imported:
+            stmt = stmt.where(PurchaseOrder.is_archive.is_(False))
         result = await self.db.execute(
-            select(PurchaseOrder)
-            .options(
-                selectinload(PurchaseOrder.supplier),
-                selectinload(PurchaseOrder.lines).selectinload(PoLine.sku),
-                selectinload(PurchaseOrder.bills),
-            )
-            .order_by(PurchaseOrder.po_number)
+            stmt.order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.po_number.desc())
         )
         return list(result.scalars().all())
 

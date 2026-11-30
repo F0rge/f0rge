@@ -7,23 +7,29 @@ from dataclasses import dataclass
 from app.models.account import Account
 from app.models.bill import Bill
 from app.models.customer import Customer
+from app.models.delivery import Delivery
 from app.models.location import Location
 from app.models.payment import Payment
+from app.models.pick import Pick
 from app.models.price_list import PriceList
 from app.models.proforma import Proforma
+from app.models.purchase_order import PurchaseOrder
 from app.models.quote import Quote
 from app.models.repeating_invoice import RepeatingInvoice
 from app.models.role import Role
 from app.models.supplier import Supplier
 from app.models.tax_invoice import TaxInvoice
+from app.models.transfer import Transfer
 from app.models.user import User
 from app.models.sku import Sku
 from app.permissions import (
     BOOKS_MUTATE,
     CATALOGUE_MUTATE,
     SALES_CUSTOMERS,
+    SALES_DELIVERIES,
     SALES_QUOTES,
     STOCK_RECEIVE,
+    STOCK_TRANSFER,
     USERS_MANAGE,
 )
 
@@ -293,5 +299,93 @@ DEFINITIONS = {
         # No delete: invoices are archived, and reversed with a credit note.
         ARCHIVE,
         BOOKS_MUTATE,
+    ),
+    # Warehouse pages. Read-only: dispatch, receive and cancel move stock and keep their own
+    # per-record endpoints. read_permission stays "" because GET /transfers, /picks,
+    # /deliveries and /purchase-orders only require a signed-in member of the business.
+    "transfers": WorkspaceDefinition(
+        Transfer,
+        {
+            **COMMON,
+            "transfer_number": "text",
+            "status": "text",
+            "from_location_id": "text",
+            "from_location_name": "text",
+            "to_location_id": "text",
+            "to_location_name": "text",
+            "line_count": "number",
+            "total_qty": "number",
+            "dispatched_at": "date",
+            "received_at": "date",
+            "received_display_name": "text",
+        },
+        frozenset(),
+        frozenset(),
+        STOCK_TRANSFER,
+        archive_field="is_closed",
+    ),
+    "picks": WorkspaceDefinition(
+        Pick,
+        {
+            **COMMON,
+            "number": "text",
+            "source_type": "text",
+            "item_label": "text",
+            "kit_sku_our_ref": "text",
+            "kit_qty": "number",
+            "customer_name": "text",
+            "status": "text",
+            "staging_location_id": "text",
+        },
+        frozenset(),
+        frozenset(),
+        # The picks router accepts any of stock.transfer, till.sell or sales.deliveries;
+        # with no actions this key is never checked.
+        STOCK_TRANSFER,
+        archive_field="is_closed",
+    ),
+    "deliveries": WorkspaceDefinition(
+        Delivery,
+        {
+            **COMMON,
+            "delivery_number": "text",
+            "source_type": "text",
+            "source_number": "text",
+            "customer_name": "text",
+            "location_id": "text",
+            "location_name": "text",
+            "status": "text",
+            "delivery_date": "date",
+            "carrier": "text",
+            "tracking_number": "text",
+            "carton_count": "number",
+        },
+        frozenset(),
+        frozenset(),
+        SALES_DELIVERIES,
+        archive_field="is_closed",
+    ),
+    # Purchase orders on the water, landed or received; open and imported ones stay on the
+    # Purchase orders page.
+    "inbound-orders": WorkspaceDefinition(
+        PurchaseOrder,
+        {
+            **COMMON,
+            "po_number": "text",
+            "supplier_id": "text",
+            "supplier_name": "text",
+            "supplier_ref": "text",
+            "status": "text",
+            "line_count": "number",
+            "ordered_at": "date",
+            "on_water_at": "date",
+            "landed_at": "date",
+            "received_at": "date",
+            "received_location_id": "text",
+        },
+        frozenset(),
+        frozenset(),
+        STOCK_RECEIVE,
+        archive_field="is_received",
     ),
 }

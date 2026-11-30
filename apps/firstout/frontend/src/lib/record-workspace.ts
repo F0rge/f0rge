@@ -15,6 +15,18 @@ export function workspaceIdentity(user: AuthUser | null): string {
   ]);
 }
 
+/**
+ * The row the inline details pane shows: the one `?record=` names, else the first row.
+ * A named record that is not on this page selects nothing, so the pane (and its actions)
+ * never falls to another record after paging, a filter or a record leaving the list.
+ */
+export function workspaceActiveRecord<T extends { id: string }>(
+  items: readonly T[],
+  recordId: string | null,
+): T | undefined {
+  return recordId ? items.find((item) => item.id === recordId) : items[0];
+}
+
 // Persist this reconciliation in component state when the URL key changes.
 // A render-only fallback would resurrect an old draft when Back/Reset revisits it.
 export function workspaceStateForKey<T extends { key: string }>(

@@ -1,158 +1,132 @@
 "use client";
 
-import { PageLoading } from "@/components/page-loading";
-import {
-  Button,
-  InlineNotification,
-  Select,
-  SelectItem,
-  Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableHeader,
-  TableRow,
-  Tag,
-} from "@carbon/react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { Button, InlineNotification, Select, SelectItem, Stack } from "@carbon/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { SkuLink } from "@/components/sku-link";
 
 import { LocationBinFields } from "@/components/bin-select";
+import { ErrorNotice } from "@/components/error-notice";
+import { InboundOrderLines, InboundOrderSummary, inboundOrdersAdapter } from "@/components/inbound-orders";
+import { RecordWorkspace } from "@/components/record-workspace";
+import { WorkspaceLoader } from "@/components/workspace-loader";
 import { useLocationBins } from "@/hooks/use-location-bins";
-import {
-  ApiError,
-  PO_STATUS_LABELS,
-  canReceive,
-  getPurchaseOrder,
-  getSettings,
-  isActiveLocation,
-  listInventory,
-  listLocations,
-  listPurchaseOrders,
-  listSkus,
-  receivePurchaseOrder,
-} from "@/lib/api";
-import { optionalMovementBinId } from "@/lib/bin-helpers";
-import { formatExpectedCartons } from "@/lib/carton-helpers";
-import { usePageError } from "@/hooks/use-page-error";
+import { canReceive, isActiveLocation, receivePurchaseOrder, type WorkspaceInboundOrderRow } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { formatQuantity } from "@/lib/quantity";
+import { optionalMovementBinId } from "@/lib/bin-helpers";
+import { referenceQueries } from "@/lib/queries";
+import { workspaceIdentity } from "@/lib/record-workspace";
+import { receiveLandingSearch, receiveState, recordSearch } from "@/lib/warehouse";
 
-function ReceivePageContent() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const { user } = useAuth();
-  const canRecv = canReceive(user);
-  const [poId, setPoId] = useState("");
+/** Receive one landed purchase order into an active location and bin. */
+function ReceiveForm({ order, onReceived, onError }: {
+  order: WorkspaceInboundOrderRow;
+  /** Resolves once the list shows the order as received, so Receive stays disabled until then. */
+  onReceived: (message: string) => Promise<void>;
+  onError: (message: string | null) => void;
+}) {
+  const locationsQuery = useQuery(referenceQueries.locations);
+  const settingsQuery = useQuery(referenceQueries.settings);
+  const locations = (locationsQuery.data ?? []).filter(isActiveLocation);
+  const defaultReceiveLocationId = settingsQuery.data?.default_receive_location_id ?? null;
   // null until the user picks; then their choice wins while it is still an active location.
   const [chosenLocationId, setLocationId] = useState<string | null>(null);
   const [binId, setBinId] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [success, setSuccess] = useState<string | null>(null);
-  const client = useQueryClient();
-  const dataQuery = useQuery({
-    queryKey: ["receive"],
-    queryFn: async () => {
-      const [orderData, locationData, inventoryData, skuData, settingsData] = await Promise.all([
-        listPurchaseOrders({ status: "landed", limit: 100 }),
-        listLocations(),
-        listInventory(),
-        listSkus({ lifecycle: "all" }),
-        getSettings(),
-      ]);
-      return {
-        orders: orderData.items.filter((order) => !order.is_archive),
-        locations: locationData.filter(isActiveLocation),
-        inventory: inventoryData,
-        skus: skuData,
-        defaultReceiveLocationId: settingsData.default_receive_location_id,
-      };
-    },
-    enabled: Boolean(user),
-  });
-  const orders = dataQuery.data?.orders ?? [];
-  const locations = dataQuery.data?.locations ?? [];
-  const inventory = dataQuery.data?.inventory ?? [];
-  const skus = dataQuery.data?.skus ?? [];
-  const defaultReceiveLocationId = dataQuery.data?.defaultReceiveLocationId ?? null;
   const locationId =
     chosenLocationId !== null && (chosenLocationId === "" || locations.some((entry) => entry.id === chosenLocationId))
       ? chosenLocationId
       : defaultReceiveLocationId && locations.some((entry) => entry.id === defaultReceiveLocationId)
         ? defaultReceiveLocationId
         : "";
-  const loading = dataQuery.isFetching;
-  const { error, setError } = usePageError(dataQuery.error, "Failed to load receive data.");
-
-  useEffect(() => {
-    const prefilled = searchParams.get("po");
-    if (prefilled) {
-      setPoId(prefilled);
-    }
-  }, [searchParams]);
-
   const { activeBins, defaultBinId } = useLocationBins(locationId);
-
   useEffect(() => {
     setBinId(defaultBinId);
   }, [locationId, defaultBinId]);
 
-  const selectedPoSummary = orders.find((entry) => entry.id === poId);
-  const poDetailQuery = useQuery({
-    queryKey: ["purchase-orders", "detail", poId],
-    queryFn: () => getPurchaseOrder(poId),
-    enabled: Boolean(poId),
-  });
-  const selectedPoDetail = (poId && poDetailQuery.data) || null;
-  const formValid = Boolean(selectedPoSummary && !selectedPoSummary.is_archive && locationId);
-
-  async function handleReceive() {
-    if (!canRecv || !formValid) {
-      return;
-    }
+  async function receive() {
+    if (!locationId) return;
     setSubmitting(true);
-    setError(null);
-    setSuccess(null);
+    onError(null);
     try {
       await receivePurchaseOrder({
-        purchase_order_id: poId,
+        purchase_order_id: order.id,
         location_id: locationId,
         bin_id: optionalMovementBinId(binId, defaultBinId),
       });
-      const po = orders.find((entry) => entry.id === poId);
       const location = locations.find((entry) => entry.id === locationId);
-      setSuccess(
-        `Received ${po?.po_number ?? "PO"} into ${location?.name ?? "location"}. Inventory updated.`,
-      );
-      setPoId("");
-      setBinId("");
-      setLocationId(null);
-      await client.invalidateQueries({ queryKey: ["receive"] });
+      await onReceived(`Received ${order.po_number} into ${location?.name ?? "location"}. Inventory updated.`);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
-        setError(err.message);
-      } else {
-        setError(err instanceof Error ? err.message : "Failed to receive purchase order.");
-      }
+      // A 409 (stocktake lock, not landed, already received) carries its reason.
+      onError(err instanceof Error ? err.message : "Failed to receive purchase order.");
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <Stack gap={6}>
+    <Stack gap={5}>
+      {locationsQuery.error || settingsQuery.error ? (
+        <InlineNotification
+          kind="error"
+          title="Could not load locations"
+          subtitle={(locationsQuery.error ?? settingsQuery.error)?.message}
+          hideCloseButton
+          lowContrast
+        />
+      ) : null}
+      <Select id="receive-location" labelText="Location" value={locationId} onChange={(event) => setLocationId(event.target.value)}>
+        <SelectItem value="" text="Select a location" />
+        {locations.map((entry) => (
+          <SelectItem key={entry.id} value={entry.id} text={entry.name} />
+        ))}
+      </Select>
+      <LocationBinFields idPrefix="receive" locationId={locationId} bins={activeBins} value={binId} onChange={setBinId} includeScan />
       <div>
-        <h1 className="cds--type-productive-heading-04">Receive</h1>
-        <p className="cds--type-body-01">
-          Receive a landed purchase order into an active location. PO must be landed before receive
-          succeeds.
-        </p>
+        <Button disabled={submitting || !locationId} onClick={() => void receive()}>
+          {submitting ? "Receiving…" : "Receive"}
+        </Button>
       </div>
+    </Stack>
+  );
+}
 
+function ReceiveContent() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const { user } = useAuth();
+  const canRecv = canReceive(user);
+  const client = useQueryClient();
+  const locations = useQuery(referenceQueries.locations).data ?? [];
+  const [success, setSuccess] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Open on landed orders, the ones ready to receive; ?po=<id> selects that order.
+  const landing = receiveLandingSearch(new URLSearchParams(params.toString()));
+  useEffect(() => {
+    if (landing !== null) router.replace(`${pathname}?${landing}`, { scroll: false });
+  }, [landing, pathname, router]);
+
+  async function received(id: string, message: string) {
+    // Show the order where it now is: selected in the Received view, not the next landed order.
+    router.replace(`${pathname}?${recordSearch(new URLSearchParams(params.toString()), id, adapter.defaultSort, true)}`, { scroll: false });
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ["record-workspace"] }),
+      client.invalidateQueries({ queryKey: ["purchase-orders"] }),
+      client.invalidateQueries({ queryKey: ["inventory"] }),
+    ]);
+    setSuccess(message);
+  }
+
+  const adapter = inboundOrdersAdapter({
+    title: "Receive",
+    description: "Receive a landed purchase order into an active location.",
+    viewingReceived: params.get("lifecycle") === "archived",
+  });
+
+  return (
+    <Stack gap={6}>
       {!canRecv ? (
         <InlineNotification
           kind="warning"
@@ -162,167 +136,48 @@ function ReceivePageContent() {
           lowContrast
         />
       ) : null}
-
       {success ? (
-        <InlineNotification
-          kind="success"
-          title="Received"
-          subtitle={success}
-          onCloseButtonClick={() => setSuccess(null)}
-          lowContrast
-        />
+        <InlineNotification kind="success" title="Received" subtitle={success} onCloseButtonClick={() => setSuccess(null)} lowContrast />
       ) : null}
-
-      {error ? (
-        <InlineNotification
-          kind="error"
-          title="Error"
-          subtitle={error}
-          onCloseButtonClick={() => setError(null)}
-          lowContrast
-        />
-      ) : null}
-
-      {loading ? (
-        <PageLoading kind="form" label="Loading receiving options…" fields={["Purchase order", "Location"]} />
-      ) : (
-        <Stack gap={5}>
-          <Select
-            id="receive-po"
-            labelText="Purchase order"
-            value={poId}
-            onChange={(event) => setPoId(event.target.value)}
-          >
-            <SelectItem value="" text="Select a purchase order" />
-            {orders.map((entry) => (
-              <SelectItem
-                key={entry.id}
-                value={entry.id}
-                text={`${entry.po_number} — ${entry.supplier_name} (${PO_STATUS_LABELS[entry.status]})`}
-              />
-            ))}
-          </Select>
-          {selectedPoSummary && selectedPoSummary.status !== "landed" ? (
-            <InlineNotification
-              kind="info"
-              title="Not landed"
-              subtitle="This PO is not landed yet. Receive will fail until costs are landed."
-              hideCloseButton
-              lowContrast
-            />
-          ) : null}
-          {selectedPoDetail && selectedPoSummary?.status === "landed" ? (
-            <p className="cds--type-body-01">
-              {formatExpectedCartons(selectedPoDetail, skus)}
-            </p>
-          ) : null}
-          <Select
-            id="receive-location"
-            labelText="Location"
-            value={locationId}
-            onChange={(event) => setLocationId(event.target.value)}
-          >
-            <SelectItem value="" text="Select a location" />
-            {locations.map((entry) => (
-              <SelectItem key={entry.id} value={entry.id} text={entry.name} />
-            ))}
-          </Select>
-          <LocationBinFields
-            idPrefix="receive"
-            locationId={locationId}
-            bins={activeBins}
-            value={binId}
-            onChange={setBinId}
-            includeScan
-          />
-          {canRecv ? (
-            <Button
-              disabled={submitting || !formValid}
-              onClick={() => void handleReceive()}
-            >
-              {submitting ? "Receiving…" : "Receive"}
-            </Button>
-          ) : null}
-        </Stack>
-      )}
-
-      <div>
-        <h2 className="cds--type-productive-heading-03">Current inventory</h2>
-        {loading ? (
-          <PageLoading
-            label="Loading inventory…"
-            title="Inventory"
-            description="On-hand after receive"
-            columns={["Our ref", "Name", "On order", "On hand", "Sellable", "Unit cost ZAR"]}
-          />
-        ) : inventory.length === 0 ? (
-          <p className="cds--type-body-01">No inventory records yet.</p>
-        ) : (
-          <TableContainer title="Inventory" description="On-hand after receive">
-            <Table>
-              <TableHead>
-                <TableRow>
-                  <TableHeader>Our ref</TableHeader>
-                  <TableHeader>Name</TableHeader>
-                  <TableHeader>On order</TableHeader>
-                  <TableHeader>On hand</TableHeader>
-                  <TableHeader>Sellable</TableHeader>
-                  <TableHeader>Unit cost ZAR</TableHeader>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {inventory.map((entry) => (
-                  <TableRow key={entry.sku_id}>
-                    <TableCell><SkuLink id={entry.sku_id} context={{ ids: inventory.map((item) => item.sku_id), label: "Inventory" }}>{entry.our_ref}</SkuLink></TableCell>
-                    <TableCell>{entry.name}{entry.is_archived && <Tag type="gray" size="sm">Archived</Tag>}</TableCell>
-                    <TableCell>{formatQuantity(entry.on_order)}</TableCell>
-                    <TableCell>{formatQuantity(entry.on_hand)}</TableCell>
-                    <TableCell>{entry.sellable ? "Yes" : "Not sellable"}</TableCell>
-                    <TableCell>{entry.unit_cost_zar ?? "—"}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableContainer>
-        )}
-      </div>
-
-      {selectedPoSummary?.status === "landed" ? (
-        <Button
-          kind="ghost"
-          size="sm"
-          onClick={() => router.push(`/purchase-orders/${selectedPoSummary.id}`)}
-        >
-          View PO detail
-        </Button>
-      ) : null}
-    </Stack>
-  );
-}
-
-function ReceiveRouteLoading() {
-  return (
-    <Stack gap={6}>
-      <div>
-        <h1 className="cds--type-productive-heading-04">Receive</h1>
-        <p className="cds--type-body-01">
-          Receive a landed purchase order into an active location. PO must be landed before receive succeeds.
-        </p>
-      </div>
-      <PageLoading kind="form" label="Loading receiving options…" fields={["Purchase order", "Location"]} />
-      <div>
-        <h2 className="cds--type-productive-heading-03">Current inventory</h2>
-        <PageLoading label="Loading inventory…" title="Inventory" description="On-hand after receive"
-          columns={["Our ref", "Name", "On order", "On hand", "Sellable", "Unit cost ZAR"]} />
-      </div>
+      <ErrorNotice error={error} onClose={() => setError(null)} />
+      {/* Wait for the landing redirect, so the unfiltered list is never fetched first. */}
+      {landing === null ? <RecordWorkspace<WorkspaceInboundOrderRow>
+        adapter={adapter}
+        headerActions={<Button kind="tertiary" href="/stock">Stock on hand</Button>}
+        renderDetails={(item) => {
+          const state = receiveState(item);
+          const receivedInto = locations.find((loc) => loc.id === item.received_location_id)?.name;
+          return (
+            <Stack gap={5}>
+              <InboundOrderSummary order={item} receivedInto={receivedInto} />
+              <InboundOrderLines id={item.id} />
+              {state === "not_landed" ? (
+                <InlineNotification kind="info" title="Not landed yet" subtitle="Receive after landing." hideCloseButton lowContrast />
+              ) : null}
+              {state === "ready" && canRecv ? (
+                <ReceiveForm
+                  key={item.id}
+                  order={item}
+                  onError={setError}
+                  onReceived={(message) => received(item.id, message)}
+                />
+              ) : null}
+              <div>
+                <Button kind="ghost" size="sm" href={`/purchase-orders/${item.id}`}>View PO detail</Button>
+              </div>
+            </Stack>
+          );
+        }}
+      /> : <WorkspaceLoader />}
     </Stack>
   );
 }
 
 export default function ReceivePage() {
+  const { user } = useAuth();
   return (
-    <Suspense fallback={<ReceiveRouteLoading />}>
-      <ReceivePageContent />
+    <Suspense>
+      <ReceiveContent key={workspaceIdentity(user)} />
     </Suspense>
   );
 }

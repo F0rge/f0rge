@@ -677,8 +677,17 @@ function WorkspaceContent<T extends { id: string }>({
             </>
           ) : (
             <div className={styles.empty}>
-              <h3>Select a record</h3>
-              <p>Its details will appear here.</p>
+              {workspace.missingRecord ? (
+                <>
+                  <h3>That {adapter.singular} isn&apos;t on this page</h3>
+                  <p>Search for it or change the filters.</p>
+                </>
+              ) : (
+                <>
+                  <h3>Select a record</h3>
+                  <p>Its details will appear here.</p>
+                </>
+              )}
             </div>
           )}
         </WorkspaceInspector>}
@@ -717,7 +726,9 @@ function WorkspaceContent<T extends { id: string }>({
           onClose={() => setOperation(null)}
           onComplete={(message) => {
             setNotice(message);
-            if (modalDetails) workspace.focus();
+            // Every action but edit moves records out of this lifecycle, so the pane must not keep
+            // asking for one that has left the list ("isn't on this page" would be wrong).
+            if (modalDetails || operation.action !== "edit") workspace.focus();
             workspace.reload();
           }}
         />

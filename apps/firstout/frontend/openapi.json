@@ -945,7 +945,11 @@
                 "quotes",
                 "payments",
                 "bills",
-                "invoices"
+                "invoices",
+                "transfers",
+                "picks",
+                "deliveries",
+                "inbound-orders"
               ],
               "type": "string",
               "title": "Resource"
@@ -1013,7 +1017,11 @@
                 "quotes",
                 "payments",
                 "bills",
-                "invoices"
+                "invoices",
+                "transfers",
+                "picks",
+                "deliveries",
+                "inbound-orders"
               ],
               "type": "string",
               "title": "Resource"
@@ -1081,7 +1089,11 @@
                 "quotes",
                 "payments",
                 "bills",
-                "invoices"
+                "invoices",
+                "transfers",
+                "picks",
+                "deliveries",
+                "inbound-orders"
               ],
               "type": "string",
               "title": "Resource"
@@ -41539,6 +41551,229 @@
         ],
         "title": "WorkspaceCounts"
       },
+      "WorkspaceDeliveryRow": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "delivery_number": {
+            "type": "string",
+            "title": "Delivery Number"
+          },
+          "source_type": {
+            "$ref": "#/components/schemas/DeliverySourceType"
+          },
+          "invoice_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Id"
+          },
+          "invoice_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Number"
+          },
+          "layby_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layby Id"
+          },
+          "layby_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layby Number"
+          },
+          "sales_order_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sales Order Id"
+          },
+          "so_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "So Number"
+          },
+          "customer_name": {
+            "type": "string",
+            "title": "Customer Name"
+          },
+          "location_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Location Id"
+          },
+          "location_name": {
+            "type": "string",
+            "title": "Location Name"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DeliveryStatus"
+          },
+          "delivery_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Date"
+          },
+          "carton_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Carton Count"
+          },
+          "loaded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loaded At"
+          },
+          "tracking_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tracking Number"
+          },
+          "carrier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Carrier"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "is_closed": {
+            "type": "boolean",
+            "title": "Is Closed",
+            "readOnly": true
+          },
+          "source_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Number",
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "delivery_number",
+          "source_type",
+          "invoice_id",
+          "invoice_number",
+          "layby_id",
+          "layby_number",
+          "sales_order_id",
+          "so_number",
+          "customer_name",
+          "location_id",
+          "location_name",
+          "status",
+          "delivery_date",
+          "carton_count",
+          "loaded_at",
+          "tracking_number",
+          "carrier",
+          "notes",
+          "created_at",
+          "updated_at",
+          "is_closed",
+          "source_number"
+        ],
+        "title": "WorkspaceDeliveryRow"
+      },
       "WorkspaceDependency": {
         "properties": {
           "id": {
@@ -41702,6 +41937,393 @@
           "operator"
         ],
         "title": "WorkspaceFilter"
+      },
+      "WorkspaceInboundOrderRow": {
+        "properties": {
+          "is_archive": {
+            "type": "boolean",
+            "title": "Is Archive",
+            "default": false
+          },
+          "source_amounts_known": {
+            "type": "boolean",
+            "title": "Source Amounts Known",
+            "default": true
+          },
+          "source_currency_known": {
+            "type": "boolean",
+            "title": "Source Currency Known",
+            "default": true
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "po_number": {
+            "type": "string",
+            "title": "Po Number"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "supplier_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Supplier Id"
+          },
+          "supplier_name": {
+            "type": "string",
+            "title": "Supplier Name"
+          },
+          "proforma_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proforma Id"
+          },
+          "supplier_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Ref"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "fx_to_zar": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx To Zar"
+          },
+          "line_count": {
+            "type": "integer",
+            "title": "Line Count"
+          },
+          "needs_sku_count": {
+            "type": "integer",
+            "title": "Needs Sku Count",
+            "default": 0
+          },
+          "received_location_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received Location Id"
+          },
+          "ordered_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ordered At"
+          },
+          "on_water_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Water At"
+          },
+          "landed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Landed At"
+          },
+          "received_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "is_received": {
+            "type": "boolean",
+            "title": "Is Received",
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "is_archive",
+          "source_amounts_known",
+          "source_currency_known",
+          "id",
+          "po_number",
+          "status",
+          "supplier_id",
+          "supplier_name",
+          "proforma_id",
+          "supplier_ref",
+          "notes",
+          "fx_to_zar",
+          "line_count",
+          "needs_sku_count",
+          "received_location_id",
+          "ordered_at",
+          "on_water_at",
+          "landed_at",
+          "received_at",
+          "created_at",
+          "updated_at",
+          "is_received"
+        ],
+        "title": "WorkspaceInboundOrderRow"
+      },
+      "WorkspacePickRow": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "source_type": {
+            "$ref": "#/components/schemas/PickSourceType"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          },
+          "kit_sku_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kit Sku Id"
+          },
+          "kit_sku_our_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kit Sku Our Ref"
+          },
+          "kit_sku_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kit Sku Name"
+          },
+          "kit_qty": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kit Qty"
+          },
+          "sales_order_line_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sales Order Line Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PickStatus"
+          },
+          "staging_location_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staging Location Id"
+          },
+          "customer_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Id"
+          },
+          "customer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Name"
+          },
+          "invoice_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Id"
+          },
+          "needs_confirm": {
+            "type": "boolean",
+            "title": "Needs Confirm"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/PickLineResponse"
+            },
+            "type": "array",
+            "title": "Lines"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "is_closed": {
+            "type": "boolean",
+            "title": "Is Closed",
+            "readOnly": true
+          },
+          "item_label": {
+            "type": "string",
+            "title": "Item Label",
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "source_type",
+          "source_id",
+          "kit_sku_id",
+          "kit_sku_our_ref",
+          "kit_sku_name",
+          "kit_qty",
+          "sales_order_line_id",
+          "status",
+          "staging_location_id",
+          "customer_id",
+          "customer_name",
+          "invoice_id",
+          "needs_confirm",
+          "lines",
+          "created_at",
+          "updated_at",
+          "is_closed",
+          "item_label"
+        ],
+        "title": "WorkspacePickRow"
       },
       "WorkspacePreflight": {
         "properties": {
@@ -41919,6 +42541,18 @@
                 },
                 {
                   "$ref": "#/components/schemas/InvoiceListItem"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkspaceTransferRow"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkspacePickRow"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkspaceDeliveryRow"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkspaceInboundOrderRow"
                 }
               ]
             },
@@ -42693,6 +43327,184 @@
           "on_hand"
         ],
         "title": "WorkspaceStockLocation"
+      },
+      "WorkspaceTransferRow": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "transfer_number": {
+            "type": "string",
+            "title": "Transfer Number"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TransferStatus"
+          },
+          "from_location_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "From Location Id"
+          },
+          "from_location_name": {
+            "type": "string",
+            "title": "From Location Name"
+          },
+          "to_location_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "To Location Id"
+          },
+          "to_location_name": {
+            "type": "string",
+            "title": "To Location Name"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "created_by_user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Created By User Id"
+          },
+          "dispatched_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dispatched At"
+          },
+          "dispatched_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dispatched By User Id"
+          },
+          "received_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received At"
+          },
+          "received_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received By User Id"
+          },
+          "received_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received Display Name"
+          },
+          "pick_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pick Id"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/TransferLineResponse"
+            },
+            "type": "array",
+            "title": "Lines"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "line_count": {
+            "type": "integer",
+            "title": "Line Count",
+            "readOnly": true
+          },
+          "total_qty": {
+            "type": "string",
+            "title": "Total Qty",
+            "readOnly": true
+          },
+          "is_closed": {
+            "type": "boolean",
+            "title": "Is Closed",
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "transfer_number",
+          "status",
+          "from_location_id",
+          "from_location_name",
+          "to_location_id",
+          "to_location_name",
+          "notes",
+          "created_by_user_id",
+          "dispatched_at",
+          "dispatched_by_user_id",
+          "received_at",
+          "received_by_user_id",
+          "received_display_name",
+          "pick_id",
+          "lines",
+          "created_at",
+          "updated_at",
+          "line_count",
+          "total_qty",
+          "is_closed"
+        ],
+        "title": "WorkspaceTransferRow"
       }
     }
   }

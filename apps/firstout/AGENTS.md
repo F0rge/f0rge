@@ -716,9 +716,10 @@ Nav hrefs are not always the API prefix. When debugging network tabs:
 | `/proformas` | `/proformas` |
 | `/credit-notes` | `/credit-notes` |
 | `/till` | `/till` |
-| `/transfers` | `/transfers` |
-| `/picks` | `/picks` |
-| `/receive` | `/receive` |
+| `/transfers` | `/record-workspaces/transfers/query`, `/transfers` (create, dispatch, receive, cancel, PDF) |
+| `/picks` | `/record-workspaces/picks/query`, `/picks` (create, preview) |
+| `/receive` | `/record-workspaces/inbound-orders/query` (opens on Status = Landed; `?po=<id>` selects that order), `/purchase-orders/{id}`, `/receive` |
+| `/transit` | `/record-workspaces/inbound-orders/query`, `/purchase-orders/{id}` |
 | `/quotes` | `/quotes` |
 | `/orders` | `/orders` |
 | `/orders/[id]` | `/orders/{id}` |
@@ -732,7 +733,7 @@ Nav hrefs are not always the API prefix. When debugging network tabs:
 | `/returns` | `/returns` |
 | `/laybys` | `/laybys` |
 | `/customers` | `/customers` |
-| `/deliveries` | `/deliveries` |
+| `/deliveries` | `/record-workspaces/deliveries/query`, `/deliveries` |
 | `/reorder` | `/reorder` |
 
 **SKU panel** ([`docs/sku-flow.md`](docs/sku-flow.md)): on any staff page, `?sku=<id>` docks the SKU panel and `&skuView=full` expands it to the full SKU view; both read `/skus/{id}/overview`. The page underneath keeps its own route and state. Header search (`/search`), `SkuLink`s and catalogue rows set these parameters. A page that rebuilds its own query string drops them unless it wraps it in `withSkuPanelParams` (`lib/sku-panel.ts`). Prefills use a separate parameter, `prefill_sku` (`PREFILL_SKU_PARAM`), so they never dock the panel: `/purchase-orders?new=1&prefill_sku=<id>` opens the composer with that SKU on a line (the panel's Add to purchase order), `/adjustments?prefill_sku=<id>` preselects it for the adjustment (Adjust stock), and `/picks?prefill_sku=<id>&qty=<n>` opens a new pick for that kit (the till's kit-pick link). `/catalogue/{id}` is only a deep link: it replaces itself with `/catalogue?sku=<id>&skuView=full`. There is no separate SKU page and no catalogue edit modal; every field is edited per card in the full view. Panel keys: `↑` `↓` step only while focus is inside the panel, `Enter` expands only when the panel itself has focus, `Esc` goes back from anywhere. The panel docks beside a page only while the page keeps 40rem (640px), or 56rem (896px) for pages that call `useWidePage()` (the cart editor: till, quotes, new invoice); below that it overlays the page (breakpoints in `app/globals.css`). While a card has unsaved edits, in-app links, header-search results, reload and tab close ask first; browser Back does not (the panel replaces history entries).

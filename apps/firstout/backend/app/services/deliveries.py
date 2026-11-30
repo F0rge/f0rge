@@ -64,6 +64,10 @@ class DeliveriesService:
             total=total,
         )
 
+    async def list_all(self) -> list[DeliveryListItem]:
+        """Every delivery as a list item, for the record workspace."""
+        return [self._to_list_item(row) for row in await self.crud.list_all()]
+
     async def get(self, delivery_id: uuid.UUID) -> DeliveryResponse:
         return self._to_response(await self._get_or_404(delivery_id))
 

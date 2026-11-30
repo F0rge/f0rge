@@ -49,6 +49,11 @@ def label(row: BaseModel) -> str:
     return str(
         getattr(row, "name", None)
         or getattr(row, "display_name", None)
+        # Before invoice_number: a delivery row carries its invoice's number too.
+        or getattr(row, "delivery_number", None)
+        or getattr(row, "transfer_number", None)
+        or getattr(row, "po_number", None)
+        or getattr(row, "number", None)
         or getattr(row, "invoice_number", None)
         or getattr(row, "quote_number", None)
         or getattr(row, "bill_number", None)
@@ -81,6 +86,19 @@ def scalar(value, kind: str):
         return str(getattr(value, "value", value)).casefold()
     except (ValueError, InvalidOperation, TypeError) as exc:
         raise ValidationError(f"Invalid {kind} filter value") from exc
+
+
+def _sort_scalar(value, kind: str):
+    """Like ``scalar``, but a timestamp sorts by its full UTC time, not just its day.
+
+    Filters keep ``scalar``'s day-level dates, so ``created_at eq 2026-11-30`` matches any time.
+    """
+    if kind == "date" and isinstance(value, datetime.datetime):
+        if value.tzinfo is not None:
+            value = value.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        # Fixed width, so it orders as text after a same-day plain date ("YYYY-MM-DD").
+        return value.isoformat(timespec="microseconds")
+    return scalar(value, kind)
 
 
 def validate_filters(query: WorkspaceQuery, fields: dict[str, str]) -> None:
@@ -167,7 +185,7 @@ def filter_rows(
 
         def sort_value(row: BaseModel):
             value = get_value(row, field)
-            return value is None, scalar(value, fields[field]) if value is not None else ""
+            return value is None, _sort_scalar(value, fields[field]) if value is not None else ""
 
         result.sort(
             key=sort_value,

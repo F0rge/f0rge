@@ -13526,6 +13526,65 @@ export interface components {
             /** Archived */
             archived: number;
         };
+        /** WorkspaceDeliveryRow */
+        WorkspaceDeliveryRow: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Delivery Number */
+            delivery_number: string;
+            source_type: components["schemas"]["DeliverySourceType"];
+            /** Invoice Id */
+            invoice_id: string | null;
+            /** Invoice Number */
+            invoice_number: string | null;
+            /** Layby Id */
+            layby_id: string | null;
+            /** Layby Number */
+            layby_number: string | null;
+            /** Sales Order Id */
+            sales_order_id: string | null;
+            /** So Number */
+            so_number: string | null;
+            /** Customer Name */
+            customer_name: string;
+            /**
+             * Location Id
+             * Format: uuid
+             */
+            location_id: string;
+            /** Location Name */
+            location_name: string;
+            status: components["schemas"]["DeliveryStatus"];
+            /** Delivery Date */
+            delivery_date: string | null;
+            /** Carton Count */
+            carton_count: number | null;
+            /** Loaded At */
+            loaded_at: string | null;
+            /** Tracking Number */
+            tracking_number: string | null;
+            /** Carrier */
+            carrier: string | null;
+            /** Notes */
+            notes: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Is Closed */
+            readonly is_closed: boolean;
+            /** Source Number */
+            readonly source_number: string | null;
+        };
         /** WorkspaceDependency */
         WorkspaceDependency: {
             /**
@@ -13585,6 +13644,127 @@ export interface components {
             operator: "eq" | "ne" | "contains" | "gt" | "gte" | "lt" | "lte" | "empty" | "not_empty";
             /** Value */
             value?: string | number | boolean | null;
+        };
+        /** WorkspaceInboundOrderRow */
+        WorkspaceInboundOrderRow: {
+            /**
+             * Is Archive
+             * @default false
+             */
+            is_archive: boolean;
+            /**
+             * Source Amounts Known
+             * @default true
+             */
+            source_amounts_known: boolean;
+            /**
+             * Source Currency Known
+             * @default true
+             */
+            source_currency_known: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Po Number */
+            po_number: string;
+            /** Status */
+            status: string;
+            /**
+             * Supplier Id
+             * Format: uuid
+             */
+            supplier_id: string;
+            /** Supplier Name */
+            supplier_name: string;
+            /** Proforma Id */
+            proforma_id: string | null;
+            /** Supplier Ref */
+            supplier_ref: string | null;
+            /** Notes */
+            notes: string | null;
+            /** Fx To Zar */
+            fx_to_zar: string | null;
+            /** Line Count */
+            line_count: number;
+            /**
+             * Needs Sku Count
+             * @default 0
+             */
+            needs_sku_count: number;
+            /** Received Location Id */
+            received_location_id: string | null;
+            /** Ordered At */
+            ordered_at: string | null;
+            /** On Water At */
+            on_water_at: string | null;
+            /** Landed At */
+            landed_at: string | null;
+            /** Received At */
+            received_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Is Received */
+            readonly is_received: boolean;
+        };
+        /** WorkspacePickRow */
+        WorkspacePickRow: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string;
+            source_type: components["schemas"]["PickSourceType"];
+            /** Source Id */
+            source_id: string | null;
+            /** Kit Sku Id */
+            kit_sku_id: string | null;
+            /** Kit Sku Our Ref */
+            kit_sku_our_ref: string | null;
+            /** Kit Sku Name */
+            kit_sku_name: string | null;
+            /** Kit Qty */
+            kit_qty: number | null;
+            /** Sales Order Line Id */
+            sales_order_line_id: string | null;
+            status: components["schemas"]["PickStatus"];
+            /** Staging Location Id */
+            staging_location_id: string | null;
+            /** Customer Id */
+            customer_id: string | null;
+            /** Customer Name */
+            customer_name: string | null;
+            /** Invoice Id */
+            invoice_id: string | null;
+            /** Needs Confirm */
+            needs_confirm: boolean;
+            /** Lines */
+            lines: components["schemas"]["PickLineResponse"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Is Closed */
+            readonly is_closed: boolean;
+            /** Item Label */
+            readonly item_label: string;
         };
         /** WorkspacePreflight */
         WorkspacePreflight: {
@@ -13657,7 +13837,7 @@ export interface components {
         /** WorkspaceQueryResponse */
         WorkspaceQueryResponse: {
             /** Items */
-            items: (components["schemas"]["WorkspaceSkuRow"] | components["schemas"]["CustomerCrmResponse"] | components["schemas"]["SupplierResponse"] | components["schemas"]["PriceListResponse"] | components["schemas"]["LocationResponse"] | components["schemas"]["UserResponse"] | components["schemas"]["RoleResponse"] | components["schemas"]["AccountResponse"] | components["schemas"]["RepeatingInvoiceResponse"] | components["schemas"]["ProformaResponse"] | components["schemas"]["QuoteListItem"] | components["schemas"]["PaymentResponse"] | components["schemas"]["BillListItem"] | components["schemas"]["InvoiceListItem"])[];
+            items: (components["schemas"]["WorkspaceSkuRow"] | components["schemas"]["CustomerCrmResponse"] | components["schemas"]["SupplierResponse"] | components["schemas"]["PriceListResponse"] | components["schemas"]["LocationResponse"] | components["schemas"]["UserResponse"] | components["schemas"]["RoleResponse"] | components["schemas"]["AccountResponse"] | components["schemas"]["RepeatingInvoiceResponse"] | components["schemas"]["ProformaResponse"] | components["schemas"]["QuoteListItem"] | components["schemas"]["PaymentResponse"] | components["schemas"]["BillListItem"] | components["schemas"]["InvoiceListItem"] | components["schemas"]["WorkspaceTransferRow"] | components["schemas"]["WorkspacePickRow"] | components["schemas"]["WorkspaceDeliveryRow"] | components["schemas"]["WorkspaceInboundOrderRow"])[];
             /** Total */
             total: number;
             counts: components["schemas"]["WorkspaceCounts"];
@@ -13884,6 +14064,68 @@ export interface components {
             location_name: string;
             /** On Hand */
             on_hand: string;
+        };
+        /** WorkspaceTransferRow */
+        WorkspaceTransferRow: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Transfer Number */
+            transfer_number: string;
+            status: components["schemas"]["TransferStatus"];
+            /**
+             * From Location Id
+             * Format: uuid
+             */
+            from_location_id: string;
+            /** From Location Name */
+            from_location_name: string;
+            /**
+             * To Location Id
+             * Format: uuid
+             */
+            to_location_id: string;
+            /** To Location Name */
+            to_location_name: string;
+            /** Notes */
+            notes: string | null;
+            /**
+             * Created By User Id
+             * Format: uuid
+             */
+            created_by_user_id: string;
+            /** Dispatched At */
+            dispatched_at: string | null;
+            /** Dispatched By User Id */
+            dispatched_by_user_id: string | null;
+            /** Received At */
+            received_at: string | null;
+            /** Received By User Id */
+            received_by_user_id: string | null;
+            /** Received Display Name */
+            received_display_name: string | null;
+            /** Pick Id */
+            pick_id: string | null;
+            /** Lines */
+            lines: components["schemas"]["TransferLineResponse"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Line Count */
+            readonly line_count: number;
+            /** Total Qty */
+            readonly total_qty: string;
+            /** Is Closed */
+            readonly is_closed: boolean;
         };
     };
     responses: never;
@@ -14626,7 +14868,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                resource: "skus" | "customers" | "suppliers" | "price-lists" | "locations" | "users" | "roles" | "accounts" | "repeating-invoices" | "proformas" | "quotes" | "payments" | "bills" | "invoices";
+                resource: "skus" | "customers" | "suppliers" | "price-lists" | "locations" | "users" | "roles" | "accounts" | "repeating-invoices" | "proformas" | "quotes" | "payments" | "bills" | "invoices" | "transfers" | "picks" | "deliveries" | "inbound-orders";
             };
             cookie?: never;
         };
@@ -14661,7 +14903,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                resource: "skus" | "customers" | "suppliers" | "price-lists" | "locations" | "users" | "roles" | "accounts" | "repeating-invoices" | "proformas" | "quotes" | "payments" | "bills" | "invoices";
+                resource: "skus" | "customers" | "suppliers" | "price-lists" | "locations" | "users" | "roles" | "accounts" | "repeating-invoices" | "proformas" | "quotes" | "payments" | "bills" | "invoices" | "transfers" | "picks" | "deliveries" | "inbound-orders";
             };
             cookie?: never;
         };
@@ -14696,7 +14938,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                resource: "skus" | "customers" | "suppliers" | "price-lists" | "locations" | "users" | "roles" | "accounts" | "repeating-invoices" | "proformas" | "quotes" | "payments" | "bills" | "invoices";
+                resource: "skus" | "customers" | "suppliers" | "price-lists" | "locations" | "users" | "roles" | "accounts" | "repeating-invoices" | "proformas" | "quotes" | "payments" | "bills" | "invoices" | "transfers" | "picks" | "deliveries" | "inbound-orders";
             };
             cookie?: never;
         };
