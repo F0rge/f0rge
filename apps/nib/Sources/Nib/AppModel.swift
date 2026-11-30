@@ -709,12 +709,6 @@ final class AppModel {
 
     static func wordKey(_ line: Int, _ tokens: Range<Int>) -> String { "\(line):\(tokens.lowerBound)-\(tokens.upperBound)" }
 
-    /// Words and marks settled as unreadable (`[?]`, `¿`) on a page; for a day use `JournalDocument.unreadableCount`.
-    func unreadableCount(page: PageRecord) -> Int {
-        if let session, session.page.id == page.id { return ParsedPage(parsing: session.transcript(profile: profile), profile: profile).unreadableCount }
-        return ParsedPage(parsing: pageText(page), profile: profile).unreadableCount
-    }
-
     /// Settings: words you fixed per page over the last 10 reviewed pages, and the 10 before (nil without them).
     var fixesPerPage: (now: Double, before: Double?)? {
         Learning.fixesPerPage(reviewed: pages.filter { $0.status == .reviewed }.map(\.id), corrections: corrections)
