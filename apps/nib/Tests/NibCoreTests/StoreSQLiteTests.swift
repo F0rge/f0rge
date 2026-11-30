@@ -118,8 +118,7 @@ import Testing
             }
 
             let store = try SQLiteStore(url: url)
-            #expect(store.appliedMigrations == 1)
-            #expect(Schema.latestVersion == 4)
+            #expect(store.appliedMigrations == Schema.latestVersion - 3)
             let copy = try Database(url: SQLiteStore.backupURL(for: url))
             #expect(try copy.query("PRAGMA user_version") { $0.int(0) } == [3], "backed up before migrating")
             #expect(try copy.query("SELECT count(*) FROM word_boxes") { $0.int(0) } == [2], "the backup keeps the old boxes")
@@ -130,6 +129,38 @@ import Testing
             let line = NormalizedRect(x: 0, y: 0.1, width: 1, height: 0.05)
             try await store.saveLineBoxes([0: line], for: id)
             #expect(try await SQLiteStore(url: url).lineBoxes(for: id) == [0: line])
+        }
+    }
+
+    @Test func version4UpgradesUnchangedWithABackupSoAnOlderBuildRefusesIt() async throws {
+        try await withTempDir { dir in
+            let url = dir.appending(path: "journal.sqlite")
+            let page = UUID(), correction = UUID()
+            do {
+                let v4 = try Database(url: url)
+                try v4.execute("PRAGMA foreign_keys = ON;")
+                for m in Schema.migrations[0..<4] { try v4.execute(m) }
+                try v4.execute("PRAGMA user_version = 4")
+                try v4.run("""
+                    INSERT INTO pages (id, sort_order, image_file, type, status, transcript, imported_at, notebook_id)
+                    VALUES (?, 1, 'Images/a.jpg', 'daily', 'toReview', NULL, 0, '00000000-0000-0000-0000-000000000001')
+                    """, [page])
+                try v4.run("""
+                    INSERT INTO corrections (id, page_id, line, token_start, token_end, main_reading, final, resolution, timestamp)
+                    VALUES (?, ?, 0, 0, 1, 'Mira', 'Mara', 'typed', 0)
+                    """, [correction, page])
+            }
+
+            let store = try SQLiteStore(url: url)
+            #expect(store.appliedMigrations == 1)
+            #expect(Schema.latestVersion == 5)
+            let copy = try Database(url: SQLiteStore.backupURL(for: url))
+            #expect(SQLiteStore.backupURL(for: url).lastPathComponent == "journal.sqlite.before-v5")
+            #expect(try copy.query("PRAGMA user_version") { $0.int(0) } == [4], "backed up before the new resolutions can be written")
+            #expect(try await store.corrections().map(\.id) == [correction], "nothing else changes")
+            // New resolutions are only ever written to a version-5 library, which a version-4 build refuses as newer.
+            try await store.save(CorrectionRecord(pageID: page, line: 1, tokens: 0..<1, mainReading: "lark", final: "[?]", resolution: .unreadable))
+            #expect(try Database(url: url).query("PRAGMA user_version") { $0.int(0) } == [5])
         }
     }
 

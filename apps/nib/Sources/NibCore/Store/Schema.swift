@@ -136,6 +136,12 @@ enum Schema {
         );
         DELETE FROM word_boxes;
         """,
+        // 5: no table changes. Corrections may now hold the resolutions `typedUnflagged` and `unreadable`, which a
+        // version-4 build cannot read: the bump makes it refuse the library as newer instead of failing on a row, and
+        // takes the automatic `.before-v5` copy first.
+        """
+        SELECT 1;
+        """,
     ]
 
     static var latestVersion: Int { migrations.count }
