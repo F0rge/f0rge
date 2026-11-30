@@ -8,11 +8,15 @@ COPY apps/firstout/frontend/package.json ./apps/firstout/frontend/
 COPY apps/storefront/commerce/package.json ./apps/storefront/commerce/
 COPY apps/storefront/web/package.json ./apps/storefront/web/
 COPY libs/ui/package.json ./libs/ui/
-RUN npm ci
+# npm nests a dependency under the workspace's own node_modules when its version
+# conflicts at the root; mkdir keeps the builder COPY valid when nothing is nested.
+RUN npm ci && mkdir -p apps/firstout/frontend/node_modules
 
 FROM node:22-alpine AS builder
 WORKDIR /app
+# Only the two trees Firstout resolves from, not other workspaces' installs.
 COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/apps/firstout/frontend/node_modules ./apps/firstout/frontend/node_modules
 COPY package.json package-lock.json ./
 COPY apps/firstout/frontend ./apps/firstout/frontend
 
