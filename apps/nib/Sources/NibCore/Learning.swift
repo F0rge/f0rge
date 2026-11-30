@@ -135,27 +135,18 @@ public enum Learning {
 
     /// The corrections a line edit makes: each changed run of words, as `typedUnflagged`, covering the tokens of the
     /// words it replaced (an insertion: the empty range before the next word's tokens), with `box` for those tokens.
-    public static func lineFixes(page: PageID, line: Int, words: LineWords, after: String,
+    /// Its reading is what the main reader wrote for those tokens (`read`, the parsed line's words), as for a word fix
+    /// (`LineMerge.correction`): never a word shown there because you settled or fixed it earlier.
+    public static func lineFixes(page: PageID, line: Int, words: LineWords, read: [String], after: String,
                                  box: (Range<Int>) -> NormalizedRect? = { _ in nil }) -> [CorrectionRecord] {
         let new = after.split(whereSeparator: \.isWhitespace).map(String.init)
         return changes(from: words.map(\.text), to: new).map { b, a in
             let covered = words[b].map(\.tokens)
             let at = b.lowerBound < words.count ? words[b.lowerBound].tokens.lowerBound : words.last?.tokens.upperBound ?? 0
             let tokens = covered.isEmpty ? at..<at : covered.map(\.lowerBound).min()!..<covered.map(\.upperBound).max()!
-            return CorrectionRecord(pageID: page, line: line, tokens: tokens, mainReading: words[b].map(\.text).joined(separator: " "),
+            return CorrectionRecord(pageID: page, line: line, tokens: tokens, mainReading: read[tokens.clamped(to: 0..<read.count)].joined(separator: " "),
                                     final: new[a].joined(separator: " "), resolution: .typedUnflagged, wordBox: box(tokens))
         }
-    }
-
-    /// The line's text with the words standing for `tokens` replaced by `final`; an empty `tokens` inserts `final`
-    /// before token `tokens.lowerBound` (after any word already inserted there).
-    public static func replacing(_ tokens: Range<Int>, in words: LineWords, with final: String) -> String {
-        var before: [String] = [], after: [String] = []
-        for w in words where !w.tokens.overlaps(tokens) {
-            let first = w.tokens.lowerBound < tokens.lowerBound || (w.tokens.isEmpty && w.tokens.lowerBound == tokens.lowerBound)
-            if first { before.append(w.text) } else { after.append(w.text) }
-        }
-        return (before + [final] + after).filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     private static func fixCounts(_ corrections: [CorrectionRecord]) -> [PageID: Int] {

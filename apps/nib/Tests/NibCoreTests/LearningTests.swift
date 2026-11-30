@@ -133,26 +133,28 @@ import Testing
     @Test func lineEditsBecomeFixesOverTheTokensTheyReplaced() {
         // "Call" "Mira" (token 1) then a settled doubt that became two words (tokens 2..<4), then "rent" (token 4).
         let words: Learning.LineWords = [("Call", 0..<1), ("Mira", 1..<2), ("the", 2..<4), ("kiln", 2..<4), ("rent", 4..<5)]
+        let read = ["Call", "Mira", "he", "kilt", "rent"] // what the main reader wrote, token by token
         let box = NormalizedRect(x: 0.1, y: 0.2, width: 0.05, height: 0.02)
         let page = pages[0]
-        let fixes = Learning.lineFixes(page: page, line: 3, words: words, after: "Call Mara the kiln and rent") { $0 == 1..<2 ? box : nil }
+        let fixes = Learning.lineFixes(page: page, line: 3, words: words, read: read, after: "Call Mara the kiln and rent") { $0 == 1..<2 ? box : nil }
         #expect(fixes.map(\.tokens) == [1..<2, 4..<4])
         #expect(fixes.map(\.mainReading) == ["Mira", ""])
         #expect(fixes.map(\.final) == ["Mara", "and"])
         #expect(fixes.allSatisfy { $0.resolution == .typedUnflagged && $0.line == 3 && $0.pageID == page })
         #expect(fixes[0].wordBox == box)
         #expect(fixes[1].wordBox == nil)
-        #expect(Learning.lineFixes(page: page, line: 3, words: words, after: "Call the rent").map(\.tokens) == [1..<2, 2..<4], "two deletions")
-        #expect(Learning.lineFixes(page: page, line: 3, words: words, after: "Call Mira the kiln rent now").map(\.tokens) == [5..<5])
-        #expect(Learning.lineFixes(page: page, line: 3, words: words, after: "Call Mira the kiln rent").isEmpty)
+        #expect(Learning.lineFixes(page: page, line: 3, words: words, read: read, after: "Call the rent").map(\.tokens) == [1..<2, 2..<4], "two deletions")
+        #expect(Learning.lineFixes(page: page, line: 3, words: words, read: read, after: "Call Mira the kiln rent now").map(\.tokens) == [5..<5])
+        #expect(Learning.lineFixes(page: page, line: 3, words: words, read: read, after: "Call Mira the kiln rent").isEmpty)
+    }
 
-        #expect(Learning.replacing(1..<2, in: words, with: "Mara") == "Call Mara the kiln rent")
-        #expect(Learning.replacing(4..<4, in: words, with: "and") == "Call Mira the kiln and rent", "inserted before token 4")
-        #expect(Learning.replacing(5..<5, in: words, with: "now") == "Call Mira the kiln rent now")
-        #expect(Learning.replacing(0..<0, in: words, with: "Then") == "Then Call Mira the kiln rent")
-        let inserted: Learning.LineWords = [("Call", 0..<1), ("soon", 1..<1), ("Mira", 1..<2)]
-        #expect(Learning.replacing(1..<1, in: inserted, with: "now") == "Call soon now Mira", "after a word already inserted there")
-        #expect(Learning.replacing(1..<2, in: words, with: "") == "Call the kiln rent")
+    @Test func aLineFixIsAgainstTheReaderNotAnEarlierAnswer() {
+        // Token 1 was read "Mira" and settled as "Mara"; the line is then edited to "Maria".
+        let words: Learning.LineWords = [("Call", 0..<1), ("Mara", 1..<2), ("now", 2..<3)]
+        let fixes = Learning.lineFixes(page: pages[0], line: 0, words: words, read: ["Call", "Mira", "now"], after: "Call Maria now")
+        #expect(fixes.map(\.mainReading) == ["Mira"], "the main reader's words, never your own earlier answer")
+        #expect(fixes.map(\.final) == ["Maria"])
+        #expect(Learning.misreads(fixes) == [Misread(read: "Mira", real: "Maria")])
     }
 
     @Test func newResolutionsRoundTripAndTeachOrNot() {

@@ -646,11 +646,12 @@ final class AppModel {
     /// (`typedUnflagged`, with its box when `locateWord` found it), replacing the line's earlier ones and its fixes, so
     /// editing a line again records the net change.
     func commitLineEdit(_ line: Int) {
-        guard let session, let after = session.edits[line] else { return }
+        guard let session, let after = session.edits[line], session.parsed.lines.indices.contains(line) else { return }
         let page = session.page.id, words = session.words(line: line, withFixes: false), before = session.wordsText(line, withFixes: false)
         let fixIDs = Set((session.wordFixes[line] ?? [:]).values.map(\.id))
         let stale = corrections.filter { $0.pageID == page && $0.line == line && ($0.resolution == .typedUnflagged || fixIDs.contains($0.id)) }.map(\.id)
-        let records = after == before ? [] : Learning.lineFixes(page: page, line: line, words: words, after: after) {
+        let records = after == before ? [] : Learning.lineFixes(page: page, line: line, words: words,
+                                                                           read: session.parsed.lines[line].tokens.map(\.text), after: after) {
             self.wordRects[page]?[Self.wordKey(line, $0)] ?? nil
         }
         if after == before { session.edits[line] = nil }
