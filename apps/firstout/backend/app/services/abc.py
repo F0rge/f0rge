@@ -6,6 +6,8 @@ import uuid
 from decimal import Decimal
 from typing import NamedTuple, Optional
 
+from f0rge_core.exceptions import ValidationError
+
 
 A_THRESHOLD = Decimal("0.80")
 B_THRESHOLD = Decimal("0.95")
@@ -67,6 +69,11 @@ def default_report_date_range(
     return start, end
 
 
+def check_report_date_range(from_date: datetime.date, to_date: datetime.date) -> None:
+    if from_date > to_date:
+        raise ValidationError("The start date must be on or before the end date.")
+
+
 def resolve_report_date_range(
     from_date: Optional[datetime.date],
     to_date: Optional[datetime.date],
@@ -76,9 +83,8 @@ def resolve_report_date_range(
     if from_date is None and to_date is None:
         return default_report_date_range(today)
     if from_date is None or to_date is None:
-        raise ValueError("from and to must both be provided or both omitted")
-    if from_date > to_date:
-        raise ValueError("from_date must be on or before to_date")
+        raise ValidationError("Provide both a start and an end date, or neither.")
+    check_report_date_range(from_date, to_date)
     return from_date, to_date
 
 
