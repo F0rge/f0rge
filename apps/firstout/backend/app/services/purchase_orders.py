@@ -84,6 +84,13 @@ def _stamp_first(po: PurchaseOrder, field: str, when: datetime.datetime) -> None
         setattr(po, field, when)
 
 
+INBOUND_STATUSES = (
+    PurchaseOrderStatus.ON_WATER,
+    PurchaseOrderStatus.LANDED,
+    PurchaseOrderStatus.RECEIVED,
+)
+
+
 class PurchaseOrderService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
@@ -114,6 +121,11 @@ class PurchaseOrderService:
             items=[self._to_list_item(po) for po in orders],
             total=total,
         )
+
+    async def list_inbound(self) -> list[PurchaseOrderListItem]:
+        """On the water, landed or received, without imported history: the Receive page."""
+        orders = await self.crud.list_all(statuses=INBOUND_STATUSES, include_imported=False)
+        return [self._to_list_item(po) for po in orders]
 
     async def get(self, po_id: uuid.UUID) -> PurchaseOrderResponse:
         po = await self._get_po_or_404(po_id)

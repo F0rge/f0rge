@@ -35,9 +35,21 @@ class DeliveryCRUD(BaseCRUD):
             )
         ).scalar_one_or_none()
 
+    def _list_options(self) -> tuple:
+        """What a list item reads: the source document's number and customer, and the location."""
+        return (
+            selectinload(Delivery.invoice).selectinload(TaxInvoice.customer),
+            selectinload(Delivery.layby).selectinload(Layby.customer),
+            selectinload(Delivery.sales_order).selectinload(SalesOrder.customer),
+            selectinload(Delivery.location),
+        )
+
     async def list_all(self) -> list[Delivery]:
+        """Every delivery, loaded for list items (no lines), newest first like ``list_page``."""
         result = await self.db.execute(
-            select(Delivery).options(*self._options()).order_by(Delivery.created_at.desc())
+            select(Delivery)
+            .options(*self._list_options())
+            .order_by(Delivery.created_at.desc(), Delivery.delivery_number.desc())
         )
         return list(result.scalars().all())
 
@@ -82,12 +94,7 @@ class DeliveryCRUD(BaseCRUD):
 
         stmt = (
             select(Delivery)
-            .options(
-                selectinload(Delivery.invoice).selectinload(TaxInvoice.customer),
-                selectinload(Delivery.layby).selectinload(Layby.customer),
-                selectinload(Delivery.sales_order).selectinload(SalesOrder.customer),
-                selectinload(Delivery.location),
-            )
+            .options(*self._list_options())
             .outerjoin(TaxInvoice, Delivery.invoice_id == TaxInvoice.id)
             .outerjoin(invoice_customer, TaxInvoice.customer_id == invoice_customer.id)
             .outerjoin(Layby, Delivery.layby_id == Layby.id)

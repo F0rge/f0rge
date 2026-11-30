@@ -19,24 +19,31 @@ from app.schemas.location import LocationResponse
 from app.schemas.record_workspace import (
     WorkspaceBlocked,
     WorkspaceCounts,
+    WorkspaceDeliveryRow,
     WorkspaceEligible,
+    WorkspaceInboundOrderRow,
+    WorkspacePickRow,
     WorkspacePreflight,
     WorkspacePreflightResponse,
     WorkspaceQuery,
     WorkspaceQueryResponse,
     WorkspaceSkuRow,
     WorkspaceStockLocation,
+    WorkspaceTransferRow,
 )
 from app.services.accounts import AccountService
 from app.services.bills import BillService
 from app.services.customers_crm import CustomersCrmService
 from app.services.customer_credit import CREDIT_OVERRIDE_KEYS
+from app.services.deliveries import DeliveriesService
 from app.services.invoices import InvoiceService
 from app.services.locations import LocationService
 from app.services.payments import PaymentService
 from app.services.permissions import PermissionService
+from app.services.picks import PickService
 from app.services.price_lists import PriceListService
 from app.services.proformas import ProformaService
+from app.services.purchase_orders import PurchaseOrderService
 from app.services.quotes import QuotesService
 from app.services.record_workspace_actions import blocked_reason, validate_patch
 from app.services.record_workspace_filters import archived, filter_rows, label, revision
@@ -54,6 +61,7 @@ from app.services.users import UserService
 from app.services.skus import SkuService
 from app.services.sku_archive import SkuArchiveService
 from app.services.stock_availability import StockAvailability
+from app.services.transfers import TransferService
 from f0rge_core.exceptions import NotFoundError, ValidationError
 
 
@@ -105,12 +113,35 @@ class RecordWorkspaceService:
             return await BillService(self.db).list_all()
         if resource == "invoices":
             return await InvoiceService(self.db).list_all()
+        # Warehouse rows reuse each list endpoint's service and mapping, so tenant scope and
+        # fields match GET /transfers, /picks, /deliveries and /purchase-orders exactly.
+        if resource == "transfers":
+            return [
+                WorkspaceTransferRow(**row.model_dump())
+                for row in await TransferService(self.db).list()
+            ]
+        if resource == "picks":
+            return [
+                WorkspacePickRow(**row.model_dump()) for row in await PickService(self.db).list()
+            ]
+        if resource == "deliveries":
+            return [
+                WorkspaceDeliveryRow(**row.model_dump())
+                for row in await DeliveriesService(self.db).list_all()
+            ]
+        if resource == "inbound-orders":
+            return [
+                WorkspaceInboundOrderRow(**row.model_dump())
+                for row in await PurchaseOrderService(self.db).list_inbound()
+            ]
         return await RepeatingInvoiceService(self.db).list()
 
     async def row(
         self, resource: str, record_id: uuid.UUID, actor: Optional[uuid.UUID] = None
     ) -> BaseModel:
         """Reload just the reviewed record, through its original response mapping."""
+        # ponytail: transfers, picks, deliveries and inbound-orders have no actions, so execute
+        # never reloads them; map them here with their first action.
         if resource == "skus":
             return await SkuService(self.db).get(record_id, actor)
         if resource == "customers":

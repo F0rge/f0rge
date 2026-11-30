@@ -14,7 +14,11 @@ export type WorkspaceResource =
   | "quotes"
   | "payments"
   | "bills"
-  | "invoices";
+  | "invoices"
+  | "transfers"
+  | "picks"
+  | "deliveries"
+  | "inbound-orders";
 export type WorkspaceValue = string | number | boolean | null;
 export type WorkspaceOperator =
   | "eq"

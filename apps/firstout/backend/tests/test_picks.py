@@ -8,6 +8,8 @@ from typing import Optional
 
 from httpx import AsyncClient
 from pypdf import PdfReader
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests.pdf_fixture import assert_pdf_openable
 
@@ -689,3 +691,47 @@ async def test_kit_sales_order_pick_explodes(
         json={"confirm_split": True},
     )
     assert confirmed.status_code == 200, confirmed.text
+
+
+async def test_pick_list_reads_stock_once_and_matches_each_pick(
+    owner_client: AsyncClient, async_engine: AsyncEngine
+) -> None:
+    kramerville_id = await _location_id_by_name(owner_client, "Kramerville")
+    kit = await _kit(
+        owner_client,
+        "PCK-LIST",
+        table_location_id=kramerville_id,
+        chair_location_id=kramerville_id,
+    )
+    statements: list[str] = []
+
+    def capture(_conn, _cursor, statement, *_args) -> None:
+        statements.append(statement)
+
+    async def listed() -> tuple[list[dict], int]:
+        statements.clear()
+        event.listen(async_engine.sync_engine, "before_cursor_execute", capture)
+        try:
+            response = await owner_client.get("/api/v1/picks")
+        finally:
+            event.remove(async_engine.sync_engine, "before_cursor_execute", capture)
+        assert response.status_code == 200, response.text
+        return response.json(), len(statements)
+
+    async def add_pick() -> None:
+        created = await owner_client.post(
+            "/api/v1/picks", json={"sku_id": kit["parent"]["id"], "qty": 1}
+        )
+        assert created.status_code == 201, created.text
+
+    await add_pick()
+    _, with_one = await listed()
+    for _ in range(3):
+        await add_pick()
+    picks, with_four = await listed()
+    assert len(picks) == 4 and all(len(pick["lines"]) == 2 for pick in picks)
+    # Stock is read once for the whole list, never per pick or per line.
+    assert with_four == with_one, statements
+    # The batched list equals the single-pick path, which reads stock per pick.
+    for pick in picks:
+        assert (await owner_client.get(f"/api/v1/picks/{pick['id']}")).json() == pick

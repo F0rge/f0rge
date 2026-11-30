@@ -12,6 +12,7 @@ import {
 import {
   readWorkspaceQuery,
   selectionContext,
+  workspaceActiveRecord,
   workspaceIdentity,
   workspaceSearch,
   workspaceStateForKey,
@@ -119,7 +120,9 @@ export function useWorkspace<T extends { id: string }>(
   const items = result.data?.items ?? [];
   const recordId = params.get("record");
   const requestedRecord = items.find((item) => item.id === recordId);
-  const active = requestedRecord ?? items[0];
+  const active = workspaceActiveRecord(items, recordId);
+  // `?record=` names a record the loaded page does not hold.
+  const missingRecord = Boolean(recordId && result.data && !requestedRecord);
   const focus = (id?: string) =>
     router.replace(`${pathname}?${withSkuPanelParams(workspaceSearch(query, id), params)}`, {
       scroll: false,
@@ -231,6 +234,7 @@ export function useWorkspace<T extends { id: string }>(
     items,
     active,
     requestedRecord,
+    missingRecord,
     focus,
     selected,
     selectedCount,

@@ -7,6 +7,7 @@ import {
   readWorkspaceQuery,
   selectionContext,
   quickFilterValue,
+  workspaceActiveRecord,
   workspaceIdentity,
   workspaceSearch,
   workspaceStateForKey,
@@ -89,6 +90,21 @@ describe("record workspace URL state", () => {
     ).toBe(false);
   });
 });
+describe("details pane record", () => {
+  const rows = [{ id: "a" }, { id: "b" }];
+
+  it("shows the named record, else the first row", () => {
+    expect(workspaceActiveRecord(rows, "b")).toEqual({ id: "b" });
+    expect(workspaceActiveRecord(rows, null)).toEqual({ id: "a" });
+    expect(workspaceActiveRecord([], null)).toBeUndefined();
+  });
+
+  it("selects nothing when the named record is not on this page", () => {
+    // Never the first row: its actions would act on a record nobody chose.
+    expect(workspaceActiveRecord(rows, "gone")).toBeUndefined();
+  });
+});
+
 describe("applied filter chips", () => {
   const id = "2700201e-335a-4357-a0b0-e6b0d67c6614";
   const supplier = {

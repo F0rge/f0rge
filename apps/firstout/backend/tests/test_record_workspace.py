@@ -31,6 +31,7 @@ from app.services.proformas import ProformaService
 from app.services.purchase_orders import PurchaseOrderService
 from app.services.record_workspace import RecordWorkspaceService
 from app.services.record_workspace_execute import RecordWorkspaceExecuteService
+from app.services.record_workspace_filters import _sort_scalar
 from app.services.record_workspace_tokens import issue_token, read_token
 from f0rge_db.crud import unit_of_work
 from f0rge_db.organisation import tenant_id_ctx
@@ -188,6 +189,46 @@ def test_short_dedicated_signing_key_is_rejected():
         Settings(_env_file=None, record_workspace_signing_key="too-short")
 
 
+async def test_timestamps_sort_by_time_and_filter_by_day(owner_client, async_db):
+    day = datetime.datetime(2026, 11, 30)
+    # Ascending ids run morning, afternoon, midday: a day-only sort key would tie and fall back
+    # to id order, so only a full-time sort gives afternoon, midday, morning.
+    hours = {"morning": 9, "afternoon": 15, "midday": 12}
+    async_db.add_all(
+        [
+            Customer(
+                id=uuid.UUID(int=index + 1),
+                name=f"Same day sort {name}",
+                updated_at=day + datetime.timedelta(hours=hour),
+            )
+            for index, (name, hour) in enumerate(hours.items())
+        ]
+        + [Customer(name="Same day sort yesterday", updated_at=day - datetime.timedelta(hours=1))]
+    )
+    await async_db.flush()
+    newest = await query(
+        owner_client, q="Same day sort", sort={"field": "updated_at", "direction": "desc"}
+    )
+    assert [row["name"] for row in newest["items"]] == [
+        "Same day sort afternoon",
+        "Same day sort midday",
+        "Same day sort morning",
+        "Same day sort yesterday",
+    ]
+    on_the_day = await query(
+        owner_client,
+        q="Same day sort",
+        filters=[{"field": "updated_at", "operator": "eq", "value": "2026-11-30"}],
+    )
+    assert on_the_day["total"] == 3
+    # Aware timestamps compare in UTC: 00:30+02:00 on the 1st is 22:30 UTC on the 30th.
+    late_utc = datetime.datetime(2026, 11, 30, 23, 30, tzinfo=datetime.timezone.utc)
+    early_sast = datetime.datetime(
+        2026, 12, 1, 0, 30, tzinfo=datetime.timezone(datetime.timedelta(hours=2))
+    )
+    assert _sort_scalar(early_sast, "date") < _sort_scalar(late_utc, "date")
+
+
 async def test_all_and_any_filter_conditions(owner_client):
     await customer(owner_client, "Workspace Alpha", payment_terms_days=10)
     await customer(owner_client, "Workspace Beta", payment_terms_days=20)
@@ -231,6 +272,10 @@ async def test_query_rejects_unapproved_fields_and_operators(owner_client, body)
         "payments",
         "bills",
         "invoices",
+        "transfers",
+        "picks",
+        "deliveries",
+        "inbound-orders",
     ],
 )
 async def test_every_workspace_resource_has_a_scoped_query(owner_client, resource):

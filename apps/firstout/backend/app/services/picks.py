@@ -25,7 +25,8 @@ from app.crud.transfer import TransferCRUD
 from app.crud.user import UserCRUD
 from app.models.delivery import DeliveryLine, DeliverySourceType
 from app.models.layby import LaybyStatus
-from app.models.location import LocationType
+from app.models.inventory import LocationStock
+from app.models.location import Location, LocationType
 from app.models.pick import Pick, PickAllocation, PickLine, PickSourceType, PickStatus
 from app.models.sales_order import SalesOrderStatus
 from app.models.sku_bom_line import SkuBomLine
@@ -170,7 +171,11 @@ class PickService:
             rows = await self.crud.list_all()
         else:
             rows = await self.crud.list_by_source_type(source_type)
-        return [await self._to_response(row) for row in rows]
+        # One stock read for every pick's SKUs, instead of several per pick and per line.
+        snapshot = await self._stock_snapshot(
+            list({line.sku_id for row in rows for line in row.lines})
+        )
+        return [await self._to_response(row, snapshot) for row in rows]
 
     async def get(self, pick_id: uuid.UUID) -> PickResponse:
         return await self._to_response(await self._get_or_404(pick_id))
@@ -665,10 +670,16 @@ class PickService:
         )
         return bool(settings.always_prefer_warehouse), parse_pick_priority(settings.pick_priority)
 
-    async def _stock_rows(self, sku_ids: list[uuid.UUID]) -> list[LocationStockRow]:
+    async def _stock_snapshot(self, sku_ids: list[uuid.UUID]) -> "_StockSnapshot":
         locations = await self.location_crud.list_all()
         stocks = await self.location_stock_crud.list_for_sku_ids(sku_ids)
-        by_key = {(row.sku_id, row.location_id): row for row in stocks}
+        return locations, {(row.sku_id, row.location_id): row for row in stocks}
+
+    async def _stock_rows(
+        self, sku_ids: list[uuid.UUID], snapshot: Optional["_StockSnapshot"] = None
+    ) -> list[LocationStockRow]:
+        """Every location × SKU; ``snapshot`` must cover ``sku_ids`` when given."""
+        locations, by_key = snapshot or await self._stock_snapshot(sku_ids)
         rows: list[LocationStockRow] = []
         for location in locations:
             for sku_id in sku_ids:
@@ -707,11 +718,11 @@ class PickService:
             raise ConflictError("Location is archived")
         return location
 
-    async def _needs_confirm(self, pick: Pick) -> bool:
+    async def _needs_confirm(self, pick: Pick, snapshot: Optional["_StockSnapshot"] = None) -> bool:
         needs = [
             ComponentNeed(sku_id=line.sku_id, qty_needed=line.qty_needed) for line in pick.lines
         ]
-        stocks = await self._stock_rows([line.sku_id for line in pick.lines])
+        stocks = await self._stock_rows([line.sku_id for line in pick.lines], snapshot)
         allocs = [
             SuggestedAllocation(sku_id=line.sku_id, location_id=item.location_id, qty=item.qty)
             for line in pick.lines
@@ -723,10 +734,11 @@ class PickService:
         self,
         sku_id: uuid.UUID,
         qty_by_location: dict[uuid.UUID, int],
+        snapshot: Optional["_StockSnapshot"] = None,
     ) -> list:
         from app.schemas.pick import PickAllocationResponse
 
-        stocks = {row.location_id: row for row in await self._stock_rows([sku_id])}
+        stocks = {row.location_id: row for row in await self._stock_rows([sku_id], snapshot)}
         cells = []
         for location_id, stock in stocks.items():
             if stock.is_archived:
@@ -769,10 +781,12 @@ class PickService:
             raise NotFoundError("Pick not found")
         return pick
 
-    async def _to_response(self, pick: Pick) -> PickResponse:
+    async def _to_response(
+        self, pick: Pick, snapshot: Optional["_StockSnapshot"] = None
+    ) -> PickResponse:
         from app.schemas.pick import PickLineResponse
 
-        needs_confirm = await self._needs_confirm(pick) if pick.lines else False
+        needs_confirm = await self._needs_confirm(pick, snapshot) if pick.lines else False
         lines = []
         for line in pick.lines:
             allocated = sum(item.qty for item in line.allocations)
@@ -785,7 +799,9 @@ class PickService:
                     qty_needed=line.qty_needed,
                     qty_allocated=allocated,
                     qty_short=max(line.qty_needed - allocated, 0),
-                    allocations=await self._allocation_cells(line.sku_id, qty_by_location),
+                    allocations=await self._allocation_cells(
+                        line.sku_id, qty_by_location, snapshot
+                    ),
                 )
             )
         return PickResponse(
@@ -808,6 +824,10 @@ class PickService:
             created_at=pick.created_at,
             updated_at=pick.updated_at,
         )
+
+
+# Locations and stock rows keyed by (sku_id, location_id), read once for a list of picks.
+_StockSnapshot = tuple[list[Location], dict[tuple[uuid.UUID, uuid.UUID], LocationStock]]
 
 
 class _PickOrigin:

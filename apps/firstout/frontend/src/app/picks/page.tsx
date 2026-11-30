@@ -1,11 +1,8 @@
 "use client";
 
-import { ErrorNotice } from "@/components/error-notice";
-import { PageLoading } from "@/components/page-loading";
 import {
   Button,
   ComboBox,
-  DataTable,
   InlineNotification,
   Modal,
   NumberInput,
@@ -13,67 +10,147 @@ import {
   Table,
   TableBody,
   TableCell,
-  TableContainer,
   TableHead,
   TableHeader,
   TableRow,
   Tag,
 } from "@carbon/react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { SkuLink } from "@/components/sku-link";
 
+import { ErrorNotice } from "@/components/error-notice";
+import {
+  RecordDetail,
+  RecordDetails,
+  RecordWorkspace,
+  type RecordWorkspaceAdapter,
+} from "@/components/record-workspace";
+import { SkuLink } from "@/components/sku-link";
+import { usePageError } from "@/hooks/use-page-error";
 import {
   ApiError,
   canMutatePicks,
   createPick,
-  listPicks,
   previewPick,
   type PickPreview,
   type Sku,
+  type WorkspacePickRow,
 } from "@/lib/api";
-import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
+import { PICK_STATUS_LABELS, pickStatusTagType, type PickStatus } from "@/lib/picks";
 import { referenceQueries } from "@/lib/queries";
-import { PICK_STATUS_LABELS, pickStatusTagType } from "@/lib/picks";
+import { workspaceIdentity } from "@/lib/record-workspace";
+import { formatDateTime, pickQty } from "@/lib/warehouse";
 
-const TABLE_HEADERS = [
-  { key: "pick_number", header: "Pick" },
-  { key: "sku", header: "Item" },
-  { key: "qty", header: "Qty" },
-  { key: "status", header: "Status" },
-  { key: "created_at", header: "Created" },
-] as const;
+const SOURCE_LABELS: Record<WorkspacePickRow["source_type"], string> = {
+  till: "Till",
+  invoice: "Invoice",
+  layby: "Layby",
+  sales_order: "Sales order",
+};
 
 function skuItemToString(item: Sku | null): string {
   return item ? `${item.our_ref} — ${item.name}` : "";
 }
 
-function shouldFilterSku({
-  item,
-  itemToString,
-  inputValue,
-}: {
-  item: Sku;
-  itemToString?: (item: Sku | null) => string;
-  inputValue: string | null;
-}): boolean {
-  if (!inputValue) {
-    return true;
-  }
-  const haystack = (itemToString ?? skuItemToString)(item).toLowerCase();
-  return haystack.includes(inputValue.toLowerCase());
+function shouldFilterSku({ item, inputValue }: { item: Sku; inputValue: string | null }): boolean {
+  return !inputValue || skuItemToString(item).toLowerCase().includes(inputValue.toLowerCase());
 }
 
-function formatDateTime(iso: string): string {
-  if (!iso) {
-    return "—";
-  }
-  return new Date(iso).toLocaleString("en-ZA");
+function StatusTag({ status }: { status: PickStatus }) {
+  return <Tag type={pickStatusTagType(status)} size="sm">{PICK_STATUS_LABELS[status]}</Tag>;
 }
 
-function PicksPageContent() {
+// Staged is a pick's last step; staged and cancelled picks are Closed.
+const CLOSED: readonly PickStatus[] = ["staged", "cancelled"];
+const statusOptions = (closed: boolean) => (Object.keys(PICK_STATUS_LABELS) as PickStatus[])
+  .filter((status) => CLOSED.includes(status) === closed)
+  .map((value) => ({ value, label: PICK_STATUS_LABELS[value] }));
+
+const picksAdapter = (viewingClosed: boolean) => ({
+  resource: "picks",
+  title: "Picks",
+  singular: "pick",
+  breadcrumb: "Warehouse",
+  description: "Allocate kit components or reserved sales-order lines across locations.",
+  defaultSort: "-created_at",
+  lifecycle: { activeLabel: "To pick", archivedLabel: "Staged or cancelled" },
+  columns: [
+    { key: "number", label: "Pick", sortable: true, render: (item) => item.number },
+    { key: "item_label", label: "Item", sortable: true, render: (item) => item.item_label },
+    { key: "kit_qty", label: "Qty", numeric: true, render: (item) => pickQty(item) },
+    { key: "customer_name", label: "Customer", sortable: true, render: (item) => item.customer_name ?? "—" },
+    { key: "status", label: "Status", sortable: true, render: (item) => <StatusTag status={item.status} /> },
+    { key: "created_at", label: "Created", sortable: true, render: (item) => formatDateTime(item.created_at) },
+  ],
+  filters: [
+    {
+      key: "status", label: "Status", type: "enum", quick: true, allLabel: "All statuses",
+      options: statusOptions(viewingClosed),
+    },
+    {
+      key: "source_type", label: "Source", type: "enum", quick: true, allLabel: "All sources",
+      options: Object.entries(SOURCE_LABELS).map(([value, label]) => ({ value, label })),
+    },
+    { key: "customer_name", label: "Customer", type: "text", nullable: true },
+    { key: "created_at", label: "Created", type: "date" },
+  ],
+  actions: [],
+  getTitle: (item) => item.number,
+  getSubtitle: (item) => item.item_label,
+}) satisfies RecordWorkspaceAdapter<WorkspacePickRow>;
+
+function PickDetails({ pick }: { pick: WorkspacePickRow }) {
+  const context = { ids: pick.lines.map((line) => line.sku_id), label: pick.number };
+  return (
+    <Stack gap={5}>
+      <RecordDetails>
+        <RecordDetail label="Status"><StatusTag status={pick.status} /></RecordDetail>
+        <RecordDetail label="Item">
+          {pick.kit_sku_id ? (
+            <><SkuLink id={pick.kit_sku_id}>{pick.kit_sku_our_ref ?? "Kit"}</SkuLink> {pick.kit_sku_name}</>
+          ) : pick.item_label}
+        </RecordDetail>
+        <RecordDetail label="Qty">{pickQty(pick)}</RecordDetail>
+        <RecordDetail label="Customer">{pick.customer_name}</RecordDetail>
+        <RecordDetail label="Source">{SOURCE_LABELS[pick.source_type]}</RecordDetail>
+        <RecordDetail label="Created">{formatDateTime(pick.created_at)}</RecordDetail>
+        {pick.needs_confirm ? <RecordDetail label="Split">Splits across locations and needs confirmation</RecordDetail> : null}
+      </RecordDetails>
+      {pick.lines.length ? (
+        <Table size="sm" aria-label={`${pick.number} lines`}>
+          <TableHead>
+            <TableRow>
+              <TableHeader>Component</TableHeader>
+              <TableHeader>Needed</TableHeader>
+              <TableHeader>Allocated</TableHeader>
+              <TableHeader>Short</TableHeader>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {pick.lines.map((line) => (
+              <TableRow key={line.sku_id}>
+                <TableCell>
+                  <SkuLink id={line.sku_id} context={context}>{line.sku_our_ref}</SkuLink>
+                  <div className="firstout-muted-text">{line.sku_name}</div>
+                </TableCell>
+                <TableCell>{line.qty_needed}</TableCell>
+                <TableCell>{line.qty_allocated}</TableCell>
+                <TableCell>{line.qty_short || "—"}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      ) : null}
+      <div>
+        <Button size="sm" href={`/picks/${pick.id}`}>Open pick</Button>
+      </div>
+    </Stack>
+  );
+}
+
+function PicksContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuth();
@@ -84,25 +161,18 @@ function PicksPageContent() {
   const [qty, setQty] = useState<number | "">(1);
   const prefillConsumed = useRef(false);
 
-  const picksQuery = useQuery({ queryKey: ["picks"], queryFn: () => listPicks(), enabled: Boolean(user) });
-  const skusQuery = useQuery({ ...referenceQueries.skus, enabled: Boolean(user) });
-  const picks = useMemo(() => picksQuery.data ?? [], [picksQuery.data]);
-  const loading = picksQuery.isPending || skusQuery.isPending || picksQuery.isFetching || skusQuery.isFetching;
-  const loadFailure = picksQuery.error ?? skusQuery.error;
-  const { error, setError } = usePageError(loadFailure, "Failed to load picks.");
+  const skusQuery = useQuery({ ...referenceQueries.skus, enabled: Boolean(user) && createOpen });
+  const { error, setError } = usePageError(skusQuery.error, "Failed to load kits.");
   const kits = useMemo(() => (skusQuery.data ?? []).filter((sku) => sku.is_kit), [skusQuery.data]);
   const selectedSku = kits.find((sku) => sku.id === skuId) ?? null;
   const numericQty = typeof qty === "number" ? qty : 0;
 
+  // The till's kit-pick prompt links here with ?prefill_sku=&qty= (never ?sku=, which opens the SKU panel).
   useEffect(() => {
-    if (!canMutate || prefillConsumed.current) {
-      return;
-    }
+    if (!canMutate || prefillConsumed.current) return;
     const skuPrefill = searchParams.get("prefill_sku");
     const qtyPrefill = Number(searchParams.get("qty") ?? "");
-    if (!skuPrefill) {
-      return;
-    }
+    if (!skuPrefill) return;
     prefillConsumed.current = true;
     setSkuId(skuPrefill);
     setQty(Number.isFinite(qtyPrefill) && qtyPrefill > 0 ? qtyPrefill : 1);
@@ -123,27 +193,8 @@ function PicksPageContent() {
   });
   const preview: PickPreview | null = previewEnabled && !previewQuery.isError ? previewQuery.data ?? null : null;
 
-  const pickById = useMemo(
-    () => Object.fromEntries(picks.map((entry) => [entry.id, entry])),
-    [picks],
-  );
-
-  const rows = picks
-    .slice()
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map((entry) => ({
-      id: entry.id,
-      pick_number: entry.pick_number || entry.id,
-      sku: entry.sku_our_ref || entry.sku_id,
-      qty: String(entry.qty),
-      status: entry.status,
-      created_at: formatDateTime(entry.created_at),
-    }));
-
   async function handleCreate() {
-    if (!canMutate || !skuId || numericQty < 1) {
-      return;
-    }
+    if (!canMutate || !skuId || numericQty < 1) return;
     setSaving(true);
     setError(null);
     try {
@@ -161,79 +212,13 @@ function PicksPageContent() {
 
   return (
     <Stack gap={6}>
-      <div className="firstout-page-header">
-        <div>
-          <h1 className="cds--type-productive-heading-04">Picks</h1>
-          <p className="cds--type-body-01">
-            Allocate kit components or reserved sales-order lines across locations.
-          </p>
-        </div>
-        {canMutate ? <Button onClick={() => { setError(null); setCreateOpen(true); }}>New pick</Button> : null}
-      </div>
-
       <ErrorNotice error={error} onClose={() => setError(null)} />
-
-      {loading ? (
-        <PicksLoading />
-      ) : picks.length === 0 ? (
-        <InlineNotification
-          kind="info"
-          title="No picks"
-          subtitle="No kit picks have been created yet."
-          hideCloseButton
-          lowContrast
-        />
-      ) : (
-        <DataTable rows={rows} headers={[...TABLE_HEADERS]}>
-          {({ rows: tableRows, headers, getTableProps, getHeaderProps, getRowProps }) => (
-            <TableContainer title="Picks" description="Kit component allocations">
-              <Table {...getTableProps()}>
-                <TableHead>
-                  <TableRow>
-                    {headers.map((header) => (
-                      <TableHeader {...getHeaderProps({ header })} key={header.key}>
-                        {header.header}
-                      </TableHeader>
-                    ))}
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {tableRows.map((row) => {
-                    const entry = pickById[row.id];
-                    return (
-                      <TableRow
-                        {...getRowProps({ row })}
-                        key={row.id}
-                        onClick={() => router.push(`/picks/${row.id}`)}
-                      >
-                        {row.cells.map((cell) => (
-                          <TableCell key={cell.id}>
-                            {cell.info.header === "status" && entry ? (
-                              <Tag type={pickStatusTagType(entry.status)} size="sm">
-                                {PICK_STATUS_LABELS[entry.status]}
-                              </Tag>
-                            ) : cell.info.header === "sku" && entry ? (
-                              <>
-                                <SkuLink id={entry.sku_id}>{entry.sku_our_ref || entry.sku_id}</SkuLink>
-                                {entry.sku_name ? (
-                                  <div className="firstout-muted-text">{entry.sku_name}</div>
-                                ) : null}
-                              </>
-                            ) : (
-                              cell.value
-                            )}
-                          </TableCell>
-                        ))}
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          )}
-        </DataTable>
-      )}
-
+      <RecordWorkspace<WorkspacePickRow>
+        adapter={picksAdapter(searchParams.get("lifecycle") === "archived")}
+        onCreate={canMutate ? () => { setError(null); setCreateOpen(true); } : undefined}
+        createLabel="New pick"
+        renderDetails={(item) => <PickDetails pick={item} />}
+      />
       <Modal
         open={createOpen}
         modalHeading="New pick"
@@ -288,30 +273,11 @@ function PicksPageContent() {
   );
 }
 
-function PicksLoading({ route = false }: { route?: boolean }) {
-  const table = (
-    <PageLoading
-      label="Loading picks…"
-      title="Picks"
-      description="Kit component allocations"
-      columns={TABLE_HEADERS.map(({ header }) => header)}
-    />
-  );
-  return route ? (
-    <Stack gap={6}>
-      <div>
-        <h1 className="cds--type-productive-heading-04">Picks</h1>
-        <p className="cds--type-body-01">Allocate kit components or reserved sales-order lines across locations.</p>
-      </div>
-      {table}
-    </Stack>
-  ) : table;
-}
-
 export default function PicksPage() {
+  const { user } = useAuth();
   return (
-    <Suspense fallback={<PicksLoading route />}>
-      <PicksPageContent />
+    <Suspense>
+      <PicksContent key={workspaceIdentity(user)} />
     </Suspense>
   );
 }

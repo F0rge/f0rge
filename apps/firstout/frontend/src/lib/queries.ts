@@ -37,6 +37,12 @@ const REFERENCE_STALE_MS = 30_000;
 /** Pass to `useQuery`, `useQueries` or `queryClient.fetchQuery`. */
 export const referenceQueries = {
   skus: queryOptions({ queryKey: queryKeys.skus, queryFn: () => listSkus(), staleTime: REFERENCE_STALE_MS }),
+  /** Archived SKUs too: older documents (purchase orders, transfers) still name them. */
+  allSkus: queryOptions({
+    queryKey: [...queryKeys.skus, { lifecycle: "all" }],
+    queryFn: () => listSkus({ lifecycle: "all" }),
+    staleTime: REFERENCE_STALE_MS,
+  }),
   customers: queryOptions({ queryKey: queryKeys.customers, queryFn: () => listCustomers(), staleTime: REFERENCE_STALE_MS }),
   priceLists: queryOptions({ queryKey: queryKeys.priceLists, queryFn: listPriceLists, staleTime: REFERENCE_STALE_MS }),
   settings: queryOptions({ queryKey: queryKeys.settings, queryFn: getSettings, staleTime: REFERENCE_STALE_MS }),

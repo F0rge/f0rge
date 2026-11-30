@@ -4,21 +4,33 @@ import uuid
 from decimal import Decimal
 from typing import Annotated, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, PlainSerializer, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    PlainSerializer,
+    computed_field,
+    model_validator,
+)
 
 from app.schemas.account import AccountResponse
 from app.schemas.bill import BillListItem
 from app.schemas.customer_crm import CustomerCrmResponse
+from app.schemas.delivery import DeliveryListItem
 from app.schemas.invoice import InvoiceListItem
 from app.schemas.location import LocationResponse
 from app.schemas.payment import PaymentResponse
+from app.schemas.pick import PickResponse
 from app.schemas.price_list import PriceListResponse
 from app.schemas.proforma import ProformaResponse
+from app.schemas.purchase_order import PurchaseOrderListItem
 from app.schemas.quantity import quantity_text
 from app.schemas.quote import QuoteListItem
 from app.schemas.repeating_invoice import RepeatingInvoiceResponse
 from app.schemas.role import RoleResponse
 from app.schemas.supplier import SupplierResponse
+from app.schemas.transfer import TransferResponse
 from app.schemas.user import UserResponse
 from app.schemas.sku import SkuResponse
 
@@ -37,6 +49,10 @@ WorkspaceResource = Literal[
     "payments",
     "bills",
     "invoices",
+    "transfers",
+    "picks",
+    "deliveries",
+    "inbound-orders",
 ]
 WorkspaceAction = Literal[
     "edit",
@@ -75,6 +91,68 @@ class WorkspaceSkuRow(SkuResponse):
     stock_locations: list[WorkspaceStockLocation]
 
 
+# Warehouse rows: the list endpoints' own response models plus values derived from them, so a
+# workspace row never carries more than GET /transfers, /picks, /deliveries or /purchase-orders.
+class WorkspaceTransferRow(TransferResponse):
+    @computed_field
+    @property
+    def line_count(self) -> int:
+        return len(self.lines)
+
+    @computed_field
+    @property
+    def total_qty(self) -> WorkspaceStockQuantity:
+        return sum((line.qty_dispatched for line in self.lines), Decimal(0))
+
+    @computed_field
+    @property
+    def is_closed(self) -> bool:
+        return self.status.value in {"received", "cancelled"}
+
+
+class WorkspacePickRow(PickResponse):
+    @computed_field
+    @property
+    def is_closed(self) -> bool:
+        # Staged is a pick's last step (picks.py _mark_staged); cancelled ends it too.
+        return self.status.value in {"staged", "cancelled"}
+
+    @computed_field
+    @property
+    def item_label(self) -> str:
+        if self.kit_sku_our_ref:
+            return f"{self.kit_sku_our_ref} — {self.kit_sku_name}"
+        if not self.lines:
+            return self.number
+        # A non-kit sales-order pick has one line; a till-invoice pick may have several.
+        first = min(self.lines, key=lambda line: line.sku_our_ref)
+        more = f" +{len(self.lines) - 1} more" if len(self.lines) > 1 else ""
+        return f"{first.sku_our_ref} — {first.sku_name}{more}"
+
+
+class WorkspaceDeliveryRow(DeliveryListItem):
+    @computed_field
+    @property
+    def is_closed(self) -> bool:
+        return self.status.value in {"delivered", "cancelled"}
+
+    @computed_field
+    @property
+    def source_number(self) -> Optional[str]:
+        return {
+            "invoice": self.invoice_number,
+            "layby": self.layby_number,
+            "sales_order": self.so_number,
+        }.get(self.source_type.value)
+
+
+class WorkspaceInboundOrderRow(PurchaseOrderListItem):
+    @computed_field
+    @property
+    def is_received(self) -> bool:
+        return self.status == "received"
+
+
 WorkspaceRow = Union[
     WorkspaceSkuRow,
     CustomerCrmResponse,
@@ -90,6 +168,10 @@ WorkspaceRow = Union[
     PaymentResponse,
     BillListItem,
     InvoiceListItem,
+    WorkspaceTransferRow,
+    WorkspacePickRow,
+    WorkspaceDeliveryRow,
+    WorkspaceInboundOrderRow,
 ]
 
 

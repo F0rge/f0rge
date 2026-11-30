@@ -838,6 +838,9 @@ export type PurchaseOrderListItem = WithLiteral<
 
 export type PurchaseOrder = WithLiteral<Schema["PurchaseOrderResponse"], "status", PurchaseOrderStatus>;
 
+/** An `inbound-orders` workspace row: a PO on water or landed, or received. */
+export type WorkspaceInboundOrderRow = WithLiteral<Schema["WorkspaceInboundOrderRow"], "status", PurchaseOrderStatus>;
+
 export type CreatePoLinePayload = Schema["PoLineCreate"];
 
 export type CreatePurchaseOrderPayload = Schema["PurchaseOrderCreate"];
@@ -1053,6 +1056,9 @@ export type TransferLine = Schema["TransferLineResponse"];
 
 export type Transfer = Schema["TransferResponse"];
 
+/** A `transfers` workspace row: open while draft or in transit. */
+export type WorkspaceTransferRow = Schema["WorkspaceTransferRow"];
+
 export type TransferLinePayload = Schema["TransferLineCreate"];
 
 export type CreateTransferPayload = Schema["TransferCreate"];
@@ -1131,6 +1137,9 @@ export function cancelTransfer(id: string): Promise<Transfer> {
 export async function downloadTransferPdf(id: string, transferNumber: string): Promise<void> {
   await downloadApiFile(`/api/v1/transfers/${id}/pdf`, `${transferNumber}.pdf`);
 }
+
+/** A `picks` workspace row: the raw pick response (not normalised); `is_closed` drives Open / Closed. */
+export type WorkspacePickRow = Schema["WorkspacePickRow"];
 
 export function listPicks(sourceType?: string): Promise<PickDocument[]> {
   const query = sourceType ? `?source_type=${encodeURIComponent(sourceType)}` : "";
@@ -3155,6 +3164,9 @@ export type DeliverySourceType = Schema["DeliverySourceType"];
 export type DeliveryLine = Schema["DeliveryLineResponse"];
 
 export type DeliveryListItem = Schema["DeliveryListItem"];
+
+/** A `deliveries` workspace row: closed once delivered or cancelled. */
+export type WorkspaceDeliveryRow = Schema["WorkspaceDeliveryRow"];
 
 export type Delivery = Schema["DeliveryResponse"];
 
