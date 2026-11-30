@@ -33,12 +33,11 @@ struct ReviewList: View {
     }
 }
 
-/// The editor: transcript with highlighted doubts, comments, and the photo inspector.
+/// The editor: transcript with highlighted doubts and comments. The photo is the trailing pane (`TrailingPane`).
 struct ReviewDetail: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
         Group {
             if let session = model.session {
                 ReviewEditor(session: session)
@@ -57,12 +56,6 @@ struct ReviewDetail: View {
         }
         .background(Primer.canvasDefault)
         .toolbar { ReviewToolbar() }
-        .inspector(isPresented: $model.inspectorShown) {
-            Group {
-                if let session = model.session { PhotoInspector(session: session) } else { StateView(kind: .empty("photo", "No page")) }
-            }
-            .inspectorColumnWidth(min: 240, ideal: 300, max: 560)
-        }
     }
 }
 

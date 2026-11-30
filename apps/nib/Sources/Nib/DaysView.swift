@@ -36,7 +36,6 @@ struct DayDetail: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
         let doc = model.days.first { $0.id == model.selectedDayID }
         Group {
             if let doc {
@@ -60,12 +59,6 @@ struct DayDetail: View {
                 Button { model.inspectorShown.toggle() } label: { Image(systemName: "sidebar.trailing") }
                     .help("Show Comments ⌥⌘I").accessibilityLabel(model.inspectorShown ? "Hide comments" : "Show comments")
             }
-        }
-        .inspector(isPresented: $model.inspectorShown) {
-            Group {
-                if let doc { DayComments(doc: doc) } else { Primer.canvasDefault }
-            }
-            .inspectorColumnWidth(min: 220, ideal: 280, max: 440)
         }
     }
 }

@@ -1,78 +1,149 @@
 import NibCore
 import SwiftUI
 
-/// Sidebar, list and detail. Sections without a list use two columns.
+/// Sidebar | list | detail | photo, in Nib's own panes (`Panes.swift`). Sections without a list skip it; the photo
+/// pane (Review's photo, Days' comments) is the trailing pane.
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.undoManager) private var undoManager
     @SceneStorage("sidebarShown") private var sidebarStored = true
     @SceneStorage("listShown") private var listStored = true
     @SceneStorage("inspectorShown") private var inspectorStored = true
+    @AppStorage("pane.sidebar") private var sidebarWidth = Double(Pane.sidebarIdeal)
+    @AppStorage("pane.list") private var listWidth = Double(Pane.listIdeal)
+    /// The photo pane's share of the detail plus photo area.
+    @AppStorage("pane.photo") private var photoShare = Pane.photoIdeal
+    /// The pane being dragged and its proposed width; stored when the drag ends.
+    @State private var drag: (pane: Pane, width: CGFloat)?
 
     var body: some View {
-        @Bindable var model = model
-        // macOS titles a three-column window from the content column (as Mail does), so the list column carries
-        // the page or day title; Detail carries it too for when the list is hidden and for two-column sections.
-        Group {
-            if model.section.hasList {
-                NavigationSplitView(columnVisibility: threeColumns) {
-                    Sidebar().navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
-                } content: {
-                    ListColumn().windowTitle().navigationSplitViewColumnWidth(min: 200, ideal: 250, max: 380)
-                } detail: {
-                    Detail().windowTitle().detailToolbar()
+        GeometryReader { geo in panes(geo.size) }
+            // Runs up under the toolbar, so the band above every pane is one colour.
+            .background(Primer.canvasDefault)
+            .windowTitle()
+            .detailToolbar()
+            .animation(.easeInOut(duration: 0.2), value: [model.sidebarShown, model.listShown, model.inspectorShown])
+            .onAppear {
+                model.sidebarShown = sidebarStored
+                model.listShown = listStored
+                model.inspectorShown = inspectorStored
+                model.undoManager = undoManager
+            }
+            .onChange(of: model.sidebarShown) { _, v in sidebarStored = v }
+            .onChange(of: model.listShown) { _, v in listStored = v }
+            .onChange(of: model.inspectorShown) { _, v in inspectorStored = v }
+            .task {
+                #if DEBUG
+                Task { await DebugSnapshot.runIfRequested(model) }
+                #endif
+                await model.start()
+            }
+            .alert("Something went wrong", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
+                Button("OK") { model.error = nil }
+            } message: {
+                Text(model.error ?? "")
+            }
+            .sheet(isPresented: Binding(get: { model.splitPageID != nil }, set: { if !$0 { model.splitPageID = nil } })) {
+                if let id = model.splitPageID { SplitSheet(pageID: id) }
+            }
+    }
+
+    private func panes(_ size: CGSize) -> some View {
+        let sidebar = model.sidebarShown ? width(.sidebar, stored: CGFloat(sidebarWidth), in: Pane.sidebarRange) : nil
+        let list = model.listShown && model.section.hasList ? width(.list, stored: CGFloat(listWidth), in: Pane.listRange) : nil
+        let hasPhoto = model.inspectorShown && model.section.hasPhotoPane
+        let area = max(size.width - (sidebar.map { $0 + 1 } ?? 0) - (list.map { $0 + 1 } ?? 0) - (hasPhoto ? 1 : 0), 0)
+        let photoRange = Pane.photoRange(in: area)
+        let photo = hasPhoto ? width(.photo, stored: CGFloat(photoShare) * area, in: photoRange) : nil
+        return HStack(spacing: 0) {
+            if let sidebar {
+                Sidebar().frame(width: sidebar).clipped()
+                divider(.sidebar, "Resize sidebar", width: sidebar, range: Pane.sidebarRange, ideal: Pane.sidebarIdeal, area: area)
+            }
+            if let list {
+                ListColumn().frame(width: list).clipped()
+                divider(.list, "Resize list", width: list, range: Pane.listRange, ideal: Pane.listIdeal, area: area)
+            }
+            Detail().frame(maxWidth: .infinity)
+            if let photo {
+                divider(.photo, model.section == .review ? "Resize photo" : "Resize comments", width: photo, range: photoRange,
+                        ideal: area * Pane.photoIdeal, area: area, sign: -1)
+                TrailingPane().frame(width: photo).clipped()
+            }
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    /// The pane's width: the drag's proposal (0 while it would collapse) or the stored width, within its limits.
+    private func width(_ pane: Pane, stored: CGFloat, in range: ClosedRange<CGFloat>) -> CGFloat {
+        guard let drag, drag.pane == pane else { return stored.clamped(to: range) }
+        return Pane.collapses(drag.width, in: range) ? 0 : drag.width.clamped(to: range)
+    }
+
+    private func divider(_ pane: Pane, _ label: String, width: CGFloat, range: ClosedRange<CGFloat>, ideal: CGFloat,
+                         area: CGFloat, sign: CGFloat = 1) -> some View {
+        PaneDivider(label: label, width: width, sign: sign) { proposed in
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { drag = (pane, proposed) }
+        } onEnd: {
+            guard let proposed = drag?.width else { return }
+            if Pane.collapses(proposed, in: range) {
+                // The pane is already drawn at 0; hide it without the collapse animation, keeping its width for next time.
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) {
+                    switch pane {
+                    case .sidebar: model.sidebarShown = false
+                    case .list: model.listShown = false
+                    case .photo: model.inspectorShown = false
+                    }
+                    drag = nil
                 }
             } else {
-                NavigationSplitView(columnVisibility: twoColumns) {
-                    Sidebar().navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
-                } detail: {
-                    Detail().windowTitle().detailToolbar()
-                }
+                store(pane, proposed.clamped(to: range), area: area)
+                drag = nil
             }
-        }
-        .animation(.easeInOut(duration: 0.2), value: model.inspectorShown)
-        .onAppear {
-            model.sidebarShown = sidebarStored
-            model.listShown = listStored
-            model.inspectorShown = inspectorStored
-            model.undoManager = undoManager
-        }
-        .onChange(of: model.sidebarShown) { _, v in sidebarStored = v }
-        .onChange(of: model.listShown) { _, v in listStored = v }
-        .onChange(of: model.inspectorShown) { _, v in inspectorStored = v }
-        .task {
-            #if DEBUG
-            Task { await DebugSnapshot.runIfRequested(model) }
-            #endif
-            await model.start()
-        }
-        .alert("Something went wrong", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
-            Button("OK") { model.error = nil }
-        } message: {
-            Text(model.error ?? "")
-        }
-        .sheet(isPresented: Binding(get: { model.splitPageID != nil }, set: { if !$0 { model.splitPageID = nil } })) {
-            if let id = model.splitPageID { SplitSheet(pageID: id) }
+        } onReset: {
+            store(pane, ideal, area: area)
+        } onAdjust: { delta in
+            store(pane, (width + delta).clamped(to: range), area: area)
         }
     }
 
-    /// NavigationSplitView cannot show sidebar + detail without the list, so hiding the list hides both.
-    private var threeColumns: Binding<NavigationSplitViewVisibility> {
-        Binding(get: {
-            !model.listShown ? .detailOnly : model.sidebarShown ? .all : .doubleColumn
-        }, set: { v in
-            switch v {
-            case .all: model.sidebarShown = true; model.listShown = true
-            case .doubleColumn: model.sidebarShown = false; model.listShown = true
-            case .detailOnly: model.sidebarShown = false; model.listShown = false
-            default: break
-            }
-        })
+    private func store(_ pane: Pane, _ width: CGFloat, area: CGFloat) {
+        switch pane {
+        case .sidebar: sidebarWidth = Double(width)
+        case .list: listWidth = Double(width)
+        case .photo: photoShare = area > 0 ? Double(width / area) : Pane.photoIdeal
+        }
     }
+}
 
-    private var twoColumns: Binding<NavigationSplitViewVisibility> {
-        Binding(get: { model.sidebarShown ? .all : .detailOnly },
-                set: { model.sidebarShown = $0 != .detailOnly })
+/// The trailing pane: the page photo in Review, the day's comments in Days.
+struct TrailingPane: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        switch model.section {
+        case .review:
+            if let session = model.session { PhotoInspector(session: session) } else {
+                StateView(kind: .empty("photo", "No page")).background(Primer.canvasDefault)
+            }
+        case .days, .notebook:
+            if let doc = model.days.first(where: { $0.id == model.selectedDayID }) { DayComments(doc: doc) } else { Primer.canvasDefault }
+        default:
+            EmptyView()
+        }
+    }
+}
+
+extension Section {
+    /// Sections with the trailing photo (or comments) pane.
+    var hasPhotoPane: Bool {
+        switch self {
+        case .review, .days, .notebook: true
+        default: false
+        }
     }
 }
 
@@ -114,7 +185,7 @@ struct Sidebar: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Primer.canvasSubtle)
+        .background(Primer.canvasSubtle, ignoresSafeAreaEdges: [])
         .focusable()
         .focused($focused)
         .focusEffectDisabled()
@@ -261,7 +332,7 @@ extension AppModel {
 extension View {
     func windowTitle() -> some View { modifier(WindowTitle()) }
 
-    /// No toolbar backdrop over the detail: it drew an empty grey band above the page. The list column has none either.
+    /// No toolbar backdrop: it drew an empty grey band above the panes.
     func detailToolbar() -> some View { toolbarBackground(.hidden, for: .windowToolbar) }
 }
 

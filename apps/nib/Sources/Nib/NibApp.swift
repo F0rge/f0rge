@@ -40,22 +40,18 @@ struct NibApp: App {
     }
 }
 
-/// View menu: sidebar, list and photo toggles. SidebarCommands is not used: it could not see the split view's
-/// state and stayed a disabled "Show Sidebar". NavigationSplitView cannot show the sidebar without the list,
-/// so showing the sidebar shows the list, and hiding the list hides both.
+/// View menu: sidebar, list and photo toggles. SidebarCommands is not used: Nib draws its own panes.
 struct PaneMenuItems: View {
     let model: AppModel
     var body: some View {
-        let sidebar = model.sidebarShown && (model.listShown || !model.section.hasList)
-        Button(sidebar ? "Hide Sidebar" : "Show Sidebar") {
-            if sidebar { model.sidebarShown = false } else { model.sidebarShown = true; model.listShown = true }
-        }
-        .keyboardShortcut("s", modifiers: [.control, .command])
-        Button(!model.listShown ? "Show List" : sidebar ? "Hide Sidebar and List" : "Hide List") { model.listShown.toggle() }
+        Button(model.sidebarShown ? "Hide Sidebar" : "Show Sidebar") { model.sidebarShown.toggle() }
+            .keyboardShortcut("s", modifiers: [.control, .command])
+        Button(model.listShown ? "Hide List" : "Show List") { model.listShown.toggle() }
             .keyboardShortcut("l", modifiers: [.control, .command])
             .disabled(!model.section.hasList)
         Button(model.inspectorShown ? "Hide Photo" : "Show Photo") { model.inspectorShown.toggle() }
             .keyboardShortcut("i", modifiers: [.option, .command])
+            .disabled(!model.section.hasPhotoPane)
     }
 }
 
