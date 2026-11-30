@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { Clock, Mail, MapPin, Phone } from "lucide-react";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@f0rge/ui";
 import { StorefrontMotion } from "@/components/storefront-motion";
 import { CategoryTiles } from "@/components/category-tiles";
 import { HomepageHero, type FeaturedPiece } from "@/components/homepage-hero";
+import { PublicEmailLink } from "@/components/public-email-link";
 import { COLLECTION_ADDRESS, DELIVERY_DESCRIPTION } from "@/lib/checkout-fulfillment";
 import { homepageStructuredData } from "@/lib/homepage-structured-data";
 import { listStoreProducts, productPath, type StoreProduct } from "@/lib/medusa";
@@ -83,7 +85,7 @@ function availableFeaturedPieces(products: StoreProduct[]): FeaturedPiece[] {
   });
 }
 
-const faqs: { question: string; answer: string; returnPolicy?: true }[] = [
+const faqs: { question: string; answer: ReactNode; returnPolicy?: true }[] = [
   {
     question: "Where is your showroom?",
     answer: `${SHOWROOM.address}. ${SHOWROOM.note} We are open ${SHOWROOM.hours.map((row) => `${row.days} ${row.time}`).join(", ")}.`,
@@ -112,7 +114,7 @@ const faqs: { question: string; answer: string; returnPolicy?: true }[] = [
   },
   {
     question: "How do I contact you?",
-    answer: `Call ${SHOWROOM.phones.map((phone) => phone.number).join(" or ")}, or email ${SHOWROOM.email}.`,
+    answer: <>Call {SHOWROOM.phones.map((phone) => phone.number).join(" or ")}, or email <PublicEmailLink address={SHOWROOM.email} />.</>,
   },
 ];
 
@@ -155,7 +157,7 @@ function VisitShowroom() {
           <div>
             <h3 className="mb-1 font-medium">Email</h3>
             <p className="text-sm text-primary-foreground/80">For questions about a piece or an order.</p>
-            <p className="mt-1 text-sm font-medium break-all">{SHOWROOM.email}</p>
+            <p className="mt-1 text-sm font-medium"><PublicEmailLink address={SHOWROOM.email} /></p>
           </div>
         </div>
       </div>

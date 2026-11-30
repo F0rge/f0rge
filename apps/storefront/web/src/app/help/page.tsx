@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Ban, CalendarClock, Clock, Mail, MapPin, PackageX, Phone, Receipt, RefreshCw, Store, Truck, Undo2, type LucideIcon } from "lucide-react";
+import { PublicEmailLink } from "@/components/public-email-link";
 import { COLLECTION_ADDRESS, COLLECTION_INSTRUCTIONS, DELIVERY_DESCRIPTION } from "@/lib/checkout-fulfillment";
 import { POLICY_DRAFT_NOTICE, RETURNS_SUMMARY, currentCustomerPolicies } from "@/lib/customer-policies";
 import { SHOWROOM } from "@/lib/showroom";
@@ -105,7 +106,7 @@ export default function HelpPage() {
           <div className="min-w-0">
             <h3 className="font-semibold">Email</h3>
             <p className="mt-1 text-sm text-muted-foreground">For questions about a piece or an order.</p>
-            <p className="mt-1 text-sm font-medium break-all">{SHOWROOM.email}</p>
+            <p className="mt-1 text-sm font-medium"><PublicEmailLink address={SHOWROOM.email} /></p>
           </div>
         </div>
       </div>

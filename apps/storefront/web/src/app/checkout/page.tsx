@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { BagTotals, DELIVERY_COST, isHeld, money, promiseDates, useBag } from "@/components/bag";
 import { BeforeYouPay, TERMS_ACCEPTANCE_ID } from "@/components/before-you-pay";
 import { PieceImage } from "@/components/piece-image";
+import { PublicEmailLink } from "@/components/public-email-link";
 import { useStorefrontAnalytics } from "@/components/analytics/analytics-provider";
 import { zarMinorUnits } from "@/lib/analytics/money";
 import type { BagFulfillmentSummary } from "@/lib/bag-server";
@@ -66,7 +67,7 @@ function ShowroomContact() {
     <div className="space-y-1">
       <p className="font-medium">Call us</p>
       {SHOWROOM.phones.map((phone) => <p key={phone.number}>{phone.label}: <a className="underline underline-offset-4" href={`tel:${phone.number.replace(/[^+\d]/g, "")}`}>{phone.number}</a></p>)}
-      <p>Email: <a className="break-all underline underline-offset-4" href={`mailto:${SHOWROOM.email}`}>{SHOWROOM.email}</a></p>
+      <p>Email: <PublicEmailLink address={SHOWROOM.email} /></p>
     </div>
     <div className="space-y-1">
       <p className="font-medium">Visit the showroom</p>

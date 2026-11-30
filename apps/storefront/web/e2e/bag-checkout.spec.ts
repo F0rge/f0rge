@@ -27,6 +27,7 @@ async function expectUnavailableAndReleased(page: Page) {
   await expect(step.getByRole('heading', { name: 'Card payment isn’t available yet' })).toBeFocused()
   for (const fact of ['+27 63 025 4010', '010 745 1980', 'Cindy@daskasas.co.za', 'call us or visit the showroom', 'No order was placed']) await expect(step).toContainText(fact)
   await expect(step.getByRole('link', { name: '+27 63 025 4010' })).toHaveAttribute('href', 'tel:+27630254010')
+  await expect(step.getByRole('link', { name: 'Cindy@daskasas.co.za' })).toHaveAttribute('href', 'mailto:Cindy@daskasas.co.za')
   await expect(step).toContainText('Your pieces are no longer reserved.')
   const bag = await (await page.request.get('/api/bag')).json() as { items: unknown[]; hold: { status: string } | null }
   expect(bag.hold?.status).toBe('cancelled')

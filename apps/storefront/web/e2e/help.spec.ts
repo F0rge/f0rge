@@ -28,7 +28,7 @@ test('help covers delivery and collection, returns and contact with the showroom
   }
   await expect(contact.getByRole('link', { name: '+27 63 025 4010' })).toHaveAttribute('href', 'tel:+27630254010')
   await expect(contact.getByRole('link', { name: '010 745 1980' })).toHaveAttribute('href', 'tel:0107451980')
-  await expect(contact.getByRole('link', { name: 'Cindy@daskasas.co.za' })).toHaveCount(0)
+  await expect(contact.getByRole('link', { name: 'Cindy@daskasas.co.za' })).toHaveAttribute('href', 'mailto:Cindy@daskasas.co.za')
   await expect(contact.getByRole('textbox')).toHaveCount(0)
 
   const policies = page.getByRole('navigation', { name: 'Full policies' })
