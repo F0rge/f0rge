@@ -58,7 +58,15 @@ public protocol BoxLocator: Sendable {
     /// - Parameter lines: line anchors kept from an earlier call (`LocatedBoxes.lines`), so the lines are not boxed
     ///   again; empty boxes them now when a flag needs them.
     /// - Throws: `LocatorError` or `CancellationError`.
-    func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL, lines: [Int: NormalizedRect]) async throws -> LocatedBoxes
+    /// - Parameter progress: called with how many flags are done after each one is asked for.
+    func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL, lines: [Int: NormalizedRect],
+               progress: @escaping @Sendable (Int) -> Void) async throws -> LocatedBoxes
+}
+
+extension BoxLocator {
+    public func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL, lines: [Int: NormalizedRect]) async throws -> LocatedBoxes {
+        try await boxes(for: flags, page: page, image: image, lines: lines) { _ in }
+    }
 }
 
 public struct LocatedBoxes: Sendable, Hashable {

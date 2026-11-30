@@ -197,7 +197,8 @@ actor FakeReader: Reader {
 /// A drawn line's first words are its marks, then one box per transcript token.
 struct FakeLocator: BoxLocator {
     var boxes: [String: [WordBox]]
-    func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL, lines: [Int: NormalizedRect]) async throws -> LocatedBoxes {
+    func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL, lines: [Int: NormalizedRect],
+               progress: @escaping @Sendable (Int) -> Void) async throws -> LocatedBoxes {
         let drawn = boxes.first { image.lastPathComponent.hasSuffix($0.key) }?.value ?? []
         func union(_ rects: [NormalizedRect]) -> NormalizedRect? {
             guard let x0 = rects.map(\.x).min(), let y0 = rects.map(\.y).min(),
