@@ -1,0 +1,138 @@
+import Foundation
+import NibCore
+import Testing
+
+/// Synthetic pages and fixes only.
+@Suite struct LearningTests {
+    let pages = (0..<12).map { _ in PageID() }
+
+    func fix(_ page: PageID, _ read: String, _ real: String, _ resolution: Resolution = .typed, at t: Double = 0) -> CorrectionRecord {
+        CorrectionRecord(pageID: page, line: 0, tokens: 0..<1, mainReading: read, final: real, resolution: resolution,
+                         timestamp: Date(timeIntervalSinceReferenceDate: t))
+    }
+
+    @Test func onlyRealFixesCount() {
+        let p = pages[0]
+        #expect(Learning.isFix(fix(p, "Mira", "Mara")))
+        #expect(Learning.isFix(fix(p, "Mira", "Mara", .choseSecond)))
+        #expect(Learning.isFix(fix(p, "Mira", "Mara", .typedUnflagged)))
+        #expect(Learning.isFix(fix(p, "", "kiln", .typedUnflagged)), "an inserted word")
+        #expect(!Learning.isFix(fix(p, "Mira", "[?]", .unreadable)))
+        #expect(!Learning.isFix(fix(p, "Mira", "Mira", .acceptedMain)))
+        #expect(!Learning.isFix(fix(p, "Mira", "Mara", .acceptAll)))
+        #expect(!Learning.isFix(fix(p, "Mira", "Mara", .glossaryFix)))
+        #expect(!Learning.isFix(fix(p, "mira,", "Mira", .typed)), "case and punctuation are not a fix")
+    }
+
+    @Test func examplesAreTheMostCorrectedRecentPagesInJournalOrder() {
+        var fixes: [CorrectionRecord] = []
+        fixes += (0..<5).map { _ in fix(pages[0], "a", "b") } // outside the window of 10
+        fixes += (0..<3).map { _ in fix(pages[4], "a", "b") }
+        fixes += (0..<3).map { _ in fix(pages[9], "a", "b") }
+        fixes += (0..<1).map { _ in fix(pages[7], "a", "b") }
+        fixes += (0..<9).map { _ in fix(pages[5], "a", "a", .acceptedMain) } // looked at, nothing wrong
+        fixes += [fix(pages[2], "a", "b"), fix(pages[3], "a", "b")]
+        let picked = Learning.examplePages(reviewed: pages, corrections: fixes, count: 3)
+        // 4 and 9 have three fixes; of the one-fix pages 2, 3 and 7, the latest (7) wins the tie.
+        #expect(picked == [pages[4], pages[7], pages[9]])
+        #expect(Learning.examplePages(reviewed: Array(pages.prefix(2)), corrections: [], count: 3) == Array(pages.prefix(2)))
+        #expect(Learning.examplePages(reviewed: pages, corrections: fixes, count: 0).isEmpty)
+    }
+
+    @Test func misreadsAreDistinctRecentFixesCapped() {
+        let p = pages[0]
+        let fixes = [
+            fix(p, "Mira", "Mara", at: 1), fix(p, "mira", "Mara", .typedUnflagged, at: 5), fix(p, "Odle", "Odile", .choseSecond, at: 3),
+            fix(p, "", "kiln", .typedUnflagged, at: 9), fix(p, "lark", "[?]", .unreadable, at: 8), fix(p, "net", "net", .acceptedMain, at: 7),
+        ]
+        #expect(Learning.misreads(fixes) == [Misread(read: "mira", real: "Mara"), Misread(read: "Odle", real: "Odile")])
+        let many = (0..<50).map { fix(p, "w\($0)", "x\($0)", at: Double($0)) }
+        let capped = Learning.misreads(many)
+        #expect(capped.count == 30)
+        #expect(capped.first == Misread(read: "w49", real: "x49"))
+    }
+
+    @Test func namesComeFromRecentDaysNotSentenceStarts() {
+        func day(_ d: Int, _ month: Int = 3, _ texts: [String]) -> JournalDocument {
+            JournalDocument(id: "\(month)-\(d)", kind: .day(JournalDate(year: 2026, month: month, day: d)), pageIDs: [],
+                            entries: texts.map { Entry(signifier: "·", text: $0) })
+        }
+        let docs = [
+            day(1, 2, ["Lunch with Quill at noon"]), // weeks before the latest day
+            day(20, 3, ["Call Ondine about the Kiln. Then sleep", "Meet Ondine and Tomas, then the Brindle Works crew"]),
+            day(25, 3, ["I think Ondine (and I) went to see Pell's boat"]),
+        ]
+        let glossary = [GlossaryEntry(term: "Brindle Works", kind: .project), GlossaryEntry(term: "Lark", kind: .person),
+                        GlossaryEntry(term: "11", kind: .quirk, misreads: ["77"])]
+        let names = Learning.names(in: docs, glossary: glossary, days: 14)
+        #expect(names == ["Ondine", "Brindle", "Brindle Works", "Kiln", "Pell", "Tomas", "Works"])
+        #expect(!names.contains("Then"), "after a full stop")
+        #expect(!names.contains("Quill"), "older than 14 days")
+        #expect(Learning.names(in: docs, glossary: glossary, limit: 2).count == 2)
+        #expect(Learning.names(in: [], glossary: glossary).isEmpty)
+    }
+
+    @Test func calibrationCountsMarksAgainstFixes() {
+        let profile = JournalProfile.default
+        let readings = [pages[0]: ParsedPage(parsing: "· Call Mira[?] about [?]\n· Pay rent", profile: profile),
+                        pages[1]: ParsedPage(parsing: "· Water the plants[?]", profile: profile)]
+        let fixes = [fix(pages[0], "Mira", "Mara"), fix(pages[1], "Water", "Wash", .typedUnflagged), fix(pages[1], "rent", "rent", .acceptedMain),
+                     fix(pages[5], "x", "y")]
+        #expect(Learning.calibration(mainReadings: readings, corrections: fixes) == Calibration(pages: 2, marked: 3, fixed: 2))
+        #expect(Learning.calibration(mainReadings: [:], corrections: fixes) == nil)
+    }
+
+    @Test func fixesPerPageComparesTheLastPagesWithThoseBefore() throws {
+        var fixes = (0..<4).map { _ in fix(pages[0], "a", "b") } + (0..<6).map { _ in fix(pages[11], "a", "b") }
+        fixes.append(fix(pages[11], "a", "a", .acceptedMain))
+        let rate = try #require(Learning.fixesPerPage(reviewed: pages, corrections: fixes, last: 10))
+        #expect(rate.now == 0.6)
+        #expect(rate.before == 2.0, "pages 0 and 1")
+        #expect(try #require(Learning.fixesPerPage(reviewed: Array(pages.prefix(3)), corrections: fixes)).before == nil)
+        #expect(Learning.fixesPerPage(reviewed: [], corrections: fixes) == nil)
+    }
+
+    @Test func promptAddsMisreadsNamesAndCalibrationInOrder() {
+        let context = ReaderContext(misreads: [Misread(read: "Mira", real: "Mara")], names: ["Ondine", "Kiln"],
+                                    calibration: Calibration(pages: 10, marked: 4, fixed: 23))
+        let prompt = ReaderPrompt.build(profile: .default, glossary: [], examples: [ParsedPage(parsing: "· Mend the net", profile: .default)],
+                                        context: context)
+        let misreads = try! #require(prompt.range(of: "Misreads in this handwriting (read → really written):\n- Mira → Mara"))
+        let names = try! #require(prompt.range(of: "Names and terms from recent days, spelled exactly like this: Ondine, Kiln"))
+        let calibration = try! #require(prompt.range(of: "On the last 10 pages you marked 4 words [?] and the writer corrected 23."))
+        let examples = try! #require(prompt.range(of: "--- Example 1 ---"))
+        #expect(misreads.lowerBound < names.lowerBound && names.lowerBound < calibration.lowerBound)
+        #expect(calibration.lowerBound < examples.lowerBound)
+        #expect(prompt.contains("would not bet 9 in 10 on"))
+        #expect(ReaderPrompt.build(profile: .default, glossary: [], examples: []) == ReaderPrompt.build(profile: .default, glossary: [], examples: [], context: .init()))
+        #expect(!ReaderPrompt.build(profile: .default, glossary: [], examples: []).contains("Misreads"))
+    }
+
+    @Test func unreadableWordsAndMarksAreCountedPerDay() {
+        let doc = JournalDocument(id: "d", kind: .undated, pageIDs: [], entries: [
+            Entry(signifier: "·", text: "Call [?] about the [?]"), Entry(signifier: JournalProfile.unknownSymbol, text: "odd mark"),
+            Entry(signifier: "·", text: "Pay rent[?]"),
+        ])
+        #expect(doc.unreadableCount == 3)
+    }
+
+    @Test func lineChangesAreWordSpans() {
+        func spans(_ a: String, _ b: String) -> [String] {
+            let x = a.split(separator: " ").map(String.init), y = b.split(separator: " ").map(String.init)
+            return Learning.changes(from: x, to: y).map { "\($0.before.lowerBound)-\($0.before.upperBound)>\($0.after.lowerBound)-\($0.after.upperBound)" }
+        }
+        #expect(spans("Call Mira about rent", "Call Mara about rent") == ["1-2>1-2"])
+        #expect(spans("Call Mira about rent", "Call Mira about the rent") == ["3-3>3-4"], "an inserted word")
+        #expect(spans("Call Mira about rent", "Call about rent") == ["1-2>1-1"])
+        #expect(spans("Call Mira about rent", "Phone Mara about rent today") == ["0-2>0-2", "4-4>4-5"])
+        #expect(spans("same words", "same words").isEmpty)
+        #expect(spans("", "new line") == ["0-0>0-2"])
+    }
+
+    @Test func newResolutionsRoundTripAndTeachOrNot() {
+        #expect(Resolution(rawValue: "typedUnflagged") == .typedUnflagged)
+        #expect(Resolution(rawValue: "unreadable") == .unreadable)
+        #expect(Resolution.typedUnflagged.teaches && Resolution.typedUnflagged.suggestsGlossary)
+        #expect(!Resolution.unreadable.teaches && !Resolution.unreadable.suggestsGlossary)
+    }
+}

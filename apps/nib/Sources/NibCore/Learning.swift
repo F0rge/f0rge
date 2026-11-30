@@ -1,0 +1,139 @@
+import Foundation
+
+/// A word the main reader got wrong and the real word, from your fixes.
+public struct Misread: Sendable, Hashable {
+    public var read: String
+    public var real: String
+
+    public init(read: String, real: String) {
+        self.read = read
+        self.real = real
+    }
+}
+
+/// How cautious the main reader was on recent pages: words it marked `[?]` against words you fixed.
+public struct Calibration: Sendable, Hashable {
+    public var pages: Int
+    public var marked: Int
+    public var fixed: Int
+
+    public init(pages: Int, marked: Int, fixed: Int) {
+        self.pages = pages
+        self.marked = marked
+        self.fixed = fixed
+    }
+}
+
+/// What the main reader is told about this handwriting besides the profile and glossary (`ReaderPrompt.build`).
+public struct ReaderContext: Sendable, Hashable {
+    public var misreads: [Misread]
+    public var names: [String]
+    public var calibration: Calibration?
+
+    public init(misreads: [Misread] = [], names: [String] = [], calibration: Calibration? = nil) {
+        self.misreads = misreads
+        self.names = names
+        self.calibration = calibration
+    }
+}
+
+/// Learning from your fixes, for the reader prompt and Settings. Deterministic and bounded.
+public enum Learning {
+    /// A fix: you gave a different word than the main reader's (typed, chose the other reading, or fixed an unflagged
+    /// word). Inserted words count; "Can't read", accepted and silent fixes do not.
+    public static func isFix(_ c: CorrectionRecord) -> Bool {
+        c.resolution.suggestsGlossary && key(c.final) != key(c.mainReading)
+    }
+
+    /// The `count` pages with the most fixes among the last `window` reviewed pages (journal order, oldest first);
+    /// ties go to the later page. Returned in journal order, for the prompt's worked examples.
+    public static func examplePages(reviewed: [PageID], corrections: [CorrectionRecord], count: Int, window: Int = 10) -> [PageID] {
+        let recent = Array(reviewed.suffix(window))
+        let fixes = fixCounts(corrections)
+        let picked = recent.enumerated().sorted { (fixes[$0.element, default: 0], $0.offset) > (fixes[$1.element, default: 0], $1.offset) }
+            .prefix(max(0, count)).map(\.offset).sorted()
+        return picked.map { recent[$0] }
+    }
+
+    /// Up to `limit` distinct (read → real) word fixes, most recent first.
+    public static func misreads(_ corrections: [CorrectionRecord], limit: Int = 30) -> [Misread] {
+        var seen = Set<String>(), out: [Misread] = []
+        for c in corrections.sorted(by: { $0.timestamp > $1.timestamp }) where isFix(c) && !key(c.mainReading).isEmpty && !key(c.final).isEmpty {
+            guard out.count < limit, seen.insert("\(key(c.mainReading))\u{0}\(key(c.final))").inserted else { continue }
+            out.append(Misread(read: c.mainReading, real: c.final))
+        }
+        return out
+    }
+
+    /// Names and terms from the days within `days` of the latest dated day: capitalised words not at a sentence start
+    /// (an entry's first word starts one, as does a word after `.`, `!` or `?`), plus glossary terms (not quirks) those days
+    /// mention. Deduplicated ignoring case, most frequent first (then alphabetical), at most `limit`.
+    public static func names(in documents: [JournalDocument], glossary: [GlossaryEntry], days: Int = 14, limit: Int = 60) -> [String] {
+        let dated = documents.compactMap { doc -> (JournalDocument, Date)? in
+            guard case let .day(d) = doc.kind, d.isValid,
+                  let date = Calendar(identifier: .gregorian).date(from: DateComponents(year: d.year, month: d.month, day: d.day)) else { return nil }
+            return (doc, date)
+        }
+        guard let latest = dated.map(\.1).max() else { return [] }
+        let recent = dated.filter { latest.timeIntervalSince($0.1) < Double(days) * 86_400 }.map(\.0)
+
+        var counts: [String: Int] = [:], forms: [String: String] = [:]
+        func add(_ word: String) {
+            let k = word.lowercased()
+            if forms[k] == nil { forms[k] = word }
+            counts[k, default: 0] += 1
+        }
+        for doc in recent {
+            for entry in doc.entries {
+                let words = entry.text.split(separator: " ").map(String.init)
+                for (i, word) in words.enumerated() where i > 0 {
+                    let core = Words.splitCore(word).core
+                    guard let first = core.first, first.isUppercase, core != "I",
+                          !Words.splitCore(words[i - 1]).suffix.contains(where: { ".!?".contains($0) }) else { continue }
+                    add(core)
+                }
+            }
+        }
+        let terms = Glossary(glossary)
+        for entry in glossary where entry.kind != .quirk && !terms.documents(mentioning: entry, in: recent).isEmpty { add(entry.term) }
+        return counts.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(limit).map { forms[$0.key]! }
+    }
+
+    /// Words the main reader marked `[?]` on these pages against the fixes you made on them.
+    /// - Parameter mainReadings: the main reader's reading of each page.
+    public static func calibration(mainReadings: [PageID: ParsedPage], corrections: [CorrectionRecord]) -> Calibration? {
+        guard !mainReadings.isEmpty else { return nil }
+        let marked = mainReadings.values.reduce(0) { $0 + $1.lines.reduce(0) { $0 + $1.tokens.count(where: \.unclear) } }
+        let fixed = corrections.count { mainReadings[$0.pageID] != nil && isFix($0) }
+        return Calibration(pages: mainReadings.count, marked: marked, fixed: fixed)
+    }
+
+    /// Settings: words fixed per page over the last `last` reviewed pages, and over the `last` before them (nil when
+    /// there are none). `reviewed` is in journal order, oldest first.
+    public static func fixesPerPage(reviewed: [PageID], corrections: [CorrectionRecord], last: Int = 10) -> (now: Double, before: Double?)? {
+        guard !reviewed.isEmpty, last > 0 else { return nil }
+        let fixes = fixCounts(corrections)
+        func rate(_ pages: ArraySlice<PageID>) -> Double { Double(pages.reduce(0) { $0 + fixes[$1, default: 0] }) / Double(pages.count) }
+        let now = reviewed.suffix(last), before = reviewed.dropLast(last).suffix(last)
+        return (rate(now), before.isEmpty ? nil : rate(before))
+    }
+
+    /// Where a line's words changed: pairs of ranges in `before` and `after` that differ, in order, from their longest
+    /// common subsequence (exact words). An empty `before` range is an insertion, an empty `after` range a deletion.
+    public static func changes(from before: [String], to after: [String]) -> [(before: Range<Int>, after: Range<Int>)] {
+        var out: [(Range<Int>, Range<Int>)] = [], i = 0, j = 0
+        for (a, b) in Words.lcs(before, after) + [(before.count, after.count)] {
+            if a > i || b > j { out.append((i..<a, j..<b)) }
+            (i, j) = (a + 1, b + 1)
+        }
+        return out
+    }
+
+    private static func fixCounts(_ corrections: [CorrectionRecord]) -> [PageID: Int] {
+        corrections.reduce(into: [:]) { if isFix($1) { $0[$1.pageID, default: 0] += 1 } }
+    }
+
+    private static func key(_ s: String) -> String {
+        s.split(separator: " ").map { Words.matchKey(String($0)) }.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+}
