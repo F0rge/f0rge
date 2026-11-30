@@ -122,6 +122,9 @@ final class AppModel {
     var wordRects: [PageID: [String: NormalizedRect?]] = [:]
     /// `locateWord` calls in flight.
     var placingOnDemand = 0
+    /// Lines edited as a whole this launch (`commitLineEdit`), as "page/line": the edit replaced their word fixes, so
+    /// undo and redo of those fixes leave them alone.
+    var wholeLineEdits: Set<String> = []
     /// Names of the readers reading a page now ("Claude"); empty when none is.
     var readingWith: [String] = []
     /// Pages queued for reading since the readers and the box queue were last idle (`readingProgress`).
@@ -652,6 +655,7 @@ final class AppModel {
         }
         if after == before { session.edits[line] = nil }
         session.wordFixes[line] = nil
+        if session.edits[line] == nil { wholeLineEdits.remove("\(page)/\(line)") } else { wholeLineEdits.insert("\(page)/\(line)") }
         guard after != before || !stale.isEmpty else { return }
         corrections.removeAll { stale.contains($0.id) }
         corrections += records
@@ -686,6 +690,9 @@ final class AppModel {
 
     /// Puts `new` in place of `old` (either may be nil), in memory, the store and the open page; ⌘Z swaps them back.
     private func setFix(page: PageID, line: Int, tokens: Range<Int>, to new: CorrectionRecord?, replacing old: CorrectionRecord?, name: String) {
+        // The line was edited as a whole since: the edit's own corrections stand for this fix; bringing it back would
+        // count it twice. The undo step is dropped.
+        guard !wholeLineEdits.contains("\(page)/\(line)") else { return }
         corrections.removeAll { $0.id == old?.id }
         if let new { corrections.append(new) }
         write { store in
