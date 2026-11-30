@@ -56,10 +56,12 @@ public enum Learning {
         return picked.map { recent[$0] }
     }
 
-    /// Up to `limit` distinct (read → real) word fixes, most recent first.
+    /// Up to `limit` distinct (read → real) word fixes, most recent first. Short phrases only: a side over 3 words or
+    /// 40 characters (a line rewritten as a whole) would send journal sentences with every page.
     public static func misreads(_ corrections: [CorrectionRecord], limit: Int = 30) -> [Misread] {
+        func short(_ s: String) -> Bool { !key(s).isEmpty && s.count <= 40 && s.split(separator: " ").count <= 3 }
         var seen = Set<String>(), out: [Misread] = []
-        for c in corrections.sorted(by: { $0.timestamp > $1.timestamp }) where isFix(c) && !key(c.mainReading).isEmpty && !key(c.final).isEmpty {
+        for c in corrections.sorted(by: { $0.timestamp > $1.timestamp }) where isFix(c) && short(c.mainReading) && short(c.final) {
             guard out.count < limit, seen.insert("\(key(c.mainReading))\u{0}\(key(c.final))").inserted else { continue }
             out.append(Misread(read: c.mainReading, real: c.final))
         }

@@ -53,6 +53,20 @@ import Testing
         #expect(capped.first == Misread(read: "w49", real: "x49"))
     }
 
+    @Test func misreadsAreShortPhrasesOnly() {
+        let p = pages[0]
+        let fixes = [
+            fix(p, "Mira Pell", "Mara Pell", at: 1),
+            fix(p, "one two three", "uno dos tres", at: 2),
+            fix(p, "one two three four", "a b c d", at: 3), // four words read
+            fix(p, "lark", "the long way home", at: 4),     // four words real
+            fix(p, String(repeating: "x", count: 41), "short", at: 5),
+            fix(p, "short", String(repeating: "y", count: 41), at: 6),
+            fix(p, String(repeating: "z", count: 40), "ok", at: 7),
+        ]
+        #expect(Learning.misreads(fixes).map(\.real) == ["ok", "uno dos tres", "Mara Pell"])
+    }
+
     @Test func namesComeFromRecentDaysNotSentenceStarts() {
         func day(_ d: Int, _ month: Int = 3, _ texts: [String]) -> JournalDocument {
             JournalDocument(id: "\(month)-\(d)", kind: .day(JournalDate(year: 2026, month: month, day: d)), pageIDs: [],
