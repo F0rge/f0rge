@@ -66,29 +66,31 @@ enum Primer {
 
 // MARK: - Controls
 
-/// Primer button: default (grey), primary (green), danger (red text), invisible (icon buttons).
+/// Primer button: default (grey), primary (green), danger (red text), invisible (icon buttons). `capsule` rounds
+/// the ends, for toolbar buttons.
 struct PrimerButtonStyle: ButtonStyle {
     enum Kind { case `default`, primary, danger, invisible }
     var kind: Kind = .default
     var height: CGFloat = 28
+    var capsule = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
+        let shape = RoundedRectangle(cornerRadius: capsule ? height / 2 : Primer.radius)
         configuration.label
             .font(.system(size: 14, weight: .medium))
             .lineLimit(1)
             .padding(.horizontal, kind == .invisible ? 6 : 10)
             .frame(minWidth: height, minHeight: height)
             .foregroundStyle(foreground)
-            .background(RoundedRectangle(cornerRadius: Primer.radius).fill(background(pressed)))
+            .background(shape.fill(background(pressed)))
             .overlay {
                 if kind != .invisible {
-                    RoundedRectangle(cornerRadius: Primer.radius)
-                        .strokeBorder(kind == .primary ? Color.black.opacity(0.15) : Primer.borderDefault)
+                    shape.strokeBorder(kind == .primary ? Color.black.opacity(0.15) : Primer.borderDefault)
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: Primer.radius))
+            .contentShape(shape)
             .opacity(isEnabled || kind == .primary ? 1 : 0.5)
     }
 

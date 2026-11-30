@@ -56,9 +56,8 @@ struct DayDetail: View {
                     }
                     .fixedSize()
                 }
-                Button { model.inspectorShown.toggle() } label: { Image(systemName: "sidebar.trailing") }
-                    .help("Show Comments ⌥⌘I").accessibilityLabel(model.inspectorShown ? "Hide comments" : "Show comments")
             }
+            PaneToolbarItems(pane: "Comments")
         }
     }
 }

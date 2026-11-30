@@ -59,26 +59,67 @@ struct ReviewDetail: View {
     }
 }
 
+/// Arrows and title at the leading edge; at the trailing edge what is left, Accept All and Done, then the grey
+/// group with the shortcuts menu and the photo toggle.
 struct ReviewToolbar: ToolbarContent {
     @Environment(AppModel.self) private var model
 
     var body: some ToolbarContent {
         PageArrows()
-        ToolbarItemGroup(placement: .primaryAction) {
-            if let session = model.session {
-                let left = session.open.count
-                PrimerLabel(text: left > 0 ? "\(left) left" : "All checked", tone: left > 0 ? .attention : .success)
-                Button("Accept All") { model.acceptAll() }.buttonStyle(.primer).disabled(left == 0)
-                    .help("Accept All ⇧⌘↩")
+        if let session = model.session {
+            let left = session.open.count
+            ToolbarItem(placement: .primaryAction) {
+                Text(left > 0 ? "\(left) left" : "✓")
+                    .font(Primer.bodyStrong)
+                    .foregroundStyle(left > 0 ? Primer.attentionFg : Primer.successFg)
+                    .padding(.horizontal, 4)
+                    .accessibilityLabel(left > 0 ? "\(left) left to check" : "All checked")
             }
-            ShortcutsMenu()
-            Button { model.inspectorShown.toggle() } label: { Image(systemName: "sidebar.trailing") }
-                .help("Show Photo ⌥⌘I")
-                .accessibilityLabel(model.inspectorShown ? "Hide photo" : "Show photo")
-            if model.session != nil {
-                Button("Done") { model.done() }.buttonStyle(.primerPrimary).help("Done ⌘↩")
+            .ownBackground()
+            if left > 0 {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Accept All") { model.acceptAll() }
+                        .buttonStyle(PrimerButtonStyle(capsule: true)).help("Accept All ⇧⌘↩")
+                }
+                .ownBackground()
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button("Done") { model.done() }
+                    .buttonStyle(PrimerButtonStyle(kind: .primary, capsule: true)).help("Done ⌘↩")
+            }
+            .ownBackground()
         }
+        PaneToolbarItems(pane: "Photo", shortcuts: true)
+    }
+}
+
+/// A small separator, then one grey group: the shortcuts menu (Review) and the trailing pane toggle. Grey, never
+/// the accent tint.
+struct PaneToolbarItems: ToolbarContent {
+    @Environment(AppModel.self) private var model
+    var pane: String
+    var shortcuts = false
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Rectangle().fill(Primer.borderDefault).frame(width: 1, height: 16).padding(.horizontal, 4).accessibilityHidden(true)
+        }
+        .ownBackground()
+        ToolbarItemGroup(placement: .primaryAction) {
+            if shortcuts { ShortcutsMenu().tint(Primer.fgMuted) }
+            Button { model.inspectorShown.toggle() } label: { Image(systemName: "sidebar.trailing") }
+                .tint(Primer.fgMuted)
+                .help("\(model.inspectorShown ? "Hide" : "Show") \(pane) ⌥⌘I")
+                .accessibilityLabel("\(model.inspectorShown ? "Hide" : "Show") \(pane.lowercased())")
+        }
+    }
+}
+
+extension ToolbarContent {
+    /// On macOS 26 the item draws its own Primer look instead of sitting in a shared glass capsule; separate items
+    /// so groups do not merge into one bubble.
+    @ToolbarContentBuilder func ownBackground() -> some ToolbarContent {
+        if #available(macOS 26, *) { sharedBackgroundVisibility(.hidden) } else { self }
     }
 }
 
