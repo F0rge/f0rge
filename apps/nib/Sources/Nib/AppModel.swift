@@ -473,7 +473,14 @@ final class AppModel {
             let merged = words.compactMap { w in w.tokens.map { LineMerge.Word(w.text, tokens: $0, editable: w.doubt == nil) } }
             guard merged.count == words.count, let change = t.insert ? LineMerge.inserting(final, before: t.index, in: merged)
                     : LineMerge.replacing(t.index, with: final, in: merged) else { return }
-            fixWord(line: t.line, tokens: change.tokens, to: change.text, box: change.tokens == t.tokens ? box : nil)
+            let box = change.tokens == t.tokens ? box : nil
+            // A settled answer's words: the answer changes, it does not gain a fix on top.
+            let near = t.insert ? [t.index - 1, t.index] : [t.index]
+            if let d = near.compactMap({ words.indices.contains($0) ? words[$0].settled : nil }).first(where: { $0.tokens == change.tokens }) {
+                resettle(d, to: change.text, box: box)
+            } else {
+                fixWord(line: t.line, tokens: change.tokens, to: change.text, box: box)
+            }
             return
         }
         guard final != t.text, !final.isEmpty || !t.insert else { return }
@@ -481,6 +488,24 @@ final class AppModel {
         if t.insert { texts.insert(final, at: t.index) } else { texts[t.index] = final }
         session.edits[t.line] = texts.filter { !$0.isEmpty }.joined(separator: " ")
         commitLineEdit(t.line)
+    }
+
+    /// A settled answer changed from a word box: its record is replaced in place (`LineMerge.resettled`), so learning
+    /// sees the new answer only; ⌘Z puts the old one back.
+    private func resettle(_ d: ReviewDoubt, to final: String, box: NormalizedRect?) {
+        guard let session, let id = session.settled[d.id]?.correctionID, let old = corrections.first(where: { $0.id == id }) else { return }
+        replaceAnswer(page: session.page.id, doubt: d.id, with: LineMerge.resettled(old, final: final, box: box), old: old)
+    }
+
+    private func replaceAnswer(page: PageID, doubt: Int, with new: CorrectionRecord, old: CorrectionRecord) {
+        if let i = corrections.firstIndex(where: { $0.id == new.id }) { corrections[i] = new }
+        write { store in try await store.save(new) }
+        if let session, session.page.id == page { session.settled[doubt] = .init(final: new.final, correctionID: new.id) }
+        refreshDerived()
+        undoManager?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated { model.replaceAnswer(page: page, doubt: doubt, with: old, old: new) }
+        }
+        undoManager?.setActionName(LineMerge.hasUnreadable(new.final) ? "Can't Read" : "Fix Word")
     }
 
     /// ↩: the typed word (main reading unless edited).

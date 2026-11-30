@@ -89,12 +89,12 @@ struct PageBoxes: Equatable, Sendable {
 final class ReviewSession {
     struct Settled: Equatable { var final: String; var correctionID: UUID }
     enum Piece: Identifiable {
-        /// Words standing for `tokens`: a token as read, a settled doubt's final or a word fix.
-        case text(String, tokens: Range<Int>, id: String)
+        /// Words standing for `tokens`: a token as read, a settled doubt's final (`settled`) or a word fix.
+        case text(String, tokens: Range<Int>, id: String, settled: ReviewDoubt? = nil)
         case doubt(ReviewDoubt)
         var id: String {
             switch self {
-            case let .text(_, _, id): id
+            case let .text(_, _, id, _): id
             case let .doubt(d): "d\(d.id)"
             }
         }
@@ -105,7 +105,10 @@ final class ReviewSession {
         var text: String
         /// nil for a word typed into a line edited as a whole.
         var tokens: Range<Int>?
+        /// The open doubt it shows.
         var doubt: ReviewDoubt?
+        /// The settled doubt whose answer it is part of: fixing it changes that answer.
+        var settled: ReviewDoubt?
     }
 
     let page: PageRecord
@@ -185,7 +188,7 @@ final class ReviewSession {
             case let .span(j):
                 if let d = owners[j], spans[j].layer == .open { return .doubt(d) }
                 let r = spans[j].tokens
-                return .text(spans[j].text, tokens: r, id: "\(owners[j] == nil ? "f" : "s")\(r.lowerBound)-\(r.upperBound)")
+                return .text(spans[j].text, tokens: r, id: "\(owners[j] == nil ? "f" : "s")\(r.lowerBound)-\(r.upperBound)", settled: owners[j])
             }
         }
     }
@@ -203,7 +206,7 @@ final class ReviewSession {
     func words(line i: Int, withFixes: Bool = true) -> [(text: String, tokens: Range<Int>)] {
         pieces(line: i, withFixes: withFixes).flatMap { piece -> [(text: String, tokens: Range<Int>)] in
             let (text, tokens): (String, Range<Int>) = switch piece {
-            case let .text(t, r, _): (t, r)
+            case let .text(t, r, _, _): (t, r)
             case let .doubt(d): (d.main, d.tokens)
             }
             return text.split(whereSeparator: \.isWhitespace).map { (String($0), tokens) }
@@ -217,7 +220,8 @@ final class ReviewSession {
         guard let edit = edits[i] else {
             return pieces(line: i).flatMap { piece -> [ShownWord] in
                 switch piece {
-                case let .text(t, r, _): return t.split(whereSeparator: \.isWhitespace).map { ShownWord(text: String($0), tokens: r) }
+                case let .text(t, r, _, settled):
+                    return t.split(whereSeparator: \.isWhitespace).map { ShownWord(text: String($0), tokens: r, settled: settled) }
                 case let .doubt(d):
                     let w = d.main.split(whereSeparator: \.isWhitespace).map { ShownWord(text: String($0), tokens: d.tokens, doubt: d) }
                     return w.isEmpty ? [ShownWord(text: "", tokens: d.tokens, doubt: d)] : w
@@ -240,7 +244,7 @@ final class ReviewSession {
     func wordsText(_ i: Int, withFixes: Bool = true) -> String {
         pieces(line: i, withFixes: withFixes).map { piece -> String in
             switch piece {
-            case let .text(t, _, _): t
+            case let .text(t, _, _, _): t
             case let .doubt(d): d.main
             }
         }.filter { !$0.isEmpty }.joined(separator: " ")
