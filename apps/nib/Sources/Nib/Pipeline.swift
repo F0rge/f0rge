@@ -221,7 +221,7 @@ extension AppModel {
                 var offline = false
                 failure = nil
                 readingWith = jobs.map(\.1.name)
-                let results = await Self.readAll(jobs, image: image, prompt: input.prompt, attachments: input.examples + input.crops)
+                let results = await Self.readAll(jobs, image: image, prompts: input.prompts, attachments: input.examples + input.crops)
                 readingWith = []
                 for (role, name, result) in results {
                     let provider = role == .main ? readers.mainProvider : readers.secondProvider
@@ -273,10 +273,11 @@ extension AppModel {
         }
     }
 
-    nonisolated private static func readAll(_ jobs: [(ReaderRole, any Reader)], image: URL, prompt: String,
+    nonisolated private static func readAll(_ jobs: [(ReaderRole, any Reader)], image: URL, prompts: (main: String, second: String),
                                             attachments: [URL]) async -> [(ReaderRole, String, Result<String, any Error>)] {
         await withTaskGroup(of: (ReaderRole, String, Result<String, any Error>).self) { group in
             for (role, reader) in jobs {
+                let prompt = role == .main ? prompts.main : prompts.second
                 group.addTask {
                     do { return (role, reader.name, .success(try await reader.read(image: image, prompt: prompt, attachments: attachments))) }
                     catch { return (role, reader.name, .failure(error)) }
@@ -287,8 +288,8 @@ extension AppModel {
     }
 
     /// The prompt with worked examples (the most corrected of the last reviewed pages, their images in the same order),
-    /// what your fixes taught (`ReaderContext`), then the signifier crops.
-    private func promptInput(excluding id: PageID) async -> (prompt: String, examples: [URL], crops: [URL]) {
+    /// what your fixes taught (`ReaderContext`, main reader only), then the signifier crops.
+    private func promptInput(excluding id: PageID) async -> (prompts: (main: String, second: String), examples: [URL], crops: [URL]) {
         let count = UserDefaults.standard.object(forKey: "examplePages") as? Int ?? 3
         let useGlossary = UserDefaults.standard.object(forKey: "useGlossary") as? Bool ?? true
         let reviewed = pages.filter { $0.status == .reviewed && $0.id != id }
@@ -310,7 +311,7 @@ extension AppModel {
                                     calibration: Learning.calibration(mainReadings: readings, corrections: corrections))
         let crops = profile.signifiers.flatMap(\.exampleCropIDs).compactMap { try? services?.images.cropURL(for: $0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
-        return (ReaderPrompt.build(profile: profile, glossary: useGlossary ? glossary : [], examples: examples, context: context), images, crops)
+        return (ReaderPrompt.prompts(profile: profile, glossary: useGlossary ? glossary : [], examples: examples, context: context), images, crops)
     }
 
     // MARK: Word boxes

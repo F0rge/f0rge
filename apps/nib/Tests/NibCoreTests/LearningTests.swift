@@ -123,6 +123,17 @@ import Testing
         #expect(!ReaderPrompt.build(profile: .default, glossary: [], examples: []).contains("Misreads"))
     }
 
+    @Test func onlyTheMainReaderGetsWhatYourFixesTaught() {
+        let context = ReaderContext(misreads: [Misread(read: "Mira", real: "Mara")], names: ["Ondine"],
+                                    calibration: Calibration(pages: 10, marked: 4, fixed: 23))
+        let example = ParsedPage(parsing: "· Mend the net", profile: .default)
+        let prompts = ReaderPrompt.prompts(profile: .default, glossary: [], examples: [example], context: context)
+        #expect(prompts.main == ReaderPrompt.build(profile: .default, glossary: [], examples: [example], context: context))
+        #expect(prompts.second == ReaderPrompt.build(profile: .default, glossary: [], examples: [example]))
+        for text in ["Misreads", "Mira", "Ondine", "would not bet"] { #expect(!prompts.second.contains(text)) }
+        #expect(prompts.second.contains("--- Example 1 ---"), "examples go to both, as before")
+    }
+
     @Test func unreadableWordsAndMarksAreCountedPerDay() {
         let doc = JournalDocument(id: "d", kind: .undated, pageIDs: [], entries: [
             Entry(signifier: "·", text: "Call [?] about the [?]"), Entry(signifier: JournalProfile.unknownSymbol, text: "odd mark"),

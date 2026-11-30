@@ -61,6 +61,14 @@ public enum ReaderPrompt {
         return out
     }
 
+    /// One prompt per role: what your fixes taught (misreads, names, calibration) goes to the main reader only, so a
+    /// second reader (possibly another provider) never gets it; both get the profile, glossary and worked examples.
+    public static func prompts(profile: JournalProfile, glossary: [GlossaryEntry], examples: [ParsedPage],
+                               context: ReaderContext) -> (main: String, second: String) {
+        (build(profile: profile, glossary: glossary, examples: examples, context: context),
+         build(profile: profile, glossary: glossary, examples: examples))
+    }
+
     private static func describe(_ meaning: SignifierMeaning) -> String {
         switch meaning {
         case let .task(state): "task, \(state.rawValue)"
