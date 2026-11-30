@@ -25,14 +25,18 @@ from app.models.membership import Membership
 from app.models.supplier import Supplier
 from app.models.team import Team
 from app.models.user import User
+from app.schemas.transfer import TransferCreate
 from app.services.clerk_api import ClerkAPI
+from app.services.locations import LocationSeedService
 from app.services.mcp_actions import ACTIONS
 from app.services.mcp_operations import begin_route_operation
 from app.services.mcp_route_runner import UNKNOWN_OUTCOME, run_route
 from app.services.permissions import PermissionService
 from app.services.roles import RoleSeedService
+from app.services.transfers import TransferService
 from f0rge_db.crud import unit_of_work
 from tests.test_mcp_tokens import ClerkBoundary, _clerk, _issue, _rpc, mcp_fixture  # noqa: F401
+from tests.test_mcp_transfers import _stock_and_draft
 from tests.test_mcp_workflow import _live_connection
 from tests.test_sku_archive_commit_races import isolated_requests
 
@@ -312,6 +316,29 @@ async def test_route_permissions_exclusions_and_paused_writes(second_postgres_ur
             assert "get_supplier (read)" in listing
             await mcp.call("run_write", **_supplier("Paused Timber"), expected_error="paused")
         assert await mcp.suppliers("Paused Timber") == 0
+
+
+async def test_list_transfers_hides_line_cost_without_stock_cost_view(
+    second_postgres_url, monkeypatch
+):
+    async with _staff_connection(second_postgres_url, monkeypatch) as mcp:
+        async with mcp.maker() as db:
+            await LocationSeedService(db).seed_if_empty()
+            async with unit_of_work(db):
+                service = TransferService(db)
+                draft = await _stock_and_draft(db, mcp.user.id, mcp.ids["sku"])
+                transfer = await service.stage_draft(
+                    TransferCreate(**draft.model_dump()), mcp.user.id
+                )
+                await service.stage_dispatch(transfer.id, mcp.user.id)
+
+        async def costs():
+            listed = await mcp.call("run_read", action="list_transfers", arguments={})
+            return [line["unit_cost_zar"] for item in listed["items"] for line in item["lines"]]
+
+        assert await costs() == ["40.0000"]
+        await mcp.set_role("warehouse")  # No stock.cost.view.
+        assert await costs() == [None]
 
 
 async def test_route_refusals_are_reported_and_saved_as_failed(second_postgres_url, monkeypatch):

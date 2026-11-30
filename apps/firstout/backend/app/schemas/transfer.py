@@ -46,6 +46,7 @@ class TransferLineResponse(BaseModel):
     qty_received: Optional[Quantity]
     from_bin_id: Optional[uuid.UUID]
     to_bin_id: Optional[uuid.UUID]
+    # Null without ``stock.cost.view``.
     unit_cost_zar: Optional[Decimal]
 
     model_config = ConfigDict(from_attributes=True)
