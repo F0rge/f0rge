@@ -148,3 +148,40 @@ def test_no_sars_http_client_in_firstout_backend() -> None:
         if "sars.gov.za" in content:
             hits.append(str(path.relative_to(app_root)))
     assert hits == [], f"Found sars.gov.za references: {hits}"
+
+
+_DATE_RANGE_REPORT_PATHS = [
+    "/api/v1/reports/profit-loss",
+    "/api/v1/reports/vat201",
+    "/api/v1/reports/vat201/csv",
+    "/api/v1/reports/vat201/pdf",
+    "/api/v1/reports/sales-by-sku",
+    "/api/v1/reports/sales-by-sku/csv",
+    "/api/v1/reports/sku-criticality",
+    "/api/v1/reports/sku-criticality/csv",
+    "/api/v1/reports/sales-vat",
+    "/api/v1/reports/sales-vat/csv",
+    "/api/v1/reports/journals",
+    "/api/v1/reports/journals/csv",
+    "/api/v1/reports/cash-summary",
+    "/api/v1/reports/cash-summary/csv",
+]
+
+
+@pytest.mark.parametrize("path", _DATE_RANGE_REPORT_PATHS)
+async def test_report_rejects_start_after_end(owner_client: AsyncClient, path: str) -> None:
+    resp = await owner_client.get(path, params={"from": "2026-09-30", "to": "2026-09-01"})
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "The start date must be on or before the end date."
+
+
+@pytest.mark.parametrize("path", _DATE_RANGE_REPORT_PATHS)
+async def test_report_accepts_same_day_range(owner_client: AsyncClient, path: str) -> None:
+    resp = await owner_client.get(path, params={"from": "2026-09-15", "to": "2026-09-15"})
+    assert resp.status_code == 200
+
+
+async def test_sku_criticality_rejects_half_open_range(owner_client: AsyncClient) -> None:
+    resp = await owner_client.get("/api/v1/reports/sku-criticality", params={"from": "2026-09-01"})
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "Provide both a start and an end date, or neither."

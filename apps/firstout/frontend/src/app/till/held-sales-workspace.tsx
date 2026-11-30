@@ -99,9 +99,13 @@ export function HeldSalesWorkspace({
   useEffect(() => {
     if (lapsed) refresh();
   }, [lapsed, refresh]);
-  const count = deletePrompt?.drafts.length ?? 0;
-  const deleteTitle = deletePrompt?.kind === "all" ? "Delete all held sales?" :
-    deletePrompt?.kind === "one" ? `Delete ${deletePrompt.drafts[0].reference}?` :
+  // Carbon keeps a closed Modal on screen while it fades out: keep showing the last prompt's text.
+  const [shownPrompt, setShownPrompt] = useState<DeletePrompt | null>(null);
+  if (deletePrompt && deletePrompt !== shownPrompt) setShownPrompt(deletePrompt);
+  const shown = deletePrompt ?? shownPrompt;
+  const count = shown?.drafts.length ?? 0;
+  const deleteTitle = !shown ? "" : shown.kind === "all" ? "Delete all held sales?" :
+    shown.kind === "one" ? `Delete ${shown.drafts[0].reference}?` :
       `Delete ${count} selected ${count === 1 ? "sale" : "sales"}?`;
 
   function selectRow(id: string) {
@@ -234,10 +238,10 @@ export function HeldSalesWorkspace({
         });
       }}>
       {error && deletePrompt && <InlineNotification kind="error" title="Could not delete held sales" subtitle={error} lowContrast hideCloseButton />}
-      <p>{deletePrompt?.kind === "all"
+      {shown && <p>{shown.kind === "all"
         ? `This permanently deletes ${count} ${count === 1 ? "held sale" : "held sales"} at ${showroom}.${queryText ? " This includes sales outside your search results." : ""}`
         : count === 1 ? "This permanently deletes the held basket." : `This permanently deletes the ${count} selected baskets.`
-      }</p>
+      }</p>}
     </Modal>
     <Modal open={noteDraft !== null} modalHeading={`Note for ${noteDraft?.draft.reference ?? "held sale"}`}
       primaryButtonText={busy ? "Saving…" : "Save note"} primaryButtonDisabled={busy}

@@ -60,7 +60,12 @@ from app.schemas.reports_stock import (
     StockValuationLine,
     StockValuationReport,
 )
-from app.services.abc import AbcSkuInput, build_abc_report, resolve_report_date_range
+from app.services.abc import (
+    AbcSkuInput,
+    build_abc_report,
+    check_report_date_range,
+    resolve_report_date_range,
+)
 from app.services.lead_times import build_sku_lead_times, build_supplier_lead_times
 
 AGED_STOCK_BUCKET_SPECS: tuple[tuple[str, str], ...] = (
@@ -207,8 +212,7 @@ class ReportsService:
     async def profit_loss(
         self, from_date: datetime.date, to_date: datetime.date
     ) -> ProfitLossReport:
-        if from_date > to_date:
-            raise ValueError("from_date must be on or before to_date")
+        check_report_date_range(from_date, to_date)
 
         accounts = await self.account_crud.list_all()
         income_accounts = [
@@ -298,8 +302,7 @@ class ReportsService:
     async def vat201_draft(
         self, period_from: datetime.date, period_to: datetime.date
     ) -> Vat201Draft:
-        if period_from > period_to:
-            raise ValueError("period_from must be on or before period_to")
+        check_report_date_range(period_from, period_to)
 
         invoice_result = await self.db.execute(
             select(func.coalesce(func.sum(TaxInvoice.subtotal_ex_vat), 0), func.count()).where(
@@ -475,8 +478,7 @@ class ReportsService:
     async def sales_by_sku(
         self, from_date: datetime.date, to_date: datetime.date
     ) -> SalesBySkuReport:
-        if from_date > to_date:
-            raise ValueError("from_date must be on or before to_date")
+        check_report_date_range(from_date, to_date)
 
         result = await self.db.execute(
             select(
@@ -611,8 +613,7 @@ class ReportsService:
         )
 
     async def sales_vat(self, from_date: datetime.date, to_date: datetime.date) -> SalesVatReport:
-        if from_date > to_date:
-            raise ValueError("from_date must be on or before to_date")
+        check_report_date_range(from_date, to_date)
 
         result = await self.db.execute(
             select(
@@ -679,8 +680,7 @@ class ReportsService:
         to_date: datetime.date,
         source: Optional[str] = None,
     ) -> JournalReport:
-        if from_date > to_date:
-            raise ValueError("from_date must be on or before to_date")
+        check_report_date_range(from_date, to_date)
 
         filters = [
             JournalEntry.status != JournalStatus.DRAFT,
@@ -736,8 +736,7 @@ class ReportsService:
         *,
         account_id: uuid.UUID | None = None,
     ) -> CashSummaryReport:
-        if from_date > to_date:
-            raise ValueError("from_date must be on or before to_date")
+        check_report_date_range(from_date, to_date)
 
         if account_id is None:
             bank_accounts = [
