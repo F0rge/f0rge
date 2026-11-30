@@ -543,14 +543,8 @@ final class AppModel {
         guard let session, let after = session.edits[line] else { return }
         let page = session.page.id, words = session.words(line: line), before = session.wordsText(line)
         let stale = corrections.filter { $0.pageID == page && $0.line == line && $0.resolution == .typedUnflagged }.map(\.id)
-        let new = after.split(whereSeparator: \.isWhitespace).map(String.init)
-        let records: [CorrectionRecord] = after == before ? [] : Learning.changes(from: words.map(\.text), to: new).map { b, a in
-            let covered = words[b].map(\.tokens)
-            let at = b.lowerBound < words.count ? words[b.lowerBound].tokens.lowerBound : words.last?.tokens.upperBound ?? 0
-            let tokens = covered.isEmpty ? at..<at : covered.map(\.lowerBound).min()!..<covered.map(\.upperBound).max()!
-            return CorrectionRecord(pageID: page, line: line, tokens: tokens, mainReading: words[b].map(\.text).joined(separator: " "),
-                                    final: new[a].joined(separator: " "), resolution: .typedUnflagged,
-                                    wordBox: wordRects[page]?[Self.wordKey(line, tokens)] ?? nil)
+        let records = after == before ? [] : Learning.lineFixes(page: page, line: line, words: words, after: after) {
+            self.wordRects[page]?[Self.wordKey(line, $0)] ?? nil
         }
         if after == before { session.edits[line] = nil }
         guard after != before || !stale.isEmpty else { return }
@@ -573,13 +567,8 @@ final class AppModel {
     @discardableResult
     func fixWord(line: Int, tokens: Range<Int>, to final: String, box: NormalizedRect? = nil) -> Bool {
         guard let session, session.edits[line] == nil, session.parsed.lines.indices.contains(line) else { return false }
-        var before: [String] = [], after: [String] = []
-        for w in session.words(line: line) where !w.tokens.overlaps(tokens) {
-            let first = w.tokens.lowerBound < tokens.lowerBound || (w.tokens.isEmpty && w.tokens.lowerBound == tokens.lowerBound)
-            if first { before.append(w.text) } else { after.append(w.text) }
-        }
         if let box { wordRects[session.page.id, default: [:]][Self.wordKey(line, tokens)] = box }
-        session.edits[line] = (before + [final] + after).filter { !$0.isEmpty }.joined(separator: " ")
+        session.edits[line] = Learning.replacing(tokens, in: session.words(line: line), with: final)
         commitLineEdit(line)
         return true
     }
