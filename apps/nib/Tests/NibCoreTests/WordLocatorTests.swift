@@ -328,3 +328,20 @@ extension HTTPReaderTests {
         #expect(close(WordLocator.mapped(inCrop, from: area), word))
     }
 }
+
+@Suite struct WordBoxPlanTests {
+    @Test func aClickedWordWaitsForItsPagesDoubtsAndNeverRetriesFailedLines() {
+        typealias P = WordBoxPlan
+        func plan(anchors: Bool = false, doubts: Bool = false, failed: Bool = false, busy: Bool = false) -> P {
+            P.plan(hasAnchors: anchors, doubtsPending: doubts, linesFailed: failed, lineCallInFlight: busy)
+        }
+        #expect(plan(anchors: true) == .ground, "stored anchors: one word call")
+        #expect(plan(anchors: true, doubts: true) == .ground)
+        // Anchors stored here would mark the page located while its doubts were never boxed.
+        #expect(plan(doubts: true) == .waitForPipeline)
+        #expect(plan() == .anchorFirst, "a reviewed page, or one with nothing to box: its anchors are all there is")
+        #expect(plan(failed: true) == .none, "lines failed this launch: not n more line calls per click")
+        #expect(plan(doubts: true, failed: true) == .none)
+        #expect(plan(busy: true) == .none, "one line call per page at a time")
+    }
+}

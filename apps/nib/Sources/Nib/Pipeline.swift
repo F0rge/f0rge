@@ -461,8 +461,9 @@ extension AppModel {
     }
 
     /// The box of any word span (one nobody flagged, clicked in Review), grounded on demand in its line crop like a
-    /// doubt. Uses the page's stored line anchors; a page without them gets its lines boxed now and stored (or, if the
-    /// pipeline is about to box it, is moved to the front of its queue and returns nil). nil quickly when boxes are Off,
+    /// doubt. Uses the page's stored line anchors (`WordBoxPlan`): a page with nothing else to box gets its lines boxed
+    /// now and stored; one whose doubts are not located yet goes first in the pipeline's queue and this returns nil (the
+    /// anchors come with its doubts); one whose lines failed this launch returns nil until the next. nil quickly when boxes are Off,
     /// the model is missing, Ollama is down, `tokens` is empty (an insertion: use `lineCrop`) or the line has no anchor;
     /// nil too when the model did not find it. Results, nil included, are kept for this launch.
     func locateWord(page id: PageID, line: Int, tokens: Range<Int>) async -> NormalizedRect? {
@@ -470,25 +471,29 @@ extension AppModel {
         if let hit = wordRects[id]?[key] { return hit }
         guard !tokens.isEmpty, let services, let locator = services.locator(), !boxModelMissing, !boxRetryScheduled,
               let page = page(id), page.status != .queued, let url = imageURL(page) else { return nil }
-        let parsed: ParsedPage
-        if let session, session.page.id == id {
-            parsed = session.parsed
-        } else if page.status == .reviewed {
-            parsed = ParsedPage(parsing: page.transcript ?? "", profile: profile)
+        let parsed: ParsedPage, doubtsPending: Bool
+        if page.status == .reviewed {
+            parsed = session?.page.id == id ? session!.parsed : ParsedPage(parsing: page.transcript ?? "", profile: profile)
+            doubtsPending = false
         } else if let main = output(id, .main) {
-            parsed = makeReview(page: page, main: main, second: output(id, .second)).parsed
+            let build = makeReview(page: page, main: main, second: output(id, .second))
+            parsed = build.parsed
+            doubtsPending = build.items.contains { $0.kind == .mark || ($0.kind == .words && !$0.tokens.isEmpty) }
         } else {
             return nil
         }
         guard parsed.lines.indices.contains(line) else { return nil }
         let stored = await storedBoxes(id)
-        if stored.lines.isEmpty {
-            if let i = boxQueue.firstIndex(of: id) {
-                boxQueue.insert(boxQueue.remove(at: i), at: 0)
-                return nil
-            }
-            guard locating?.id != id, !anchoring.contains(id) else { return nil } // one line call per page at a time
-            anchoring.insert(id)
+        switch WordBoxPlan.plan(hasAnchors: !stored.lines.isEmpty, doubtsPending: doubtsPending, linesFailed: boxesFailed.contains(id),
+                                lineCallInFlight: locating?.id == id || anchoring.contains(id)) {
+        case .ground: break
+        case .anchorFirst: anchoring.insert(id)
+        case .none: return nil
+        case .waitForPipeline:
+            boxQueue.removeAll { $0 == id }
+            boxQueue.insert(id, at: 0)
+            locateBoxes()
+            return nil
         }
         defer { if stored.lines.isEmpty { anchoring.remove(id) } }
         placingOnDemand += 1

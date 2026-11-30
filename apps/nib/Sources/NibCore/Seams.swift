@@ -83,6 +83,26 @@ public struct LocatedBoxes: Sendable, Hashable {
     }
 }
 
+/// What a word clicked in review (any word, not only a doubt) needs before its own grounding call. A page counts as
+/// located once it has line anchors, so anchors are stored only where they are all there is to locate: a page whose
+/// doubts still need boxes gets them, with its anchors, from the pipeline.
+public enum WordBoxPlan: Equatable, Sendable {
+    /// Anchors stored: one word call in the line's crop.
+    case ground
+    /// No doubts to box (a reviewed page, or nothing flagged): box the lines here, store them, then the word.
+    case anchorFirst
+    /// Its doubts are not located yet: the pipeline locates the page (put it first), the word waits.
+    case waitForPipeline
+    /// Its lines could not be boxed this launch (asked again at the next), or a line call is already running.
+    case none
+
+    public static func plan(hasAnchors: Bool, doubtsPending: Bool, linesFailed: Bool, lineCallInFlight: Bool) -> WordBoxPlan {
+        if hasAnchors { return .ground }
+        if linesFailed || lineCallInFlight { return .none }
+        return doubtsPending ? .waitForPipeline : .anchorFirst
+    }
+}
+
 /// Why a page got no boxes. Anything else (an invalid or cut-off reply) gives nil boxes, not an error.
 public enum LocatorError: Error, Sendable, Equatable {
     /// Ollama is not running or is busy: retry later.
