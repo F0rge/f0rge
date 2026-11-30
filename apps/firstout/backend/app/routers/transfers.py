@@ -26,10 +26,10 @@ transfers_router = APIRouter(prefix="/api/v1/transfers", tags=["transfers"])
 async def list_transfers(
     status: Optional[TransferStatus] = None,
     to_location_id: Optional[uuid.UUID] = None,
-    _: uuid.UUID = Depends(get_current_user_id),
+    user_id: uuid.UUID = Depends(get_current_user_id),
     service: TransferService = Depends(get_transfer_service),
 ):
-    return await service.list(status=status, to_location_id=to_location_id)
+    return await service.list(user_id, status=status, to_location_id=to_location_id)
 
 
 @transfers_router.post("", response_model=TransferResponse, status_code=status.HTTP_201_CREATED)
@@ -44,10 +44,10 @@ async def create_transfer(
 @transfers_router.get("/{transfer_id}", response_model=TransferResponse)
 async def get_transfer(
     transfer_id: uuid.UUID,
-    _: uuid.UUID = Depends(get_current_user_id),
+    user_id: uuid.UUID = Depends(get_current_user_id),
     service: TransferService = Depends(get_transfer_service),
 ):
-    return await service.get(transfer_id)
+    return await service.get(transfer_id, user_id)
 
 
 @transfers_router.post("/{transfer_id}/dispatch", response_model=TransferResponse)

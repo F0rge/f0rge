@@ -231,6 +231,55 @@ async def test_dispatch_decrements_source_only_and_pdf_ok(
     assert "TRF-" in text
 
 
+async def test_transfer_line_cost_needs_stock_cost_view(
+    async_client: AsyncClient,
+    owner_client: AsyncClient,
+) -> None:
+    data = await _receive_qty_at_location(
+        async_client,
+        owner_client,
+        qty=2,
+        location_name="Kramerville",
+        our_ref="XFER-COST",
+    )
+    bedford_id = await _location_id_by_name(owner_client, "Bedfordview")
+    warehouse = await _create_warehouse(async_client, owner_client)
+    draft = await warehouse.post(
+        "/api/v1/transfers",
+        json=_draft_payload(data["location_id"], bedford_id, data["sku"]["id"], 1),
+    )
+    assert draft.status_code == 201
+    transfer_id = draft.json()["id"]
+
+    # Warehouse has no stock.cost.view: every transfer response hides line cost.
+    dispatched = await warehouse.post(f"/api/v1/transfers/{transfer_id}/dispatch")
+    listed = await warehouse.get("/api/v1/transfers")
+    fetched = await warehouse.get(f"/api/v1/transfers/{transfer_id}")
+    assert dispatched.status_code == listed.status_code == fetched.status_code == 200
+    line = dispatched.json()["lines"][0]
+    received = await warehouse.post(
+        f"/api/v1/transfers/{transfer_id}/receive",
+        json={"lines": [{"line_id": line["id"], "qty_received": line["qty_dispatched"]}]},
+    )
+    assert received.status_code == 200
+    hidden = [
+        dispatched.json(),
+        next(item for item in listed.json() if item["id"] == transfer_id),
+        fetched.json(),
+        received.json(),
+    ]
+    assert [item["unit_cost_zar"] for body in hidden for item in body["lines"]] == [None] * 4
+
+    # The owner still sees the dispatch cost on the same transfer.
+    await _relogin_owner(owner_client)
+    listed = await owner_client.get("/api/v1/transfers")
+    fetched = await owner_client.get(f"/api/v1/transfers/{transfer_id}")
+    shown = [next(item for item in listed.json() if item["id"] == transfer_id), fetched.json()]
+    costs = [item["unit_cost_zar"] for body in shown for item in body["lines"]]
+    assert costs[0] is not None and float(costs[0]) > 0
+    assert costs == [costs[0]] * 2
+
+
 async def test_till_cannot_dispatch_but_can_receive(
     async_client: AsyncClient,
     owner_client: AsyncClient,

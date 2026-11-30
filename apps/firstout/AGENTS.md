@@ -87,7 +87,7 @@ Authorisation is a **permission catalog**, not role-tuple checks. `users.role` i
 | **till** | `till.sell`, `till.discount`, `sales.returns`, `sales.laybys`, `sales.quotes`, `sales.orders`, `sales.deliveries`, `sales.customers` (no `stock.cost.view`) |
 | **books** | `books.mutate`, `books.journals`, `sales.customers`, `stock.cost.view`, `sales.refunds` (no `till.sell`) |
 
-`GET /auth/me` returns `role` plus `permissions: list[str]`. Missing `stock.cost.view` nulls inventory `unit_cost_zar` and SKU `last_landed_cost_zar`; cost-audit is 403. Every sale document prices through Sale line pricing (`services/sale_line_pricing.py`, [ADR 0001](docs/adr/0001-one-price-rule-for-sale-documents.md)). A new or changed line discount on any of them needs `till.discount`, capped by `max_till_discount_percent` unless the user has `users.manage` (409 otherwise); a unit price other than the resolved one needs `sales.price_override`, held only by the owner preset ([ADR 0002](docs/adr/0002-discount-and-price-override-authority.md)). The same key lets a user sell a quantity that breaks a SKU's sale quantity rule (see [S5 prices](#s5-prices), [ADR 0005](docs/adr/0005-sale-quantity-rule.md)).
+`GET /auth/me` returns `role` plus `permissions: list[str]`. Missing `stock.cost.view` nulls inventory `unit_cost_zar`, SKU `last_landed_cost_zar` and transfer line `unit_cost_zar` (every Transfers response, the MCP actions that run those routes and the `transfers` workspace rows); cost-audit is 403. Purchase-order line prices and landed cost, landing-bill amounts, `fx_to_zar`, the commercial PO PDF and the stock valuation report stay readable by any signed-in user (Leo's decision, 2026-11-30). Every sale document prices through Sale line pricing (`services/sale_line_pricing.py`, [ADR 0001](docs/adr/0001-one-price-rule-for-sale-documents.md)). A new or changed line discount on any of them needs `till.discount`, capped by `max_till_discount_percent` unless the user has `users.manage` (409 otherwise); a unit price other than the resolved one needs `sales.price_override`, held only by the owner preset ([ADR 0002](docs/adr/0002-discount-and-price-override-authority.md)). The same key lets a user sell a quantity that breaks a SKU's sale quantity rule (see [S5 prices](#s5-prices), [ADR 0005](docs/adr/0005-sale-quantity-rule.md)).
 
 Reads (list/get/PDF/reports) stay **any authenticated** unless noted. Mutate keys below replace the old owner\|warehouse\|… matrices.
 
@@ -157,7 +157,7 @@ Numbering: `TRF-0001`. Status: `draft` | `in_transit` | `received` | `cancelled`
 
 | Action | Permission |
 |--------|------------|
-| List / get / PDF | any authenticated |
+| List / get / PDF | any authenticated (line `unit_cost_zar` needs `stock.cost.view`) |
 | Create draft / dispatch | `stock.transfer` |
 | Receive | `stock.transfer` or `till.sell` |
 | Cancel draft | `stock.transfer` |

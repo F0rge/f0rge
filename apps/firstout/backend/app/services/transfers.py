@@ -14,7 +14,7 @@ from app.crud.user import UserCRUD
 from app.models.transfer import Transfer, TransferLine, TransferStatus
 from app.models.unit_cost_audit import UnitCostAuditSource
 from app.models.user import User
-from app.permissions import USERS_MANAGE
+from app.permissions import STOCK_COST_VIEW, USERS_MANAGE
 from app.services.permissions import PermissionService
 from app.schemas.transfer import (
     TransferCreate,
@@ -51,14 +51,17 @@ class TransferService:
 
     async def list(
         self,
+        viewer_id: uuid.UUID,
         status: Optional[TransferStatus] = None,
         to_location_id: Optional[uuid.UUID] = None,
     ) -> list[TransferResponse]:
         rows = await self.crud.list_all(status=status, to_location_id=to_location_id)
-        return [self._to_response(row) for row in rows]
+        show_cost = await self._can_view_cost(viewer_id)
+        return [self._to_response(row, show_cost=show_cost) for row in rows]
 
-    async def get(self, transfer_id: uuid.UUID) -> TransferResponse:
-        return self._to_response(await self._get_or_404(transfer_id))
+    async def get(self, transfer_id: uuid.UUID, viewer_id: uuid.UUID) -> TransferResponse:
+        transfer = await self._get_or_404(transfer_id)
+        return self._to_response(transfer, show_cost=await self._can_view_cost(viewer_id))
 
     async def create(self, data: TransferCreate, user_id: uuid.UUID) -> TransferResponse:
         async with unit_of_work(self.db):
@@ -120,7 +123,8 @@ class TransferService:
         )
         transfer.transfer_number = await self.crud.get_next_transfer_number()
         await self.crud.add_and_flush(transfer)
-        return self._to_response(await self._get_or_404(transfer.id))
+        # A draft has no line cost until dispatch, so there is nothing to show.
+        return self._to_response(await self._get_or_404(transfer.id), show_cost=False)
 
     async def dispatch(self, transfer_id: uuid.UUID, user_id: uuid.UUID) -> TransferResponse:
         async with unit_of_work(self.db):
@@ -156,7 +160,9 @@ class TransferService:
         transfer.dispatched_at = now
         transfer.dispatched_by_user_id = user_id
 
-        return self._to_response(await self._get_or_404(transfer_id))
+        return self._to_response(
+            await self._get_or_404(transfer_id), show_cost=await self._can_view_cost(user_id)
+        )
 
     async def receive(
         self,
@@ -219,7 +225,9 @@ class TransferService:
         transfer.received_by_user_id = user_id
         transfer.received_display_name = _display_name(user)
 
-        return self._to_response(await self._get_or_404(transfer_id))
+        return self._to_response(
+            await self._get_or_404(transfer_id), show_cost=await self._can_view_cost(user_id)
+        )
 
     async def cancel(self, transfer_id: uuid.UUID, user_id: uuid.UUID) -> TransferResponse:
         transfer = await self._get_or_404(transfer_id, for_update=True)
@@ -253,7 +261,9 @@ class TransferService:
             async with unit_of_work(self.db):
                 transfer.status = TransferStatus.CANCELLED
 
-        return self._to_response(await self._get_or_404(transfer_id))
+        return self._to_response(
+            await self._get_or_404(transfer_id), show_cost=await self._can_view_cost(user_id)
+        )
 
     async def stage_cancel_draft(self, transfer_id: uuid.UUID) -> TransferResponse:
         """Cancel a draft in the caller's transaction. A draft has moved no stock."""
@@ -261,7 +271,8 @@ class TransferService:
         if transfer.status != TransferStatus.DRAFT:
             raise ConflictError("Transfer is not a draft")
         transfer.status = TransferStatus.CANCELLED
-        return self._to_response(await self._get_or_404(transfer_id))
+        # A draft has no line cost, and this caller has no viewer.
+        return self._to_response(await self._get_or_404(transfer_id), show_cost=False)
 
     async def serve_pdf(self, transfer_id: uuid.UUID) -> Response:
         transfer = await self._get_or_404(transfer_id)
@@ -289,6 +300,9 @@ class TransferService:
         )
         return Response(content=pdf_bytes, media_type="application/pdf")
 
+    async def _can_view_cost(self, user_id: uuid.UUID) -> bool:
+        return await PermissionService(self.db).has_permission(user_id, STOCK_COST_VIEW)
+
     async def _get_or_404(self, transfer_id: uuid.UUID, *, for_update: bool = False) -> Transfer:
         transfer = await self.crud.get_by_id(transfer_id, for_update=for_update)
         if transfer is None:
@@ -306,7 +320,7 @@ class TransferService:
         return location
 
     @staticmethod
-    def _to_response(row: Transfer) -> TransferResponse:
+    def _to_response(row: Transfer, *, show_cost: bool) -> TransferResponse:
         return TransferResponse(
             id=row.id,
             transfer_number=row.transfer_number,
@@ -333,7 +347,7 @@ class TransferService:
                     qty_received=line.qty_received,
                     from_bin_id=line.from_bin_id,
                     to_bin_id=line.to_bin_id,
-                    unit_cost_zar=line.unit_cost_zar,
+                    unit_cost_zar=line.unit_cost_zar if show_cost else None,
                 )
                 for line in row.lines
             ],
