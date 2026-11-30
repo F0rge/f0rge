@@ -143,6 +143,13 @@ struct ReadersTab: View {
                 Row(label: "Example pages") {
                     Stepper(value: $examplePages, in: 0...10) { Text("\(examplePages)").monospacedDigit() }.fixedSize()
                 }
+                if let fixes = model.fixesPerPage {
+                    Row(label: "Words fixed per page") {
+                        Text(fixes.before.map { "\(Self.one(fixes.now)) (was \(Self.one($0)))" } ?? Self.one(fixes.now))
+                            .monospacedDigit().foregroundStyle(Primer.fgMuted)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
             }
         }
         .task { await model.refreshAccounts() }
@@ -162,6 +169,9 @@ struct ReadersTab: View {
             .frame(width: 360)
         }
     }
+
+    /// "3.1"
+    private static func one(_ x: Double) -> String { x.formatted(.number.precision(.fractionLength(1))) }
 
     /// Ollama picks an installed model; OpenRouter takes a model ID.
     @ViewBuilder private func modelRow(_ role: ReaderRole, provider: String) -> some View {
