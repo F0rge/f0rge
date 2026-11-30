@@ -1,14 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Menu, ShoppingBag, User } from "lucide-react";
-import { Badge, Button, Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@f0rge/ui";
+import { Menu, ShoppingBag, User, X } from "lucide-react";
+import { Badge, Button } from "@f0rge/ui";
 import { itemCount, useBag } from "./bag";
 import { SHOP_CATEGORIES } from "@/lib/shop-categories";
 import { HeaderAuth } from "./header-auth";
 import { BrandMark } from "./wordmark";
+import { GlassPanel } from "./glass-header/glass-panel";
+import { RefractionFilter } from "./glass-header/refraction";
+import { useGlassMorph } from "./glass-header/use-glass-morph";
+import { useNavLens } from "./glass-header/use-nav-lens";
 
 const links = [
   ...SHOP_CATEGORIES.map(({ name, href }) => ({ label: name, href })),
@@ -16,61 +20,98 @@ const links = [
   { label: "Help", href: "/help" },
 ];
 
+/** Bag button with the brass-on-ink count, which ticks once when the count changes. */
+function BagButton({ count, loaded, expanded, onClick, header = false }: { count: number; loaded: boolean; expanded?: boolean; onClick(): void; header?: boolean }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const seen = useRef<number | null>(null);
+  useEffect(() => {
+    if (!loaded) return;
+    const badge = button.current?.querySelector<HTMLElement>(".glass-badge");
+    if (badge && seen.current !== null && seen.current !== count) {
+      badge.removeAttribute("data-tick");
+      void badge.offsetWidth; // restart the animation
+      badge.setAttribute("data-tick", "");
+    }
+    seen.current = count;
+  }, [count, loaded]);
+  return <Button ref={button} variant="ghost" size="icon-lg" className="glass-icon" aria-haspopup="dialog" aria-expanded={expanded}
+    aria-label={`Bag, ${count} ${count === 1 ? "item" : "items"}`} onClick={onClick} data-glass-bag={header ? "" : undefined}>
+    <ShoppingBag />
+    {count > 0 && <Badge className="glass-badge" data-testid={header ? "bag-count" : undefined}>{count}</Badge>}
+  </Button>;
+}
+
 export function SiteHeader({ clerkConfigured }: { clerkConfigured: boolean }) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
-  const { bag, setOpen: setBagOpen } = useBag();
+  const [handingOver, setHandingOver] = useState(false);
+  const { bag, open: bagOpen, setOpen: setBagOpen } = useBag();
   const count = itemCount(bag);
   const current = (href: string) => (pathname === href ? "page" : undefined);
+  const headerRef = useRef<HTMLElement>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  useGlassMorph(headerRef, stripRef);
+  useNavLens(navRef, pathname);
+
+  useEffect(() => {
+    const desktop = matchMedia("(min-width: 1024px)");
+    const close = () => { if (desktop.matches) setMenuOpen(false); };
+    desktop.addEventListener("change", close);
+    return () => desktop.removeEventListener("change", close);
+  }, []);
+
+  const openMenu = () => { setHandingOver(false); setMenuOpen(true); };
+  // Only one panel at a time: the bag button inside the menu swaps the menu for the bag.
+  const menuToBag = () => { setHandingOver(true); setMenuOpen(false); setBagOpen(true); };
 
   return <>
-    <div className="bg-muted">
+    <div ref={stripRef} className="bg-muted">
       <p className="mx-auto max-w-[1400px] px-4 py-3 text-center text-sm md:px-6">
         <Link href="/#visit" className="font-semibold underline-offset-4 hover:underline">Visit our showroom at Bedford Square, Bedfordview.</Link>
         <span className="hidden sm:inline"> Open seven days a week.</span>
       </p>
     </div>
-    <header className="sticky top-0 z-30 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-      <div className="mx-auto flex h-16 max-w-[1400px] items-center gap-4 px-4 md:px-6">
-        <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
-          <SheetTrigger render={<Button variant="ghost" size="icon-lg" className="-ml-2 lg:hidden" aria-label="Open menu" />}>
-            <Menu className="size-5" />
-          </SheetTrigger>
-          <SheetContent side="left">
-            <SheetHeader>
-              <SheetTitle className="flex min-h-[27px] items-center">
-                <BrandMark className="h-auto w-12" />
-                <span className="sr-only">DasKasas</span>
-              </SheetTitle>
-            </SheetHeader>
-            <nav aria-label="Mobile navigation" className="grid gap-1 px-4">
-              {[...links, { label: "Account", href: "/account" }].map((link) => <Link key={link.href} href={link.href} onClick={() => setMenuOpen(false)} aria-current={current(link.href)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted aria-[current=page]:bg-muted">{link.label}</Link>)}
-            </nav>
-            {clerkConfigured && <div className="flex flex-wrap gap-2 px-4 text-sm"><HeaderAuth /></div>}
-          </SheetContent>
-        </Sheet>
-
-        <Link href="/" className="inline-flex min-h-11 shrink-0 items-center" aria-label="DasKasas home" data-storefront-brand-link>
-          <BrandMark className="h-6 w-auto lg:h-[30px]" loading="eager" />
-        </Link>
-
-        <nav aria-label="Main navigation" className="ml-6 hidden items-center gap-6 lg:flex">
-          {links.map((link) => <Link key={link.href} href={link.href} aria-current={current(link.href)} className="text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:text-foreground">{link.label}</Link>)}
-        </nav>
-
-        <div className="ml-auto flex items-center gap-2">
-          <div className="hidden items-center gap-2 text-sm lg:flex">
-            <Button variant="ghost" size="icon-lg" nativeButton={false} role="link" render={<Link href="/account" aria-label="Account" aria-current={pathname.startsWith("/account") ? "page" : undefined} />}>
-              <User className="size-5" />
-            </Button>
-            {clerkConfigured && <HeaderAuth />}
-          </div>
-          <Button variant="outline" size="icon-lg" className="relative" aria-haspopup="dialog" aria-label={`Bag, ${count} ${count === 1 ? "item" : "items"}`} onClick={() => setBagOpen(true)}>
-            <ShoppingBag className="size-5" />
-            {count > 0 && <Badge data-testid="bag-count" className="absolute -top-2 -right-2 h-5 min-w-5 px-1">{count}</Badge>}
+    <header ref={headerRef} className="glass-header" data-glass-header>
+      <div className="glass-pill">
+        <span className="glass-shape" data-glass-shape aria-hidden="true" />
+        <div className="glass-row">
+          <Button variant="ghost" size="icon-lg" className="glass-icon glass-menu-btn glass-slide-l" aria-label="Open menu" aria-haspopup="dialog" aria-expanded={menuOpen} onClick={openMenu} data-glass-menu>
+            <Menu />
           </Button>
+          <Link href="/" className="glass-brand glass-slide-l" aria-label="DasKasas home" data-storefront-brand-link>
+            <BrandMark loading="eager" />
+          </Link>
+          <nav ref={navRef} aria-label="Main navigation" className="glass-nav glass-slide-l">
+            <span className="glass-lens" aria-hidden="true" />
+            {links.map((link) => <Link key={link.href} href={link.href} aria-current={current(link.href)}>{link.label}</Link>)}
+          </nav>
+          <div className="glass-end glass-slide-r">
+            <div className="glass-auth">
+              <Link href="/account" className="glass-icon" aria-label="Account" aria-current={pathname.startsWith("/account") ? "page" : undefined}><User /></Link>
+              {clerkConfigured && <HeaderAuth />}
+            </div>
+            <BagButton header count={count} loaded={bag !== null} expanded={bagOpen} onClick={() => setBagOpen(true)} />
+          </div>
         </div>
       </div>
+      <RefractionFilter />
     </header>
+
+    <GlassPanel open={menuOpen} onClose={() => setMenuOpen(false)} instantClose={handingOver} returnFocus="[data-glass-menu]" className="glass-panel" aria-label="DasKasas">
+      <div className="glass-panel-row">
+        <Button variant="ghost" size="icon-lg" className="glass-icon" aria-label="Close" onClick={() => setMenuOpen(false)} data-autofocus><X /></Button>
+        <span className="glass-brand"><BrandMark /></span>
+        <BagButton count={count} loaded={bag !== null} onClick={menuToBag} />
+      </div>
+      <div className="glass-menu-list" data-panel-body>
+        <nav aria-label="Mobile navigation">
+          {links.map((link) => <Link key={link.href} href={link.href} onClick={() => setMenuOpen(false)} aria-current={current(link.href)}>{link.label}</Link>)}
+          <hr />
+          <Link href="/account" onClick={() => setMenuOpen(false)} aria-current={current("/account")}><User aria-hidden="true" />Account</Link>
+        </nav>
+        {clerkConfigured && <div className="glass-menu-auth"><HeaderAuth /></div>}
+      </div>
+    </GlassPanel>
   </>;
 }

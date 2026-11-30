@@ -2,6 +2,7 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "../../../../../libs/ui/src/styles/tokens.css";
+@import "../components/glass-header/glass.css";
 @source "../../../../../libs/ui/src";
 
 @theme inline {
@@ -42,6 +43,23 @@
   --radius: 0.625rem;
   --font-sans: var(--sans);
   --font-geist-mono: var(--sans);
+  /* Porcelain glass for the header, menu and bag (components/glass-header/glass.css). Text on it is AA in every
+     state: the fills bracket any blurred backdrop between white and ink. */
+  --glass-fill: rgb(248 247 244 / .72);      /* over light content */
+  --glass-fill-dark: rgb(252 251 249 / .8);  /* over a dark section ([data-glass-dark]): lighter, more opaque */
+  --glass-solid: #f7f6f3;                    /* without backdrop-filter: opaque porcelain */
+  --glass-sheen: rgb(255 255 255 / .22);
+  --glass-text: #171717;
+  --glass-dim: rgb(23 23 23 / .78);
+  --brass-hair: rgb(149 107 51 / .55);       /* fine brass hairline, drawn at 0.5px */
+  --glass-rim: rgb(255 255 255 / .95);
+  --glass-rim-low: rgb(255 255 255 / .5);
+  --glass-inner-glow: rgb(255 255 255 / .55);
+  --glass-lens: rgb(23 23 23 / .06);
+  --glass-hover: rgb(0 0 0 / .05);
+  --glass-focus: var(--gold-deep);
+  --glass-scrim: rgb(10 10 10 / .3);
+  --ease-glass: cubic-bezier(.22, 1.02, .36, 1); /* spring-like settle, sub-pixel overshoot */
 }
 
 @layer base {

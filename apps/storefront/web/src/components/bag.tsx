@@ -1,12 +1,13 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Trash2 } from "lucide-react";
-import { Button, Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, Stepper, cn } from "@f0rge/ui";
+import { Trash2, X } from "lucide-react";
+import { Button, Stepper, cn } from "@f0rge/ui";
 import { useStorefrontAnalytics } from "@/components/analytics/analytics-provider";
 import { PieceImage } from "@/components/piece-image";
+import { GlassPanel } from "@/components/glass-header/glass-panel";
 import { zarMinorUnits } from "@/lib/analytics/money";
 import { formatCustomerPrice } from "@/lib/order-money";
 import type { Bag, BagItem } from "@/lib/bag-server";
@@ -105,7 +106,7 @@ export function BagLine({ item, compact = false }: { item: BagItem; compact?: bo
   // Removing the line is the way below the minimum; the cap is already a whole number of multiples.
   const minimum = item.min_quantity ?? 1;
   return <li className={cn("flex gap-4", compact ? "border-b pb-4 last:border-0" : "overflow-hidden rounded-xl border bg-card")}>
-    <div className={cn("relative shrink-0 overflow-hidden bg-muted", compact ? "size-20 rounded-md" : "w-24 sm:w-32")}>
+    <div className={cn("relative shrink-0 overflow-hidden bg-muted", compact ? "size-20 rounded-xl shadow-[inset_0_0_0_.5px_var(--brass-hair)]" : "w-24 sm:w-32")}>
       <PieceImage product={{ title: item.title, thumbnail: item.thumbnail }} className="min-h-0" />
     </div>
     <div className={cn("min-w-0 flex-1", !compact && "py-4 pr-4")}>
@@ -116,19 +117,19 @@ export function BagLine({ item, compact = false }: { item: BagItem; compact?: bo
           {item.fulfillment_promise?.kind === "made_to_order" && <p className="text-xs text-muted-foreground" data-testid="line-fulfillment-promise">Made to order · estimated ready {promiseDates(item.fulfillment_promise.estimated_from, item.fulfillment_promise.estimated_by)}</p>}
           {item.fulfillment_promise?.kind === "stocked" && held && <p className="text-xs text-muted-foreground">In stock and reserved</p>}
         </div>
-        {!held && <Button type="button" variant="ghost" size="icon" className="-mt-1 shrink-0" aria-label={`Remove ${item.title}`} onClick={() => {
+        {!held && <Button type="button" variant="ghost" size="icon" className={cn("shrink-0", compact ? "-mt-2.5 -mr-2.5 size-11 rounded-full" : "-mt-1")} aria-label={`Remove ${item.title}`} onClick={() => {
           if (busy) return;
           const valueMinor = zarMinorUnits(item.total);
           if (valueMinor !== null) capture({ name: "storefront_cart_item_removed", properties: { variant_id: item.variant_id, quantity: item.quantity, value_minor: valueMinor, ...(bag?.id ? { cart_id: bag.id } : {}) } });
           void update("DELETE", `/api/bag?item_id=${encodeURIComponent(item.id)}`);
         }}><Trash2 className="size-4" /></Button>}
       </div>
-      <div className="mt-2 flex items-center justify-between gap-2">
+      <div className={cn("flex items-center justify-between gap-2", compact ? "mt-0.5" : "mt-2")}>
         {held || quantityLimit < minimum
           ? <p className="text-sm text-muted-foreground" aria-label={`Quantity of ${item.title}: ${item.quantity}`}>Qty {item.quantity}</p>
-          : <Stepper size="compact" label={`Quantity of ${item.title}`} value={item.quantity} min={minimum} max={quantityLimit} step={item.sell_multiple ?? 1} onChange={(quantity) => {
+          : <div className={compact ? "glass-stepper" : undefined}><Stepper size="compact" label={`Quantity of ${item.title}`} value={item.quantity} min={minimum} max={quantityLimit} step={item.sell_multiple ?? 1} onChange={(quantity) => {
             if (!busy) void update("PATCH", "/api/bag", { item_id: item.id, quantity: Math.min(quantity, quantityLimit) });
-          }} />}
+          }} /></div>}
         <p className={cn("font-medium whitespace-nowrap", compact && "text-sm")}>{money(item.total, currency)}</p>
       </div>
     </div>
@@ -143,33 +144,51 @@ export function BagTotals({ bag, delivery = DELIVERY_COST }: { bag: Bag; deliver
   </dl>;
 }
 
+/** The bag panel: grows out of the header's glass (components/glass-header). Lines scroll; totals and Checkout stay in view. */
 function BagDrawer() {
   const { bag, error, busy, open, setOpen, beginCheckout } = useBag();
   const count = itemCount(bag);
   const held = isHeld(bag);
-  return <Sheet open={open} onOpenChange={setOpen}>
-    <SheetContent side="right" className="w-full gap-0 sm:max-w-md">
-      <SheetHeader className="border-b">
-        <SheetTitle>Your bag</SheetTitle>
-        <SheetDescription>{count} {count === 1 ? "item" : "items"}</SheetDescription>
-      </SheetHeader>
-      <p className="bg-muted/50 px-4 py-3 text-sm">{DELIVERY_NOTE}</p>
-      <div className="flex-1 overflow-y-auto p-4">
+  const id = useId();
+  const body = useRef<HTMLDivElement>(null);
+  // A soft fade at whichever edge has more lines beyond it.
+  const fade = useCallback(() => {
+    const el = body.current;
+    if (!el) return;
+    const rest = el.scrollHeight - el.clientHeight - el.scrollTop;
+    el.style.setProperty("--ft", el.scrollTop > 1 ? "36px" : "0px");
+    el.style.setProperty("--fb", rest > 1 ? "36px" : "0px");
+  }, []);
+  useEffect(fade, [bag, fade]);
+  const close = () => setOpen(false);
+  return <GlassPanel open={open} onClose={close} onOpened={fade} returnFocus="[data-glass-bag]" className="glass-panel glass-bag" aria-labelledby={`${id}-title`} aria-describedby={`${id}-count`}>
+    <div className="glass-panel-row">
+      <div className="glass-bag-head">
+        <h2 id={`${id}-title`}>Your bag</h2>
+        <p id={`${id}-count`}>{count} {count === 1 ? "item" : "items"}</p>
+      </div>
+      <Button variant="ghost" size="icon-lg" className="glass-icon" aria-label="Close bag" onClick={close} data-autofocus><X /></Button>
+    </div>
+    <div className="glass-bag-main" data-panel-body>
+      <div ref={body} className="glass-bag-body" onScroll={fade}>
         {error && <p role="alert" className="mb-4 rounded-lg border border-destructive p-3 text-sm text-destructive">{error}</p>}
-        {bag && bag.items.length === 0 && <p className="text-sm text-muted-foreground">Your bag is empty.</p>}
+        {bag && bag.items.length === 0 && <p className="pb-3.5 text-sm text-muted-foreground">Your bag is empty.</p>}
         {bag && bag.items.length > 0 && <ul className="space-y-4">{bag.items.map((item) => <BagLine key={item.id} item={item} compact />)}</ul>}
       </div>
-      {bag && bag.items.length > 0 && <div className="space-y-4 border-t p-4">
-        <BagTotals bag={bag} />
-        <p className="text-xs text-muted-foreground">Plus delivery, if you choose it. VAT included.</p>
-        {/* Mantine's unlayered button reset makes buttons inherit their font, so the wrapper carries it. */}
-        <div className="grid gap-2 text-sm font-medium">
-          {held
-            ? <Button className="h-11 w-full" nativeButton={false} role="link" render={<Link href="/checkout" onClick={() => setOpen(false)} />}>Continue checkout</Button>
-            : <Button className="h-11 w-full" disabled={busy} onClick={() => void beginCheckout()}>Checkout</Button>}
-          <Button variant="outline" className="h-11 w-full" nativeButton={false} role="link" render={<Link href="/bag" onClick={() => setOpen(false)} />}>View bag</Button>
-        </div>
-      </div>}
-    </SheetContent>
-  </Sheet>;
+      <div className="glass-bag-side">
+        <p className="glass-bag-note">{DELIVERY_NOTE}</p>
+        {bag && bag.items.length > 0 && <div className="glass-bag-foot">
+          <BagTotals bag={bag} />
+          <p className="text-xs text-muted-foreground">Plus delivery, if you choose it. VAT included.</p>
+          {/* Mantine's unlayered button reset makes buttons inherit their font, so the wrapper carries it. */}
+          <div className="grid gap-2 text-[15px] font-medium">
+            {held
+              ? <Button className="h-12 w-full rounded-full" nativeButton={false} role="link" render={<Link href="/checkout" onClick={close} />}>Continue checkout</Button>
+              : <Button className="h-12 w-full rounded-full" disabled={busy} onClick={() => void beginCheckout()}>Checkout</Button>}
+            <Button variant="outline" className="h-12 w-full rounded-full bg-white/35" nativeButton={false} role="link" render={<Link href="/bag" onClick={close} />}>View bag</Button>
+          </div>
+        </div>}
+      </div>
+    </div>
+  </GlassPanel>;
 }
