@@ -9,7 +9,7 @@ struct NibApp: App {
         Window("Nib", id: "main") {
             RootView()
                 .environment(model)
-                .frame(minWidth: 760, minHeight: 480)
+                .frame(minWidth: 641, minHeight: 480) // detail 320 + divider + photo 320 (`PaneFit`)
                 .tint(Primer.accentFg)
         }
         .windowToolbarStyle(.unified)

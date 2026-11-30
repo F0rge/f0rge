@@ -1,4 +1,5 @@
 import AppKit
+import NibCore
 import SwiftUI
 
 /// Nib's resizable panes: sidebar | list | detail | photo. Native split dividers cannot be widened, so these are
@@ -11,10 +12,10 @@ enum Pane: Equatable {
     static let listRange: ClosedRange<CGFloat> = 200...380, listIdeal: CGFloat = 250
     /// The photo pane's default share of the detail plus photo area.
     static let photoIdeal = 0.5
-    static let detailMin: CGFloat = 320
+    static let detailMin = CGFloat(PaneFit.detailMin)
 
     /// The photo pane's width range in `area` (detail plus photo): at least 320, at most 75 % and leaving the detail
-    /// 320. A window too narrow for both shares the area.
+    /// 320. `PaneFit` collapses the photo before the area gets narrower than both.
     static func photoRange(in area: CGFloat) -> ClosedRange<CGFloat> {
         let lo = min(320, area / 2)
         return lo...max(lo, min(area * 0.75, area - detailMin))

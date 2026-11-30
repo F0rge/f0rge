@@ -60,12 +60,17 @@ struct RootView: View {
     }
 
     private func panes(_ size: CGSize) -> some View {
-        let sidebar = model.sidebarShown ? width(.sidebar, stored: CGFloat(sidebarWidth), in: Pane.sidebarRange) : nil
-        let list = model.listShown && model.section.hasList ? width(.list, stored: CGFloat(listWidth), in: Pane.listRange) : nil
-        let hasPhoto = model.inspectorShown && model.section.hasPhotoPane
-        let area = max(size.width - (sidebar.map { $0 + 1 } ?? 0) - (list.map { $0 + 1 } ?? 0) - (hasPhoto ? 1 : 0), 0)
+        let wantSidebar = model.sidebarShown ? width(.sidebar, stored: CGFloat(sidebarWidth), in: Pane.sidebarRange) : nil
+        let wantList = model.listShown && model.section.hasList ? width(.list, stored: CGFloat(listWidth), in: Pane.listRange) : nil
+        // The detail keeps 320 and the photo 320: the sidebar and list shrink or collapse first (`PaneFit`).
+        let fit = PaneFit.fit(window: Double(size.width),
+                              sidebar: wantSidebar.map { .init(width: Double($0), min: Double(Pane.sidebarRange.lowerBound)) },
+                              list: wantList.map { .init(width: Double($0), min: Double(Pane.listRange.lowerBound)) },
+                              photo: model.inspectorShown && model.section.hasPhotoPane)
+        let sidebar = fit.sidebar.map { CGFloat($0) }, list = fit.list.map { CGFloat($0) }
+        let area = max(CGFloat(fit.area), 0)
         let photoRange = Pane.photoRange(in: area)
-        let photo = hasPhoto ? width(.photo, stored: CGFloat(photoShare) * area, in: photoRange) : nil
+        let photo = fit.photo ? width(.photo, stored: CGFloat(photoShare) * area, in: photoRange) : nil
         return HStack(spacing: 0) {
             if let sidebar {
                 Sidebar().frame(width: sidebar).clipped()
