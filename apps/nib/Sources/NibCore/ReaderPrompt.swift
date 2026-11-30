@@ -11,8 +11,9 @@ public enum ReaderPrompt {
         - Write one output line per handwritten line, keeping the line breaks.
         - Start an entry line with its signifier symbol and a space. Continuation lines have no signifier.
         - If a line starts with a mark you do not recognise, write \(JournalProfile.unknownSymbol) in its place.
-        - Put [?] straight after any word you are unsure of, for example: word[?]
-        - Write [?] on its own in place of a word you cannot read at all.
+        - Mark doubt in exactly one of two ways:
+        - word[?], with [?] straight after a word: you are unsure of that word.
+        - [?] on its own, with a space before and after: a word you cannot read at all.
         - A date heading is a line holding only the date, written as \(profile.dateFormat.rawValue).
         - If the page number is written, make the last line: Page N
 
@@ -48,7 +49,7 @@ public enum ReaderPrompt {
         }
         if let c = context.calibration {
             out += "\n\nOn the last \(c.pages) page\(c.pages == 1 ? "" : "s") you marked \(c.marked) word\(c.marked == 1 ? "" : "s") [?] "
-                + "and the writer corrected \(c.fixed). Put [?] after any word you would not bet 9 in 10 on."
+                + "and the writer corrected \(c.fixed). Write word[?] for any word you would not bet 9 in 10 on."
         }
 
         if !examples.isEmpty {

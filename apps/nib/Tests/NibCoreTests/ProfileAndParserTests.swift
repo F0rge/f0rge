@@ -56,6 +56,16 @@ import Testing
         #expect(page.unreadableCount == 2, "the [?] word and the ¿ mark")
     }
 
+    @Test func unsureAndUnreadableAreTheTwoFormsThePromptNames() {
+        let prompt = ReaderPrompt.build(profile: profile, glossary: [], examples: [])
+        #expect(prompt.contains("- word[?], with [?] straight after a word: you are unsure of that word."))
+        #expect(prompt.contains("- [?] on its own, with a space before and after: a word you cannot read at all."))
+        let line = ParsedPage(parsing: "· Call Mira[?] about [?] rent\n[?] lark", profile: profile).lines
+        #expect(line[0].tokens == [Token("Call"), Token("Mira", unclear: true), Token("about"), Token("[?]", unclear: true), Token("rent")])
+        #expect(line[1].tokens == [Token("[?]", unclear: true), Token("lark")], "at the start of a line too")
+        #expect(line[0].rendered == "· Call Mira[?] about [?] rent", "both forms round-trip")
+    }
+
     @Test func modifierStacksBeforeSignifier() {
         var p = profile
         p.signifiers.append(Signifier(symbol: "*", name: "Priority", meaning: .modifier))
