@@ -182,7 +182,7 @@ struct Sidebar: View {
             if let progress = activity.progress {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(progress).font(Primer.small).foregroundStyle(Primer.fgMuted).lineLimit(1)
-                    if activity.total > 0 { ProgressBar(value: Double(activity.read) / Double(activity.total)) }
+                    if let fraction = activity.fraction { ProgressBar(value: fraction) }
                 }
                 .padding(.horizontal, 2).padding(.top, 10)
                 .accessibilityElement(children: .combine)
@@ -301,35 +301,25 @@ struct Sidebar: View {
     }
 }
 
-/// Reading and box placement, from the pipeline's queues.
-// TODO(nib-backend): read AppModel.readingProgress once it lands instead of deriving from `queue` and `boxQueue`.
-// ponytail: `queue` keeps this launch's read pages, so "of" counts every page read since launch.
+/// Reading and box placement: the Import batch (`AppModel.readingProgress`) and who is working now.
 struct SidebarActivity {
-    var read = 0, total = 0, boxes = 0
-    var reading = false
+    var progress: String?
+    var fraction: Double?
     var status: [(text: String, color: Color)] = []
 
     @MainActor init(_ model: AppModel) {
-        let batch = model.queue.filter { [.queued, .reading, .ready].contains($0.status) }
-        reading = batch.contains { $0.status != .ready }
-        if reading {
-            total = batch.count
-            read = batch.count { $0.status == .ready }
-            status.append(("\(ReaderSettings.provider(.main)?.title ?? "Reader") reading", Primer.accentFg))
+        if let p = model.readingProgress, p.total > 0 {
+            // "Reading 15 of 19 · boxes 11"; once every page is read, the boxes still being placed.
+            let reading = p.read < p.total ? "Reading \(p.read + 1) of \(p.total)" : "Boxes \(p.located) of \(p.total)"
+            progress = p.read < p.total && p.boxes > 0 ? "\(reading) · boxes \(p.boxes)" : reading
+            fraction = Double(p.read < p.total ? p.read : p.located) / Double(p.total)
         }
-        boxes = model.boxQueue.count + (model.boxTask == nil ? 0 : 1)
-        if boxes > 0 {
+        status = model.readingWith.map { ("\($0) reading", Primer.accentFg) }
+        if let placing = model.placingWith {
             // "qwen3-vl:8b-instruct" → "Qwen"
-            let name = String(model.boxModelSetting.prefix { $0.isLetter }).capitalized
+            let name = String(placing.prefix { $0.isLetter }).capitalized
             status.append(("\(name.isEmpty ? "Model" : name) placing boxes", Primer.attentionDot))
         }
-    }
-
-    /// "Reading 15 of 19 · boxes 11"; nil when idle.
-    var progress: String? {
-        let parts = [reading ? "Reading \(min(read + 1, total)) of \(total)" : nil, boxes > 0 ? "boxes \(boxes)" : nil].compactMap { $0 }
-        guard let first = parts.first else { return nil }
-        return ([first.prefix(1).uppercased() + first.dropFirst()] + parts.dropFirst()).joined(separator: " · ")
     }
 }
 
