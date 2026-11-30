@@ -604,6 +604,8 @@ final class AppModel {
     func done() {
         guard let session else { return }
         if session.commentingLine != nil { saveComment(); return }
+        // A word box still open: its typed word goes in first.
+        if session.word != nil { commitWord(session.draft.trimmingCharacters(in: .whitespaces)) }
         if let line = session.focusedLine { commitLineEdit(line) }
         acceptAll()
         let transcript = session.transcript(profile: profile)
