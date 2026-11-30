@@ -192,7 +192,6 @@ struct TranscriptLine: View {
     private var line: ParsedLine { session.parsed.lines[index] }
 
     var body: some View {
-        let open = session.openDoubts(line: index)
         let focused = session.focusedLine == index
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -201,20 +200,8 @@ struct TranscriptLine: View {
                 if line.kind != .heading { mark }
                 if session.editingLine == index {
                     field
-                } else if open.isEmpty {
-                    WordsRow(session: session, line: index, font: line.kind == .heading ? Primer.heading : Primer.transcript)
                 } else {
-                    FlowLayout(spacing: 4) {
-                        ForEach(session.pieces(line: index)) { piece in
-                            switch piece {
-                            case let .text(t, _): Text(Self.styled(t)).font(Primer.transcript).foregroundStyle(Primer.fgDefault)
-                            case let .doubt(d): DoubtWord(session: session, doubt: d)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 2)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel("Line \(index + 1)")
+                    WordsRow(session: session, line: index, font: line.kind == .heading ? Primer.heading : Primer.transcript)
                 }
                 if focused {
                     Button { model.startComment() } label: { Image(systemName: "text.bubble") }
@@ -305,8 +292,8 @@ struct TranscriptLine: View {
     }
 }
 
-/// A line with nothing left to check: each word opens its word box (any word can be fixed), the gap between two words
-/// inserts one, and double-click edits the whole line.
+/// A line's words: open doubts highlighted, every other word opens its word box (any word can be fixed, beside the
+/// line's doubts), the gap between two words inserts one, and double-click edits the whole line.
 struct WordsRow: View {
     let session: ReviewSession
     let line: Int
@@ -314,12 +301,22 @@ struct WordsRow: View {
 
     var body: some View {
         let words = session.shownWords(line: line)
+        // One item per plain word, one per open doubt (its words share one highlight).
+        let starts = words.indices.filter { i in i == 0 || words[i].doubt == nil || words[i].doubt?.id != words[i - 1].doubt?.id }
         FlowLayout(spacing: 0) {
-            ForEach(Array(words.enumerated()), id: \.offset) { i, w in
-                if i > 0 { InsertGap(session: session, line: line, index: i, after: words[i - 1].text) }
-                PlainWord(session: session, line: line, index: i, text: w.text, font: font)
+            ForEach(Array(starts.enumerated()), id: \.element) { n, i in
+                // Each item carries the gap after it, so a wrapped row starts flush.
+                let next = n + 1 < starts.count ? starts[n + 1] : words.count
+                HStack(spacing: 0) {
+                    if let d = words[i].doubt {
+                        DoubtWord(session: session, doubt: d)
+                    } else {
+                        PlainWord(session: session, line: line, index: i, text: words[i].text, font: font)
+                    }
+                    InsertGap(session: session, line: line, index: next, after: words[next - 1].text.isEmpty ? nil : words[next - 1].text)
+                }
             }
-            InsertGap(session: session, line: line, index: words.count, after: words.last?.text)
+            if words.isEmpty { InsertGap(session: session, line: line, index: 0, after: nil) }
         }
         .padding(.vertical, 3)
         .frame(minHeight: 24, alignment: .leading)
@@ -365,7 +362,9 @@ struct PlainWord: View {
         .accessibilityAction(named: "Edit Line") { editLine() }
     }
 
+    /// Whole-line editing is for lines with nothing left to check: an edit wins over the line's doubts.
     private func editLine() {
+        guard session.openDoubts(line: line).isEmpty else { return model.openWord(line: line, index: index) }
         model.closeWord()
         session.editingLine = line
     }
