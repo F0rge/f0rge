@@ -16,14 +16,16 @@ struct NibApp: App {
         .commands {
             ImportFromDevicesCommands()
             CommandGroup(replacing: .newItem) {
-                Button("Import Photos…") {
-                    model.section = .importer
-                    model.showImporter = true
-                }
-                .keyboardShortcut("o")
+                Button("Add Pages…") { model.section = .importer }
+                    .keyboardShortcut("o")
             }
             CommandGroup(after: .sidebar) {
                 PaneMenuItems(model: model)
+                Divider()
+                ForEach(Array(Section.journal.enumerated()), id: \.offset) { i, section in
+                    Button(section.title) { model.section = section }
+                        .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
+                }
             }
             CommandMenu("Review") {
                 ReviewMenuItems(model: model, includeAll: false)

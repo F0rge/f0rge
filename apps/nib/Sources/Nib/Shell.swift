@@ -155,32 +155,56 @@ struct Sidebar: View {
     @State private var naming = false
     @State private var newName = ""
 
-    private var order: [Section] {
-        [.review, .days, .tasks, .glossary, .importer] + model.notebooks.map { .notebook($0) } + [.settings]
-    }
+    private var order: [Section] { Section.journal + model.notebooks.map { .notebook($0) } + [.settings] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let ready = model.load.isReady
+        let activity = SidebarActivity(model)
+        VStack(alignment: .leading, spacing: 0) {
             Label { Text("Nib") } icon: { NibMark().frame(width: 16, height: 16).accessibilityHidden(true) }
                 .font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault)
                 .padding(.horizontal, 8).padding(.bottom, 12)
-            item(.review, icon: "tray", count: model.load.isReady ? model.reviewPages.count : nil)
-            item(.days, icon: "calendar")
-            item(.tasks, icon: "checklist", count: model.load.isReady ? model.openTaskCount : nil)
-            item(.glossary, icon: "text.alignleft", count: model.load.isReady && !model.suggestions.isEmpty ? model.suggestions.count : nil)
-            item(.importer, icon: "square.and.arrow.down")
+            Button { model.section = .importer } label: {
+                Label("Add Pages", systemImage: "plus").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.primerPrimary)
+            .help("Add Pages ⌘O")
+            if let progress = activity.progress {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(progress).font(Primer.small).foregroundStyle(Primer.fgMuted).lineLimit(1)
+                    if activity.total > 0 { ProgressBar(value: Double(activity.read) / Double(activity.total)) }
+                }
+                .padding(.horizontal, 2).padding(.top, 10)
+                .accessibilityElement(children: .combine)
+            }
+            GroupHeader(title: "Journal").padding(.horizontal, 8).padding(.top, 18).padding(.bottom, 4)
+            item(.review, icon: "tray", badge: ready && !model.reviewPages.isEmpty ? .attention(model.reviewPages.count) : nil)
+            item(.days, icon: "calendar", badge: ready && !model.days.isEmpty ? .muted("\(model.days.count)", "\(model.days.count) days") : nil)
+            item(.tasks, icon: "checklist", badge: ready && model.openTaskCount > 0 ? .muted("\(model.openTaskCount) open", nil) : nil)
+            item(.glossary, icon: "text.alignleft", badge: ready && !model.suggestions.isEmpty ? .dot(model.suggestions.count) : nil)
             HStack {
-                Text("Notebooks").font(Primer.smallStrong).foregroundStyle(Primer.fgMuted)
+                GroupHeader(title: "Notebooks")
                 Spacer()
                 Button { newName = ""; naming = true } label: { Image(systemName: "plus").font(.system(size: 11, weight: .semibold)) }
                     .buttonStyle(.primerInvisible).help("New Notebook").accessibilityLabel("New notebook")
             }
-            .padding(.horizontal, 8).padding(.top, 16).padding(.bottom, 4)
+            .padding(.leading, 8).padding(.top, 16).padding(.bottom, 2)
             ForEach(model.notebooks) { notebook in
-                item(.notebook(notebook), icon: nil)
+                item(.notebook(notebook), icon: "book.closed", detail: ready ? notebookDetail(notebook) : nil)
             }
             Spacer(minLength: 12)
-            item(.settings, icon: "gearshape")
+            ForEach(activity.status, id: \.text) { line in
+                Button { model.section = .settings; model.settingsTab = .readers } label: {
+                    HStack(spacing: 6) {
+                        StatusDot(color: line.color).scaleEffect(0.75)
+                        Text(line.text).font(Primer.small).foregroundStyle(Primer.fgMuted).lineLimit(1)
+                    }
+                    .padding(.horizontal, 10).frame(height: 20).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Settings › Readers")
+            }
+            item(.settings, icon: "gearshape").padding(.top, activity.status.isEmpty ? 0 : 6)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 12)
@@ -204,31 +228,104 @@ struct Sidebar: View {
         .notebookNamer(isPresented: $naming, name: $newName)
     }
 
-    private func item(_ section: Section, icon: String?, count: Int? = nil) -> some View {
+    /// What a row shows at its trailing edge: amber when it needs you, grey otherwise, a blue dot for suggestions.
+    private enum Badge {
+        case attention(Int)
+        case muted(String, String?)
+        case dot(Int)
+
+        var spoken: String {
+            switch self {
+            case let .attention(n): "\(n) to review"
+            case let .muted(text, spoken): spoken ?? text
+            case let .dot(n): n == 1 ? "1 suggestion" : "\(n) suggestions"
+            }
+        }
+    }
+
+    private func item(_ section: Section, icon: String, badge: Badge? = nil, detail: String? = nil) -> some View {
         let on = model.section == section
+        let shortcut = Section.journal.firstIndex(of: section).map { " ⌘\($0 + 1)" } ?? ""
         return Button { model.section = section; focused = true } label: {
             HStack(spacing: 8) {
-                if let icon {
-                    Image(systemName: icon).frame(width: 16).foregroundStyle(Primer.fgMuted)
-                } else {
-                    Color.clear.frame(width: 16, height: 1)
+                Image(systemName: icon).font(.system(size: 14)).frame(width: 16)
+                    .foregroundStyle(on ? Primer.fgDefault : Primer.fgMuted)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(section.title).font(on ? Primer.bodyStrong : Primer.body).foregroundStyle(Primer.fgDefault)
+                    if let detail { Text(detail).font(Primer.small).foregroundStyle(Primer.fgMuted) }
                 }
-                Text(section.title).font(on ? Primer.bodyStrong : Primer.body).foregroundStyle(Primer.fgDefault)
+                .lineLimit(1)
                 Spacer(minLength: 4)
-                if let count { Counter(value: count) }
+                switch badge {
+                case let .attention(n): Text("\(n)").font(Primer.smallStrong).foregroundStyle(Primer.attentionFg)
+                case let .muted(text, _): Text(text).font(Primer.small).foregroundStyle(Primer.fgMuted)
+                case .dot: Circle().fill(Primer.accentFg).frame(width: 7, height: 7)
+                case nil: EmptyView()
+                }
             }
             .padding(.horizontal, 8)
-            .frame(height: 30)
+            .frame(height: detail == nil ? 28 : 40)
             .background(RoundedRectangle(cornerRadius: Primer.radius).fill(on ? Primer.neutralMuted : .clear))
             .overlay { if on && focused { FocusRing() } }
             .contentShape(Rectangle())
-
         }
         .buttonStyle(.plain)
+        .help(section.title + shortcut)
         .accessibilityFocused($voiceOver, equals: section)
         .accessibilityAddTraits(on ? [.isSelected] : [])
-        .accessibilityValue(count.map { "\($0)" } ?? "")
+        .accessibilityValue(badge?.spoken ?? "")
     }
+
+    /// "Sep – Nov · 21 pages": the months of the notebook's reviewed days and its page count.
+    // ponytail: scans pages and days per notebook on each sidebar draw; cache in AppModel if notebooks multiply.
+    private func notebookDetail(_ notebook: Notebook) -> String {
+        let ids = Set(model.pages.filter { $0.notebookID == notebook.id }.map(\.id))
+        let pages = ids.count == 1 ? "1 page" : "\(ids.count) pages"
+        let dates = model.days.compactMap { doc -> Date? in
+            guard case let .day(d) = doc.kind, doc.pageIDs.contains(where: ids.contains) else { return nil }
+            return DayFormat.date(d)
+        }
+        guard let first = dates.min(), let last = dates.max() else { return pages }
+        let a = first.formatted(.dateTime.month(.abbreviated)), b = last.formatted(.dateTime.month(.abbreviated))
+        return (a == b ? a : "\(a) – \(b)") + " · " + pages
+    }
+}
+
+/// Reading and box placement, from the pipeline's queues.
+// TODO(nib-backend): read AppModel.readingProgress once it lands instead of deriving from `queue` and `boxQueue`.
+// ponytail: `queue` keeps this launch's read pages, so "of" counts every page read since launch.
+struct SidebarActivity {
+    var read = 0, total = 0, boxes = 0
+    var reading = false
+    var status: [(text: String, color: Color)] = []
+
+    @MainActor init(_ model: AppModel) {
+        let batch = model.queue.filter { [.queued, .reading, .ready].contains($0.status) }
+        reading = batch.contains { $0.status != .ready }
+        if reading {
+            total = batch.count
+            read = batch.count { $0.status == .ready }
+            status.append(("\(ReaderSettings.provider(.main)?.title ?? "Reader") reading", Primer.accentFg))
+        }
+        boxes = model.boxQueue.count + (model.boxTask == nil ? 0 : 1)
+        if boxes > 0 {
+            // "qwen3-vl:8b-instruct" → "Qwen"
+            let name = String(model.boxModelSetting.prefix { $0.isLetter }).capitalized
+            status.append(("\(name.isEmpty ? "Model" : name) placing boxes", Primer.attentionDot))
+        }
+    }
+
+    /// "Reading 15 of 19 · boxes 11"; nil when idle.
+    var progress: String? {
+        let parts = [reading ? "Reading \(min(read + 1, total)) of \(total)" : nil, boxes > 0 ? "boxes \(boxes)" : nil].compactMap { $0 }
+        guard let first = parts.first else { return nil }
+        return ([first.prefix(1).uppercased() + first.dropFirst()] + parts.dropFirst()).joined(separator: " · ")
+    }
+}
+
+extension Section {
+    /// The Journal group in sidebar order; ⌘1–⌘4.
+    static let journal: [Section] = [.review, .days, .tasks, .glossary]
 }
 
 /// The app icon's nib (`Resources/AppIcon.icon/Assets/nib.svg`): a Reuleaux triangle with rounded corners,

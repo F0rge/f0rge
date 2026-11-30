@@ -283,6 +283,32 @@ struct RowTitle: View {
     var body: some View { Text(text).font(selected ? Primer.bodyStrong : Primer.body) }
 }
 
+/// A small-caps group header: sidebar groups, Days months.
+struct GroupHeader: View {
+    var title: String
+    var body: some View {
+        Text(title.uppercased())
+            .font(.system(size: 11, weight: .semibold))
+            .kerning(0.6)
+            .foregroundStyle(Primer.fgMuted)
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Primer ProgressBar, thin: `value` from 0 to 1.
+struct ProgressBar: View {
+    var value: Double
+    var body: some View {
+        Capsule().fill(Primer.neutralMuted)
+            .overlay(alignment: .leading) {
+                GeometryReader { geo in Capsule().fill(Primer.accentFg).frame(width: geo.size.width * value.clamped(to: 0...1)) }
+            }
+            .frame(height: 4)
+            .accessibilityHidden(true)
+    }
+}
+
 struct StatusDot: View {
     var color: Color
     var body: some View { Circle().fill(color).frame(width: 8, height: 8).accessibilityHidden(true) }
