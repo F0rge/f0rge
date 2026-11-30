@@ -22,6 +22,16 @@ struct RootView: View {
             .background(Primer.canvasDefault)
             .windowTitle()
             .detailToolbar()
+            .toolbar {
+                // Always there, as the split view's was: the way back after dragging the sidebar shut, and it keeps
+                // the toolbar's height when a section has no items of its own.
+                ToolbarItem(placement: .navigation) {
+                    Button { model.sidebarShown.toggle() } label: { Image(systemName: "sidebar.leading") }
+                        .help("\(model.sidebarShown ? "Hide" : "Show") Sidebar ⌃⌘S")
+                        .accessibilityLabel(model.sidebarShown ? "Hide sidebar" : "Show sidebar")
+                }
+                .ownBackground() // a plain icon on macOS 26, so the page arrows keep their own capsule
+            }
             .animation(.easeInOut(duration: 0.2), value: [model.sidebarShown, model.listShown, model.inspectorShown])
             .onAppear {
                 model.sidebarShown = sidebarStored
