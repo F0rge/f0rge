@@ -81,7 +81,7 @@ class RecordWorkspaceService:
             raise ValidationError("This action is not supported for these records")
         return definition
 
-    async def rows(self, resource: str, actor: Optional[uuid.UUID] = None) -> list[BaseModel]:
+    async def rows(self, resource: str, actor: uuid.UUID) -> list[BaseModel]:
         if resource == "skus":
             return await SkuService(self.db).list(user_id=actor, lifecycle="all")
         if resource == "customers":
@@ -118,7 +118,7 @@ class RecordWorkspaceService:
         if resource == "transfers":
             return [
                 WorkspaceTransferRow(**row.model_dump())
-                for row in await TransferService(self.db).list()
+                for row in await TransferService(self.db).list(actor)
             ]
         if resource == "picks":
             return [

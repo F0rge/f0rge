@@ -14,8 +14,14 @@ from app.services.record_workspace_filters import label
 from tests.conftest import authenticate_as, create_test_staff
 from tests.test_deliveries import _delivery_payload_invoice, _paid_till_sale
 from tests.test_picks import _kit
-from tests.test_purchase_orders import _create_supplier, _location_id_by_name, _relogin_owner
+from tests.test_purchase_orders import (
+    _create_supplier,
+    _create_warehouse,
+    _location_id_by_name,
+    _relogin_owner,
+)
 from tests.test_record_workspace import PREFIX, query
+from tests.test_transfers import _draft_payload, _receive_qty_at_location
 
 # Columns the workspace adds to each list endpoint's own response model.
 DERIVED = {
@@ -172,6 +178,28 @@ async def test_warehouse_workspaces_derive_columns_and_lifecycles(
                 row_id: {key: value for key, value in row.items() if key not in derived}
                 for row_id, row in rows.items()
             } == listed, (role, resource)
+    await _relogin_owner(owner_client)
+
+
+async def test_transfer_workspace_hides_line_cost_without_stock_cost_view(
+    owner_client: AsyncClient,
+) -> None:
+    data = await _receive_qty_at_location(
+        owner_client, owner_client, qty=1, location_name="Kramerville", our_ref="WWS-COST"
+    )
+    bedford_id = await _location_id_by_name(owner_client, "Bedfordview")
+    payload = _draft_payload(data["location_id"], bedford_id, data["sku"]["id"], 1)
+    draft = await _ok(owner_client, "/api/v1/transfers", payload, status=201)
+    await _ok(owner_client, f"/api/v1/transfers/{draft['id']}/dispatch")
+
+    async def costs() -> list[Optional[str]]:
+        row = (await _workspace_rows(owner_client, "transfers"))[draft["id"]]
+        return [line["unit_cost_zar"] for line in row["lines"]]
+
+    shown = await costs()
+    assert shown and all(cost is not None and float(cost) > 0 for cost in shown)
+    await _create_warehouse(owner_client, owner_client)  # No stock.cost.view.
+    assert await costs() == [None] * len(shown)
     await _relogin_owner(owner_client)
 
 
