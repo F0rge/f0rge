@@ -19,7 +19,7 @@ extension AppModel {
     }
 
     /// `dayList` newest date first, ties in reverse journal order.
-    // TODO(nib-backend): sort AppModel.dayList by date; then `stepPage` covers Days and `go`/`canGo` can go.
+    // dayList is still in journal order (monthly reviews and undated pages sit where written), so the view sorts.
     // ponytail: re-sorted on each read (list, arrows, menu); cache in AppModel if days reach the thousands.
     var datedDays: [DatedDay] {
         var last: Date?
@@ -76,9 +76,8 @@ struct DaySummary {
                 if state == .open || state == .scheduled { open += 1 }
                 if state == .done { done += 1 }
             }
-            // TODO(nib-backend): JournalDocument.unreadableCount (which also counts `¿` marks) once it lands.
-            unreadable += e.text.components(separatedBy: "[?]").count - 1
         }
+        unreadable = doc.unreadableCount
         comments = model.comments(for: doc).count
     }
 
