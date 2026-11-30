@@ -395,6 +395,7 @@ final class AppModel {
         guard let session else { return }
         session.selected = session.selected == doubt.id ? nil : doubt.id
         session.draft = session.settled[doubt.id]?.final ?? doubt.main
+        session.word = nil
         session.focusedLine = nil
         session.commentingLine = nil
         if session.selected != nil { inspectorShown = true }
@@ -407,14 +408,69 @@ final class AppModel {
         let next = open[(i + delta + open.count) % open.count]
         session.selected = next.id
         session.draft = next.main
+        session.word = nil
         session.focusedLine = nil
         session.commentingLine = nil
         inspectorShown = true
     }
 
+    /// Click any word: its word box opens at once with the word to edit, while the photo pane finds it on the page
+    /// (`locateWord`); a word it cannot find shows its line's crop. `insert`: the gap before word `index` (the line's
+    /// crop only). Lines with open doubts are not offered: their line edit would hide the doubts.
+    func openWord(line: Int, index: Int, insert: Bool = false) {
+        guard let session else { return }
+        let words = session.shownWords(line: line)
+        guard insert ? index <= words.count : words.indices.contains(index) else { return }
+        let w = insert ? nil : words[index]
+        let target = ReviewSession.WordTarget(line: line, index: index, tokens: w?.tokens, text: w?.text ?? "", insert: insert)
+        session.selected = nil
+        session.focusedLine = nil
+        session.commentingLine = nil
+        session.word = target
+        session.draft = target.text
+        session.wordRect = nil
+        inspectorShown = true
+        guard let tokens = target.tokens, !tokens.isEmpty else { session.findingWord = false; return }
+        session.findingWord = true
+        let id = session.page.id
+        Task {
+            let rect = await locateWord(page: id, line: line, tokens: tokens)
+            guard self.session === session, session.word == target else { return }
+            session.wordRect = rect
+            session.findingWord = false
+        }
+    }
+
+    func closeWord() {
+        session?.word = nil
+        session?.findingWord = false
+    }
+
+    /// ↩ in a clicked word's box: the fix (or insertion) goes in at once, through `fixWord`, with the box if found.
+    private func commitWord(_ final: String) {
+        guard let session, let t = session.word else { return }
+        let box = session.wordRect
+        closeWord()
+        guard final != t.text, !final.isEmpty || !t.insert else { return }
+        let words = session.shownWords(line: t.line)
+        // Before word `index`'s tokens; at the end, after the last.
+        let at = t.index < words.count ? words[t.index].tokens?.lowerBound : words.last?.tokens?.upperBound ?? 0
+        let tokens = t.insert ? at.map { $0..<$0 } : t.tokens
+        // Tokens shared by two shown words (a settled span of several words, or the middle of one) are not one word.
+        let shared = words.indices.contains { $0 != t.index && words[$0].tokens == words[min(t.index, words.count - 1)].tokens }
+        if session.edits[t.line] == nil, !shared, let tokens, fixWord(line: t.line, tokens: tokens, to: final, box: box) { return }
+        // An edited line, or a word inside a span: its words by position (`commitLineEdit` still finds the tokens).
+        var texts = words.map(\.text)
+        if t.insert { texts.insert(final, at: t.index) } else { texts[t.index] = final }
+        session.edits[t.line] = texts.filter { !$0.isEmpty }.joined(separator: " ")
+        commitLineEdit(t.line)
+    }
+
     /// ↩: the typed word (main reading unless edited).
     func acceptDraft() {
-        guard let session, let d = session.selectedDoubt else { return }
+        guard let session else { return }
+        if session.word != nil { return commitWord(session.draft.trimmingCharacters(in: .whitespaces)) }
+        guard let d = session.selectedDoubt else { return }
         let final = session.draft.trimmingCharacters(in: .whitespaces)
         let resolution: Resolution = final == d.main ? .acceptedMain : final == d.second ? .choseSecond : .typed
         settle([d], finals: [final], resolution: resolution)
@@ -588,7 +644,8 @@ final class AppModel {
 
     func startComment() {
         guard let session else { return }
-        let line = session.focusedLine ?? session.selectedDoubt?.line ?? session.lastFocusedLine
+        let line = session.focusedLine ?? session.selectedDoubt?.line ?? session.word?.line ?? session.lastFocusedLine
+        session.word = nil
         guard let line else { return }
         session.selected = nil
         session.commentingLine = line

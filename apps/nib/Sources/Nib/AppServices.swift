@@ -205,6 +205,11 @@ struct FakeLocator: BoxLocator {
                   let x1 = rects.map({ $0.x + $0.width }).max(), let y1 = rects.map({ $0.y + $0.height }).max() else { return nil }
             return NormalizedRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
         }
+        // Slow enough to show "Placing boxes" and "Finding on page…".
+        for i in flags.indices {
+            try await Task.sleep(for: .seconds(0.8))
+            progress(i + 1)
+        }
         var out = LocatedBoxes()
         for i in page.lines.indices { out.lines[i] = union(drawn.filter { $0.line == i }.map(\.rect)) }
         out.doubts = flags.map { flag in

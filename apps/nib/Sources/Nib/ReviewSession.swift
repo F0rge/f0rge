@@ -111,8 +111,27 @@ final class ReviewSession {
     var draft = ""
     var focusedLine: Int? { didSet { if let focusedLine { lastFocusedLine = focusedLine } } }
     private(set) var lastFocusedLine: Int?
+    /// The line being edited inline (double-click a word).
+    var editingLine: Int?
     var commentingLine: Int?
     var commentDraft = ""
+    /// A word nobody flagged, opened from the transcript (click any word), or a gap to insert one; its word box uses
+    /// `draft`. Never open together with `selected`.
+    var word: WordTarget?
+    /// The clicked word's box on the photo, once `AppModel.locateWord` found it.
+    var wordRect: NormalizedRect?
+    /// `locateWord` is running for `word`.
+    var findingWord = false
+
+    struct WordTarget: Equatable {
+        var line: Int
+        /// Position in `shownWords(line:)`; for an insertion, the word it goes before (count: at the end).
+        var index: Int
+        /// The parsed tokens the word stands for; nil on an edited line where it was typed.
+        var tokens: Range<Int>?
+        var text: String
+        var insert: Bool
+    }
 
     init(page: PageRecord, review: ReviewBuild, imageURL: URL?) {
         self.page = page
@@ -176,6 +195,22 @@ final class ReviewSession {
             }
             return text.split(whereSeparator: \.isWhitespace).map { (String($0), tokens) }
         }
+    }
+
+    /// The line's words as shown: `words(line:)`, or on an edited line its edit, where words kept from before keep their
+    /// tokens (so they can still be located) and typed ones have none.
+    func shownWords(line i: Int) -> [(text: String, tokens: Range<Int>?)] {
+        let original = words(line: i)
+        guard let edit = edits[i] else { return original.map { ($0.text, $0.tokens) } }
+        let new = edit.split(whereSeparator: \.isWhitespace).map(String.init)
+        var out: [(text: String, tokens: Range<Int>?)] = new.map { ($0, nil) }
+        var b = 0, a = 0
+        for (before, after) in Learning.changes(from: original.map(\.text), to: new) + [(original.count..<original.count, new.count..<new.count)] {
+            // Unchanged words between the changed runs.
+            while b < before.lowerBound, a < after.lowerBound { out[a].tokens = original[b].tokens; b += 1; a += 1 }
+            (b, a) = (before.upperBound, after.upperBound)
+        }
+        return out
     }
 
     /// The words with settled finals and open spans' main readings, without line edits.
