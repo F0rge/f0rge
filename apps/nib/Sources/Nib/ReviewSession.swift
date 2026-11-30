@@ -165,6 +165,19 @@ final class ReviewSession {
         return parsed.lines.indices.contains(i) ? parsed.lines[i].marks : ""
     }
 
+    /// `wordsText` word by word, each with the parsed tokens it stands for: a plain word its own token, a settled or
+    /// open doubt's words the doubt's span (empty for an inserted word).
+    func words(line i: Int) -> [(text: String, tokens: Range<Int>)] {
+        pieces(line: i).flatMap { piece -> [(text: String, tokens: Range<Int>)] in
+            let (text, tokens): (String, Range<Int>) = switch piece {
+            case let .text(t, k) where k >= 1000: (t, doubts.first { $0.id == k - 1000 }?.tokens ?? 0..<0)
+            case let .text(t, k): (t, k..<k + 1)
+            case let .doubt(d): (d.main, d.tokens)
+            }
+            return text.split(whereSeparator: \.isWhitespace).map { (String($0), tokens) }
+        }
+    }
+
     /// The words with settled finals and open spans' main readings, without line edits.
     func wordsText(_ i: Int) -> String {
         pieces(line: i).map { piece -> String in
