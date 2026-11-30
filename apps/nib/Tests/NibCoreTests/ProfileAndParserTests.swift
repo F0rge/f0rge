@@ -51,7 +51,9 @@ import Testing
         #expect(page.lines[2].signifier == nil)
         #expect(page.lines[3].signifier == "¿")
         #expect(page.lines[4].tokens[2] == Token("Ondine", unclear: true))
-        #expect(page.lines[5].tokens == [Token("Send", unclear: true), Token("notes")])
+        #expect(page.lines[5].tokens == [Token("Send"), Token("[?]", unclear: true), Token("notes")], "[?] alone is a word nobody could read")
+        #expect(page.lines[5].rendered == "x Send [?] notes")
+        #expect(page.unreadableCount == 2, "the [?] word and the ¿ mark")
     }
 
     @Test func modifierStacksBeforeSignifier() {

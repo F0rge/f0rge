@@ -6,6 +6,9 @@ public enum LineKind: String, Sendable, Hashable, Codable {
 
 /// One word of a transcript line. `unclear` is the reader's `[?]` mark.
 public struct Token: Sendable, Hashable, Codable {
+    /// A word nobody could read: `[?]` on its own, from a reader or from "Can't read". Parsed as an unclear token.
+    public static let unreadable = "[?]"
+
     public var text: String
     public var unclear: Bool
 
@@ -13,6 +16,8 @@ public struct Token: Sendable, Hashable, Codable {
         self.text = text
         self.unclear = unclear
     }
+
+    public var isUnreadable: Bool { text == Self.unreadable }
 }
 
 /// One handwritten line. An entry carries its signifier (`¿` when unrecognised) and any stacked modifiers
@@ -45,7 +50,7 @@ public struct ParsedLine: Sendable, Hashable, Codable {
 
     /// The line in reader format.
     public var rendered: String {
-        let words = tokens.map { $0.unclear ? $0.text + "[?]" : $0.text }
+        let words = tokens.map { $0.unclear && !$0.isUnreadable ? $0.text + "[?]" : $0.text }
         let marks = marks.isEmpty ? "" : marks + (markUnclear ? "[?]" : "")
         return ([marks].filter { !$0.isEmpty } + words).joined(separator: " ")
     }
@@ -120,8 +125,8 @@ public struct ParsedPage: Sendable, Hashable, Codable {
     private static func tokens(_ words: [String]) -> [Token] {
         var out: [Token] = []
         for w in words {
-            if w == "[?]" {
-                if out.isEmpty { out.append(Token("?", unclear: true)) } else { out[out.count - 1].unclear = true }
+            if w == Token.unreadable {
+                out.append(Token(w, unclear: true)) // its own word: `word[?]` is how a reader marks a word it is unsure of
             } else if w.hasSuffix("[?]") {
                 out.append(Token(String(w.dropLast(3)), unclear: true))
             } else {
@@ -174,6 +179,13 @@ public struct ParsedPage: Sendable, Hashable, Codable {
         let known = profile.knowing(symbol)
         return transcripts.reduce(0) { sum, text in
             sum + ParsedPage(parsing: text, profile: known).lines.count { $0.signifier == symbol || $0.modifiers.contains(symbol) }
+        }
+    }
+
+    /// Words and line-start marks nobody could read: `[?]` words and `¿` marks.
+    public var unreadableCount: Int {
+        lines.reduce(0) { n, line in
+            n + line.tokens.count(where: \.isUnreadable) + (line.modifiers + [line.signifier].compactMap { $0 }).count { $0 == JournalProfile.unknownSymbol }
         }
     }
 

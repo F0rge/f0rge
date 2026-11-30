@@ -17,20 +17,27 @@ public struct NormalizedRect: Sendable, Hashable, Codable {
     }
 }
 
-/// How a doubtful word was settled.
+/// How a doubtful word was settled. Stored as its raw value in a TEXT column (no CHECK), so a new case needs no migration;
+/// an older build cannot read a library holding one.
 public enum Resolution: String, Sendable, Hashable, Codable, CaseIterable {
     case acceptedMain, choseSecond, typed, acceptAll, glossaryFix
+    /// A word nobody flagged, fixed by hand (its word box, or an inline line edit). An empty `tokens` range with an
+    /// empty main reading is an inserted word.
+    case typedUnflagged
+    /// "Can't read" (⌘.): the word became `[?]` (`Token.unreadable`), a mark the unknown symbol. Never teaches.
+    case unreadable
 
     /// Only words you looked at teach: they count for the worked example pages.
     public var teaches: Bool {
         switch self {
-        case .acceptedMain, .choseSecond, .typed: true
-        case .acceptAll, .glossaryFix: false
+        case .acceptedMain, .choseSecond, .typed, .typedUnflagged: true
+        case .acceptAll, .glossaryFix, .unreadable: false
         }
     }
 
-    /// The main reader was wrong: only these corrections propose glossary entries.
-    public var suggestsGlossary: Bool { self == .typed || self == .choseSecond }
+    /// The main reader was wrong and you gave the real word: these propose glossary entries, list misreads for the
+    /// reader and count as fixes.
+    public var suggestsGlossary: Bool { self == .typed || self == .choseSecond || self == .typedUnflagged }
 }
 
 /// One settled doubtful word (or word span) on a page.
