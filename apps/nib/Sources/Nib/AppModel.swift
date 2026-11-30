@@ -335,14 +335,16 @@ final class AppModel {
         var review = makeReview(page: page, main: main, second: page.status == .reviewed ? nil : output(id, .second))
         // Stored boxes only: the pipeline locates them after reading, and they attach here when ready.
         let boxes = await storedBoxes(id)
-        let edits = page.status == .reviewed ? [] : (try? await services.store.lineEdits(for: id)) ?? []
+        let edits = (try? await services.store.lineEdits(for: id)) ?? []
         guard selectedPageID == id else { return }
         review.attach(services.locator() == nil ? PageBoxes() : boxCache[id] ?? boxes)
         let session = ReviewSession(page: page, review: review, imageURL: imageURL(page))
-        // An unfinished page keeps the line edits, settled doubts and word fixes of an earlier sitting.
-        for e in edits where session.parsed.lines.indices.contains(e.line) { session.edits[e.line] = e.after == e.before ? nil : e.after }
-        let restored = LineMerge.restore(corrections.filter { $0.pageID == id }, doubts: session.doubts.map { ($0.line, $0.tokens) },
-                                         editedLines: Set(session.edits.keys))
+        // An unfinished page keeps the line edits, answers and word fixes of an earlier sitting; a reviewed page's
+        // transcript already holds them.
+        let restored = LineMerge.restore(corrections.filter { $0.pageID == id }, edits: edits,
+                                         doubts: session.doubts.map { .init(line: $0.line, tokens: $0.tokens, main: $0.main, second: $0.second) },
+                                         reviewed: page.status == .reviewed)
+        for (line, text) in restored.edits where session.parsed.lines.indices.contains(line) { session.edits[line] = text }
         for (i, c) in restored.settled { session.settled[session.doubts[i].id] = .init(final: c.final, correctionID: c.id) }
         for c in restored.fixes where session.parsed.lines.indices.contains(c.line) { session.wordFixes[c.line, default: [:]][c.tokens] = c }
         session.selected = nil
@@ -651,7 +653,7 @@ final class AppModel {
                                                              read: session.parsed.lines[line].tokens.map(\.text), final: final, box: box)
         guard old != nil || new != nil else { return true }
         setFix(page: session.page.id, line: line, tokens: tokens, to: new, replacing: old,
-               name: final == Token.unreadable ? "Can't Read" : tokens.isEmpty ? "Insert Word" : "Fix Word")
+               name: LineMerge.hasUnreadable(final) ? "Can't Read" : tokens.isEmpty ? "Insert Word" : "Fix Word")
         return true
     }
 

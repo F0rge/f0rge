@@ -44,9 +44,9 @@ public enum LineMerge {
         }
     }
 
-    /// The line's pieces. A span hides lower-layer spans it overlaps (and, when not an open doubt, a lower-layer
-    /// insertion at the same place: a fix there was made from that insertion's words); an insertion strictly inside a
-    /// shown span is hidden. Insertions at one place go in layer order, then in the order given.
+    /// The line's pieces. A span hides lower-layer spans it overlaps; an insertion strictly inside a shown span is
+    /// hidden. Insertions at one place all show, a doubt's before a fix's (a word inserted beside an inserted-word
+    /// doubt keeps its place whether the doubt is open or settled), then in the order given.
     public static func parts(tokenCount: Int, spans: [LineSpan]) -> [Part] {
         let clamped = spans.map { s -> LineSpan in
             var s = s
@@ -59,9 +59,6 @@ public enum LineMerge {
             let s = clamped[i]
             let hidden = shown.contains { j in
                 let v = clamped[j]
-                if s.tokens.isEmpty, v.tokens.isEmpty {
-                    return v.tokens.lowerBound == s.tokens.lowerBound && v.layer > s.layer && v.layer != .open
-                }
                 return !s.tokens.isEmpty && !v.tokens.isEmpty && v.tokens.overlaps(s.tokens)
             }
             if !hidden { shown.append(i) }
@@ -70,7 +67,7 @@ public enum LineMerge {
         let inserts = shown.filter { i in
             clamped[i].tokens.isEmpty && !filled.contains { clamped[$0].tokens.lowerBound < clamped[i].tokens.lowerBound
                 && clamped[i].tokens.lowerBound < clamped[$0].tokens.upperBound }
-        }.sorted { (clamped[$0].layer, $0) < (clamped[$1].layer, $1) }
+        }.sorted { (clamped[$0].layer == .fix ? 1 : 0, $0) < (clamped[$1].layer == .fix ? 1 : 0, $1) }
 
         var out: [Part] = [], k = 0
         while k <= tokenCount {
@@ -127,32 +124,77 @@ public enum LineMerge {
         return (k..<k, text)
     }
 
-    /// Which stored corrections come back when an unfinished page reopens. A correction on a doubt's line and tokens
-    /// settles that doubt (the first one per doubt); a later one on a settled doubt's words, and any word fix
-    /// (`typedUnflagged`, or `unreadable` on words nobody flagged), is a word fix again (the latest per line and tokens).
-    /// On a line edited as a whole the edit wins: its `typedUnflagged` records are the edit's own diff, not fixes.
-    public static func restore(_ corrections: [CorrectionRecord], doubts: [(line: Int, tokens: Range<Int>)],
-                               editedLines: Set<Int>) -> (settled: [Int: CorrectionRecord], fixes: [CorrectionRecord]) {
-        var settled: [Int: CorrectionRecord] = [:], fixes: [CorrectionRecord] = []
-        for c in corrections where c.resolution != .glossaryFix {
-            if c.resolution != .typedUnflagged,
-               let i = doubts.indices.first(where: { doubts[$0].line == c.line && doubts[$0].tokens == c.tokens && settled[$0] == nil }) {
-                settled[i] = c
-            } else if c.resolution == .typedUnflagged || c.resolution == .unreadable, !editedLines.contains(c.line) {
-                fixes.removeAll { $0.line == c.line && $0.tokens == c.tokens }
-                fixes.append(c)
-            }
+    /// A doubt as an answer is matched to it: its line, tokens and both readings (an unknown mark, an inserted line and
+    /// a line-start insertion can share line and tokens).
+    public struct DoubtKey: Equatable, Sendable {
+        public var line: Int
+        public var tokens: Range<Int>
+        public var main: String
+        public var second: String?
+
+        public init(line: Int, tokens: Range<Int>, main: String, second: String?) {
+            self.line = line
+            self.tokens = tokens
+            self.main = main
+            self.second = second
         }
-        return (settled, fixes)
     }
 
-    /// The correction a word fix stores: what the main reader wrote for those tokens, the fixed text and its box. A
-    /// word fixed to `[?]` is "Can't read" (`unreadable`, never teaches); anything else is `typedUnflagged`.
+    public struct Restored: Equatable, Sendable {
+        /// Whole-line edits by line (an edit back to the original is none).
+        public var edits: [Int: String] = [:]
+        /// Answers by index into the doubts given.
+        public var settled: [Int: CorrectionRecord] = [:]
+        public var fixes: [CorrectionRecord] = []
+    }
+
+    /// What comes back when a page reopens. A reviewed page: nothing, since its transcript already holds every edit,
+    /// answer and fix. An unfinished page: its latest line edits; each answer on the doubt with the same line, tokens and
+    /// readings (the first per doubt; unmatched answers stay unattached); and its word fixes (`typedUnflagged`, or
+    /// `unreadable` with a `[?]` word on words no doubt has), the latest per line and tokens. On a line edited as a whole
+    /// the edit wins: its `typedUnflagged` records are the edit's own diff, not fixes.
+    public static func restore(_ corrections: [CorrectionRecord], edits: [LineEdit], doubts: [DoubtKey], reviewed: Bool) -> Restored {
+        var out = Restored()
+        guard !reviewed else { return out }
+        for e in edits { out.edits[e.line] = e.after == e.before ? nil : e.after }
+        for c in corrections where c.resolution != .glossaryFix {
+            if c.resolution != .typedUnflagged, let i = doubts.indices.first(where: { i in
+                let d = doubts[i]
+                return d.line == c.line && d.tokens == c.tokens && d.main == c.mainReading && d.second == c.secondReading && out.settled[i] == nil
+            }) {
+                out.settled[i] = c
+            } else if c.resolution == .typedUnflagged || (c.resolution == .unreadable && hasUnreadable(c.final)),
+                      out.edits[c.line] == nil {
+                out.fixes.removeAll { $0.line == c.line && $0.tokens == c.tokens }
+                out.fixes.append(c)
+            }
+        }
+        return out
+    }
+
+    /// A settled answer changed from its word box: the same record (so it replaces the old answer, never adds a second)
+    /// with the new final and how it now stands against the readings.
+    public static func resettled(_ c: CorrectionRecord, final: String, box: NormalizedRect? = nil) -> CorrectionRecord {
+        var c = c
+        c.final = final
+        c.resolution = hasUnreadable(final) ? .unreadable : final == c.mainReading ? .acceptedMain
+            : final == c.secondReading ? .choseSecond : .typed
+        c.wordBox = box ?? c.wordBox
+        c.timestamp = Date()
+        return c
+    }
+
+    /// Any word of it is `[?]`: Can't Read, which never teaches.
+    public static func hasUnreadable(_ text: String) -> Bool { text.split(separator: " ").contains { $0 == Token.unreadable } }
+
+    /// The correction a word fix stores: what the main reader wrote for those tokens, the fixed text and its box. A fix
+    /// with a `[?]` word is "Can't read" (`unreadable`, never teaches), even inside a group; anything else is
+    /// `typedUnflagged`.
     public static func correction(page: PageID, line: Int, tokens: Range<Int>, read: [String], final: String,
                                   box: NormalizedRect?) -> CorrectionRecord {
         let main = read[tokens.clamped(to: 0..<read.count)].joined(separator: " ")
         return CorrectionRecord(pageID: page, line: line, tokens: tokens, mainReading: main, final: final,
-                                resolution: final == Token.unreadable ? .unreadable : .typedUnflagged, wordBox: box)
+                                resolution: hasUnreadable(final) ? .unreadable : .typedUnflagged, wordBox: box)
     }
 
     private static func group(of index: Int, in words: [Word]) -> (start: Int, texts: [String]) {
