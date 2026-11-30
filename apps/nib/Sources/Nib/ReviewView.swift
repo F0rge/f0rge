@@ -375,7 +375,7 @@ struct DoubtPopover: View {
     }
 }
 
-/// The page photo with a box over every open doubt, and a magnified view of the selected word.
+/// The page photo with a box over each open doubt the model grounded, and a magnified view of the selected one.
 struct PhotoInspector: View {
     @Environment(AppModel.self) private var model
     let session: ReviewSession
@@ -423,7 +423,7 @@ struct PhotoInspector: View {
                 .buttonStyle(.plain)
                 .frame(width: r.width * size.width, height: r.height * size.height)
                 .position(x: (r.x + r.width / 2) * size.width, y: (r.y + r.height / 2) * size.height)
-                .accessibilityLabel("Show \(d.main.isEmpty ? "missing words" : d.main)")
+                .accessibilityLabel(d.kind == .mark ? "Show mark \(d.main)" : "Show \(d.main)")
             }
         }
     }

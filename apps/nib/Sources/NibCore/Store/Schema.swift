@@ -124,6 +124,18 @@ enum Schema {
         ALTER TABLE pages ADD COLUMN split_fraction REAL;
         ALTER TABLE pages ADD COLUMN side INTEGER;
         """,
+        // 4: each transcript line's box from the grounding model, in its own table. A page with no line boxes was never
+        // boxed by the model. Every word box stored before this was placed by older code (Vision, the ink or a guess),
+        // so all of them are deleted: those pages have no line boxes either, and the app boxes them again once.
+        """
+        CREATE TABLE line_boxes (
+            page_id TEXT NOT NULL REFERENCES pages (id) ON DELETE CASCADE,
+            line INTEGER NOT NULL,
+            x REAL NOT NULL, y REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL,
+            PRIMARY KEY (page_id, line)
+        );
+        DELETE FROM word_boxes;
+        """,
     ]
 
     static var latestVersion: Int { migrations.count }

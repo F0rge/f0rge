@@ -78,6 +78,7 @@ struct ReadersTab: View {
     @AppStorage("readOnImport") private var readOnImport = true
     @AppStorage("useGlossary") private var useGlossary = true
     @AppStorage("examplePages") private var examplePages = 3
+    @AppStorage(ReaderSettings.boxModel) private var boxModel = WordLocator.defaultModel
     @State private var keyFor: Account?
     @State private var key = ""
 
@@ -128,6 +129,9 @@ struct ReadersTab: View {
                 modelRow(.main, provider: mainReader)
                 Row(label: "Second reader") { picker($secondReader, none: true) }
                 modelRow(.second, provider: secondReader)
+                OllamaModelRow(label: "Word boxes", key: ReaderSettings.boxModel, default: WordLocator.defaultModel, models: model.ollamaModels,
+                               running: model.accounts[.ollama]?.isReady == true, off: true)
+                    .onChange(of: boxModel) { model.boxSettingChanged() }
                 if claudeMode == "apiKey", [mainReader, secondReader].contains(Provider.claude.rawValue) {
                     Row(label: "Claude model") {
                         TextField("", text: $claudeModel).primerField().frame(width: 200).accessibilityLabel("Claude model")
@@ -162,7 +166,8 @@ struct ReadersTab: View {
     /// Ollama picks an installed model; OpenRouter takes a model ID.
     @ViewBuilder private func modelRow(_ role: ReaderRole, provider: String) -> some View {
         switch Provider(rawValue: provider) {
-        case .ollama: OllamaModelRow(key: ReaderSettings.ollamaModel(role), models: model.ollamaModels)
+        case .ollama: OllamaModelRow(key: ReaderSettings.ollamaModel(role), default: ReaderSettings.defaultOllamaModel, models: model.ollamaModels,
+                                     running: model.accounts[.ollama]?.isReady == true)
         case .openRouter: OpenRouterModelRow(key: ReaderSettings.openRouterModel(role))
         default: EmptyView()
         }
@@ -217,22 +222,36 @@ struct ReadersTab: View {
 
 extension Account: Identifiable { var id: Self { self } }
 
+/// An installed Ollama model, with Off when `off`; says how to install a chosen model Ollama does not have.
 private struct OllamaModelRow: View {
     @AppStorage private var model: String
+    let label: String
     let models: [(name: String, size: Int64)]
+    /// Ollama answered, so a model missing from `models` is not installed.
+    let running: Bool
+    let off: Bool
 
-    init(key: String, models: [(name: String, size: Int64)]) {
-        _model = AppStorage(wrappedValue: ReaderSettings.defaultOllamaModel, key)
+    init(label: String = "Model", key: String, default value: String, models: [(name: String, size: Int64)], running: Bool, off: Bool = false) {
+        _model = AppStorage(wrappedValue: value, key)
+        self.label = label
         self.models = models
+        self.running = running
+        self.off = off
     }
 
     var body: some View {
-        let names = models.map(\.name)
-        Row(label: "Model") {
+        let names = models.map(\.name), chosen = !(off && model == ReaderSettings.none)
+        Row(label: label) {
             Picker("", selection: $model) {
-                ForEach(names.contains(model) ? names : [model] + names, id: \.self) { Text($0).tag($0) }
+                ForEach(names.contains(model) || !chosen ? names : [model] + names, id: \.self) { Text($0).tag($0) }
+                if off { Text("Off").tag(ReaderSettings.none) }
             }
             .labelsHidden().fixedSize()
+            .accessibilityLabel(label)
+        }
+        if chosen, running, !names.contains(model) {
+            Text("Not installed — ollama pull \(model)")
+                .font(Primer.small).foregroundStyle(Primer.attentionFg).textSelection(.enabled)
         }
         // Loading a model bigger than half the Mac's memory leaves too little for everything else.
         if let size = models.first(where: { $0.name == model })?.size, size > ProcessInfo.processInfo.physicalMemory / 2 {
@@ -360,8 +379,9 @@ struct Crop: View {
             // A small decode off the main actor: the crop shows a mark about 34pt high.
             let url = model.imageURL(page)
             image = await Task.detached { url.flatMap { try? PageImaging.load($0, maxEdge: 1200) }.map { NSImage(cgImage: $0, size: .zero) } }.value
-            rect = await model.markRect(page: page.id, line: line)
         }
+        // Again when the page's boxes arrive: a waiting page gets its mark box from the pipeline.
+        .task(id: model.boxCache[page.id]) { rect = await model.markRect(page: page.id, line: line) }
     }
 }
 

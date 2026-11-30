@@ -8,6 +8,7 @@ public actor InMemoryPageStore: PageStore {
     private var correctionList: [CorrectionRecord] = []
     private var edits: [LineEdit] = []
     private var boxes: [PageID: [WordBox]] = [:]
+    private var lines: [PageID: [Int: NormalizedRect]] = [:]
     private var commentList: [Comment] = []
     private var entries: [GlossaryEntry] = []
     private var dismissed: [DismissedSuggestion] = []
@@ -30,6 +31,7 @@ public actor InMemoryPageStore: PageStore {
         correctionList.removeAll { $0.pageID == id }
         edits.removeAll { $0.pageID == id }
         boxes[id] = nil
+        lines[id] = nil
         commentList.removeAll { if case let .line(page, _) = $0.anchor { page == id } else { false } }
     }
 
@@ -59,6 +61,11 @@ public actor InMemoryPageStore: PageStore {
         self.boxes[page] = boxes
     }
     public func wordBoxes(for page: PageID) -> [WordBox] { boxes[page] ?? [] }
+    public func saveLineBoxes(_ boxes: [Int: NormalizedRect], for page: PageID) throws {
+        if !boxes.isEmpty { try requirePage(page) }
+        lines[page] = boxes
+    }
+    public func lineBoxes(for page: PageID) -> [Int: NormalizedRect] { lines[page] ?? [:] }
 
     public func comments() -> [Comment] { commentList }
     public func save(_ comment: Comment) throws {

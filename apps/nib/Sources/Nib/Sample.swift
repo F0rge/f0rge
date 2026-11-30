@@ -194,7 +194,7 @@ enum Sample {
 }
 
 /// Draws invented text in a handwriting font onto a dot-grid page and records each word's box,
-/// standing in for a page photo and Vision until the real pipeline is wired.
+/// standing in for a page photo and the word-box locator.
 enum PlaceholderPage {
     static let size = CGSize(width: 1000, height: 1500)
 

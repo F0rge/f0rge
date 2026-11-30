@@ -25,13 +25,29 @@ public struct OllamaReader: Reader {
 
     public func read(image: URL, prompt: String, attachments: [URL]) async throws -> String {
         let images = try await ReaderImages.withCopies(of: image, attachments) { _, copies in try copies.map(HTTP.base64) }
+        return try await Self.chat(baseURL, session, model: model, prompt: prompt, images: images,
+                                   options: ["temperature": 0, "num_ctx": Self.contextTokens(images: images.count)])
+    }
+
+    /// Ollama cloud models (`gpt-oss:120b-cloud`, `…:cloud`) run on ollama.com: pages never go to them.
+    static func isCloud(_ model: String) -> Bool {
+        let m = model.lowercased()
+        return m.hasSuffix("-cloud") || m.hasSuffix(":cloud")
+    }
+
+    /// One `/api/chat` turn through `OllamaQueue`, `images` as base64. A cloud model is refused before any request.
+    /// - Parameter status: maps a non-2xx status to the caller's error (it must throw for those); by default a 404 (model
+    ///   not installed) and a busy server are `ReaderError.unavailable`, anything else a `ReaderFailure`.
+    static func chat(_ baseURL: URL, _ session: URLSession, model: String, prompt: String, images: [String],
+                     options: [String: Any], status: ((Int) throws -> Void)? = nil) async throws -> String {
+        if isCloud(model) { throw ReaderError.unavailable("\(model) runs in Ollama's cloud; Nib only sends pages to local models") }
         let body: [String: Any] = [
-            "model": model, "stream": false, "think": false, "keep_alive": Self.keepAlive,
-            "options": ["temperature": 0, "num_ctx": Self.contextTokens(images: images.count)],
+            "model": model, "stream": false, "think": false, "keep_alive": keepAlive, "options": options,
             "messages": [["role": "user", "content": prompt, "images": images]],
         ]
-        let request = try HTTP.post(baseURL.appending(path: "api/chat"), body), session = session
+        let request = try HTTP.post(baseURL.appending(path: "api/chat"), body)
         let (data, response) = try await OllamaQueue.shared.run { try await HTTP.send(request, session, "Ollama") }
+        if let status, !(200..<300).contains(response.statusCode) { try status(response.statusCode) }
         if response.statusCode == 404 { throw ReaderError.unavailable("Ollama has no model \(model)") }
         try HTTP.check(response, data, "Ollama")
         struct Reply: Decodable {
@@ -39,7 +55,7 @@ public struct OllamaReader: Reader {
             var message: Message, done_reason: String?
         }
         let reply = try HTTP.decode(Reply.self, data, "Ollama")
-        // Hitting the context limit cuts the reading short; never save a truncated page as a normal reading.
+        // Hitting the context or token limit cuts the answer short; never use a truncated answer as a normal one.
         if reply.done_reason == "length" { throw ReaderFailure("\(model)'s answer was cut off") }
         return reply.message.content
     }
@@ -58,12 +74,18 @@ public struct OllamaReader: Reader {
         }
     }
 
-    /// Installed models and their size on disk in bytes (about what loading takes), for the model picker.
+    /// Installed local models and their size on disk in bytes (about what loading takes), for the model picker.
+    /// Cloud models (a `remote_host` or `remote_model`, or a cloud name) are left out: they would send pages off the Mac.
     public func models() async throws -> [(name: String, size: Int64)] {
-        struct Tags: Decodable { struct Model: Decodable { var name: String; var size: Int64? }; var models: [Model] }
+        struct Tags: Decodable {
+            struct Model: Decodable { var name: String; var size: Int64?; var remote_host: String?; var remote_model: String? }
+            var models: [Model]
+        }
         let (data, response) = try await HTTP.send(HTTP.get(baseURL.appending(path: "api/tags")), session, "Ollama")
         try HTTP.check(response, data, "Ollama")
-        return try HTTP.decode(Tags.self, data, "Ollama").models.map { ($0.name, $0.size ?? 0) }
+        return try HTTP.decode(Tags.self, data, "Ollama").models
+            .filter { $0.remote_host == nil && $0.remote_model == nil && !Self.isCloud($0.name) }
+            .map { ($0.name, $0.size ?? 0) }
     }
 }
 
@@ -72,11 +94,17 @@ actor OllamaQueue {
     static let shared = OllamaQueue()
     private var tail: Task<Void, Never>?
 
+    /// Runs `work` after every earlier call has finished. Cancelling the caller cancels its work: a queued call never
+    /// starts, a running one sees cancellation (URLSession stops the request). Either way the next call still runs.
     func run<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) async throws -> T {
         let previous = tail
-        let task = Task { await previous?.value; return try await work() }
-        tail = Task { _ = try? await task.value }
-        return try await task.value
+        let task = Task {
+            await previous?.value
+            try Task.checkCancellation()
+            return try await work()
+        }
+        tail = Task { _ = try? await task.value } // finishes however `task` ends, so the queue never stalls
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 }
 

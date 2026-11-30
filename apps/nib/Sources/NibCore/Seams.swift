@@ -1,6 +1,6 @@
 import Foundation
 
-// Interfaces for phase 2. Adapters live in Readers/ (Ollama, OpenRouter, Codex, Claude, Vision)
+// Interfaces for phase 2. Adapters live in Readers/ (Ollama, OpenRouter, Codex, Claude, word boxes)
 // and the SQLite store in Store/.
 
 public enum ReaderError: Error, Sendable, Equatable {
@@ -20,7 +20,7 @@ public protocol Reader: Sendable {
     func read(image: URL, prompt: String, attachments: [URL]) async throws -> String
 }
 
-/// A word found on the page image, with the index of the detected line it belongs to (reading order).
+/// A doubt's stored box: its words, their rect on the page and their transcript line.
 public struct WordBox: Sendable, Hashable, Codable {
     public var text: String
     public var rect: NormalizedRect
@@ -33,10 +33,57 @@ public struct WordBox: Sendable, Hashable, Codable {
     }
 }
 
-/// On-device text detection (Apple Vision) giving word boxes for the zoom view.
-public protocol WordBoxDetector: Sendable {
-    /// Words in reading order; rects are normalized with a top-left origin.
-    func detect(image: URL) async throws -> [WordBox]
+extension WordBox {
+    /// Stored boxes for doubts keyed by line and text, in reading order: the k-th doubt with a line and text takes the
+    /// k-th stored box with them. When the counts differ (a word repeated on a line and only some copies boxed), none
+    /// of those doubts gets a box: there is no telling which copy a box belongs to.
+    public static func matched(_ keys: [(line: Int, text: String)], in boxes: [WordBox]) -> [NormalizedRect?] {
+        func key(_ line: Int, _ text: String) -> String { "\(line)\u{0}\(text)" }
+        let stored = Dictionary(grouping: boxes) { key($0.line, $0.text) }
+        let wanted = Dictionary(grouping: keys) { key($0.line, $0.text) }.mapValues(\.count)
+        var seen: [String: Int] = [:]
+        return keys.map { k in
+            let id = key(k.line, k.text), n = seen[id, default: 0]
+            seen[id] = n + 1
+            guard let s = stored[id], s.count == wanted[id] else { return nil }
+            return s[n].rect
+        }
+    }
+}
+
+/// Places doubts on the page photo (`WordLocator`; the demo has a fake). Rects are normalized with a top-left origin.
+public protocol BoxLocator: Sendable {
+    /// A box for each word or mark doubt, grounded on the thing itself; nil where none would be right.
+    /// For a signifier example crop, ask for one mark flag: `DoubtFlag(line: l, tokens: 0..<0, reason: .unknownSignifier)`.
+    /// - Parameter lines: line anchors kept from an earlier call (`LocatedBoxes.lines`), so the lines are not boxed
+    ///   again; empty boxes them now when a flag needs them.
+    /// - Throws: `LocatorError` or `CancellationError`.
+    func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL, lines: [Int: NormalizedRect]) async throws -> LocatedBoxes
+}
+
+public struct LocatedBoxes: Sendable, Hashable {
+    /// Each transcript line's box: only where to crop around a doubt, never shown. About a third sit half a line or more
+    /// off their line on a real page; the padded crop still holds the target. Empty when the lines could not be boxed.
+    public var lines: [Int: NormalizedRect]
+    /// One per flag, in order: the word(s) or the line-start mark, grounded in a crop around its line. nil when the model
+    /// did not find it, the line has no anchor, or the flag has nothing on the page (an insertion).
+    public var doubts: [NormalizedRect?]
+
+    public init(lines: [Int: NormalizedRect] = [:], doubts: [NormalizedRect?] = []) {
+        self.lines = lines
+        self.doubts = doubts
+    }
+}
+
+/// Why a page got no boxes. Anything else (an invalid or cut-off reply) gives nil boxes, not an error.
+public enum LocatorError: Error, Sendable, Equatable {
+    /// Ollama is not running or is busy: retry later.
+    case unavailable(String)
+    /// The model is not installed, or is an Ollama cloud model (never sent pages): retry only after the setting changes
+    /// or at the next launch.
+    case notInstalled(String)
+    /// This page failed (its image, or an Ollama error such as HTTP 500): move on to the next page.
+    case failed(String)
 }
 
 public enum PageStatus: String, Sendable, Hashable, Codable {
@@ -183,6 +230,9 @@ public protocol PageStore: Sendable {
     /// Replaces the page's word boxes; returned in the order saved (reading order).
     func saveWordBoxes(_ boxes: [WordBox], for page: PageID) async throws
     func wordBoxes(for page: PageID) async throws -> [WordBox]
+    /// Replaces the page's line boxes from the grounding model, keyed by transcript line. None stored: never boxed by the model.
+    func saveLineBoxes(_ boxes: [Int: NormalizedRect], for page: PageID) async throws
+    func lineBoxes(for page: PageID) async throws -> [Int: NormalizedRect]
 
     func comments() async throws -> [Comment]
     func save(_ comment: Comment) async throws

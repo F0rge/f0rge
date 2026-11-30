@@ -29,7 +29,7 @@ Nx project `nib` (`platform:swift`, `scope:nib`); CI runs `scripts/swift.sh` bui
 - `Package.swift`: plain SwiftPM, no Xcode project. Targets `NibCore`, `Nib`, `NibCoreTests`.
 - `Sources/NibCore/`: pure core (parsing, disagreement diff, date rules, glossary, day assembly).
   - `Store/`: SQLite store, schema and migrations.
-  - `Readers/`: Ollama, OpenRouter, Codex and Claude CLI adapters, Keychain access, Vision word boxes.
+  - `Readers/`: Ollama, OpenRouter, Codex and Claude CLI adapters, Keychain access, word boxes from a local grounding model (`WordLocator`).
 - `Sources/Nib/`: SwiftUI app.
 - `Tests/NibCoreTests/`: core tests with synthetic fixtures, recorded responses and a stub CLI.
 - `Resources/AppIcon.icon`: Icon Composer document (open it in Xcode's Icon Composer); `scripts/bundle.sh` compiles it with `actool`.

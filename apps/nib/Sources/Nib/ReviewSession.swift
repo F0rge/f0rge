@@ -16,6 +16,8 @@ struct ReviewDoubt: Identifiable, Hashable {
     let second: String?
     /// Who offered it: the second reader's name or "Glossary".
     let secondLabel: String?
+    /// The word(s) or line-start mark on the photo, grounded by the model; nil when none would be right (the doubt is
+    /// still listed and reviewable). Never a line's box.
     var box: NormalizedRect?
 
     /// A mark the main reader did not know (`¿`; the parser reads any symbol missing from the profile as `¿`).
@@ -60,14 +62,26 @@ struct ReviewBuild {
         return tokens[item.tokens.clamped(to: 0..<tokens.count)].map(\.text).joined(separator: " ")
     }
 
-    /// Boxes saved by the reading pipeline, matched by line, words and order (`WordBox.matched`). An item without its
-    /// own box shows none: another word's box on the same line would point at the wrong word.
-    mutating func attach(_ boxes: [WordBox]) { doubts = Self.boxed(doubts, boxes) }
+    /// Boxes saved by the pipeline (`AppModel.locate`): a word or mark doubt gets its stored grounded box, matched by
+    /// line, words and order (`WordBox.matched`; a mark's key is its line with no words). Anything else gets none, and
+    /// line anchors are never shown.
+    mutating func attach(_ boxes: PageBoxes) { doubts = Self.boxed(doubts, boxes) }
 
-    static func boxed(_ doubts: [ReviewDoubt], _ boxes: [WordBox]) -> [ReviewDoubt] {
-        let rects = WordBox.matched(doubts.map { ($0.line, $0.kind == .words ? $0.main : "") }, in: boxes)
-        return zip(doubts, rects).map { d, rect in var d = d; d.box = rect; return d }
+    static func boxed(_ doubts: [ReviewDoubt], _ boxes: PageBoxes) -> [ReviewDoubt] {
+        let grounded = doubts.indices.filter { (doubts[$0].kind == .words && !doubts[$0].tokens.isEmpty) || doubts[$0].kind == .mark }
+        var out = doubts.map { d -> ReviewDoubt in var d = d; d.box = nil; return d }
+        let keys = grounded.map { (line: doubts[$0].line, text: doubts[$0].kind == .mark ? "" : doubts[$0].main) }
+        for (i, rect) in zip(grounded, WordBox.matched(keys, in: boxes.words)) { out[i].box = rect }
+        return out
     }
+}
+
+/// A page's stored boxes from the grounding model: each transcript line's crop anchor (never shown), and a tight box for
+/// each doubtful word or line-start mark it found (a mark's `text` is empty: it covers no words). No line anchors means
+/// the page was never boxed by the model.
+struct PageBoxes: Equatable, Sendable {
+    var lines: [Int: NormalizedRect] = [:]
+    var words: [WordBox] = []
 }
 
 /// The page open in Review: what is settled, edited, selected and being commented.
@@ -110,7 +124,7 @@ final class ReviewSession {
     }
 
     /// Boxes located after the page opened.
-    func attach(_ boxes: [WordBox]) { doubts = ReviewBuild.boxed(doubts, boxes) }
+    func attach(_ boxes: PageBoxes) { doubts = ReviewBuild.boxed(doubts, boxes) }
 
     var open: [ReviewDoubt] { doubts.filter { settled[$0.id] == nil } }
     var selectedDoubt: ReviewDoubt? { selected.flatMap { id in doubts.first { $0.id == id } } }
