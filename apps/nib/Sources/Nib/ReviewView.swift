@@ -497,6 +497,7 @@ struct DoubtPopover: View {
                     HStack(spacing: 4) { Text("Accept"); Text("↩").opacity(0.85) }
                 }
                 .buttonStyle(PrimerButtonStyle(kind: .primary, height: 30))
+                if doubt.kind != .mark { CantReadButton() }
             }
             if let second = doubt.second {
                 option(second.isEmpty ? "—" : second, detail: [doubt.secondLabel, "⌥↩"].compactMap { $0 }.joined(separator: "  ")) { model.acceptSecond() }
@@ -505,9 +506,13 @@ struct DoubtPopover: View {
             if doubt.offersNewSignifier {
                 option("New Signifier…", detail: doubt.second == nil ? "⌥↩" : nil) { model.newSignifierFromUnknown() }
             }
+            if doubt.kind == .mark {
+                option("Can't Read", detail: "⌘.") { model.markUnreadable() }
+                    .keyboardShortcut(".", modifiers: .command)
+            }
         }
         .padding(8)
-        .frame(width: 290)
+        .frame(width: doubt.kind == .mark ? 290 : 360)
         .onAppear { focused = true }
     }
 
@@ -546,10 +551,22 @@ struct WordPopover: View {
                 HStack(spacing: 4) { Text("Accept"); Text("↩").opacity(0.85) }
             }
             .buttonStyle(PrimerButtonStyle(kind: .primary, height: 30))
+            CantReadButton()
         }
         .padding(8)
-        .frame(width: 290)
+        .frame(width: 360)
         .onAppear { focused = true }
+    }
+}
+
+/// ⌘. in a word box: the word becomes `[?]`.
+struct CantReadButton: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        Button("Can't Read") { model.markUnreadable() }
+            .buttonStyle(PrimerButtonStyle(height: 30))
+            .keyboardShortcut(".", modifiers: .command)
+            .help("Can't Read ⌘.")
     }
 }
 

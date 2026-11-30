@@ -489,7 +489,9 @@ final class AppModel {
     /// ⌘. Can't Read: the selected word becomes `[?]` (`Token.unreadable`), a mark the unknown symbol. Kept with its box,
     /// never teaches (no glossary suggestion, misread or example).
     func markUnreadable() {
-        guard let session, let d = session.selectedDoubt else { return }
+        guard let session else { return }
+        if session.word != nil { return commitWord(Token.unreadable) }
+        guard let d = session.selectedDoubt else { return }
         settle([d], finals: [d.kind == .mark ? JournalProfile.unknownSymbol : Token.unreadable], resolution: .unreadable)
     }
 

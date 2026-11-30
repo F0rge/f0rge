@@ -40,9 +40,10 @@ public struct ReaderContext: Sendable, Hashable {
 /// Learning from your fixes, for the reader prompt and Settings. Deterministic and bounded.
 public enum Learning {
     /// A fix: you gave a different word than the main reader's (typed, chose the other reading, or fixed an unflagged
-    /// word). Inserted words count; "Can't read", accepted and silent fixes do not.
+    /// word). Inserted words count; "Can't read" (also a word fixed to `[?]` from its word box), accepted and silent
+    /// fixes do not.
     public static func isFix(_ c: CorrectionRecord) -> Bool {
-        c.resolution.suggestsGlossary && key(c.final) != key(c.mainReading)
+        c.resolution.suggestsGlossary && c.final != Token.unreadable && key(c.final) != key(c.mainReading)
     }
 
     /// The `count` pages with the most fixes among the last `window` reviewed pages (journal order, oldest first);

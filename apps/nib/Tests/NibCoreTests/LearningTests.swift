@@ -18,6 +18,7 @@ import Testing
         #expect(Learning.isFix(fix(p, "Mira", "Mara", .typedUnflagged)))
         #expect(Learning.isFix(fix(p, "", "kiln", .typedUnflagged)), "an inserted word")
         #expect(!Learning.isFix(fix(p, "Mira", "[?]", .unreadable)))
+        #expect(!Learning.isFix(fix(p, "Mira", "[?]", .typedUnflagged)), "Can't Read on an unflagged word")
         #expect(!Learning.isFix(fix(p, "Mira", "Mira", .acceptedMain)))
         #expect(!Learning.isFix(fix(p, "Mira", "Mara", .acceptAll)))
         #expect(!Learning.isFix(fix(p, "Mira", "Mara", .glossaryFix)))

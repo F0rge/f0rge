@@ -65,12 +65,13 @@ struct ReviewMenuItems: View {
     var body: some View {
         let session = model.section == .review ? model.session : nil
         let reviewing = session != nil
-        let boxOpen = session?.selected != nil
+        let boxOpen = session.map { $0.selected != nil || $0.word != nil } ?? false
         // ⇥ opens the first open word when no box is open, unless a line or comment is being typed.
         let canStepWords = session.map { $0.focusedLine == nil && $0.commentingLine == nil && !$0.open.isEmpty } ?? false
         Button("Accept") { model.acceptDraft() }.keyboardShortcut(.return, modifiers: []).disabled(!boxOpen)
         Button("Use Other Reading") { model.acceptSecond() }.keyboardShortcut(.return, modifiers: .option)
             .disabled(!boxOpen || (session?.selectedDoubt.map { $0.second == nil && !$0.offersNewSignifier } ?? true))
+        Button("Can't Read") { model.markUnreadable() }.keyboardShortcut(".", modifiers: .command).disabled(!boxOpen)
         Button("Next Word") { model.moveSelection(1) }.keyboardShortcut(.tab, modifiers: []).disabled(!canStepWords)
         Button("Previous Word") { model.moveSelection(-1) }.keyboardShortcut(.tab, modifiers: .shift).disabled(!canStepWords)
         Button("Accept All") { model.acceptAll() }.keyboardShortcut(.return, modifiers: [.shift, .command])
