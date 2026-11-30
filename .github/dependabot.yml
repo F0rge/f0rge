@@ -5,6 +5,12 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # Nx packages must move together: a single-package bump leaves `nx` and its
+    # siblings on mixed versions and `npm ci` fails. Majors still need `nx migrate`.
+    # @nxlv/python versions separately (peer @nx/devkit >=22), so it stays out.
+    groups:
+      nx:
+        patterns: ['nx', '@nx/*']
 
   - package-ecosystem: pip
     directory: /apps/marrow/backend
