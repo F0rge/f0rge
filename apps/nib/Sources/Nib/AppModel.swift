@@ -558,7 +558,7 @@ final class AppModel {
         }
         corrections += records
         let saved = records
-        write { store in for r in saved { try await store.save(r) } }
+        write { store in try await store.changeCorrections(deleting: [], saving: saved, edit: nil) }
         let last = doubts.last!.id
         let next = session.open.first { $0.id > last } ?? session.open.first
         session.selected = resolution == .acceptAll ? nil : next?.id
@@ -578,7 +578,7 @@ final class AppModel {
     private func unsettle(page: PageID, doubts: [Int], records: [CorrectionRecord], name: String) {
         let ids = Set(records.map(\.id))
         corrections.removeAll { ids.contains($0.id) }
-        write { store in for id in ids { try await store.deleteCorrection(id: id) } }
+        write { store in try await store.changeCorrections(deleting: Array(ids), saving: [], edit: nil) }
         if let session, session.page.id == page {
             for id in doubts { session.settled[id] = nil }
             session.selected = doubts.first
@@ -594,7 +594,7 @@ final class AppModel {
 
     private func resettle(page: PageID, doubts: [Int], records: [CorrectionRecord], name: String) {
         corrections += records
-        write { store in for r in records { try await store.save(r) } }
+        write { store in try await store.changeCorrections(deleting: [], saving: records, edit: nil) }
         if let session, session.page.id == page {
             for (id, r) in zip(doubts, records) { session.settled[id] = .init(final: r.final, correctionID: r.id) }
             session.selected = nil
@@ -662,11 +662,7 @@ final class AppModel {
         corrections += records
         // Saved even when back to the original, so an earlier edit is not replayed.
         let edit = LineEdit(pageID: page, line: line, before: before, after: after)
-        write { store in
-            for id in stale { try await store.deleteCorrection(id: id) }
-            for r in records { try await store.save(r) }
-            try await store.save(edit)
-        }
+        write { store in try await store.changeCorrections(deleting: stale, saving: records, edit: edit) }
         refreshDerived()
     }
 
@@ -696,10 +692,7 @@ final class AppModel {
         guard !wholeLineEdits.contains("\(page)/\(line)") else { return }
         corrections.removeAll { $0.id == old?.id }
         if let new { corrections.append(new) }
-        write { store in
-            if let old { try await store.deleteCorrection(id: old.id) }
-            if let new { try await store.save(new) }
-        }
+        write { store in try await store.changeCorrections(deleting: [old?.id].compactMap { $0 }, saving: [new].compactMap { $0 }, edit: nil) }
         if let session, session.page.id == page { session.wordFixes[line, default: [:]][tokens] = new }
         refreshDerived()
         undoManager?.registerUndo(withTarget: self) { model in

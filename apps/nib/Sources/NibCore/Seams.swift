@@ -250,6 +250,9 @@ public protocol PageStore: Sendable {
     func save(_ correction: CorrectionRecord) async throws
     /// For undo.
     func deleteCorrection(id: UUID) async throws
+    /// One change to a page's answers in one transaction: deletes, then saves, then the line edit, all or nothing (a
+    /// whole-line edit replaces earlier fixes; Accept All saves many).
+    func changeCorrections(deleting: [UUID], saving: [CorrectionRecord], edit: LineEdit?) async throws
 
     /// The page's line edits in the order first saved, to replay when an unfinished page is reopened.
     func lineEdits(for page: PageID) async throws -> [LineEdit]

@@ -49,6 +49,13 @@ public actor InMemoryPageStore: PageStore {
         upsert(&correctionList, correction)
     }
     public func deleteCorrection(id: UUID) { correctionList.removeAll { $0.id == id } }
+    public func changeCorrections(deleting: [UUID], saving: [CorrectionRecord], edit: LineEdit?) throws {
+        // Checked first, so a refused row changes nothing (SQLite rolls back).
+        for page in saving.map(\.pageID) + [edit?.pageID].compactMap({ $0 }) { try requirePage(page) }
+        for id in deleting { deleteCorrection(id: id) }
+        for c in saving { try save(c) }
+        if let edit { try save(edit) }
+    }
 
     public func lineEdits(for page: PageID) -> [LineEdit] { edits.filter { $0.pageID == page } }
     public func save(_ edit: LineEdit) throws {
