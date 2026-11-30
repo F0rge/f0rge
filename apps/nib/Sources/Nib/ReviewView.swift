@@ -17,8 +17,11 @@ struct ReviewList: View {
                 SelectList(label: "Pages to review", items: pages, selection: Binding(get: { model.selectedPageID }, set: { model.select(page: $0) })) { page in
                     let left = model.openCount(page)
                     VStack(alignment: .leading, spacing: 2) {
-                        HStack {
+                        HStack(spacing: 6) {
                             RowTitle(text: "Page \(page.order)")
+                            if case .pending? = model.boxStatus(page.id) {
+                                ProgressView().controlSize(.mini).accessibilityLabel("Placing boxes")
+                            }
                             Spacer()
                             PrimerLabel(text: left > 0 ? "\(left)" : "✓", tone: left > 0 ? .attention : .success)
                                 .accessibilityLabel(left > 0 ? "\(left) to check" : "All checked")
@@ -603,6 +606,13 @@ struct PhotoInspector: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                         .overlay { GeometryReader { geo in boxes(in: geo.size) } }
                         .accessibilityLabel("Photo of page \(session.page.order)")
+                        .overlay(alignment: .bottomLeading) {
+                            // Bottom-left, and never over a box.
+                            let drawn = session.open.compactMap(\.box) + (session.word == nil ? [] : [session.wordRect].compactMap { $0 })
+                            if !drawn.contains(where: { $0.x < 0.6 && $0.y + $0.height > 0.88 }) {
+                                BoxStatusChip(status: model.boxStatus(session.page.id)).padding(10)
+                            }
+                        }
                 } else if session.imageURL == nil {
                     StateView(kind: .empty("photo", "No photo"))
                 } else {
@@ -640,6 +650,42 @@ struct PhotoInspector: View {
             }
         }
         .frame(width: size.width, height: size.height)
+    }
+}
+
+/// Where the page's word boxes stand, on the photo: placing (with how many of its words are done), waiting for Ollama,
+/// or none found (fades after 3 s). Nothing once done, Off or when the model is missing (Settings explains that).
+struct BoxStatusChip: View {
+    let status: BoxStatus?
+    @State private var faded = false
+
+    var body: some View {
+        VStack {
+            switch status {
+            case let .pending(done, total)?: chip(total > 0 ? "Placing boxes · \(done) of \(total)" : "Placing boxes", spinner: true)
+            case .waitingForOllama?: chip("Waiting for Ollama")
+            case .failed? where !faded: chip("No boxes for this page").transition(.opacity)
+            default: EmptyView()
+            }
+        }
+        .task(id: status) {
+            faded = false
+            guard status == .failed else { return }
+            try? await Task.sleep(for: .seconds(3))
+            withAnimation(.easeOut(duration: 0.4)) { faded = true }
+        }
+    }
+
+    private func chip(_ text: String, spinner: Bool = false) -> some View {
+        HStack(spacing: 6) {
+            if spinner { ProgressView().controlSize(.mini) }
+            Text(text).font(Primer.small).foregroundStyle(Primer.fgMuted).monospacedDigit()
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 22)
+        .background(Capsule().fill(Primer.canvasDefault.opacity(0.92)))
+        .overlay(Capsule().strokeBorder(Primer.borderDefault))
+        .accessibilityElement(children: .combine)
     }
 }
 
