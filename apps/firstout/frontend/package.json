@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@carbon/icons-react": "^11.73.0",
-    "@carbon/react": "^1.95.0",
+    "@carbon/react": "^1.121.0",
     "@carbon/styles": "^1.95.0",
     "@clerk/nextjs": "^7.9.8",
     "@tanstack/react-query": "^5.101.2",
@@ -31,6 +31,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.2.1",
     "openapi-typescript": "^7.13.0",
+    "sass": "^1.101.0",
     "typescript": "^5",
     "vitest": "^4.1.10"
   }
