@@ -155,12 +155,41 @@ test('the footer carries the showroom facts and the published privacy policy nam
     for (const fact of ['Mon–Fri 09:00–18:00', 'Sat 09:00–17:00', 'Sun 09:00–15:00', '+27 63 025 4010', '010 745 1980', 'Cindy@daskasas.co.za']) {
       await expect(footer).toContainText(fact)
     }
+    await expect(footer.getByRole('link', { name: 'Cindy@daskasas.co.za' })).toHaveAttribute('href', 'mailto:Cindy@daskasas.co.za')
   }
   const policy = page.locator('article')
   const emails = await policy.evaluate((element) => [...new Set((element as HTMLElement).innerText.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) ?? [])])
   expect(emails).toEqual(['Cindy@daskasas.co.za', 'enquiries@inforegulator.org.za', 'POPIAComplaints@inforegulator.org.za'])
+  for (const email of emails) {
+    await expect(policy.getByRole('link', { name: email, exact: true }).first()).toHaveAttribute('href', `mailto:${email}`)
+  }
   await expect(policy).toContainText('Our Information Officer is Cindy Gomes.')
   await expect(policy).not.toContainText(/\[PLACEHOLDER:|Draft for owner/)
+})
+
+test('public contact links retain Cloudflare opt-out comments in the HTML response', async ({ request }) => {
+  const showroom = 'Cindy@daskasas.co.za'
+  const regulator = ['enquiries@inforegulator.org.za', 'POPIAComplaints@inforegulator.org.za']
+  const addressesByRoute = {
+    '/': [showroom, showroom],
+    '/account': [showroom],
+    '/help': [showroom, showroom],
+    '/policies/paia': [showroom, ...regulator],
+    '/policies/privacy': [showroom, ...regulator],
+  }
+  for (const [route, addresses] of Object.entries(addressesByRoute)) {
+    const response = await request.get(route)
+    await expect(response).toBeOK()
+    const html = await response.text()
+    const markedAddresses = [...html.matchAll(/<!--email_off--><a [^>]*href="mailto:([^"]+)"[^>]*>\1<\/a><!--\/email_off-->/g)]
+      .map((match) => match[1])
+    for (const address of new Set(addresses)) {
+      expect(markedAddresses.filter((marked) => marked === address).length, route)
+        .toBeGreaterThanOrEqual(addresses.filter((expected) => expected === address).length)
+    }
+    expect(markedAddresses, route).toHaveLength([...html.matchAll(/<a [^>]*href="mailto:/g)].length)
+    expect(html, route).not.toMatch(/href="[^"\n]*\/cdn-cgi\/l\/email-protection/)
+  }
 })
 
 test('the footer reopens the cookie choice', async ({ page }) => {

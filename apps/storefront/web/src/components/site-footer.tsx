@@ -2,6 +2,7 @@ import Link from "next/link";
 import { SHOP_CATEGORIES } from "@/lib/shop-categories";
 import { SHOWROOM } from "@/lib/showroom";
 import { CookieSettingsButton } from "./analytics/cookie-settings-button";
+import { PublicEmailLink } from "./public-email-link";
 import { BrandMark, Wordmark } from "./wordmark";
 
 const columns = [
@@ -37,7 +38,7 @@ export function SiteFooter() {
             <p>{SHOWROOM.address}</p>
             <ul className="space-y-1">{SHOWROOM.hours.map((row) => <li key={row.short}>{row.short} {row.time}</li>)}</ul>
             <ul className="space-y-1">{SHOWROOM.phones.map((phone) => <li key={phone.number}>{phone.label}: {phone.number}</li>)}</ul>
-            <p>{SHOWROOM.email}</p>
+            <p><PublicEmailLink address={SHOWROOM.email} /></p>
           </address>
         </div>
       </div>
