@@ -1,10 +1,10 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Trash2, X } from "lucide-react";
-import { Button, Stepper, cn } from "@f0rge/ui";
+import { Button, DialogDescription, DialogTitle, Stepper, cn } from "@f0rge/ui";
 import { useStorefrontAnalytics } from "@/components/analytics/analytics-provider";
 import { PieceImage } from "@/components/piece-image";
 import { GlassPanel } from "@/components/glass-header/glass-panel";
@@ -105,6 +105,8 @@ export function BagLine({ item, compact = false }: { item: BagItem; compact?: bo
   const quantityLimit = item.max_quantity ?? item.quantity;
   // Removing the line is the way below the minimum; the cap is already a whole number of multiples.
   const minimum = item.min_quantity ?? 1;
+  // On the glass the hint grey is darker, for AA contrast.
+  const hint = compact ? "text-glass-dim" : "text-muted-foreground";
   return <li className={cn("flex gap-4", compact ? "border-b pb-4 last:border-0" : "overflow-hidden rounded-xl border bg-card")}>
     <div className={cn("relative shrink-0 overflow-hidden bg-muted", compact ? "size-20 rounded-xl shadow-[inset_0_0_0_.5px_var(--brass-hair)]" : "w-24 sm:w-32")}>
       <PieceImage product={{ title: item.title, thumbnail: item.thumbnail }} className="min-h-0" />
@@ -113,9 +115,9 @@ export function BagLine({ item, compact = false }: { item: BagItem; compact?: bo
       <div className="flex justify-between gap-2">
         <div className="min-w-0">
           <h3 className={cn("font-medium", compact && "text-sm")}>{item.title}</h3>
-          <p className="text-xs text-muted-foreground">{money(item.unit_price, currency)} each</p>
-          {item.fulfillment_promise?.kind === "made_to_order" && <p className="text-xs text-muted-foreground" data-testid="line-fulfillment-promise">Made to order · estimated ready {promiseDates(item.fulfillment_promise.estimated_from, item.fulfillment_promise.estimated_by)}</p>}
-          {item.fulfillment_promise?.kind === "stocked" && held && <p className="text-xs text-muted-foreground">In stock and reserved</p>}
+          <p className={cn("text-xs", hint)}>{money(item.unit_price, currency)} each</p>
+          {item.fulfillment_promise?.kind === "made_to_order" && <p className={cn("text-xs", hint)} data-testid="line-fulfillment-promise">Made to order · estimated ready {promiseDates(item.fulfillment_promise.estimated_from, item.fulfillment_promise.estimated_by)}</p>}
+          {item.fulfillment_promise?.kind === "stocked" && held && <p className={cn("text-xs", hint)}>In stock and reserved</p>}
         </div>
         {!held && <Button type="button" variant="ghost" size="icon" className={cn("shrink-0", compact ? "-mt-2.5 -mr-2.5 size-11 rounded-full" : "-mt-1")} aria-label={`Remove ${item.title}`} onClick={() => {
           if (busy) return;
@@ -126,7 +128,7 @@ export function BagLine({ item, compact = false }: { item: BagItem; compact?: bo
       </div>
       <div className={cn("flex items-center justify-between gap-2", compact ? "mt-0.5" : "mt-2")}>
         {held || quantityLimit < minimum
-          ? <p className="text-sm text-muted-foreground" aria-label={`Quantity of ${item.title}: ${item.quantity}`}>Qty {item.quantity}</p>
+          ? <p className={cn("text-sm", hint)} aria-label={`Quantity of ${item.title}: ${item.quantity}`}>Qty {item.quantity}</p>
           : <div className={compact ? "glass-stepper" : undefined}><Stepper size="compact" label={`Quantity of ${item.title}`} value={item.quantity} min={minimum} max={quantityLimit} step={item.sell_multiple ?? 1} onChange={(quantity) => {
             if (!busy) void update("PATCH", "/api/bag", { item_id: item.id, quantity: Math.min(quantity, quantityLimit) });
           }} /></div>}
@@ -149,7 +151,6 @@ function BagDrawer() {
   const { bag, error, busy, open, setOpen, beginCheckout } = useBag();
   const count = itemCount(bag);
   const held = isHeld(bag);
-  const id = useId();
   const body = useRef<HTMLDivElement>(null);
   // A soft fade at whichever edge has more lines beyond it.
   const fade = useCallback(() => {
@@ -161,25 +162,25 @@ function BagDrawer() {
   }, []);
   useEffect(fade, [bag, fade]);
   const close = () => setOpen(false);
-  return <GlassPanel open={open} onClose={close} onOpened={fade} returnFocus="[data-glass-bag]" className="glass-panel glass-bag" aria-labelledby={`${id}-title`} aria-describedby={`${id}-count`}>
+  return <GlassPanel open={open} onOpenChange={setOpen} returnFocus="[data-glass-bag]" className="glass-panel glass-bag">
     <div className="glass-panel-row">
       <div className="glass-bag-head">
-        <h2 id={`${id}-title`}>Your bag</h2>
-        <p id={`${id}-count`}>{count} {count === 1 ? "item" : "items"}</p>
+        <DialogTitle>Your bag</DialogTitle>
+        <DialogDescription>{count} {count === 1 ? "item" : "items"}</DialogDescription>
       </div>
-      <Button variant="ghost" size="icon-lg" className="glass-icon" aria-label="Close bag" onClick={close} data-autofocus><X /></Button>
+      <Button variant="ghost" size="icon-lg" className="glass-icon" aria-label="Close bag" onClick={close}><X /></Button>
     </div>
     <div className="glass-bag-main" data-panel-body>
-      <div ref={body} className="glass-bag-body" onScroll={fade}>
+      <div ref={(el) => { body.current = el; if (el) requestAnimationFrame(fade); }} className="glass-bag-body" onScroll={fade}>
         {error && <p role="alert" className="mb-4 rounded-lg border border-destructive p-3 text-sm text-destructive">{error}</p>}
-        {bag && bag.items.length === 0 && <p className="pb-3.5 text-sm text-muted-foreground">Your bag is empty.</p>}
+        {bag && bag.items.length === 0 && <p className="pb-3.5 text-sm text-glass-dim">Your bag is empty.</p>}
         {bag && bag.items.length > 0 && <ul className="space-y-4">{bag.items.map((item) => <BagLine key={item.id} item={item} compact />)}</ul>}
       </div>
       <div className="glass-bag-side">
         <p className="glass-bag-note">{DELIVERY_NOTE}</p>
         {bag && bag.items.length > 0 && <div className="glass-bag-foot">
           <BagTotals bag={bag} />
-          <p className="text-xs text-muted-foreground">Plus delivery, if you choose it. VAT included.</p>
+          <p className="text-xs text-glass-dim">Plus delivery, if you choose it. VAT included.</p>
           {/* Mantine's unlayered button reset makes buttons inherit their font, so the wrapper carries it. */}
           <div className="grid gap-2 text-[15px] font-medium">
             {held

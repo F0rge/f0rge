@@ -51,7 +51,7 @@ export function SiteHeader({ clerkConfigured }: { clerkConfigured: boolean }) {
   const headerRef = useRef<HTMLElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement>(null);
-  useGlassMorph(headerRef, stripRef);
+  useGlassMorph(headerRef, stripRef, pathname);
   useNavLens(navRef, pathname);
 
   useEffect(() => {
@@ -98,9 +98,9 @@ export function SiteHeader({ clerkConfigured }: { clerkConfigured: boolean }) {
       <RefractionFilter />
     </header>
 
-    <GlassPanel open={menuOpen} onClose={() => setMenuOpen(false)} instantClose={handingOver} returnFocus="[data-glass-menu]" className="glass-panel" aria-label="DasKasas">
+    <GlassPanel open={menuOpen} onOpenChange={setMenuOpen} handOver={handingOver} returnFocus="[data-glass-menu]" className="glass-panel" aria-label="Menu">
       <div className="glass-panel-row">
-        <Button variant="ghost" size="icon-lg" className="glass-icon" aria-label="Close" onClick={() => setMenuOpen(false)} data-autofocus><X /></Button>
+        <Button variant="ghost" size="icon-lg" className="glass-icon" aria-label="Close menu" onClick={() => setMenuOpen(false)}><X /></Button>
         <span className="glass-brand"><BrandMark /></span>
         <BagButton count={count} loaded={bag !== null} onClick={menuToBag} />
       </div>

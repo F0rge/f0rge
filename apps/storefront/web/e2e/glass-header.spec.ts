@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 
 // The glass header, menu and bag (components/glass-header). Runs against the local Medusa fixture; see the storefront README.
-const chair = '/product/11111111-1111-4111-8111-111111111111'
+const chair = '/product/11111111-1111-4111-8111-111111111111' // one in stock
+const tilda = '/product/22222222-2222-4222-8222-222222222222' // two in stock
 
 const header = (page: Page) => page.locator('[data-glass-header]')
 const progress = (page: Page) => header(page).evaluate((el) => Number((el as HTMLElement).style.getPropertyValue('--p')))
@@ -19,6 +20,12 @@ async function scrollAndSettle(page: Page, y: number) {
   const target = y === 0 ? 0 : 1
   await expect.poll(() => progress(page)).toBe(target)
 }
+/** A real click at the control's centre: hit-testing through the header (pointer-events: none, children re-enabled), no scroll-into-view. */
+async function clickCentre(page: Page, selector: string) {
+  const r = await box(page, selector)
+  await page.mouse.click(r.left + r.width / 2, r.top + r.height / 2)
+}
+const menuDialog = (page: Page) => page.getByRole('dialog', { name: 'Menu', exact: true })
 const stickAt = (page: Page) => page.evaluate(() => (document.querySelector('[data-glass-header]')!.previousElementSibling as HTMLElement).offsetHeight)
 const box = (page: Page, selector: string) => page.evaluate((s) => {
   const r = document.querySelector(s)!.getBoundingClientRect()
@@ -49,7 +56,7 @@ for (const [width, height] of [[390, 844], [768, 1024], [1024, 768], [1440, 900]
   test(`at ${width}px the bar starts full width at the old header's positions and morphs into the pill without a jump`, async ({ page }) => {
     await page.setViewportSize({ width, height })
     await page.goto('/shop')
-    await expect(header(page)).toHaveAttribute('data-morph', '')
+    await expect.poll(() => header(page).evaluate((el) => (el as HTMLElement).style.getPropertyValue('--pill-w'))).toMatch(/px$/)
     expect(await progress(page)).toBe(0)
     const bar = await box(page, '[data-glass-shape]')
     expect(Math.abs(bar.left)).toBeLessThan(0.5)
@@ -83,6 +90,11 @@ for (const [width, height] of [[390, 844], [768, 1024], [1024, 768], [1440, 900]
     expect(width - pill.right).toBeGreaterThanOrEqual(16)
     expect(pill.top).toBeGreaterThan(0)
     expect(pill.radius).toBeCloseTo(pill.height / 2, 1)
+    // In the pill the controls sit at its insets: 6px (phone/tablet) or 14px plus the logo's own padding (desktop), bag 14px in.
+    const end = await positions(page)
+    if (width >= 1024) expect(end.logo - pill.left).toBeCloseTo(14 + (width >= 1280 ? 6 : 2), 0)
+    else expect(end.menu! - pill.left).toBeCloseTo(6, 0)
+    expect(pill.right - end.bag).toBeCloseTo(14, 0)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     const targets = await page.evaluate(() => [...document.querySelectorAll('.glass-row a, .glass-row button')].filter((el) => el.getClientRects().length)
       .filter((el) => { const r = el.getBoundingClientRect(); return r.width < 44 || r.height < 44 }).length)
@@ -128,74 +140,85 @@ test('the glass tints over the dark banner, refracts in Chromium and the lens fo
 test('the phone menu grows from the bar or pill, traps focus and every way out returns focus to the menu button', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/shop')
-  const trigger = page.getByRole('button', { name: 'Open menu' })
-  const menu = page.getByRole('dialog', { name: 'DasKasas' })
+  // Located by attribute: while the modal is open Base UI hides the rest of the page from the accessibility tree.
+  const trigger = page.locator('[data-glass-menu]')
+  await expect(trigger).toHaveAccessibleName('Open menu')
+  const menu = menuDialog(page)
   const closed = async () => { await expect(menu).toBeHidden(); await expect(trigger).toBeFocused(); await expect(trigger).toHaveAttribute('aria-expanded', 'false') }
 
   for (const y of [0, 600]) {
     await scrollAndSettle(page, y)
     const scrolled = await page.evaluate(() => scrollY)
     const shape = await box(page, '[data-glass-shape]')
-    // A Playwright click first scrolls the sticky button "into view", which moves the page; a real click does not.
-    await trigger.dispatchEvent('click')
+    await clickCentre(page, '[data-glass-menu]')
     await expect(menu).toBeVisible()
     await expect(trigger).toHaveAttribute('aria-expanded', 'true')
-    await expect(menu.getByRole('button', { name: 'Close', exact: true })).toBeFocused()
+    await expect(menu.getByRole('button', { name: 'Close menu' })).toBeFocused()
     const panel = await menu.boundingBox()
     expect(Math.abs(panel!.x - shape.left)).toBeLessThan(1)
     expect(Math.abs(panel!.y - shape.top)).toBeLessThan(1)
     expect(Math.abs(panel!.width - shape.width)).toBeLessThan(1)
     // The close button lands where the menu button was.
-    const close = await menu.getByRole('button', { name: 'Close', exact: true }).boundingBox()
+    const close = await menu.getByRole('button', { name: 'Close menu' }).boundingBox()
     const menuButton = await box(page, '[data-glass-menu]')
     expect(Math.abs(close!.x - menuButton.left)).toBeLessThan(1)
     await expect(menu.getByRole('link', { name: 'Shop all' })).toHaveAttribute('aria-current', 'page')
-    expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflow)).toBe('hidden')
+    // The page behind is locked: the wheel over the scrim does not scroll it.
+    await page.mouse.move(195, 830)
+    await page.mouse.wheel(0, 400)
+    await frames(page, 3)
+    expect(await page.evaluate(() => scrollY)).toBe(scrolled)
     for (let i = 0; i < 12; i += 1) {
       await page.keyboard.press('Tab')
       await expect.poll(() => menu.evaluate((el) => el.contains(document.activeElement))).toBe(true)
     }
     await page.keyboard.press('Escape')
-    await closed()
+    await closed() // native return: the mouse click focused the menu button, and Base UI returns focus to it
     expect(await page.evaluate(() => scrollY)).toBe(scrolled)
   }
 
-  await trigger.click()
+  await clickCentre(page, '[data-glass-menu]')
   await page.mouse.click(195, 820) // outside the panel, on the scrim
   await closed()
-  await trigger.click()
-  await menu.getByRole('button', { name: 'Close', exact: true }).click()
+  await clickCentre(page, '[data-glass-menu]')
+  await menu.getByRole('button', { name: 'Close menu' }).click()
   await closed()
-  await trigger.click()
+  await clickCentre(page, '[data-glass-menu]')
   await menu.getByRole('link', { name: 'Bedroom' }).click()
   await expect(page).toHaveURL(/\/shop\/bedroom$/)
   await expect(menu).toBeHidden()
-  expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflow)).not.toBe('hidden')
+  await page.mouse.wheel(0, 300)
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0) // unlocked
 })
 
 for (const width of [390, 1440]) {
   test(`at ${width}px the bag grows from the bar and from the pill, one panel at a time`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
-    await page.goto(chair)
-    await page.getByRole('button', { name: 'Add to bag' }).click()
+    await page.goto(tilda)
+    const add = page.getByRole('button', { name: 'Add to bag' })
+    await add.click()
     const bag = page.getByRole('dialog', { name: 'Your bag' })
     await expect(bag).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(bag).toBeHidden()
+    // Add to bag disables itself while the request runs, so it had lost focus when the bag opened: the header's bag button takes it.
+    await expect(page.locator('[data-glass-bag]')).toBeFocused()
+    await expect(add).toBeEnabled()
 
-    const button = page.getByRole('banner').getByRole('button', { name: 'Bag, 1 item' })
+    const button = page.locator('[data-glass-bag]')
+    await expect(button).toHaveAccessibleName('Bag, 1 item')
     for (const y of [0, 500]) {
       await scrollAndSettle(page, y)
       const shape = await box(page, '[data-glass-shape]')
       const scrolled = await page.evaluate(() => scrollY)
-      await button.dispatchEvent('click') // see the menu test: Playwright's click would scroll the page first
+      await clickCentre(page, '[data-glass-bag]')
       await expect(bag).toBeVisible()
       await expect(bag.getByRole('button', { name: 'Close bag' })).toBeFocused()
       const panel = await bag.boundingBox()
       expect(Math.abs(panel!.x - shape.left)).toBeLessThan(1)
       expect(Math.abs(panel!.y - shape.top)).toBeLessThan(1)
       expect(Math.abs(panel!.width - shape.width)).toBeLessThan(1)
-      await expect(bag.getByRole('heading', { name: 'Test chair' })).toBeVisible()
+      await expect(bag.getByRole('heading', { name: 'Tilda Sofa' })).toBeVisible()
       await expect(bag.getByRole('button', { name: 'Checkout' })).toBeInViewport()
       if (width >= 1024) {
         const [lines, summary] = await Promise.all([bag.locator('.glass-bag-body').boundingBox(), bag.locator('.glass-bag-side').boundingBox()])
@@ -204,19 +227,21 @@ for (const width of [390, 1440]) {
       }
       await page.mouse.click(width / 2, 880) // outside
       await expect(bag).toBeHidden()
-      await expect(button).toBeFocused()
+      await expect(button).toBeFocused() // native: the mouse click focused it
       expect(await page.evaluate(() => scrollY)).toBe(scrolled)
     }
 
     if (width < 1024) {
-      await page.getByRole('button', { name: 'Open menu' }).click()
-      const menu = page.getByRole('dialog', { name: 'DasKasas' })
+      await clickCentre(page, '[data-glass-menu]')
+      const menu = menuDialog(page)
       await menu.getByRole('button', { name: 'Bag, 1 item' }).click()
       await expect(menu).toBeHidden()
       await expect(bag).toBeVisible()
-      await expect(page.locator('dialog[open]')).toHaveCount(1)
+      await expect(page.locator('.glass-panel')).toHaveCount(1)
       await page.keyboard.press('Escape')
       await expect(bag).toBeHidden()
+      // The menu's bag button that opened it is gone, so focus falls back to the header's bag button.
+      await expect(button).toBeFocused()
     }
   })
 }
@@ -226,7 +251,8 @@ for (const width of [390, 1440]) {
     await page.route('**/api/bag', (route) => route.fulfill({ json: longBag(17) }))
     await page.setViewportSize({ width, height: 844 })
     await page.goto('/shop')
-    await page.getByRole('banner').getByRole('button', { name: 'Bag, 17 items' }).click()
+    await expect(page.getByRole('banner').getByRole('button', { name: 'Bag, 17 items' })).toBeVisible()
+    await clickCentre(page, '[data-glass-bag]')
     const bag = page.getByRole('dialog', { name: 'Your bag' })
     await expect(bag).toBeVisible()
     await expect(bag).toHaveAccessibleDescription('17 items')
@@ -256,7 +282,13 @@ test('the bag shows the stock cap and the empty state in the glass panel', async
   const bag = page.getByRole('dialog', { name: 'Your bag' })
   // One in stock: the stepper cannot go higher.
   await expect(bag.getByRole('button', { name: 'Increase Quantity of Test chair' })).toBeDisabled()
+  await expect(bag.getByRole('heading', { name: 'Test chair' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(bag).toBeHidden()
+  // Add to bag is now disabled (nothing left to add), so focus falls back to the header's bag button.
+  await expect(page.locator('[data-glass-bag]')).toBeFocused()
   await expect(page.getByTestId('bag-count')).toHaveText('1')
+  await clickCentre(page, '[data-glass-bag]')
   await bag.getByRole('button', { name: 'Remove Test chair' }).click()
   await expect(bag.getByText('Your bag is empty.')).toBeVisible()
   await expect(bag).toHaveAccessibleDescription('0 items')
@@ -273,10 +305,62 @@ test('with reduced motion the bar switches to the pill at a threshold and panels
     await scrollTo(page, y)
     expect(await progress(page), `at ${y}`).toBe(want)
   }
-  await page.getByRole('button', { name: 'Open menu' }).click()
-  const menu = page.getByRole('dialog', { name: 'DasKasas' })
+  await clickCentre(page, '[data-glass-menu]')
+  const menu = menuDialog(page)
+  await expect(menu).toBeVisible()
   expect(await menu.evaluate((el) => el.getAnimations().length)).toBe(0)
   await page.keyboard.press('Escape')
-  await expect(menu).toBeHidden({ timeout: 150 }) // no 260ms shrink
-  await expect(page.locator('dialog[data-closing]')).toHaveCount(0)
+  await expect(page.locator('.glass-panel')).toHaveCount(0, { timeout: 150 }) // no 260ms shrink
+})
+
+for (const width of [390, 1440]) {
+  test(`at ${width}px loading the page shifts no layout`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/shop/dining-room')
+    await expect.poll(() => header(page).evaluate((el) => (el as HTMLElement).style.getPropertyValue('--pill-w'))).toMatch(/px$/)
+    const shifts = await page.evaluate(() => new Promise<{ value: number; sources: string[] }[]>((done) => {
+      const entries: { value: number; sources: string[] }[] = []
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries() as (PerformanceEntry & { value: number; sources?: { node?: Node }[] })[]) {
+          entries.push({ value: entry.value, sources: (entry.sources ?? []).map((source) => (source.node as Element | undefined)?.className?.toString() ?? '?') })
+        }
+      }).observe({ type: 'layout-shift', buffered: true })
+      setTimeout(() => done(entries), 500)
+    }))
+    expect(shifts).toEqual([])
+  })
+}
+
+test('in forced colours the glass drops its filters and keeps a visible edge', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(chair)
+  const shape = page.locator('[data-glass-shape]')
+  await expect(header(page)).toHaveAttribute('data-glass', 'refract') // Chromium (and Edge) would refract
+  await expect(shape).toHaveCSS('backdrop-filter', 'none')
+  await expect(shape).toHaveCSS('border-top-style', 'solid')
+  await expect(shape).toHaveCSS('border-top-width', '1px')
+  await page.getByRole('button', { name: 'Add to bag' }).click()
+  const bag = page.getByRole('dialog', { name: 'Your bag' })
+  await expect(bag).toBeVisible()
+  await expect(bag).toHaveCSS('backdrop-filter', 'none')
+  await expect(bag).toHaveCSS('border-bottom-width', '1px')
+  await page.keyboard.press('Escape')
+  await expect(bag).toBeHidden()
+  await clickCentre(page, '[data-glass-menu]')
+  await expect(menuDialog(page)).toHaveCSS('border-bottom-style', 'solid')
+  await expect(menuDialog(page)).toHaveCSS('backdrop-filter', 'none')
+})
+
+test('the tint follows client navigation and content changes without a scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/shop/dining-room')
+  const y = (await stickAt(page)) + 110
+  await scrollTo(page, y)
+  await expect(header(page)).toHaveAttribute('data-under', 'dark')
+  // A navigation that keeps the scroll position (as the listing's filters do): no scroll event fires.
+  await page.evaluate(() => (window as unknown as { next: { router: { push(href: string, options: { scroll: boolean }): void } } }).next.router.push('/help', { scroll: false }))
+  await expect(page).toHaveURL(/\/help$/)
+  await expect(header(page)).toHaveAttribute('data-under', 'light')
+  expect(await page.evaluate(() => scrollY)).toBe(y)
 })

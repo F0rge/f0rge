@@ -4,8 +4,6 @@
 export const BEZEL = 20;
 /** Strongest sideways pull, in px, near the outer edge. */
 export const MAX_SHIFT = 16;
-/** Red bent a little less, blue a little more: a faint chromatic split at the rim. */
-export const CHANNEL_SCALES = [0.97, 1, 1.03] as const;
 
 /**
  * Displacement 0..1 by distance from the rim, in quarter-pixel steps. After kube.io's "Liquid Glass in the browser":

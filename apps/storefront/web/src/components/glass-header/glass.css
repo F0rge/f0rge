@@ -1,7 +1,9 @@
 /* Glass header, menu and bag (components/glass-header, site-header.tsx, bag.tsx). Approved mockup v8, 2026-11-30.
    use-glass-morph.ts sets --p from the scroll position (0 = full-width bar, 1 = floating pill); every shape value is
-   derived from it, so the morph tracks the scroll and reverses with it. Only transforms and the shape's own box move:
-   the row is laid out once and nothing around it reflows. Tokens live in app/style.css. */
+   derived from it, so the morph tracks the scroll and reverses with it. The row keeps the top-of-page layout the server
+   renders (no layout change on hydration, so no layout shift); only transforms and the shape's own box move.
+   The script measures --dl/--dr (how far each group travels into the pill), --pill-w and --glass-vw (the viewport
+   without a classic scrollbar). Tokens live in app/style.css. */
 
 .glass-header {
   --p: 0;
@@ -17,15 +19,18 @@
   pointer-events: none;
 }
 @media (min-width: 768px) { .glass-header { --gutter: 24px; } }
-@media (min-width: 1024px) { .glass-header { --bar-h: 64px; --pill-h: 56px; --air: 10px; --pad-l: 14px; --pad-r: 14px; } }
+@media (min-width: 1024px) { .glass-header { --bar-h: 64px; --pill-h: 56px; --air: 10px; --pad-l: 14px; --pad-r: 14px; --end-gap: 16px; } }
+@media (min-width: 1024px) and (max-width: 1279.98px) { .glass-header { --end-gap: 8px; } }
 
-.glass-pill { position: relative; width: 100%; height: var(--bar-h); }
+/* The 1400px frame with its gutters, as the previous header. */
+.glass-pill { position: relative; width: 100%; max-width: calc(1400px - 2 * var(--gutter)); height: var(--bar-h); }
 .glass-shape {
   position: absolute; pointer-events: auto;
   top: calc(var(--p) * var(--air));
   height: calc(var(--bar-h) - var(--p) * (var(--bar-h) - var(--pill-h)));
-  left: calc((1 - var(--p)) * (50% - 50vw)); /* 50% = half the pill: at --p 0 the shape reaches the screen edges */
-  right: calc((1 - var(--p)) * (50% - 50vw));
+  /* 50% = half the frame: at --p 0 the shape spans the viewport, at --p 1 the pill's width, centred. */
+  left: calc(50% - ((1 - var(--p)) * var(--glass-vw, 100vw) + var(--p) * var(--pill-w, 100%)) / 2);
+  right: calc(50% - ((1 - var(--p)) * var(--glass-vw, 100vw) + var(--p) * var(--pill-w, 100%)) / 2);
   border-radius: calc(var(--p) * var(--pill-h) / 2);
   background: linear-gradient(var(--glass-sheen), transparent 55%) var(--glass-solid);
   box-shadow:
@@ -56,25 +61,23 @@
   opacity: calc(.35 + .65 * var(--p));
 }
 
+/* Top-of-page positions: the first control 12px into the gutter (phone/tablet) or the logo at the gutter (desktop),
+   the bag 4px past the right gutter, as the previous header's 36px buttons had the same icon centres. */
 .glass-row {
-  position: relative; display: flex; align-items: center; gap: 4px; height: 100%;
-  padding: 0 var(--pad-r) 0 var(--pad-l); color: var(--glass-text);
+  position: relative; display: flex; align-items: center; gap: 4px; height: 100%; margin: 0 -4px 0 -12px; color: var(--glass-text);
   transform: translateY(calc(var(--p) * (var(--air) + var(--pill-h) / 2 - var(--bar-h) / 2)));
 }
 .glass-row > * { pointer-events: auto; }
-/* At the top the groups sit where the previous header put them; they glide into the pill with --p. */
-.glass-slide-l { transform: translateX(calc((1 - var(--p)) * var(--dl, 0px))); }
-.glass-slide-r { transform: translateX(calc((1 - var(--p)) * var(--dr, 0px))); }
+/* The groups glide from where the previous header put them into the pill with --p. */
+.glass-slide-l { transform: translateX(calc(var(--p) * var(--dl, 0px))); }
+.glass-slide-r { transform: translateX(calc(var(--p) * var(--dr, 0px))); }
 .glass-end { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 .glass-auth { display: none; align-items: center; gap: 2px; }
-.glass-header[data-morph] .glass-pill { max-width: 600px; }
 
-/* Before the script measures (server render, no JavaScript): the top-of-page bar laid out directly, content at the
-   gutters of the 1400px frame. The script then lays the row out as the pill and slides it back out to here. */
-.glass-header:not([data-morph]) .glass-pill { max-width: calc(1400px - 2 * var(--gutter)); }
-.glass-header:not([data-morph]) .glass-row { padding: 0; margin: 0 -4px 0 -12px; }
-
-.glass-row :focus-visible, .glass-panel :focus-visible { outline: 2px solid var(--glass-focus); outline-offset: 2px; }
+/* Two-tone focus ring: an ink ring against the control and the brass outline around it. The glass under it is always
+   light (porcelain over white, the banner or black: about #f7f6f3 to #b2b1af), so the ink ring holds over 6:1. */
+.glass-row :focus-visible, .glass-panel :focus-visible { outline: 2px solid var(--glass-focus); outline-offset: 2px; box-shadow: 0 0 0 2px var(--glass-text); }
+.glass-nav :focus-visible { outline-offset: -2px; box-shadow: inset 0 0 0 4px var(--glass-text); }
 .glass-icon {
   position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center;
   width: 44px; height: 44px; border: 0; border-radius: 999px; background: transparent; color: inherit; transition: background-color .2s;
@@ -92,7 +95,6 @@
 .glass-nav a:hover, .glass-nav a:focus-visible, .glass-nav a[data-lensed], .glass-nav a[aria-current="page"] { color: var(--glass-text); }
 /* A brass dot keeps the current page marked while the lens visits another link. */
 .glass-nav a[aria-current="page"]::after { content: ""; position: absolute; left: 50%; bottom: 4px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--gold-deep); }
-.glass-nav :focus-visible { outline-offset: -2px; }
 /* Lens: the same glass in miniature. The script sets left/right; the leading edge moves faster, so it stretches then settles. */
 .glass-lens {
   position: absolute; inset: 0 100% 0 0; border-radius: 999px; background: var(--glass-lens); opacity: 0;
@@ -104,7 +106,7 @@
 /* HeaderAuth's buttons (Sign in, Sign up, Sign out) as glass capsules; Sign up gets the brass ring. */
 .glass-auth .header-auth, .glass-menu-auth .header-auth { height: 44px; padding: 0 14px; border-radius: 999px; font-size: 14px; }
 .glass-auth button.header-auth + button.header-auth { margin-left: 2px; box-shadow: inset 0 0 0 .5px var(--brass-hair), inset 0 0 0 1px rgb(149 107 51 / .12); }
-.glass-icon:focus-visible, .header-auth:focus-visible { box-shadow: none; border-color: transparent; }
+.glass-icon:focus-visible, .header-auth:focus-visible { border-color: transparent; }
 .glass-badge {
   position: absolute; top: 3px; right: 1px; min-width: 18px; height: 18px; padding: 0 5px; border: 0; border-radius: 999px;
   background: var(--primary); color: var(--gold); box-shadow: 0 0 0 2px var(--glass-solid);
@@ -116,9 +118,7 @@
 @keyframes glass-tick { 45% { transform: scale(1.28); } }
 
 @media (min-width: 1024px) {
-  .glass-header[data-morph] .glass-pill { width: auto; max-width: 100%; }
-  .glass-header[data-morph] .glass-end { margin-left: 16px; }
-  .glass-header:not([data-morph]) .glass-row { margin-left: -6px; }
+  .glass-row { margin-left: -6px; }
   .glass-menu-btn { display: none; }
   .glass-brand img { height: 30px; }
   .glass-nav, .glass-auth { display: flex; }
@@ -128,24 +128,23 @@
   .glass-nav a { padding: 0 9px; }
   .glass-auth .header-auth { padding: 0 10px; }
   .glass-brand { padding: 0 2px; }
-  .glass-header[data-morph] .glass-end { margin-left: 8px; }
-  .glass-header:not([data-morph]) .glass-row { margin-left: -2px; }
+  .glass-row { margin-left: -2px; }
 }
 
-/* ---- Panels (menu, bag): a glass panel that grows out of the bar or pill, whichever is showing. glass-panel.tsx
-   sets --m-* from the header's shape so the panel starts exactly on it and its top row mirrors the header row. ---- */
-html { scrollbar-gutter: stable; }
-html[data-glass-lock] { overflow: hidden; }
+/* ---- Panels (menu, bag): the kit Dialog's popup as a glass panel that grows out of the bar or pill, whichever is
+   showing. glass-panel.tsx sets --m-* from the header's shape so the panel starts exactly on it and its top row
+   mirrors the header row. These rules replace the kit popup's centred card (unlayered, so they win over its utilities). ---- */
 .glass-panel {
   --p: 1;
-  position: fixed; inset: var(--m-top, 8px) var(--m-right, 16px) auto var(--m-left, 16px);
-  width: auto; max-width: none; max-height: calc(100dvh - var(--m-top, 8px) - 16px - env(safe-area-inset-bottom, 0px));
+  position: fixed; inset: var(--m-top, 8px) var(--m-right, 16px) auto var(--m-left, 16px); translate: none;
+  display: block; gap: 0; width: auto; max-width: none; max-height: calc(100dvh - var(--m-top, 8px) - 16px - env(safe-area-inset-bottom, 0px));
   margin: 0; padding: 0; border: 0; overflow: auto; border-radius: var(--m-r, 26px) var(--m-r, 26px) 28px 28px;
+  animation: none; transition: none;
   color: var(--glass-text); background: linear-gradient(var(--glass-sheen), transparent 30%) var(--glass-solid);
   box-shadow: inset 0 0 0 .5px var(--brass-hair), inset 0 0 16px var(--glass-inner-glow), 0 12px 32px -14px rgb(0 0 0 / .38);
   font-size: 16px; line-height: 24px;
 }
-.glass-panel::backdrop { background: var(--glass-scrim); }
+[data-slot="dialog-overlay"]:has(~ .glass-panel) { background: var(--glass-scrim); -webkit-backdrop-filter: none; backdrop-filter: none; animation: none; transition: none; }
 .glass-panel-row { display: flex; align-items: center; gap: 4px; height: var(--m-h, 60px); padding: 0 var(--m-pr, 14px) 0 var(--m-pl, 6px); }
 .glass-panel-row > .glass-icon:last-child { margin-left: auto; }
 .glass-menu-list { display: grid; gap: 2px; padding: 4px 8px 10px; }
@@ -156,23 +155,24 @@ html[data-glass-lock] { overflow: hidden; }
 .glass-menu-list hr { height: 1px; margin: 6px 16px; border: 0; background: rgb(149 107 51 / .25); }
 .glass-menu-list a svg { width: 18px; height: 18px; margin-right: 12px; color: var(--glass-dim); }
 .glass-menu-auth { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 8px 0; font-size: 14px; }
+/* Base UI keeps the popup mounted until its animation ends (data-closed), so the shrink plays out. */
 @media (prefers-reduced-motion: no-preference) {
-  .glass-panel[open] { animation: glass-grow .36s cubic-bezier(.2, .8, .2, 1); }
-  .glass-panel[open]::backdrop { animation: glass-fade .36s ease-out; }
-  .glass-panel[open] [data-panel-body] { animation: glass-in .3s .1s cubic-bezier(.2, .8, .2, 1) both; }
-  .glass-panel[data-closing] { animation: glass-shrink .26s cubic-bezier(.4, 0, .6, 1) forwards; }
-  .glass-panel[data-closing]::backdrop { animation: glass-fade .26s reverse forwards; }
-  .glass-panel[data-closing] [data-panel-body] { animation: glass-fade .14s reverse forwards; }
+  .glass-panel[data-open] { animation: glass-grow .36s cubic-bezier(.2, .8, .2, 1); }
+  [data-slot="dialog-overlay"][data-open]:has(~ .glass-panel) { animation: glass-fade .36s ease-out; }
+  .glass-panel[data-open] [data-panel-body] { animation: glass-in .3s .1s cubic-bezier(.2, .8, .2, 1) both; }
+  .glass-panel[data-closed] { animation: glass-shrink .26s cubic-bezier(.4, 0, .6, 1) forwards; }
+  [data-slot="dialog-overlay"][data-closed]:has(~ .glass-panel) { animation: glass-fade .26s reverse forwards; }
+  .glass-panel[data-closed] [data-panel-body] { animation: glass-fade .14s reverse forwards; }
+  .glass-panel[data-hand-over][data-closed], [data-slot="dialog-overlay"][data-closed]:has(~ .glass-panel[data-hand-over]) { animation: none; }
 }
 @keyframes glass-grow { from { clip-path: inset(0 0 calc(100% - var(--m-h, 60px)) 0 round var(--m-r, 26px)); } to { clip-path: inset(0 round var(--m-r, 26px) var(--m-r, 26px) 28px 28px); } }
 @keyframes glass-shrink { from { clip-path: inset(0 round var(--m-r, 26px) var(--m-r, 26px) 28px 28px); } to { clip-path: inset(0 0 calc(100% - var(--m-h, 60px)) 0 round var(--m-r, 26px)); } }
 @keyframes glass-in { from { opacity: 0; transform: translateY(-6px); } }
 @keyframes glass-fade { from { opacity: 0; } }
 
-/* Bag: the lines scroll inside the panel (never the page: html[data-glass-lock]); the summary with Total and
-   Checkout stays put, below the lines on phone/tablet and in its own column on desktop. A soft fade marks more lines. */
-.glass-bag { overflow: hidden; }
-.glass-bag[open] { display: flex; flex-direction: column; }
+/* Bag: the lines scroll inside the panel (the page is locked by the Dialog); the summary with Total and Checkout
+   stays put, below the lines on phone/tablet and in its own column on desktop. A soft fade marks more lines. */
+.glass-bag { display: flex; flex-direction: column; overflow: hidden; }
 .glass-bag .glass-panel-row { height: auto; min-height: var(--m-h, 60px); padding-top: 16px; padding-bottom: 8px; }
 .glass-bag .glass-panel-row > .glass-icon:last-child { margin-right: 6px; }
 .glass-bag-head { min-width: 0; padding-left: 10px; }
@@ -196,8 +196,7 @@ html[data-glass-lock] { overflow: hidden; }
   .glass-bag-side .glass-bag-note { margin: 0; }
   .glass-bag-side .glass-bag-foot { padding: 0; border-top: 0; }
 }
-/* Bag lines (BagLine compact) in the glass: brass rules, round 44px controls, the darker glass grey for AA. */
-.glass-bag .text-muted-foreground { color: var(--glass-dim); }
+/* Bag lines (BagLine compact) in the glass: brass rules, round 44px controls. */
 .glass-bag-body li { border-color: rgb(149 107 51 / .2); }
 .glass-stepper { margin-left: -6px; }
 .glass-stepper button { position: relative; width: 44px; height: 44px; border: 0; border-radius: 999px; background: transparent; }
@@ -205,3 +204,11 @@ html[data-glass-lock] { overflow: hidden; }
 .glass-stepper button:not(:disabled):hover::before { background: rgb(255 255 255 / .8); }
 .glass-stepper button svg { position: relative; }
 .glass-stepper > div { gap: 0; }
+
+/* Forced colours (Windows High Contrast): no backdrop filters (refraction would paint bent page text over the
+   controls), and a real border, because the glass edges are shadows and pseudo-elements, which forced colours drop. */
+@media (forced-colors: active) {
+  .glass-shape, .glass-panel, .glass-lens { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  .glass-shape, .glass-panel { border: 1px solid CanvasText !important; }
+  .glass-shape::before, .glass-panel::before, .glass-lens::before { display: none; }
+}
