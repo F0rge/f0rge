@@ -262,7 +262,6 @@
 }
 
 .galleryPhoto { object-fit: cover; object-position: 50% 56%; }
-.alexaPhoto { object-position: 55% center; }
 .gallery[data-view="studio"] .galleryPhoto { object-fit: contain; }
 
 .galleryProduct h3 {
