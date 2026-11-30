@@ -73,6 +73,8 @@ enum ReaderSettings {
     static let defaultOllamaModel = "gemma4:31b-it-qat"
     /// The Ollama grounding model for word boxes, or `none` (Off).
     static let boxModel = "boxes.model"
+    /// "Learn from my fixes": misreads, recent names and calibration for the main reader, examples by most corrected.
+    static let learnFromFixes = "learnFromFixes"
 
     static func locator() -> (any BoxLocator)? {
         let model = UserDefaults.standard.string(forKey: boxModel) ?? WordLocator.defaultModel

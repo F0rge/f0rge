@@ -292,8 +292,9 @@ extension AppModel {
     private func promptInput(excluding id: PageID) async -> (prompts: (main: String, second: String), examples: [URL], crops: [URL]) {
         let count = UserDefaults.standard.object(forKey: "examplePages") as? Int ?? 3
         let useGlossary = UserDefaults.standard.object(forKey: "useGlossary") as? Bool ?? true
+        let learn = UserDefaults.standard.object(forKey: ReaderSettings.learnFromFixes) as? Bool ?? true
         let reviewed = pages.filter { $0.status == .reviewed && $0.id != id }
-        let picked = Set(Learning.examplePages(reviewed: reviewed.map(\.id), corrections: corrections, count: count))
+        let picked = Set(Learning.examplePages(reviewed: reviewed.map(\.id), corrections: corrections, count: count, byFixes: learn))
         var examples: [ParsedPage] = [], images: [URL] = []
         for page in reviewed where picked.contains(page.id) {
             guard let url = imageURL(page), FileManager.default.fileExists(atPath: url.path) else { continue }
@@ -302,13 +303,13 @@ extension AppModel {
         }
         // Reviewed pages' readings are not kept in memory: the last 10 main readings for the calibration line.
         var readings: [PageID: ParsedPage] = [:]
-        for page in reviewed.suffix(10) {
+        for page in reviewed.suffix(learn ? 10 : 0) {
             if let main = try? await services?.store.readerOutputs(for: page.id).first(where: { $0.role == .main }) {
                 readings[page.id] = ParsedPage(parsing: main.text, profile: profile)
             }
         }
-        let context = ReaderContext(misreads: Learning.misreads(corrections), names: Learning.names(in: days, glossary: glossary),
-                                    calibration: Learning.calibration(mainReadings: readings, corrections: corrections))
+        let context = Learning.context(learn: learn, useGlossary: useGlossary, corrections: corrections, documents: days,
+                                       glossary: glossary, mainReadings: readings)
         let crops = profile.signifiers.flatMap(\.exampleCropIDs).compactMap { try? services?.images.cropURL(for: $0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
         return (ReaderPrompt.prompts(profile: profile, glossary: useGlossary ? glossary : [], examples: examples, context: context), images, crops)

@@ -78,6 +78,7 @@ struct ReadersTab: View {
     @AppStorage("readOnImport") private var readOnImport = true
     @AppStorage("useGlossary") private var useGlossary = true
     @AppStorage("examplePages") private var examplePages = 3
+    @AppStorage(ReaderSettings.learnFromFixes) private var learnFromFixes = true
     @AppStorage(ReaderSettings.boxModel) private var boxModel = WordLocator.defaultModel
     @State private var keyFor: Account?
     @State private var key = ""
@@ -140,6 +141,7 @@ struct ReadersTab: View {
                 }
                 Toggle("Read on import", isOn: $readOnImport).toggleStyle(PrimerSwitchStyle())
                 Toggle("Use glossary", isOn: $useGlossary).toggleStyle(PrimerSwitchStyle())
+                Toggle("Learn from my fixes", isOn: $learnFromFixes).toggleStyle(PrimerSwitchStyle())
                 Row(label: "Example pages") {
                     Stepper(value: $examplePages, in: 0...10) { Text("\(examplePages)").monospacedDigit() }.fixedSize()
                 }

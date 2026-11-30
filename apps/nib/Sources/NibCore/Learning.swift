@@ -48,12 +48,24 @@ public enum Learning {
 
     /// The `count` pages with the most fixes among the last `window` reviewed pages (journal order, oldest first);
     /// ties go to the later page. Returned in journal order, for the prompt's worked examples.
-    public static func examplePages(reviewed: [PageID], corrections: [CorrectionRecord], count: Int, window: Int = 10) -> [PageID] {
+    /// With `byFixes` false ("Learn from my fixes" Off), simply the last `count` reviewed pages.
+    public static func examplePages(reviewed: [PageID], corrections: [CorrectionRecord], count: Int, window: Int = 10,
+                                    byFixes: Bool = true) -> [PageID] {
+        guard byFixes else { return Array(reviewed.suffix(max(0, count))) }
         let recent = Array(reviewed.suffix(window))
         let fixes = fixCounts(corrections)
         let picked = recent.enumerated().sorted { (fixes[$0.element, default: 0], $0.offset) > (fixes[$1.element, default: 0], $1.offset) }
             .prefix(max(0, count)).map(\.offset).sorted()
         return picked.map { recent[$0] }
+    }
+
+    /// What the main reader is told from your fixes: nothing when `learn` ("Learn from my fixes") is Off; glossary terms
+    /// among the names only when `useGlossary` is on.
+    public static func context(learn: Bool, useGlossary: Bool, corrections: [CorrectionRecord], documents: [JournalDocument],
+                               glossary: [GlossaryEntry], mainReadings: [PageID: ParsedPage]) -> ReaderContext {
+        guard learn else { return ReaderContext() }
+        return ReaderContext(misreads: misreads(corrections), names: names(in: documents, glossary: useGlossary ? glossary : []),
+                             calibration: calibration(mainReadings: mainReadings, corrections: corrections))
     }
 
     /// Up to `limit` distinct (read → real) word fixes, most recent first. Short phrases only: a side over 3 words or

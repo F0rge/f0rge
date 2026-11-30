@@ -123,6 +123,31 @@ import Testing
         #expect(!ReaderPrompt.build(profile: .default, glossary: [], examples: []).contains("Misreads"))
     }
 
+    @Test func learningIsGatedByItsSettingAndGlossaryTermsByTheGlossarySetting() {
+        let day = JournalDocument(id: "d", kind: .day(JournalDate(year: 2026, month: 3, day: 2)), pageIDs: [pages[0]],
+                                  entries: [Entry(signifier: "·", text: "Saw Ondine at Brindle Works")])
+        let glossary = [GlossaryEntry(term: "Brindle Works", kind: .project)]
+        let fixes = [fix(pages[0], "Mira", "Mara")]
+        let readings = [pages[0]: ParsedPage(parsing: "· Call Mira[?]", profile: .default)]
+        func context(learn: Bool, useGlossary: Bool) -> ReaderContext {
+            Learning.context(learn: learn, useGlossary: useGlossary, corrections: fixes, documents: [day], glossary: glossary, mainReadings: readings)
+        }
+        let on = context(learn: true, useGlossary: true)
+        #expect(on.misreads == [Misread(read: "Mira", real: "Mara")])
+        #expect(on.names.contains("Brindle Works"))
+        #expect(on.calibration == Calibration(pages: 1, marked: 1, fixed: 1))
+        let noGlossary = context(learn: true, useGlossary: false)
+        #expect(!noGlossary.names.contains("Brindle Works"), "Glossary Off: no glossary terms")
+        #expect(noGlossary.names.contains("Ondine"))
+        #expect(context(learn: false, useGlossary: true) == ReaderContext(), "Learn from my fixes Off: nothing")
+
+        var many: [CorrectionRecord] = (0..<5).map { _ in fix(pages[1], "a", "b") }
+        many.append(fix(pages[9], "a", "b"))
+        #expect(Learning.examplePages(reviewed: pages, corrections: many, count: 2, byFixes: false) == [pages[10], pages[11]],
+                "Off: the last pages, as before")
+        #expect(Learning.examplePages(reviewed: pages, corrections: many, count: 2) == [pages[9], pages[11]])
+    }
+
     @Test func onlyTheMainReaderGetsWhatYourFixesTaught() {
         let context = ReaderContext(misreads: [Misread(read: "Mira", real: "Mara")], names: ["Ondine"],
                                     calibration: Calibration(pages: 10, marked: 4, fixed: 23))
