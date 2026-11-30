@@ -128,10 +128,10 @@ struct PageArrows: ToolbarContent {
     @Environment(AppModel.self) private var model
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
-            Button { model.stepPage(-1) } label: { Image(systemName: "chevron.left") }
-                .disabled(!model.canStep(-1)).help("Previous ⌘[").accessibilityLabel("Previous")
-            Button { model.stepPage(1) } label: { Image(systemName: "chevron.right") }
-                .disabled(!model.canStep(1)).help("Next ⌘]").accessibilityLabel("Next")
+            Button { model.go(-1) } label: { Image(systemName: "chevron.left") }
+                .disabled(!model.canGo(-1)).help("Previous ⌘[").accessibilityLabel("Previous")
+            Button { model.go(1) } label: { Image(systemName: "chevron.right") }
+                .disabled(!model.canGo(1)).help("Next ⌘]").accessibilityLabel("Next")
         }
     }
 }

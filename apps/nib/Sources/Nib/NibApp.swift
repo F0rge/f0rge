@@ -77,8 +77,8 @@ struct ReviewMenuItems: View {
             .disabled(session?.open.isEmpty != false)
         Divider()
         Button("Done & Next Page") { model.done() }.keyboardShortcut(.return, modifiers: .command).disabled(!reviewing)
-        Button("Next Page") { model.stepPage(1) }.keyboardShortcut("]", modifiers: .command).disabled(!model.canStep(1))
-        Button("Previous Page") { model.stepPage(-1) }.keyboardShortcut("[", modifiers: .command).disabled(!model.canStep(-1))
+        Button("Next Page") { model.go(1) }.keyboardShortcut("]", modifiers: .command).disabled(!model.canGo(1))
+        Button("Previous Page") { model.go(-1) }.keyboardShortcut("[", modifiers: .command).disabled(!model.canGo(-1))
         Divider()
         if includeAll {
             PaneMenuItems(model: model)

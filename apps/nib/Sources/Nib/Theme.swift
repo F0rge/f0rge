@@ -400,13 +400,15 @@ struct StateView: View {
 }
 
 /// A list with Primer grey selection (no accent bar), a focus ring while it has focus, and arrow-key movement.
-/// `scrolls: false` lays the rows out at their natural height inside an outer scroll view.
+/// `scrolls: false` lays the rows out at their natural height inside an outer scroll view. `section` puts a group
+/// header above an item whose section differs from the one before (Days' months).
 struct SelectList<Item: Identifiable, Row: View>: View {
     var label: String
     var items: [Item]
     @Binding var selection: Item.ID?
     var separators = true
     var scrolls = true
+    var section: ((Item) -> String?)? = nil
     @ViewBuilder var row: (Item) -> Row
     @FocusState private var focused: Bool
     /// Keyboard focus sits on the container, which has no press action; VoiceOver focus goes to the selected
@@ -443,22 +445,31 @@ struct SelectList<Item: Identifiable, Row: View>: View {
         LazyVStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 let on = item.id == selection
-                Button { selection = item.id; focused = true } label: {
-                    row(item)
-                        .environment(\.listRowSelected, on)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(on ? Primer.neutralMuted : Color.clear)
-                        .overlay { if on && focused { FocusRing().padding(2) } }
-                        .contentShape(Rectangle())
+                let header = section.flatMap { title in
+                    title(item).flatMap { t in index > 0 && title(items[index - 1]) == t ? nil : t }
                 }
-                .buttonStyle(.plain)
-                .overlay(alignment: .top) { if separators { Rectangle().fill(Primer.borderDefault).frame(height: 1) } }
-                .id(item.id)
-                .accessibilityFocused($voiceOver, equals: item.id)
-                .accessibilityAddTraits(on ? [.isSelected] : [])
+                VStack(alignment: .leading, spacing: 0) {
+                    if let header {
+                        GroupHeader(title: header).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16).padding(.top, index == 0 ? 4 : 18).padding(.bottom, 6)
+                    }
+                    Button { selection = item.id; focused = true } label: {
+                        row(item)
+                            .environment(\.listRowSelected, on)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(on ? Primer.neutralMuted : Color.clear)
+                            .overlay { if on && focused { FocusRing().padding(2) } }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .overlay(alignment: .top) { if separators && header == nil { Rectangle().fill(Primer.borderDefault).frame(height: 1) } }
+                    .accessibilityFocused($voiceOver, equals: item.id)
+                    .accessibilityAddTraits(on ? [.isSelected] : [])
+                }
                 .accessibilitySortPriority(Double(items.count - index))
+                .id(item.id)
             }
         }
     }

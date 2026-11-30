@@ -2,7 +2,8 @@ import NibCore
 import SwiftUI
 
 /// Sidebar | list | detail | photo, in Nib's own panes (`Panes.swift`). Sections without a list skip it; the photo
-/// pane (Review's photo, Days' comments) is the trailing pane.
+/// pane (Review's photo, Days' page photos) is the
+/// trailing pane.
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.undoManager) private var undoManager
@@ -76,8 +77,7 @@ struct RootView: View {
             }
             Detail().frame(maxWidth: .infinity)
             if let photo {
-                divider(.photo, model.section == .review ? "Resize photo" : "Resize comments", width: photo, range: photoRange,
-                        ideal: area * Pane.photoIdeal, area: area, sign: -1)
+                divider(.photo, "Resize photo", width: photo, range: photoRange, ideal: area * Pane.photoIdeal, area: area, sign: -1)
                 TrailingPane().frame(width: photo).clipped()
             }
         }
@@ -130,7 +130,7 @@ struct RootView: View {
     }
 }
 
-/// The trailing pane: the page photo in Review, the day's comments in Days.
+/// The trailing pane: the page photo in Review, the day's page photos in Days.
 struct TrailingPane: View {
     @Environment(AppModel.self) private var model
     var body: some View {
@@ -140,7 +140,7 @@ struct TrailingPane: View {
                 StateView(kind: .empty("photo", "No page")).background(Primer.canvasDefault)
             }
         case .days, .notebook:
-            if let doc = model.days.first(where: { $0.id == model.selectedDayID }) { DayComments(doc: doc) } else { Primer.canvasDefault }
+            if let doc = model.days.first(where: { $0.id == model.selectedDayID }) { DayPhotos(doc: doc) } else { Primer.canvasDefault }
         default:
             EmptyView()
         }
@@ -148,7 +148,7 @@ struct TrailingPane: View {
 }
 
 extension Section {
-    /// Sections with the trailing photo (or comments) pane.
+    /// Sections with the trailing photo pane.
     var hasPhotoPane: Bool {
         switch self {
         case .review, .days, .notebook: true
