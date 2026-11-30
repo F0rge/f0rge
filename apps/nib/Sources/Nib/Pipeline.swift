@@ -516,6 +516,7 @@ extension AppModel {
         }
         // Off, another model, or the page read again, rewritten or removed meanwhile: dropped.
         guard services.locator() != nil, boxModelSetting == setting, let now = self.page(id), pageText(now) == text else { return nil }
+        if stored.lines.isEmpty, located.lines.isEmpty { boxesFailed.insert(id) } // not n line calls per click; next launch
         if stored.lines.isEmpty, !located.lines.isEmpty, boxCache[id]?.lines.isEmpty != false {
             var boxes = boxCache[id] ?? stored
             boxes.lines = located.lines
