@@ -376,6 +376,13 @@ test("an empty launch pack stays a no-go and reports the missing catalogue", () 
   );
 });
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MADE_TO_ORDER_VALID_DAYS = 30;
+
+function isoDaysFromNow(days: number): string {
+  return new Date(Date.now() + days * DAY_MS).toISOString();
+}
+
 function readyLaunchPack() {
   const business = {
     legal_name: "Northwind Furnishings (Pty) Ltd",
@@ -414,7 +421,7 @@ function readyLaunchPack() {
       })),
       wrong_finish_assets: [],
       availability: index === 2
-        ? { kind: "made_to_order", allowance: 4, min_lead_time_days: 21, max_lead_time_days: 35, expires_at: "2026-12-01T00:00:00.000Z" }
+        ? { kind: "made_to_order", allowance: 4, min_lead_time_days: 21, max_lead_time_days: 35, expires_at: isoDaysFromNow(MADE_TO_ORDER_VALID_DAYS) }
         : { kind: "stocked", quantity: 2 },
     };
   });
@@ -526,7 +533,7 @@ test("complete evidence without owner authorization stays an open no-go and does
 test("a launch pack whose made-to-order allowance has expired stays open", () => {
   const result = assessFirstSaleReadiness(
     { launch_pack: readyLaunchPack() },
-    new Date("2027-01-01T00:00:00.000Z"),
+    new Date(Date.now() + (MADE_TO_ORDER_VALID_DAYS + 1) * DAY_MS),
   );
   expect(result.decision).toBe("no_go");
   expect(result.missing).toContain("SKU NW-03 made-to-order allowance is missing, exhausted, or expired.");
