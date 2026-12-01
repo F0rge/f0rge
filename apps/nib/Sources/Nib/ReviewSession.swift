@@ -89,14 +89,26 @@ struct PageBoxes: Equatable, Sendable {
 final class ReviewSession {
     struct Settled: Equatable { var final: String; var correctionID: UUID }
     enum Piece: Identifiable {
-        case text(String, Int)
+        /// Words standing for `tokens`: a token as read, a settled doubt's final (`settled`) or a word fix.
+        case text(String, tokens: Range<Int>, id: String, settled: ReviewDoubt? = nil)
         case doubt(ReviewDoubt)
         var id: String {
             switch self {
-            case let .text(_, k): "t\(k)"
+            case let .text(_, _, id, _): id
             case let .doubt(d): "d\(d.id)"
             }
         }
+    }
+
+    /// A word as shown in an unedited line, with its group's tokens (`LineMerge.Word`) and the open doubt it is part of.
+    struct ShownWord {
+        var text: String
+        /// nil for a word typed into a line edited as a whole.
+        var tokens: Range<Int>?
+        /// The open doubt it shows.
+        var doubt: ReviewDoubt?
+        /// The settled doubt whose answer it is part of: fixing it changes that answer.
+        var settled: ReviewDoubt?
     }
 
     let page: PageRecord
@@ -107,12 +119,34 @@ final class ReviewSession {
 
     var settled: [Int: Settled] = [:]
     var edits: [Int: String] = [:]
+    /// Word fixes from word boxes, by line and the tokens they replace (empty: an insertion): token-level, so they sit
+    /// beside the line's open doubts (`LineMerge`). Stored as their `typedUnflagged`/`unreadable` corrections.
+    var wordFixes: [Int: [Range<Int>: CorrectionRecord]] = [:]
     var selected: Int?
     var draft = ""
     var focusedLine: Int? { didSet { if let focusedLine { lastFocusedLine = focusedLine } } }
     private(set) var lastFocusedLine: Int?
+    /// The line being edited inline (double-click a word).
+    var editingLine: Int?
     var commentingLine: Int?
     var commentDraft = ""
+    /// A word nobody flagged, opened from the transcript (click any word), or a gap to insert one; its word box uses
+    /// `draft`. Never open together with `selected`.
+    var word: WordTarget?
+    /// The clicked word's box on the photo, once `AppModel.locateWord` found it.
+    var wordRect: NormalizedRect?
+    /// `locateWord` is running for `word`.
+    var findingWord = false
+
+    struct WordTarget: Equatable {
+        var line: Int
+        /// Position in `shownWords(line:)`; for an insertion, the word it goes before (count: at the end).
+        var index: Int
+        /// The parsed tokens the word stands for; nil on an edited line where it was typed.
+        var tokens: Range<Int>?
+        var text: String
+        var insert: Bool
+    }
 
     init(page: PageRecord, review: ReviewBuild, imageURL: URL?) {
         self.page = page
@@ -133,28 +167,30 @@ final class ReviewSession {
     func openDoubts(line: Int) -> [ReviewDoubt] { doubts.filter { $0.line == line && isOpen($0) } }
     func position(_ d: ReviewDoubt) -> (Int, Int) { ((open.firstIndex(of: d) ?? 0) + 1, open.count) }
 
-    /// The line's words: settled spans show their final word, open spans stay as doubts.
-    func pieces(line i: Int) -> [Piece] {
+    /// The line's words: tokens with settled doubts, word fixes (`withFixes`) and open doubts over them (`LineMerge`).
+    func pieces(line i: Int, withFixes: Bool = true) -> [Piece] {
         guard parsed.lines.indices.contains(i) else { return [] }
         let tokens = parsed.lines[i].tokens
-        let spans = doubts.filter { $0.line == i && ($0.kind == .words || $0.kind == .insertWords) }
-        var out: [Piece] = []
-        func emit(_ d: ReviewDoubt) {
-            if isOpen(d) { out.append(.doubt(d)) } else if let f = settled[d.id]?.final, !f.isEmpty { out.append(.text(f, 1000 + d.id)) }
+        var spans: [LineSpan] = [], owners: [ReviewDoubt?] = []
+        for d in doubts where d.line == i && (d.kind == .insertWords || (d.kind == .words && !d.tokens.isEmpty)) {
+            spans.append(LineSpan(tokens: d.tokens, text: settled[d.id]?.final ?? d.main, layer: isOpen(d) ? .open : .settled))
+            owners.append(d)
         }
-        var k = 0
-        while k <= tokens.count {
-            for d in spans where d.kind == .insertWords && d.tokens.lowerBound == k { emit(d) }
-            guard k < tokens.count else { break }
-            if let d = spans.first(where: { $0.kind == .words && $0.tokens.lowerBound == k && !$0.tokens.isEmpty }) {
-                emit(d)
-                k = d.tokens.upperBound
-            } else {
-                out.append(.text(tokens[k].text, k))
-                k += 1
+        if withFixes {
+            for fix in (wordFixes[i] ?? [:]).values.sorted(by: { $0.timestamp < $1.timestamp }) {
+                spans.append(LineSpan(tokens: fix.tokens, text: fix.final, layer: .fix))
+                owners.append(nil)
             }
         }
-        return out
+        return LineMerge.parts(tokenCount: tokens.count, spans: spans).map { part in
+            switch part {
+            case let .token(k): return .text(tokens[k].text, tokens: k..<k + 1, id: "t\(k)")
+            case let .span(j):
+                if let d = owners[j], spans[j].layer == .open { return .doubt(d) }
+                let r = spans[j].tokens
+                return .text(spans[j].text, tokens: r, id: "\(owners[j] == nil ? "f" : "s")\(r.lowerBound)-\(r.upperBound)", settled: owners[j])
+            }
+        }
     }
 
     func markDoubt(line: Int) -> ReviewDoubt? { doubts.first { $0.line == line && $0.kind == .mark } }
@@ -165,11 +201,50 @@ final class ReviewSession {
         return parsed.lines.indices.contains(i) ? parsed.lines[i].marks : ""
     }
 
-    /// The words with settled finals and open spans' main readings, without line edits.
-    func wordsText(_ i: Int) -> String {
-        pieces(line: i).map { piece -> String in
+    /// The line word by word, each with the tokens of its group: settled finals and open doubts' main readings, with
+    /// word fixes unless `withFixes` is false (the base a whole-line edit is diffed against).
+    func words(line i: Int, withFixes: Bool = true) -> [(text: String, tokens: Range<Int>)] {
+        pieces(line: i, withFixes: withFixes).flatMap { piece -> [(text: String, tokens: Range<Int>)] in
+            let (text, tokens): (String, Range<Int>) = switch piece {
+            case let .text(t, r, _, _): (t, r)
+            case let .doubt(d): (d.main, d.tokens)
+            }
+            return text.split(whereSeparator: \.isWhitespace).map { (String($0), tokens) }
+        }
+    }
+
+    /// The line as shown, word by word. An unedited line: its words with their groups' tokens, an open doubt's words
+    /// carrying the doubt (one entry even when it shows no words). An edited line: its edit, where words kept from before
+    /// keep their tokens (so they can still be located) and typed ones have none.
+    func shownWords(line i: Int) -> [ShownWord] {
+        guard let edit = edits[i] else {
+            return pieces(line: i).flatMap { piece -> [ShownWord] in
+                switch piece {
+                case let .text(t, r, _, settled):
+                    return t.split(whereSeparator: \.isWhitespace).map { ShownWord(text: String($0), tokens: r, settled: settled) }
+                case let .doubt(d):
+                    let w = d.main.split(whereSeparator: \.isWhitespace).map { ShownWord(text: String($0), tokens: d.tokens, doubt: d) }
+                    return w.isEmpty ? [ShownWord(text: "", tokens: d.tokens, doubt: d)] : w
+                }
+            }
+        }
+        let original = words(line: i, withFixes: false)
+        let new = edit.split(whereSeparator: \.isWhitespace).map(String.init)
+        var out = new.map { ShownWord(text: $0, tokens: nil) }
+        var b = 0, a = 0
+        for (before, after) in Learning.changes(from: original.map(\.text), to: new) + [(original.count..<original.count, new.count..<new.count)] {
+            // Unchanged words between the changed runs.
+            while b < before.lowerBound, a < after.lowerBound { out[a].tokens = original[b].tokens; b += 1; a += 1 }
+            (b, a) = (before.upperBound, after.upperBound)
+        }
+        return out
+    }
+
+    /// The words with settled finals, word fixes and open spans' main readings, without line edits.
+    func wordsText(_ i: Int, withFixes: Bool = true) -> String {
+        pieces(line: i, withFixes: withFixes).map { piece -> String in
             switch piece {
-            case let .text(t, _): t
+            case let .text(t, _, _, _): t
             case let .doubt(d): d.main
             }
         }.filter { !$0.isEmpty }.joined(separator: " ")

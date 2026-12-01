@@ -73,6 +73,8 @@ enum ReaderSettings {
     static let defaultOllamaModel = "gemma4:31b-it-qat"
     /// The Ollama grounding model for word boxes, or `none` (Off).
     static let boxModel = "boxes.model"
+    /// "Learn from my fixes": misreads, recent names and calibration for the main reader, examples by most corrected.
+    static let learnFromFixes = "learnFromFixes"
 
     static func locator() -> (any BoxLocator)? {
         let model = UserDefaults.standard.string(forKey: boxModel) ?? WordLocator.defaultModel
@@ -114,7 +116,8 @@ enum ReaderSettings {
     /// See `ReaderPick`: unavailable chosen readers fall back to signed-in Codex, Claude, then OpenRouter (key and model set).
     static func readers(available: (Provider) -> Bool) -> Readers? {
         guard let pick = ReaderPick.choose(main: provider(.main)!, second: provider(.second), fallbacks: [.codex, .claude, .openRouter],
-                                           available: { available($0) && ($0 != .openRouter || model(openRouterModel, .main) != nil) })
+                                           available: { available($0) && ($0 != .openRouter || model(openRouterModel, .main) != nil) },
+                                           isLocal: { $0 == .ollama })
         else { return nil }
         return Readers(main: reader(pick.main, role: .main), second: pick.second.map { reader($0, role: .second) },
                        mainProvider: pick.main, secondProvider: pick.second)
@@ -197,12 +200,18 @@ actor FakeReader: Reader {
 /// A drawn line's first words are its marks, then one box per transcript token.
 struct FakeLocator: BoxLocator {
     var boxes: [String: [WordBox]]
-    func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL, lines: [Int: NormalizedRect]) async throws -> LocatedBoxes {
+    func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL, lines: [Int: NormalizedRect],
+               progress: @escaping @Sendable (Int) -> Void) async throws -> LocatedBoxes {
         let drawn = boxes.first { image.lastPathComponent.hasSuffix($0.key) }?.value ?? []
         func union(_ rects: [NormalizedRect]) -> NormalizedRect? {
             guard let x0 = rects.map(\.x).min(), let y0 = rects.map(\.y).min(),
                   let x1 = rects.map({ $0.x + $0.width }).max(), let y1 = rects.map({ $0.y + $0.height }).max() else { return nil }
             return NormalizedRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+        }
+        // Slow enough to show "Placing boxes" and "Finding on page…".
+        for i in flags.indices {
+            try await Task.sleep(for: .seconds(0.8))
+            progress(i + 1)
         }
         var out = LocatedBoxes()
         for i in page.lines.indices { out.lines[i] = union(drawn.filter { $0.line == i }.map(\.rect)) }

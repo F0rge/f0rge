@@ -116,6 +116,14 @@ public actor SQLiteStore: PageStore {
         try db.run("DELETE FROM corrections WHERE id = ?", [id])
     }
 
+    public func changeCorrections(deleting: [UUID], saving: [CorrectionRecord], edit: LineEdit?) throws {
+        try db.transaction {
+            for id in deleting { try deleteCorrection(id: id) }
+            for c in saving { try save(c) }
+            if let edit { try save(edit) }
+        }
+    }
+
     public func lineEdits(for page: PageID) throws -> [LineEdit] {
         try db.query("SELECT id, page_id, line, before, after, timestamp FROM line_edits WHERE page_id = ? ORDER BY rowid", [page]) { r in
             LineEdit(id: try r.uuid(0), pageID: try r.uuid(1), line: r.int(2), before: r.text(3), after: r.text(4), timestamp: r.date(5))

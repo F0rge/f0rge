@@ -31,13 +31,15 @@ public struct ReaderFailure: Error, Sendable, Equatable, LocalizedError {
 
 /// Readers are interchangeable: the chosen main reader when it is available, otherwise the first available fallback,
 /// then the chosen second reader (so a local model is used only when chosen). The second reader, when on, follows the
-/// same order and is never the provider actually used as main.
+/// same order and is never the provider actually used as main. A role whose chosen reader is local (Ollama) never falls
+/// back to a cloud reader: it waits for a local one, so pages do not leave the Mac because Ollama is down.
 public enum ReaderPick {
     /// nil when no reader is available.
-    public static func choose<P: Equatable>(main: P, second: P?, fallbacks: [P],
-                                            available: (P) -> Bool) -> (main: P, second: P?)? {
-        guard let used = ([main] + fallbacks + [second].compactMap { $0 }).first(where: available) else { return nil }
-        let other = second.flatMap { ([$0] + fallbacks + [main]).first { $0 != used && available($0) } }
+    public static func choose<P: Equatable>(main: P, second: P?, fallbacks: [P], available: (P) -> Bool,
+                                            isLocal: (P) -> Bool) -> (main: P, second: P?)? {
+        func order(_ chosen: P, _ rest: [P]) -> [P] { isLocal(chosen) ? ([chosen] + rest).filter(isLocal) : [chosen] + rest }
+        guard let used = order(main, fallbacks + [second].compactMap { $0 }).first(where: available) else { return nil }
+        let other = second.flatMap { order($0, fallbacks + [main]).first { $0 != used && available($0) } }
         return (used, other)
     }
 }

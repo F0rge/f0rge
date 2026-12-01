@@ -58,7 +58,15 @@ public protocol BoxLocator: Sendable {
     /// - Parameter lines: line anchors kept from an earlier call (`LocatedBoxes.lines`), so the lines are not boxed
     ///   again; empty boxes them now when a flag needs them.
     /// - Throws: `LocatorError` or `CancellationError`.
-    func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL, lines: [Int: NormalizedRect]) async throws -> LocatedBoxes
+    /// - Parameter progress: called with how many flags are done after each one is asked for.
+    func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL, lines: [Int: NormalizedRect],
+               progress: @escaping @Sendable (Int) -> Void) async throws -> LocatedBoxes
+}
+
+extension BoxLocator {
+    public func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL, lines: [Int: NormalizedRect]) async throws -> LocatedBoxes {
+        try await boxes(for: flags, page: page, image: image, lines: lines) { _ in }
+    }
 }
 
 public struct LocatedBoxes: Sendable, Hashable {
@@ -72,6 +80,26 @@ public struct LocatedBoxes: Sendable, Hashable {
     public init(lines: [Int: NormalizedRect] = [:], doubts: [NormalizedRect?] = []) {
         self.lines = lines
         self.doubts = doubts
+    }
+}
+
+/// What a word clicked in review (any word, not only a doubt) needs before its own grounding call. A page counts as
+/// located once it has line anchors, so anchors are stored only where they are all there is to locate: a page whose
+/// doubts still need boxes gets them, with its anchors, from the pipeline.
+public enum WordBoxPlan: Equatable, Sendable {
+    /// Anchors stored: one word call in the line's crop.
+    case ground
+    /// No doubts to box (a reviewed page, or nothing flagged): box the lines here, store them, then the word.
+    case anchorFirst
+    /// Its doubts are not located yet: the pipeline locates the page (put it first), the word waits.
+    case waitForPipeline
+    /// Its lines could not be boxed this launch (asked again at the next), or a line call is already running.
+    case none
+
+    public static func plan(hasAnchors: Bool, doubtsPending: Bool, linesFailed: Bool, lineCallInFlight: Bool) -> WordBoxPlan {
+        if hasAnchors { return .ground }
+        if linesFailed || lineCallInFlight { return .none }
+        return doubtsPending ? .waitForPipeline : .anchorFirst
     }
 }
 
@@ -222,6 +250,9 @@ public protocol PageStore: Sendable {
     func save(_ correction: CorrectionRecord) async throws
     /// For undo.
     func deleteCorrection(id: UUID) async throws
+    /// One change to a page's answers in one transaction: deletes, then saves, then the line edit, all or nothing (a
+    /// whole-line edit replaces earlier fixes; Accept All saves many).
+    func changeCorrections(deleting: [UUID], saving: [CorrectionRecord], edit: LineEdit?) async throws
 
     /// The page's line edits in the order first saved, to replay when an unfinished page is reopened.
     func lineEdits(for page: PageID) async throws -> [LineEdit]

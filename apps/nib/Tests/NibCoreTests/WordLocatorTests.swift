@@ -91,9 +91,22 @@ extension HTTPReaderTests {
         #expect(located.doubts[0] != nil)
 
         let insert = DoubtFlag(line: 0, tokens: 0..<0, reason: .missingLine(second: "· Buy bread"))
-        let none = try await WordLocator(session: StubProtocol.session).boxes(for: [insert], page: Self.threeLines, image: image, lines: [:])
-        #expect(calls.bodies.count == 1, "no call at all")
-        #expect(none == LocatedBoxes(lines: [:], doubts: [nil]))
+        let none = try await WordLocator(session: StubProtocol.session).boxes(for: [insert], page: Self.threeLines, image: image, lines: anchors)
+        #expect(calls.bodies.count == 1, "with anchors stored, an insertion needs no call")
+        #expect(none == LocatedBoxes(lines: anchors, doubts: [nil]))
+    }
+
+    @Test func aPageWithNothingToBoxStillGetsItsLineAnchors() async throws {
+        let calls = Calls()
+        calls.stub { _ in (200, Self.keyed) }
+        let insert = DoubtFlag(line: 0, tokens: 0..<0, reason: .missingLine(second: "· Buy bread"))
+        let located = try await WordLocator(session: StubProtocol.session).boxes(for: [insert], page: Self.threeLines, image: image, lines: [:])
+        #expect(calls.bodies.count == 1, "the line call only: the anchors mark the page as located")
+        #expect(located.lines.count == 3)
+        #expect(located.doubts == [nil])
+        #expect(try await WordLocator(session: StubProtocol.session).boxes(for: [], page: ParsedPage(lines: []), image: image, lines: [:])
+            == LocatedBoxes(), "an empty page: nothing to ask")
+        #expect(calls.bodies.count == 1)
     }
 
     @Test func aWordNotFoundHasNoBox() async throws {
@@ -137,26 +150,56 @@ extension HTTPReaderTests {
         #expect(cloud.bodies.isEmpty)
     }
 
-    @Test func aCollapsedReplyIsRetriedInTheNativeFormatThenGivenUp() async throws {
+    @Test func aRefusedLineReplyIsFollowedByOneCallPerLineKeptInReadingOrder() async throws {
         let n = 12
         let page = ParsedPage(parsing: (1...n).map { "· Line \($0)" }.joined(separator: "\n"), profile: .default)
-        // Evenly spaced boxes of one width, whatever the ink: the collapse seen on a real page.
+        // Evenly spaced boxes of one width, whatever the ink: the collapse seen on real dense pages.
         let collapsed = "{" + (1...n).map { #""\#($0)":[100,\#($0 * 70),900,\#($0 * 70 + 30)]"# }.joined(separator: ",") + "}"
-        let native = "[" + (1...n).map { #"{"bbox_2d":[\#(100 + $0 * 3),\#($0 * 70),\#(500 + $0 * 30),\#($0 * 70 + 30)],"label":"\#($0)"}"# }
-            .joined(separator: ",") + "]"
         let flags = [DoubtFlag(line: 3, tokens: 0..<1, reason: .unclear)]
         let calls = Calls()
-        calls.stub { $0.contains("keyed by line number") ? (200, collapsed) : $0.contains("bbox_2d\": [x1") && $0.contains("numbered") ? (200, native) : (200, "[]") }
+        calls.stub { prompt in
+            if prompt.contains("keyed by line number") { return (200, collapsed) }
+            guard let line = (1...n).first(where: { prompt.contains("Locate line \($0) on the page") }) else { return (200, "[]") }
+            switch line {
+            case 5: return (200, "[]") // not found
+            case 6: return (200, #"[{"bbox_2d":[100,10,500,40]},{"bbox_2d":[100,410,500,440]}]"#) // two boxes: which one?
+            case 9: return (200, #"[{"bbox_2d":[100,130,500,160],"label":"line 9"}]"#) // a repeat of line 2's text: out of order
+            default: return (200, #"[{"bbox_2d":[100,\#(line * 60),500,\#(line * 60 + 30)],"label":"line \#(line)"}]"#)
+            }
+        }
         let located = try await WordLocator(session: StubProtocol.session).boxes(for: flags, page: page, image: image, lines: [:])
-        try #require(calls.bodies.count == 3, "keyed, native, then the word")
-        #expect(Calls.prompt(calls.bodies[1]).contains(#""label": "1""#))
-        #expect(close(located.lines[3], NormalizedRect(x: 0.112, y: 0.28, width: 0.508, height: 0.03)))
+        try #require(calls.bodies.count == 1 + n + 1, "the line call, one call per line, then the word")
+        let head = WordLocator.linesHead(page.lines.map(WordLocator.written))
+        #expect(Calls.prompt(calls.bodies[1]).hasPrefix(head), "the same prefix as the line call, so Ollama reuses it")
+        #expect(Calls.prompt(calls.bodies[1]).hasSuffix(#"Locate line 1 on the page. Output JSON only: [{"bbox_2d": [x1, y1, x2, y2], "label": "line 1"}]"#))
+        #expect(((calls.bodies[1]["options"] as? [String: Any])?["num_predict"] as? Int) == 128)
+        #expect(Set(located.lines.keys) == Set(0..<n).subtracting([4, 5, 8]))
+        #expect(close(located.lines[3], NormalizedRect(x: 0.1, y: 0.24, width: 0.4, height: 0.03)))
+        #expect(located.doubts[0] == nil, "the word reply is empty")
+    }
 
-        let again = Calls()
-        again.stub { _ in (200, collapsed) }
-        #expect(try await WordLocator(session: StubProtocol.session).boxes(for: flags, page: page, image: image, lines: [:])
-            == LocatedBoxes(lines: [:], doubts: [nil]))
-        #expect(again.bodies.count == 2, "one retry, then no boxes for the page")
+    @Test func linesOutOfReadingOrderLoseTheirAnchor() {
+        func box(_ y: Double) -> NormalizedRect { NormalizedRect(x: 0.1, y: y, width: 0.5, height: 0.03) }
+        let boxes = [0: box(0.10), 1: box(0.14), 2: box(0.80), 3: box(0.22), 4: box(0.26), 5: box(0.30), 6: box(0.29)]
+        // 2 jumped down the page; 6 sits a little above 5 (within half a line): kept.
+        #expect(Set(WordLocator.inOrder(boxes).keys) == [0, 1, 3, 4, 5, 6])
+        #expect(WordLocator.inOrder([:]).isEmpty)
+        #expect(WordLocator.parseOne(#"[{"bbox_2d":[1,2,3,4]}]"#) == [1, 2, 3, 4])
+        #expect(WordLocator.parseOne(#"[{"bbox_2d":[1,2,3,4]},{"bbox_2d":[1,5,3,8]}]"#) == nil)
+        #expect(WordLocator.parseOne("[]") == nil)
+    }
+
+    @Test func lineRepliesSayWhyTheyWereRefused() {
+        typealias R = WordLocator.LineRejection
+        func why(_ reply: String, _ n: Int = 3) -> R? { if case let .failure(e) = WordLocator.checkLines(reply, count: n) { e } else { nil } }
+        #expect(why("no boxes here") == .unparsable)
+        #expect(why(#"{"1":[50,100,600,200],"2":[50,300,500,400]}"#) == .count(want: 3, got: 2))
+        #expect(why(#"{"1":[50,100,600,200],"2":[],"4":[]}"#) == .missing(3))
+        #expect(why(#"{"1":[50,100,600,200],"2":[50,900,600,1100],"3":[]}"#) == .invalid(2))
+        #expect(why(Self.keyed) == nil)
+        #expect(R.count(want: 3, got: 2).description == "count mismatch: 3 lines, 2 entries")
+        let grid = "{" + (1...12).map { #""\#($0)":[100,\#($0 * 70),900,\#($0 * 70 + 30)]"# }.joined(separator: ",") + "}"
+        #expect(why(grid, 12) == .collapsed)
     }
 
     @Test func aCropClampedAtThePageEdgeKeepsTheBoxNearestItsLine() async throws {
@@ -283,5 +326,22 @@ extension HTTPReaderTests {
         let x1: Double = x0 + word.width / area.width * 1000, y1: Double = y0 + word.height / area.height * 1000
         let inCrop = [x0, y0, x1, y1]
         #expect(close(WordLocator.mapped(inCrop, from: area), word))
+    }
+}
+
+@Suite struct WordBoxPlanTests {
+    @Test func aClickedWordWaitsForItsPagesDoubtsAndNeverRetriesFailedLines() {
+        typealias P = WordBoxPlan
+        func plan(anchors: Bool = false, doubts: Bool = false, failed: Bool = false, busy: Bool = false) -> P {
+            P.plan(hasAnchors: anchors, doubtsPending: doubts, linesFailed: failed, lineCallInFlight: busy)
+        }
+        #expect(plan(anchors: true) == .ground, "stored anchors: one word call")
+        #expect(plan(anchors: true, doubts: true) == .ground)
+        // Anchors stored here would mark the page located while its doubts were never boxed.
+        #expect(plan(doubts: true) == .waitForPipeline)
+        #expect(plan() == .anchorFirst, "a reviewed page, or one with nothing to box: its anchors are all there is")
+        #expect(plan(failed: true) == .none, "lines failed this launch: not n more line calls per click")
+        #expect(plan(doubts: true, failed: true) == .none)
+        #expect(plan(busy: true) == .none, "one line call per page at a time")
     }
 }

@@ -112,8 +112,23 @@ final class AppModel {
     var markRects: [PageID: [Int: NormalizedRect]] = [:]
     /// Lines whose mark was asked for on its own (`markRect`) this launch, by page.
     var marksTried: [PageID: Set<Int>] = [:]
-    /// Reviewed pages whose lines `markRect` is boxing now.
+    /// Reviewed pages whose lines `markRect` or `locateWord` is boxing now.
     var anchoring: Set<PageID> = []
+    /// The page the pipeline is locating now and how many of its doubts are asked for (`boxStatus`).
+    var locating: (id: PageID, done: Int, total: Int)?
+    /// Pages whose boxes failed this launch: an Ollama error, or no line could be boxed.
+    var boxesFailed: Set<PageID> = []
+    /// `locateWord` results by page and `wordKey`, nil when the model did not find the word; kept for this launch.
+    var wordRects: [PageID: [String: NormalizedRect?]] = [:]
+    /// `locateWord` calls in flight.
+    var placingOnDemand = 0
+    /// Lines edited as a whole this launch (`commitLineEdit`), as "page/line": the edit replaced their word fixes, so
+    /// undo and redo of those fixes leave them alone.
+    var wholeLineEdits: Set<String> = []
+    /// Names of the readers reading a page now ("Claude"); empty when none is.
+    var readingWith: [String] = []
+    /// Pages queued for reading since the readers and the box queue were last idle (`readingProgress`).
+    var batch: Set<PageID> = []
 
     // Days and Glossary
     var selectedDayID: String?
@@ -323,17 +338,18 @@ final class AppModel {
         var review = makeReview(page: page, main: main, second: page.status == .reviewed ? nil : output(id, .second))
         // Stored boxes only: the pipeline locates them after reading, and they attach here when ready.
         let boxes = await storedBoxes(id)
-        let edits = page.status == .reviewed ? [] : (try? await services.store.lineEdits(for: id)) ?? []
+        let edits = (try? await services.store.lineEdits(for: id)) ?? []
         guard selectedPageID == id else { return }
         review.attach(services.locator() == nil ? PageBoxes() : boxCache[id] ?? boxes)
         let session = ReviewSession(page: page, review: review, imageURL: imageURL(page))
-        // An unfinished page keeps the line edits and corrections of an earlier sitting.
-        for e in edits where session.parsed.lines.indices.contains(e.line) { session.edits[e.line] = e.after }
-        for c in corrections where c.pageID == id && c.resolution != .glossaryFix {
-            if let d = session.doubts.first(where: { $0.line == c.line && $0.tokens == c.tokens }) {
-                session.settled[d.id] = .init(final: c.final, correctionID: c.id)
-            }
-        }
+        // An unfinished page keeps the line edits, answers and word fixes of an earlier sitting; a reviewed page's
+        // transcript already holds them.
+        let restored = LineMerge.restore(corrections.filter { $0.pageID == id }, edits: edits,
+                                         doubts: session.doubts.map { .init(line: $0.line, tokens: $0.tokens, main: $0.main, second: $0.second) },
+                                         reviewed: page.status == .reviewed)
+        for (line, text) in restored.edits where session.parsed.lines.indices.contains(line) { session.edits[line] = text }
+        for (i, c) in restored.settled { session.settled[session.doubts[i].id] = .init(final: c.final, correctionID: c.id) }
+        for c in restored.fixes where session.parsed.lines.indices.contains(c.line) { session.wordFixes[c.line, default: [:]][c.tokens] = c }
         session.selected = nil
         self.session = session
     }
@@ -353,13 +369,14 @@ final class AppModel {
     /// The rows to store for a page: the line anchors the model used, then a tight box for each doubtful word and
     /// line-start mark it found (a mark's text is empty). Insertions and anything it could not find store nothing.
     /// - Throws: `LocatorError` (see its cases for retry), so the caller keeps what is stored.
-    nonisolated static func locate(_ items: [ReviewItem], page: ParsedPage, locator: any BoxLocator, image: URL) async throws -> PageBoxes {
+    nonisolated static func locate(_ items: [ReviewItem], page: ParsedPage, locator: any BoxLocator, image: URL,
+                                   progress: @escaping @Sendable (Int) -> Void = { _ in }) async throws -> PageBoxes {
         let targets = items.filter { $0.kind == .mark || ($0.kind == .words && !$0.tokens.isEmpty) }
         let flags = targets.map {
             $0.kind == .mark ? DoubtFlag(line: $0.line, tokens: 0..<0, reason: .unknownSignifier)
                 : DoubtFlag(line: $0.line, tokens: $0.tokens, reason: $0.reasons[0])
         }
-        let located = try await locator.boxes(for: flags, page: page, image: image, lines: [:])
+        let located = try await locator.boxes(for: flags, page: page, image: image, lines: [:], progress: progress)
         var boxes = PageBoxes(lines: located.lines)
         boxes.words = zip(targets, located.doubts).compactMap { item, rect -> WordBox? in
             rect.map { WordBox(text: ReviewBuild.spanText(item, in: page), rect: $0, line: item.line) }
@@ -381,6 +398,7 @@ final class AppModel {
         guard let session else { return }
         session.selected = session.selected == doubt.id ? nil : doubt.id
         session.draft = session.settled[doubt.id]?.final ?? doubt.main
+        session.word = nil
         session.focusedLine = nil
         session.commentingLine = nil
         if session.selected != nil { inspectorShown = true }
@@ -393,14 +411,111 @@ final class AppModel {
         let next = open[(i + delta + open.count) % open.count]
         session.selected = next.id
         session.draft = next.main
+        session.word = nil
         session.focusedLine = nil
         session.commentingLine = nil
         inspectorShown = true
     }
 
+    /// Click any word: its word box opens at once with the word to edit, while the photo pane finds it on the page
+    /// (`locateWord`); a word it cannot find shows its line's crop. `insert`: the gap before shown word `index` (the
+    /// line's crop only). An open doubt's word opens the doubt's own box.
+    func openWord(line: Int, index: Int, insert: Bool = false) {
+        guard let session else { return }
+        let words = session.shownWords(line: line)
+        guard insert ? index <= words.count : words.indices.contains(index) else { return }
+        if !insert, let d = words[index].doubt { return pick(d) }
+        let w = insert ? nil : words[index]
+        let target = ReviewSession.WordTarget(line: line, index: index, tokens: w?.tokens, text: w?.text ?? "", insert: insert)
+        session.selected = nil
+        session.focusedLine = nil
+        session.commentingLine = nil
+        session.word = target
+        session.draft = target.text
+        session.wordRect = nil
+        inspectorShown = true
+        guard let tokens = target.tokens, !tokens.isEmpty else { session.findingWord = false; return }
+        session.findingWord = true
+        let id = session.page.id
+        Task {
+            let rect = await locateWord(page: id, line: line, tokens: tokens)
+            guard self.session === session else { return }
+            if session.word == target {
+                session.wordRect = rect
+                session.findingWord = false
+            } else if let rect {
+                // ↩ came first: the fix is stored already; it gets the box now.
+                addBox(rect, page: id, line: line, tokens: tokens)
+            }
+        }
+    }
+
+    func closeWord() {
+        session?.word = nil
+        session?.findingWord = false
+    }
+
+    /// A box found after its word was fixed: added to the fix (or the line edit's correction) on those tokens.
+    private func addBox(_ rect: NormalizedRect, page: PageID, line: Int, tokens: Range<Int>) {
+        guard let i = corrections.lastIndex(where: { $0.pageID == page && $0.line == line && $0.tokens == tokens && $0.wordBox == nil
+            && ($0.resolution == .typedUnflagged || $0.resolution == .unreadable) }) else { return }
+        corrections[i].wordBox = rect
+        let record = corrections[i]
+        if let session, session.page.id == page, session.wordFixes[line]?[tokens]?.id == record.id { session.wordFixes[line]?[tokens] = record }
+        write { store in try await store.save(record) }
+    }
+
+    /// ↩ in a clicked word's box: the fix (or insertion) goes in at once, through `fixWord`, with the box if found.
+    /// A line edited as a whole takes it by position into its edit.
+    private func commitWord(_ final: String) {
+        guard let session, let t = session.word else { return }
+        let box = session.wordRect
+        closeWord()
+        let words = session.shownWords(line: t.line)
+        if session.edits[t.line] == nil {
+            let merged = words.compactMap { w in w.tokens.map { LineMerge.Word(w.text, tokens: $0, editable: w.doubt == nil) } }
+            guard merged.count == words.count, let change = t.insert ? LineMerge.inserting(final, before: t.index, in: merged)
+                    : LineMerge.replacing(t.index, with: final, in: merged) else { return }
+            let box = change.tokens == t.tokens ? box : nil
+            // A settled answer's words: the answer changes, it does not gain a fix on top.
+            let near = t.insert ? [t.index - 1, t.index] : [t.index]
+            if let d = near.compactMap({ words.indices.contains($0) ? words[$0].settled : nil }).first(where: { $0.tokens == change.tokens }) {
+                resettle(d, to: change.text, box: box)
+            } else {
+                fixWord(line: t.line, tokens: change.tokens, to: change.text, box: box)
+            }
+            return
+        }
+        guard final != t.text, !final.isEmpty || !t.insert else { return }
+        var texts = words.map(\.text)
+        if t.insert { texts.insert(final, at: t.index) } else { texts[t.index] = final }
+        session.edits[t.line] = texts.filter { !$0.isEmpty }.joined(separator: " ")
+        commitLineEdit(t.line)
+    }
+
+    /// A settled answer changed from a word box: its record is replaced in place (`LineMerge.resettled`), so learning
+    /// sees the new answer only; ⌘Z puts the old one back.
+    private func resettle(_ d: ReviewDoubt, to final: String, box: NormalizedRect?) {
+        guard let session, let id = session.settled[d.id]?.correctionID, let old = corrections.first(where: { $0.id == id }) else { return }
+        replaceAnswer(page: session.page.id, doubt: d.id, with: LineMerge.resettled(old, final: final, box: box), old: old)
+    }
+
+    private func replaceAnswer(page: PageID, doubt: Int, with new: CorrectionRecord, old: CorrectionRecord) {
+        if let i = corrections.firstIndex(where: { $0.id == new.id }) { corrections[i] = new }
+        write { store in try await store.save(new) }
+        if let session, session.page.id == page { session.settled[doubt] = .init(final: new.final, correctionID: new.id) }
+        refreshDerived()
+        undoManager?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated { model.replaceAnswer(page: page, doubt: doubt, with: old, old: new) }
+        }
+        undoManager?.setActionName(LineMerge.hasUnreadable(new.final) ? "Can't Read" : "Fix Word")
+    }
+
     /// ↩: the typed word (main reading unless edited).
     func acceptDraft() {
-        guard let session, let d = session.selectedDoubt else { return }
+        guard let session else { return }
+        if session.word != nil { return commitWord(session.draft.trimmingCharacters(in: .whitespaces)) }
+        guard let d = session.selectedDoubt else { return }
         let final = session.draft.trimmingCharacters(in: .whitespaces)
         let resolution: Resolution = final == d.main ? .acceptedMain : final == d.second ? .choseSecond : .typed
         settle([d], finals: [final], resolution: resolution)
@@ -414,6 +529,15 @@ final class AppModel {
         } else if d.offersNewSignifier {
             newSignifierFromUnknown()
         }
+    }
+
+    /// ⌘. Can't Read: the selected word becomes `[?]` (`Token.unreadable`), a mark the unknown symbol. Kept with its box,
+    /// never teaches (no glossary suggestion, misread or example).
+    func markUnreadable() {
+        guard let session else { return }
+        if session.word != nil { return commitWord(Token.unreadable) }
+        guard let d = session.selectedDoubt else { return }
+        settle([d], finals: [d.kind == .mark ? JournalProfile.unknownSymbol : Token.unreadable], resolution: .unreadable)
     }
 
     func acceptAll() {
@@ -434,14 +558,14 @@ final class AppModel {
         }
         corrections += records
         let saved = records
-        write { store in for r in saved { try await store.save(r) } }
+        write { store in try await store.changeCorrections(deleting: [], saving: saved, edit: nil) }
         let last = doubts.last!.id
         let next = session.open.first { $0.id > last } ?? session.open.first
         session.selected = resolution == .acceptAll ? nil : next?.id
         session.draft = next?.main ?? ""
         refreshDerived()
         registerUnsettle(page: session.page.id, doubts: doubts.map(\.id), records: records,
-                         name: resolution == .acceptAll ? "Accept All" : "Accept")
+                         name: resolution == .acceptAll ? "Accept All" : resolution == .unreadable ? "Can't Read" : "Accept")
     }
 
     private func registerUnsettle(page: PageID, doubts: [Int], records: [CorrectionRecord], name: String) {
@@ -454,7 +578,7 @@ final class AppModel {
     private func unsettle(page: PageID, doubts: [Int], records: [CorrectionRecord], name: String) {
         let ids = Set(records.map(\.id))
         corrections.removeAll { ids.contains($0.id) }
-        write { store in for id in ids { try await store.deleteCorrection(id: id) } }
+        write { store in try await store.changeCorrections(deleting: Array(ids), saving: [], edit: nil) }
         if let session, session.page.id == page {
             for id in doubts { session.settled[id] = nil }
             session.selected = doubts.first
@@ -470,7 +594,7 @@ final class AppModel {
 
     private func resettle(page: PageID, doubts: [Int], records: [CorrectionRecord], name: String) {
         corrections += records
-        write { store in for r in records { try await store.save(r) } }
+        write { store in try await store.changeCorrections(deleting: [], saving: records, edit: nil) }
         if let session, session.page.id == page {
             for (id, r) in zip(doubts, records) { session.settled[id] = .init(final: r.final, correctionID: r.id) }
             session.selected = nil
@@ -483,6 +607,8 @@ final class AppModel {
     func done() {
         guard let session else { return }
         if session.commentingLine != nil { saveComment(); return }
+        // A word box still open: its typed word goes in first.
+        if session.word != nil { commitWord(session.draft.trimmingCharacters(in: .whitespaces)) }
         if let line = session.focusedLine { commitLineEdit(line) }
         acceptAll()
         let transcript = session.transcript(profile: profile)
@@ -515,18 +641,77 @@ final class AppModel {
         }
     }
 
-    /// Saved at once; replayed when an unfinished page is opened again.
+    /// A whole-line edit (double-click), saved at once and replayed when an unfinished page is opened again. It wins
+    /// over the line's word fixes: each changed run of words against the line without them is a correction
+    /// (`typedUnflagged`, with its box when `locateWord` found it), replacing the line's earlier ones and its fixes, so
+    /// editing a line again records the net change.
     func commitLineEdit(_ line: Int) {
-        guard let session, let after = session.edits[line] else { return }
-        let before = session.wordsText(line)
-        guard after != before else { session.edits[line] = nil; return }
-        let edit = LineEdit(pageID: session.page.id, line: line, before: before, after: after)
-        write { store in try await store.save(edit) }
+        guard let session, let after = session.edits[line], session.parsed.lines.indices.contains(line) else { return }
+        let page = session.page.id, words = session.words(line: line, withFixes: false), before = session.wordsText(line, withFixes: false)
+        let fixIDs = Set((session.wordFixes[line] ?? [:]).values.map(\.id))
+        let stale = corrections.filter { $0.pageID == page && $0.line == line && ($0.resolution == .typedUnflagged || fixIDs.contains($0.id)) }.map(\.id)
+        let records = after == before ? [] : Learning.lineFixes(page: page, line: line, words: words,
+                                                                           read: session.parsed.lines[line].tokens.map(\.text), after: after) {
+            self.wordRects[page]?[Self.wordKey(line, $0)] ?? nil
+        }
+        if after == before { session.edits[line] = nil }
+        session.wordFixes[line] = nil
+        if session.edits[line] == nil { wholeLineEdits.remove("\(page)/\(line)") } else { wholeLineEdits.insert("\(page)/\(line)") }
+        guard after != before || !stale.isEmpty else { return }
+        corrections.removeAll { stale.contains($0.id) }
+        corrections += records
+        // Saved even when back to the original, so an earlier edit is not replayed.
+        let edit = LineEdit(pageID: page, line: line, before: before, after: after)
+        write { store in try await store.changeCorrections(deleting: stale, saving: records, edit: edit) }
+        refreshDerived()
+    }
+
+    /// A word nobody flagged, fixed from its word box: `final` replaces the line's `tokens` (as `ReviewSession.pieces`
+    /// groups them; an empty range inserts before token `tokens.lowerBound`). Token-level, so it sits beside the line's
+    /// open and settled doubts (`LineMerge`); stored at once as its correction with `box`, replacing an earlier fix of
+    /// the same tokens, and undoable. Back to what was there removes the fix. False on a line edited as a whole: its
+    /// words no longer match the tokens, so edit the line instead.
+    @discardableResult
+    func fixWord(line: Int, tokens: Range<Int>, to final: String, box: NormalizedRect? = nil) -> Bool {
+        guard let session, session.edits[line] == nil, session.parsed.lines.indices.contains(line) else { return false }
+        if let box { wordRects[session.page.id, default: [:]][Self.wordKey(line, tokens)] = box }
+        let old = session.wordFixes[line]?[tokens]
+        let base = session.words(line: line, withFixes: false).filter { $0.tokens == tokens }.map(\.text).joined(separator: " ")
+        let new = final == base ? nil : LineMerge.correction(page: session.page.id, line: line, tokens: tokens,
+                                                             read: session.parsed.lines[line].tokens.map(\.text), final: final, box: box)
+        guard old != nil || new != nil else { return true }
+        setFix(page: session.page.id, line: line, tokens: tokens, to: new, replacing: old,
+               name: LineMerge.hasUnreadable(final) ? "Can't Read" : tokens.isEmpty ? "Insert Word" : "Fix Word")
+        return true
+    }
+
+    /// Puts `new` in place of `old` (either may be nil), in memory, the store and the open page; ⌘Z swaps them back.
+    private func setFix(page: PageID, line: Int, tokens: Range<Int>, to new: CorrectionRecord?, replacing old: CorrectionRecord?, name: String) {
+        // The line was edited as a whole since: the edit's own corrections stand for this fix; bringing it back would
+        // count it twice. The undo step is dropped.
+        guard !wholeLineEdits.contains("\(page)/\(line)") else { return }
+        corrections.removeAll { $0.id == old?.id }
+        if let new { corrections.append(new) }
+        write { store in try await store.changeCorrections(deleting: [old?.id].compactMap { $0 }, saving: [new].compactMap { $0 }, edit: nil) }
+        if let session, session.page.id == page { session.wordFixes[line, default: [:]][tokens] = new }
+        refreshDerived()
+        undoManager?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated { model.setFix(page: page, line: line, tokens: tokens, to: old, replacing: new, name: name) }
+        }
+        undoManager?.setActionName(name)
+    }
+
+    static func wordKey(_ line: Int, _ tokens: Range<Int>) -> String { "\(line):\(tokens.lowerBound)-\(tokens.upperBound)" }
+
+    /// Settings: words you fixed per page over the last 10 reviewed pages, and the 10 before (nil without them).
+    var fixesPerPage: (now: Double, before: Double?)? {
+        Learning.fixesPerPage(reviewed: pages.filter { $0.status == .reviewed }.map(\.id), corrections: corrections)
     }
 
     func startComment() {
         guard let session else { return }
-        let line = session.focusedLine ?? session.selectedDoubt?.line ?? session.lastFocusedLine
+        let line = session.focusedLine ?? session.selectedDoubt?.line ?? session.word?.line ?? session.lastFocusedLine
+        session.word = nil
         guard let line else { return }
         session.selected = nil
         session.commentingLine = line

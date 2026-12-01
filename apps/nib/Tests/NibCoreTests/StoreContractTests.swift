@@ -145,6 +145,29 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
         }
     }
 
+    @Test(arguments: StoreKind.allCases) func correctionChangesAreAllOrNothing(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            let page = PageRecord(order: 1, imageFile: "Images/a.jpg", importedAt: at)
+            try await store.save(page)
+            func fix(_ final: String, page id: PageID = page.id) -> CorrectionRecord {
+                CorrectionRecord(pageID: id, line: 0, tokens: 0..<1, mainReading: "Mira", final: final, resolution: .typedUnflagged, timestamp: at)
+            }
+            let old = fix("Mara")
+            try await store.save(old)
+            let new = [fix("Maria"), fix("Mora")], edit = LineEdit(pageID: page.id, line: 0, before: "Mira", after: "Maria", timestamp: at)
+            try await store.changeCorrections(deleting: [old.id], saving: new, edit: edit)
+            #expect(try await store.corrections() == new)
+            #expect(try await store.lineEdits(for: page.id) == [edit])
+
+            // A row the store refuses (its page is gone) leaves everything as it was: nothing deleted, nothing saved.
+            await #expect(throws: (any Error).self) {
+                try await store.changeCorrections(deleting: new.map(\.id), saving: [fix("Mura"), fix("x", page: PageID())], edit: nil)
+            }
+            #expect(try await store.corrections() == new)
+        }
+    }
+
     @Test(arguments: StoreKind.allCases) func lineEditsArePerPage(kind: StoreKind) async throws {
         try await withTempDir { dir in
             let store = try kind.make(in: dir)

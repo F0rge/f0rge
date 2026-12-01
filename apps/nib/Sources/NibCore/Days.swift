@@ -65,6 +65,14 @@ public struct JournalDocument: Sendable, Hashable, Codable, Identifiable {
         return (page, line)
     }
 
+    /// Words and marks nobody could read (`[?]` words, `¿` marks), for the Days filter.
+    public var unreadableCount: Int {
+        entries.reduce(0) { n, e in
+            n + e.text.split(separator: " ").count { $0 == Token.unreadable }
+                + (e.modifiers + [e.signifier].compactMap { $0 }).count { $0 == JournalProfile.unknownSymbol }
+        }
+    }
+
     /// Paragraphs, one per entry, signifiers kept.
     public var text: String { entries.map(\.rendered).joined(separator: "\n") }
 

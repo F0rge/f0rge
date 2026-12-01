@@ -66,29 +66,31 @@ enum Primer {
 
 // MARK: - Controls
 
-/// Primer button: default (grey), primary (green), danger (red text), invisible (icon buttons).
+/// Primer button: default (grey), primary (green), danger (red text), invisible (icon buttons). `capsule` rounds
+/// the ends, for toolbar buttons.
 struct PrimerButtonStyle: ButtonStyle {
     enum Kind { case `default`, primary, danger, invisible }
     var kind: Kind = .default
     var height: CGFloat = 28
+    var capsule = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
+        let shape = RoundedRectangle(cornerRadius: capsule ? height / 2 : Primer.radius)
         configuration.label
             .font(.system(size: 14, weight: .medium))
             .lineLimit(1)
             .padding(.horizontal, kind == .invisible ? 6 : 10)
             .frame(minWidth: height, minHeight: height)
             .foregroundStyle(foreground)
-            .background(RoundedRectangle(cornerRadius: Primer.radius).fill(background(pressed)))
+            .background(shape.fill(background(pressed)))
             .overlay {
                 if kind != .invisible {
-                    RoundedRectangle(cornerRadius: Primer.radius)
-                        .strokeBorder(kind == .primary ? Color.black.opacity(0.15) : Primer.borderDefault)
+                    shape.strokeBorder(kind == .primary ? Color.black.opacity(0.15) : Primer.borderDefault)
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: Primer.radius))
+            .contentShape(shape)
             .opacity(isEnabled || kind == .primary ? 1 : 0.5)
     }
 
@@ -281,6 +283,32 @@ struct RowTitle: View {
     var body: some View { Text(text).font(selected ? Primer.bodyStrong : Primer.body) }
 }
 
+/// A small-caps group header: sidebar groups, Days months.
+struct GroupHeader: View {
+    var title: String
+    var body: some View {
+        Text(title.uppercased())
+            .font(.system(size: 11, weight: .semibold))
+            .kerning(0.6)
+            .foregroundStyle(Primer.fgMuted)
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Primer ProgressBar, thin: `value` from 0 to 1.
+struct ProgressBar: View {
+    var value: Double
+    var body: some View {
+        Capsule().fill(Primer.neutralMuted)
+            .overlay(alignment: .leading) {
+                GeometryReader { geo in Capsule().fill(Primer.accentFg).frame(width: geo.size.width * value.clamped(to: 0...1)) }
+            }
+            .frame(height: 4)
+            .accessibilityHidden(true)
+    }
+}
+
 struct StatusDot: View {
     var color: Color
     var body: some View { Circle().fill(color).frame(width: 8, height: 8).accessibilityHidden(true) }
@@ -372,13 +400,15 @@ struct StateView: View {
 }
 
 /// A list with Primer grey selection (no accent bar), a focus ring while it has focus, and arrow-key movement.
-/// `scrolls: false` lays the rows out at their natural height inside an outer scroll view.
+/// `scrolls: false` lays the rows out at their natural height inside an outer scroll view. `section` puts a group
+/// header above an item whose section differs from the one before (Days' months).
 struct SelectList<Item: Identifiable, Row: View>: View {
     var label: String
     var items: [Item]
     @Binding var selection: Item.ID?
     var separators = true
     var scrolls = true
+    var section: ((Item) -> String?)? = nil
     @ViewBuilder var row: (Item) -> Row
     @FocusState private var focused: Bool
     /// Keyboard focus sits on the container, which has no press action; VoiceOver focus goes to the selected
@@ -415,22 +445,31 @@ struct SelectList<Item: Identifiable, Row: View>: View {
         LazyVStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 let on = item.id == selection
-                Button { selection = item.id; focused = true } label: {
-                    row(item)
-                        .environment(\.listRowSelected, on)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(on ? Primer.neutralMuted : Color.clear)
-                        .overlay { if on && focused { FocusRing().padding(2) } }
-                        .contentShape(Rectangle())
+                let header = section.flatMap { title in
+                    title(item).flatMap { t in index > 0 && title(items[index - 1]) == t ? nil : t }
                 }
-                .buttonStyle(.plain)
-                .overlay(alignment: .top) { if separators { Rectangle().fill(Primer.borderDefault).frame(height: 1) } }
-                .id(item.id)
-                .accessibilityFocused($voiceOver, equals: item.id)
-                .accessibilityAddTraits(on ? [.isSelected] : [])
+                VStack(alignment: .leading, spacing: 0) {
+                    if let header {
+                        GroupHeader(title: header).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16).padding(.top, index == 0 ? 4 : 18).padding(.bottom, 6)
+                    }
+                    Button { selection = item.id; focused = true } label: {
+                        row(item)
+                            .environment(\.listRowSelected, on)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(on ? Primer.neutralMuted : Color.clear)
+                            .overlay { if on && focused { FocusRing().padding(2) } }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .overlay(alignment: .top) { if separators && header == nil { Rectangle().fill(Primer.borderDefault).frame(height: 1) } }
+                    .accessibilityFocused($voiceOver, equals: item.id)
+                    .accessibilityAddTraits(on ? [.isSelected] : [])
+                }
                 .accessibilitySortPriority(Double(items.count - index))
+                .id(item.id)
             }
         }
     }

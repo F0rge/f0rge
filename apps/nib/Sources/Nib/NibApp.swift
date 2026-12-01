@@ -9,21 +9,23 @@ struct NibApp: App {
         Window("Nib", id: "main") {
             RootView()
                 .environment(model)
-                .frame(minWidth: 760, minHeight: 480)
+                .frame(minWidth: 641, minHeight: 480) // detail 320 + divider + photo 320 (`PaneFit`)
                 .tint(Primer.accentFg)
         }
         .windowToolbarStyle(.unified)
         .commands {
             ImportFromDevicesCommands()
             CommandGroup(replacing: .newItem) {
-                Button("Import Photos…") {
-                    model.section = .importer
-                    model.showImporter = true
-                }
-                .keyboardShortcut("o")
+                Button("Add Pages…") { model.section = .importer }
+                    .keyboardShortcut("o")
             }
             CommandGroup(after: .sidebar) {
                 PaneMenuItems(model: model)
+                Divider()
+                ForEach(Array(Section.journal.enumerated()), id: \.offset) { i, section in
+                    Button(section.title) { model.section = section }
+                        .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
+                }
             }
             CommandMenu("Review") {
                 ReviewMenuItems(model: model, includeAll: false)
@@ -40,22 +42,18 @@ struct NibApp: App {
     }
 }
 
-/// View menu: sidebar, list and photo toggles. SidebarCommands is not used: it could not see the split view's
-/// state and stayed a disabled "Show Sidebar". NavigationSplitView cannot show the sidebar without the list,
-/// so showing the sidebar shows the list, and hiding the list hides both.
+/// View menu: sidebar, list and photo toggles. SidebarCommands is not used: Nib draws its own panes.
 struct PaneMenuItems: View {
     let model: AppModel
     var body: some View {
-        let sidebar = model.sidebarShown && (model.listShown || !model.section.hasList)
-        Button(sidebar ? "Hide Sidebar" : "Show Sidebar") {
-            if sidebar { model.sidebarShown = false } else { model.sidebarShown = true; model.listShown = true }
-        }
-        .keyboardShortcut("s", modifiers: [.control, .command])
-        Button(!model.listShown ? "Show List" : sidebar ? "Hide Sidebar and List" : "Hide List") { model.listShown.toggle() }
+        Button(model.sidebarShown ? "Hide Sidebar" : "Show Sidebar") { model.sidebarShown.toggle() }
+            .keyboardShortcut("s", modifiers: [.control, .command])
+        Button(model.listShown ? "Hide List" : "Show List") { model.listShown.toggle() }
             .keyboardShortcut("l", modifiers: [.control, .command])
             .disabled(!model.section.hasList)
         Button(model.inspectorShown ? "Hide Photo" : "Show Photo") { model.inspectorShown.toggle() }
             .keyboardShortcut("i", modifiers: [.option, .command])
+            .disabled(!model.section.hasPhotoPane)
     }
 }
 
@@ -67,20 +65,21 @@ struct ReviewMenuItems: View {
     var body: some View {
         let session = model.section == .review ? model.session : nil
         let reviewing = session != nil
-        let boxOpen = session?.selected != nil
+        let boxOpen = session.map { $0.selected != nil || $0.word != nil } ?? false
         // ⇥ opens the first open word when no box is open, unless a line or comment is being typed.
         let canStepWords = session.map { $0.focusedLine == nil && $0.commentingLine == nil && !$0.open.isEmpty } ?? false
         Button("Accept") { model.acceptDraft() }.keyboardShortcut(.return, modifiers: []).disabled(!boxOpen)
         Button("Use Other Reading") { model.acceptSecond() }.keyboardShortcut(.return, modifiers: .option)
             .disabled(!boxOpen || (session?.selectedDoubt.map { $0.second == nil && !$0.offersNewSignifier } ?? true))
+        Button("Can't Read") { model.markUnreadable() }.keyboardShortcut(".", modifiers: .command).disabled(!boxOpen)
         Button("Next Word") { model.moveSelection(1) }.keyboardShortcut(.tab, modifiers: []).disabled(!canStepWords)
         Button("Previous Word") { model.moveSelection(-1) }.keyboardShortcut(.tab, modifiers: .shift).disabled(!canStepWords)
         Button("Accept All") { model.acceptAll() }.keyboardShortcut(.return, modifiers: [.shift, .command])
             .disabled(session?.open.isEmpty != false)
         Divider()
         Button("Done & Next Page") { model.done() }.keyboardShortcut(.return, modifiers: .command).disabled(!reviewing)
-        Button("Next Page") { model.stepPage(1) }.keyboardShortcut("]", modifiers: .command).disabled(!model.canStep(1))
-        Button("Previous Page") { model.stepPage(-1) }.keyboardShortcut("[", modifiers: .command).disabled(!model.canStep(-1))
+        Button("Next Page") { model.go(1) }.keyboardShortcut("]", modifiers: .command).disabled(!model.canGo(1))
+        Button("Previous Page") { model.go(-1) }.keyboardShortcut("[", modifiers: .command).disabled(!model.canGo(-1))
         Divider()
         if includeAll {
             PaneMenuItems(model: model)
