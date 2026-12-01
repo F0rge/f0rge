@@ -16,6 +16,7 @@ import {
 } from "./catalogue-collections";
 import { medusaPrice, parseOpsProducts, pendingCommitments, projectAvailableQuantity, shouldApplyRevision, type OpsProduct, type OpsProductsResponse } from "./ops-contract";
 import { CURATED_PRODUCT_METADATA_KEY } from "./publication";
+import { ARMCHAIRS_SUBCATEGORY, catalogueAdjustment } from "./catalogue-adjustments";
 
 type CommerceVariant = {
   id: string; sku: string | null; allow_backorder?: boolean; metadata: Record<string, unknown> | null;
@@ -208,7 +209,8 @@ export async function writeStock(container: MedusaContainer, variantId: string, 
 }
 
 type CatalogueProduct = {
-  id: string; external_id: string | null; status: string; collection_id?: string | null;
+  id: string; title?: string | null; handle?: string | null; external_id: string | null;
+  status: string; collection_id?: string | null;
   sales_channels?: { id: string }[];
 };
 
@@ -299,13 +301,14 @@ async function publishCatalogueProducts(container: MedusaContainer, ids: string[
 async function publishCatalogue(container: MedusaContainer, readyIds: Set<string>, curatedChannel?: string, withdrawOnly = false) {
   const query = container.resolve(ContainerRegistrationKeys.QUERY);
   const { data } = await query.graph({
-    entity: "product", fields: ["id", "external_id", "status", "collection_id", "sales_channels.id"],
+    entity: "product", fields: ["id", "title", "handle", "external_id", "status", "collection_id", "sales_channels.id"],
   });
   const products = (data as CatalogueProduct[]).filter((product) => curatedChannel || product.external_id?.startsWith(SOURCE_PREFIX));
-  const wanted = products.filter((product) => readyIds.has(product.external_id || ""));
+  const keptOffTheShop = (product: CatalogueProduct) => catalogueAdjustment(product) === "withdraw";
+  const wanted = products.filter((product) => readyIds.has(product.external_id || "") && !keptOffTheShop(product));
   const withdraw = products
     .filter((product) => product.external_id?.startsWith(SOURCE_PREFIX))
-    .filter((product) => !readyIds.has(product.external_id || "") &&
+    .filter((product) => (!readyIds.has(product.external_id || "") || keptOffTheShop(product)) &&
       (product.status !== ProductStatus.DRAFT || !!product.collection_id))
     .map((product) => product.id);
   if (withdraw.length) {
@@ -607,7 +610,8 @@ const FIRSTOUT_TITLE_METADATA_KEY = "firstout_title";
 const SHOP_SUBCATEGORY_METADATA_KEY = "shop_subcategory";
 
 type MerchandisedProduct = {
-  id: string; external_id: string | null; title?: string | null; metadata: Record<string, unknown> | null;
+  id: string; external_id: string | null; title?: string | null; handle?: string | null;
+  metadata: Record<string, unknown> | null;
   categories?: { id: string }[] | null;
 };
 
@@ -625,16 +629,20 @@ export async function syncFirstoutMerchandising(container: MedusaContainer, sour
   const groups = all.filter((group) => group.rows[0].shop_category);
   const shelved = all.filter((group) => group.rows[0].shop_subcategory !== undefined);
   if (!groups.length && !shelved.length) return;
-  const { data } = await query.graph({ entity: "product", fields: ["id", "external_id", "title", "metadata", "categories.id"] });
+  const { data } = await query.graph({ entity: "product", fields: ["id", "external_id", "title", "handle", "metadata", "categories.id"] });
   const products = new Map((data as MerchandisedProduct[])
     .filter((product) => product.external_id?.startsWith(SOURCE_PREFIX))
     .map((product) => [product.external_id!, product]));
 
   // Compared on every run, so the first run backfills and a rename reaches the shop without a
   // source revision. A missing key and null both mean "none". Best effort per product.
+  const shelvedIds = new Set<string>();
   for (const group of shelved) {
     const product = products.get(group.externalId);
-    const subcategory = group.rows[0].shop_subcategory ?? null;
+    if (product) shelvedIds.add(product.id);
+    const subcategory = product && catalogueAdjustment(product) === "armchairs"
+      ? ARMCHAIRS_SUBCATEGORY
+      : group.rows[0].shop_subcategory ?? null;
     if (!product || (product.metadata?.[SHOP_SUBCATEGORY_METADATA_KEY] ?? null) === subcategory) continue;
     try {
       // Metadata merges in Medusa, so only this key is written.
@@ -643,6 +651,18 @@ export async function syncFirstoutMerchandising(container: MedusaContainer, sour
       } } });
     } catch (error) {
       logger.warn(`Firstout sub-category for ${group.externalId} was not synced and will be retried: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  for (const product of products.values()) {
+    if (shelvedIds.has(product.id) || catalogueAdjustment(product) !== "armchairs") continue;
+    if ((product.metadata?.[SHOP_SUBCATEGORY_METADATA_KEY] ?? null) === ARMCHAIRS_SUBCATEGORY) continue;
+    try {
+      await updateProductsWorkflow(container).run({ input: { selector: { id: product.id }, update: {
+        metadata: { [SHOP_SUBCATEGORY_METADATA_KEY]: ARMCHAIRS_SUBCATEGORY },
+      } } });
+    } catch (error) {
+      logger.warn(`Armchairs shelf for ${product.external_id} was not synced and will be retried: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 

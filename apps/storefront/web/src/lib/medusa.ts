@@ -6,7 +6,7 @@ import { materialSample } from "./material-samples";
 import { selectedImages, variantChoices } from "./product-variants";
 import { cardAxes, legacyFinishAxis, type CardAxis } from "./card-options";
 import { coversMinimum, sellCount, sellRules, type SellRules } from "./sell-rules";
-import { subcategorySlug } from "./shop-filters";
+import { ARMCHAIRS_SUBCATEGORY, catalogueAdjustment } from "./catalogue-adjustments";
 
 type MedusaRegion = { id: string; currency_code: string };
 export type MedusaImage = { id: string; url: string };
@@ -150,36 +150,7 @@ function publicMaterialLabels(product: StoreProduct): StoreProduct {
   return { ...product, title, options, variants };
 }
 
-const chairHandles = {
-  stone: "firstout-d6343a1f-80eb-491e-9443-d361905c097c",
-  thera: "firstout-79fd64a4-fe55-42b6-985b-f34950f31c6a",
-  swank: "firstout-group-1264ca15-15cc-50e6-8bda-9cf667b1f203",
-  winslet: "firstout-group-f540c58b-6105-5398-958c-a2ecb436ca84",
-};
-
-function publicShopPlacement(product: StoreProduct) {
-  const categories = (product.categories ?? []).map(({ id, name, handle }) => ({ id, name, handle }));
-  const subcategory = shopSubcategory(product.metadata?.shop_subcategory);
-  const shelf = subcategorySlug(subcategory);
-  if (categories.some(({ handle }) => handle === "sofas-armchairs")) {
-    if (product.handle === chairHandles.stone) {
-      return {
-        categories: categories.filter(({ handle }) => handle !== "sofas-armchairs"),
-        subcategory: shelf === "armchairs" || shelf === "sofas" ? undefined : subcategory,
-      };
-    }
-    if (shelf === "sofas" && (product.handle === chairHandles.swank || product.handle === chairHandles.winslet)) {
-      return { categories, subcategory: "Armchairs" };
-    }
-  }
-  if (product.handle === chairHandles.thera && shelf === "dining-chairs" && categories.some(({ handle }) => handle === "dining-room")) {
-    return { categories, subcategory: undefined };
-  }
-  return { categories, subcategory };
-}
-
 function publicProduct(product: StoreProduct): StoreProduct {
-  const { categories, subcategory } = publicShopPlacement(product);
   // Only these presentation fields cross the server-to-client boundary.
   return publicMaterialLabels({
     id: product.id, handle: product.handle, title: product.title,
@@ -194,9 +165,9 @@ function publicProduct(product: StoreProduct): StoreProduct {
       dimension_unit: product.metadata?.dimension_unit,
       seo_title: product.metadata?.seo_title,
       seo_description: product.metadata?.seo_description,
-      shop_subcategory: subcategory,
+      shop_subcategory: shopSubcategory(product.metadata?.shop_subcategory),
     },
-    categories,
+    categories: (product.categories || []).map(({ id, name, handle }) => ({ id, name, handle })),
     tags: (product.tags || []).map(({ value }) => ({ value })),
     variants: (product.variants || []).map((variant) => ({
       id: variant.id, sku: variant.sku, title: variant.title, thumbnail: variant.thumbnail,
@@ -263,6 +234,7 @@ export function listShopProducts(): Promise<StoreProduct[]> {
 
 function isPublicProduct(product: StoreProduct): boolean {
   return /^firstout-(group-)?[0-9a-f-]{36}$/i.test(product.handle) &&
+    catalogueAdjustment(product) !== "withdraw" &&
     (product.status == null || product.status === "published") && product.variants.length > 0;
 }
 
@@ -381,7 +353,9 @@ export function listedPiece(product: StoreProduct): ListedPiece {
     price: lowestPricedVariant(product.variants)?.calculated_price?.calculated_amount ?? null,
     priceLabel: fromPrice(product),
     justArrived: !!product.tags?.some(({ value }) => value === "just-arrived"),
-    subcategory: shopSubcategory(product.metadata?.shop_subcategory),
+    subcategory: catalogueAdjustment(product) === "armchairs"
+      ? ARMCHAIRS_SUBCATEGORY
+      : shopSubcategory(product.metadata?.shop_subcategory),
     optionAxes, variants,
   };
 }
