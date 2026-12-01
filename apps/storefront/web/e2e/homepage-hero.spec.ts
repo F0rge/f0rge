@@ -1,5 +1,10 @@
 import { resolve } from 'node:path'
-import { expect, test, type Locator } from '@playwright/test'
+import { devices, expect, test, type Locator } from '@playwright/test'
+
+// Opt in to the WebKit mobile layout regression on hosts with that browser installed.
+if (process.env.STOREFRONT_TEST_MOBILE_WEBKIT === 'true') {
+  test.use({ ...devices['iPhone 14'], browserName: 'webkit' })
+}
 
 const heroName = 'Rooms worth coming home to.'
 const galleryName = 'Featured furniture'
@@ -21,15 +26,15 @@ const featured = [
 
 const materials = [
   {
-    label: 'Marble', photo: 'detail-hamilton-marble', href: featured[0].href,
+    label: 'Marble', photo: 'detail-hamilton-marble', position: '52% 53%', href: featured[0].href,
     copy: 'Follow the warm brown veins to the edge of the marble. Just below that soft curve, the brushed gold finish catches the light.',
   },
   {
-    label: 'Weave', photo: 'detail-maya-weave', href: featured[1].href,
+    label: 'Weave', photo: 'detail-maya-weave', position: '50% 49%', href: featured[1].href,
     copy: 'Maya’s back and arms form one gentle curve. Up close, you can pick out the light and dark threads in the grey fabric.',
   },
   {
-    label: 'Stitching', photo: 'detail-simone-stitching', href: featured[4].href,
+    label: 'Stitching', photo: 'detail-simone-stitching', position: '57% 51%', href: featured[4].href,
     copy: 'Simone’s headboard gets its pattern from the stitching. Each curved seam leaves a fine line of shadow in the Antique Gold fabric.',
   },
 ] as const
@@ -40,6 +45,15 @@ const roomLinks = [
   ['Bedroom', '/shop/bedroom'],
   ['Coffee & Console Tables', '/shop/coffee-console-tables'],
 ] as const
+
+async function expectMobileMaterialCrop(image: Locator, viewportWidth: number, position: string) {
+  const width = viewportWidth * 0.91
+  const box = await image.boundingBox()
+  expect(box?.width).toBeCloseTo(width, 0)
+  expect(box?.height).toBeCloseTo(width / 1.85, 0)
+  await expect(image).toHaveCSS('object-fit', 'cover')
+  await expect(image).toHaveCSS('object-position', position)
+}
 
 async function expectFeaturedPhotos(gallery: Locator, view: 'room' | 'studio') {
   await expect(gallery.getByRole('link')).toHaveCount(featured.length)
@@ -140,7 +154,7 @@ test.describe('homepage featured photos', () => {
     })
   }
 
-  for (const width of [320, 1440]) {
+  for (const width of [320, 402, 1440]) {
     test(`material selectors show the approved copy, photo and exact variant at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
       await page.goto('/')
@@ -160,7 +174,8 @@ test.describe('homepage featured photos', () => {
           .toContain(`/merchandising/homepage/${material.photo}.webp`)
         await photo.scrollIntoViewIfNeeded()
         await expect.poll(() => photo.evaluate((img) =>
-          img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0)).toBe(true)
+          img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0)).toBe(true)
+        if (width <= 670) await expectMobileMaterialCrop(photo, width, material.position)
       }
       const last = choices.getByRole('button', { name: 'Stitching' })
       await last.press('ArrowRight')
@@ -170,6 +185,29 @@ test.describe('homepage featured photos', () => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     })
   }
+
+  test('mobile material photos keep their crop when resized image requests fail', async ({ page }) => {
+    const width = 390
+    await page.setViewportSize({ width, height: 844 })
+    await page.route(
+      (url) => url.pathname === '/_next/image'
+        && materials.some(({ photo }) => url.searchParams.get('url') === `/merchandising/homepage/${photo}.webp`),
+      (route) => route.abort('failed'),
+    )
+    await page.goto('/')
+
+    const section = page.getByRole('region', { name: 'A closer look', exact: true })
+    const image = section.getByRole('img')
+    for (const material of materials) {
+      const original = new URL(`/merchandising/homepage/${material.photo}.webp`, page.url())
+      await section.getByRole('button', { name: material.label, exact: true }).click()
+      await image.scrollIntoViewIfNeeded()
+      await expect.poll(() => image.evaluate((img) =>
+        img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0
+          ? img.currentSrc : null)).toBe(original.href)
+      await expectMobileMaterialCrop(image, width, material.position)
+    }
+  })
 
   test('a failed studio photo leaves the exact product link and room view usable', async ({ page }) => {
     await page.route((url) => decodeURIComponent(url.href).includes('/merchandising/homepage/maya-studio.webp'),
