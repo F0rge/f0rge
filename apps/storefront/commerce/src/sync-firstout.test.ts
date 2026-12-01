@@ -721,6 +721,49 @@ test("a Firstout rename reaches the title only while staff have not edited it", 
   expect(legacy.metadata).toEqual({});
 });
 
+test("Stone Chair and Thera stay drafts, and Swank and Winslet move to the Armchairs shelf", async () => {
+  const stoneId = "d6343a1f-80eb-491e-9443-d361905c097c";
+  const theraId = "79fd64a4-fe55-42b6-985b-f34950f31c6a";
+  const swankGroup = "1264ca15-15cc-50e6-8bda-9cf667b1f203";
+  const winsletGroup = "f540c58b-6105-5398-958c-a2ecb436ca84";
+  const piece = (id: string, externalId: string, title: string, sku: string, sourceSkuId: string, shelf: string, grouped: boolean): FakeProduct => ({
+    id, external_id: externalId, title, handle: externalId, status: "published", collection_id: "pcol_sale",
+    metadata: { shop_subcategory: shelf }, options: [{ title: grouped ? "Colour" : "Item" }],
+    variants: [{
+      id: `variant_${id}`, sku, allow_backorder: false,
+      options: [{ value: grouped ? "Sand" : "Standard", option: { title: grouped ? "Colour" : "Item" } }],
+      metadata: { source_sku_id: sourceSkuId, source_revision: base.revision, source_observed_at: base.observed_at },
+    }],
+  });
+  const stone = piece("prod_stone", `firstout-${stoneId}`, "Stone Chair", "STONE-1", stoneId, "Armchairs", false);
+  const thera = piece("prod_thera", `firstout-${theraId}`, "Thera Dining Chair", "THERA-1", theraId, "Dining chairs", false);
+  const swank = piece("prod_swank", `firstout-group-${swankGroup}`, "Swank Chair", "SWANK-1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "Sofas", true);
+  const winslet = piece("prod_winslet", `firstout-group-${winsletGroup}`, "Winslet Swivel Chair", "WINSLET-1", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "Sofas", true);
+  const kidman = piece("prod_kidman", `firstout-group-${base.product_group_id}`, "Arc sofa", "ARC-SAND", base.source_sku_id, "Sofas", true);
+  const feed: OpsProduct[] = [
+    { ...table, source_sku_id: stoneId, sku: "STONE-1", name: "Stone Chair", shop_category: "sofas-armchairs", shop_subcategory: "Armchairs" },
+    { ...table, source_sku_id: theraId, sku: "THERA-1", name: "Thera Dining Chair", shop_category: "dining-room", shop_subcategory: "Dining chairs" },
+    { ...base, product_group_id: swankGroup, product_title: "Swank Chair", sku: "SWANK-1", source_sku_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", shop_category: "sofas-armchairs", shop_subcategory: "Sofas" },
+    { ...base, product_group_id: winsletGroup, product_title: "Winslet Swivel Chair", sku: "WINSLET-1", source_sku_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", shop_category: "sofas-armchairs", shop_subcategory: "Sofas" },
+    { ...base, shop_category: "sofas-armchairs", shop_subcategory: "Sofas" },
+  ];
+  const { calls, container } = fakeMedusa([stone, thera, swank, winslet, kidman], feed);
+
+  await syncFirstout(container);
+  expect(stone).toMatchObject({ status: "draft", collection_id: null });
+  expect(thera).toMatchObject({ status: "draft", collection_id: null });
+  expect(swank).toMatchObject({ status: "published", metadata: { shop_subcategory: "Armchairs" } });
+  expect(winslet).toMatchObject({ status: "published", metadata: { shop_subcategory: "Armchairs" } });
+  expect(kidman).toMatchObject({ status: "published", metadata: { shop_subcategory: "Sofas" } });
+
+  const writes = () => calls.filter((call) => call.workflow === "updateProductsWorkflow").length;
+  const settled = writes();
+  await syncFirstout(container);
+  expect(writes()).toBe(settled);
+  expect(swank.metadata).toMatchObject({ shop_subcategory: "Armchairs" });
+  expect(kidman.metadata).toMatchObject({ shop_subcategory: "Sofas" });
+});
+
 test("a published piece that leaves the feed is withdrawn", async () => {
   const existing = stagedTable();
   const { calls, container } = fakeMedusa([existing], [base]);

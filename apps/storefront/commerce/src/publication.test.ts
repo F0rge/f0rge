@@ -114,6 +114,16 @@ test("rejects a published Firstout product with no price and no stock", async ()
   await expect(assertPublishedProductComplete(container, product.id)).rejects.toThrow("cannot be published");
 });
 
+test("a withdrawn piece cannot be added to the bag or published again", async () => {
+  const stone = { ...product, title: "Stone Chair", external_id: "firstout-d6343a1f-80eb-491e-9443-d361905c097c" };
+  const graph = jest.fn()
+    .mockResolvedValueOnce({ data: [{ ...variant, product: stone }] })
+    .mockResolvedValueOnce({ data: [{ ...stone, variants: [variant] }] });
+  const container = { resolve: () => ({ graph }) } as unknown as MedusaContainer;
+  await expect(assertVariantsPurchasable(container, [variant.id], "sc_1")).rejects.toThrow("no longer available");
+  await expect(assertPublishedProductComplete(container, stone.id)).rejects.toThrow("withdrawn from the shop");
+});
+
 test("cart completion rejects a variant that was removed from its sales channel", async () => {
   const graph = jest.fn().mockResolvedValue({ data: [{ ...variant, product }] });
   const container = { resolve: () => ({ graph }) } as unknown as MedusaContainer;

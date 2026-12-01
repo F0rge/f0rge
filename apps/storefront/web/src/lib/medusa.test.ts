@@ -315,3 +315,46 @@ describe("listed piece", () => {
     expect(listedPiece(product).variants.map(({ availability }) => availability)).toEqual([null, "in-stock"]);
   });
 });
+
+describe("shop catalogue adjustments", () => {
+  const piece = (handle: string, title: string, subcategory: string): StoreProduct => ({
+    id: handle, handle, title, description: null, status: "published",
+    metadata: { shop_subcategory: subcategory },
+    categories: [{ id: "cat_sofas", handle: "sofas-armchairs", name: "Sofas & Armchairs" }],
+    variants: [variant()],
+  });
+
+  it("drops Stone Chair and Thera from the shop, search and product URL, and shelves Swank and Winslet under Armchairs", async () => {
+    const catalogue = [
+      piece("firstout-d6343a1f-80eb-491e-9443-d361905c097c", "Stone Chair", "Armchairs"),
+      piece("firstout-79fd64a4-fe55-42b6-985b-f34950f31c6a", "Thera Dining Chair", "Dining chairs"),
+      piece("firstout-group-1264ca15-15cc-50e6-8bda-9cf667b1f203", "Swank Chair", "Sofas"),
+      piece("firstout-group-f540c58b-6105-5398-958c-a2ecb436ca84", "Winslet Swivel Chair", "Sofas"),
+      piece("firstout-group-d61c4b39-c9bc-5bbb-8997-f66d71f8dbb5", "Kidman Corner Sofa", "Sofas"),
+    ];
+    const fetchStore = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/store/regions") return Response.json({ regions: [{ id: "reg_fixture", currency_code: "zar" }] });
+      const handle = url.searchParams.get("handle");
+      const products = handle ? catalogue.filter((product) => product.handle === handle) : catalogue;
+      return Response.json({ products, count: products.length });
+    });
+
+    try {
+      await expect(listStoreProducts()).resolves.toMatchObject([
+        { title: "Swank Chair" }, { title: "Winslet Swivel Chair" }, { title: "Kidman Corner Sofa" },
+      ]);
+      const listed = (await listStoreProducts()).map(listedPiece);
+      expect(listed.map(({ title, subcategory }) => [title, subcategory])).toEqual([
+        ["Swank Chair", "Armchairs"],
+        ["Winslet Swivel Chair", "Armchairs"],
+        ["Kidman Corner Sofa", "Sofas"],
+      ]);
+      await expect(getStoreProduct("d6343a1f-80eb-491e-9443-d361905c097c")).resolves.toBeNull();
+      await expect(getStoreProduct("79fd64a4-fe55-42b6-985b-f34950f31c6a")).resolves.toBeNull();
+      await expect(getStoreProduct("firstout-group-d61c4b39-c9bc-5bbb-8997-f66d71f8dbb5")).resolves.toMatchObject({ title: "Kidman Corner Sofa" });
+    } finally {
+      fetchStore.mockRestore();
+    }
+  });
+});
