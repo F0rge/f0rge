@@ -40,6 +40,7 @@ const assetDirectory = "/merchandising/homepage";
 
 export function CloserLook({ pieces }: { pieces: readonly { sku: string; href: string }[] }) {
   const [selectedSku, setSelectedSku] = useState<string>();
+  const [originalPhotos, setOriginalPhotos] = useState<readonly string[]>([]);
   const choices = useRef<HTMLDivElement>(null);
   const id = useId();
   const available = materials.flatMap((material) => {
@@ -48,6 +49,7 @@ export function CloserLook({ pieces }: { pieces: readonly { sku: string; href: s
   });
   const selected = available.find(({ sku }) => sku === selectedSku) ?? available[0];
   if (!selected) return null;
+  const useOriginalPhoto = originalPhotos.includes(selected.sku);
 
   function navigate(event: KeyboardEvent, index: number) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -95,6 +97,10 @@ export function CloserLook({ pieces }: { pieces: readonly { sku: string; href: s
           src={`${assetDirectory}/${selected.asset}.webp`}
           alt={selected.alt}
           fill
+          unoptimized={useOriginalPhoto}
+          onError={useOriginalPhoto ? undefined : () => {
+            setOriginalPhotos((photos) => photos.includes(selected.sku) ? photos : [...photos, selected.sku]);
+          }}
           sizes="(max-width: 670px) 91vw, (max-width: 900px) 51vw, (max-width: 1650px) 54vw, 892px"
           style={{ objectPosition: selected.position }}
         />
