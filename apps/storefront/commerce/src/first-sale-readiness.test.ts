@@ -414,7 +414,7 @@ function readyLaunchPack() {
       })),
       wrong_finish_assets: [],
       availability: index === 2
-        ? { kind: "made_to_order", allowance: 4, min_lead_time_days: 21, max_lead_time_days: 35, expires_at: "2026-12-01T00:00:00.000Z" }
+        ? { kind: "made_to_order", allowance: 4, min_lead_time_days: 21, max_lead_time_days: 35, expires_at: "2027-06-01T00:00:00.000Z" }
         : { kind: "stocked", quantity: 2 },
     };
   });
@@ -526,7 +526,7 @@ test("complete evidence without owner authorization stays an open no-go and does
 test("a launch pack whose made-to-order allowance has expired stays open", () => {
   const result = assessFirstSaleReadiness(
     { launch_pack: readyLaunchPack() },
-    new Date("2027-01-01T00:00:00.000Z"),
+    new Date("2027-06-01T00:00:00.000Z"),
   );
   expect(result.decision).toBe("no_go");
   expect(result.missing).toContain("SKU NW-03 made-to-order allowance is missing, exhausted, or expired.");
