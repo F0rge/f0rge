@@ -132,6 +132,8 @@ extension AppModel {
                 outputs[p.id] = []
                 boxCache[p.id] = nil
                 boxesTried.remove(p.id)
+                boxesFailed.remove(p.id)
+                wordRects[p.id] = nil
                 markRects[p.id] = nil
                 marksTried[p.id] = nil
                 corrections.removeAll { $0.pageID == p.id }
@@ -178,6 +180,8 @@ extension AppModel {
 
     /// Reads queued pages one at a time, in journal order, after probing which readers are available.
     func pump() {
+        if readingProgress == nil { batch = [] }
+        batch.formUnion(queue.filter { $0.status == .queued }.map(\.id))
         guard !pumping else { return }
         pumping = true
         Task {
@@ -201,7 +205,7 @@ extension AppModel {
         // Readers get the library page file itself; they re-encode it for sending.
         let image = photo
         do {
-            let input = promptInput(excluding: id)
+            let input = await promptInput(excluding: id)
             var readers: Readers, tried: (Provider, Provider?)?, failure: String?
             while true {
                 // A pick that does not change after a reader went offline (the demo's fixed readers) waits too.
@@ -216,7 +220,10 @@ extension AppModel {
                     .filter { output(id, $0.0)?.readerName != $0.1.name }
                 var offline = false
                 failure = nil
-                for (role, name, result) in await Self.readAll(jobs, image: image, prompt: input.prompt, attachments: input.examples + input.crops) {
+                readingWith = jobs.map(\.1.name)
+                let results = await Self.readAll(jobs, image: image, prompts: input.prompts, attachments: input.examples + input.crops)
+                readingWith = []
+                for (role, name, result) in results {
                     let provider = role == .main ? readers.mainProvider : readers.secondProvider
                     switch result {
                     case let .success(text):
@@ -258,16 +265,19 @@ extension AppModel {
             if selectedPageID == nil { select(page: id) }
             // Reviewable now; the boxes show when located.
             boxCache[id] = nil
+            wordRects[id] = nil
+            boxesFailed.remove(id)
             locateBoxes(id)
         } catch {
             setItem(id, .failed(Self.message(error)))
         }
     }
 
-    nonisolated private static func readAll(_ jobs: [(ReaderRole, any Reader)], image: URL, prompt: String,
+    nonisolated private static func readAll(_ jobs: [(ReaderRole, any Reader)], image: URL, prompts: (main: String, second: String),
                                             attachments: [URL]) async -> [(ReaderRole, String, Result<String, any Error>)] {
         await withTaskGroup(of: (ReaderRole, String, Result<String, any Error>).self) { group in
             for (role, reader) in jobs {
+                let prompt = role == .main ? prompts.main : prompts.second
                 group.addTask {
                     do { return (role, reader.name, .success(try await reader.read(image: image, prompt: prompt, attachments: attachments))) }
                     catch { return (role, reader.name, .failure(error)) }
@@ -277,19 +287,32 @@ extension AppModel {
         }
     }
 
-    /// The prompt with the last corrected pages as examples (their images in the same order), then the signifier crops.
-    private func promptInput(excluding id: PageID) -> (prompt: String, examples: [URL], crops: [URL]) {
+    /// The prompt with worked examples (the most corrected of the last reviewed pages, their images in the same order),
+    /// what your fixes taught (`ReaderContext`, main reader only), then the signifier crops.
+    private func promptInput(excluding id: PageID) async -> (prompts: (main: String, second: String), examples: [URL], crops: [URL]) {
         let count = UserDefaults.standard.object(forKey: "examplePages") as? Int ?? 3
         let useGlossary = UserDefaults.standard.object(forKey: "useGlossary") as? Bool ?? true
+        let learn = UserDefaults.standard.object(forKey: ReaderSettings.learnFromFixes) as? Bool ?? true
+        let reviewed = pages.filter { $0.status == .reviewed && $0.id != id }
+        let picked = Set(Learning.examplePages(reviewed: reviewed.map(\.id), corrections: corrections, count: count, byFixes: learn))
         var examples: [ParsedPage] = [], images: [URL] = []
-        for page in pages.filter({ $0.status == .reviewed && $0.id != id }).suffix(count) {
+        for page in reviewed where picked.contains(page.id) {
             guard let url = imageURL(page), FileManager.default.fileExists(atPath: url.path) else { continue }
             images.append(url)
             examples.append(ParsedPage(parsing: page.transcript ?? "", profile: profile))
         }
+        // Reviewed pages' readings are not kept in memory: the last 10 main readings for the calibration line.
+        var readings: [PageID: ParsedPage] = [:]
+        for page in reviewed.suffix(learn ? 10 : 0) {
+            if let main = try? await services?.store.readerOutputs(for: page.id).first(where: { $0.role == .main }) {
+                readings[page.id] = ParsedPage(parsing: main.text, profile: profile)
+            }
+        }
+        let context = Learning.context(learn: learn, useGlossary: useGlossary, corrections: corrections, documents: days,
+                                       glossary: glossary, mainReadings: readings)
         let crops = profile.signifiers.flatMap(\.exampleCropIDs).compactMap { try? services?.images.cropURL(for: $0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
-        return (ReaderPrompt.build(profile: profile, glossary: useGlossary ? glossary : [], examples: examples), images, crops)
+        return (ReaderPrompt.prompts(profile: profile, glossary: useGlossary ? glossary : [], examples: examples, context: context), images, crops)
     }
 
     // MARK: Word boxes
@@ -335,6 +358,7 @@ extension AppModel {
         boxTask = nil
         boxQueue.removeAll()
         boxModelMissing = false
+        wordRects = [:] // another model's answers
         if let session {
             if services?.locator() == nil {
                 session.attach(PageBoxes())
@@ -358,8 +382,13 @@ extension AppModel {
         guard await storedBoxes(id).lines.isEmpty else { return true }
         let second = output(id, .second)
         let build = makeReview(page: page, main: main, second: second)
+        let total = build.items.count { $0.kind == .mark || ($0.kind == .words && !$0.tokens.isEmpty) }
+        locating = (id, 0, total)
+        defer { if locating?.id == id { locating = nil } }
         do {
-            let boxes = try await Self.locate(build.items, page: build.parsed, locator: locator, image: url)
+            let boxes = try await Self.locate(build.items, page: build.parsed, locator: locator, image: url) { done in
+                Task { @MainActor in if self.locating?.id == id { self.locating?.done = done } }
+            }
             guard !Task.isCancelled, services.locator() != nil, self.page(id) != nil else { return true }
             // Its reading changed meanwhile (read again, or marks relabelled): located again from the new one.
             guard output(id, .main) == main, output(id, .second) == second else {
@@ -367,6 +396,7 @@ extension AppModel {
                 return true
             }
             boxesTried.insert(id)
+            if boxes.lines.isEmpty { boxesFailed.insert(id) } // asked again at the next launch
             // Asked for, found or not: `markRect` does not ask for these marks again.
             marksTried[id, default: []].formUnion(build.items.filter { $0.kind == .mark }.map(\.line))
             log.info("Page \(page.order): \(build.items.count) doubt(s), \(boxes.lines.count) line anchor(s) and \(boxes.words.count) box(es) saved")
@@ -394,9 +424,118 @@ extension AppModel {
             default:
                 log.info("Page \(page.order): word boxes failed")
                 boxesTried.insert(id)
+                boxesFailed.insert(id)
                 return true
             }
         }
+    }
+
+    // MARK: Box status and on-demand boxes
+
+    /// Where a page's word boxes stand, for the list and the photo. nil for a page not read yet, or a reviewed page
+    /// never located (`locateWord` boxes its lines when a word is clicked).
+    func boxStatus(_ id: PageID) -> BoxStatus? {
+        guard let page = page(id), page.status != .queued else { return nil }
+        if services?.locator() == nil { return .off }
+        if boxCache[id]?.lines.isEmpty == false { return .done }
+        if boxModelMissing { return .modelMissing }
+        if let locating, locating.id == id { return .pending(done: locating.done, total: locating.total) }
+        if boxesFailed.contains(id) { return .failed }
+        if boxRetryScheduled { return .waitingForOllama }
+        return page.status == .toReview || boxQueue.contains(id) ? .pending(done: 0, total: 0) : nil
+    }
+
+    /// The Import batch for the sidebar: pages read of those queued since the readers were last idle, how many of them
+    /// have their boxes located, and how many doubt boxes they got. nil when idle.
+    var readingProgress: ReadingProgress? {
+        guard !batch.isEmpty else { return nil }
+        let reading = queue.contains { batch.contains($0.id) && ($0.status == .queued || $0.status == .reading || $0.status.isOffline) }
+        let boxing = locating.map { batch.contains($0.id) } == true || boxQueue.contains(where: batch.contains)
+        guard reading || boxing else { return nil }
+        let read = queue.count { batch.contains($0.id) && $0.status == .ready }
+        let boxed = batch.compactMap { boxCache[$0] }.filter { !$0.lines.isEmpty }
+        return ReadingProgress(read: read, total: batch.count, located: boxed.count, boxes: boxed.reduce(0) { $0 + $1.words.count })
+    }
+
+    /// The grounding model's name while it places boxes (the pipeline or a clicked word); nil when idle or Off.
+    var placingWith: String? {
+        locating != nil || placingOnDemand > 0 ? boxModelSetting : nil
+    }
+
+    /// The box of any word span (one nobody flagged, clicked in Review), grounded on demand in its line crop like a
+    /// doubt. Uses the page's stored line anchors (`WordBoxPlan`): a page with nothing else to box gets its lines boxed
+    /// now and stored; one whose doubts are not located yet goes first in the pipeline's queue and this returns nil (the
+    /// anchors come with its doubts); one whose lines failed this launch returns nil until the next. nil quickly when boxes are Off,
+    /// the model is missing, Ollama is down, `tokens` is empty (an insertion: use `lineCrop`) or the line has no anchor;
+    /// nil too when the model did not find it. Results, nil included, are kept for this launch.
+    func locateWord(page id: PageID, line: Int, tokens: Range<Int>) async -> NormalizedRect? {
+        let key = Self.wordKey(line, tokens)
+        if let hit = wordRects[id]?[key] { return hit }
+        guard !tokens.isEmpty, let services, let locator = services.locator(), !boxModelMissing, !boxRetryScheduled,
+              let page = page(id), page.status != .queued, let url = imageURL(page) else { return nil }
+        let parsed: ParsedPage, doubtsPending: Bool
+        if page.status == .reviewed {
+            parsed = session?.page.id == id ? session!.parsed : ParsedPage(parsing: page.transcript ?? "", profile: profile)
+            doubtsPending = false
+        } else if let main = output(id, .main) {
+            let build = makeReview(page: page, main: main, second: output(id, .second))
+            parsed = build.parsed
+            doubtsPending = build.items.contains { $0.kind == .mark || ($0.kind == .words && !$0.tokens.isEmpty) }
+        } else {
+            return nil
+        }
+        guard parsed.lines.indices.contains(line) else { return nil }
+        let stored = await storedBoxes(id)
+        switch WordBoxPlan.plan(hasAnchors: !stored.lines.isEmpty, doubtsPending: doubtsPending, linesFailed: boxesFailed.contains(id),
+                                lineCallInFlight: locating?.id == id || anchoring.contains(id)) {
+        case .ground: break
+        case .anchorFirst: anchoring.insert(id)
+        case .none: return nil
+        case .waitForPipeline:
+            boxQueue.removeAll { $0 == id }
+            boxQueue.insert(id, at: 0)
+            locateBoxes()
+            return nil
+        }
+        defer { if stored.lines.isEmpty { anchoring.remove(id) } }
+        placingOnDemand += 1
+        defer { placingOnDemand -= 1 }
+        let text = pageText(page), setting = boxModelSetting
+        let flag = DoubtFlag(line: line, tokens: tokens, reason: .unclear)
+        // Unstructured, so a view that goes away meanwhile does not cancel the call; the answer is kept.
+        let call = Task { try await locator.boxes(for: [flag], page: parsed, image: url, lines: stored.lines) }
+        let located: LocatedBoxes
+        do {
+            located = try await call.value
+        } catch {
+            guard boxModelSetting == setting else { return nil } // an old model's error
+            switch error as? LocatorError {
+            case .unavailable?: scheduleBoxRetry()
+            case .notInstalled?: boxModelMissing = true
+            default: wordRects[id, default: [:]][key] = .some(nil) // failed: not asked again this launch
+            }
+            return nil
+        }
+        // Off, another model, or the page read again, rewritten or removed meanwhile: dropped.
+        guard services.locator() != nil, boxModelSetting == setting, let now = self.page(id), pageText(now) == text else { return nil }
+        if stored.lines.isEmpty, located.lines.isEmpty { boxesFailed.insert(id) } // not n line calls per click; next launch
+        if stored.lines.isEmpty, !located.lines.isEmpty, boxCache[id]?.lines.isEmpty != false {
+            var boxes = boxCache[id] ?? stored
+            boxes.lines = located.lines
+            boxCache[id] = boxes
+            let lines = located.lines
+            write { store in try await store.saveLineBoxes(lines, for: id) }
+        }
+        let rect = located.doubts.first ?? nil
+        wordRects[id, default: [:]][key] = .some(rect)
+        return rect
+    }
+
+    /// A line's padded anchor (`WordLocator.lineCrop`): what to show zoomed for a word with no box, or where an insertion
+    /// goes. nil when boxes are Off or the line has no stored anchor.
+    func lineCrop(page id: PageID, line: Int) -> NormalizedRect? {
+        guard services?.locator() != nil, let lines = boxCache[id]?.lines, let anchor = lines[line] else { return nil }
+        return WordLocator.lineCrop(anchor, among: lines)
     }
 
     /// Its own retry, not the readers': that one probes every reader account, which is too much to run every minute for
@@ -492,4 +631,31 @@ extension AppModel {
         }
     }
 
+}
+
+/// A page's word boxes, for `AppModel.boxStatus`.
+enum BoxStatus: Equatable {
+    /// Queued or being located: `done` of the page's `total` word and mark doubts asked for, found or not (0 of 0 while
+    /// queued; 0 of n while its lines are boxed).
+    case pending(done: Int, total: Int)
+    /// Ollama is down: retried on the 60 s box timer.
+    case waitingForOllama
+    /// The Word boxes model is not installed: waits for the setting to change, the model to appear, or the next launch.
+    case modelMissing
+    /// This launch could not box it; asked again at the next launch.
+    case failed
+    /// Located: its doubts' boxes (if found) are stored, and its line anchors serve `locateWord`.
+    case done
+    /// Settings › Readers › Word boxes is Off.
+    case off
+}
+
+/// The current Import batch (`AppModel.readingProgress`).
+struct ReadingProgress: Equatable {
+    var read: Int
+    var total: Int
+    /// Pages of the batch with their boxes located.
+    var located: Int
+    /// Doubt boxes placed on those pages.
+    var boxes: Int
 }

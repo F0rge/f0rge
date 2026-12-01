@@ -1,10 +1,14 @@
 import CoreGraphics
 import Foundation
+import OSLog
+
+/// Box placement: counts and reasons only, never transcript text.
+let boxLog = Logger(subsystem: "com.f0rge.nib", category: "boxes")
 
 /// Boxes for doubts from a local grounding model (Qwen3-VL on Ollama): one call boxes the transcript's lines on the
 /// page, then one call per doubtful word or line-start mark boxes it in a crop around its line. Line boxes are only crop
 /// anchors (a third drift off their line on real pages); every returned doubt box is grounded on its target or nil.
-/// Replies are validated, never repaired: a page whose line reply is invalid twice gets no boxes.
+/// Replies are validated, never repaired: a line that cannot be boxed gets no anchor, and its doubts no box.
 public struct WordLocator: BoxLocator {
     public static let defaultModel = "qwen3-vl:8b-instruct"
     public var model: String
@@ -24,22 +28,30 @@ public struct WordLocator: BoxLocator {
     static let contextTokens = 8192
 
     /// - Parameter image: the page crop the transcript was read from.
-    public func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL, lines known: [Int: NormalizedRect]) async throws -> LocatedBoxes {
+    public func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL, lines known: [Int: NormalizedRect],
+                      progress: @escaping @Sendable (Int) -> Void) async throws -> LocatedBoxes {
         if OllamaReader.isCloud(model) { throw LocatorError.notInstalled("\(model) runs in Ollama's cloud; boxes only use local models") }
         var out = LocatedBoxes(lines: known, doubts: Array(repeating: nil, count: flags.count))
         let targets = flags.map { Self.target($0, in: page) }
-        guard targets.contains(where: { $0 != nil }) else { return out } // nothing on the page to box: no calls
+        // Lines are boxed even with nothing to box yet: stored anchors mark the page as located, and any word clicked
+        // later is grounded in its line crop.
+        guard out.lines.isEmpty || targets.contains(where: { $0 != nil }), !page.lines.isEmpty else { return out }
         let cg: CGImage
         do { cg = try PageImaging.load(image, maxEdge: ReaderImages.maxEdge) } catch { throw LocatorError.failed("Could not load the page image") }
         if out.lines.isEmpty { out.lines = try await lineBoxes(page, cg) }
-        let heights = out.lines.values.map(\.height).sorted()
-        guard !heights.isEmpty else { return out }
-        let pad = heights[heights.count / 2] // a line above and below: crops off the target line were the only misses
         for (i, flag) in flags.enumerated() {
+            defer { progress(i + 1) }
             guard let prompt = targets[i], let line = out.lines[flag.line] else { continue }
-            out.doubts[i] = try await box(prompt, line: line, pad: pad, in: cg)
+            out.doubts[i] = try await box(prompt, crop: Self.lineCrop(line, among: out.lines), line: line, in: cg)
         }
         return out
+    }
+
+    /// The area a line's doubts are grounded in: its anchor with one median line height above and below (crops off the
+    /// target line were the only misses) and 1% of the page each side. Also what Review shows zoomed for a word with no box.
+    public static func lineCrop(_ line: NormalizedRect, among lines: [Int: NormalizedRect]) -> NormalizedRect {
+        let heights = lines.values.map(\.height).sorted()
+        return crop(line: line, pad: heights.isEmpty ? line.height : heights[heights.count / 2])
     }
 
     /// The grounding prompt for a flag's word(s) or line-start mark; nil for an insertion (nothing on the page to box).
@@ -57,23 +69,37 @@ public struct WordLocator: BoxLocator {
 
     // MARK: - Calls
 
-    /// A box per transcript line the model found, keyed by line; empty when both reply formats were invalid.
+    /// A box per transcript line the model found, keyed by line. One call boxes every line (most pages, ~20 s); on a
+    /// dense page the model instead fits an even grid that drifts a line every few lines (4 of 6 failing real pages
+    /// collapsed, 2 ran past the page bottom), so a refused reply is followed by one grounding call per line (the page and
+    /// transcript are a cached prefix: ~1.3 s a line). Lines out of reading order are dropped: no anchor rather than a
+    /// wrong one. Empty when nothing could be boxed.
     func lineBoxes(_ page: ParsedPage, _ cg: CGImage) async throws -> [Int: NormalizedRect] {
         let jpeg = try Self.jpeg(cg, maxEdge: Self.pageEdge)
         let lines = page.lines.map(Self.written)
-        for native in [false, true] {
-            guard let reply = try await ask(Self.linesPrompt(lines, native: native), jpeg, maxTokens: 2048),
-                  let boxes = Self.parseLines(reply, count: lines.count) else { continue }
-            var keyed: [Int: NormalizedRect] = [:]
-            for (i, box) in boxes.enumerated() { keyed[i] = box }
-            return keyed
+        if let reply = try await ask(Self.linesPrompt(lines), jpeg, maxTokens: 2048) {
+            switch Self.checkLines(reply, count: lines.count) {
+            case let .success(boxes):
+                return boxes.enumerated().reduce(into: [:]) { keyed, box in keyed[box.offset] = box.element }
+            case let .failure(why):
+                boxLog.info("Line reply for \(lines.count) lines refused: \(why.description, privacy: .public); boxing each line")
+            }
+        } else {
+            boxLog.info("Line reply for \(lines.count) lines: no usable answer; boxing each line")
         }
-        return [:]
+        var each: [Int: NormalizedRect] = [:]
+        for i in lines.indices {
+            guard let reply = try await ask(Self.linePrompt(lines, i), jpeg, maxTokens: 128), let box = Self.parseOne(reply) else { continue }
+            each[i] = Self.mapped(box, from: NormalizedRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        let kept = Self.inOrder(each)
+        boxLog.info("Boxed \(kept.count) of \(lines.count) lines one by one (\(each.count - kept.count) out of order)")
+        return kept
     }
 
     /// The target's box in page coordinates, grounded in a crop of its line; nil when the model did not find it.
-    func box(_ prompt: String, line: NormalizedRect, pad: Double, in cg: CGImage) async throws -> NormalizedRect? {
-        let px = Self.pixels(Self.crop(line: line, pad: pad), width: cg.width, height: cg.height)
+    func box(_ prompt: String, crop area: NormalizedRect, line: NormalizedRect, in cg: CGImage) async throws -> NormalizedRect? {
+        let px = Self.pixels(area, width: cg.width, height: cg.height)
         let crop = Self.normalized(px, width: cg.width, height: cg.height) // exactly the area sent
         guard let image = cg.cropping(to: px), let reply = try await ask(prompt, try Self.jpeg(image), maxTokens: 128) else { return nil }
         return Self.parseWord(reply, nearY: Self.centre(of: line, in: crop)).map { Self.mapped($0, from: crop) }
@@ -119,19 +145,21 @@ public struct WordLocator: BoxLocator {
         [line.marks, line.text].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
-    /// Keyed JSON was the only format that always returned the right count; Qwen's native list is the retry.
-    static func linesPrompt(_ lines: [String], native: Bool) -> String {
-        let n = lines.count
-        let head = "This journal page has \(n) handwritten lines, transcribed below in order (numbered).\n"
+    static func linesHead(_ lines: [String]) -> String {
+        "This journal page has \(lines.count) handwritten lines, transcribed below in order (numbered).\n"
             + lines.enumerated().map { "\($0 + 1). \($1)" }.joined(separator: "\n") + "\n\n"
-        if native {
-            return head + #"Locate each numbered line of handwriting on the page. Output JSON only, one entry per line in order: "#
-                + #"[{"bbox_2d": [x1, y1, x2, y2], "label": "1"}, {"bbox_2d": [x1, y1, x2, y2], "label": "2"}, ...]"#
-                + #"; use "bbox_2d": [] for a line you cannot find."#
-        }
-        return head + "For each numbered line, give the box around that line's handwriting on the page. Reply with only a JSON object "
+    }
+
+    /// Keyed JSON was the only format that always returned the right count.
+    static func linesPrompt(_ lines: [String]) -> String {
+        linesHead(lines) + "For each numbered line, give the box around that line's handwriting on the page. Reply with only a JSON object "
             + #"keyed by line number, {"1":[x1,y1,x2,y2],"2":[x1,y1,x2,y2],...} in 0-1000 coordinates, one key per line "#
-            + "from 1 to \(n); use [] for a line you cannot find."
+            + "from 1 to \(lines.count); use [] for a line you cannot find."
+    }
+
+    /// One line (0-based `index`), after the same head as `linesPrompt`, so Ollama reuses the page and transcript.
+    static func linePrompt(_ lines: [String], _ index: Int) -> String {
+        linesHead(lines) + #"Locate line \#(index + 1) on the page. Output JSON only: [{"bbox_2d": [x1, y1, x2, y2], "label": "line \#(index + 1)"}]"#
     }
 
     static func wordPrompt(_ word: String, line: String) -> String {
@@ -146,29 +174,56 @@ public struct WordLocator: BoxLocator {
 
     // MARK: - Replies (0-1000 coordinates relative to the image sent)
 
+    /// Why a line reply was refused: numbers only, safe to log publicly.
+    enum LineRejection: Error, Equatable, CustomStringConvertible {
+        /// No JSON object or list in the reply, or a list entry without a label (or a label twice).
+        case unparsable
+        /// It had `got` entries for `want` lines.
+        case count(want: Int, got: Int)
+        /// Line `n` (1-based) is missing or not a list.
+        case missing(Int)
+        /// Line `n`'s box is not four numbers in 0...1000 with x1 < x2 and y1 < y2.
+        case invalid(Int)
+        /// Boxes stacked at even steps on one x-range (`collapsed`).
+        case collapsed
+
+        var description: String {
+            switch self {
+            case .unparsable: "unparsable"
+            case let .count(want, got): "count mismatch: \(want) lines, \(got) entries"
+            case let .missing(n): "line \(n) missing"
+            case let .invalid(n): "line \(n) box invalid"
+            case .collapsed: "collapsed grid"
+            }
+        }
+    }
+
     /// Line boxes from a keyed `{"1": [...]}` or native `[{"bbox_2d": [...], "label": "1"}]` reply, normalized to the page.
     /// nil unless it has exactly the keys 1...count, each `[]` or a valid box, and is not collapsed.
-    static func parseLines(_ reply: String, count: Int) -> [NormalizedRect?]? {
+    static func parseLines(_ reply: String, count: Int) -> [NormalizedRect?]? { try? checkLines(reply, count: count).get() }
+
+    /// `parseLines` with the reason a reply was refused.
+    static func checkLines(_ reply: String, count: Int) -> Result<[NormalizedRect?], LineRejection> {
         var raw: [String: Any] = [:]
         switch json(reply) {
         case let keyed as [String: Any]: raw = keyed
         case let list as [[String: Any]]:
             for entry in list {
-                guard let label = entry["label"], raw.updateValue(entry["bbox_2d"] ?? [], forKey: "\(label)") == nil else { return nil }
+                guard let label = entry["label"], raw.updateValue(entry["bbox_2d"] ?? [], forKey: "\(label)") == nil else { return .failure(.unparsable) }
             }
-        default: return nil
+        default: return .failure(.unparsable)
         }
-        guard raw.count == count else { return nil }
+        guard raw.count == count else { return .failure(.count(want: count, got: raw.count)) }
         var boxes: [[Double]?] = []
         for i in 1..<count + 1 {
-            guard let value = raw["\(i)"] as? [Any] else { return nil }
+            guard let value = raw["\(i)"] as? [Any] else { return .failure(.missing(i)) }
             if value.isEmpty { boxes.append(nil); continue }
-            guard let box = valid(value) else { return nil }
+            guard let box = valid(value) else { return .failure(.invalid(i)) }
             boxes.append(box)
         }
         let found = boxes.compactMap { $0 }
-        guard !collapsed(found) else { return nil }
-        return boxes.map { $0.map { mapped($0, from: NormalizedRect(x: 0, y: 0, width: 1, height: 1)) } }
+        guard !collapsed(found) else { return .failure(.collapsed) }
+        return .success(boxes.map { $0.map { mapped($0, from: NormalizedRect(x: 0, y: 0, width: 1, height: 1)) } })
     }
 
     /// Qwen sometimes ignores the ink and tiles the page with boxes of one x-range at an even step (spike page p43:
@@ -190,6 +245,41 @@ public struct WordLocator: BoxLocator {
             }
             return longest >= 8
         }
+    }
+
+    /// The one valid `bbox_2d` in a reply; nil when there is none or more than one (no telling which is the line).
+    static func parseOne(_ reply: String) -> [Double]? {
+        let entries: [[String: Any]] = switch json(reply) {
+        case let list as [[String: Any]]: list
+        case let one as [String: Any]: [one]
+        default: []
+        }
+        let boxes = entries.compactMap { ($0["bbox_2d"] as? [Any]).flatMap(valid) }
+        return boxes.count == 1 ? boxes[0] : nil
+    }
+
+    /// The most lines that run top to bottom in line order (a line's centre at most half its height above the previous
+    /// line's): a line boxed out of order (on real pages, one whose text repeats an earlier line's) loses its anchor.
+    /// Ties keep the earlier lines.
+    // ponytail: O(n²) longest chain; pages have ~30 lines.
+    static func inOrder(_ boxes: [Int: NormalizedRect]) -> [Int: NormalizedRect] {
+        let keys = boxes.keys.sorted()
+        func centre(_ k: Int) -> Double { boxes[k]!.y + boxes[k]!.height / 2 }
+        func follows(_ a: Int, _ b: Int) -> Bool { centre(b) >= centre(a) - boxes[b]!.height / 2 }
+        var length = [Int](repeating: 1, count: keys.count), previous = [Int](repeating: -1, count: keys.count)
+        for j in keys.indices {
+            for i in 0..<j where follows(keys[i], keys[j]) && length[i] + 1 > length[j] {
+                length[j] = length[i] + 1
+                previous[j] = i
+            }
+        }
+        guard var at = length.indices.max(by: { length[$0] < length[$1] }) else { return [:] }
+        var out: [Int: NormalizedRect] = [:]
+        while at >= 0 {
+            out[keys[at]] = boxes[keys[at]]
+            at = previous[at]
+        }
+        return out
     }
 
     /// The valid `bbox_2d` nearest `nearY` (vertical centre, crop units): the crop also holds a line above and below.

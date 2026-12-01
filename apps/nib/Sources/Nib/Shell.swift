@@ -1,78 +1,164 @@
 import NibCore
 import SwiftUI
 
-/// Sidebar, list and detail. Sections without a list use two columns.
+/// Sidebar | list | detail | photo, in Nib's own panes (`Panes.swift`). Sections without a list skip it; the photo
+/// pane (Review's photo, Days' page photos) is the
+/// trailing pane.
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.undoManager) private var undoManager
     @SceneStorage("sidebarShown") private var sidebarStored = true
     @SceneStorage("listShown") private var listStored = true
     @SceneStorage("inspectorShown") private var inspectorStored = true
+    @AppStorage("pane.sidebar") private var sidebarWidth = Double(Pane.sidebarIdeal)
+    @AppStorage("pane.list") private var listWidth = Double(Pane.listIdeal)
+    /// The photo pane's share of the detail plus photo area.
+    @AppStorage("pane.photo") private var photoShare = Pane.photoIdeal
+    /// The pane being dragged and its proposed width; stored when the drag ends.
+    @State private var drag: (pane: Pane, width: CGFloat)?
 
     var body: some View {
-        @Bindable var model = model
-        // macOS titles a three-column window from the content column (as Mail does), so the list column carries
-        // the page or day title; Detail carries it too for when the list is hidden and for two-column sections.
-        Group {
-            if model.section.hasList {
-                NavigationSplitView(columnVisibility: threeColumns) {
-                    Sidebar().navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
-                } content: {
-                    ListColumn().windowTitle().navigationSplitViewColumnWidth(min: 200, ideal: 250, max: 380)
-                } detail: {
-                    Detail().windowTitle().detailToolbar()
+        GeometryReader { geo in panes(geo.size) }
+            // Runs up under the toolbar, so the band above every pane is one colour.
+            .background(Primer.canvasDefault)
+            .windowTitle()
+            .detailToolbar()
+            .toolbar {
+                // Always there, as the split view's was: the way back after dragging the sidebar shut, and it keeps
+                // the toolbar's height when a section has no items of its own.
+                ToolbarItem(placement: .navigation) {
+                    Button { model.sidebarShown.toggle() } label: { Image(systemName: "sidebar.leading") }
+                        .help("\(model.sidebarShown ? "Hide" : "Show") Sidebar ⌃⌘S")
+                        .accessibilityLabel(model.sidebarShown ? "Hide sidebar" : "Show sidebar")
+                }
+                .ownBackground() // a plain icon on macOS 26, so the page arrows keep their own capsule
+            }
+            .animation(.easeInOut(duration: 0.2), value: [model.sidebarShown, model.listShown, model.inspectorShown])
+            .onAppear {
+                model.sidebarShown = sidebarStored
+                model.listShown = listStored
+                model.inspectorShown = inspectorStored
+                model.undoManager = undoManager
+            }
+            .onChange(of: model.sidebarShown) { _, v in sidebarStored = v }
+            .onChange(of: model.listShown) { _, v in listStored = v }
+            .onChange(of: model.inspectorShown) { _, v in inspectorStored = v }
+            .task {
+                #if DEBUG
+                Task { await DebugSnapshot.runIfRequested(model) }
+                #endif
+                await model.start()
+            }
+            .alert("Something went wrong", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
+                Button("OK") { model.error = nil }
+            } message: {
+                Text(model.error ?? "")
+            }
+            .sheet(isPresented: Binding(get: { model.splitPageID != nil }, set: { if !$0 { model.splitPageID = nil } })) {
+                if let id = model.splitPageID { SplitSheet(pageID: id) }
+            }
+    }
+
+    private func panes(_ size: CGSize) -> some View {
+        let wantSidebar = model.sidebarShown ? width(.sidebar, stored: CGFloat(sidebarWidth), in: Pane.sidebarRange) : nil
+        let wantList = model.listShown && model.section.hasList ? width(.list, stored: CGFloat(listWidth), in: Pane.listRange) : nil
+        // The detail keeps 320 and the photo 320: the sidebar and list shrink or collapse first (`PaneFit`).
+        let fit = PaneFit.fit(window: Double(size.width),
+                              sidebar: wantSidebar.map { .init(width: Double($0), min: Double(Pane.sidebarRange.lowerBound)) },
+                              list: wantList.map { .init(width: Double($0), min: Double(Pane.listRange.lowerBound)) },
+                              photo: model.inspectorShown && model.section.hasPhotoPane)
+        let sidebar = fit.sidebar.map { CGFloat($0) }, list = fit.list.map { CGFloat($0) }
+        let area = max(CGFloat(fit.area), 0)
+        let photoRange = Pane.photoRange(in: area)
+        let photo = fit.photo ? width(.photo, stored: CGFloat(photoShare) * area, in: photoRange) : nil
+        return HStack(spacing: 0) {
+            if let sidebar {
+                Sidebar().frame(width: sidebar).clipped()
+                divider(.sidebar, "Resize sidebar", width: sidebar, range: Pane.sidebarRange, ideal: Pane.sidebarIdeal, area: area)
+            }
+            if let list {
+                ListColumn().frame(width: list).clipped()
+                divider(.list, "Resize list", width: list, range: Pane.listRange, ideal: Pane.listIdeal, area: area)
+            }
+            Detail().frame(maxWidth: .infinity)
+            if let photo {
+                divider(.photo, "Resize photo", width: photo, range: photoRange, ideal: area * Pane.photoIdeal, area: area, sign: -1)
+                TrailingPane().frame(width: photo).clipped()
+            }
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    /// The pane's width: the drag's proposal (0 while it would collapse) or the stored width, within its limits.
+    private func width(_ pane: Pane, stored: CGFloat, in range: ClosedRange<CGFloat>) -> CGFloat {
+        guard let drag, drag.pane == pane else { return stored.clamped(to: range) }
+        return Pane.collapses(drag.width, in: range) ? 0 : drag.width.clamped(to: range)
+    }
+
+    private func divider(_ pane: Pane, _ label: String, width: CGFloat, range: ClosedRange<CGFloat>, ideal: CGFloat,
+                         area: CGFloat, sign: CGFloat = 1) -> some View {
+        PaneDivider(label: label, width: width, sign: sign) { proposed in
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { drag = (pane, proposed) }
+        } onEnd: {
+            guard let proposed = drag?.width else { return }
+            if Pane.collapses(proposed, in: range) {
+                // The pane is already drawn at 0; hide it without the collapse animation, keeping its width for next time.
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) {
+                    switch pane {
+                    case .sidebar: model.sidebarShown = false
+                    case .list: model.listShown = false
+                    case .photo: model.inspectorShown = false
+                    }
+                    drag = nil
                 }
             } else {
-                NavigationSplitView(columnVisibility: twoColumns) {
-                    Sidebar().navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
-                } detail: {
-                    Detail().windowTitle().detailToolbar()
-                }
+                store(pane, proposed.clamped(to: range), area: area)
+                drag = nil
             }
-        }
-        .animation(.easeInOut(duration: 0.2), value: model.inspectorShown)
-        .onAppear {
-            model.sidebarShown = sidebarStored
-            model.listShown = listStored
-            model.inspectorShown = inspectorStored
-            model.undoManager = undoManager
-        }
-        .onChange(of: model.sidebarShown) { _, v in sidebarStored = v }
-        .onChange(of: model.listShown) { _, v in listStored = v }
-        .onChange(of: model.inspectorShown) { _, v in inspectorStored = v }
-        .task {
-            #if DEBUG
-            Task { await DebugSnapshot.runIfRequested(model) }
-            #endif
-            await model.start()
-        }
-        .alert("Something went wrong", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
-            Button("OK") { model.error = nil }
-        } message: {
-            Text(model.error ?? "")
-        }
-        .sheet(isPresented: Binding(get: { model.splitPageID != nil }, set: { if !$0 { model.splitPageID = nil } })) {
-            if let id = model.splitPageID { SplitSheet(pageID: id) }
+        } onReset: {
+            store(pane, ideal, area: area)
+        } onAdjust: { delta in
+            store(pane, (width + delta).clamped(to: range), area: area)
         }
     }
 
-    /// NavigationSplitView cannot show sidebar + detail without the list, so hiding the list hides both.
-    private var threeColumns: Binding<NavigationSplitViewVisibility> {
-        Binding(get: {
-            !model.listShown ? .detailOnly : model.sidebarShown ? .all : .doubleColumn
-        }, set: { v in
-            switch v {
-            case .all: model.sidebarShown = true; model.listShown = true
-            case .doubleColumn: model.sidebarShown = false; model.listShown = true
-            case .detailOnly: model.sidebarShown = false; model.listShown = false
-            default: break
-            }
-        })
+    private func store(_ pane: Pane, _ width: CGFloat, area: CGFloat) {
+        switch pane {
+        case .sidebar: sidebarWidth = Double(width)
+        case .list: listWidth = Double(width)
+        case .photo: photoShare = area > 0 ? Double(width / area) : Pane.photoIdeal
+        }
     }
+}
 
-    private var twoColumns: Binding<NavigationSplitViewVisibility> {
-        Binding(get: { model.sidebarShown ? .all : .detailOnly },
-                set: { model.sidebarShown = $0 != .detailOnly })
+/// The trailing pane: the page photo in Review, the day's page photos in Days.
+struct TrailingPane: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        switch model.section {
+        case .review:
+            if let session = model.session { PhotoInspector(session: session) } else {
+                StateView(kind: .empty("photo", "No page")).background(Primer.canvasDefault)
+            }
+        case .days, .notebook:
+            if let doc = model.days.first(where: { $0.id == model.selectedDayID }) { DayPhotos(doc: doc) } else { Primer.canvasDefault }
+        default:
+            EmptyView()
+        }
+    }
+}
+
+extension Section {
+    /// Sections with the trailing photo pane.
+    var hasPhotoPane: Bool {
+        switch self {
+        case .review, .days, .notebook: true
+        default: false
+        }
     }
 }
 
@@ -84,37 +170,61 @@ struct Sidebar: View {
     @State private var naming = false
     @State private var newName = ""
 
-    private var order: [Section] {
-        [.review, .days, .tasks, .glossary, .importer] + model.notebooks.map { .notebook($0) } + [.settings]
-    }
+    private var order: [Section] { Section.journal + model.notebooks.map { .notebook($0) } + [.settings] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let ready = model.load.isReady
+        let activity = SidebarActivity(model)
+        VStack(alignment: .leading, spacing: 0) {
             Label { Text("Nib") } icon: { NibMark().frame(width: 16, height: 16).accessibilityHidden(true) }
                 .font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault)
                 .padding(.horizontal, 8).padding(.bottom, 12)
-            item(.review, icon: "tray", count: model.load.isReady ? model.reviewPages.count : nil)
-            item(.days, icon: "calendar")
-            item(.tasks, icon: "checklist", count: model.load.isReady ? model.openTaskCount : nil)
-            item(.glossary, icon: "text.alignleft", count: model.load.isReady && !model.suggestions.isEmpty ? model.suggestions.count : nil)
-            item(.importer, icon: "square.and.arrow.down")
+            Button { model.section = .importer } label: {
+                Label("Add Pages", systemImage: "plus").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.primerPrimary)
+            .help("Add Pages ⌘O")
+            if let progress = activity.progress {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(progress).font(Primer.small).foregroundStyle(Primer.fgMuted).lineLimit(1)
+                    if let fraction = activity.fraction { ProgressBar(value: fraction) }
+                }
+                .padding(.horizontal, 2).padding(.top, 10)
+                .accessibilityElement(children: .combine)
+            }
+            GroupHeader(title: "Journal").padding(.horizontal, 8).padding(.top, 18).padding(.bottom, 4)
+            item(.review, icon: "tray", badge: ready && !model.reviewPages.isEmpty ? .attention(model.reviewPages.count) : nil)
+            item(.days, icon: "calendar", badge: ready && !model.days.isEmpty ? .muted("\(model.days.count)", "\(model.days.count) days") : nil)
+            item(.tasks, icon: "checklist", badge: ready && model.openTaskCount > 0 ? .muted("\(model.openTaskCount) open", nil) : nil)
+            item(.glossary, icon: "text.alignleft", badge: ready && !model.suggestions.isEmpty ? .dot(model.suggestions.count) : nil)
             HStack {
-                Text("Notebooks").font(Primer.smallStrong).foregroundStyle(Primer.fgMuted)
+                GroupHeader(title: "Notebooks")
                 Spacer()
                 Button { newName = ""; naming = true } label: { Image(systemName: "plus").font(.system(size: 11, weight: .semibold)) }
                     .buttonStyle(.primerInvisible).help("New Notebook").accessibilityLabel("New notebook")
             }
-            .padding(.horizontal, 8).padding(.top, 16).padding(.bottom, 4)
+            .padding(.leading, 8).padding(.top, 16).padding(.bottom, 2)
             ForEach(model.notebooks) { notebook in
-                item(.notebook(notebook), icon: nil)
+                item(.notebook(notebook), icon: "book.closed", detail: ready ? notebookDetail(notebook) : nil)
             }
             Spacer(minLength: 12)
-            item(.settings, icon: "gearshape")
+            ForEach(activity.status, id: \.text) { line in
+                Button { model.section = .settings; model.settingsTab = .readers } label: {
+                    HStack(spacing: 6) {
+                        StatusDot(color: line.color).scaleEffect(0.75)
+                        Text(line.text).font(Primer.small).foregroundStyle(Primer.fgMuted).lineLimit(1)
+                    }
+                    .padding(.horizontal, 10).frame(height: 20).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Settings › Readers")
+            }
+            item(.settings, icon: "gearshape").padding(.top, activity.status.isEmpty ? 0 : 6)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Primer.canvasSubtle)
+        .background(Primer.canvasSubtle, ignoresSafeAreaEdges: [])
         .focusable()
         .focused($focused)
         .focusEffectDisabled()
@@ -133,31 +243,94 @@ struct Sidebar: View {
         .notebookNamer(isPresented: $naming, name: $newName)
     }
 
-    private func item(_ section: Section, icon: String?, count: Int? = nil) -> some View {
+    /// What a row shows at its trailing edge: amber when it needs you, grey otherwise, a blue dot for suggestions.
+    private enum Badge {
+        case attention(Int)
+        case muted(String, String?)
+        case dot(Int)
+
+        var spoken: String {
+            switch self {
+            case let .attention(n): "\(n) to review"
+            case let .muted(text, spoken): spoken ?? text
+            case let .dot(n): n == 1 ? "1 suggestion" : "\(n) suggestions"
+            }
+        }
+    }
+
+    private func item(_ section: Section, icon: String, badge: Badge? = nil, detail: String? = nil) -> some View {
         let on = model.section == section
+        let shortcut = Section.journal.firstIndex(of: section).map { " ⌘\($0 + 1)" } ?? ""
         return Button { model.section = section; focused = true } label: {
             HStack(spacing: 8) {
-                if let icon {
-                    Image(systemName: icon).frame(width: 16).foregroundStyle(Primer.fgMuted)
-                } else {
-                    Color.clear.frame(width: 16, height: 1)
+                Image(systemName: icon).font(.system(size: 14)).frame(width: 16)
+                    .foregroundStyle(on ? Primer.fgDefault : Primer.fgMuted)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(section.title).font(on ? Primer.bodyStrong : Primer.body).foregroundStyle(Primer.fgDefault)
+                    if let detail { Text(detail).font(Primer.small).foregroundStyle(Primer.fgMuted) }
                 }
-                Text(section.title).font(on ? Primer.bodyStrong : Primer.body).foregroundStyle(Primer.fgDefault)
+                .lineLimit(1)
                 Spacer(minLength: 4)
-                if let count { Counter(value: count) }
+                switch badge {
+                case let .attention(n): Text("\(n)").font(Primer.smallStrong).foregroundStyle(Primer.attentionFg)
+                case let .muted(text, _): Text(text).font(Primer.small).foregroundStyle(Primer.fgMuted)
+                case .dot: Circle().fill(Primer.accentFg).frame(width: 7, height: 7)
+                case nil: EmptyView()
+                }
             }
             .padding(.horizontal, 8)
-            .frame(height: 30)
+            .frame(height: detail == nil ? 28 : 40)
             .background(RoundedRectangle(cornerRadius: Primer.radius).fill(on ? Primer.neutralMuted : .clear))
             .overlay { if on && focused { FocusRing() } }
             .contentShape(Rectangle())
-
         }
         .buttonStyle(.plain)
+        .help(section.title + shortcut)
         .accessibilityFocused($voiceOver, equals: section)
         .accessibilityAddTraits(on ? [.isSelected] : [])
-        .accessibilityValue(count.map { "\($0)" } ?? "")
+        .accessibilityValue(badge?.spoken ?? "")
     }
+
+    /// "Sep – Nov · 21 pages": the months of the notebook's reviewed days and its page count.
+    // ponytail: scans pages and days per notebook on each sidebar draw; cache in AppModel if notebooks multiply.
+    private func notebookDetail(_ notebook: Notebook) -> String {
+        let ids = Set(model.pages.filter { $0.notebookID == notebook.id }.map(\.id))
+        let pages = ids.count == 1 ? "1 page" : "\(ids.count) pages"
+        let dates = model.days.compactMap { doc -> Date? in
+            guard case let .day(d) = doc.kind, doc.pageIDs.contains(where: ids.contains) else { return nil }
+            return DayFormat.date(d)
+        }
+        guard let first = dates.min(), let last = dates.max() else { return pages }
+        let a = first.formatted(.dateTime.month(.abbreviated)), b = last.formatted(.dateTime.month(.abbreviated))
+        return (a == b ? a : "\(a) – \(b)") + " · " + pages
+    }
+}
+
+/// Reading and box placement: the Import batch (`AppModel.readingProgress`) and who is working now.
+struct SidebarActivity {
+    var progress: String?
+    var fraction: Double?
+    var status: [(text: String, color: Color)] = []
+
+    @MainActor init(_ model: AppModel) {
+        if let p = model.readingProgress, p.total > 0 {
+            // "Reading 15 of 19 · boxes 11"; once every page is read, the boxes still being placed.
+            let reading = p.read < p.total ? "Reading \(p.read + 1) of \(p.total)" : "Boxes \(p.located) of \(p.total)"
+            progress = p.read < p.total && p.boxes > 0 ? "\(reading) · boxes \(p.boxes)" : reading
+            fraction = Double(p.read < p.total ? p.read : p.located) / Double(p.total)
+        }
+        status = model.readingWith.map { ("\($0) reading", Primer.accentFg) }
+        if let placing = model.placingWith {
+            // "qwen3-vl:8b-instruct" → "Qwen"
+            let name = String(placing.prefix { $0.isLetter }).capitalized
+            status.append(("\(name.isEmpty ? "Model" : name) placing boxes", Primer.attentionDot))
+        }
+    }
+}
+
+extension Section {
+    /// The Journal group in sidebar order; ⌘1–⌘4.
+    static let journal: [Section] = [.review, .days, .tasks, .glossary]
 }
 
 /// The app icon's nib (`Resources/AppIcon.icon/Assets/nib.svg`): a Reuleaux triangle with rounded corners,
@@ -261,7 +434,7 @@ extension AppModel {
 extension View {
     func windowTitle() -> some View { modifier(WindowTitle()) }
 
-    /// No toolbar backdrop over the detail: it drew an empty grey band above the page. The list column has none either.
+    /// No toolbar backdrop: it drew an empty grey band above the panes.
     func detailToolbar() -> some View { toolbarBackground(.hidden, for: .windowToolbar) }
 }
 

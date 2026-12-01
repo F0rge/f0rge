@@ -62,7 +62,8 @@ for (const width of [390, 320]) {
     const trigger = page.getByRole('button', { name: 'Open menu' })
     await trigger.focus()
     await page.keyboard.press('Enter')
-    const dialog = page.getByRole('dialog', { name: /^DasKasas$/i })
+    // The phone menu is a glass panel named "Menu" (was the drawer titled by the logo, "DasKasas").
+    const dialog = page.getByRole('dialog', { name: 'Menu', exact: true })
     await expect(dialog).toBeVisible()
     const logo = dialog.locator('img')
     await expect(logo).toBeVisible()
@@ -87,7 +88,7 @@ for (const width of [390, 320]) {
     await expect(page.getByRole('banner').getByRole('button', { name: 'Bag, 0 items' })).toBeVisible()
 
     await trigger.click()
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Close menu' }).click()
     await expect(dialog).toBeHidden()
     await expect(trigger).toBeFocused()
   })
@@ -109,10 +110,10 @@ for (const { path, width } of [
 
     if (width === 390) {
       await page.getByRole('button', { name: 'Open menu' }).click()
-      const drawer = page.getByRole('dialog', { name: 'DasKasas' })
+      const drawer = page.getByRole('dialog', { name: 'Menu', exact: true })
       await expect(drawer.locator('img')).toHaveAttribute('src', '/brand/dk-champagne.png')
       await expect(drawer.getByRole('navigation', { name: 'Mobile navigation' })).toBeVisible()
-      await drawer.getByRole('button', { name: 'Close', exact: true }).click()
+      await drawer.getByRole('button', { name: 'Close menu' }).click()
     } else {
       await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible()
     }

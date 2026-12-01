@@ -102,6 +102,48 @@ describe("public product attributes", () => {
 });
 
 describe("shop sub-category", () => {
+  const stone = "firstout-d6343a1f-80eb-491e-9443-d361905c097c";
+  const thera = "firstout-79fd64a4-fe55-42b6-985b-f34950f31c6a";
+  const swank = "firstout-group-1264ca15-15cc-50e6-8bda-9cf667b1f203";
+  const winslet = "firstout-group-f540c58b-6105-5398-958c-a2ecb436ca84";
+  const namesake = "firstout-11111111-1111-4111-8111-111111111111";
+  const seating = "sofas-armchairs";
+  const dining = "dining-room";
+
+  it.each([
+    { handle: stone, title: "Stone Chair", categories: [seating], shelf: "Armchairs", expectedCategories: [], expectedShelf: undefined },
+    { handle: stone, title: "Renamed chair", categories: [seating, "bedroom"], shelf: "Bedroom chairs", expectedCategories: ["bedroom"], expectedShelf: "Bedroom chairs" },
+    { handle: thera, title: "Thera Dining Chair", categories: [dining], shelf: "Dining chairs", expectedCategories: [dining], expectedShelf: undefined },
+    { handle: swank, title: "Swank Chair", categories: [seating], shelf: "Sofas", expectedCategories: [seating], expectedShelf: "Armchairs" },
+    { handle: winslet, title: "Winslet Swivel Chair", categories: [seating], shelf: "Sofas", expectedCategories: [seating], expectedShelf: "Armchairs" },
+    { handle: namesake, title: "Stone Chair", categories: [seating], shelf: "Armchairs", expectedCategories: [seating], expectedShelf: "Armchairs" },
+    { handle: thera, title: "Thera Dining Chair", categories: [dining], shelf: "Benches", expectedCategories: [dining], expectedShelf: "Benches" },
+    { handle: swank, title: "Swank Chair", categories: ["bedroom"], shelf: "Sofas", expectedCategories: ["bedroom"], expectedShelf: "Sofas" },
+    { handle: winslet, title: "Winslet Swivel Chair", categories: [seating], shelf: "Accent chairs", expectedCategories: [seating], expectedShelf: "Accent chairs" },
+  ])("keeps $title available and corrects only its reviewed placement ($categories / $shelf)", async ({
+    handle, title, categories, shelf, expectedCategories, expectedShelf,
+  }) => {
+    const source: StoreProduct = {
+      id: "prod_fixture", handle, title, description: null, status: "published", variants: [variant()],
+      categories: categories.map((name) => ({ id: name, handle: name, name })), metadata: { shop_subcategory: shelf },
+    };
+    const fetchStore = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const { pathname, searchParams } = new URL(String(input));
+      if (pathname === "/store/regions") return Response.json({ regions: [{ id: "reg_fixture", currency_code: "zar" }] });
+      const products = !searchParams.has("handle") || searchParams.get("handle") === handle ? [source] : [];
+      return Response.json({ products, count: products.length });
+    });
+    try {
+      const products = await listStoreProducts();
+      expect(products).toHaveLength(1);
+      const piece = listedPiece(products[0]);
+      expect(piece.categories?.map((category) => category.handle)).toEqual(expectedCategories);
+      expect(piece.subcategory).toBe(expectedShelf);
+      expect(piece.variants[0].availability).toBe("in-stock");
+      expect(await getStoreProduct(piece.href.slice("/product/".length))).toEqual(products[0]);
+    } finally { fetchStore.mockRestore(); }
+  });
+
   it("survives the public projection into the listed piece as trimmed text, and null or junk means none", async () => {
     const handle = (n: number) => `firstout-${String(n).repeat(8)}-1111-4111-8111-111111111111`;
     const values: unknown[] = ["  Dining chairs ", null, "   ", 42, "x".repeat(65), "TV units"];
@@ -313,48 +355,5 @@ describe("listed piece", () => {
       ],
     };
     expect(listedPiece(product).variants.map(({ availability }) => availability)).toEqual([null, "in-stock"]);
-  });
-});
-
-describe("shop catalogue adjustments", () => {
-  const piece = (handle: string, title: string, subcategory: string): StoreProduct => ({
-    id: handle, handle, title, description: null, status: "published",
-    metadata: { shop_subcategory: subcategory },
-    categories: [{ id: "cat_sofas", handle: "sofas-armchairs", name: "Sofas & Armchairs" }],
-    variants: [variant()],
-  });
-
-  it("drops Stone Chair and Thera from the shop, search and product URL, and shelves Swank and Winslet under Armchairs", async () => {
-    const catalogue = [
-      piece("firstout-d6343a1f-80eb-491e-9443-d361905c097c", "Stone Chair", "Armchairs"),
-      piece("firstout-79fd64a4-fe55-42b6-985b-f34950f31c6a", "Thera Dining Chair", "Dining chairs"),
-      piece("firstout-group-1264ca15-15cc-50e6-8bda-9cf667b1f203", "Swank Chair", "Sofas"),
-      piece("firstout-group-f540c58b-6105-5398-958c-a2ecb436ca84", "Winslet Swivel Chair", "Sofas"),
-      piece("firstout-group-d61c4b39-c9bc-5bbb-8997-f66d71f8dbb5", "Kidman Corner Sofa", "Sofas"),
-    ];
-    const fetchStore = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = new URL(String(input));
-      if (url.pathname === "/store/regions") return Response.json({ regions: [{ id: "reg_fixture", currency_code: "zar" }] });
-      const handle = url.searchParams.get("handle");
-      const products = handle ? catalogue.filter((product) => product.handle === handle) : catalogue;
-      return Response.json({ products, count: products.length });
-    });
-
-    try {
-      await expect(listStoreProducts()).resolves.toMatchObject([
-        { title: "Swank Chair" }, { title: "Winslet Swivel Chair" }, { title: "Kidman Corner Sofa" },
-      ]);
-      const listed = (await listStoreProducts()).map(listedPiece);
-      expect(listed.map(({ title, subcategory }) => [title, subcategory])).toEqual([
-        ["Swank Chair", "Armchairs"],
-        ["Winslet Swivel Chair", "Armchairs"],
-        ["Kidman Corner Sofa", "Sofas"],
-      ]);
-      await expect(getStoreProduct("d6343a1f-80eb-491e-9443-d361905c097c")).resolves.toBeNull();
-      await expect(getStoreProduct("79fd64a4-fe55-42b6-985b-f34950f31c6a")).resolves.toBeNull();
-      await expect(getStoreProduct("firstout-group-d61c4b39-c9bc-5bbb-8997-f66d71f8dbb5")).resolves.toMatchObject({ title: "Kidman Corner Sofa" });
-    } finally {
-      fetchStore.mockRestore();
-    }
   });
 });
