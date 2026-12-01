@@ -364,3 +364,70 @@ test('the tint follows client navigation and content changes without a scroll', 
   await expect(header(page)).toHaveAttribute('data-under', 'light')
   expect(await page.evaluate(() => scrollY)).toBe(y)
 })
+
+/**
+ * Production renders Sign in / Sign up after hydration, once Clerk loads; the local fixture has no Clerk. This adds the
+ * same two kit ghost buttons (class `header-auth`, as HeaderAuth renders them) to the header's auth slot after load.
+ */
+async function lateAuth(page: Page, labels = ['Sign in', 'Sign up']) {
+  await page.evaluate((labels) => new Promise<void>((done) => setTimeout(() => {
+    const kit = document.querySelector('[data-glass-menu]')!.className.split(' ')
+      .filter((name) => !name.startsWith('glass-') && name !== 'size-9').concat('h-8', 'gap-1.5', 'px-2.5', 'header-auth').join(' ')
+    for (const label of labels) {
+      const button = Object.assign(document.createElement('button'), { type: 'button', className: kit, textContent: label })
+      button.dataset.slot = 'button'
+      document.querySelector('.glass-auth')!.append(button)
+    }
+    done()
+  }, 300)), labels)
+  await frames(page, 3)
+}
+/** Every visible control in the header row: no two overlap, and each lies inside the glass shape. */
+const layoutProblems = (page: Page) => page.evaluate(() => {
+  const shape = document.querySelector('[data-glass-shape]')!.getBoundingClientRect()
+  const controls = [...document.querySelectorAll<HTMLElement>('.glass-row a, .glass-row button')].filter((el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden')
+    .map((el) => ({ name: el.getAttribute('aria-label') || el.textContent!.trim(), box: el.getBoundingClientRect() }))
+    .sort((a, b) => a.box.left - b.box.left)
+  const problems: string[] = []
+  controls.forEach(({ name, box }, i) => {
+    if (box.left < shape.left - 0.5 || box.right > shape.right + 0.5) problems.push(`${name} outside the glass (${box.left.toFixed(1)}–${box.right.toFixed(1)} vs ${shape.left.toFixed(1)}–${shape.right.toFixed(1)})`)
+    const next = controls[i + 1]
+    if (next && next.box.left < box.right - 0.5) problems.push(`${name} (${box.left.toFixed(1)}–${box.right.toFixed(1)}) overlaps ${next.name} (${next.box.left.toFixed(1)}–${next.box.right.toFixed(1)})`)
+  })
+  return problems
+})
+
+for (const width of [1024, 1280, 1440, 1792]) {
+  test(`at ${width}px sign-in buttons that render after load still fit the bar and the pill`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/shop/dining-room')
+    await expect.poll(() => header(page).evaluate((el) => (el as HTMLElement).style.getPropertyValue('--pill-w'))).toMatch(/px$/)
+    await lateAuth(page)
+    expect(await layoutProblems(page)).toEqual([])
+    await scrollAndSettle(page, (await stickAt(page)) + 150)
+    expect(await layoutProblems(page)).toEqual([])
+    // Either both sign-in buttons show, or (when even the widest pill cannot hold them) the header drops them for the Account link.
+    const shown = await page.locator('.glass-auth .header-auth').evaluateAll((els) => els.filter((el) => el.getClientRects().length).length)
+    expect([0, 2]).toContain(shown)
+    await expect(page.getByRole('banner').getByRole('link', { name: 'Account', exact: true })).toBeVisible()
+  })
+}
+
+test('sign-in buttons too wide for even the widest pill give way to the Account link, in the bar and the pill', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 })
+  await page.goto('/shop/dining-room')
+  await expect.poll(() => header(page).evaluate((el) => (el as HTMLElement).style.getPropertyValue('--pill-w'))).toMatch(/px$/)
+  // Longer labels than HeaderAuth's stand in for anything that widens the group (a larger font, a translation).
+  await lateAuth(page, ['Sign in to DasKasas', 'Create an account'])
+  await expect(header(page)).toHaveAttribute('data-compact', '')
+  await expect(page.locator('.glass-auth .header-auth').first()).toBeHidden()
+  await expect(page.getByRole('banner').getByRole('link', { name: 'Account', exact: true })).toBeVisible()
+  expect(await layoutProblems(page)).toEqual([])
+  await scrollAndSettle(page, (await stickAt(page)) + 150)
+  expect(await layoutProblems(page)).toEqual([])
+  // A wider window has room again: the buttons come back.
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(header(page)).not.toHaveAttribute('data-compact', '')
+  await expect(page.locator('.glass-auth .header-auth').first()).toBeVisible()
+  expect(await layoutProblems(page)).toEqual([])
+})

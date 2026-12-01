@@ -104,6 +104,8 @@
 .glass-lens::before { opacity: 1; }
 .glass-lens[data-on] { opacity: 1; }
 /* HeaderAuth's buttons (Sign in, Sign up, Sign out) as glass capsules; Sign up gets the brass ring. */
+/* When the widest pill cannot hold them (use-glass-morph sets data-compact), they give way to the Account link. */
+.glass-header[data-compact] .glass-auth .header-auth { display: none; }
 .glass-auth .header-auth, .glass-menu-auth .header-auth { height: 44px; padding: 0 14px; border-radius: 999px; font-size: 14px; }
 .glass-auth button.header-auth + button.header-auth { margin-left: 2px; box-shadow: inset 0 0 0 .5px var(--brass-hair), inset 0 0 0 1px rgb(149 107 51 / .12); }
 .glass-icon:focus-visible, .header-auth:focus-visible { border-color: transparent; }

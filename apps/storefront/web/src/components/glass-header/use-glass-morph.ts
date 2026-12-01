@@ -40,15 +40,27 @@ export function useGlassMorph(headerRef: RefObject<HTMLElement | null>, stripRef
       const style = getComputedStyle(header!);
       const viewport = document.documentElement.clientWidth; // without a classic scrollbar, unlike 100vw
       const box = header!.getBoundingClientRect();
-      const lefts = [...row.querySelectorAll(".glass-slide-l")].filter(visible); // the logo is hidden on the 404 page
-      const first = lefts[0] ?? end, last = lefts.at(-1) ?? end;
-      const start = at(first).left - parseFloat(getComputedStyle(first).marginLeft);
-      const leftEnd = at(last).right;
-      const { left: endStart, right: endEnd } = at(end);
       const padL = px(style, "--pad-l"), padR = px(style, "--pad-r"), endGap = px(style, "--end-gap");
+      // The widest the pill (and the bar's row) can be: the viewport minus its side gutters.
       const available = box.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-      // Phone and tablet: a fixed pill up to 600px. Desktop: the pill hugs its content, the end group endGap past the links.
-      const pillWidth = Math.min(available, endGap ? padL + (leftEnd - start) + 4 + endGap + (endEnd - endStart) + padR : 600);
+      const read = () => {
+        const lefts = [...row.querySelectorAll(".glass-slide-l")].filter(visible); // the logo is hidden on the 404 page
+        const first = lefts[0] ?? end, last = lefts.at(-1) ?? end;
+        const start = at(first).left - parseFloat(getComputedStyle(first).marginLeft);
+        const { left: endStart, right: endEnd } = at(end);
+        // Desktop pill: insets + logo and links + row gap + endGap + the end group (Account, sign-in buttons, bag).
+        return { start, endEnd, needed: padL + (at(last).right - start) + 4 + endGap + (endEnd - endStart) + padR };
+      };
+      // Decide with the sign-in buttons showing. If even the widest pill cannot hold them (desktop only, where they
+      // show), drop them for this width: the Account link leads to sign-in. Same in the bar, so scrolling never reflows.
+      header!.removeAttribute("data-compact");
+      let { start, endEnd, needed } = read();
+      if (endGap && needed > available && row.querySelector(".glass-auth .header-auth")) {
+        header!.setAttribute("data-compact", "");
+        ({ start, endEnd, needed } = read());
+      }
+      // Phone and tablet: a fixed pill up to 600px. Desktop: the pill hugs its content.
+      const pillWidth = Math.min(available, endGap ? needed : 600);
       const pillLeft = box.left + (box.width - pillWidth) / 2;
       header!.style.setProperty("--glass-vw", `${viewport}px`);
       header!.style.setProperty("--pill-w", `${pillWidth}px`);
@@ -99,9 +111,11 @@ export function useGlassMorph(headerRef: RefObject<HTMLElement | null>, stripRef
 
     measure();
     apply(target(), true);
+    // Re-measure whenever the viewport or either group changes size: Clerk renders Sign in / Sign up after hydration,
+    // and the row's own box never changes (it keeps the bar layout), so watching it alone misses them. ResizeObserver
+    // already delivers once per frame, after layout and before paint, so this is coalesced and never paints stale.
     const resized = new ResizeObserver(() => { measure(); apply(shown < 0 ? target() : shown, true); });
-    resized.observe(header);
-    resized.observe(row);
+    for (const el of [header, row, end, ...row.querySelectorAll(".glass-slide-l")]) resized.observe(el);
     const contentChanged = new ResizeObserver(() => retint.current());
     if (main) contentChanged.observe(main);
     addEventListener("scroll", schedule, { passive: true });
