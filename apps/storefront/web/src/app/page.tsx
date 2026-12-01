@@ -139,7 +139,7 @@ const faqs: { question: string; answer: ReactNode; returnPolicy?: true }[] = [
 
 function VisitShowroom() {
   return <section data-reveal id="visit" aria-labelledby="visit-title" className="mx-auto max-w-[1400px] px-4 py-16 md:px-6 md:py-24">
-    <div className="grid gap-10 overflow-hidden rounded-xl border bg-primary p-8 text-primary-foreground md:grid-cols-2 md:p-12">
+    <div className="grid gap-10 overflow-hidden rounded-xl border bg-primary p-8 text-primary-foreground md:grid-cols-2 md:p-12" data-glass-dark>
       <div className="space-y-4">
         <h2 id="visit-title" className="text-3xl font-bold tracking-tighter md:text-4xl">Visit the showroom</h2>
         <p className="md:text-lg">See the pieces in person at {SHOWROOM.name}. {SHOWROOM.note}</p>

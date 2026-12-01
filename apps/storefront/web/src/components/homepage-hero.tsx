@@ -45,7 +45,7 @@ function HeroIntro() {
       <p>Shop sofas, armchairs, dining tables and bedroom furniture online.</p>
     </div>
     <div className={styles.actions}>
-      <Link href="/shop" className={styles.action}>
+      <Link href="/shop" className={styles.action} data-glass-dark>
         <span className={styles.actionLabel}>Shop all<span className={styles.actionMark} aria-hidden="true">↗</span></span>
         <ActionPhoto src="/merchandising/homepage/delphine-detail.webp" />
       </Link>

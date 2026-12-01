@@ -116,7 +116,7 @@ export function ShopListing({ pieces, categoryId, categoryName, shopAll, heading
     : categoryId;
 
   return <>
-    <section aria-labelledby="listing-title" className="bg-primary text-primary-foreground">
+    <section aria-labelledby="listing-title" className="bg-primary text-primary-foreground" data-glass-dark>
       <div className="mx-auto max-w-7xl px-4 pt-3.5 pb-1.5 sm:px-6 lg:flex lg:items-center lg:justify-between lg:px-8 lg:py-16">
         <div className="flex flex-wrap items-baseline gap-x-3 lg:block">
           <h1 id="listing-title" tabIndex={-1} className="text-2xl leading-tight font-bold tracking-tight lg:text-4xl">{heading}</h1>
