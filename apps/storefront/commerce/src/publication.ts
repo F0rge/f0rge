@@ -1,7 +1,7 @@
 import type { MedusaContainer } from "@medusajs/framework/types";
 import { ContainerRegistrationKeys, MedusaError, ProductStatus } from "@medusajs/framework/utils";
 import { isIP } from "node:net";
-import { catalogueAdjustment } from "./catalogue-adjustments";
+import { isWithdrawnProduct } from "./catalogue-adjustments";
 
 export const CURATED_PRODUCT_METADATA_KEY = "firstout_curated_catalogue";
 
@@ -20,7 +20,6 @@ export type PublicationVariant = {
 export type PublicationProduct = {
   id: string;
   external_id?: string | null;
-  handle?: string | null;
   title?: string | null;
   description?: string | null;
   status?: string;
@@ -89,6 +88,7 @@ function variantHasAvailability(variant: PublicationVariant): boolean {
 export function publicationProblems(
   product: PublicationProduct, variant: PublicationVariant, channelId?: string | null, allowSoldOut = false,
 ): string[] {
+  if (isWithdrawnProduct(product.external_id)) return ["product is withdrawn from the shop"];
   const problems: string[] = [];
   if (product.status !== ProductStatus.PUBLISHED) problems.push("product is not published");
   if (channelId && !product.sales_channels?.some((channel) => channel.id === channelId)) problems.push("product is not in the cart sales channel");
@@ -113,7 +113,7 @@ export function publicationProblems(
 const publicationFields = [
   "id", "sku", "metadata", "material", "length", "width", "height", "options.value", "options.option.title",
   "prices.amount", "prices.currency_code", "images.url",
-  "product.id", "product.external_id", "product.handle", "product.title", "product.description", "product.status",
+  "product.id", "product.external_id", "product.title", "product.description", "product.status",
   "product.metadata", "product.material", "product.length", "product.width", "product.height",
   "product.options.title", "product.images.url", "product.sales_channels.id",
 ];
@@ -179,9 +179,6 @@ export async function assertVariantsPurchasable(
   for (const id of variantIds) {
     const variant = found.get(id);
     if (!variant?.product) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `Variant ${id} is unavailable`);
-    if (catalogueAdjustment(variant.product) === "withdraw") {
-      throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "This piece is no longer available in the shop.");
-    }
     if (!variant.product.external_id?.startsWith("firstout-")) {
       if (variant.product.status !== ProductStatus.PUBLISHED ||
           (channelId && !variant.product.sales_channels?.some(({ id }) => id === channelId))) {
@@ -215,7 +212,7 @@ export async function assertPublishedProductComplete(container: MedusaContainer,
   const { data } = await query.graph({
     entity: "product", filters: { id: productId },
     fields: [
-      "id", "external_id", "handle", "title", "description", "status", "metadata", "material", "length", "width", "height",
+      "id", "external_id", "title", "description", "status", "metadata", "material", "length", "width", "height",
       "options.title", "images.url", "sales_channels.id",
       "variants.id", "variants.sku", "variants.metadata", "variants.material", "variants.length",
       "variants.width", "variants.height", "variants.options.value", "variants.options.option.title",
@@ -224,9 +221,6 @@ export async function assertPublishedProductComplete(container: MedusaContainer,
   });
   const product = data[0] as PublicationProduct & { variants?: PublicationVariant[] } | undefined;
   if (!product || !product.external_id?.startsWith("firstout-") || product.status !== ProductStatus.PUBLISHED) return;
-  if (catalogueAdjustment(product) === "withdraw") {
-    throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "This piece is withdrawn from the shop.");
-  }
   if (!product.variants?.length) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "Published product has no variants");
   const allowSoldOut = product.metadata?.[CURATED_PRODUCT_METADATA_KEY] === true &&
     (product.variants.some(variantHasAvailability) || product.variants.every((variant) => {

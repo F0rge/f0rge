@@ -3,6 +3,8 @@ import { authenticate, defineMiddlewares, type MedusaNextFunction, type MedusaRe
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
 import { verifiedStorefrontCustomer } from "../storefront-order-claims";
 
+const privateStoreRoute = /^\/store\/(?:carts|payment-collections|orders|customers|storefront-alerts|stock-alerts)(?:\/|$)/i;
+
 function normalizedPath(req: MedusaRequest): string | null {
   let path = (req.originalUrl || req.path || "").split("?", 1)[0];
   try {
@@ -148,7 +150,7 @@ export async function requireStorefrontBff(req: MedusaRequest, res: MedusaRespon
     return;
   }
   const lowerPath = path.toLowerCase();
-  const protectedStoreRoute = /^\/store\/(?:carts|orders|customers|storefront-alerts|stock-alerts)(?:\/|$)/i.test(path) ||
+  const protectedStoreRoute = privateStoreRoute.test(path) ||
     /^\/auth\/customer\/storefront-clerk(?:\/|$)/i.test(path);
   if (!protectedStoreRoute) {
     next();
@@ -209,7 +211,7 @@ export default defineMiddlewares({ routes: [{
   matcher: "/store/*",
   middlewares: [(req, res, next) => {
     const path = normalizedPath(req);
-    if (path && /^\/store\/(?:carts|orders|customers|storefront-alerts|stock-alerts)(?:\/|$)/i.test(path)) {
+    if (path && privateStoreRoute.test(path)) {
       res.setHeader("Cache-Control", "private, no-store, max-age=0");
       res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
     }

@@ -1,30 +1,44 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { planShopCatalogueAdjustments } from "./catalogue-adjustments";
+import type { MedusaContainer } from "@medusajs/framework/types";
+import { Modules } from "@medusajs/framework/utils";
+import { updateProductsWorkflow } from "@medusajs/medusa/core-flows";
+import { catalogueProductUpdate } from "./catalogue-adjustments";
+import { applyCatalogueAdjustments } from "./scripts/bootstrap-storefront";
 
-test("the storefront uses the same catalogue adjustment list as commerce", () => {
-  const commerce = readFileSync(join(__dirname, "catalogue-adjustments.ts"), "utf8");
-  const web = readFileSync(join(__dirname, "../../web/src/lib/catalogue-adjustments.ts"), "utf8");
-  expect(web).toBe(commerce);
-});
+jest.mock("@medusajs/medusa/core-flows", () => ({ updateProductsWorkflow: jest.fn() }));
 
-test("plans a recoverable draft for Stone Chair and Thera, and an Armchairs shelf for Swank and Winslet", () => {
-  const changes = planShopCatalogueAdjustments([
-    { id: "prod_stone", title: "Stone Chair", handle: "firstout-d6343a1f-80eb-491e-9443-d361905c097c", status: "published", collection_id: "pcol_sale", metadata: { shop_subcategory: "Armchairs" } },
-    { id: "prod_thera", title: "  Thera Dining Chair  ", handle: "other", external_id: "firstout-79fd64a4-fe55-42b6-985b-f34950f31c6a", status: "published", metadata: {} },
-    { id: "prod_swank", title: "Swank Chair", handle: "firstout-group-1264ca15-15cc-50e6-8bda-9cf667b1f203", status: "published", metadata: { shop_subcategory: "Sofas" } },
-    { id: "prod_winslet", title: "Renamed by staff", external_id: "FIRSTOUT-GROUP-F540C58B-6105-5398-958C-A2ECB436CA84", status: "published", metadata: { shop_subcategory: "Sofas" } },
-    { id: "prod_kidman", title: "Kidman Corner Sofa", handle: "firstout-group-d61c4b39-c9bc-5bbb-8997-f66d71f8dbb5", status: "published", metadata: { shop_subcategory: "Sofas" } },
-    { id: "prod_done_stone", title: "Stone Chair", status: "draft", collection_id: null },
-    { id: "prod_done_swank", title: "Swank Chair", status: "published", metadata: { shop_subcategory: " Armchairs " } },
+test("release reconciles only the four Firstout identities and performs no writes on replay", async () => {
+  const product = (id: string, title: string, external_id: string) => ({
+    id, title, external_id, handle: id, status: "published", collection_id: "sale" as string | null,
+    metadata: { shop_subcategory: "Sofas", staff_note: "keep" },
+  });
+  const stone = product("s", "Renamed chair", "firstout-d6343a1f-80eb-491e-9443-d361905c097c");
+  const thera = product("t", "Thera Dining Chair", "firstout-79fd64a4-fe55-42b6-985b-f34950f31c6a");
+  const swank = product("a", "Swank Chair", "firstout-group-1264ca15-15cc-50e6-8bda-9cf667b1f203");
+  const winslet = product("w", "Winslet Swivel Chair", "firstout-group-f540c58b-6105-5398-958c-a2ecb436ca84");
+  const namesake = { ...product("n", "Stone Chair", "firstout-other"), handle: stone.external_id };
+  const rows = [stone, thera, swank, winslet, namesake];
+  const graph = jest.fn(async ({ filters }: { filters: { external_id: string[] } }) => ({
+    data: rows.filter((row) => filters.external_id.includes(row.external_id)),
+  }));
+  type Update = NonNullable<ReturnType<typeof catalogueProductUpdate>>;
+  const run = jest.fn(async ({ input }: { input: { selector: { id: string }; update: Update } }) => {
+    const row = rows.find((item) => item.id === input.selector.id)!;
+    if (input.update.metadata) Object.assign(row.metadata, input.update.metadata);
+    else Object.assign(row, input.update);
+  });
+  (updateProductsWorkflow as unknown as jest.Mock).mockReturnValue({ run });
+  const execute = async (_key: string, work: () => Promise<void>) => work();
+  const container = { resolve: (key: string) => key === Modules.LOCKING ? { execute } : { graph } } as unknown as MedusaContainer;
+
+  await applyCatalogueAdjustments(container);
+  expect(run.mock.calls.map(([{ input }]) => input)).toEqual([
+    { selector: { id: stone.id }, update: { status: "draft", collection_id: null } },
+    { selector: { id: thera.id }, update: { status: "draft", collection_id: null } },
+    { selector: { id: swank.id }, update: { metadata: { shop_subcategory: "Armchairs" } } },
+    { selector: { id: winslet.id }, update: { metadata: { shop_subcategory: "Armchairs" } } },
   ]);
-
-  expect(changes).toEqual([
-    { id: "prod_stone", title: "Stone Chair", handle: "firstout-d6343a1f-80eb-491e-9443-d361905c097c", action: "withdraw", already: false, detail: "status published, collection pcol_sale → draft, no collection" },
-    { id: "prod_thera", title: "Thera Dining Chair", handle: "other", action: "withdraw", already: false, detail: "status published → draft, no collection" },
-    { id: "prod_swank", title: "Swank Chair", handle: "firstout-group-1264ca15-15cc-50e6-8bda-9cf667b1f203", action: "armchairs", already: false, detail: "shelf Sofas → Armchairs" },
-    { id: "prod_winslet", title: "Renamed by staff", handle: "FIRSTOUT-GROUP-F540C58B-6105-5398-958C-A2ECB436CA84", action: "armchairs", already: false, detail: "shelf Sofas → Armchairs" },
-    { id: "prod_done_stone", title: "Stone Chair", handle: null, action: "withdraw", already: true, detail: "already a draft with no collection" },
-    { id: "prod_done_swank", title: "Swank Chair", handle: null, action: "armchairs", already: true, detail: "already on the Armchairs shelf" },
-  ]);
+  expect(catalogueProductUpdate(namesake)).toBeNull();
+  expect(rows.every((row) => row.metadata.staff_note === "keep")).toBe(true);
+  await applyCatalogueAdjustments(container);
+  expect(run).toHaveBeenCalledTimes(4);
 });

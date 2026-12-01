@@ -28,6 +28,7 @@ import {
   operationalCheckoutBlock,
 } from "./storefront-commerce-exceptions";
 import { clearCheckoutShippingWorkflow } from "./storefront-checkout-shipping";
+import { isWithdrawnProduct } from "./catalogue-adjustments";
 import { sellRuleProblem } from "./publication";
 
 type CartLine = { id: string; variant_id: string | null; quantity: number; unit_price: number; metadata?: Record<string, unknown> | null };
@@ -40,6 +41,7 @@ type Cart = {
 };
 type Variant = {
   id: string;
+  product?: { external_id?: string | null } | null;
   metadata: Record<string, unknown> | null;
   inventory_items?: { inventory_item_id: string }[];
   prices?: { amount: number; currency_code: string }[];
@@ -232,7 +234,7 @@ export function checkoutChanges(cart: Cart, variants: Variant[], nowMs: number, 
       continue;
     }
     const variant = line.variant_id ? byId.get(line.variant_id) : undefined;
-    if (!variant || variant.inventory_items?.length !== 1) {
+    if (!variant || isWithdrawnProduct(variant.product?.external_id) || variant.inventory_items?.length !== 1) {
       changes.push("A piece in your bag is no longer available.");
       continue;
     }
@@ -287,7 +289,7 @@ async function retrieveVariants(container: MedusaContainer, cart: Cart): Promise
   if (!ids.length) return [];
   const query = container.resolve(ContainerRegistrationKeys.QUERY);
   const { data } = await query.graph({
-    entity: "product_variant", fields: ["id", "metadata", "inventory_items.inventory_item_id", "prices.amount", "prices.currency_code"],
+    entity: "product_variant", fields: ["id", "metadata", "product.external_id", "inventory_items.inventory_item_id", "prices.amount", "prices.currency_code"],
     filters: { id: ids },
   });
   return data as Variant[];

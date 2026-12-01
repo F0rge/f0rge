@@ -6,7 +6,6 @@ import { materialSample } from "./material-samples";
 import { selectedImages, variantChoices } from "./product-variants";
 import { cardAxes, legacyFinishAxis, type CardAxis } from "./card-options";
 import { coversMinimum, sellCount, sellRules, type SellRules } from "./sell-rules";
-import { ARMCHAIRS_SUBCATEGORY, catalogueAdjustment } from "./catalogue-adjustments";
 
 type MedusaRegion = { id: string; currency_code: string };
 export type MedusaImage = { id: string; url: string };
@@ -234,7 +233,6 @@ export function listShopProducts(): Promise<StoreProduct[]> {
 
 function isPublicProduct(product: StoreProduct): boolean {
   return /^firstout-(group-)?[0-9a-f-]{36}$/i.test(product.handle) &&
-    catalogueAdjustment(product) !== "withdraw" &&
     (product.status == null || product.status === "published") && product.variants.length > 0;
 }
 
@@ -353,9 +351,7 @@ export function listedPiece(product: StoreProduct): ListedPiece {
     price: lowestPricedVariant(product.variants)?.calculated_price?.calculated_amount ?? null,
     priceLabel: fromPrice(product),
     justArrived: !!product.tags?.some(({ value }) => value === "just-arrived"),
-    subcategory: catalogueAdjustment(product) === "armchairs"
-      ? ARMCHAIRS_SUBCATEGORY
-      : shopSubcategory(product.metadata?.shop_subcategory),
+    subcategory: shopSubcategory(product.metadata?.shop_subcategory),
     optionAxes, variants,
   };
 }

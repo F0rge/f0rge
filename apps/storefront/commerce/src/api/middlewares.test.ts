@@ -89,9 +89,11 @@ describe("storefront BFF cart ownership", () => {
     expect(call.graph).not.toHaveBeenCalled();
   });
 
-  it("protects order and customer native APIs even when their paths are encoded", async () => {
+  it("protects native customer, cart, and payment APIs", async () => {
     for (const path of [
       "/store/orders",
+      "/store/payment-collections",
+      "/store/payment-collections/paycol_test/payment-sessions",
       "/store/orders%2forder_test",
       "/store/stock-alerts",
       "/store/stock-alerts/confirm",

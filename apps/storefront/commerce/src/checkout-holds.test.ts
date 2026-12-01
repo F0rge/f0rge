@@ -35,6 +35,12 @@ test("checkout accepts recent matching price and rejects stale, missing or chang
     .toContain("Choose a valid quantity for every piece.");
 });
 
+test("a withdrawn product in an existing bag cannot proceed to payment while its variant is still stocked", () => {
+  const product = { external_id: "firstout-79fd64a4-fe55-42b6-985b-f34950f31c6a" };
+  expect(checkoutChanges(cart, [{ ...variant, product }], now, 5 * 60_000))
+    .toEqual(["A piece in your bag is no longer available."]);
+});
+
 test("checkout accepts more than 99 units of a SKU when physical stock covers the request", () => {
   const manyItems = { ...cart, items: [{ ...cart.items[0], quantity: 105 }] };
   const manyStock = { ...variant, metadata: { ...variant.metadata, source_available_quantity: 105 } };
