@@ -16,6 +16,7 @@ import {
 } from "./catalogue-collections";
 import { medusaPrice, parseOpsProducts, pendingCommitments, projectAvailableQuantity, shouldApplyRevision, type OpsProduct, type OpsProductsResponse } from "./ops-contract";
 import { CURATED_PRODUCT_METADATA_KEY } from "./publication";
+import { catalogueShelf, isWithdrawnProduct } from "./catalogue-adjustments";
 
 type CommerceVariant = {
   id: string; sku: string | null; allow_backorder?: boolean; metadata: Record<string, unknown> | null;
@@ -75,6 +76,7 @@ export function groupOpsProducts(source: OpsProduct[]): SourceGroup[] {
 
 export function catalogueExternalIds(source: OpsProduct[], curated = false): string[] {
   return groupOpsProducts(source)
+    .filter(({ externalId }) => !isWithdrawnProduct(externalId))
     .filter(({ rows }) => curated
       ? rows.some(isCatalogueRow) || rows.every(hasReviewedAlertGallery)
       : rows.every(isCatalogueRow))
@@ -623,7 +625,9 @@ export async function syncFirstoutMerchandising(container: MedusaContainer, sour
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER);
   const all = groupOpsProducts(source);
   const groups = all.filter((group) => group.rows[0].shop_category);
-  const shelved = all.filter((group) => group.rows[0].shop_subcategory !== undefined);
+  const shelved = all.map((group) => ({
+    externalId: group.externalId, subcategory: catalogueShelf(group.externalId, group.rows[0].shop_subcategory),
+  })).filter((group) => group.subcategory !== undefined);
   if (!groups.length && !shelved.length) return;
   const { data } = await query.graph({ entity: "product", fields: ["id", "external_id", "title", "metadata", "categories.id"] });
   const products = new Map((data as MerchandisedProduct[])
@@ -634,7 +638,7 @@ export async function syncFirstoutMerchandising(container: MedusaContainer, sour
   // source revision. A missing key and null both mean "none". Best effort per product.
   for (const group of shelved) {
     const product = products.get(group.externalId);
-    const subcategory = group.rows[0].shop_subcategory ?? null;
+    const subcategory = group.subcategory ?? null;
     if (!product || (product.metadata?.[SHOP_SUBCATEGORY_METADATA_KEY] ?? null) === subcategory) continue;
     try {
       // Metadata merges in Medusa, so only this key is written.

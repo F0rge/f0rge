@@ -2,6 +2,7 @@ import { ProductStatus } from "@medusajs/framework/utils";
 import { assertPublishedProductComplete, assertVariantsPurchasable, basketVariantTotals, CURATED_PRODUCT_METADATA_KEY, publicationProblems, type PublicationProduct, type PublicationVariant } from "./publication";
 import type { MedusaContainer } from "@medusajs/framework/types";
 import { publicFileBackendUrl } from "./file-storage-url";
+import { findAlertVariant } from "./stock-alert-variant";
 
 const photos = ["https://images.example.com/sand-1.jpg", "https://images.example.com/sand-2.jpg", "https://images.example.com/sand-3.jpg"];
 const product: PublicationProduct = {
@@ -112,6 +113,25 @@ test("rejects a published Firstout product with no price and no stock", async ()
   });
   const container = { resolve: () => ({ graph }) } as unknown as MedusaContainer;
   await expect(assertPublishedProductComplete(container, product.id)).rejects.toThrow("cannot be published");
+});
+
+test("a withdrawn piece cannot be added to the bag or published again", async () => {
+  const stone = { ...product, title: "Renamed in Admin", external_id: "firstout-d6343a1f-80eb-491e-9443-d361905c097c" };
+  const graph = jest.fn()
+    .mockResolvedValueOnce({ data: [{ ...variant, product: stone }] })
+    .mockResolvedValueOnce({ data: [{ ...stone, variants: [variant] }] });
+  const container = { resolve: () => ({ graph }) } as unknown as MedusaContainer;
+  await expect(assertVariantsPurchasable(container, [variant.id], "sc_1")).rejects.toThrow("withdrawn from the shop");
+  await expect(assertPublishedProductComplete(container, stone.id)).rejects.toThrow("withdrawn from the shop");
+});
+
+test("an otherwise public variant of a withdrawn chair is ineligible for stock alerts", async () => {
+  const identity = "firstout-79fd64a4-fe55-42b6-985b-f34950f31c6a";
+  const thera = { ...product, handle: identity, external_id: identity, sales_channels: [{ id: "sc_1", name: "DasKasas" }] };
+  const graph = jest.fn().mockResolvedValue({ data: [{ ...variant, product: thera }] });
+  const container = { resolve: () => ({ graph }) } as unknown as MedusaContainer;
+  await expect(findAlertVariant(container, { variantId: variant.id })).resolves.toBeNull();
+  expect(graph).toHaveBeenCalledWith(expect.objectContaining({ fields: expect.arrayContaining(["product.external_id"]) }));
 });
 
 test("cart completion rejects a variant that was removed from its sales channel", async () => {

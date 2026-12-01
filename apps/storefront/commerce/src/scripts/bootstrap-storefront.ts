@@ -1,4 +1,4 @@
-import type { ExecArgs } from "@medusajs/framework/types";
+import type { ExecArgs, MedusaContainer } from "@medusajs/framework/types";
 import { ContainerRegistrationKeys, MedusaError, Modules } from "@medusajs/framework/utils";
 import {
   createApiKeysWorkflow,
@@ -14,16 +14,35 @@ import {
   updateTaxRatesWorkflow,
   linkSalesChannelsToApiKeyWorkflow,
   linkSalesChannelsToStockLocationWorkflow,
+  updateProductsWorkflow,
   updateRegionsWorkflow,
   updateApiKeysWorkflow,
   updateSalesChannelsWorkflow,
   updateStoresWorkflow,
 } from "@medusajs/medusa/core-flows";
+import { adjustedCatalogueIds, catalogueProductUpdate } from "../catalogue-adjustments";
 import { ensureStorefrontCategories } from "../catalogue-collections";
 import { deliveryZones } from "../delivery-zones";
 import { testPaymentEnabled } from "../test-payment-config";
 import { paystackPaymentEnabled, PAYSTACK_PAYMENT_PROVIDER_ID } from "../paystack-payment-config";
 import { southAfricaVatRate } from "../vat-config";
+
+// Use the same lock order as syncFirstout so a previous sync or checkout cannot
+// interleave these updates. Fresh databases legitimately contain none of these IDs.
+export async function applyCatalogueAdjustments(container: MedusaContainer) {
+  const locking = container.resolve(Modules.LOCKING);
+  await locking.execute("storefront:catalogue-sync", async () => locking.execute("storefront:inventory", async () => {
+    const query = container.resolve(ContainerRegistrationKeys.QUERY);
+    const { data } = await query.graph({
+      entity: "product", filters: { external_id: adjustedCatalogueIds },
+      fields: ["id", "external_id", "status", "collection_id", "metadata"],
+    });
+    for (const product of data) {
+      const update = catalogueProductUpdate(product);
+      if (update) await updateProductsWorkflow(container).run({ input: { selector: { id: product.id }, update } });
+    }
+  }, { timeout: 120 }), { timeout: 120 });
+}
 
 // Adapted from Medusa DTC starter e3a237c initial-data-seed.ts; no demo apparel.
 export default async function bootstrapStorefront({ container }: ExecArgs) {
@@ -234,5 +253,6 @@ export default async function bootstrapStorefront({ container }: ExecArgs) {
   const createdCategories = await ensureStorefrontCategories(container);
   if (createdCategories) logger.info(`Created ${createdCategories} storefront product categories`);
 
+  await applyCatalogueAdjustments(container);
   logger.info("DasKasas bootstrap complete. Set the public API key from Medusa Admin.");
 }

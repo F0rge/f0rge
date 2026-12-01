@@ -69,7 +69,7 @@ export async function findAlertVariant(
   const { data } = await query.graph({
     entity: "product_variant", filters: { id: ids },
     fields: ["id", "sku", "title", "thumbnail", "metadata", "options.value", "options.option.title",
-      "prices.amount", "prices.currency_code", "images.url", "product.handle", "product.title", "product.status",
+      "prices.amount", "prices.currency_code", "images.url", "product.external_id", "product.handle", "product.title", "product.status",
       "product.options.title", "product.images.url", "product.thumbnail", "product.variants.id",
       "product.sales_channels.id", "product.sales_channels.name",
       "product.sales_channels.is_disabled"],

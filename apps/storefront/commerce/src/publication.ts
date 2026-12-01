@@ -1,6 +1,7 @@
 import type { MedusaContainer } from "@medusajs/framework/types";
 import { ContainerRegistrationKeys, MedusaError, ProductStatus } from "@medusajs/framework/utils";
 import { isIP } from "node:net";
+import { isWithdrawnProduct } from "./catalogue-adjustments";
 
 export const CURATED_PRODUCT_METADATA_KEY = "firstout_curated_catalogue";
 
@@ -87,6 +88,7 @@ function variantHasAvailability(variant: PublicationVariant): boolean {
 export function publicationProblems(
   product: PublicationProduct, variant: PublicationVariant, channelId?: string | null, allowSoldOut = false,
 ): string[] {
+  if (isWithdrawnProduct(product.external_id)) return ["product is withdrawn from the shop"];
   const problems: string[] = [];
   if (product.status !== ProductStatus.PUBLISHED) problems.push("product is not published");
   if (channelId && !product.sales_channels?.some((channel) => channel.id === channelId)) problems.push("product is not in the cart sales channel");
