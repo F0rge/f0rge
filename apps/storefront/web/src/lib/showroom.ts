@@ -3,11 +3,13 @@
 const streetAddress = "Shop GL15, Bedford Square, Smith Road";
 const addressLocality = "Bedfordview";
 const postalCode = "2007";
+const addressLines = [streetAddress, `${addressLocality}, Johannesburg, ${postalCode}`] as const;
 const telephone = "+27 10 745 1980";
 
 export const SHOWROOM = {
   name: "DasKasas, Bedford Square",
-  address: `${streetAddress}, ${addressLocality}, Johannesburg, ${postalCode}`,
+  address: addressLines.join(", "),
+  addressLines,
   postalAddress: { streetAddress, addressLocality, addressRegion: "Gauteng", postalCode, addressCountry: "ZA" },
   note: "Bedford Square is inside Bedford Centre.",
   hours: [

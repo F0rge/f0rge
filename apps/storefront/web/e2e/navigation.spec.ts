@@ -135,7 +135,8 @@ for (const width of [1440, 390]) {
     await page.goto('/shop')
     await page.getByRole('link', { name: 'Visit our showroom at Bedford Square, Bedfordview.' }).click()
     await expect(page).toHaveURL(/\/#visit$/)
-    const heading = page.getByRole('heading', { name: 'Visit the showroom' })
+    const showroom = page.getByRole('region', { name: 'Visit the showroom' })
+    const heading = showroom.getByRole('heading', { name: 'Find us' })
     await expect(heading).toBeInViewport()
     const header = page.getByRole('banner')
     await expect.poll(async () => {
@@ -147,6 +148,30 @@ for (const width of [1440, 390]) {
     expect(headerTop).toBeLessThanOrEqual(1)
   })
 }
+
+test('the showroom logo settles after hovering and honours reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/#visit')
+  const showroom = page.getByRole('region', { name: 'Visit the showroom' })
+  const mark = showroom.locator('[data-reed-wake]')
+  const light = mark.locator('canvas')
+  const hoverMark = () => mark.hover({ force: true })
+
+  await expect(light).toBeHidden()
+  await hoverMark()
+  await expect.poll(() => light.evaluate((node) => Number(getComputedStyle(node).opacity))).toBeGreaterThan(0)
+  await expect(light).toBeHidden()
+
+  await showroom.getByRole('heading', { name: 'Find us' }).hover()
+  await hoverMark()
+  await expect(light).toBeVisible()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(light).toBeHidden()
+  await expect(mark).toHaveAttribute('data-active', 'false')
+  await showroom.getByRole('heading', { name: 'Find us' }).hover()
+  await hoverMark()
+  await expect(mark).toHaveAttribute('data-active', 'false')
+})
 
 test('the footer carries the showroom facts and the published privacy policy names the Information Officer', async ({ page }) => {
   for (const route of ['/', '/shop', '/bag', '/policies/privacy']) {
