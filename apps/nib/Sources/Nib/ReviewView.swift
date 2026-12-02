@@ -187,7 +187,6 @@ struct TranscriptLine: View {
     @Bindable var session: ReviewSession
     let index: Int
     @FocusState private var fieldFocused: Bool
-    @FocusState private var commentFocused: Bool
 
     private var line: ParsedLine { session.parsed.lines[index] }
 
@@ -204,10 +203,10 @@ struct TranscriptLine: View {
                     WordsRow(session: session, line: index, font: line.kind == .heading ? Primer.heading : Primer.transcript)
                 }
                 if focused {
-                    Button { model.startComment() } label: { Image(systemName: "text.bubble") }
+                    Button { model.startComment() } label: { Image(systemName: "plus") }
                         .buttonStyle(.primerInvisible)
-                        .help("Add Comment ⇧⌘K")
-                        .accessibilityLabel("Add comment")
+                        .help("Add note ⇧⌘K")
+                        .accessibilityLabel("Add note")
                 }
             }
             .padding(.horizontal, 6)
@@ -218,7 +217,7 @@ struct TranscriptLine: View {
 
             ForEach(model.comments(page: session.page.id, line: index)) { c in
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(c.createdAt, format: .relative(presentation: .named)).font(Primer.small).foregroundStyle(Primer.fgMuted)
+                    Text("My note").font(Primer.small).foregroundStyle(Primer.fgMuted)
                     Text(c.text).font(Primer.body).foregroundStyle(Primer.fgDefault)
                 }
                 .padding(.vertical, 2).padding(.horizontal, 10)
@@ -226,25 +225,26 @@ struct TranscriptLine: View {
                 .frame(maxWidth: 560, alignment: .leading)
                 .padding(.leading, 52).padding(.top, 2).padding(.bottom, 8)
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Comment: \(c.text)")
             }
 
             if session.commentingLine == index {
                 VStack(alignment: .leading, spacing: 4) {
-                    TextField("Add a comment", text: $session.commentDraft, axis: .vertical)
-                        .lineLimit(2...6)
-                        .padding(.vertical, 6)
-                        .primerField(focused: true)
-                        .focused($commentFocused)
-                        .onExitCommand { session.commentingLine = nil; session.commentDraft = "" }
-                        .accessibilityLabel("Comment")
-                    Text("⌘↩ save · esc cancel").font(Primer.small).foregroundStyle(Primer.fgMuted)
+                    NoteTextEditor(text: $session.commentDraft, save: model.saveComment, cancel: cancelNote)
+                    HStack {
+                        Button("Save ⌘↩", action: model.saveComment).buttonStyle(.primerPrimary)
+                            .disabled(session.commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Cancel", action: cancelNote).buttonStyle(.primer)
+                    }
                 }
                 .frame(maxWidth: 560)
                 .padding(.leading, 52).padding(.top, 4).padding(.bottom, 8)
-                .onAppear { commentFocused = true }
             }
         }
+    }
+
+    private func cancelNote() {
+        session.commentingLine = nil
+        session.commentDraft = ""
     }
 
     @ViewBuilder private var mark: some View {
@@ -576,57 +576,98 @@ struct CantReadButton: View {
 struct PhotoInspector: View {
     @Environment(AppModel.self) private var model
     let session: ReviewSession
-    @State private var image: NSImage?
+    @State private var loaded: (request: PhotoRequest, image: NSImage?)?
+
+    private struct PhotoRequest: Equatable {
+        let id: PageID
+        let url: URL?
+    }
+
+    private enum Magnification {
+        case locating
+        case crop(NormalizedRect, subject: String, outline: Bool)
+    }
+
+    private var magnification: Magnification? {
+        if let doubt = session.selectedDoubt, let box = doubt.box {
+            return .crop(box, subject: doubt.main, outline: true)
+        }
+        guard let word = session.word else { return nil }
+        if session.findingWord { return .locating }
+        if let box = session.wordRect { return .crop(box, subject: word.text, outline: true) }
+        // The fallback locates the line, so it never outlines a word.
+        return model.lineCrop(page: session.page.id, line: word.line).map {
+            .crop($0, subject: "Line \(word.line + 1)", outline: false)
+        }
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                if let image {
-                    if let d = session.selectedDoubt, let box = d.box {
-                        Zoom(image: image, box: box).accessibilityLabel("Magnified: \(d.main)")
-                    } else if let word = session.word {
-                        if session.findingWord {
-                            ZoomFrame {
-                                HStack(spacing: 6) {
-                                    ProgressView().controlSize(.small)
-                                    Text("Finding on page…").font(Primer.small).foregroundStyle(Primer.fgMuted)
-                                }
-                            }
-                        } else if let box = session.wordRect {
-                            Zoom(image: image, box: box).accessibilityLabel("Magnified: \(word.text)")
-                        } else if let crop = model.lineCrop(page: session.page.id, line: word.line) {
-                            // The line, not a claim where the word is: no outline.
-                            Zoom(image: image, box: crop, outline: false).accessibilityLabel("Magnified: line \(word.line + 1)")
-                        }
-                    }
-                    Image(nsImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .overlay { GeometryReader { geo in boxes(in: geo.size) } }
-                        .accessibilityLabel("Photo of page \(session.page.order)")
-                        .overlay(alignment: .bottomLeading) {
-                            // Bottom-left, and never over a box.
-                            let drawn = session.open.compactMap(\.box) + (session.word == nil ? [] : [session.wordRect].compactMap { $0 })
-                            if !drawn.contains(where: { $0.x < 0.6 && $0.y + $0.height > 0.88 }) {
-                                BoxStatusChip(status: model.boxStatus(session.page.id)).padding(10)
-                            }
-                        }
-                } else if session.imageURL == nil {
-                    StateView(kind: .empty("photo", "No photo"))
+        let request = PhotoRequest(id: session.page.id, url: session.imageURL)
+        Group {
+            if let loaded, loaded.request == request {
+                if let image = loaded.image {
+                    GeometryReader { geo in photoAndMagnifier(image, in: geo.size) }
+                        .padding(ReviewPhotoAspect.padding)
+                        .preference(key: ReviewPhotoAspectKey.self,
+                                    value: ReviewPhotoAspect(pageID: request.id, ratio: image.size.width / image.size.height))
                 } else {
-                    StateView(kind: .loading("Loading photo…"))
+                    StateView(kind: .error("Couldn’t load the page photo.", retry: nil))
                 }
+            } else if session.imageURL == nil {
+                StateView(kind: .empty("photo", "No photo"))
+            } else {
+                StateView(kind: .loading("Loading photo…"))
             }
-            .padding(16)
         }
         .background(Primer.canvasDefault)
-        .task(id: session.page.id) {
+        .task(id: request) {
             // Full resolution, for the zoom; decoded off the main actor.
-            let url = session.imageURL
-            image = await Task.detached { url.flatMap { try? PageImaging.load($0) }.map { NSImage(cgImage: $0, size: .zero) } }.value
+            guard let url = request.url else { return }
+            let image = await Task.detached { try? PageImaging.load(url) }.value
+            guard !Task.isCancelled else { return }
+            loaded = (request, image.map { NSImage(cgImage: $0, size: .zero) })
         }
+    }
 
+    private func photoAndMagnifier(_ image: NSImage, in size: CGSize) -> some View {
+        let magnification = magnification
+        let closeHeight = min(size.height * 0.15, 78)
+        let contextHeight = min(size.height * 0.20, 104)
+        let reservedHeight = magnification == nil ? 0 : closeHeight + contextHeight + Zoom.spacing + 12
+        let ratio = image.size.width / image.size.height
+        let width = min(size.width, max(0, size.height - reservedHeight) * ratio)
+
+        return VStack(spacing: 12) {
+            if let magnification {
+                switch magnification {
+                case .locating:
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Finding on page…").font(Primer.small).foregroundStyle(Primer.fgMuted)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: closeHeight + contextHeight + Zoom.spacing)
+                    .background(Primer.canvasSubtle, in: RoundedRectangle(cornerRadius: Primer.radius))
+                case let .crop(box, subject, outline):
+                    Zoom(image: image, box: box, outline: outline, subject: subject,
+                         closeHeight: closeHeight, contextHeight: contextHeight)
+                }
+            }
+            Image(nsImage: image)
+                .resizable()
+                .frame(width: width, height: width / ratio)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay { boxes(in: CGSize(width: width, height: width / ratio)) }
+                .accessibilityLabel("Photo of page \(session.page.order)")
+                .overlay(alignment: .bottomLeading) {
+                    // Bottom-left, clear of the word boxes.
+                    let drawn = session.open.compactMap(\.box) + (session.word == nil ? [] : [session.wordRect].compactMap { $0 })
+                    if !drawn.contains(where: { $0.x < 0.6 && $0.y + $0.height > 0.88 }) {
+                        BoxStatusChip(status: model.boxStatus(session.page.id)).padding(10)
+                    }
+                }
+        }
+        .frame(width: size.width, height: size.height, alignment: .top)
     }
 
     private func boxes(in size: CGSize) -> some View {
@@ -698,51 +739,72 @@ struct BoxShape: View {
     }
 }
 
-/// A crop of the page around the selected word, magnified, with the word outlined (or a line's crop, not outlined).
+/// Two crops of the same selection, with a tighter word view and the lines around it visible together.
 struct Zoom: View {
+    static let spacing: CGFloat = 7
     let image: NSImage
     let box: NormalizedRect
     var outline = true
+    var subject: String? = nil
+    var closeHeight: CGFloat = 78
+    var contextHeight: CGFloat = 104
 
     var body: some View {
-        ZoomFrame {
-            Color.clear
-            .overlay {
-                GeometryReader { geo in
-                    let zw = geo.size.width, zh = geo.size.height
-                    let w = image.size.width, h = image.size.height
-                    let bw = box.width * w, bh = box.height * h
-                    let k = min((zw - 50) / max(bw, 1), (zh - 50) / max(bh, 1), 3)
-                    let cx = (box.x * w + bw / 2) * k, cy = (box.y * h + bh / 2) * k
-                    ZStack(alignment: .topLeading) {
-                        Image(nsImage: image).resizable().frame(width: w * k, height: h * k)
-                            .offset(x: zw / 2 - cx, y: zh / 2 - cy)
-                        if outline {
-                            RoundedRectangle(cornerRadius: 6).strokeBorder(Primer.accentFg, lineWidth: 2)
-                                .frame(width: bw * k + 12, height: bh * k + 12)
-                                .offset(x: zw / 2 - bw * k / 2 - 6, y: zh / 2 - bh * k / 2 - 6)
-                        }
-                    }
-                    .frame(width: zw, height: zh, alignment: .topLeading)
-                }
-            }
-            // The magnified photo extends far past the clip; it must not take clicks meant for the photo's word boxes.
-            .allowsHitTesting(false)
-            .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(.isImage)
+        VStack(spacing: Self.spacing) {
+            row("Close", height: closeHeight, context: false)
+            row("Context", height: contextHeight, context: true)
         }
     }
-}
 
-/// The zoom strip's frame above the photo: the magnified word, or what stands in for it.
-struct ZoomFrame<Content: View>: View {
-    @ViewBuilder var content: Content
-    var body: some View {
-        Color.clear
-            .aspectRatio(1 / 0.57, contentMode: .fit)
-            .overlay { content }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .background(RoundedRectangle(cornerRadius: 10).fill(Primer.canvasSubtle))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Primer.borderDefault))
+    private func row(_ title: String, height: CGFloat, context: Bool) -> some View {
+        let outlineShape = RoundedRectangle(cornerRadius: Primer.radius)
+        return HStack(spacing: 0) {
+            Text(title).font(Primer.small).foregroundStyle(Primer.fgMuted)
+                .padding(.leading, 9)
+                .frame(width: 63, alignment: .leading)
+            GeometryReader { geo in crop(in: geo.size, context: context) }
+        }
+        .frame(height: height)
+        .background(Primer.canvasSubtle)
+        .clipShape(outlineShape)
+        .overlay(outlineShape.strokeBorder(Primer.borderDefault))
+        // The large image inside the crop must not intercept clicks on a word below it.
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([title, subject].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(.isImage)
+    }
+
+    private func crop(in size: CGSize, context: Bool) -> some View {
+        let source = image.size
+        let target = CGRect(x: box.x * source.width, y: box.y * source.height,
+                            width: box.width * source.width, height: box.height * source.height)
+            .intersection(CGRect(origin: .zero, size: source))
+        return Color.clear.overlay(alignment: .topLeading) {
+            if !target.isEmpty, size.width > 0, size.height > 0 {
+                let close = min(max(1, size.width - 24) / max(target.width, 1),
+                                max(1, size.height - 20) / max(target.height, 1), 3)
+                let scale = context ? min(close * 0.55, size.width / (source.width * 0.60),
+                                          size.height / max(target.height * 3.4, source.height * 0.11)) : close
+                let drawn = CGSize(width: source.width * scale, height: source.height * scale)
+                let x = origin(focus: target.midX * scale, length: drawn.width, viewport: size.width)
+                let y = origin(focus: target.midY * scale, length: drawn.height, viewport: size.height)
+                ZStack(alignment: .topLeading) {
+                    Image(nsImage: image).resizable().frame(width: drawn.width, height: drawn.height)
+                        .offset(x: x, y: y)
+                    if outline {
+                        RoundedRectangle(cornerRadius: 4).strokeBorder(Primer.accentFg, lineWidth: 2)
+                            .frame(width: target.width * scale + 8, height: target.height * scale + 8)
+                            .offset(x: x + target.minX * scale - 4, y: y + target.minY * scale - 4)
+                    }
+                }
+            }
+        }
+        .clipped()
+    }
+
+    private func origin(focus: CGFloat, length: CGFloat, viewport: CGFloat) -> CGFloat {
+        if length < viewport { return (viewport - length) / 2 }
+        return (viewport / 2 - focus).clamped(to: (viewport - length)...0)
     }
 }

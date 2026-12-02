@@ -16,6 +16,7 @@ struct RootView: View {
     @AppStorage("pane.photo") private var photoShare = Pane.photoIdeal
     /// The pane being dragged and its proposed width; stored when the drag ends.
     @State private var drag: (pane: Pane, width: CGFloat)?
+    @State private var reviewPhotoAspect: ReviewPhotoAspect?
 
     var body: some View {
         GeometryReader { geo in panes(geo.size) }
@@ -43,6 +44,14 @@ struct RootView: View {
             .onChange(of: model.sidebarShown) { _, v in sidebarStored = v }
             .onChange(of: model.listShown) { _, v in listStored = v }
             .onChange(of: model.inspectorShown) { _, v in inspectorStored = v }
+            .onPreferenceChange(ReviewPhotoAspectKey.self) { reviewPhotoAspect = $0 }
+            .onChange(of: model.section) { _, _ in model.restoreJournalSelection() }
+            .onChange(of: model.selectedDayID) { _, _ in
+                if model.showsDays && !model.showsFreeflow {
+                    model.finishJournalNote()
+                    model.restoreJournalSelection()
+                }
+            }
             .task {
                 #if DEBUG
                 Task { await DebugSnapshot.runIfRequested(model) }
@@ -61,30 +70,41 @@ struct RootView: View {
 
     private func panes(_ size: CGSize) -> some View {
         let wantSidebar = model.sidebarShown ? width(.sidebar, stored: CGFloat(sidebarWidth), in: Pane.sidebarRange) : nil
-        let wantList = model.listShown && model.section.hasList ? width(.list, stored: CGFloat(listWidth), in: Pane.listRange) : nil
+        let wantList = model.listShown && model.section.hasList && !model.showsFreeflow
+            ? width(.list, stored: CGFloat(listWidth), in: Pane.listRange) : nil
         // The detail keeps 320 and the photo 320: the sidebar and list shrink or collapse first (`PaneFit`).
         let fit = PaneFit.fit(window: Double(size.width),
                               sidebar: wantSidebar.map { .init(width: Double($0), min: Double(Pane.sidebarRange.lowerBound)) },
                               list: wantList.map { .init(width: Double($0), min: Double(Pane.listRange.lowerBound)) },
-                              photo: model.inspectorShown && model.section.hasPhotoPane)
+                              photo: model.inspectorShown && model.section.hasPhotoPane && !model.showsFreeflow)
         let sidebar = fit.sidebar.map { CGFloat($0) }, list = fit.list.map { CGFloat($0) }
         let area = max(CGFloat(fit.area), 0)
-        let photoRange = Pane.photoRange(in: area)
+        let reviewWidth = reviewPhotoAspect.flatMap {
+            model.section == .review && $0.pageID == model.session?.page.id ? $0.maximumPaneWidth(height: size.height) : nil
+        }
+        let photoRange = Pane.photoRange(in: area, maximumWidth: reviewWidth)
         let photo = fit.photo ? width(.photo, stored: CGFloat(photoShare) * area, in: photoRange) : nil
         return HStack(spacing: 0) {
             if let sidebar {
                 Sidebar().frame(width: sidebar).clipped()
                 divider(.sidebar, "Resize sidebar", width: sidebar, range: Pane.sidebarRange, ideal: Pane.sidebarIdeal, area: area)
             }
-            if let list {
-                ListColumn().frame(width: list).clipped()
-                divider(.list, "Resize list", width: list, range: Pane.listRange, ideal: Pane.listIdeal, area: area)
+            VStack(spacing: 0) {
+                if model.showsDays && model.load.isReady { JournalTabs() }
+                HStack(spacing: 0) {
+                    if let list {
+                        ListColumn().frame(width: list).clipped()
+                        divider(.list, "Resize list", width: list, range: Pane.listRange, ideal: Pane.listIdeal, area: area)
+                    }
+                    Detail().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if let photo {
+                        divider(.photo, "Resize photo", width: photo, range: photoRange, ideal: area * Pane.photoIdeal, area: area, sign: -1)
+                        TrailingPane().frame(width: photo).clipped()
+                    }
+                }
+                if model.showsDays && model.load.isReady { NotebookStrip() }
             }
-            Detail().frame(maxWidth: .infinity)
-            if let photo {
-                divider(.photo, "Resize photo", width: photo, range: photoRange, ideal: area * Pane.photoIdeal, area: area, sign: -1)
-                TrailingPane().frame(width: photo).clipped()
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: size.width, height: size.height)
     }
@@ -194,7 +214,7 @@ struct Sidebar: View {
             }
             GroupHeader(title: "Journal").padding(.horizontal, 8).padding(.top, 18).padding(.bottom, 4)
             item(.review, icon: "tray", badge: ready && !model.reviewPages.isEmpty ? .attention(model.reviewPages.count) : nil)
-            item(.days, icon: "calendar", badge: ready && !model.days.isEmpty ? .muted("\(model.days.count)", "\(model.days.count) days") : nil)
+            item(.days, icon: "book.closed")
             item(.tasks, icon: "checklist", badge: ready && model.openTaskCount > 0 ? .muted("\(model.openTaskCount) open", nil) : nil)
             item(.glossary, icon: "text.alignleft", badge: ready && !model.suggestions.isEmpty ? .dot(model.suggestions.count) : nil)
             HStack {
@@ -404,7 +424,12 @@ struct Detail: View {
         case .ready:
             switch model.section {
             case .review: ReviewDetail()
-            case .days, .notebook: DayDetail()
+            case .days, .notebook:
+                if model.showsFreeflow {
+                    FreeflowView().toolbar { PaneToolbarItems(pane: "Photo") }
+                } else {
+                    DayDetail()
+                }
             case .tasks: TasksView()
             case .glossary: GlossaryDetail()
             case .importer: ImportView()
@@ -423,8 +448,8 @@ extension AppModel {
             guard let s = session else { return (section.title, "") }
             return ("Page \(s.page.order)", [notebookName(s.page), s.dateRange].compactMap { $0 }.joined(separator: " · "))
         case .days, .notebook:
-            guard let doc = days.first(where: { $0.id == selectedDayID }) else { return (section.title, "") }
-            return (DayFormat.title(doc, long: true), pagesLabel(doc))
+            if case let .notebook(notebook) = section { return ("Journal", notebook.name) }
+            return ("Journal", "")
         default:
             return (section.title, "")
         }

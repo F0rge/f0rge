@@ -1,0 +1,295 @@
+import AppKit
+import NibCore
+import SwiftUI
+
+struct NotebookStrip: View {
+    @Environment(AppModel.self) private var model
+    @State private var organizer = false
+    @State private var dragging: PageID?
+    @State private var dropMarker: DropMarker?
+    @State private var bounds: [Bool: CGRect] = [:]
+    @State private var tileFrames: [Target: CGRect] = [:]
+    @State private var edge = 0
+    @State private var hoverTarget: Target?
+    @State private var scrollRequest: Target?
+    @State private var lastDrop = Date.distantPast
+    @FocusState private var focused: Target?
+
+    private struct Target: Hashable, Sendable {
+        let page: PageID
+        let grid: Bool
+    }
+
+    private struct Reveal: Equatable {
+        let page: PageID?
+        let mode: JournalMode
+    }
+
+    private struct DropMarker: Equatable {
+        let target: PageID
+        let after: Bool
+    }
+
+    private struct TileFrames: PreferenceKey {
+        static let defaultValue: [Target: CGRect] = [:]
+        static func reduce(value: inout [Target: CGRect], nextValue: () -> [Target: CGRect]) {
+            value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+        }
+    }
+
+    var body: some View {
+        let pages = model.stripPages
+        if !pages.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    Text("Notebook pages").font(Primer.smallStrong)
+                    if let index = pages.firstIndex(where: { $0.id == model.journalPageID }) {
+                        Text("\(index + 1) of \(pages.count)").font(Primer.small).foregroundStyle(Primer.fgMuted).monospacedDigit()
+                    }
+                    Spacer(minLength: 4)
+                    Button { model.undoManager?.undo() } label: { Image(systemName: "arrow.uturn.backward") }
+                        .buttonStyle(.primerInvisible)
+                        .disabled(model.reorderingJournalPages || model.undoManager?.canUndo != true)
+                        .help("Undo ⌘Z").accessibilityLabel("Undo")
+                    Button { organizer = true } label: { Label("All pages", systemImage: "square.grid.3x3") }
+                        .buttonStyle(.primer)
+                    Divider().frame(height: 18)
+                    navigator
+                }
+                ScrollViewReader { reader in
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing: 5) {
+                            ForEach(pages) { tile($0, grid: false).id($0.id) }
+                        }
+                        .padding(.horizontal, 3).padding(.bottom, 3)
+                    }
+                    .frame(height: 78)
+                    .background { viewport(grid: false) }
+                    .onPreferenceChange(TileFrames.self) { readFrames($0, grid: false) }
+                    .simultaneousGesture(dragGesture(grid: false))
+                    .accessibilityLabel("Notebook pages in reading order")
+                    .task(id: Reveal(page: model.journalPageID, mode: model.journalMode)) {
+                        guard let id = model.journalPageID else { return }
+                        await Task.yield()
+                        reader.scrollTo(id, anchor: .center)
+                        // The first jump can materialize lazy tiles after the proxy resolves its target.
+                        try? await Task.sleep(for: .milliseconds(120))
+                        guard !Task.isCancelled, dragging == nil else { return }
+                        let tile = tileFrames[Target(page: id, grid: false)]
+                        if let tile, bounds[false]?.contains(tile) == true { return }
+                        reader.scrollTo(id)
+                    }
+                    .onChange(of: focused) { _, target in
+                        if let target, !target.grid { reader.scrollTo(target.page) }
+                    }
+                    .onChange(of: scrollRequest) { _, target in
+                        if let target, !target.grid { reader.scrollTo(target.page, anchor: edge < 0 ? .leading : .trailing) }
+                    }
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(Primer.canvasSubtle)
+            .task(id: edge) {
+                while edge != 0, !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(130))
+                    if !Task.isCancelled { stepDragScroll() }
+                }
+            }
+            .overlay(alignment: .top) { Rectangle().fill(Primer.borderDefault).frame(height: 1) }
+            .sheet(isPresented: $organizer, onDismiss: resetDrag) { allPages }
+        }
+    }
+
+    private var navigator: some View {
+        HStack(spacing: 2) {
+            navButton(-1)
+            Text(position).font(Primer.smallStrong).lineLimit(1).monospacedDigit()
+            navButton(1)
+        }
+    }
+
+    private var position: String {
+        if model.showsFreeflow, let id = model.journalPageID, let page = model.page(id) { return "Page \(page.order)" }
+        return model.selectedJournalDay.map { DayFormat.title($0) } ?? "Days"
+    }
+
+    private func navButton(_ delta: Int) -> some View {
+        let label = (delta < 0 ? "Previous " : "Next ") + (model.showsFreeflow ? "page" : "day")
+        return Button { model.go(delta) } label: {
+            Image(systemName: delta < 0 ? "chevron.left" : "chevron.right").font(Primer.smallStrong)
+        }
+        .buttonStyle(.primerInvisible)
+        .disabled(!model.canGo(delta))
+        .help(label + (delta < 0 ? " ⌘[" : " ⌘]"))
+        .accessibilityLabel(label)
+    }
+
+    private var allPages: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("All pages").font(Primer.title)
+                    let notebook = model.stripPages.first.flatMap { p in model.notebooks.first { $0.id == p.notebookID } }
+                    Text([notebook?.name, "\(model.stripPages.count) pages"].compactMap { $0 }.joined(separator: " · "))
+                        .font(Primer.small).foregroundStyle(Primer.fgMuted)
+                }
+                Spacer()
+                Button("Undo") { model.undoManager?.undo() }.buttonStyle(.primer)
+                    .disabled(model.reorderingJournalPages || model.undoManager?.canUndo != true)
+                Button("Done") { organizer = false }.buttonStyle(.primer)
+            }
+            .padding(16)
+            Divider()
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 9)], spacing: 9) {
+                        ForEach(model.stripPages) { tile($0, grid: true).id($0.id) }
+                    }
+                    .padding(15)
+                }
+                .background { viewport(grid: true) }
+                .onPreferenceChange(TileFrames.self) { readFrames($0, grid: true) }
+                .simultaneousGesture(dragGesture(grid: true))
+                .accessibilityLabel("All notebook pages")
+                .onChange(of: focused) { _, target in
+                    if let target, target.grid { reader.scrollTo(target.page) }
+                }
+                .onAppear {
+                    if let id = model.journalPageID { reader.scrollTo(id) }
+                }
+                .onChange(of: scrollRequest) { _, target in
+                    if let target, target.grid { reader.scrollTo(target.page, anchor: edge < 0 ? .top : .bottom) }
+                }
+            }
+            Divider()
+            Text("Drag to reorder · ⌥← or ⌥→ moves the focused page")
+                .font(Primer.small).foregroundStyle(Primer.fgMuted).padding(12)
+        }
+        .frame(minWidth: 430, idealWidth: 680, minHeight: 300, idealHeight: 570)
+        .background(Primer.canvasDefault)
+    }
+
+    private func tile(_ page: PageRecord, grid: Bool) -> some View {
+        let width: CGFloat = grid ? 72 : 54
+        let selected = model.journalPageID == page.id
+        let target = Target(page: page.id, grid: grid)
+        return Button {
+            guard Date().timeIntervalSince(lastDrop) > 0.18 else { return }
+            model.jumpToJournalPage(page.id)
+            if grid { organizer = false }
+        } label: {
+            VStack(spacing: 3) {
+                PagePhoto(url: model.imageURL(page), maxEdge: 192)
+                    .frame(width: grid ? 41 : 31, height: grid ? 57 : 43)
+                    .accessibilityHidden(true)
+                Text("\(page.order)").font(Primer.small).monospacedDigit()
+            }
+            .frame(width: width).padding(.vertical, 4)
+            .foregroundStyle(selected ? Primer.accentFg : Primer.fgMuted)
+            .background(RoundedRectangle(cornerRadius: Primer.radius).fill(selected ? Primer.accentSubtle : .clear))
+            .overlay {
+                RoundedRectangle(cornerRadius: Primer.radius).strokeBorder(selected ? Primer.accentMuted : .clear)
+            }
+            .overlay(alignment: dropMarker?.after == true ? .trailing : .leading) {
+                if dropMarker?.target == page.id { Rectangle().fill(Primer.accentFg).frame(width: 3) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(dragging == page.id ? 0.55 : 1)
+        .background {
+            GeometryReader { geo in Color.clear.preference(key: TileFrames.self, value: [target: geo.frame(in: .global)]) }
+        }
+        .focusable()
+        .focused($focused, equals: Target(page: page.id, grid: grid))
+        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+            let delta = press.key == .leftArrow ? -1 : 1
+            if press.modifiers.contains(.option) { move(page.id, delta: delta) }
+            else if let id = neighbor(of: page.id, delta: delta) { focused = Target(page: id, grid: grid) }
+            return .handled
+        }
+        .accessibilityLabel("Page \(page.order)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAction(named: Text("Move Earlier")) { move(page.id, delta: -1) }
+        .accessibilityAction(named: Text("Move Later")) { move(page.id, delta: 1) }
+        .help("Page \(page.order) · Drag to reorder")
+    }
+
+    private func dragGesture(grid: Bool) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .global)
+            .onChanged { value in
+                if dragging == nil {
+                    dragging = tileFrames.first { $0.key.grid == grid && $0.value.contains(value.startLocation) }?.key.page
+                }
+                guard dragging != nil else { return }
+                updateDrop(at: value.location, in: grid)
+            }
+            .onEnded { value in
+                guard let source = dragging else { return }
+                lastDrop = .now
+                updateDrop(at: value.location, in: grid)
+                if let marker = dropMarker { model.moveJournalPage(source, relativeTo: marker.target, after: marker.after) }
+                resetDrag()
+            }
+    }
+
+    private func viewport(grid: Bool) -> some View {
+        GeometryReader { geo in
+            let rect = geo.frame(in: .global)
+            Color.clear.onChange(of: rect, initial: true) { _, rect in bounds[grid] = rect }
+        }
+    }
+
+    private func updateDrop(at point: CGPoint, in grid: Bool) {
+        guard let viewport = bounds[grid], viewport.contains(point) else { dropMarker = nil; edge = 0; return }
+        let leading = grid ? point.y - viewport.minY : point.x - viewport.minX
+        let trailing = grid ? viewport.maxY - point.y : viewport.maxX - point.x
+        edge = leading < 24 ? -1 : trailing < 24 ? 1 : 0
+        let candidates = tileFrames.filter { $0.key.grid == grid && $0.value.intersects(viewport) }
+        let closest = candidates.min { lhs, rhs in
+            hypot(lhs.value.midX - point.x, lhs.value.midY - point.y) < hypot(rhs.value.midX - point.x, rhs.value.midY - point.y)
+        }
+        if let closest {
+            hoverTarget = closest.key
+            dropMarker = DropMarker(target: closest.key.page, after: point.x >= closest.value.midX)
+        } else {
+            hoverTarget = nil
+            dropMarker = nil
+        }
+    }
+
+    private func stepDragScroll() {
+        guard let hoverTarget, let viewport = bounds[hoverTarget.grid] else { return }
+        let pages = model.stripPages
+        let visible = pages.indices.filter {
+            tileFrames[Target(page: pages[$0].id, grid: hoverTarget.grid)]?.intersects(viewport) == true
+        }
+        guard let boundary = edge < 0 ? visible.first : visible.last else { return }
+        let next = boundary + edge
+        if pages.indices.contains(next) {
+            scrollRequest = Target(page: pages[next].id, grid: hoverTarget.grid)
+        }
+    }
+
+    private func readFrames(_ frames: [Target: CGRect], grid: Bool) {
+        tileFrames = tileFrames.filter { $0.key.grid != grid }.merging(frames) { _, latest in latest }
+    }
+
+    private func neighbor(of id: PageID, delta: Int) -> PageID? {
+        let pages = model.stripPages
+        guard let index = pages.firstIndex(where: { $0.id == id }), pages.indices.contains(index + delta) else { return nil }
+        return pages[index + delta].id
+    }
+
+    private func move(_ id: PageID, delta: Int) {
+        if let target = neighbor(of: id, delta: delta) { model.moveJournalPage(id, relativeTo: target, after: delta > 0) }
+    }
+
+    private func resetDrag() {
+        dragging = nil
+        dropMarker = nil
+        hoverTarget = nil
+        edge = 0
+        scrollRequest = nil
+    }
+}

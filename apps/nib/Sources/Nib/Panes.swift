@@ -14,15 +14,35 @@ enum Pane: Equatable {
     static let photoIdeal = 0.5
     static let detailMin = CGFloat(PaneFit.detailMin)
 
-    /// The photo pane's width range in `area` (detail plus photo): at least 320, at most 75 % and leaving the detail
-    /// 320. `PaneFit` collapses the photo before the area gets narrower than both.
-    static func photoRange(in area: CGFloat) -> ClosedRange<CGFloat> {
-        let lo = min(320, area / 2)
-        return lo...max(lo, min(area * 0.75, area - detailMin))
+    /// Keep room for the transcript and stop at the width of a height-fitted photo in Review.
+    static func photoRange(in area: CGFloat, maximumWidth: CGFloat? = nil) -> ClosedRange<CGFloat> {
+        let minimum = min(320, area / 2)
+        let maximum = max(minimum, min(area * 0.75, area - detailMin))
+        let fitted = min(maximum, maximumWidth ?? maximum)
+        return min(minimum, fitted)...fitted
     }
 
     /// A drag past half the minimum collapses the pane, as NSSplitView does.
     static func collapses(_ proposed: CGFloat, in range: ClosedRange<CGFloat>) -> Bool { proposed < range.lowerBound / 2 }
+}
+
+/// A ratio measured from the upright photo, keyed so a previously opened page cannot cap the new page's pane.
+struct ReviewPhotoAspect: Equatable, Sendable {
+    static let padding: CGFloat = 16
+    let pageID: PageID
+    let ratio: CGFloat
+
+    func maximumPaneWidth(height: CGFloat) -> CGFloat {
+        max(0, height - 2 * Self.padding) * ratio + 2 * Self.padding
+    }
+}
+
+struct ReviewPhotoAspectKey: PreferenceKey {
+    static let defaultValue: ReviewPhotoAspect? = nil
+
+    static func reduce(value: inout ReviewPhotoAspect?, nextValue: () -> ReviewPhotoAspect?) {
+        value = nextValue() ?? value
+    }
 }
 
 extension Comparable {

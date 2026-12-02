@@ -3,6 +3,34 @@ import Foundation
 import Testing
 
 @Suite struct StoreSQLiteTests {
+    @Test func failedPageReorderRollsBackEarlierWrites() async throws {
+        try await withTempDir { dir in
+            let url = LibraryLocation(folder: dir).database
+            let store = try SQLiteStore(url: url)
+            let first = PageRecord(order: 1, imageFile: "Images/a.jpg", status: .reviewed,
+                                   transcript: "03/11/2026\n- Walked the beach")
+            let second = PageRecord(order: 2, imageFile: "Images/b.jpg", status: .reviewed,
+                                    transcript: "- Collected brown shells")
+            try await store.save(first)
+            try await store.save(second)
+            let before = JournalDocument.assemble([first, second].map {
+                ReviewedPage(id: $0.id, type: $0.type, page: ParsedPage(parsing: $0.transcript ?? "", profile: .default))
+            })
+            try await store.replaceDays(before)
+            // Fail the second destination after the first page has received its new slot.
+            let db = try Database(url: url)
+            try db.execute("""
+                CREATE TRIGGER reject_second_reorder_destination BEFORE UPDATE OF sort_order ON pages
+                WHEN NEW.sort_order = 2 BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END;
+                """)
+            await #expect(throws: SQLiteError.self) {
+                try await store.reorderReviewedPages(notebookID: Notebook.defaultID, expected: [first.id, second.id], ordered: [second.id, first.id])
+            }
+            #expect(try await store.pages() == [first, second])
+            #expect(try await store.days() == before)
+        }
+    }
+
     @Test func migrationsRunOnceAndDataSurvivesReopen() async throws {
         try await withTempDir { dir in
             let url = LibraryLocation(folder: dir.appending(path: "Nested")).database
