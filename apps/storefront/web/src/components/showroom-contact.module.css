@@ -1,6 +1,6 @@
 .frame {
   max-width: 1400px;
-  margin: clamp(56px, 7vw, 96px) auto;
+  margin: clamp(56px, 7vw, 96px) auto 12px;
   padding-inline: clamp(16px, 2vw, 24px);
   scroll-margin-top: 20px;
 }
@@ -8,7 +8,7 @@
   --paper: #f7f2e7;
   --quiet: #c1baae;
   display: grid;
-  grid-template-columns: minmax(0, .92fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.37fr) minmax(0, 1fr);
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -24,10 +24,13 @@
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
   overflow: hidden;
-  padding: clamp(20px, 2vw, 30px) clamp(18px, 1.8vw, 28px);
   background: radial-gradient(ellipse at 33% 39%, #c8a06a14, transparent 70%);
 }
-.mark { width: 100%; }
+.stage .mark {
+  left: -2.5%;
+  width: 129%;
+  margin-block: -5.25%;
+}
 .copy {
   align-self: center;
   padding: clamp(32px, 3.8vw, 61px) clamp(26px, 3.65vw, 56px) clamp(30px, 3.5vw, 52px) clamp(25px, 2.8vw, 43px);
@@ -71,14 +74,15 @@
 .card a:hover { color: #ead4a6; }
 .card a:focus-visible { outline: 2px solid #e6d3ac; outline-offset: 3px; border-radius: 2px; }
 
-@media (min-width: 701px) and (max-width: 999px) {
-  .card { grid-template-columns: minmax(0, .64fr) minmax(0, 1fr); }
-  .copy { padding-inline: 24px; }
+@media (min-width: 701px) and (max-width: 1050px) {
+  .card { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+  .copy { padding-inline: clamp(18px, 2vw, 23px); }
+}
+@media (min-width: 701px) and (max-width: 840px) {
+  .details { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }
 @media (max-width: 700px) {
   .card { grid-template-columns: minmax(0, 1fr); }
-  .stage { padding: clamp(24px, 6vw, 38px) clamp(19px, 4.5vw, 30px) clamp(5px, 1.5vw, 10px); }
-  .mark { max-width: 460px; }
   .copy { padding: 19px clamp(19px, 4.5vw, 30px) 25px; }
 }
 @media (max-width: 430px) {
