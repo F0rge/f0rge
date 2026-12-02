@@ -232,10 +232,49 @@ public struct Comment: Sendable, Hashable, Codable, Identifiable {
     }
 }
 
+public enum PageOrderError: LocalizedError, Sendable, Equatable {
+    case invalidPermutation, staleOrder, duplicateSlots
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidPermutation: "The new order must contain each reviewed page exactly once."
+        case .staleOrder: "The notebook changed. Choose the pages to move again."
+        case .duplicateSlots: "Some reviewed pages share the same position, so they cannot be reordered."
+        }
+    }
+}
+
+enum ReviewedPageOrder {
+    static func assignments(in pages: [PageRecord], notebookID: UUID, expected: [PageID], ordered: [PageID]) throws -> [(id: PageID, order: Int)] {
+        let expectedIDs = Set(expected)
+        guard expectedIDs.count == expected.count, ordered.count == expected.count, Set(ordered) == expectedIDs else {
+            throw PageOrderError.invalidPermutation
+        }
+        let reviewed = pages.filter { $0.notebookID == notebookID && $0.status == .reviewed }
+        guard reviewed.map(\.id) == expected else { throw PageOrderError.staleOrder }
+        guard expected != ordered else { return [] }
+        let slots = reviewed.map(\.order)
+        guard Set(slots).count == slots.count else { throw PageOrderError.duplicateSlots }
+        return ordered.enumerated().compactMap { index, id in
+            expected[index] == id ? nil : (id, slots[index])
+        }
+    }
+
+    static func days(from pages: [PageRecord], profile: JournalProfile) -> [JournalDocument] {
+        let reviewed = pages.filter { $0.status == .reviewed }.map {
+            ReviewedPage(id: $0.id, type: $0.type, page: ParsedPage(parsing: $0.transcript ?? "", profile: profile))
+        }
+        return JournalDocument.assemble(reviewed)
+    }
+}
+
 /// Persistence for the library. `save` inserts or replaces by identity.
 public protocol PageStore: Sendable {
     func pages() async throws -> [PageRecord]
     func save(_ page: PageRecord) async throws
+    /// Compares the complete reviewed order in one notebook with `expected`, then assigns its existing slots to
+    /// the IDs in `ordered` and refreshes the derived days in the same operation.
+    func reorderReviewedPages(notebookID: UUID, expected: [PageID], ordered: [PageID]) async throws
     /// Deletes the page with its reader outputs, corrections, line edits, word boxes and line comments.
     /// Day comments stay. The image file stays; remove it with `ImageLibrary.delete`. A missing page does nothing.
     func deletePage(id: PageID) async throws

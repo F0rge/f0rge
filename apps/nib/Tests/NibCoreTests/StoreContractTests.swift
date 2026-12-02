@@ -66,6 +66,92 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
         }
     }
 
+    @Test(arguments: StoreKind.allCases) func reviewedPageOrderPreservesAttachmentsAndOtherSlots(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            let travel = try await store.createNotebook(name: "Travel")
+            var first = PageRecord(order: 10, imageFile: "Images/a.jpg", status: .reviewed,
+                                   transcript: "02/11/2026\n- Drew the harbour", importedAt: at)
+            let waiting = PageRecord(order: 20, imageFile: "Images/b.jpg", status: .toReview, importedAt: at)
+            let other = PageRecord(notebookID: travel.id, order: 30, imageFile: "Images/c.jpg", status: .reviewed,
+                                   transcript: "- Wind from the bay", importedAt: at)
+            var last = PageRecord(order: 40, imageFile: "Images/d.jpg", status: .reviewed,
+                                  transcript: "- Walked home", importedAt: at, sourceImage: "Images/spread.jpg", side: 1)
+            for page in [first, waiting, other, last] { try await store.save(page) }
+            let note = Comment(anchor: .line(page: last.id, line: 0), text: "Bring the map next time", createdAt: at)
+            let output = ReaderOutput(pageID: last.id, role: .main, readerName: "A", text: "- Walked home", createdAt: at)
+            let box = NormalizedRect(x: 0.1, y: 0.2, width: 0.5, height: 0.1)
+            try await store.save(note)
+            try await store.save(output)
+            try await store.saveLineBoxes([0: box], for: last.id)
+
+            let before = [first.id, last.id]
+            let after = [last.id, first.id]
+            try await store.reorderReviewedPages(notebookID: Notebook.defaultID, expected: before, ordered: after)
+            let oldFirstOrder = first.order
+            first.order = last.order
+            last.order = oldFirstOrder
+
+            let readback = kind == .sqlite ? try kind.make(in: dir) : store
+            #expect(try await readback.pages() == [last, waiting, other, first])
+            #expect(try await readback.comments() == [note])
+            #expect(try await readback.readerOutputs(for: last.id) == [output])
+            #expect(try await readback.lineBoxes(for: last.id) == [0: box])
+            let reviewed = [last, other, first].map {
+                ReviewedPage(id: $0.id, type: $0.type, page: ParsedPage(parsing: $0.transcript ?? "", profile: .default))
+            }
+            #expect(try await readback.days() == JournalDocument.assemble(reviewed))
+            try await readback.reorderReviewedPages(notebookID: Notebook.defaultID, expected: after, ordered: after)
+            #expect(try await readback.pages() == [last, waiting, other, first])
+        }
+    }
+
+    @Test(arguments: StoreKind.allCases) func invalidOrStalePageOrderDoesNotChangeTheLibrary(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            let travel = try await store.createNotebook(name: "Travel")
+            let first = PageRecord(order: 10, imageFile: "Images/a.jpg", status: .reviewed)
+            let waiting = PageRecord(order: 20, imageFile: "Images/b.jpg", status: .toReview)
+            let last = PageRecord(order: 30, imageFile: "Images/c.jpg", status: .reviewed)
+            let other = PageRecord(notebookID: travel.id, order: 40, imageFile: "Images/d.jpg", status: .reviewed)
+            let original = [first, waiting, last, other]
+            for page in original { try await store.save(page) }
+
+            let expected = [first.id, last.id]
+            for invalid in [[first.id, first.id], [last.id], [first.id, waiting.id], [first.id, other.id]] {
+                await #expect(throws: PageOrderError.invalidPermutation) {
+                    try await store.reorderReviewedPages(notebookID: Notebook.defaultID, expected: expected, ordered: invalid)
+                }
+            }
+            for stale in [[last.id, first.id], [first.id], [first.id, waiting.id], [first.id, other.id]] {
+                await #expect(throws: PageOrderError.staleOrder) {
+                    try await store.reorderReviewedPages(notebookID: Notebook.defaultID, expected: stale, ordered: stale.reversed())
+                }
+            }
+            await #expect(throws: PageOrderError.staleOrder) {
+                try await store.reorderReviewedPages(notebookID: UUID(), expected: [], ordered: [])
+            }
+            #expect(try await store.pages() == original)
+        }
+    }
+
+    @Test(arguments: StoreKind.allCases) func duplicateLegacySlotsRejectMoves(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            let first = PageRecord(order: 1, imageFile: "Images/a.jpg", status: .reviewed)
+            let second = PageRecord(order: 1, imageFile: "Images/b.jpg", status: .reviewed)
+            try await store.save(first)
+            try await store.save(second)
+            let original = try await store.pages()
+            let ids = original.map(\.id)
+            try await store.reorderReviewedPages(notebookID: Notebook.defaultID, expected: ids, ordered: ids)
+            await #expect(throws: PageOrderError.duplicateSlots) {
+                try await store.reorderReviewedPages(notebookID: Notebook.defaultID, expected: ids, ordered: ids.reversed())
+            }
+            #expect(try await store.pages() == original)
+        }
+    }
+
     @Test(arguments: StoreKind.allCases) func deletingReaderOutputsClearsOnlyThatPage(kind: StoreKind) async throws {
         try await withTempDir { dir in
             let store = try kind.make(in: dir)

@@ -50,7 +50,7 @@ struct PaneMenuItems: View {
             .keyboardShortcut("s", modifiers: [.control, .command])
         Button(model.listShown ? "Hide List" : "Show List") { model.listShown.toggle() }
             .keyboardShortcut("l", modifiers: [.control, .command])
-            .disabled(!model.section.hasList)
+            .disabled(!model.section.hasList || model.showsFreeflow)
         Button(model.inspectorShown ? "Hide Photo" : "Show Photo") { model.inspectorShown.toggle() }
             .keyboardShortcut("i", modifiers: [.option, .command])
             .disabled(!model.section.hasPhotoPane)
@@ -77,15 +77,23 @@ struct ReviewMenuItems: View {
         Button("Accept All") { model.acceptAll() }.keyboardShortcut(.return, modifiers: [.shift, .command])
             .disabled(session?.open.isEmpty != false)
         Divider()
-        Button("Done & Next Page") { model.done() }.keyboardShortcut(.return, modifiers: .command).disabled(!reviewing)
-        Button("Next Page") { model.go(1) }.keyboardShortcut("]", modifiers: .command).disabled(!model.canGo(1))
-        Button("Previous Page") { model.go(-1) }.keyboardShortcut("[", modifiers: .command).disabled(!model.canGo(-1))
+        Button(model.journalNoteDraft != nil ? "Save Note" : "Done & Next Page") {
+            if model.showsDays { model.saveJournalNote() } else { model.done() }
+        }
+        .keyboardShortcut(.return, modifiers: .command).disabled(!reviewing && model.journalNoteDraft == nil)
+        let unit = model.showsDays && !model.showsFreeflow ? "Day" : "Page"
+        Button("Next " + unit) { model.go(1) }.keyboardShortcut("]", modifiers: .command).disabled(!model.canGo(1))
+        Button("Previous " + unit) { model.go(-1) }.keyboardShortcut("[", modifiers: .command).disabled(!model.canGo(-1))
         Divider()
         if includeAll {
             PaneMenuItems(model: model)
             Divider()
         }
-        Button("Add Comment") { model.startComment() }.keyboardShortcut("k", modifiers: [.shift, .command]).disabled(!reviewing)
+        Button("Add Note") {
+            if model.showsDays { model.startJournalNote() } else { model.startComment() }
+        }
+        .keyboardShortcut("k", modifiers: [.shift, .command])
+        .disabled(!reviewing && model.journalNoteAnchor == nil)
         Button("Adjust Split…") { model.splitPageID = session?.page.id }
             .disabled(!(session.map { model.canAdjustSplit($0.page.id) } ?? false))
 

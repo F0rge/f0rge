@@ -63,6 +63,18 @@ public actor SQLiteStore: PageStore {
         ])
     }
 
+    public func reorderReviewedPages(notebookID: UUID, expected: [PageID], ordered: [PageID]) throws {
+        try db.transaction {
+            guard try notebooks().contains(where: { $0.id == notebookID }) else { throw PageOrderError.staleOrder }
+            let changes = try ReviewedPageOrder.assignments(in: pages(), notebookID: notebookID, expected: expected, ordered: ordered)
+            guard !changes.isEmpty else { return }
+            for change in changes {
+                try db.run("UPDATE pages SET sort_order = ? WHERE id = ?", [change.order, change.id])
+            }
+            try writeDays(ReviewedPageOrder.days(from: pages(), profile: profile()))
+        }
+    }
+
     /// Children go by `ON DELETE CASCADE`.
     public func deletePage(id: PageID) throws {
         try db.run("DELETE FROM pages WHERE id = ?", [id])
@@ -271,11 +283,14 @@ public actor SQLiteStore: PageStore {
 
     // ponytail: each document is one JSON blob because days are a derived cache rebuilt wholesale; split into columns when something queries inside them.
     public func replaceDays(_ documents: [JournalDocument]) throws {
-        try db.transaction {
-            try db.run("DELETE FROM days")
-            for (i, doc) in documents.enumerated() {
-                try db.run("INSERT INTO days (position, id, document) VALUES (?, ?, ?)", [i, doc.id, try Self.json(doc)])
-            }
+        try db.transaction { try writeDays(documents) }
+    }
+
+    /// Call inside the transaction that changes the records the days are derived from.
+    private func writeDays(_ documents: [JournalDocument]) throws {
+        try db.run("DELETE FROM days")
+        for (i, doc) in documents.enumerated() {
+            try db.run("INSERT INTO days (position, id, document) VALUES (?, ?, ?)", [i, doc.id, try Self.json(doc)])
         }
     }
 

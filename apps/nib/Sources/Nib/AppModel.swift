@@ -53,7 +53,11 @@ final class AppModel {
     private(set) var load: Load = .loading
     weak var undoManager: UndoManager?
 
-    var section: Section = .review
+    var section: Section = .review {
+        didSet {
+            if oldValue != section { finishJournalNote() }
+        }
+    }
     var sidebarShown = true
     var listShown = true
     var inspectorShown = true
@@ -74,6 +78,7 @@ final class AppModel {
     var error: String?
     /// Store writes run one after another, in the order issued.
     @ObservationIgnored private var lastWrite: Task<Void, Never>?
+    @ObservationIgnored private let journalUndoTarget = NSObject()
     @ObservationIgnored private var unknownCache: (marks: [(page: PageRecord, line: Int)], count: Int)?
     @ObservationIgnored private var openCountCache: [PageID: Int] = [:]
 
@@ -130,6 +135,12 @@ final class AppModel {
 
     // Days and Glossary
     var selectedDayID: String?
+    var journalMode: JournalMode = .days
+    var journalPageID: PageID?
+    var journalPassage: Comment.Anchor?
+    @ObservationIgnored var visibleFreeflowPassage: Comment.Anchor?
+    var journalNoteDraft: JournalNoteDraft?
+    private(set) var reorderingJournalPages = false
     var selectedGlossary: String?
 
     // Settings
@@ -608,6 +619,7 @@ final class AppModel {
         acceptAll()
         let transcript = session.transcript(profile: profile)
         var page = session.page
+        if let latest = self.page(page.id) { page.order = latest.order }
         let wasReviewed = page.status == .reviewed
         page.status = .reviewed
         page.transcript = transcript
@@ -618,7 +630,7 @@ final class AppModel {
         if let i = pages.firstIndex(where: { $0.id == page.id }) { pages[i] = page }
         let updated = page
         write { store in
-            try await store.save(updated)
+            try await Self.saveKeepingOrder(updated, in: store)
             for f in fixes { try await store.save(f) }
         }
         rebuildDays()
@@ -704,7 +716,7 @@ final class AppModel {
     }
 
     func startComment() {
-        guard let session else { return }
+        guard let session, session.commentingLine == nil else { return }
         let line = session.focusedLine ?? session.selectedDoubt?.line ?? session.word?.line ?? session.lastFocusedLine
         session.word = nil
         guard let line else { return }
@@ -723,9 +735,40 @@ final class AppModel {
     }
 
     func addComment(_ comment: Comment) {
-        comments.append(comment)
-        write { store in try await store.save(comment) }
+        setJournalNote(comment, replacing: nil)
+    }
+
+    func setJournalNote(_ note: Comment?, replacing previous: Comment?, failureDraft: JournalNoteDraft? = nil) {
+        guard let store = services?.store else { return }
+        if let previous { comments.removeAll { $0.id == previous.id } }
+        if let note { comments.append(note) }
         refreshDerived()
+        let isUndoOrRedo = undoManager.map { $0.isUndoing || $0.isRedoing } ?? false
+        if isUndoOrRedo { registerNoteUndo(note, replacing: previous) }
+        let pending = lastWrite
+        lastWrite = Task {
+            await pending?.value
+            do {
+                if let note { try await store.save(note) }
+                else if let previous { try await store.deleteComment(id: previous.id) }
+                if !isUndoOrRedo { registerNoteUndo(note, replacing: previous) }
+            } catch {
+                if let id = note?.id ?? previous?.id, comments.first(where: { $0.id == id }) == note {
+                    comments.removeAll { $0.id == id }
+                    if let previous { comments.append(previous) }
+                    refreshDerived()
+                }
+                if journalNoteDraft == nil, journalNoteAnchor == failureDraft?.anchor { journalNoteDraft = failureDraft }
+                self.error = Self.message(error)
+            }
+        }
+    }
+
+    private func registerNoteUndo(_ note: Comment?, replacing previous: Comment?) {
+        undoManager?.registerUndo(withTarget: journalUndoTarget) { [weak self] _ in
+            MainActor.assumeIsolated { self?.setJournalNote(previous, replacing: note) }
+        }
+        undoManager?.setActionName(previous != nil && note != nil ? "Edit Note" : "Add Note")
     }
 
     func comments(page: PageID, line: Int) -> [Comment] {
@@ -753,18 +796,31 @@ final class AppModel {
         return best?.id ?? days.first { $0.pageIDs.contains(page) }?.id
     }
 
-    private func rebuildDays() {
+    nonisolated private static func assembleDays(_ pages: [PageRecord], profile: JournalProfile) -> [JournalDocument] {
         let reviewed = pages.filter { $0.status == .reviewed }.map {
             ReviewedPage(id: $0.id, type: $0.type, page: ParsedPage(parsing: $0.transcript ?? "", profile: profile))
         }
-        days = JournalDocument.assemble(reviewed)
-        let docs = days
-        write { store in try await store.replaceDays(docs) }
+        return JournalDocument.assemble(reviewed)
+    }
+
+    private func rebuildDays() {
+        days = Self.assembleDays(pages, profile: profile)
+        write { store in
+            let docs = try await Self.assembleDays(store.pages(), profile: store.profile())
+            try await store.replaceDays(docs)
+        }
         refreshDerived()
+    }
+
+    nonisolated private static func saveKeepingOrder(_ page: PageRecord, in store: any PageStore) async throws {
+        var saving = page
+        if let current = try await store.pages().first(where: { $0.id == page.id }) { saving.order = current.order }
+        try await store.save(saving)
     }
 
     /// Days › Edit: reopen a reviewed page in Review.
     func edit(page id: PageID) {
+        guard !reorderingJournalPages else { return }
         editingPageID = id
         section = .review
         selectedPageID = id
@@ -814,8 +870,61 @@ final class AppModel {
     }
 
     func openDay(_ id: String) {
+        journalMode = .days
+        journalPassage = nil
         section = .days
         selectedDayID = id
+    }
+
+    func moveJournalPage(_ source: PageID, relativeTo target: PageID, after: Bool) {
+        guard source != target, let from = page(source), let to = page(target), from.notebookID == to.notebookID else { return }
+        let expected = pages.filter { $0.notebookID == from.notebookID && $0.status == .reviewed }.map(\.id)
+        var reordered = expected.filter { $0 != source }
+        guard expected.contains(source), let index = reordered.firstIndex(of: target) else { return }
+        reordered.insert(source, at: index + (after ? 1 : 0))
+        reorderJournalPages(notebook: from.notebookID, expected: expected, ordered: reordered)
+    }
+
+    private func reorderJournalPages(notebook: UUID, expected: [PageID], ordered: [PageID]) {
+        guard ordered != expected, !reorderingJournalPages, let store = services?.store else { return }
+        reorderingJournalPages = true
+        let isUndoOrRedo = undoManager.map { $0.isUndoing || $0.isRedoing } ?? false
+        if isUndoOrRedo { registerJournalOrderUndo(notebook: notebook, previous: expected, current: ordered) }
+        let previous = lastWrite
+        lastWrite = Task {
+            await previous?.value
+            defer { reorderingJournalPages = false }
+            do {
+                try await store.reorderReviewedPages(notebookID: notebook, expected: expected, ordered: ordered)
+                let persisted = try await store.pages()
+                let indexes = Dictionary(uniqueKeysWithValues: persisted.enumerated().map { ($1.id, $0) })
+                let newOrders = Dictionary(uniqueKeysWithValues: persisted.map { ($0.id, $0.order) })
+                pages = pages.map { page in
+                    var page = page
+                    if let order = newOrders[page.id] { page.order = order }
+                    return page
+                }.sorted {
+                    if $0.order == $1.order { return indexes[$0.id, default: .max] < indexes[$1.id, default: .max] }
+                    return $0.order < $1.order
+                }
+                days = Self.assembleDays(pages, profile: profile)
+                let selected = journalPageID
+                refreshDerived()
+                if showsDays, let selected {
+                    if selectedJournalDay?.pageIDs.contains(selected) != true {
+                        selectedDayID = dayID(page: selected, line: 0) ?? dayList.first?.id
+                    }
+                }
+                if !isUndoOrRedo { registerJournalOrderUndo(notebook: notebook, previous: expected, current: ordered) }
+            } catch { self.error = Self.message(error) }
+        }
+    }
+
+    private func registerJournalOrderUndo(notebook: UUID, previous: [PageID], current: [PageID]) {
+        undoManager?.registerUndo(withTarget: journalUndoTarget) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reorderJournalPages(notebook: notebook, expected: current, ordered: previous) }
+        }
+        undoManager?.setActionName("Reorder Pages")
     }
 
     // MARK: Profile
@@ -985,7 +1094,7 @@ final class AppModel {
             if let t = pages[i].transcript, uses(t) {
                 pages[i].transcript = change(t)
                 let page = pages[i]
-                write { store in try await store.save(page) }
+                write { store in try await Self.saveKeepingOrder(page, in: store) }
             }
             if var main = output(pages[i].id, .main), uses(main.text) {
                 main.text = change(main.text)

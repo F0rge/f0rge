@@ -37,15 +37,28 @@ extension AppModel {
         }.map(\.element)
     }
 
-    /// ⌘[ ⌘] and the toolbar arrows: Days in the list's date order, everything else through `stepPage`.
+    /// ⌘[ / ⌘] follows the active journal view, or the review queue.
     func go(_ delta: Int) {
+        if showsFreeflow {
+            let list = journalPages
+            guard let index = list.firstIndex(where: { $0.id == journalPageID }), list.indices.contains(index + delta) else { return }
+            jumpToJournalPage(list[index + delta].id)
+            return
+        }
         guard showsDays else { return stepPage(delta) }
         let list = datedDays
         guard let i = list.firstIndex(where: { $0.id == selectedDayID }), list.indices.contains(i + delta) else { return }
+        finishJournalNote()
+        journalPassage = nil
         selectedDayID = list[i + delta].id
     }
 
     func canGo(_ delta: Int) -> Bool {
+        if showsFreeflow {
+            let list = journalPages
+            guard let index = list.firstIndex(where: { $0.id == journalPageID }) else { return false }
+            return list.indices.contains(index + delta)
+        }
         guard showsDays else { return canStep(delta) }
         let list = datedDays
         guard let i = list.firstIndex(where: { $0.id == selectedDayID }) else { return false }
@@ -93,7 +106,7 @@ struct DaySummary {
 }
 
 struct DayList: View {
-    enum Filter: String, CaseIterable { case all = "All", open = "Open tasks", unreadable = "Unreadable", comments = "Comments" }
+    enum Filter: String, CaseIterable { case all = "All", open = "Open tasks", unreadable = "Unreadable", comments = "My notes" }
 
     private struct Row: Identifiable {
         let day: DatedDay
@@ -195,7 +208,7 @@ private struct DayRow: View {
         var parts: [(String, String)] = []
         if let t = s.taskText { parts.append((t, t)) }
         if s.unreadable > 0 { parts.append(("[?] \(s.unreadable)", "\(s.unreadable) unreadable")) }
-        if s.comments > 0 { let t = s.comments == 1 ? "1 comment" : "\(s.comments) comments"; parts.append((t, t)) }
+        if s.comments > 0 { let t = s.comments == 1 ? "1 note" : "\(s.comments) notes"; parts.append((t, t)) }
         if !pages.isEmpty { parts.append(("p. " + DaySummary.span(pages), model.pagesLabel(day.doc))) }
         return parts
     }
@@ -217,12 +230,11 @@ struct DayDetail: View {
     }
 }
 
-/// Arrows and title at the leading edge; Edit and Export, then the grey photo-pane toggle.
+/// Edit and Export, then the photo-pane toggle.
 struct DayToolbar: ToolbarContent {
     @Environment(AppModel.self) private var model
 
     var body: some ToolbarContent {
-        PageArrows()
         if let doc = model.days.first(where: { $0.id == model.selectedDayID }) {
             ToolbarItem(placement: .primaryAction) {
                 Button("Edit") { if let id = doc.pageIDs.first { model.edit(page: id) } }
@@ -245,34 +257,50 @@ struct DayToolbar: ToolbarContent {
     }
 }
 
-/// The day as written: heading, entries with their original marks, then comments.
+/// Entries with their original marks and the notes anchored to them.
 struct DayPage: View {
     @Environment(AppModel.self) private var model
     let doc: JournalDocument
     @AppStorage("days.hideDone") private var hideDone = false
-    @State private var draft = ""
 
     var body: some View {
         let summary = DaySummary(doc, model: model)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                heading(summary)
-                HStack {
-                    Text("As written").font(Primer.small).foregroundStyle(Primer.fgMuted)
-                    Spacer()
-                    Toggle("Hide done", isOn: $hideDone).toggleStyle(.checkbox).font(Primer.small).foregroundStyle(Primer.fgMuted)
+        let notes = model.comments(for: doc)
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    heading(summary)
+                    HStack {
+                        Text("As written").font(Primer.small).foregroundStyle(Primer.fgMuted)
+                        Spacer()
+                        Toggle("Hide done", isOn: $hideDone).toggleStyle(.checkbox).font(Primer.small).foregroundStyle(Primer.fgMuted)
+                    }
+                    .padding(.top, 20).padding(.bottom, 10)
+                    .overlay(alignment: .bottom) { Rectangle().fill(Primer.borderDefault).frame(height: 1) }
+                    .padding(.bottom, 12)
+                    ForEach(Array(doc.entries.enumerated()), id: \.offset) { _, entry in
+                        if let page = entry.pageID, let lineNumber = entry.line {
+                            let anchor = Comment.Anchor.line(page: page, line: lineNumber)
+                            if !(hideDone && model.isDone(entry)) || model.journalNoteDraft?.anchor == anchor {
+                                JournalPassage(anchor: anchor) { line(entry) }
+                            }
+                            JournalInlineNotes(anchor: anchor, notes: notes.filter { entryAnchor(for: $0) == anchor })
+                        } else if !(hideDone && model.isDone(entry)) {
+                            line(entry)
+                        }
+                    }
+                    legacyNotes(notes)
                 }
-                .padding(.top, 20).padding(.bottom, 10)
-                .overlay(alignment: .bottom) { Rectangle().fill(Primer.borderDefault).frame(height: 1) }
-                .padding(.bottom, 12)
-                ForEach(Array(doc.entries.enumerated()), id: \.offset) { _, entry in
-                    if !(hideDone && model.isDone(entry)) { line(entry) }
-                }
-                comments
+                .padding(.horizontal, 32).padding(.top, 20).padding(.bottom, 40)
+                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 32).padding(.top, 20).padding(.bottom, 40)
-            .frame(maxWidth: 760, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .onAppear {
+                if let anchor = model.journalPassage { reader.scrollTo(anchor, anchor: .top) }
+            }
+            .onChange(of: model.journalNoteDraft?.anchor) { _, anchor in
+                if let anchor { reader.scrollTo(NoteEditorTarget(anchor: anchor), anchor: .center) }
+            }
         }
         .environment(\.openURL, OpenURLAction { url in
             if url.scheme == "nib-glossary", let id = UUID(uuidString: url.host() ?? "") { model.openGlossary(id); return .handled }
@@ -334,58 +362,26 @@ struct DayPage: View {
         return s
     }
 
-    /// Day and line comments as cards, then a field for a new day comment.
-    @ViewBuilder private var comments: some View {
-        let comments = model.comments(for: doc)
-        let canAdd = if case .day = doc.kind { true } else { false }
-        if !comments.isEmpty || canAdd {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Comments").font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault).accessibilityAddTraits(.isHeader)
-                ForEach(comments) { c in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(label(c)).font(Primer.small).foregroundStyle(Primer.fgMuted).lineLimit(1)
-                        Text(c.text).font(Primer.body).foregroundStyle(Primer.fgDefault).textSelection(.enabled)
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: Primer.radius).fill(Primer.canvasSubtle))
-                    .overlay(RoundedRectangle(cornerRadius: Primer.radius).strokeBorder(Primer.borderDefault))
-                    .accessibilityElement(children: .combine)
-                }
-                if canAdd {
-                    TextField("Add a comment", text: $draft, axis: .vertical)
-                        .lineLimit(2...8)
-                        .padding(.vertical, 6)
-                        .primerField()
-                        .accessibilityLabel("Comment on this day")
-                    HStack {
-                        Spacer()
-                        Button("Comment") { save() }.buttonStyle(.primer)
-                            .keyboardShortcut(.return, modifiers: .command)
-                            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-            }
-            .padding(.top, 32)
+    private func entryAnchor(for note: Comment) -> Comment.Anchor? {
+        guard case let .line(page, line) = note.anchor,
+              let entry = doc.entries.last(where: { $0.pageID == page && ($0.line ?? .max) <= line }),
+              let offset = entry.line else { return nil }
+        return .line(page: page, line: offset)
+    }
+
+    private func legacyNotes(_ notes: [Comment]) -> some View {
+        var anchors = notes.filter { entryAnchor(for: $0) == nil }.map(\.anchor)
+        if let anchor = model.journalNoteDraft?.anchor,
+           !doc.entries.contains(where: {
+               guard let page = $0.pageID, let line = $0.line else { return false }
+               return .line(page: page, line: line) == anchor
+           }) {
+            anchors.append(anchor)
         }
-    }
-
-    /// "On “Call the bank…” · 4 Sep" for a line comment, the date alone for a day comment.
-    private func label(_ c: Comment) -> String {
-        let when = c.createdAt.formatted(.dateTime.day().month(.abbreviated))
-        guard case let .line(page, line) = c.anchor,
-              let entry = doc.entries.filter({ $0.pageID == page && ($0.line ?? .max) <= line }).max(by: { ($0.line ?? 0) < ($1.line ?? 0) })
-        else { return when }
-        let quote = entry.text.count > 32 ? entry.text.prefix(32).trimmingCharacters(in: .whitespaces) + "…" : entry.text
-        return "On “\(quote)” · \(when)"
-    }
-
-    private func save() {
-        guard case let .day(date) = doc.kind else { return }
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        model.addComment(Comment(anchor: .day(date), text: text))
-        draft = ""
+        let unique = anchors.enumerated().filter { index, value in !anchors[..<index].contains(value) }.map(\.element)
+        return ForEach(unique, id: \.self) { anchor in
+            JournalInlineNotes(anchor: anchor, notes: notes.filter { $0.anchor == anchor }).padding(.top, 12)
+        }
     }
 }
 
@@ -415,6 +411,7 @@ struct DayPhotos: View {
 /// A page photo at the pane's width, decoded off the main actor.
 struct PagePhoto: View {
     let url: URL?
+    var maxEdge = 1600
     @State private var image: NSImage?
 
     var body: some View {
@@ -429,8 +426,8 @@ struct PagePhoto: View {
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isImage)
         .task(id: url) {
-            let url = url
-            image = await Task.detached { url.flatMap { try? PageImaging.load($0, maxEdge: 1600) }.map { NSImage(cgImage: $0, size: .zero) } }.value
+            let url = url, edge = maxEdge
+            image = await Task.detached { url.flatMap { try? PageImaging.load($0, maxEdge: edge) }.map { NSImage(cgImage: $0, size: .zero) } }.value
         }
     }
 }
