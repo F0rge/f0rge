@@ -1,13 +1,12 @@
 import type { Metadata } from "next";
-import type { ReactNode } from "react";
 import Link from "next/link";
-import { Clock, Mail, MapPin, Phone } from "lucide-react";
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@f0rge/ui";
 import { StorefrontMotion } from "@/components/storefront-motion";
 import { CategoryTiles } from "@/components/category-tiles";
 import { CloserLook } from "@/components/closer-look";
 import { HomepageHero, type FeaturedPiece } from "@/components/homepage-hero";
 import { PublicEmailLink } from "@/components/public-email-link";
+import { ShowroomContact } from "@/components/showroom-contact";
+import { ShowroomQuestions, type ShowroomQuestion } from "@/components/showroom-questions";
 import { COLLECTION_ADDRESS, DELIVERY_DESCRIPTION } from "@/lib/checkout-fulfillment";
 import { homepageStructuredData } from "@/lib/homepage-structured-data";
 import { listStoreProducts, productPath, type MedusaVariant, type StoreProduct } from "@/lib/medusa";
@@ -104,85 +103,51 @@ function availableFeaturedPieces(products: StoreProduct[]): FeaturedPiece[] {
   });
 }
 
-const faqs: { question: string; answer: ReactNode; returnPolicy?: true }[] = [
+function ReturnPolicyLink() {
+  return <> <Link href="/policies/returns">Read the return policy</Link>.{!currentCustomerPolicies() && ` ${POLICY_DRAFT_NOTICE}`}</>;
+}
+
+const faqs: ShowroomQuestion[] = [
   {
+    label: "Showroom",
     question: "Where is your showroom?",
     answer: `${SHOWROOM.address}. ${SHOWROOM.note} We are open ${SHOWROOM.hours.map((row) => `${row.days} ${row.time}`).join(", ")}.`,
   },
   {
+    label: "Delivery",
     question: "Do you deliver?",
     answer: DELIVERY_DESCRIPTION,
   },
   {
+    label: "Collection",
     question: "Where can I collect my order?",
     answer: `Choose free collection at checkout. We’ll contact you when your order is ready to collect by appointment at ${COLLECTION_ADDRESS}.`,
   },
   {
+    label: "Account",
     question: "Do I need an account to order?",
     answer: "No. You can check out as a guest.",
   },
   {
+    label: "Returns",
     question: "Can I return a piece?",
-    answer: [RETURNS_SUMMARY.coolingOff, RETURNS_SUMMARY.changeOfMind, RETURNS_SUMMARY.howToReturn, RETURNS_SUMMARY.notReturnable].join(" "),
-    returnPolicy: true,
+    answer: <>
+      <p>{RETURNS_SUMMARY.coolingOff}</p>{" "}
+      <p>{RETURNS_SUMMARY.changeOfMind}</p>{" "}
+      <p>{RETURNS_SUMMARY.howToReturn} {RETURNS_SUMMARY.notReturnable}<ReturnPolicyLink /></p>
+    </>,
   },
   {
+    label: "Faults & damage",
     question: "What if a piece is faulty, wrong or damaged?",
-    answer: "Contact us with your order number and leave the labels and packaging as they are. Your rights under the Consumer Protection Act apply. The return policy explains how faults, wrong pieces and missing parts are put right.",
-    returnPolicy: true,
+    answer: <>Contact us with your order number and leave the labels and packaging as they are. Your rights under the Consumer Protection Act apply. The return policy explains how faults, wrong pieces and missing parts are put right.<ReturnPolicyLink /></>,
   },
   {
+    label: "Contact",
     question: "How do I contact you?",
     answer: <>Call {SHOWROOM.phones.map((phone) => phone.number).join(" or ")}, or email <PublicEmailLink address={SHOWROOM.email} />.</>,
   },
 ];
-
-function VisitShowroom() {
-  return <section data-reveal id="visit" aria-labelledby="visit-title" className="mx-auto max-w-[1400px] px-4 py-16 md:px-6 md:py-24">
-    <div className="grid gap-10 overflow-hidden rounded-xl border bg-primary p-8 text-primary-foreground md:grid-cols-2 md:p-12" data-glass-dark>
-      <div className="space-y-4">
-        <h2 id="visit-title" className="text-3xl font-bold tracking-tighter md:text-4xl">Visit the showroom</h2>
-        <p className="md:text-lg">See the pieces in person at {SHOWROOM.name}. {SHOWROOM.note}</p>
-      </div>
-      <div className="grid gap-6 sm:grid-cols-2">
-        <div className="flex items-start gap-3">
-          <MapPin aria-hidden="true" className="mt-0.5 size-6 shrink-0" />
-          <div>
-            <h3 className="mb-1 font-medium">Address</h3>
-            <address className="text-sm not-italic text-primary-foreground/80">{SHOWROOM.address}</address>
-          </div>
-        </div>
-        <div className="flex items-start gap-3">
-          <Clock aria-hidden="true" className="mt-0.5 size-6 shrink-0" />
-          <div>
-            <h3 className="mb-1 font-medium">Opening hours</h3>
-            <table className="text-sm">
-              <tbody>{SHOWROOM.hours.map((row) => <tr key={row.days}>
-                <th scope="row" className="py-0.5 pr-6 text-left font-normal text-primary-foreground/80">{row.days}</th>
-                <td className="py-0.5 font-medium whitespace-nowrap tabular-nums">{row.time}</td>
-              </tr>)}</tbody>
-            </table>
-          </div>
-        </div>
-        <div className="flex items-start gap-3">
-          <Phone aria-hidden="true" className="mt-0.5 size-6 shrink-0" />
-          <div>
-            <h3 className="mb-1 font-medium">Call us</h3>
-            {SHOWROOM.phones.map((phone) => <p key={phone.number} className="text-sm"><span className="text-primary-foreground/80">{phone.label}: </span><span className="font-medium">{phone.number}</span></p>)}
-          </div>
-        </div>
-        <div className="flex items-start gap-3">
-          <Mail aria-hidden="true" className="mt-0.5 size-6 shrink-0" />
-          <div>
-            <h3 className="mb-1 font-medium">Email</h3>
-            <p className="text-sm text-primary-foreground/80">For questions about a piece or an order.</p>
-            <p className="mt-1 text-sm font-medium"><PublicEmailLink address={SHOWROOM.email} /></p>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>;
-}
 
 export default async function HomePage() {
   const products = await listStoreProducts();
@@ -195,23 +160,8 @@ export default async function HomePage() {
     <CloserLook pieces={pieces} />
 
     <CategoryTiles products={products} title="Shop by category" description="Every piece in the showroom, by room." />
-    <VisitShowroom />
+    <ShowroomContact />
 
-    <section data-reveal aria-labelledby="faq-title" className="mx-auto max-w-[1400px] px-4 py-24 md:px-6 lg:py-32">
-      <div className="mx-auto mb-10 max-w-2xl text-center lg:mb-14">
-        <h2 id="faq-title" className="text-2xl font-bold md:text-4xl md:leading-tight">Questions</h2>
-        <p className="mt-1 text-muted-foreground">About the showroom, delivery and returns.</p>
-      </div>
-      <Accordion className="mx-auto max-w-2xl">
-        {/* Triggers inherit their font (Mantine's unlayered button reset), so the item carries it. */}
-        {faqs.map((faq) => <AccordionItem key={faq.question} value={faq.question} className="text-lg font-semibold">
-          <AccordionTrigger>{faq.question}</AccordionTrigger>
-          <AccordionContent className="text-base font-normal text-muted-foreground">
-            {faq.answer}
-            {faq.returnPolicy && <> <Link href="/policies/returns">Read the return policy</Link>.{!currentCustomerPolicies() && ` ${POLICY_DRAFT_NOTICE}`}</>}
-          </AccordionContent>
-        </AccordionItem>)}
-      </Accordion>
-    </section>
+    <ShowroomQuestions questions={faqs} />
   </StorefrontMotion>;
 }

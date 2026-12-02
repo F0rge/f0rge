@@ -54,7 +54,8 @@ test('the homepage describes the catalogue and keeps the shared showroom link wo
   await expect(introduction.getByText('Shop sofas, armchairs, dining tables and bedroom furniture online.')).toBeInViewport()
   await expect(introduction.getByRole('link', { name: 'Shop all' })).toHaveAttribute('href', '/shop')
   await page.getByRole('link', { name: 'Visit our showroom at Bedford Square, Bedfordview.' }).click()
-  await expect(page.getByRole('heading', { name: 'Visit the showroom' })).toBeVisible()
+  const showroom = page.getByRole('region', { name: 'Visit the showroom' })
+  await expect(showroom.getByRole('heading', { name: 'Find us' })).toBeInViewport()
   await expect(page).toHaveURL(/#visit$/)
 })
 

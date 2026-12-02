@@ -70,7 +70,7 @@ test('focusing a showroom question ends its reveal and scrolling back does not r
   await expect(section).not.toBeInViewport()
   await section.scrollIntoViewIfNeeded()
   await expect.poll(() => section.evaluate((element) => element.getAnimations().length)).toBeGreaterThan(0)
-  const question = section.getByRole('button').first()
+  const question = section.getByRole('tab', { name: 'Delivery', selected: true })
   await question.focus()
   await expect(question).toBeFocused()
   await expectReadable(section)
