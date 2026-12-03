@@ -24,6 +24,12 @@ public struct LineSpan: Equatable, Sendable {
 /// One line in review: its parsed tokens with settled doubts, word fixes and open doubts layered over them. Word fixes
 /// are token-level, so they live beside a line's open doubts; a whole-line edit replaces all of it.
 public enum LineMerge {
+    /// What a word box commits: one line, runs of spaces, tabs and newlines (typed or pasted) collapsed to one space,
+    /// trimmed. A newline would split the transcript line on Done.
+    public static func typed(_ draft: String) -> String {
+        draft.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     /// A piece of the line in reading order: a token left as read, or a span (index into the spans given).
     public enum Part: Equatable, Sendable {
         case token(Int)

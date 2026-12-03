@@ -494,8 +494,9 @@ struct WordBoxPopover: View {
                         return .handled
                     }
                     .onKeyPress(.return, phases: .down) { press in
-                        guard doubt != nil, press.modifiers.contains(.option) else { return .ignored }
-                        model.acceptSecond()
+                        // ⌥↩ would insert a line break; it takes the other reading, or does nothing.
+                        guard press.modifiers.contains(.option) else { return .ignored }
+                        if doubt != nil { model.acceptSecond() }
                         return .handled
                     }
                     .accessibilityLabel(insert ? "New word" : "Word")

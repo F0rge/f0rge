@@ -509,9 +509,9 @@ final class AppModel {
     /// ↩: the typed word (main reading unless edited).
     func acceptDraft() {
         guard let session else { return }
-        if session.word != nil { return commitWord(session.draft.trimmingCharacters(in: .whitespaces)) }
+        let final = LineMerge.typed(session.draft)
+        if session.word != nil { return commitWord(final) }
         guard let d = session.selectedDoubt else { return }
-        let final = session.draft.trimmingCharacters(in: .whitespaces)
         let resolution: Resolution = final == d.main ? .acceptedMain : final == d.second ? .choseSecond : .typed
         settle([d], finals: [final], resolution: resolution)
     }
@@ -603,7 +603,7 @@ final class AppModel {
         guard let session else { return }
         if session.commentingLine != nil { saveComment(); return }
         // A word box still open: its typed word goes in first.
-        if session.word != nil { commitWord(session.draft.trimmingCharacters(in: .whitespaces)) }
+        if session.word != nil { commitWord(LineMerge.typed(session.draft)) }
         if let line = session.focusedLine { commitLineEdit(line) }
         acceptAll()
         let transcript = session.transcript(profile: profile)
