@@ -56,6 +56,8 @@ final class AppModel {
     var section: Section = .review {
         didSet {
             if oldValue != section { finishJournalNote() }
+            // A page move is undone from Days only: elsewhere ⌘Z would move pages you cannot see.
+            if !showsDays { undoManager?.removeAllActions(withTarget: pageOrderUndoTarget) }
         }
     }
     var sidebarShown = true
@@ -652,6 +654,7 @@ final class AppModel {
         rebuildDays()
         // The page's corrections now live in its transcript, so undoing one would no longer change the page.
         undoManager?.removeAllActions(withTarget: self)
+        undoManager?.removeAllActions(withTarget: pageOrderUndoTarget)
         if editingPageID == page.id { editingPageID = nil }
         let next = reviewPages.first { $0.order > page.order } ?? reviewPages.first
         doneNote = ("Page \(page.order) done.", next.map { "Opening page \($0.order)." })

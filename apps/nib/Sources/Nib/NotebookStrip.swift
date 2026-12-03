@@ -18,6 +18,8 @@ struct NotebookStrip: View {
     @State private var scrollRequest: Target?
     @State private var lastDrop = Date.distantPast
     @FocusState private var focused: Target?
+    /// Whether ⌘Z would undo a page move; the undo stack is not observable, so this follows its notifications.
+    @State private var canUndoMove = false
 
     private struct Target: Hashable, Sendable {
         let page: PageID
@@ -48,8 +50,8 @@ struct NotebookStrip: View {
                     Spacer(minLength: 4)
                     Button { model.undoManager?.undo() } label: { Image(systemName: "arrow.uturn.backward") }
                         .buttonStyle(.primerInvisible)
-                        .disabled(model.undoManager?.canUndo != true)
-                        .help("Undo ⌘Z").accessibilityLabel("Undo")
+                        .disabled(!canUndoMove)
+                        .help("Undo Move ⌘Z").accessibilityLabel("Undo move")
                     Button("All Pages…") { organizer = true }.buttonStyle(.primer)
                 }
                 .frame(height: 24)
@@ -94,6 +96,11 @@ struct NotebookStrip: View {
                 }
             }
             .sheet(isPresented: $organizer, onDismiss: resetDrag) { allPages }
+            .onAppear(perform: updateUndo)
+            .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerCheckpoint)) { _ in updateUndo() }
+            .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidCloseUndoGroup)) { _ in updateUndo() }
+            .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidUndoChange)) { _ in updateUndo() }
+            .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidRedoChange)) { _ in updateUndo() }
         }
     }
 
@@ -107,8 +114,8 @@ struct NotebookStrip: View {
                         .font(Primer.small).foregroundStyle(Primer.fgMuted)
                 }
                 Spacer()
-                Button("Undo") { model.undoManager?.undo() }.buttonStyle(.primer)
-                    .disabled(model.undoManager?.canUndo != true)
+                Button("Undo Move") { model.undoManager?.undo() }.buttonStyle(.primer)
+                    .disabled(!canUndoMove)
                 Button("Done") { organizer = false }.buttonStyle(.primer)
             }
             .padding(16)
@@ -258,6 +265,11 @@ struct NotebookStrip: View {
 
     private func move(_ id: PageID, delta: Int) {
         if let target = neighbor(of: id, delta: delta) { model.moveJournalPage(id, relativeTo: target, after: delta > 0) }
+    }
+
+    private func updateUndo() {
+        let undo = model.undoManager
+        canUndoMove = undo?.canUndo == true && undo?.undoActionName == "Move Page"
     }
 
     private func resetDrag() {
