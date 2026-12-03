@@ -302,7 +302,12 @@ struct DayBody: View {
         let summary = DaySummary(doc, model: model)
         let notes = model.comments(for: doc)
         VStack(alignment: .leading, spacing: 0) {
-            heading(summary)
+            if case let .day(date) = doc.kind {
+                JournalPassage(anchor: .day(date)) { VStack(alignment: .leading, spacing: 0) { heading(summary) } }
+            } else {
+                heading(summary)
+            }
+            headingNotes(notes.filter { entryIndex(of: $0) == nil })
             if let hideDoneToggle {
                 HStack {
                     Text("As written").font(Primer.small).foregroundStyle(Primer.fgMuted)
@@ -315,18 +320,17 @@ struct DayBody: View {
             } else {
                 Spacer().frame(height: 14)
             }
-            ForEach(Array(doc.entries.enumerated()), id: \.offset) { _, entry in
+            ForEach(Array(doc.entries.enumerated()), id: \.offset) { index, entry in
                 if let page = entry.pageID, let lineNumber = entry.line {
                     let anchor = Comment.Anchor.line(page: page, line: lineNumber)
                     if !(hideDone && model.isDone(entry)) || model.journalNoteDraft?.anchor == anchor {
                         JournalPassage(anchor: anchor) { line(entry) }
                     }
-                    JournalInlineNotes(anchor: anchor, notes: notes.filter { entryAnchor(for: $0) == anchor })
+                    JournalInlineNotes(anchor: anchor, notes: notes.filter { entryIndex(of: $0) == index })
                 } else if !(hideDone && model.isDone(entry)) {
                     line(entry)
                 }
             }
-            legacyNotes(notes)
         }
     }
 
@@ -384,25 +388,23 @@ struct DayBody: View {
         return s
     }
 
-    private func entryAnchor(for note: Comment) -> Comment.Anchor? {
-        guard case let .line(page, line) = note.anchor,
-              let entry = doc.entries.last(where: { $0.pageID == page && ($0.line ?? .max) <= line }),
-              let offset = entry.line else { return nil }
-        return .line(page: page, line: offset)
+    /// The entry a note sits under (a line note on a continuation goes with the entry it continues); nil for a day
+    /// note or a note on the heading line, which sit under the heading.
+    private func entryIndex(of note: Comment) -> Int? {
+        guard case let .line(page, line) = note.anchor else { return nil }
+        return doc.entryIndex(page: page, line: line)
     }
 
-    private func legacyNotes(_ notes: [Comment]) -> some View {
-        var anchors = notes.filter { entryAnchor(for: $0) == nil }.map(\.anchor)
-        if let anchor = model.journalNoteDraft?.anchor,
-           !doc.entries.contains(where: {
-               guard let page = $0.pageID, let line = $0.line else { return false }
-               return .line(page: page, line: line) == anchor
-           }) {
-            anchors.append(anchor)
-        }
+    /// Under the heading: the day's own notes (a day note's editor too), then notes on heading lines, and a draft whose
+    /// place is not one of the entries.
+    private func headingNotes(_ notes: [Comment]) -> some View {
+        var anchors = notes.map(\.anchor)
+        if case let .day(date) = doc.kind { anchors.insert(.day(date), at: 0) }
+        let entryAnchors = doc.entries.compactMap { e in e.pageID.flatMap { p in e.line.map { Comment.Anchor.line(page: p, line: $0) } } }
+        if let anchor = model.journalNoteDraft?.anchor, !entryAnchors.contains(anchor) { anchors.append(anchor) }
         let unique = anchors.enumerated().filter { index, value in !anchors[..<index].contains(value) }.map(\.element)
         return ForEach(unique, id: \.self) { anchor in
-            JournalInlineNotes(anchor: anchor, notes: notes.filter { $0.anchor == anchor }).padding(.top, 12)
+            JournalInlineNotes(anchor: anchor, notes: notes.filter { $0.anchor == anchor }).padding(.top, 8)
         }
     }
 }

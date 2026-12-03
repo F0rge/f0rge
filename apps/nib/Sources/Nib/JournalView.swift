@@ -64,6 +64,7 @@ extension AppModel {
         guard showsDays, let day = selectedJournalDay else { return nil }
         if showsFreeflow, let journalPassage { return journalPassage }
         if case let .line(page, line) = journalPassage, dayID(page: page, line: line) == day.id { return journalPassage }
+        if case let .day(date) = journalPassage, day.kind == .day(date) { return journalPassage }
         if let entry = day.entries.first, let page = entry.pageID, let line = entry.line { return .line(page: page, line: line) }
         if case let .day(date) = day.kind { return .day(date) }
         return day.pageIDs.first.map { .line(page: $0, line: 0) }
@@ -77,10 +78,17 @@ extension AppModel {
         journalNoteDraft = JournalNoteDraft(anchor: anchor, previous: previous, text: previous?.text ?? "")
     }
 
+    /// Saves the open note; an emptied note is deleted (⌘Z brings it back), an empty new one is dropped.
     func saveJournalNote() {
         guard let draft = journalNoteDraft else { return }
         let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty else {
+            if let previous = draft.previous {
+                journalNoteDraft = nil
+                setJournalNote(nil, replacing: previous)
+            }
+            return
+        }
         journalNoteDraft = nil
         guard text != draft.previous?.text else { return }
         var note = draft.previous ?? Comment(anchor: draft.anchor, text: text)
@@ -241,8 +249,9 @@ private struct JournalNoteEditor: View {
                 set: { model.journalNoteDraft?.text = $0 }
             ), save: model.saveJournalNote, cancel: { model.journalNoteDraft = nil })
             HStack {
+                // Saving an emptied note deletes it.
                 Button("Save ⌘↩") { model.saveJournalNote() }.buttonStyle(.primerPrimary)
-                    .disabled(model.journalNoteDraft?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false)
+                    .disabled(model.journalNoteDraft.map { $0.previous == nil && $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } != false)
                 Button("Cancel") { model.journalNoteDraft = nil }.buttonStyle(.primer)
             }
         }

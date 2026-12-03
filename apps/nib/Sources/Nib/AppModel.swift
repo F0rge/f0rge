@@ -787,7 +787,7 @@ final class AppModel {
         undoManager?.registerUndo(withTarget: journalUndoTarget) { [weak self] _ in
             MainActor.assumeIsolated { self?.setJournalNote(previous, replacing: note) }
         }
-        undoManager?.setActionName(previous != nil && note != nil ? "Edit Note" : "Add Note")
+        undoManager?.setActionName(note == nil ? "Delete Note" : previous == nil ? "Add Note" : "Edit Note")
     }
 
     func comments(page: PageID, line: Int) -> [Comment] {

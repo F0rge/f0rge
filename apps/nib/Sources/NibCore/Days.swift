@@ -76,6 +76,17 @@ public struct JournalDocument: Sendable, Hashable, Codable, Identifiable {
         }
     }
 
+    /// The entry a page line belongs to: the last entry starting at or before it in reading order (pages in
+    /// `pageIDs` order), so a continuation at the top of a page belongs to the entry it continues. Nil before the
+    /// first entry (the day's heading) or for a page outside the document.
+    public func entryIndex(page: PageID, line: Int) -> Int? {
+        guard let pageIndex = pageIDs.firstIndex(of: page) else { return nil }
+        return entries.indices.last { i in
+            guard let p = entries[i].pageID.flatMap(pageIDs.firstIndex(of:)), let l = entries[i].line else { return false }
+            return p < pageIndex || (p == pageIndex && l <= line)
+        }
+    }
+
     /// Paragraphs, one per entry, signifiers kept.
     public var text: String { entries.map(\.rendered).joined(separator: "\n") }
 

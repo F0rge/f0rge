@@ -30,6 +30,20 @@ import Testing
         #expect(JournalDocument.days(from: [a1, waiting], profile: profile).count == 1)
     }
 
+    /// Where a note on a page line sits in its day: under the entry that line belongs to, a continuation at the top of
+    /// the next page included; nil (the heading) for the heading line.
+    @Test func entryOfALineFollowsReadingOrderAcrossPages() {
+        let p1 = reviewed("01/04/2026\n- Quiet morning\n· Post the parcel")
+        let p2 = reviewed("  to Vela\nx Swept the yard")
+        let day = JournalDocument.assemble([p1, p2])[0]
+        #expect(day.entryIndex(page: p1.id, line: 0) == nil)
+        #expect(day.entryIndex(page: p1.id, line: 1) == 0)
+        #expect(day.entryIndex(page: p1.id, line: 2) == 1)
+        #expect(day.entryIndex(page: p2.id, line: 0) == 1)
+        #expect(day.entryIndex(page: p2.id, line: 1) == 2)
+        #expect(day.entryIndex(page: UUID(), line: 0) == nil)
+    }
+
     @Test func dayAcrossTwoPagesIsOneDayReferencingBoth() {
         let p1 = reviewed("01/04/2026\n- Quiet morning\n02/04/2026\n· Post the parcel\n  to Vela")
         let p2 = reviewed("  before noon\nx Swept the yard\n03/04/2026\n- Rain")
