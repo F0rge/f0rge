@@ -72,7 +72,7 @@ public actor SQLiteStore: PageStore {
             for change in changes {
                 try db.run("UPDATE pages SET sort_order = ? WHERE id = ?", [change.order, change.id])
             }
-            try writeDays(ReviewedPageOrder.days(from: pages(), profile: profile()))
+            try writeDays(JournalDocument.days(from: pages(), profile: profile()))
         }
     }
 

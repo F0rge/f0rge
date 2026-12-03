@@ -174,6 +174,12 @@ final class AppModel {
             corrections = try await s.store.corrections()
             comments = try await s.store.comments()
             days = try await s.store.days()
+            // The stored days are a cache: rebuild them when the rules changed (days now run within a notebook).
+            let fresh = JournalDocument.days(from: pages, profile: profile)
+            if fresh != days {
+                days = fresh
+                try await s.store.replaceDays(fresh)
+            }
             notebooks = try await s.store.notebooks()
             dismissed = Set(try await s.store.dismissedSuggestions())
             let stored = UserDefaults.standard.string(forKey: "notebook").flatMap(UUID.init)
@@ -805,17 +811,10 @@ final class AppModel {
         return best?.id ?? days.first { $0.pageIDs.contains(page) }?.id
     }
 
-    nonisolated private static func assembleDays(_ pages: [PageRecord], profile: JournalProfile) -> [JournalDocument] {
-        let reviewed = pages.filter { $0.status == .reviewed }.map {
-            ReviewedPage(id: $0.id, type: $0.type, page: ParsedPage(parsing: $0.transcript ?? "", profile: profile))
-        }
-        return JournalDocument.assemble(reviewed)
-    }
-
     private func rebuildDays() {
-        days = Self.assembleDays(pages, profile: profile)
+        days = JournalDocument.days(from: pages, profile: profile)
         write { store in
-            let docs = try await Self.assembleDays(store.pages(), profile: store.profile())
+            let docs = try await JournalDocument.days(from: store.pages(), profile: store.profile())
             try await store.replaceDays(docs)
         }
         refreshDerived()
@@ -910,7 +909,7 @@ final class AppModel {
                     if $0.order == $1.order { return indexes[$0.id, default: .max] < indexes[$1.id, default: .max] }
                     return $0.order < $1.order
                 }
-                days = Self.assembleDays(pages, profile: profile)
+                days = JournalDocument.days(from: pages, profile: profile)
                 let selected = journalPageID
                 refreshDerived()
                 if showsDays, let selected {

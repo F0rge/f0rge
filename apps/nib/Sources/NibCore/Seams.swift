@@ -259,13 +259,6 @@ enum ReviewedPageOrder {
             expected[index] == id ? nil : (id, slots[index])
         }
     }
-
-    static func days(from pages: [PageRecord], profile: JournalProfile) -> [JournalDocument] {
-        let reviewed = pages.filter { $0.status == .reviewed }.map {
-            ReviewedPage(id: $0.id, type: $0.type, page: ParsedPage(parsing: $0.transcript ?? "", profile: profile))
-        }
-        return JournalDocument.assemble(reviewed)
-    }
 }
 
 /// Persistence for the library. `save` inserts or replaces by identity.

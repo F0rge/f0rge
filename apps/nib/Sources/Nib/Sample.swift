@@ -185,10 +185,7 @@ enum Sample {
         try await store.save(Comment(anchor: .line(page: ids[12]!, line: 3), text: "Check the new room booking.", createdAt: Date().addingTimeInterval(-86_400 * 2)))
         try await store.save(Comment(anchor: .day(JournalDate(year: 2026, month: 11, day: 4)), text: "Ask about the spare key.", createdAt: Date().addingTimeInterval(-86_400 * 3)))
 
-        let reviewed = try await store.pages().filter { $0.status == .reviewed }.map {
-            ReviewedPage(id: $0.id, type: $0.type, page: ParsedPage(parsing: $0.transcript ?? "", profile: profile))
-        }
-        try await store.replaceDays(JournalDocument.assemble(reviewed))
+        try await store.replaceDays(JournalDocument.days(from: store.pages(), profile: profile))
         return boxes
     }
 }

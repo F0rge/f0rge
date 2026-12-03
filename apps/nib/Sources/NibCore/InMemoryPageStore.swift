@@ -36,7 +36,7 @@ public actor InMemoryPageStore: PageStore {
         for index in pageList.indices {
             if let order = positions[pageList[index].id] { pageList[index].order = order }
         }
-        documents = ReviewedPageOrder.days(from: pages(), profile: currentProfile)
+        documents = JournalDocument.days(from: pages(), profile: currentProfile)
     }
     public func deletePage(id: PageID) {
         pageList.removeAll { $0.id == id }

@@ -5,11 +5,14 @@ public struct ReviewedPage: Sendable, Hashable {
     public var id: PageID
     public var type: PageType
     public var page: ParsedPage
+    /// Days run within a notebook; nil counts as one notebook.
+    public var notebookID: UUID?
 
-    public init(id: PageID, type: PageType, page: ParsedPage) {
+    public init(id: PageID, type: PageType, page: ParsedPage, notebookID: UUID? = nil) {
         self.id = id
         self.type = type
         self.page = page
+        self.notebookID = notebookID
     }
 }
 
@@ -80,9 +83,12 @@ public struct JournalDocument: Sendable, Hashable, Codable, Identifiable {
     /// document, even when other days came in between (a back-filled day). Monthly-review and undated pages
     /// each become their own document.
     // ponytail: no de-hyphenation when a word is split across lines; joined with a space.
+    /// Days run within a notebook: a page continues its own notebook's latest day, so notebooks interleaved in page
+    /// order (after a reorder) never share a day.
     public static func assemble(_ pages: [ReviewedPage]) -> [JournalDocument] {
         var docs: [JournalDocument] = []
-        var current: Int?
+        var owner: [UUID?] = []
+        var running: [UUID?: Int] = [:]
 
         func add(_ line: ParsedLine, at index: Int, to d: Int, page: PageID) {
             if !docs[d].pageIDs.contains(page) { docs[d].pageIDs.append(page) }
@@ -93,30 +99,42 @@ public struct JournalDocument: Sendable, Hashable, Codable, Identifiable {
             }
         }
 
+        func open(_ doc: JournalDocument, in notebook: UUID?) -> Int {
+            docs.append(doc)
+            owner.append(notebook)
+            return docs.count - 1
+        }
+
         for p in pages {
+            let nb = p.notebookID
             guard p.type == .daily else {
-                docs.append(JournalDocument(id: "\(p.id.uuidString):0", kind: p.type == .monthlyReview ? .monthlyReview : .undated, pageIDs: [p.id], entries: []))
-                for (i, line) in p.page.lines.enumerated() { add(line, at: i, to: docs.count - 1, page: p.id) }
+                let d = open(JournalDocument(id: "\(p.id.uuidString):0", kind: p.type == .monthlyReview ? .monthlyReview : .undated,
+                                             pageIDs: [p.id], entries: []), in: nb)
+                for (i, line) in p.page.lines.enumerated() { add(line, at: i, to: d, page: p.id) }
                 continue
             }
             for (i, line) in p.page.lines.enumerated() {
                 if line.kind == .heading, let date = line.date {
-                    if let d = docs.lastIndex(where: { $0.kind == .day(date) }) {
+                    if let d = docs.indices.last(where: { docs[$0].kind == .day(date) && owner[$0] == nb }) {
                         if !docs[d].pageIDs.contains(p.id) { docs[d].pageIDs.append(p.id) }
-                        current = d
+                        running[nb] = d
                     } else {
-                        docs.append(JournalDocument(id: "\(p.id.uuidString):\(i)", kind: .day(date), pageIDs: [p.id], entries: []))
-                        current = docs.count - 1
+                        running[nb] = open(JournalDocument(id: "\(p.id.uuidString):\(i)", kind: .day(date), pageIDs: [p.id], entries: []), in: nb)
                     }
                     continue
                 }
-                if current == nil {
-                    docs.append(JournalDocument(id: "\(p.id.uuidString):\(i)", kind: .undated, pageIDs: [p.id], entries: []))
-                    current = docs.count - 1
-                }
-                add(line, at: i, to: current!, page: p.id)
+                let d = running[nb] ?? open(JournalDocument(id: "\(p.id.uuidString):\(i)", kind: .undated, pageIDs: [p.id], entries: []), in: nb)
+                running[nb] = d
+                add(line, at: i, to: d, page: p.id)
             }
         }
         return docs
+    }
+
+    /// The days of the reviewed pages, in page order, each page in its notebook.
+    public static func days(from pages: [PageRecord], profile: JournalProfile) -> [JournalDocument] {
+        assemble(pages.filter { $0.status == .reviewed }.map {
+            ReviewedPage(id: $0.id, type: $0.type, page: ParsedPage(parsing: $0.transcript ?? "", profile: profile), notebookID: $0.notebookID)
+        })
     }
 }

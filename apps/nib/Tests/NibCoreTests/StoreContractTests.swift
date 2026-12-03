@@ -98,7 +98,7 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
             #expect(try await readback.readerOutputs(for: last.id) == [output])
             #expect(try await readback.lineBoxes(for: last.id) == [0: box])
             let reviewed = [last, other, first].map {
-                ReviewedPage(id: $0.id, type: $0.type, page: ParsedPage(parsing: $0.transcript ?? "", profile: .default))
+                ReviewedPage(id: $0.id, type: $0.type, page: ParsedPage(parsing: $0.transcript ?? "", profile: .default), notebookID: $0.notebookID)
             }
             #expect(try await readback.days() == JournalDocument.assemble(reviewed))
             try await readback.reorderReviewedPages(notebookID: Notebook.defaultID, expected: after, ordered: after)
