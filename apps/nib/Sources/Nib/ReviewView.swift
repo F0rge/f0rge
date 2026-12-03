@@ -468,7 +468,7 @@ struct DoubtWord: View {
 }
 
 /// The word box, for a doubt or any clicked word (or a gap to insert one): the handwriting from the photo on top, then
-/// why it is here with the other reading, the word to type, Accept (↩) and Can't Read (⌘.).
+/// why it is here with the other reading (⌥↩), the word to type, Accept (↩) and Can't Read (⌘.).
 struct WordBoxPopover: View {
     @Environment(AppModel.self) private var model
     @Bindable var session: ReviewSession
@@ -542,7 +542,7 @@ struct WordBoxPopover: View {
         .onAppear { focused = true }
     }
 
-    /// Why the word is here, the other reading as a chip (click or ⌘2), and the position among the page's doubts.
+    /// Why the word is here, the other reading as a chip (click or ⌥↩), and the position among the page's doubts.
     private func reasonRow(_ doubt: ReviewDoubt) -> some View {
         let (n, total) = session.position(doubt)
         return HStack(spacing: 6) {
@@ -551,7 +551,7 @@ struct WordBoxPopover: View {
                 Button { model.acceptSecond() } label: {
                     HStack(spacing: 5) {
                         Text(second.isEmpty ? "—" : second).font(Primer.smallStrong).foregroundStyle(Primer.fgDefault).lineLimit(1)
-                        KeyCap(key: "⌘2")
+                        KeyCap(key: "⌥↩")
                     }
                     .padding(.leading, 8).padding(.trailing, 3)
                     .frame(height: 22)
@@ -560,9 +560,9 @@ struct WordBoxPopover: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help("Use \(second.isEmpty ? "no word" : second)\(doubt.secondLabel.map { ", from \($0)" } ?? "") ⌘2")
+                .help("Use \(second.isEmpty ? "no word" : second)\(doubt.secondLabel.map { ", from \($0)" } ?? "") ⌥↩")
                 .accessibilityLabel(second.isEmpty ? "Remove the word" : "Use \(second)")
-                .accessibilityHint("\(doubt.secondLabel.map { "From \($0). " } ?? "")Command 2")
+                .accessibilityHint("\(doubt.secondLabel.map { "From \($0). " } ?? "")Option Return")
             }
             Spacer(minLength: 4)
             Text("\(n) of \(total)").font(Primer.small).foregroundStyle(Primer.fgMuted).monospacedDigit()
@@ -591,7 +591,7 @@ private struct KeyedTitle: View {
     }
 }
 
-/// A small bordered key label: ↩, ⌘., ⌘2.
+/// A small bordered key label: ↩, ⌘., ⌥↩.
 struct KeyCap: View {
     let key: String
     var onEmphasis = false
