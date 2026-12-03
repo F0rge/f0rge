@@ -58,9 +58,11 @@ extension AppModel {
         journalPageID = id
     }
 
-    /// Where ⇧⌘K adds a note: the passage you clicked in the selected day, else the day's first entry.
+    /// Where ⇧⌘K adds a note: the passage you clicked (in Days, if it is in the selected day; Freeflow shows every
+    /// day, so whichever day it is in), else the selected day's first entry.
     var journalNoteAnchor: Comment.Anchor? {
         guard showsDays, let day = selectedJournalDay else { return nil }
+        if showsFreeflow, let journalPassage { return journalPassage }
         if case let .line(page, line) = journalPassage, dayID(page: page, line: line) == day.id { return journalPassage }
         if let entry = day.entries.first, let page = entry.pageID, let line = entry.line { return .line(page: page, line: line) }
         if case let .day(date) = day.kind { return .day(date) }
