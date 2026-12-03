@@ -49,12 +49,13 @@ extension AppModel {
         restoreJournalSelection()
     }
 
-    /// A page in the strip: its first day, with the page shown in the photo pane's day.
+    /// A page in the strip: the day it starts in. A page with no lines is in no day: the day stays as it is (never the
+    /// newest day) and only the strip marks the page.
     func jumpToJournalPage(_ id: PageID) {
         guard journalPages.contains(where: { $0.id == id }) else { return }
         finishJournalNote()
         journalPassage = nil
-        selectedDayID = dayID(page: id, line: 0)
+        if let day = dayID(page: id, line: 0) { selectedDayID = day }
         journalPageID = id
     }
 

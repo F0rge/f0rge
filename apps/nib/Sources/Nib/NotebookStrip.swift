@@ -155,10 +155,13 @@ struct NotebookStrip: View {
         let width = grid ? 72 : thumb.width + 23
         let selected = model.journalPageID == page.id
         let target = Target(page: page.id, grid: grid)
-        return Button {
-            guard Date().timeIntervalSince(lastDrop) > 0.18 else { return }
+        let open = {
             model.jumpToJournalPage(page.id)
             if grid { organizer = false }
+        }
+        return Button {
+            guard Date().timeIntervalSince(lastDrop) > 0.18 else { return }
+            open()
         } label: {
             VStack(spacing: 3) {
                 PagePhoto(url: model.imageURL(page), maxEdge: 320)
@@ -190,6 +193,7 @@ struct NotebookStrip: View {
             else if let id = neighbor(of: page.id, delta: delta) { focused = Target(page: id, grid: grid) }
             return .handled
         }
+        .onKeyPress(keys: [.return, .space]) { _ in open(); return .handled }
         .accessibilityLabel("Page \(page.order)")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityAction(named: Text("Move Earlier")) { move(page.id, delta: -1) }
