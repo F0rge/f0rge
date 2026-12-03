@@ -326,11 +326,7 @@ private struct AppearsIn: View {
 extension AppModel {
     /// The corrections behind a suggestion: its term typed over one of its misreads.
     func backing(_ s: GlossarySuggestion) -> [CorrectionRecord] {
-        let misreads = Set(s.misreads.map { $0.lowercased() })
-        return corrections.filter { c in
-            c.resolution.suggestsGlossary && c.final.lowercased() == s.term.lowercased()
-                && [c.mainReading, c.secondReading].contains { $0.map { misreads.contains($0.lowercased()) } == true }
-        }
+        Glossary(glossary).corrections(behind: s, in: corrections)
     }
 
     func timesFixed(_ s: GlossarySuggestion) -> Int {

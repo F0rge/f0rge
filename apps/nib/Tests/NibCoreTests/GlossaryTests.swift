@@ -51,6 +51,17 @@ import Testing
         CorrectionRecord(pageID: pageID, line: 0, tokens: 0..<1, mainReading: main, secondReading: second, final: final, resolution: r)
     }
 
+    @Test func correctionsBehindASuggestionMatchItsNormalisedKeys() {
+        let corrections = [
+            correction("Marbel", nil, "Morwen", .typed),
+            correction("marbel,", nil, "Morwen,", .typed),
+            correction("Marbel", nil, "Morwen", .acceptedMain),
+            correction("Marbel", nil, "Tamsin", .typed),
+        ]
+        let s = try! #require(Glossary().suggestions(from: corrections).first)
+        #expect(Glossary().corrections(behind: s, in: corrections) == Array(corrections.prefix(2)))
+    }
+
     @Test func correctingTheSameMisreadTwiceSuggestsAnEntryThatReachesThePrompt() {
         let corrections = [
             correction("Marbel", "Morwel", "Morwen", .typed),

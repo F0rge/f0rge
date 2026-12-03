@@ -219,6 +219,15 @@ public struct Glossary: Sendable, Hashable {
         .sorted { ($0.count, $1.term) > ($1.count, $0.term) }
     }
 
+    /// The corrections behind a suggestion, matched on the same normalised keys as `suggestions(from:)`.
+    public func corrections(behind s: GlossarySuggestion, in corrections: [CorrectionRecord]) -> [CorrectionRecord] {
+        let term = key(s.term), misreads = Set(s.misreads.map(key))
+        return corrections.filter { c in
+            c.resolution.suggestsGlossary && key(c.final) == term
+                && [c.mainReading, c.secondReading].contains { $0.map { misreads.contains(key($0)) } == true }
+        }
+    }
+
     /// Documents whose text mentions the term, for backlinks between days.
     public func documents(mentioning entry: GlossaryEntry, in documents: [JournalDocument]) -> [JournalDocument] {
         let target = entry.term.split(separator: " ").map { Words.matchKey(String($0)) }
