@@ -4,14 +4,13 @@ import NibCore
 import UniformTypeIdentifiers
 
 enum Section: Hashable {
-    case review, days, tasks, glossary, importer, settings
+    case review, days, glossary, importer, settings
     case notebook(Notebook)
 
     var title: String {
         switch self {
         case .review: "To review"
         case .days: "Days"
-        case .tasks: "Tasks"
         case .glossary: "Glossary"
         case .importer: "Import"
         case .settings: "Settings"
@@ -23,7 +22,7 @@ enum Section: Hashable {
     var hasList: Bool {
         switch self {
         case .review, .days, .glossary, .notebook: true
-        case .tasks, .importer, .settings: false
+        case .importer, .settings: false
         }
     }
 }
@@ -66,7 +65,6 @@ final class AppModel {
     var corrections: [CorrectionRecord] = []
     private(set) var comments: [Comment] = []
     private(set) var days: [JournalDocument] = []
-    private(set) var tasks: [TrackedTask] = []
     private(set) var suggestions: [GlossarySuggestion] = []
     private var dismissed: Set<DismissedSuggestion> = []
     /// Line comment → the day its line belongs to.
@@ -133,7 +131,6 @@ final class AppModel {
     // Days and Glossary
     var selectedDayID: String?
     var selectedGlossary: String?
-    var glossaryFilter: GlossaryKind?
 
     // Settings
     var settingsTab: SettingsTab = .readers
@@ -194,7 +191,6 @@ final class AppModel {
     }
 
     func refreshDerived() {
-        tasks = TrackedTask.derive(from: days, profile: profile)
         suggestions = Glossary(glossary).suggestions(from: corrections).filter { !dismissed.contains(DismissedSuggestion($0)) }
         lineCommentDays = [:]
         for c in comments { if case let .line(page, line) = c.anchor { lineCommentDays[c.id] = dayID(page: page, line: line) } }
@@ -229,8 +225,6 @@ final class AppModel {
     var reviewPages: [PageRecord] {
         pages.filter { $0.status == .toReview || $0.id == editingPageID }
     }
-
-    var openTaskCount: Int { tasks.filter { $0.state == .open || $0.state == .scheduled }.count }
 
     /// Open doubts per page for the list badges; the open page counts live.
     func openCount(_ page: PageRecord) -> Int {
@@ -363,7 +357,8 @@ final class AppModel {
         let previousHeading = previous.flatMap { ParsedPage(parsing: pageText($0), profile: profile).lastHeading }
         let result = Doubt.review(main: mainPage, second: second.map { ParsedPage(parsing: $0.text, profile: profile) },
                                   glossary: Glossary(glossary), previousHeading: previousHeading)
-        return ReviewBuild(parsed: result.page, fixes: result.fixes, items: result.items, secondName: second?.readerName)
+        return ReviewBuild(parsed: result.page, fixes: result.fixes, items: result.items, secondName: second?.readerName,
+                           mainName: main.readerName)
     }
 
     /// The rows to store for a page: the line anchors the model used, then a tight box for each doubtful word and
@@ -514,9 +509,9 @@ final class AppModel {
     /// ↩: the typed word (main reading unless edited).
     func acceptDraft() {
         guard let session else { return }
-        if session.word != nil { return commitWord(session.draft.trimmingCharacters(in: .whitespaces)) }
+        let final = LineMerge.typed(session.draft)
+        if session.word != nil { return commitWord(final) }
         guard let d = session.selectedDoubt else { return }
-        let final = session.draft.trimmingCharacters(in: .whitespaces)
         let resolution: Resolution = final == d.main ? .acceptedMain : final == d.second ? .choseSecond : .typed
         settle([d], finals: [final], resolution: resolution)
     }
@@ -608,7 +603,7 @@ final class AppModel {
         guard let session else { return }
         if session.commentingLine != nil { saveComment(); return }
         // A word box still open: its typed word goes in first.
-        if session.word != nil { commitWord(session.draft.trimmingCharacters(in: .whitespaces)) }
+        if session.word != nil { commitWord(LineMerge.typed(session.draft)) }
         if let line = session.focusedLine { commitLineEdit(line) }
         acceptAll()
         let transcript = session.transcript(profile: profile)
@@ -748,7 +743,7 @@ final class AppModel {
     }
 
     /// The document holding a page's line: the latest entry or day start on that page at or above the line.
-    private func dayID(page: PageID, line: Int) -> String? {
+    func dayID(page: PageID, line: Int) -> String? {
         var best: (line: Int, id: String)?
         func consider(_ l: Int, _ id: String) { if l <= line, l >= (best?.line ?? -1) { best = (l, id) } }
         for doc in days {
@@ -778,15 +773,24 @@ final class AppModel {
 
     // MARK: Glossary
 
-    func addSuggestion(_ s: GlossarySuggestion, kind: GlossaryKind) {
-        if var entry = glossary.first(where: { $0.term.lowercased() == s.term.lowercased() }) {
-            entry.misreads += s.misreads
-            save(entry)
-        } else {
-            let entry = GlossaryEntry(term: s.term, kind: kind, misreads: s.misreads)
-            save(entry)
-            selectedGlossary = "entry:\(entry.id)"
-        }
+    /// Adds the suggestion's misreads to the entry for its term (new or existing) with these settings, and selects it.
+    func addSuggestion(_ s: GlossarySuggestion, kind: GlossaryKind, mode: GlossaryMode, note: String?) {
+        var entry = glossary.first { $0.term.lowercased() == s.term.lowercased() } ?? GlossaryEntry(term: s.term, kind: kind)
+        entry.misreads += s.misreads
+        entry.kind = kind
+        entry.mode = mode
+        entry.note = note
+        save(entry)
+        selectedGlossary = "entry:\(entry.id)"
+    }
+
+    /// Also dismisses the suggestion its corrections would now make, so the word does not come straight back.
+    func deleteGlossary(_ entry: GlossaryEntry) {
+        glossary.removeAll { $0.id == entry.id }
+        write { store in try await store.deleteGlossaryEntry(id: entry.id) }
+        refreshDerived()
+        for s in suggestions where Glossary.key(s.term) == Glossary.key(entry.term) { dismiss(s) }
+        selectedGlossary = nil
     }
 
     /// Hidden until its misreads change.
@@ -806,7 +810,6 @@ final class AppModel {
 
     func openGlossary(_ id: UUID) {
         section = .glossary
-        glossaryFilter = nil
         selectedGlossary = "entry:\(id)"
     }
 

@@ -18,6 +18,16 @@ import Testing
         #expect(result.flags == [DoubtFlag(line: 0, tokens: 4..<5, reason: .glossaryMisread(term: "QRB"))])
     }
 
+    @Test func leavingHabitStopsSilentFixesButEnteringItKeepsThem() {
+        let habit = GlossaryEntry(term: "11", kind: .quirk, misreads: ["77"], mode: .fixSilently)
+        #expect(habit.changingKind(to: .project).mode == .highlight)
+        #expect(habit.changingKind(to: .project).kind == .project)
+        #expect(habit.changingKind(to: .quirk).mode == .fixSilently)
+        let person = GlossaryEntry(term: "Tamsin", kind: .person, mode: .fixSilently)
+        #expect(person.changingKind(to: .quirk).mode == .fixSilently)
+        #expect(person.changingKind(to: .acronym).mode == .fixSilently)
+    }
+
     @Test func silentFixAppliesToBothReadingsSoItRaisesNoDisagreement() {
         let glossary = Glossary([GlossaryEntry(term: "Tamsin", kind: .person, misreads: ["Tarsin", "Tasmin"], mode: .fixSilently)])
         let review = Doubt.review(main: page("- Tarsin rang"), second: page("- Tasmin rang"), glossary: glossary)
@@ -39,6 +49,17 @@ import Testing
 
     func correction(_ main: String, _ second: String?, _ final: String, _ r: Resolution) -> CorrectionRecord {
         CorrectionRecord(pageID: pageID, line: 0, tokens: 0..<1, mainReading: main, secondReading: second, final: final, resolution: r)
+    }
+
+    @Test func correctionsBehindASuggestionMatchItsNormalisedKeys() {
+        let corrections = [
+            correction("Marbel", nil, "Morwen", .typed),
+            correction("marbel,", nil, "Morwen,", .typed),
+            correction("Marbel", nil, "Morwen", .acceptedMain),
+            correction("Marbel", nil, "Tamsin", .typed),
+        ]
+        let s = try! #require(Glossary().suggestions(from: corrections).first)
+        #expect(Glossary().corrections(behind: s, in: corrections) == Array(corrections.prefix(2)))
     }
 
     @Test func correctingTheSameMisreadTwiceSuggestsAnEntryThatReachesThePrompt() {

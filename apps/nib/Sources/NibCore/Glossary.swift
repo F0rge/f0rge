@@ -35,6 +35,17 @@ public struct GlossaryEntry: Sendable, Hashable, Codable, Identifiable {
     }
 }
 
+extension GlossaryEntry {
+    /// The entry as another kind. A habit's fix only touches date headings, so a word leaving Habit asks instead of
+    /// starting to rewrite body text; entering Habit keeps the mode, which then acts on date headings only.
+    public func changingKind(to kind: GlossaryKind) -> GlossaryEntry {
+        var next = self
+        if self.kind == .quirk, kind != .quirk { next.mode = .highlight }
+        next.kind = kind
+        return next
+    }
+}
+
 /// A misreading the glossary replaced; record it as a `glossaryFix` correction.
 public struct GlossaryFix: Sendable, Hashable, Codable {
     public var line: Int
@@ -208,6 +219,15 @@ public struct Glossary: Sendable, Hashable {
         .sorted { ($0.count, $1.term) > ($1.count, $0.term) }
     }
 
+    /// The corrections behind a suggestion, matched on the same normalised keys as `suggestions(from:)`.
+    public func corrections(behind s: GlossarySuggestion, in corrections: [CorrectionRecord]) -> [CorrectionRecord] {
+        let term = key(s.term), misreads = Set(s.misreads.map(key))
+        return corrections.filter { c in
+            c.resolution.suggestsGlossary && key(c.final) == term
+                && [c.mainReading, c.secondReading].contains { $0.map { misreads.contains(key($0)) } == true }
+        }
+    }
+
     /// Documents whose text mentions the term, for backlinks between days.
     public func documents(mentioning entry: GlossaryEntry, in documents: [JournalDocument]) -> [JournalDocument] {
         let target = entry.term.split(separator: " ").map { Words.matchKey(String($0)) }
@@ -220,7 +240,10 @@ public struct Glossary: Sendable, Hashable {
         }
     }
 
-    private func key(_ s: String) -> String {
+    private func key(_ s: String) -> String { Self.key(s) }
+
+    /// How the glossary compares words: each word's match key, so case and surrounding punctuation do not count.
+    public static func key(_ s: String) -> String {
         s.split(separator: " ").map { Words.matchKey(String($0)) }.filter { !$0.isEmpty }.joined(separator: " ")
     }
 

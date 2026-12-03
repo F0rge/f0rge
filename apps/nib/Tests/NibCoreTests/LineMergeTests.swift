@@ -8,6 +8,13 @@ import Testing
 
     func span(_ r: Range<Int>, _ text: String, _ layer: LineSpan.Layer) -> LineSpan { LineSpan(tokens: r, text: text, layer: layer) }
 
+    @Test func typedWordIsOneLine() {
+        #expect(LineMerge.typed("review\nx") == "review x")
+        #expect(LineMerge.typed("  Mira \r\n\t about\u{2028} ") == "Mira about")
+        #expect(LineMerge.typed("\n \n") == "")
+        #expect(LineMerge.typed("kiln") == "kiln")
+    }
+
     @Test func wordFixesLiveBesideOpenAndSettledDoubts() {
         // "Mira" is still open, "about" fixed by hand, "kiln" settled.
         let spans = [span(1..<2, "Mira", .open), span(2..<3, "abort", .fix), span(4..<5, "kilns", .settled)]

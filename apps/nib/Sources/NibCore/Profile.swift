@@ -4,7 +4,7 @@ public enum TaskState: String, Sendable, Hashable, Codable, CaseIterable {
     case open, done, moved, scheduled, cancelled
 }
 
-/// What a signifier means. Tasks feed the Tasks view; modifiers stack before another mark;
+/// What a signifier means. Modifiers stack before another mark;
 /// sub-items belong to the line above.
 public enum SignifierMeaning: Sendable, Hashable, Codable {
     case task(TaskState)

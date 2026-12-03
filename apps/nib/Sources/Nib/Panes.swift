@@ -29,8 +29,9 @@ extension Comparable {
     func clamped(to range: ClosedRange<Self>) -> Self { min(max(self, range.lowerBound), range.upperBound) }
 }
 
-/// The line between two panes: 1 pt at rest; hover shows a 3 pt accent line over a faint tint across the hit area;
-/// dragging adds a grip. Double-click restores the default width. VoiceOver adjusts it in 20 pt steps.
+/// The line between two panes: a 1 pt hairline at rest. Hovering its 13 pt hit area brightens the line and fades in a
+/// small grip tab at the pointer's height; dragging turns both accent blue, the tab following the pointer. Double-click
+/// restores the default width. VoiceOver adjusts it in 20 pt steps.
 struct PaneDivider: View {
     let label: String
     /// The resized pane's width now.
@@ -45,34 +46,51 @@ struct PaneDivider: View {
 
     @State private var start: CGFloat?
     @State private var hover = false
+    /// The pointer's height in the divider; the tab sits there.
+    @State private var pointerY: CGFloat?
+    @State private var dragStartY: CGFloat = 0
 
     var body: some View {
-        let lit = hover || start != nil
+        let dragging = start != nil
+        let lit = hover || dragging
         Rectangle()
-            .fill(Primer.borderDefault)
+            .fill(lit ? Primer.borderEmphasis : Primer.borderMuted)
             .frame(width: 1)
             .overlay {
-                ZStack {
-                    // A real view under the conditional ones, so the hit area and its VoiceOver element exist at rest.
-                    Color.clear
-                    if lit {
-                        Primer.accentFg.opacity(0.08)
-                        Rectangle().fill(Primer.accentFg).frame(width: 3)
-                    }
-                    if start != nil {
-                        Capsule().fill(Primer.accentFg).frame(width: 7, height: 28)
-                            .overlay(Capsule().strokeBorder(Primer.canvasDefault, lineWidth: 1.5))
+                GeometryReader { geo in
+                    ZStack {
+                        // A real view under the tab, so the hit area and its VoiceOver element exist at rest.
+                        Color.clear
+                        // 2 pt over the 1 pt line, so the panes do not shift while dragging.
+                        if dragging { Rectangle().fill(Primer.accentFg).frame(width: 2) }
+                        GripTab(dragging: dragging)
+                            .position(x: geo.size.width / 2,
+                                      y: (pointerY ?? geo.size.height / 2).clamped(to: 26...max(26, geo.size.height - 26)))
+                            .opacity(lit ? 1 : 0)
+                            .animation(.easeOut(duration: lit ? 0.12 : 0.2), value: lit)
+                            .accessibilityHidden(true)
                     }
                 }
                 .frame(width: 13)
                 .background(ResizeCursorArea())
                 .contentShape(Rectangle())
-                .animation(.easeOut(duration: 0.12), value: lit)
-                .onHover { hover = $0 }
+                .onContinuousHover { phase in
+                    switch phase {
+                    case let .active(point):
+                        hover = true
+                        if start == nil { pointerY = point.y }
+                    case .ended:
+                        hover = false
+                    }
+                }
                 .gesture(
                     DragGesture(minimumDistance: 1, coordinateSpace: .global)
                         .onChanged { value in
-                            if start == nil { start = width }
+                            if start == nil {
+                                start = width
+                                dragStartY = pointerY ?? 0
+                            }
+                            pointerY = dragStartY + value.translation.height
                             NSCursor.resizeLeftRight.set()
                             onDrag((start ?? width) + sign * value.translation.width)
                         }
@@ -94,6 +112,24 @@ struct PaneDivider: View {
                 }
             }
             .zIndex(1)
+    }
+}
+
+/// The divider's grip: an 8 × 36 pt tab with three dots, grey on hover, accent while dragging.
+private struct GripTab: View {
+    let dragging: Bool
+    var body: some View {
+        RoundedRectangle(cornerRadius: 4)
+            .fill(dragging ? Primer.accentFg : Primer.borderDefault)
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(dragging ? Primer.accentFg : Primer.borderEmphasis))
+            .overlay {
+                VStack(spacing: 3) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        Circle().fill(dragging ? Color.black.opacity(0.55) : Primer.fgMuted).frame(width: 2, height: 2)
+                    }
+                }
+            }
+            .frame(width: 8, height: 36)
     }
 }
 

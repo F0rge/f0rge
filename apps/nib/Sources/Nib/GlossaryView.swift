@@ -5,100 +5,115 @@ import SwiftUI
 struct GlossaryRow: Identifiable {
     var id: String
     var term: String
-    var sub: String
-    var suggestion: GlossarySuggestion?
+    var misreads: [String]
+    /// Right-hand text: "fixed 3×" for a suggestion, the behaviour for an entry.
+    var trailing: String
+    var trailingLabel: String
+    var tint: Color
+    /// The list group; nil for suggestions, whose header sits above the list.
+    var group: String?
 }
 
 extension GlossaryKind {
-    var title: String { rawValue.capitalized }
-    var plural: String {
+    /// Its option under "It's a".
+    var title: String {
         switch self {
-        case .person: "People"
-        case .project: "Projects"
-        case .acronym: "Acronyms"
-        case .quirk: "Quirks"
+        case .person: "Person"
+        case .project: "Project or term"
+        case .acronym: "Acronym"
+        case .quirk: "Habit"
         }
     }
-    /// The kind filter's segment: five text labels do not fit the list column.
-    var icon: String {
+
+    /// Its list group, in list order: projects and acronyms share one.
+    var group: (order: Int, title: String) {
         switch self {
-        case .person: "person.2"
-        case .project: "folder"
-        case .acronym: "textformat.abc"
-        case .quirk: "scribble.variable"
+        case .person: (0, "People")
+        case .project, .acronym: (1, "Projects & terms")
+        case .quirk: (2, "Handwriting habits")
         }
     }
+}
+
+extension GlossaryEntry {
+    /// What Nib does on a misread, in plain words. A habit's silent fix only ever touches date headings.
+    var behaviour: (text: String, tint: Color) {
+        guard mode == .fixSilently else { return ("asks you", Primer.attentionFg) }
+        return (kind == .quirk ? "fixes dates" : "fixes itself", Primer.successFg)
+    }
+}
+
+private func readAs(_ misreads: [String]) -> String {
+    misreads.isEmpty ? "no misreads yet" : "read as \(misreads.joined(separator: ", "))"
 }
 
 struct GlossaryList: View {
     @Environment(AppModel.self) private var model
-    @State private var filter = ""
+    @State private var search = ""
 
     var body: some View {
         @Bindable var model = model
-        let matches = { (s: String) in filter.isEmpty || s.localizedCaseInsensitiveContains(filter) }
-        let suggested = model.suggestions.filter { matches($0.term) && model.glossaryFilter == nil }.map {
-            GlossaryRow(id: "suggestion:\($0.term)", term: $0.term, sub: $0.misreads.joined(separator: ", "), suggestion: $0)
+        let hit = { (term: String, misreads: [String]) in
+            search.isEmpty || ([term] + misreads).contains { $0.localizedCaseInsensitiveContains(search) }
         }
-        let entries = model.glossary.filter { matches($0.term) && (model.glossaryFilter == nil || $0.kind == model.glossaryFilter) }
-            .sorted { $0.term.localizedCompare($1.term) == .orderedAscending }
-            .map { GlossaryRow(id: "entry:\($0.id)", term: $0.term, sub: $0.misreads.joined(separator: ", ")) }
-
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(spacing: 8) {
-                TextField("Filter", text: $filter).primerField().accessibilityLabel("Filter glossary")
-                Segmented(label: "Kind", options: [(GlossaryKind?.none, "All")] + GlossaryKind.allCases.map { (Optional($0), $0.plural) },
-                          selection: $model.glossaryFilter, fill: true, icon: { $0?.icon })
+        let suggested = model.suggestions.filter { hit($0.term, $0.misreads) }.map { s in
+            let n = model.timesFixed(s)
+            return GlossaryRow(id: "suggestion:\(s.term)", term: s.term, misreads: s.misreads, trailing: "fixed \(n)×",
+                               trailingLabel: "fixed \(n) times", tint: Primer.fgMuted)
+        }
+        let entries = model.glossary.filter { hit($0.term, $0.misreads) }
+            .sorted { ($0.kind.group.order, $0.term.lowercased()) < ($1.kind.group.order, $1.term.lowercased()) }
+            .map { e in
+                GlossaryRow(id: "entry:\(e.id)", term: e.term, misreads: e.misreads, trailing: e.behaviour.text,
+                            trailingLabel: e.behaviour.text, tint: e.behaviour.tint, group: e.kind.group.title)
             }
-            .padding(12)
+
+        VStack(spacing: 0) {
+            TextField("Search words", text: $search).primerField().accessibilityLabel("Search words").padding(12)
             if suggested.isEmpty, entries.isEmpty {
-                StateView(kind: .empty("text.alignleft", model.glossary.isEmpty ? "Corrections you make suggest words here" : "No matches"))
+                StateView(kind: .empty("text.alignleft", model.glossary.isEmpty && model.suggestions.isEmpty
+                    ? "Words you fix often show up here" : "No matches"))
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if !suggested.isEmpty {
-                            header("Suggested")
-                            list(suggested)
+                            // GroupHeader's look in the accent colour.
+                            Text("SUGGESTED · \(suggested.count)").font(.system(size: 11, weight: .semibold)).kerning(0.6)
+                                .foregroundStyle(Primer.accentFg)
+                                .accessibilityLabel("Suggested, \(suggested.count)").accessibilityAddTraits(.isHeader)
+                                .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 6)
                         }
-                        header("Glossary · \(entries.count)")
-                        list(entries)
+                        // One list, so ↑↓ runs through suggestions and every group.
+                        SelectList(label: "Glossary", items: suggested + entries, selection: $model.selectedGlossary,
+                                   scrolls: false, section: { $0.group }) { row in
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    if row.group == nil { Text(row.term).font(Primer.bodyStrong) } else { RowTitle(text: row.term) }
+                                    Text(readAs(row.misreads)).font(Primer.small).foregroundStyle(Primer.fgMuted).lineLimit(1)
+                                }
+                                .foregroundStyle(Primer.fgDefault)
+                                Spacer(minLength: 8)
+                                Text(row.trailing).font(Primer.small).foregroundStyle(row.tint).accessibilityLabel(row.trailingLabel)
+                            }
+                        }
                     }
                 }
             }
         }
         .background(Primer.canvasDefault)
     }
-
-    private func header(_ text: String) -> some View {
-        Text(text).font(Primer.smallStrong).foregroundStyle(Primer.fgMuted).padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 4)
-    }
-
-    private func list(_ rows: [GlossaryRow]) -> some View {
-        SelectList(label: "Glossary", items: rows, selection: Binding(get: { model.selectedGlossary }, set: { model.selectedGlossary = $0 }),
-                   scrolls: false) { row in
-            VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    RowTitle(text: row.term).foregroundStyle(Primer.fgDefault)
-                    Spacer()
-                    if row.suggestion != nil { Circle().fill(Primer.accentFg).frame(width: 8, height: 8).accessibilityLabel("Suggested") }
-                }
-                if !row.sub.isEmpty { Text(row.sub).font(Primer.small).foregroundStyle(Primer.fgMuted).lineLimit(1) }
-            }
-        }
-    }
 }
 
 struct GlossaryDetail: View {
     @Environment(AppModel.self) private var model
-    @State private var suggestedKind = GlossaryKind.person
 
     var body: some View {
         let key = model.selectedGlossary ?? ""
         Group {
-            if key.hasPrefix("suggestion:"), let s = model.suggestions.first(where: { "suggestion:\($0.term)" == key }) {
-                suggestion(s)
+            if let s = model.suggestions.first(where: { "suggestion:\($0.term)" == key }) {
+                SuggestionDetail(suggestion: s).id(key)
             } else if let entry = model.glossary.first(where: { "entry:\($0.id)" == key }) {
-                // A fresh view per entry, so a note typed for one entry is saved on switching and never shown on the next.
+                // A fresh view per entry, so a hint typed for one entry is saved on switching and never shown on the next.
                 EntryDetail(entry: entry).id(entry.id)
             } else {
                 StateView(kind: .empty("text.alignleft", model.glossary.isEmpty && model.suggestions.isEmpty ? "No glossary words yet" : "Select a word"))
@@ -106,148 +121,237 @@ struct GlossaryDetail: View {
         }
         .background(Primer.canvasDefault)
     }
+}
 
-    private func suggestion(_ s: GlossarySuggestion) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(spacing: 8) {
-                    Text(s.term).font(Primer.title)
-                    Menu(suggestedKind.title) {
-                        ForEach(GlossaryKind.allCases, id: \.self) { k in Button(k.title) { suggestedKind = k } }
-                    }
-                    .menuStyle(.borderlessButton).fixedSize().font(Primer.small)
-                    .accessibilityLabel("Kind, \(suggestedKind.title)")
-                }
-                .padding(.bottom, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(alignment: .bottom) { Rectangle().fill(Primer.borderDefault).frame(height: 1) }
+private struct SuggestionDetail: View {
+    @Environment(AppModel.self) private var model
+    let suggestion: GlossarySuggestion
+    @State private var draft: GlossaryEntry
+    @State private var note: String
 
-                HStack(alignment: .center, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(model.evidence(for: s).enumerated()), id: \.offset) { _, e in
-                            HStack(spacing: 4) {
-                                Text("Page \(e.page):")
-                                Text(e.from).strikethrough().foregroundStyle(Primer.fgMuted)
-                                Text("→")
-                                Text(e.to).bold()
-                            }
-                            .accessibilityElement(children: .combine)
-                        }
-                    }
-                    .font(Primer.body)
-                    Spacer()
-                    Button("Dismiss") { model.dismiss(s) }.buttonStyle(PrimerButtonStyle(height: 32))
-                    Button("Add") { model.addSuggestion(s, kind: suggestedKind) }.buttonStyle(PrimerButtonStyle(kind: .primary, height: 32))
-                }
-                .padding(.horizontal, 16).padding(.vertical, 12)
-                .background(RoundedRectangle(cornerRadius: Primer.radius).fill(Primer.accentSubtle))
-                .overlay(RoundedRectangle(cornerRadius: Primer.radius).strokeBorder(Primer.accentMuted))
+    init(suggestion: GlossarySuggestion) {
+        self.suggestion = suggestion
+        // Extending a known word starts from its settings; a new word asks before fixing.
+        _draft = State(initialValue: GlossaryEntry(term: suggestion.term, kind: .person, misreads: suggestion.misreads))
+        _note = State(initialValue: "")
+    }
 
-                misreads(s.misreads, term: s.term)
+    var body: some View {
+        let s = suggestion
+        let dates = model.fixDays(s).map { " (\($0))" } ?? ""
+        let times = model.timesFixed(s) == 1 ? "once" : "\(model.timesFixed(s)) times"
+        DetailPage {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Suggested from your fixes").font(Primer.smallStrong).foregroundStyle(Primer.accentFg)
+                Text(s.term).font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
             }
-            .padding(.horizontal, 24).padding(.vertical, 20)
-            .frame(maxWidth: 760, alignment: .leading)
+            Text("You changed \(s.misreads.formatted(.list(type: .or))) to \(s.term) \(times)\(dates). Add it so Nib knows the word?")
+                .font(Primer.body).foregroundStyle(Primer.fgDefault).fixedSize(horizontal: false, vertical: true)
+            EntrySettings(entry: $draft, misreads: s.misreads, note: $note)
+            HStack(spacing: 8) {
+                Button("Add to glossary") {
+                    model.addSuggestion(s, kind: draft.kind, mode: draft.mode, note: note.isEmpty ? nil : note)
+                }
+                .buttonStyle(PrimerButtonStyle(kind: .primary, height: 32))
+                Button("Not now") { model.dismiss(s) }.buttonStyle(PrimerButtonStyle(height: 32))
+            }
+            AppearsIn(entry: draft)
+        }
+        .onAppear {
+            guard let known = model.glossary.first(where: { $0.term.lowercased() == s.term.lowercased() }) else { return }
+            draft.kind = known.kind
+            draft.mode = known.mode
+            note = known.note ?? ""
         }
     }
 }
 
-private func misreads(_ list: [String], term: String) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-        Text("Misreads").font(Primer.bodyStrong)
-        HStack(spacing: 6) {
-            ForEach(list, id: \.self) { m in
-                Text(m).font(Primer.mono).padding(.horizontal, 8).padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: Primer.radius).fill(Primer.attentionSubtle))
-                    .overlay(RoundedRectangle(cornerRadius: Primer.radius).strokeBorder(Primer.attentionMuted))
-            }
-            Text("→ \(term)").foregroundStyle(Primer.fgMuted)
-        }
-        .font(Primer.body)
-    }
-}
-
-struct EntryDetail: View {
+private struct EntryDetail: View {
     @Environment(AppModel.self) private var model
     let entry: GlossaryEntry
     @State private var note = ""
+    @State private var confirmRemove = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(spacing: 8) {
-                    Text(entry.term).font(Primer.title)
-                    Menu(entry.kind.title) {
-                        ForEach(GlossaryKind.allCases, id: \.self) { k in Button(k.title) { update { $0.kind = k } } }
-                    }
-                    .menuStyle(.borderlessButton).fixedSize().font(Primer.small)
-                    .accessibilityLabel("Kind, \(entry.kind.title)")
+        let saved = Binding(get: { entry }, set: { model.save($0) })
+        DetailPage {
+            Text(entry.term).font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            EntrySettings(entry: saved, misreads: entry.misreads, note: $note, editMisreads: true, commitNote: saveNote)
+            AppearsIn(entry: entry)
+            Button("Remove from glossary") { confirmRemove = true }
+                .buttonStyle(.plain).font(Primer.body).foregroundStyle(Primer.dangerFg)
+                .confirmationDialog("Remove \(entry.term) from the glossary?", isPresented: $confirmRemove) {
+                    Button("Remove", role: .destructive) { model.deleteGlossary(entry) }
+                } message: {
+                    Text("Nib won't suggest it again.")
                 }
-                .padding(.bottom, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(alignment: .bottom) { Rectangle().fill(Primer.borderDefault).frame(height: 1) }
-
-                if !entry.misreads.isEmpty { misreads(entry.misreads, term: entry.term) }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("On a misread").font(Primer.bodyStrong)
-                    Segmented(label: "On a misread", options: [(GlossaryMode.highlight, "Highlight"), (.fixSilently, "Fix silently")],
-                              selection: Binding(get: { entry.mode }, set: { m in update { $0.mode = m } }))
-                        .fixedSize()
-                }
-
-                let mentions = model.mentions(of: entry)
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) { Text("Mentioned in").font(Primer.bodyStrong); Counter(value: mentions.count) }
-                    if mentions.isEmpty {
-                        Text("No days yet").font(Primer.small).foregroundStyle(Primer.fgMuted)
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(Array(mentions.enumerated()), id: \.offset) { i, m in
-                                Button { model.openDay(m.doc.id) } label: {
-                                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                        Text(DayFormat.title(m.doc)).font(Primer.small).foregroundStyle(Primer.fgMuted).frame(width: 80, alignment: .leading)
-                                        Text(m.line).font(Primer.body).foregroundStyle(Primer.fgDefault).frame(maxWidth: .infinity, alignment: .leading)
-                                    }
-                                    .padding(.horizontal, 12).padding(.vertical, 8)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .overlay(alignment: .top) { if i > 0 { Rectangle().fill(Primer.borderDefault).frame(height: 1) } }
-                            }
-                        }
-                        .primerBox()
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Note for readers").font(Primer.bodyStrong)
-                    TextField("Optional", text: $note).primerField().frame(maxWidth: 420)
-                        .onSubmit { update { $0.note = note.isEmpty ? nil : note } }
-                        .accessibilityLabel("Note for readers")
-                }
-            }
-            .padding(.horizontal, 24).padding(.vertical, 20)
-            .frame(maxWidth: 760, alignment: .leading)
         }
         .onAppear { note = entry.note ?? "" }
-        .onDisappear { if note != (entry.note ?? "") { update { $0.note = note.isEmpty ? nil : note } } }
+        .onDisappear(perform: saveNote)
     }
 
-    private func update(_ change: (inout GlossaryEntry) -> Void) {
-        var next = entry
-        change(&next)
-        model.save(next)
+    private func saveNote() {
+        // Skipped once the entry is removed, which would otherwise save it back.
+        guard note != (entry.note ?? ""), var current = model.glossary.first(where: { $0.id == entry.id }) else { return }
+        current.note = note.isEmpty ? nil : note
+        model.save(current)
+    }
+}
+
+/// The detail column's scrolling page.
+private struct DetailPage<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) { content }
+                .padding(.horizontal, 24).padding(.vertical, 20)
+                .frame(maxWidth: 680, alignment: .leading)
+        }
+    }
+}
+
+/// The card both details share: what the word is, what Nib does on a misread, and a hint for the reader.
+private struct EntrySettings: View {
+    @Binding var entry: GlossaryEntry
+    var misreads: [String]
+    @Binding var note: String
+    var editMisreads = false
+    var commitNote: () -> Void = {}
+    @AppStorage(ReaderSettings.main) private var mainReader = Provider.claude.rawValue
+    @State private var adding = false
+    @State private var newMisread = ""
+    @FocusState private var addFocused: Bool
+
+    var body: some View {
+        let reader = Provider(rawValue: mainReader)?.title ?? "the reader"
+        let kind = Binding(get: { entry.kind }, set: { entry = entry.changingKind(to: $0) })
+        let mode = Binding(get: { entry.mode }, set: { m in var next = entry; next.mode = m; entry = next })
+        RowGroup {
+            Row(label: "It's a") {
+                Segmented(label: "It's a", options: GlossaryKind.allCases.map { ($0, $0.title) }, selection: kind).fixedSize()
+            }
+            HStack(spacing: 10) {
+                // A habit's mode only acts on date headings (Glossary.headingQuirk); body text is only flagged.
+                VStack(alignment: .leading, spacing: 2) {
+                    if entry.kind == .quirk {
+                        Text("In dates")
+                        Text("Body text is always flagged, never changed").font(Primer.small).foregroundStyle(Primer.fgMuted)
+                    } else {
+                        Text(misreads.isEmpty ? "When \(reader) misreads it" : "When \(reader) writes \(misreads.joined(separator: ", "))")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Segmented(label: entry.kind == .quirk ? "In dates" : "On a misread",
+                          options: [(GlossaryMode.fixSilently, "Fix it to \(entry.term)"), (.highlight, "Ask me")], selection: mode).fixedSize()
+            }
+            if editMisreads { misreadRow }
+            Row(label: "Hint for \(reader)") {
+                TextField("e.g. a friend from the climbing club", text: $note).primerField().frame(width: 260)
+                    .onSubmit(commitNote)
+                    .accessibilityLabel("Hint for \(reader)")
+            }
+        }
+    }
+
+    private var misreadRow: some View {
+        Row(label: "Read as") {
+            FlowLayout(spacing: 6, lineSpacing: 6) {
+                ForEach(entry.misreads, id: \.self) { m in
+                    HStack(spacing: 4) {
+                        Text(m).font(Primer.mono)
+                        Button { entry.misreads.removeAll { $0 == m } } label: {
+                            Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Primer.fgMuted)
+                                .frame(width: 16, height: 16).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).accessibilityLabel("Remove \(m)")
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: Primer.radius).fill(Primer.attentionSubtle))
+                    .overlay(RoundedRectangle(cornerRadius: Primer.radius).strokeBorder(Primer.attentionMuted))
+                }
+                if adding {
+                    TextField("Misread", text: $newMisread).primerField().frame(width: 120).focused($addFocused)
+                        .onSubmit(addMisread).onExitCommand { adding = false; newMisread = "" }
+                        .onChange(of: addFocused) { _, now in if !now { addMisread() } }  // clicking away keeps what was typed
+                        .accessibilityLabel("New misread")
+                } else {
+                    Button("+ add") { adding = true; addFocused = true }
+                        .buttonStyle(PrimerButtonStyle(kind: .invisible, height: 22)).accessibilityLabel("Add misread")
+                }
+            }
+            .frame(maxWidth: 320, alignment: .trailing)
+        }
+    }
+
+    private func addMisread() {
+        let m = newMisread.trimmingCharacters(in: .whitespaces)
+        let known = ([entry.term] + entry.misreads).map { $0.lowercased() }
+        if !m.isEmpty, !known.contains(m.lowercased()) { entry.misreads.append(m) }
+        newMisread = ""
+        adding = false
+    }
+}
+
+/// Days whose text mentions the word, each a link to the day.
+private struct AppearsIn: View {
+    @Environment(AppModel.self) private var model
+    let entry: GlossaryEntry
+
+    var body: some View {
+        let mentions = model.mentions(of: entry)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) { Text("Appears in").font(Primer.bodyStrong); Counter(value: mentions.count) }
+            if mentions.isEmpty {
+                Text("No days yet").font(Primer.small).foregroundStyle(Primer.fgMuted)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(mentions.enumerated()), id: \.offset) { i, m in
+                        Button { model.openDay(m.doc.id) } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                Text(DayFormat.title(m.doc)).font(Primer.small).foregroundStyle(Primer.fgMuted).frame(width: 80, alignment: .leading)
+                                Text(m.line).font(Primer.body).foregroundStyle(Primer.fgDefault).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens the day")
+                        .overlay(alignment: .top) { if i > 0 { Rectangle().fill(Primer.borderDefault).frame(height: 1) } }
+                    }
+                }
+                .primerBox()
+            }
+        }
     }
 }
 
 extension AppModel {
-    /// Each corrected misread behind a suggestion, with its page.
-    func evidence(for s: GlossarySuggestion) -> [(page: Int, from: String, to: String)] {
-        corrections.filter { $0.resolution.suggestsGlossary && $0.final.lowercased() == s.term.lowercased() }.compactMap { c in
+    /// The corrections behind a suggestion: its term typed over one of its misreads.
+    func backing(_ s: GlossarySuggestion) -> [CorrectionRecord] {
+        Glossary(glossary).corrections(behind: s, in: corrections)
+    }
 
-            guard let from = [c.mainReading, c.secondReading].compactMap({ $0 }).first(where: { s.misreads.contains($0) }) else { return nil }
-            return (page(c.pageID)?.order ?? 0, from, c.final)
+    func timesFixed(_ s: GlossarySuggestion) -> Int {
+        let n = backing(s).count
+        return n > 0 ? n : s.count
+    }
+
+    /// "4, 7 and 9 Sep": the days of the suggestion's corrections, a month named once per run. Nil if any day is unknown.
+    func fixDays(_ s: GlossarySuggestion) -> String? {
+        var dates = Set<JournalDate>()
+        for c in backing(s) {
+            guard let id = dayID(page: c.pageID, line: c.line), case let .day(d)? = days.first(where: { $0.id == id })?.kind, d.isValid
+            else { return nil }
+            dates.insert(d)
         }
+        let sorted = dates.sorted()
+        guard !sorted.isEmpty else { return nil }
+        let months = Calendar.current.shortMonthSymbols
+        return sorted.enumerated().map { i, d in
+            let sameMonthNext = i + 1 < sorted.count && (sorted[i + 1].year, sorted[i + 1].month) == (d.year, d.month)
+            return sameMonthNext ? "\(d.day)" : "\(d.day) \(months[d.month - 1])"
+        }
+        .formatted(.list(type: .and))
     }
 
     /// Days that mention the term, with the line that does.
