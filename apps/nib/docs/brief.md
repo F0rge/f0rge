@@ -97,7 +97,7 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
   - Done opens the next page, the way Mail opens the next message.
   The app keeps Primer's colours and type.
 - **Panes (Review and Days):** sidebar, list, main pane, and a trailing pane (the photo in Review, comments in Days), following Apple's split view guidance and W3C's window-splitter pattern:
-  - 1-point dividers with a 9-point invisible grab area.
+  - 1-point hairline dividers with a 13-point invisible grab area. Hovering brightens the line and shows a small grip tab at the pointer's height; dragging turns both accent blue.
   - Minimum and maximum widths for each pane. Sidebar 180–320, list 200–380, photo 240–560, comments 220–440.
   - Dragging a pane below half its minimum snaps it shut. Dragging the divider back out reopens it.
   - Double-click a divider to collapse or restore its pane.

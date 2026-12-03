@@ -10,6 +10,8 @@ enum Primer {
     static let canvasDefault = dynamic(0xffffff, 0x0d1117)
     static let canvasSubtle = dynamic(0xf6f8fa, 0x151b23)
     static let borderDefault = dynamic(0xd1d9e0, 0x3d444d)
+    static let borderMuted = dynamic(0xd1d9e0, 0x3d444d, lightAlpha: 0.7, darkAlpha: 0.7)
+    static let borderEmphasis = dynamic(0x818b98, 0x656c76)
     /// UnderlineNav's selected-tab underline (`underlineNav-borderColor-active`).
     static let borderActive = dynamic(0xfd8c73, 0xf78166)
     static let neutralMuted = dynamic(0x818b98, 0x656c76, lightAlpha: 0.15, darkAlpha: 0.2)
