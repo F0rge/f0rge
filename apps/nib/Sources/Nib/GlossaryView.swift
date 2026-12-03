@@ -222,7 +222,7 @@ private struct EntrySettings: View {
 
     var body: some View {
         let reader = Provider(rawValue: mainReader)?.title ?? "the reader"
-        let kind = Binding(get: { entry.kind }, set: { k in var next = entry; next.kind = k; entry = next })
+        let kind = Binding(get: { entry.kind }, set: { entry = entry.changingKind(to: $0) })
         let mode = Binding(get: { entry.mode }, set: { m in var next = entry; next.mode = m; entry = next })
         RowGroup {
             Row(label: "It's a") {

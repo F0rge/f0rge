@@ -35,6 +35,17 @@ public struct GlossaryEntry: Sendable, Hashable, Codable, Identifiable {
     }
 }
 
+extension GlossaryEntry {
+    /// The entry as another kind. A habit's fix only touches date headings, so a word leaving Habit asks instead of
+    /// starting to rewrite body text; entering Habit keeps the mode, which then acts on date headings only.
+    public func changingKind(to kind: GlossaryKind) -> GlossaryEntry {
+        var next = self
+        if self.kind == .quirk, kind != .quirk { next.mode = .highlight }
+        next.kind = kind
+        return next
+    }
+}
+
 /// A misreading the glossary replaced; record it as a `glossaryFix` correction.
 public struct GlossaryFix: Sendable, Hashable, Codable {
     public var line: Int

@@ -18,6 +18,16 @@ import Testing
         #expect(result.flags == [DoubtFlag(line: 0, tokens: 4..<5, reason: .glossaryMisread(term: "QRB"))])
     }
 
+    @Test func leavingHabitStopsSilentFixesButEnteringItKeepsThem() {
+        let habit = GlossaryEntry(term: "11", kind: .quirk, misreads: ["77"], mode: .fixSilently)
+        #expect(habit.changingKind(to: .project).mode == .highlight)
+        #expect(habit.changingKind(to: .project).kind == .project)
+        #expect(habit.changingKind(to: .quirk).mode == .fixSilently)
+        let person = GlossaryEntry(term: "Tamsin", kind: .person, mode: .fixSilently)
+        #expect(person.changingKind(to: .quirk).mode == .fixSilently)
+        #expect(person.changingKind(to: .acronym).mode == .fixSilently)
+    }
+
     @Test func silentFixAppliesToBothReadingsSoItRaisesNoDisagreement() {
         let glossary = Glossary([GlossaryEntry(term: "Tamsin", kind: .person, misreads: ["Tarsin", "Tasmin"], mode: .fixSilently)])
         let review = Doubt.review(main: page("- Tarsin rang"), second: page("- Tasmin rang"), glossary: glossary)
