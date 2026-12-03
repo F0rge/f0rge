@@ -133,7 +133,6 @@ final class AppModel {
     // Days and Glossary
     var selectedDayID: String?
     var selectedGlossary: String?
-    var glossaryFilter: GlossaryKind?
 
     // Settings
     var settingsTab: SettingsTab = .readers
@@ -748,7 +747,7 @@ final class AppModel {
     }
 
     /// The document holding a page's line: the latest entry or day start on that page at or above the line.
-    private func dayID(page: PageID, line: Int) -> String? {
+    func dayID(page: PageID, line: Int) -> String? {
         var best: (line: Int, id: String)?
         func consider(_ l: Int, _ id: String) { if l <= line, l >= (best?.line ?? -1) { best = (l, id) } }
         for doc in days {
@@ -778,15 +777,22 @@ final class AppModel {
 
     // MARK: Glossary
 
-    func addSuggestion(_ s: GlossarySuggestion, kind: GlossaryKind) {
-        if var entry = glossary.first(where: { $0.term.lowercased() == s.term.lowercased() }) {
-            entry.misreads += s.misreads
-            save(entry)
-        } else {
-            let entry = GlossaryEntry(term: s.term, kind: kind, misreads: s.misreads)
-            save(entry)
-            selectedGlossary = "entry:\(entry.id)"
-        }
+    /// Adds the suggestion's misreads to the entry for its term (new or existing) with these settings, and selects it.
+    func addSuggestion(_ s: GlossarySuggestion, kind: GlossaryKind, mode: GlossaryMode, note: String?) {
+        var entry = glossary.first { $0.term.lowercased() == s.term.lowercased() } ?? GlossaryEntry(term: s.term, kind: kind)
+        entry.misreads += s.misreads
+        entry.kind = kind
+        entry.mode = mode
+        entry.note = note
+        save(entry)
+        selectedGlossary = "entry:\(entry.id)"
+    }
+
+    func deleteGlossary(_ entry: GlossaryEntry) {
+        glossary.removeAll { $0.id == entry.id }
+        write { store in try await store.deleteGlossaryEntry(id: entry.id) }
+        refreshDerived()
+        selectedGlossary = nil
     }
 
     /// Hidden until its misreads change.
@@ -806,7 +812,6 @@ final class AppModel {
 
     func openGlossary(_ id: UUID) {
         section = .glossary
-        glossaryFilter = nil
         selectedGlossary = "entry:\(id)"
     }
 
