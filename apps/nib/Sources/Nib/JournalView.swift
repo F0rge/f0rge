@@ -6,10 +6,13 @@ enum JournalMode: String, CaseIterable {
     case freeflow = "Freeflow"
 }
 
+/// The note being written: where, and the note it edits. Its text while typing is `AppModel.journalNoteText`, kept out
+/// of observation so a keystroke redraws only the editor, not every day on screen.
 struct JournalNoteDraft {
     let anchor: Comment.Anchor
     let previous: Comment?
-    var text: String
+    /// The text it opened with.
+    let text: String
 }
 
 extension AppModel {
@@ -76,13 +79,14 @@ extension AppModel {
         if journalNoteDraft?.anchor == anchor, journalNoteDraft?.previous?.id == previous?.id { return }
         finishJournalNote()
         journalPassage = anchor
-        journalNoteDraft = JournalNoteDraft(anchor: anchor, previous: previous, text: previous?.text ?? "")
+        journalNoteText = previous?.text ?? ""
+        journalNoteDraft = JournalNoteDraft(anchor: anchor, previous: previous, text: journalNoteText)
     }
 
     /// Saves the open note; an emptied note is deleted (⌘Z brings it back), an empty new one is dropped.
     func saveJournalNote() {
         guard let draft = journalNoteDraft else { return }
-        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = journalNoteText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
             if let previous = draft.previous {
                 journalNoteDraft = nil
@@ -94,7 +98,7 @@ extension AppModel {
         guard text != draft.previous?.text else { return }
         var note = draft.previous ?? Comment(anchor: draft.anchor, text: text)
         note.text = text
-        setJournalNote(note, replacing: draft.previous, failureDraft: draft)
+        setJournalNote(note, replacing: draft.previous, failureDraft: JournalNoteDraft(anchor: draft.anchor, previous: draft.previous, text: text))
     }
 
     func finishJournalNote() {
@@ -241,21 +245,22 @@ struct JournalInlineNotes: View {
 
 private struct JournalNoteEditor: View {
     @Environment(AppModel.self) private var model
+    @State private var text = ""
 
     var body: some View {
+        let editing = model.journalNoteDraft?.previous != nil
         VStack(alignment: .leading, spacing: 6) {
             Text("My note").font(Primer.smallStrong).foregroundStyle(Primer.fgMuted)
-            NoteTextEditor(text: Binding(
-                get: { model.journalNoteDraft?.text ?? "" },
-                set: { model.journalNoteDraft?.text = $0 }
-            ), save: model.saveJournalNote, cancel: { model.journalNoteDraft = nil })
+            NoteTextEditor(text: $text, save: model.saveJournalNote, cancel: { model.journalNoteDraft = nil })
             HStack {
                 // Saving an emptied note deletes it.
                 Button("Save ⌘↩") { model.saveJournalNote() }.buttonStyle(.primerPrimary)
-                    .disabled(model.journalNoteDraft.map { $0.previous == nil && $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } != false)
+                    .disabled(!editing && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Cancel") { model.journalNoteDraft = nil }.buttonStyle(.primer)
             }
         }
+        .onAppear { text = model.journalNoteText }
+        .onChange(of: text) { _, now in model.journalNoteText = now }
     }
 }
 

@@ -145,6 +145,7 @@ final class AppModel {
     var journalPageID: PageID?
     var journalPassage: Comment.Anchor?
     var journalNoteDraft: JournalNoteDraft?
+    @ObservationIgnored var journalNoteText = ""
     var selectedGlossary: String?
 
     // Settings
@@ -777,7 +778,10 @@ final class AppModel {
                     if let previous { comments.append(previous) }
                     refreshDerived()
                 }
-                if journalNoteDraft == nil, journalNoteAnchor == failureDraft?.anchor { journalNoteDraft = failureDraft }
+                if journalNoteDraft == nil, let failureDraft, journalNoteAnchor == failureDraft.anchor {
+                    journalNoteText = failureDraft.text
+                    journalNoteDraft = failureDraft
+                }
                 self.error = Self.message(error)
             }
         }

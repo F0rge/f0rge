@@ -11,8 +11,9 @@ struct NotebookStrip: View {
     @State private var organizer = false
     @State private var dragging: PageID?
     @State private var dropMarker: DropMarker?
-    @State private var bounds: [Bool: CGRect] = [:]
-    @State private var tileFrames: [Target: CGRect] = [:]
+    /// Where the tiles and the scroll viewports are, for dragging. A plain reference, not state: the frames change on
+    /// every scroll frame and nothing drawn depends on them.
+    @State private var geometry = Geometry()
     @State private var edge = 0
     @State private var hoverTarget: Target?
     @State private var scrollRequest: Target?
@@ -24,6 +25,11 @@ struct NotebookStrip: View {
     private struct Target: Hashable, Sendable {
         let page: PageID
         let grid: Bool
+    }
+
+    private final class Geometry {
+        var bounds: [Bool: CGRect] = [:]
+        var tiles: [Target: CGRect] = [:]
     }
 
     private struct DropMarker: Equatable {
@@ -74,8 +80,8 @@ struct NotebookStrip: View {
                         // The first jump can materialize lazy tiles after the proxy resolves its target.
                         try? await Task.sleep(for: .milliseconds(120))
                         guard !Task.isCancelled, dragging == nil else { return }
-                        let tile = tileFrames[Target(page: id, grid: false)]
-                        if let tile, bounds[false]?.contains(tile) == true { return }
+                        let tile = geometry.tiles[Target(page: id, grid: false)]
+                        if let tile, geometry.bounds[false]?.contains(tile) == true { return }
                         reader.scrollTo(id)
                     }
                     .onChange(of: focused) { _, target in
@@ -205,7 +211,7 @@ struct NotebookStrip: View {
         DragGesture(minimumDistance: 6, coordinateSpace: .global)
             .onChanged { value in
                 if dragging == nil {
-                    dragging = tileFrames.first { $0.key.grid == grid && $0.value.contains(value.startLocation) }?.key.page
+                    dragging = geometry.tiles.first { $0.key.grid == grid && $0.value.contains(value.startLocation) }?.key.page
                 }
                 guard dragging != nil else { return }
                 updateDrop(at: value.location, in: grid)
@@ -222,16 +228,16 @@ struct NotebookStrip: View {
     private func viewport(grid: Bool) -> some View {
         GeometryReader { geo in
             let rect = geo.frame(in: .global)
-            Color.clear.onChange(of: rect, initial: true) { _, rect in bounds[grid] = rect }
+            Color.clear.onChange(of: rect, initial: true) { _, rect in geometry.bounds[grid] = rect }
         }
     }
 
     private func updateDrop(at point: CGPoint, in grid: Bool) {
-        guard let viewport = bounds[grid], viewport.contains(point) else { dropMarker = nil; edge = 0; return }
+        guard let viewport = geometry.bounds[grid], viewport.contains(point) else { dropMarker = nil; edge = 0; return }
         let leading = grid ? point.y - viewport.minY : point.x - viewport.minX
         let trailing = grid ? viewport.maxY - point.y : viewport.maxX - point.x
         edge = leading < 24 ? -1 : trailing < 24 ? 1 : 0
-        let candidates = tileFrames.filter { $0.key.grid == grid && $0.value.intersects(viewport) }
+        let candidates = geometry.tiles.filter { $0.key.grid == grid && $0.value.intersects(viewport) }
         let closest = candidates.min { lhs, rhs in
             hypot(lhs.value.midX - point.x, lhs.value.midY - point.y) < hypot(rhs.value.midX - point.x, rhs.value.midY - point.y)
         }
@@ -245,10 +251,10 @@ struct NotebookStrip: View {
     }
 
     private func stepDragScroll() {
-        guard let hoverTarget, let viewport = bounds[hoverTarget.grid] else { return }
+        guard let hoverTarget, let viewport = geometry.bounds[hoverTarget.grid] else { return }
         let pages = model.stripPages
         let visible = pages.indices.filter {
-            tileFrames[Target(page: pages[$0].id, grid: hoverTarget.grid)]?.intersects(viewport) == true
+            geometry.tiles[Target(page: pages[$0].id, grid: hoverTarget.grid)]?.intersects(viewport) == true
         }
         guard let boundary = edge < 0 ? visible.first : visible.last else { return }
         let next = boundary + edge
@@ -258,7 +264,7 @@ struct NotebookStrip: View {
     }
 
     private func readFrames(_ frames: [Target: CGRect], grid: Bool) {
-        tileFrames = tileFrames.filter { $0.key.grid != grid }.merging(frames) { _, latest in latest }
+        geometry.tiles = geometry.tiles.filter { $0.key.grid != grid }.merging(frames) { _, latest in latest }
     }
 
     private func neighbor(of id: PageID, delta: Int) -> PageID? {
