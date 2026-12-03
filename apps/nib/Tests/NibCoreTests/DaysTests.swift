@@ -71,27 +71,3 @@ import Testing
         #expect(entries.map(\.line) == [1, 2, 1])
     }
 }
-
-@Suite struct TaskTests {
-    let profile = JournalProfile.default
-
-    @Test func migratedTasksAreLinkedAndCounted() {
-        func page(_ s: String) -> ReviewedPage { ReviewedPage(id: UUID(), type: .daily, page: ParsedPage(parsing: s, profile: profile)) }
-        let docs = JournalDocument.assemble([
-            page("10/05/2026\n> Renew the boat licence\n· Buy rope\nx Oil the hinges"),
-            page("11/05/2026\n> Renew boat licence\n- just a note"),
-            page("12/05/2026\n· Renew the boat licence today\nx Buy rope"),
-        ])
-        let tasks = TrackedTask.derive(from: docs, profile: profile)
-
-        let licence = tasks[0]
-        #expect(licence.occurrences.map(\.date?.day) == [10, 11, 12])
-        #expect(licence.timesMoved == 2)
-        #expect(licence.state == .open)
-
-        // Only moved or scheduled tasks link forward, so an open task done later is two entries.
-        #expect(tasks.filter { $0.text == "Buy rope" }.map(\.state) == [.open, .done])
-        #expect(tasks.first { $0.text == "Oil the hinges" }?.timesMoved == 0)
-        #expect(tasks.count == 4)
-    }
-}

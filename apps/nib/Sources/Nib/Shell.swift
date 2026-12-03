@@ -195,7 +195,6 @@ struct Sidebar: View {
             GroupHeader(title: "Journal").padding(.horizontal, 8).padding(.top, 18).padding(.bottom, 4)
             item(.review, icon: "tray", badge: ready && !model.reviewPages.isEmpty ? .attention(model.reviewPages.count) : nil)
             item(.days, icon: "calendar", badge: ready && !model.days.isEmpty ? .muted("\(model.days.count)", "\(model.days.count) days") : nil)
-            item(.tasks, icon: "checklist", badge: ready && model.openTaskCount > 0 ? .muted("\(model.openTaskCount) open", nil) : nil)
             item(.glossary, icon: "text.alignleft", badge: ready && !model.suggestions.isEmpty ? .dot(model.suggestions.count) : nil)
             HStack {
                 GroupHeader(title: "Notebooks")
@@ -329,8 +328,8 @@ struct SidebarActivity {
 }
 
 extension Section {
-    /// The Journal group in sidebar order; ⌘1–⌘4.
-    static let journal: [Section] = [.review, .days, .tasks, .glossary]
+    /// The Journal group in sidebar order; ⌘1–⌘3.
+    static let journal: [Section] = [.review, .days, .glossary]
 }
 
 /// The app icon's nib (`Resources/AppIcon.icon/Assets/nib.svg`): a Reuleaux triangle with rounded corners,
@@ -405,7 +404,6 @@ struct Detail: View {
             switch model.section {
             case .review: ReviewDetail()
             case .days, .notebook: DayDetail()
-            case .tasks: TasksView()
             case .glossary: GlossaryDetail()
             case .importer: ImportView()
             case .settings: SettingsView()

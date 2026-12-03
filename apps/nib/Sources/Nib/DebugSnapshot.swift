@@ -23,7 +23,7 @@ enum DebugSnapshot {
         if !prefix.isEmpty, prefix != "import-" {
             await shot("loading", wait: 0.3)
             try? await Task.sleep(for: .seconds(5))
-            for section in [Section.review, .days, .tasks, .glossary, .importer, .settings] {
+            for section in [Section.review, .days, .glossary, .importer, .settings] {
                 await shot(section.title.lowercased().replacingOccurrences(of: " ", with: "-")) { model.section = section }
             }
             NSApp.terminate(nil)
@@ -48,7 +48,6 @@ enum DebugSnapshot {
         await shot("review-accept-all") { model.acceptAll() }
         await shot("review-done", wait: 2) { model.done() }
         await shot("days") { model.section = .days }
-        await shot("tasks") { model.section = .tasks }
         await shot("glossary-suggestion") {
             model.section = .glossary
             model.selectedGlossary = model.suggestions.first.map { "suggestion:\($0.term)" }

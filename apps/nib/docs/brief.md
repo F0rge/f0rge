@@ -39,11 +39,12 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
 17. As the journal owner, I want the transcript to be plain text I click and type into, with no buttons on each line; a yellow word opens a small box where I click it, holding the word to edit, Accept (↵) and the other reader's version, and it moves straight on to the next yellow word; Accept all settles the rest, so that a clean page takes seconds.
 18. As the journal owner, I want a small set of Mac-standard shortcuts, all listed in the app's menus, so that I never need the mouse:
     - ↩ accept, ⌥↩ or ⌘2 the other reading, ⇥ / ⇧⇥ next or previous word, ⇧⌘↩ accept all;
+    - ⌘1 To review, ⌘2 Days, ⌘3 Glossary;
     - ⌘↩ done and open the next page, ⌘] / ⌘[ next or previous page;
     - ⇧⌘K add comment, ⌥⌘I show or hide the photo, ⌘Z undo;
     - esc closes whatever is open: the word box, a comment, or editing a line.
 19. As the journal owner, I want to comment on a line (⇧⌘K, or the icon shown only on the line I am in; esc cancels, ⌘↩ saves) or on a day, so that I can add context or follow-ups without changing what I wrote.
-20. As the journal owner, I want all open and migrated tasks across days in one list, with how often each was migrated, so that I can see what keeps slipping.
+20. As the journal owner, I want each day to show how many of its tasks are still open, and Days to filter to days with open tasks, so that I can see what keeps slipping.
 21. As the journal owner, I want each glossary word to list every day that mentions it, so that I can follow a person or project through the journal.
 22. As the journal owner, I want to choose per glossary word whether a known misreading is highlighted or fixed silently, so that unambiguous fixes cost no attention and ambiguous ones stay visible.
 23. As the journal owner, I want every yellow word boxed on the page photo, and clicking a yellow word (or its box) to show a magnified view of that word, so that I can see the ink I'm judging without hunting for it.
@@ -108,7 +109,7 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
   - In SwiftUI: NavigationSplitView for the sidebar and list, with column visibility and widths stored in SceneStorage; .inspector for the trailing pane.
 - **Signifiers:**
   - **Model:** a signifier is a symbol, a name, a meaning, and example crops of your handwritten mark. The meaning is one of four:
-    - Task, with a state: open, done, moved, scheduled or cancelled. It feeds the Tasks view.
+    - Task, with a state: open, done, moved, scheduled or cancelled. Days count a day's open tasks.
     - Note.
     - Modifier: it stacks before another mark, like a priority *.
     - Sub-item: the line belongs to the line above, like ↳.
@@ -119,7 +120,7 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
   - **Edit and delete:** clicking a chip opens the sheet. Deleting turns that mark's lines into notes; nothing is silently dropped.
   - **Evidence:** page 41 uses ↳ for sub-items seven times. Gemma wrote ">", which would have turned them into migrated tasks; OCRia wrote "1)".
 - **Comments:** anchored to a line or a day, stored in SQLite, never part of the transcript.
-- **Tasks:** derived from signifiers across days. Migrations are linked by matching text on later days.
+- **Tasks:** counted per day from signifiers (Days shows "N open" and filters to open tasks). There is no separate Tasks view.
 - **Style:** Primer's colours, type, buttons, labels and navigation list, built in SwiftUI. Primer has no SwiftUI library, so the app uses Primer's design tokens.
 - **Days:** split at date headings across pages. Each day note links the photo of every page it touches.
 

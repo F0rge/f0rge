@@ -4,14 +4,13 @@ import NibCore
 import UniformTypeIdentifiers
 
 enum Section: Hashable {
-    case review, days, tasks, glossary, importer, settings
+    case review, days, glossary, importer, settings
     case notebook(Notebook)
 
     var title: String {
         switch self {
         case .review: "To review"
         case .days: "Days"
-        case .tasks: "Tasks"
         case .glossary: "Glossary"
         case .importer: "Import"
         case .settings: "Settings"
@@ -23,7 +22,7 @@ enum Section: Hashable {
     var hasList: Bool {
         switch self {
         case .review, .days, .glossary, .notebook: true
-        case .tasks, .importer, .settings: false
+        case .importer, .settings: false
         }
     }
 }
@@ -66,7 +65,6 @@ final class AppModel {
     var corrections: [CorrectionRecord] = []
     private(set) var comments: [Comment] = []
     private(set) var days: [JournalDocument] = []
-    private(set) var tasks: [TrackedTask] = []
     private(set) var suggestions: [GlossarySuggestion] = []
     private var dismissed: Set<DismissedSuggestion> = []
     /// Line comment → the day its line belongs to.
@@ -193,7 +191,6 @@ final class AppModel {
     }
 
     func refreshDerived() {
-        tasks = TrackedTask.derive(from: days, profile: profile)
         suggestions = Glossary(glossary).suggestions(from: corrections).filter { !dismissed.contains(DismissedSuggestion($0)) }
         lineCommentDays = [:]
         for c in comments { if case let .line(page, line) = c.anchor { lineCommentDays[c.id] = dayID(page: page, line: line) } }
@@ -228,8 +225,6 @@ final class AppModel {
     var reviewPages: [PageRecord] {
         pages.filter { $0.status == .toReview || $0.id == editingPageID }
     }
-
-    var openTaskCount: Int { tasks.filter { $0.state == .open || $0.state == .scheduled }.count }
 
     /// Open doubts per page for the list badges; the open page counts live.
     func openCount(_ page: PageRecord) -> Int {
