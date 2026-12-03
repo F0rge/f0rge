@@ -61,6 +61,8 @@ final class AppModel {
     var sidebarShown = true
     var listShown = true
     var inspectorShown = true
+    /// The page strip under Days.
+    var stripShown = true
 
     var pages: [PageRecord] = [] { didSet { invalidateCaches() } }
     var outputs: [PageID: [ReaderOutput]] = [:] { didSet { invalidateCaches() } }
@@ -138,7 +140,6 @@ final class AppModel {
     var journalMode: JournalMode = .days
     var journalPageID: PageID?
     var journalPassage: Comment.Anchor?
-    @ObservationIgnored var visibleFreeflowPassage: Comment.Anchor?
     var journalNoteDraft: JournalNoteDraft?
     private(set) var reorderingJournalPages = false
     var selectedGlossary: String?

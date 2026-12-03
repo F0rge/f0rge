@@ -2,8 +2,7 @@ import NibCore
 import SwiftUI
 
 /// Sidebar | list | detail | photo, in Nib's own panes (`Panes.swift`). Sections without a list skip it; the photo
-/// pane (Review's photo, Days' page photos) is the
-/// trailing pane.
+/// pane (Review's photo, Days' page photos) is the trailing pane; Days adds the page strip along the bottom.
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.undoManager) private var undoManager
@@ -14,6 +13,8 @@ struct RootView: View {
     @AppStorage("pane.list") private var listWidth = Double(Pane.listIdeal)
     /// The photo pane's share of the detail plus photo area.
     @AppStorage("pane.photo") private var photoShare = Pane.photoIdeal
+    @AppStorage("pane.strip") private var stripHeight = Double(Pane.stripIdeal)
+    @SceneStorage("stripShown") private var stripStored = true
     /// The pane being dragged and its proposed width; stored when the drag ends.
     @State private var drag: (pane: Pane, width: CGFloat)?
     @State private var reviewPhotoAspect: ReviewPhotoAspect?
@@ -34,23 +35,24 @@ struct RootView: View {
                 }
                 .ownBackground() // a plain icon on macOS 26, so the page arrows keep their own capsule
             }
-            .animation(.easeInOut(duration: 0.2), value: [model.sidebarShown, model.listShown, model.inspectorShown])
+            .animation(.easeInOut(duration: 0.2), value: [model.sidebarShown, model.listShown, model.inspectorShown, model.stripShown])
             .onAppear {
                 model.sidebarShown = sidebarStored
                 model.listShown = listStored
                 model.inspectorShown = inspectorStored
+                model.stripShown = stripStored
                 model.undoManager = undoManager
             }
             .onChange(of: model.sidebarShown) { _, v in sidebarStored = v }
             .onChange(of: model.listShown) { _, v in listStored = v }
             .onChange(of: model.inspectorShown) { _, v in inspectorStored = v }
+            .onChange(of: model.stripShown) { _, v in stripStored = v }
             .onPreferenceChange(ReviewPhotoAspectKey.self) { reviewPhotoAspect = $0 }
             .onChange(of: model.section) { _, _ in model.restoreJournalSelection() }
             .onChange(of: model.selectedDayID) { _, _ in
-                if model.showsDays && !model.showsFreeflow {
-                    model.finishJournalNote()
-                    model.restoreJournalSelection()
-                }
+                // Freeflow moves the selection as you scroll, so a note being written there stays open.
+                if !model.showsFreeflow { model.finishJournalNote() }
+                model.restoreJournalSelection()
             }
             .task {
                 #if DEBUG
@@ -70,27 +72,31 @@ struct RootView: View {
 
     private func panes(_ size: CGSize) -> some View {
         let wantSidebar = model.sidebarShown ? width(.sidebar, stored: CGFloat(sidebarWidth), in: Pane.sidebarRange) : nil
-        let wantList = model.listShown && model.section.hasList && !model.showsFreeflow
-            ? width(.list, stored: CGFloat(listWidth), in: Pane.listRange) : nil
+        let wantList = model.listShown && model.section.hasList ? width(.list, stored: CGFloat(listWidth), in: Pane.listRange) : nil
         // The detail keeps 320 and the photo 320: the sidebar and list shrink or collapse first (`PaneFit`).
         let fit = PaneFit.fit(window: Double(size.width),
                               sidebar: wantSidebar.map { .init(width: Double($0), min: Double(Pane.sidebarRange.lowerBound)) },
                               list: wantList.map { .init(width: Double($0), min: Double(Pane.listRange.lowerBound)) },
-                              photo: model.inspectorShown && model.section.hasPhotoPane && !model.showsFreeflow)
+                              photo: model.inspectorShown && model.section.hasPhotoPane)
         let sidebar = fit.sidebar.map { CGFloat($0) }, list = fit.list.map { CGFloat($0) }
         let area = max(CGFloat(fit.area), 0)
+        // Review's photo pane stops at the width of the page fitted to its height.
         let reviewWidth = reviewPhotoAspect.flatMap {
             model.section == .review && $0.pageID == model.session?.page.id ? $0.maximumPaneWidth(height: size.height) : nil
         }
         let photoRange = Pane.photoRange(in: area, maximumWidth: reviewWidth)
         let photo = fit.photo ? width(.photo, stored: CGFloat(photoShare) * area, in: photoRange) : nil
+        // The strip gives way first when the window gets short, like the sidebar when it gets narrow.
+        let stripRange = Pane.stripRange.lowerBound...max(Pane.stripRange.lowerBound, min(Pane.stripRange.upperBound, size.height - Pane.aboveStripMin))
+        let strip = model.stripShown && model.showsDays && model.load.isReady && !model.stripPages.isEmpty
+            && size.height - Pane.stripRange.lowerBound >= Pane.aboveStripMin
+            ? width(.strip, stored: CGFloat(stripHeight), in: stripRange) : nil
         return HStack(spacing: 0) {
             if let sidebar {
                 Sidebar().frame(width: sidebar).clipped()
                 divider(.sidebar, "Resize sidebar", width: sidebar, range: Pane.sidebarRange, ideal: Pane.sidebarIdeal, area: area)
             }
             VStack(spacing: 0) {
-                if model.showsDays && model.load.isReady { JournalTabs() }
                 HStack(spacing: 0) {
                     if let list {
                         ListColumn().frame(width: list).clipped()
@@ -102,9 +108,12 @@ struct RootView: View {
                         TrailingPane().frame(width: photo).clipped()
                     }
                 }
-                if model.showsDays && model.load.isReady { NotebookStrip() }
+                if let strip {
+                    divider(.strip, "Resize pages", width: strip, range: stripRange, ideal: Pane.stripIdeal, area: area,
+                            sign: -1, axis: .horizontal)
+                    NotebookStrip(height: strip).frame(height: strip).clipped()
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: size.width, height: size.height)
     }
@@ -116,8 +125,8 @@ struct RootView: View {
     }
 
     private func divider(_ pane: Pane, _ label: String, width: CGFloat, range: ClosedRange<CGFloat>, ideal: CGFloat,
-                         area: CGFloat, sign: CGFloat = 1) -> some View {
-        PaneDivider(label: label, width: width, sign: sign) { proposed in
+                         area: CGFloat, sign: CGFloat = 1, axis: Axis = .vertical) -> some View {
+        PaneDivider(label: label, width: width, sign: sign, axis: axis) { proposed in
             var t = Transaction()
             t.disablesAnimations = true
             withTransaction(t) { drag = (pane, proposed) }
@@ -132,6 +141,7 @@ struct RootView: View {
                     case .sidebar: model.sidebarShown = false
                     case .list: model.listShown = false
                     case .photo: model.inspectorShown = false
+                    case .strip: model.stripShown = false
                     }
                     drag = nil
                 }
@@ -151,6 +161,7 @@ struct RootView: View {
         case .sidebar: sidebarWidth = Double(width)
         case .list: listWidth = Double(width)
         case .photo: photoShare = area > 0 ? Double(width / area) : Pane.photoIdeal
+        case .strip: stripHeight = Double(width)
         }
     }
 }
@@ -423,12 +434,7 @@ struct Detail: View {
         case .ready:
             switch model.section {
             case .review: ReviewDetail()
-            case .days, .notebook:
-                if model.showsFreeflow {
-                    FreeflowView().toolbar { PaneToolbarItems(pane: "Photo") }
-                } else {
-                    DayDetail()
-                }
+            case .days, .notebook: DayDetail()
             case .glossary: GlossaryDetail()
             case .importer: ImportView()
             case .settings: SettingsView()
@@ -446,8 +452,8 @@ extension AppModel {
             guard let s = session else { return (section.title, "") }
             return ("Page \(s.page.order)", [notebookName(s.page), s.dateRange].compactMap { $0 }.joined(separator: " · "))
         case .days, .notebook:
-            if case let .notebook(notebook) = section { return ("Journal", notebook.name) }
-            return ("Journal", "")
+            guard let doc = days.first(where: { $0.id == selectedDayID }) else { return (section.title, "") }
+            return (DayFormat.title(doc, long: true), pagesLabel(doc))
         default:
             return (section.title, "")
         }

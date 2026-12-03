@@ -96,12 +96,14 @@ struct ReviewToolbar: ToolbarContent {
     }
 }
 
-/// A small separator, then one grey group: the shortcuts menu (Review) and the trailing pane toggle. Grey, never
-/// the accent tint.
+/// A small separator, then one grey group: the shortcuts menu (Review), the page strip toggle (Days) and the trailing
+/// pane toggle. Grey, never the accent tint.
 struct PaneToolbarItems: ToolbarContent {
     @Environment(AppModel.self) private var model
     var pane: String
     var shortcuts = false
+    /// Days: the page strip's toggle too.
+    var strip = false
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
@@ -110,6 +112,12 @@ struct PaneToolbarItems: ToolbarContent {
         .ownBackground()
         ToolbarItemGroup(placement: .primaryAction) {
             if shortcuts { ShortcutsMenu().tint(Primer.fgMuted) }
+            if strip {
+                Button { model.stripShown.toggle() } label: { Image(systemName: "rectangle.bottomthird.inset.filled") }
+                    .tint(Primer.fgMuted)
+                    .help("\(model.stripShown ? "Hide" : "Show") Pages ⌥⌘P")
+                    .accessibilityLabel("\(model.stripShown ? "Hide" : "Show") pages")
+            }
             Button { model.inspectorShown.toggle() } label: { Image(systemName: "sidebar.trailing") }
                 .tint(Primer.fgMuted)
                 .help("\(model.inspectorShown ? "Hide" : "Show") \(pane) ⌥⌘I")
@@ -667,86 +675,50 @@ struct HandwritingStrip: View {
     }
 }
 
-/// The page photo with a box over each open doubt the model grounded, and a magnified view of the selected one.
+/// The page photo fitted to the pane, with a box over each open doubt the model grounded. While a word is open, the
+/// lines around it sit above the photo; the word itself, close up, is in its word box.
 struct PhotoInspector: View {
     @Environment(AppModel.self) private var model
     let session: ReviewSession
-    @State private var loaded: (request: PhotoRequest, image: NSImage?)?
 
-    private struct PhotoRequest: Equatable {
-        let id: PageID
-        let url: URL?
-    }
-
-    private enum Magnification {
-        case locating
-        case crop(NormalizedRect, subject: String, outline: Bool)
-    }
-
-    private var magnification: Magnification? {
-        if let doubt = session.selectedDoubt, let box = doubt.box {
-            return .crop(box, subject: doubt.main, outline: true)
-        }
+    /// The selected word's grounded box (outlined), else its line's crop (not outlined: the line, not a claim
+    /// where the word is).
+    private var context: (box: NormalizedRect, outline: Bool, subject: String)? {
+        if let d = session.selectedDoubt, let box = d.box { return (box, true, d.main) }
         guard let word = session.word else { return nil }
-        if session.findingWord { return .locating }
-        if let box = session.wordRect { return .crop(box, subject: word.text, outline: true) }
-        // The fallback locates the line, so it never outlines a word.
-        return model.lineCrop(page: session.page.id, line: word.line).map {
-            .crop($0, subject: "Line \(word.line + 1)", outline: false)
-        }
+        if !session.findingWord, let box = session.wordRect { return (box, true, word.text) }
+        return model.lineCrop(page: session.page.id, line: word.line).map { ($0, false, "line \(word.line + 1)") }
     }
 
     var body: some View {
-        let request = PhotoRequest(id: session.page.id, url: session.imageURL)
         Group {
-            if let loaded, loaded.request == request {
-                if let image = loaded.image {
-                    GeometryReader { geo in photoAndMagnifier(image, in: geo.size) }
-                        .padding(ReviewPhotoAspect.padding)
-                        .preference(key: ReviewPhotoAspectKey.self,
-                                    value: ReviewPhotoAspect(pageID: request.id, ratio: image.size.width / image.size.height))
-                } else {
-                    StateView(kind: .error("Couldn’t load the page photo.", retry: nil))
-                }
+            if let image = session.photo {
+                GeometryReader { geo in photo(image, in: geo.size) }
+                    .padding(ReviewPhotoAspect.padding)
+                    .preference(key: ReviewPhotoAspectKey.self,
+                                value: ReviewPhotoAspect(pageID: session.page.id, ratio: image.size.width / max(image.size.height, 1)))
             } else if session.imageURL == nil {
                 StateView(kind: .empty("photo", "No photo"))
+            } else if session.photoLoaded {
+                StateView(kind: .error("Couldn’t load the page photo.", retry: nil))
             } else {
                 StateView(kind: .loading("Loading photo…"))
             }
         }
         .background(Primer.canvasDefault)
-        .task(id: request) {
-            // Full resolution, for the zoom; decoded off the main actor.
-            guard let url = request.url else { return }
-            let image = await Task.detached { try? PageImaging.load(url) }.value
-            guard !Task.isCancelled else { return }
-            loaded = (request, image.map { NSImage(cgImage: $0, size: .zero) })
-        }
     }
 
-    private func photoAndMagnifier(_ image: NSImage, in size: CGSize) -> some View {
-        let magnification = magnification
-        let closeHeight = min(size.height * 0.15, 78)
-        let contextHeight = min(size.height * 0.20, 104)
-        let reservedHeight = magnification == nil ? 0 : closeHeight + contextHeight + Zoom.spacing + 12
-        let ratio = image.size.width / image.size.height
-        let width = min(size.width, max(0, size.height - reservedHeight) * ratio)
-
+    /// The whole page in view, shrunk to leave room for the context strip when a word is open.
+    private func photo(_ image: NSImage, in size: CGSize) -> some View {
+        let context = context
+        let stripHeight = min(size.height * 0.22, 120)
+        let ratio = image.size.width / max(image.size.height, 1)
+        let width = min(size.width, max(0, size.height - (context == nil ? 0 : stripHeight + 12)) * ratio)
         return VStack(spacing: 12) {
-            if let magnification {
-                switch magnification {
-                case .locating:
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.small)
-                        Text("Finding on page…").font(Primer.small).foregroundStyle(Primer.fgMuted)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: closeHeight + contextHeight + Zoom.spacing)
-                    .background(Primer.canvasSubtle, in: RoundedRectangle(cornerRadius: Primer.radius))
-                case let .crop(box, subject, outline):
-                    Zoom(image: image, box: box, outline: outline, subject: subject,
-                         closeHeight: closeHeight, contextHeight: contextHeight)
-                }
+            if let context {
+                Zoom(image: image, box: context.box, outline: context.outline)
+                    .frame(height: stripHeight)
+                    .accessibilityLabel("Around \(context.subject)")
             }
             Image(nsImage: image)
                 .resizable()
@@ -755,7 +727,7 @@ struct PhotoInspector: View {
                 .overlay { boxes(in: CGSize(width: width, height: width / ratio)) }
                 .accessibilityLabel("Photo of page \(session.page.order)")
                 .overlay(alignment: .bottomLeading) {
-                    // Bottom-left, clear of the word boxes.
+                    // Bottom-left, and never over a box.
                     let drawn = session.open.compactMap(\.box) + (session.word == nil ? [] : [session.wordRect].compactMap { $0 })
                     if !drawn.contains(where: { $0.x < 0.6 && $0.y + $0.height > 0.88 }) {
                         BoxStatusChip(status: model.boxStatus(session.page.id)).padding(10)
@@ -834,53 +806,35 @@ struct BoxShape: View {
     }
 }
 
-/// Two crops of the same selection, with a tighter word view and the lines around it visible together.
+/// The lines around the selected word at reading size, the word outlined (or a line's crop, not outlined). The word
+/// close up is the word box's handwriting strip; this is the context the strip leaves out.
 struct Zoom: View {
-    static let spacing: CGFloat = 7
     let image: NSImage
     let box: NormalizedRect
     var outline = true
-    var subject: String? = nil
-    var closeHeight: CGFloat = 78
-    var contextHeight: CGFloat = 104
 
     var body: some View {
-        VStack(spacing: Self.spacing) {
-            row("Close", height: closeHeight, context: false)
-            row("Context", height: contextHeight, context: true)
-        }
+        GeometryReader { geo in crop(in: geo.size) }
+            .background(Primer.canvasSubtle)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Primer.borderDefault))
+            // The magnified photo extends far past the clip; it must not take clicks meant for the photo's word boxes.
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isImage)
     }
 
-    private func row(_ title: String, height: CGFloat, context: Bool) -> some View {
-        let outlineShape = RoundedRectangle(cornerRadius: Primer.radius)
-        return HStack(spacing: 0) {
-            Text(title).font(Primer.small).foregroundStyle(Primer.fgMuted)
-                .padding(.leading, 9)
-                .frame(width: 63, alignment: .leading)
-            GeometryReader { geo in crop(in: geo.size, context: context) }
-        }
-        .frame(height: height)
-        .background(Primer.canvasSubtle)
-        .clipShape(outlineShape)
-        .overlay(outlineShape.strokeBorder(Primer.borderDefault))
-        // The large image inside the crop must not intercept clicks on a word below it.
-        .allowsHitTesting(false)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel([title, subject].compactMap { $0 }.joined(separator: ", "))
-        .accessibilityAddTraits(.isImage)
-    }
-
-    private func crop(in size: CGSize, context: Bool) -> some View {
+    /// About three lines tall and at most 60 % of the page wide, the box centred unless that runs off the page.
+    private func crop(in size: CGSize) -> some View {
         let source = image.size
         let target = CGRect(x: box.x * source.width, y: box.y * source.height,
                             width: box.width * source.width, height: box.height * source.height)
             .intersection(CGRect(origin: .zero, size: source))
         return Color.clear.overlay(alignment: .topLeading) {
             if !target.isEmpty, size.width > 0, size.height > 0 {
-                let close = min(max(1, size.width - 24) / max(target.width, 1),
-                                max(1, size.height - 20) / max(target.height, 1), 3)
-                let scale = context ? min(close * 0.55, size.width / (source.width * 0.60),
-                                          size.height / max(target.height * 3.4, source.height * 0.11)) : close
+                let close = min(max(1, size.width - 24) / max(target.width, 1), max(1, size.height - 20) / max(target.height, 1), 3)
+                let scale = min(close * 0.55, size.width / (source.width * 0.60),
+                                size.height / max(target.height * 3.4, source.height * 0.11))
                 let drawn = CGSize(width: source.width * scale, height: source.height * scale)
                 let x = origin(focus: target.midX * scale, length: drawn.width, viewport: size.width)
                 let y = origin(focus: target.midY * scale, length: drawn.height, viewport: size.height)
@@ -903,6 +857,7 @@ struct Zoom: View {
         return (viewport / 2 - focus).clamped(to: (viewport - length)...0)
     }
 }
+
 
 /// `box` of the photo, centred and magnified (up to 3×) to leave `inset` around it; `fade` dims the ink either side.
 struct PhotoCrop: View {

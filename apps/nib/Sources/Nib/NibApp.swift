@@ -42,7 +42,8 @@ struct NibApp: App {
     }
 }
 
-/// View menu: sidebar, list and photo toggles. SidebarCommands is not used: Nib draws its own panes.
+/// View menu: sidebar, list, photo and page strip toggles, and Days' reading mode. SidebarCommands is not used: Nib
+/// draws its own panes.
 struct PaneMenuItems: View {
     let model: AppModel
     var body: some View {
@@ -50,10 +51,17 @@ struct PaneMenuItems: View {
             .keyboardShortcut("s", modifiers: [.control, .command])
         Button(model.listShown ? "Hide List" : "Show List") { model.listShown.toggle() }
             .keyboardShortcut("l", modifiers: [.control, .command])
-            .disabled(!model.section.hasList || model.showsFreeflow)
+            .disabled(!model.section.hasList)
         Button(model.inspectorShown ? "Hide Photo" : "Show Photo") { model.inspectorShown.toggle() }
             .keyboardShortcut("i", modifiers: [.option, .command])
             .disabled(!model.section.hasPhotoPane)
+        Button(model.stripShown ? "Hide Pages" : "Show Pages") { model.stripShown.toggle() }
+            .keyboardShortcut("p", modifiers: [.option, .command])
+            .disabled(!model.showsDays)
+        Button(model.showsFreeflow ? "Read by Day" : "Read as Freeflow") {
+            model.setJournalMode(model.journalMode == .days ? .freeflow : .days)
+        }
+        .disabled(!model.showsDays)
     }
 }
 
@@ -81,7 +89,7 @@ struct ReviewMenuItems: View {
             if model.showsDays { model.saveJournalNote() } else { model.done() }
         }
         .keyboardShortcut(.return, modifiers: .command).disabled(!reviewing && model.journalNoteDraft == nil)
-        let unit = model.showsDays && !model.showsFreeflow ? "Day" : "Page"
+        let unit = model.showsDays ? "Day" : "Page"
         Button("Next " + unit) { model.go(1) }.keyboardShortcut("]", modifiers: .command).disabled(!model.canGo(1))
         Button("Previous " + unit) { model.go(-1) }.keyboardShortcut("[", modifiers: .command).disabled(!model.canGo(-1))
         Divider()

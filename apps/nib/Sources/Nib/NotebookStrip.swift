@@ -2,8 +2,12 @@ import AppKit
 import NibCore
 import SwiftUI
 
+/// The bottom pane under Days: every reviewed page of the notebook in reading order, the page you are reading
+/// selected. Click a page to read it; drag one (or ⌥← ⌥→) to change the reading order, which Days follows. ⌘Z undoes.
 struct NotebookStrip: View {
     @Environment(AppModel.self) private var model
+    /// The pane's height; the thumbnails fill it.
+    let height: CGFloat
     @State private var organizer = false
     @State private var dragging: PageID?
     @State private var dropMarker: DropMarker?
@@ -18,11 +22,6 @@ struct NotebookStrip: View {
     private struct Target: Hashable, Sendable {
         let page: PageID
         let grid: Bool
-    }
-
-    private struct Reveal: Equatable {
-        let page: PageID?
-        let mode: JournalMode
     }
 
     private struct DropMarker: Equatable {
@@ -42,7 +41,7 @@ struct NotebookStrip: View {
         if !pages.isEmpty {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
-                    Text("Notebook pages").font(Primer.smallStrong)
+                    GroupHeader(title: "Pages")
                     if let index = pages.firstIndex(where: { $0.id == model.journalPageID }) {
                         Text("\(index + 1) of \(pages.count)").font(Primer.small).foregroundStyle(Primer.fgMuted).monospacedDigit()
                     }
@@ -51,11 +50,9 @@ struct NotebookStrip: View {
                         .buttonStyle(.primerInvisible)
                         .disabled(model.reorderingJournalPages || model.undoManager?.canUndo != true)
                         .help("Undo ⌘Z").accessibilityLabel("Undo")
-                    Button { organizer = true } label: { Label("All pages", systemImage: "square.grid.3x3") }
-                        .buttonStyle(.primer)
-                    Divider().frame(height: 18)
-                    navigator
+                    Button("All Pages…") { organizer = true }.buttonStyle(.primer)
                 }
+                .frame(height: 24)
                 ScrollViewReader { reader in
                     ScrollView(.horizontal) {
                         LazyHStack(spacing: 5) {
@@ -63,12 +60,12 @@ struct NotebookStrip: View {
                         }
                         .padding(.horizontal, 3).padding(.bottom, 3)
                     }
-                    .frame(height: 78)
+                    .frame(maxHeight: .infinity)
                     .background { viewport(grid: false) }
                     .onPreferenceChange(TileFrames.self) { readFrames($0, grid: false) }
                     .simultaneousGesture(dragGesture(grid: false))
                     .accessibilityLabel("Notebook pages in reading order")
-                    .task(id: Reveal(page: model.journalPageID, mode: model.journalMode)) {
+                    .task(id: model.journalPageID) {
                         guard let id = model.journalPageID else { return }
                         await Task.yield()
                         reader.scrollTo(id, anchor: .center)
@@ -87,7 +84,8 @@ struct NotebookStrip: View {
                     }
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, 7)
+            .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 4)
+            .frame(maxHeight: .infinity, alignment: .top)
             .background(Primer.canvasSubtle)
             .task(id: edge) {
                 while edge != 0, !Task.isCancelled {
@@ -95,33 +93,8 @@ struct NotebookStrip: View {
                     if !Task.isCancelled { stepDragScroll() }
                 }
             }
-            .overlay(alignment: .top) { Rectangle().fill(Primer.borderDefault).frame(height: 1) }
             .sheet(isPresented: $organizer, onDismiss: resetDrag) { allPages }
         }
-    }
-
-    private var navigator: some View {
-        HStack(spacing: 2) {
-            navButton(-1)
-            Text(position).font(Primer.smallStrong).lineLimit(1).monospacedDigit()
-            navButton(1)
-        }
-    }
-
-    private var position: String {
-        if model.showsFreeflow, let id = model.journalPageID, let page = model.page(id) { return "Page \(page.order)" }
-        return model.selectedJournalDay.map { DayFormat.title($0) } ?? "Days"
-    }
-
-    private func navButton(_ delta: Int) -> some View {
-        let label = (delta < 0 ? "Previous " : "Next ") + (model.showsFreeflow ? "page" : "day")
-        return Button { model.go(delta) } label: {
-            Image(systemName: delta < 0 ? "chevron.left" : "chevron.right").font(Primer.smallStrong)
-        }
-        .buttonStyle(.primerInvisible)
-        .disabled(!model.canGo(delta))
-        .help(label + (delta < 0 ? " ⌘[" : " ⌘]"))
-        .accessibilityLabel(label)
     }
 
     private var allPages: some View {
@@ -170,7 +143,9 @@ struct NotebookStrip: View {
     }
 
     private func tile(_ page: PageRecord, grid: Bool) -> some View {
-        let width: CGFloat = grid ? 72 : 54
+        // In the strip the thumbnail takes the pane's height less the header, number and padding; a page is ~0.72 wide.
+        let thumb = grid ? CGSize(width: 41, height: 57) : CGSize(width: max(29, (height - 72) * 0.72), height: max(40, height - 72))
+        let width = grid ? 72 : thumb.width + 23
         let selected = model.journalPageID == page.id
         let target = Target(page: page.id, grid: grid)
         return Button {
@@ -179,8 +154,8 @@ struct NotebookStrip: View {
             if grid { organizer = false }
         } label: {
             VStack(spacing: 3) {
-                PagePhoto(url: model.imageURL(page), maxEdge: 192)
-                    .frame(width: grid ? 41 : 31, height: grid ? 57 : 43)
+                PagePhoto(url: model.imageURL(page), maxEdge: 320)
+                    .frame(width: thumb.width, height: thumb.height)
                     .accessibilityHidden(true)
                 Text("\(page.order)").font(Primer.small).monospacedDigit()
             }

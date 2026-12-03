@@ -37,14 +37,9 @@ extension AppModel {
         }.map(\.element)
     }
 
-    /// ⌘[ / ⌘] follows the active journal view, or the review queue.
+    /// ⌘[ ⌘] and the toolbar arrows: Days in the list's date order (in both reading modes), everything else through
+    /// `stepPage`.
     func go(_ delta: Int) {
-        if showsFreeflow {
-            let list = journalPages
-            guard let index = list.firstIndex(where: { $0.id == journalPageID }), list.indices.contains(index + delta) else { return }
-            jumpToJournalPage(list[index + delta].id)
-            return
-        }
         guard showsDays else { return stepPage(delta) }
         let list = datedDays
         guard let i = list.firstIndex(where: { $0.id == selectedDayID }), list.indices.contains(i + delta) else { return }
@@ -54,11 +49,6 @@ extension AppModel {
     }
 
     func canGo(_ delta: Int) -> Bool {
-        if showsFreeflow {
-            let list = journalPages
-            guard let index = list.firstIndex(where: { $0.id == journalPageID }) else { return false }
-            return list.indices.contains(index + delta)
-        }
         guard showsDays else { return canStep(delta) }
         let list = datedDays
         guard let i = list.firstIndex(where: { $0.id == selectedDayID }) else { return false }
@@ -219,7 +209,9 @@ struct DayDetail: View {
 
     var body: some View {
         Group {
-            if let doc = model.days.first(where: { $0.id == model.selectedDayID }) {
+            if model.showsFreeflow {
+                FreeflowView()
+            } else if let doc = model.days.first(where: { $0.id == model.selectedDayID }) {
                 DayPage(doc: doc).id(doc.id)
             } else {
                 StateView(kind: .empty("calendar", model.days.isEmpty ? "Reviewed pages become days" : "No day selected"))
@@ -230,11 +222,15 @@ struct DayDetail: View {
     }
 }
 
-/// Edit and Export, then the photo-pane toggle.
+/// Arrows and title at the leading edge; Days or Freeflow, Edit and Export, then the grey group with the page strip and
+/// photo-pane toggles.
 struct DayToolbar: ToolbarContent {
     @Environment(AppModel.self) private var model
 
     var body: some ToolbarContent {
+        PageArrows()
+        ToolbarItem(placement: .primaryAction) { JournalModePicker() }
+            .ownBackground()
         if let doc = model.days.first(where: { $0.id == model.selectedDayID }) {
             ToolbarItem(placement: .primaryAction) {
                 Button("Edit") { if let id = doc.pageIDs.first { model.edit(page: id) } }
@@ -253,43 +249,21 @@ struct DayToolbar: ToolbarContent {
             }
             .ownBackground()
         }
-        PaneToolbarItems(pane: "Photo")
+        PaneToolbarItems(pane: "Photo", strip: true)
     }
 }
 
-/// Entries with their original marks and the notes anchored to them.
+/// One day on its own: the day as written, scrolled to the passage you were reading.
 struct DayPage: View {
     @Environment(AppModel.self) private var model
     let doc: JournalDocument
     @AppStorage("days.hideDone") private var hideDone = false
 
     var body: some View {
-        let summary = DaySummary(doc, model: model)
-        let notes = model.comments(for: doc)
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    heading(summary)
-                    HStack {
-                        Text("As written").font(Primer.small).foregroundStyle(Primer.fgMuted)
-                        Spacer()
-                        Toggle("Hide done", isOn: $hideDone).toggleStyle(.checkbox).font(Primer.small).foregroundStyle(Primer.fgMuted)
-                    }
-                    .padding(.top, 20).padding(.bottom, 10)
-                    .overlay(alignment: .bottom) { Rectangle().fill(Primer.borderDefault).frame(height: 1) }
-                    .padding(.bottom, 12)
-                    ForEach(Array(doc.entries.enumerated()), id: \.offset) { _, entry in
-                        if let page = entry.pageID, let lineNumber = entry.line {
-                            let anchor = Comment.Anchor.line(page: page, line: lineNumber)
-                            if !(hideDone && model.isDone(entry)) || model.journalNoteDraft?.anchor == anchor {
-                                JournalPassage(anchor: anchor) { line(entry) }
-                            }
-                            JournalInlineNotes(anchor: anchor, notes: notes.filter { entryAnchor(for: $0) == anchor })
-                        } else if !(hideDone && model.isDone(entry)) {
-                            line(entry)
-                        }
-                    }
-                    legacyNotes(notes)
+                    DayBody(doc: doc, hideDone: hideDone, hideDoneToggle: $hideDone)
                 }
                 .padding(.horizontal, 32).padding(.top, 20).padding(.bottom, 40)
                 .frame(maxWidth: 760, alignment: .leading)
@@ -302,10 +276,58 @@ struct DayPage: View {
                 if let anchor { reader.scrollTo(NoteEditorTarget(anchor: anchor), anchor: .center) }
             }
         }
-        .environment(\.openURL, OpenURLAction { url in
+        .glossaryLinks(model)
+    }
+}
+
+extension View {
+    /// Glossary terms in a day open their entry.
+    func glossaryLinks(_ model: AppModel) -> some View {
+        environment(\.openURL, OpenURLAction { url in
             if url.scheme == "nib-glossary", let id = UUID(uuidString: url.host() ?? "") { model.openGlossary(id); return .handled }
             return .systemAction
         })
+    }
+}
+
+/// The day as written: heading, entries with their original marks, each with the notes on it and an Add note
+/// beside it. Days shows one; Freeflow stacks them, with one Hide done above them all (`hideDoneToggle` nil).
+struct DayBody: View {
+    @Environment(AppModel.self) private var model
+    let doc: JournalDocument
+    let hideDone: Bool
+    var hideDoneToggle: Binding<Bool>? = nil
+
+    var body: some View {
+        let summary = DaySummary(doc, model: model)
+        let notes = model.comments(for: doc)
+        VStack(alignment: .leading, spacing: 0) {
+            heading(summary)
+            if let hideDoneToggle {
+                HStack {
+                    Text("As written").font(Primer.small).foregroundStyle(Primer.fgMuted)
+                    Spacer()
+                    Toggle("Hide done", isOn: hideDoneToggle).toggleStyle(.checkbox).font(Primer.small).foregroundStyle(Primer.fgMuted)
+                }
+                .padding(.top, 20).padding(.bottom, 10)
+                .overlay(alignment: .bottom) { Rectangle().fill(Primer.borderDefault).frame(height: 1) }
+                .padding(.bottom, 12)
+            } else {
+                Spacer().frame(height: 14)
+            }
+            ForEach(Array(doc.entries.enumerated()), id: \.offset) { _, entry in
+                if let page = entry.pageID, let lineNumber = entry.line {
+                    let anchor = Comment.Anchor.line(page: page, line: lineNumber)
+                    if !(hideDone && model.isDone(entry)) || model.journalNoteDraft?.anchor == anchor {
+                        JournalPassage(anchor: anchor) { line(entry) }
+                    }
+                    JournalInlineNotes(anchor: anchor, notes: notes.filter { entryAnchor(for: $0) == anchor })
+                } else if !(hideDone && model.isDone(entry)) {
+                    line(entry)
+                }
+            }
+            legacyNotes(notes)
+        }
     }
 
     @ViewBuilder private func heading(_ s: DaySummary) -> some View {
