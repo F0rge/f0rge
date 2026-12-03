@@ -183,6 +183,7 @@ struct ReviewEditor: View {
             // for the same page, e.g. after a signifier is saved).
             let url = session.imageURL
             session.photo = await Task.detached { url.flatMap { try? PageImaging.load($0) }.map { NSImage(cgImage: $0, size: .zero) } }.value
+            session.photoLoaded = true
         }
     }
 }
@@ -608,21 +609,29 @@ struct KeyCap: View {
 
 /// The top of the word box: the word cropped from the photo at its grounded box, neighbours faded, outlined. While the
 /// box is being found, the line's crop with "Finding on page…"; with neither, a plain "Not on the photo yet". Never a
-/// guessed box.
+/// guessed box. Only a spinner while the photo decodes; no strip without a photo or with word boxes Off.
 struct HandwritingStrip: View {
     @Environment(AppModel.self) private var model
     let session: ReviewSession
     let doubt: ReviewDoubt?
 
     var body: some View {
-        let line = doubt?.line ?? session.word?.line ?? 0
+        let noPhoto = session.imageURL == nil || (session.photoLoaded && session.photo == nil)
+        if !noPhoto, model.services?.locator() != nil { strip }
+    }
+
+    private var strip: some View {
+        // A missing line sits before `line`: show the line above the gap (the first line when it is at the top).
+        let line = doubt.map { $0.kind == .insertLine ? max($0.line - 1, 0) : $0.line } ?? session.word?.line ?? 0
         let word = doubt.map { $0.main.isEmpty ? "missing words" : $0.main } ?? session.word?.text ?? ""
         let box = doubt.map(\.box) ?? session.wordRect
         let pending: Bool = if doubt != nil, case .pending? = model.boxStatus(session.page.id) { true } else { doubt == nil && session.findingWord }
         let crop = model.lineCrop(page: session.page.id, line: line)
-        ZStack {
+        return ZStack {
             Primer.paper
-            if let image = session.photo, let box {
+            if !session.photoLoaded {
+                ProgressView().controlSize(.small).accessibilityLabel("Loading photo")
+            } else if let image = session.photo, let box {
                 PhotoCrop(image: image, box: box, inset: CGSize(width: 160, height: 48), fade: true)
                     .accessibilityLabel("Handwriting for \(word)")
             } else if let image = session.photo, let crop {

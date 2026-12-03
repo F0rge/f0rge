@@ -63,8 +63,14 @@ struct ReviewBuild {
         switch item.reasons.first {
         case .disagreement?, .signifierDisagreement?: return "Readers disagree"
         case .unclear?:
+            // A mark's `[?]` is the main reader's; words the main reader lacks are the second's; a word is the main
+            // reader's when its own token carries `[?]`, else the second's.
             let tokens = page.lines.indices.contains(item.line) ? page.lines[item.line].tokens : []
-            let mainUnsure = item.tokens.isEmpty || item.tokens.contains { tokens.indices.contains($0) && tokens[$0].unclear }
+            let mainUnsure = switch item.kind {
+            case .mark: true
+            case .insertWords, .insertLine: false
+            case .words: item.tokens.contains { tokens.indices.contains($0) && tokens[$0].unclear }
+            }
             return "\((mainUnsure ? mainName : secondName) ?? "Reader") unsure"
         case .unknownSignifier?: return "Unknown mark"
         case .invalidDate?: return "Date not valid"
@@ -139,6 +145,8 @@ final class ReviewSession {
     let imageURL: URL?
     /// The page photo at full resolution, for the photo pane and the word box's strip; loaded once by `ReviewEditor`.
     var photo: NSImage?
+    /// The decode finished (`photo` stays nil when it failed).
+    var photoLoaded = false
 
     var settled: [Int: Settled] = [:]
     var edits: [Int: String] = [:]
