@@ -28,10 +28,9 @@ enum Pane: Equatable {
     static func collapses(_ proposed: CGFloat, in range: ClosedRange<CGFloat>) -> Bool { proposed < range.lowerBound / 2 }
 }
 
-/// A ratio measured from the upright photo, keyed so a previously opened page cannot cap the new page's pane.
+/// The shown Review photo's width over height, which caps the photo pane's width.
 struct ReviewPhotoAspect: Equatable, Sendable {
     static let padding: CGFloat = 16
-    let pageID: PageID
     let ratio: CGFloat
 
     func maximumPaneWidth(height: CGFloat) -> CGFloat {

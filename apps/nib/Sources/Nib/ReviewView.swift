@@ -696,7 +696,7 @@ struct PhotoInspector: View {
                 GeometryReader { geo in photo(image, in: geo.size) }
                     .padding(ReviewPhotoAspect.padding)
                     .preference(key: ReviewPhotoAspectKey.self,
-                                value: ReviewPhotoAspect(pageID: session.page.id, ratio: image.size.width / max(image.size.height, 1)))
+                                value: ReviewPhotoAspect(ratio: image.size.width / max(image.size.height, 1)))
             } else if session.imageURL == nil {
                 StateView(kind: .empty("photo", "No photo"))
             } else if session.photoLoaded {

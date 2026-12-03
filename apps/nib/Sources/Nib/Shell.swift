@@ -47,7 +47,8 @@ struct RootView: View {
             .onChange(of: model.listShown) { _, v in listStored = v }
             .onChange(of: model.inspectorShown) { _, v in inspectorStored = v }
             .onChange(of: model.stripShown) { _, v in stripStored = v }
-            .onPreferenceChange(ReviewPhotoAspectKey.self) { reviewPhotoAspect = $0 }
+            // Kept while the next page's photo loads (no preference then), so the pane does not widen and snap back.
+            .onPreferenceChange(ReviewPhotoAspectKey.self) { if let aspect = $0 { reviewPhotoAspect = aspect } }
             .onChange(of: model.section) { _, _ in model.restoreJournalSelection() }
             .onChange(of: model.selectedDayID) { _, _ in
                 // Freeflow moves the selection as you scroll, so a note being written there stays open.
@@ -80,10 +81,9 @@ struct RootView: View {
                               photo: model.inspectorShown && model.section.hasPhotoPane)
         let sidebar = fit.sidebar.map { CGFloat($0) }, list = fit.list.map { CGFloat($0) }
         let area = max(CGFloat(fit.area), 0)
-        // Review's photo pane stops at the width of the page fitted to its height.
-        let reviewWidth = reviewPhotoAspect.flatMap {
-            model.section == .review && $0.pageID == model.session?.page.id ? $0.maximumPaneWidth(height: size.height) : nil
-        }
+        // Review's photo pane stops at the width of the page fitted to its height: the last photo shown until the
+        // next one is decoded.
+        let reviewWidth = model.section == .review ? reviewPhotoAspect?.maximumPaneWidth(height: size.height) : nil
         let photoRange = Pane.photoRange(in: area, maximumWidth: reviewWidth)
         let photo = fit.photo ? width(.photo, stored: CGFloat(photoShare) * area, in: photoRange) : nil
         // The strip gives way first when the window gets short, like the sidebar when it gets narrow.
