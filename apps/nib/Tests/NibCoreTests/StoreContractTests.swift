@@ -106,6 +106,26 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
         }
     }
 
+    /// Only the reorder API moves a page: a save from a copy read before the move (Done in Review, a relabel) keeps
+    /// the page where the reorder put it.
+    @Test(arguments: StoreKind.allCases) func savingAStaleCopyKeepsTheReorderedPosition(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            let first = PageRecord(order: 1, imageFile: "Images/a.jpg", status: .reviewed, transcript: "- Walked", importedAt: at)
+            var second = PageRecord(order: 2, imageFile: "Images/b.jpg", status: .reviewed, transcript: "- Swam", importedAt: at)
+            try await store.save(first)
+            try await store.save(second)
+            try await store.reorderReviewedPages(notebookID: Notebook.defaultID, expected: [first.id, second.id], ordered: [second.id, first.id])
+            second.transcript = "- Swam far"
+            try await store.save(second) // still order 2
+            let readback = kind == .sqlite ? try kind.make(in: dir) : store
+            let pages = try await readback.pages()
+            #expect(pages.map(\.id) == [second.id, first.id])
+            #expect(pages.first?.order == 1)
+            #expect(pages.first?.transcript == "- Swam far")
+        }
+    }
+
     @Test(arguments: StoreKind.allCases) func invalidOrStalePageOrderDoesNotChangeTheLibrary(kind: StoreKind) async throws {
         try await withTempDir { dir in
             let store = try kind.make(in: dir)

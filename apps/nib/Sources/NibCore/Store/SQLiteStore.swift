@@ -55,8 +55,9 @@ public actor SQLiteStore: PageStore {
         }
     }
 
+    /// A new page takes `page.order`; an existing page keeps its position, which only `reorderReviewedPages` changes.
     public func save(_ page: PageRecord) throws {
-        try upsert("pages", key: ["id"], [
+        try upsert("pages", key: ["id"], keep: ["sort_order"], [
             "id": page.id, "notebook_id": page.notebookID, "sort_order": page.order, "image_file": page.imageFile, "type": page.type.rawValue,
             "status": page.status.rawValue, "transcript": page.transcript, "imported_at": page.importedAt,
             "source_image": page.sourceImage, "quarter_turns": page.quarterTurns, "split_fraction": page.splitFraction, "side": page.side,
@@ -315,9 +316,10 @@ public actor SQLiteStore: PageStore {
 
     /// INSERT, or UPDATE in place on a key conflict. Unlike INSERT OR REPLACE this keeps the rowid (list order)
     /// and never deletes the row, so re-saving a page does not cascade away its children.
-    private func upsert(_ table: String, key: [String], _ values: KeyValuePairs<String, Any?>) throws {
+    /// `keep`: columns written on insert only.
+    private func upsert(_ table: String, key: [String], keep: [String] = [], _ values: KeyValuePairs<String, Any?>) throws {
         let columns = values.map(\.key)
-        let updates = columns.filter { !key.contains($0) }.map { "\($0) = excluded.\($0)" }
+        let updates = columns.filter { !key.contains($0) && !keep.contains($0) }.map { "\($0) = excluded.\($0)" }
         let sql = """
             INSERT INTO \(table) (\(columns.joined(separator: ", "))) VALUES (\(columns.map { _ in "?" }.joined(separator: ", ")))
             ON CONFLICT (\(key.joined(separator: ", "))) DO UPDATE SET \(updates.joined(separator: ", "))

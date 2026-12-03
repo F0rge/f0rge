@@ -271,6 +271,7 @@ enum ReviewedPageOrder {
 /// Persistence for the library. `save` inserts or replaces by identity.
 public protocol PageStore: Sendable {
     func pages() async throws -> [PageRecord]
+    /// Inserts or replaces a page. An existing page keeps its position (`order`): only `reorderReviewedPages` moves it.
     func save(_ page: PageRecord) async throws
     /// Compares the complete reviewed order in one notebook with `expected`, then assigns its existing slots to
     /// the IDs in `ordered` and refreshes the derived days in the same operation.

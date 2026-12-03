@@ -228,8 +228,17 @@ final class AppModel {
     func page(_ id: PageID) -> PageRecord? { pages.first { $0.id == id } }
 
     func replace(_ page: PageRecord) {
-        if let i = pages.firstIndex(where: { $0.id == page.id }) { pages[i] = page }
+        setPage(page)
         write { store in try await store.save(page) }
+    }
+
+    /// The in-memory copy of a saved page. Like `PageStore.save`, it keeps the page's position: a copy taken before a
+    /// reorder (an open Review session) must not move it back.
+    private func setPage(_ page: PageRecord) {
+        guard let i = pages.firstIndex(where: { $0.id == page.id }) else { return }
+        let order = pages[i].order
+        pages[i] = page
+        pages[i].order = order
     }
 
     // MARK: Lists and counts
@@ -620,7 +629,6 @@ final class AppModel {
         acceptAll()
         let transcript = session.transcript(profile: profile)
         var page = session.page
-        if let latest = self.page(page.id) { page.order = latest.order }
         let wasReviewed = page.status == .reviewed
         page.status = .reviewed
         page.transcript = transcript
@@ -628,10 +636,10 @@ final class AppModel {
             CorrectionRecord(pageID: page.id, line: $0.line, tokens: $0.tokens, mainReading: $0.original, final: $0.term, resolution: .glossaryFix)
         }
         corrections += fixes
-        if let i = pages.firstIndex(where: { $0.id == page.id }) { pages[i] = page }
+        setPage(page)
         let updated = page
         write { store in
-            try await Self.saveKeepingOrder(updated, in: store)
+            try await store.save(updated)
             for f in fixes { try await store.save(f) }
         }
         rebuildDays()
@@ -811,12 +819,6 @@ final class AppModel {
             try await store.replaceDays(docs)
         }
         refreshDerived()
-    }
-
-    nonisolated private static func saveKeepingOrder(_ page: PageRecord, in store: any PageStore) async throws {
-        var saving = page
-        if let current = try await store.pages().first(where: { $0.id == page.id }) { saving.order = current.order }
-        try await store.save(saving)
     }
 
     /// Days › Edit: reopen a reviewed page in Review.
@@ -1095,7 +1097,7 @@ final class AppModel {
             if let t = pages[i].transcript, uses(t) {
                 pages[i].transcript = change(t)
                 let page = pages[i]
-                write { store in try await Self.saveKeepingOrder(page, in: store) }
+                write { store in try await store.save(page) }
             }
             if var main = output(pages[i].id, .main), uses(main.text) {
                 main.text = change(main.text)
