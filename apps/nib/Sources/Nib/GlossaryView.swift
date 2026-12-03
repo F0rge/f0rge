@@ -222,30 +222,25 @@ private struct EntrySettings: View {
 
     var body: some View {
         let reader = Provider(rawValue: mainReader)?.title ?? "the reader"
-        let kind = Binding(get: { entry.kind }, set: { k in
-            var next = entry
-            next.kind = k
-            // A habit is never fixed in body text.
-            if k == .quirk { next.mode = .highlight }
-            entry = next
-        })
+        let kind = Binding(get: { entry.kind }, set: { k in var next = entry; next.kind = k; entry = next })
         let mode = Binding(get: { entry.mode }, set: { m in var next = entry; next.mode = m; entry = next })
         RowGroup {
             Row(label: "It's a") {
                 Segmented(label: "It's a", options: GlossaryKind.allCases.map { ($0, $0.title) }, selection: kind).fixedSize()
             }
             HStack(spacing: 10) {
+                // A habit's mode only acts on date headings (Glossary.headingQuirk); body text is only flagged.
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(misreads.isEmpty ? "When \(reader) misreads it" : "When \(reader) writes \(misreads.joined(separator: ", "))")
                     if entry.kind == .quirk {
-                        Text("A habit can be right as written, so Nib asks.").font(Primer.small).foregroundStyle(Primer.fgMuted)
+                        Text("In dates")
+                        Text("Body text is always flagged, never changed").font(Primer.small).foregroundStyle(Primer.fgMuted)
+                    } else {
+                        Text(misreads.isEmpty ? "When \(reader) misreads it" : "When \(reader) writes \(misreads.joined(separator: ", "))")
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                // ponytail: "Fix in dates" only shows for a habit that already fixes date headings (set before this design).
-                let options: [(GlossaryMode, String)] = entry.kind != .quirk ? [(.fixSilently, "Fix it to \(entry.term)"), (.highlight, "Ask me")]
-                    : entry.mode == .fixSilently ? [(.fixSilently, "Fix in dates"), (.highlight, "Ask me")] : [(.highlight, "Ask me")]
-                Segmented(label: "On a misread", options: options, selection: mode).fixedSize()
+                Segmented(label: entry.kind == .quirk ? "In dates" : "On a misread",
+                          options: [(GlossaryMode.fixSilently, "Fix it to \(entry.term)"), (.highlight, "Ask me")], selection: mode).fixedSize()
             }
             if editMisreads { misreadRow }
             Row(label: "Hint for \(reader)") {
