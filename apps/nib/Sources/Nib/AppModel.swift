@@ -784,10 +784,12 @@ final class AppModel {
         selectedGlossary = "entry:\(entry.id)"
     }
 
+    /// Also dismisses the suggestion its corrections would now make, so the word does not come straight back.
     func deleteGlossary(_ entry: GlossaryEntry) {
         glossary.removeAll { $0.id == entry.id }
         write { store in try await store.deleteGlossaryEntry(id: entry.id) }
         refreshDerived()
+        for s in suggestions where Glossary.key(s.term) == Glossary.key(entry.term) { dismiss(s) }
         selectedGlossary = nil
     }
 

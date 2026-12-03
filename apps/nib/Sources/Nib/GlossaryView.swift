@@ -182,6 +182,8 @@ private struct EntryDetail: View {
                 .buttonStyle(.plain).font(Primer.body).foregroundStyle(Primer.dangerFg)
                 .confirmationDialog("Remove \(entry.term) from the glossary?", isPresented: $confirmRemove) {
                     Button("Remove", role: .destructive) { model.deleteGlossary(entry) }
+                } message: {
+                    Text("Nib won't suggest it again.")
                 }
         }
         .onAppear { note = entry.note ?? "" }

@@ -240,7 +240,10 @@ public struct Glossary: Sendable, Hashable {
         }
     }
 
-    private func key(_ s: String) -> String {
+    private func key(_ s: String) -> String { Self.key(s) }
+
+    /// How the glossary compares words: each word's match key, so case and surrounding punctuation do not count.
+    public static func key(_ s: String) -> String {
         s.split(separator: " ").map { Words.matchKey(String($0)) }.filter { !$0.isEmpty }.joined(separator: " ")
     }
 

@@ -178,8 +178,9 @@ struct ReviewEditor: View {
             .padding(.bottom, 120)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .task(id: session.page.id) {
-            // Full resolution, for the zooms; decoded off the main actor, once per page.
+        .task(id: ObjectIdentifier(session)) {
+            // Full resolution, for the zooms; decoded off the main actor, once per session (openPage makes a new one
+            // for the same page, e.g. after a signifier is saved).
             let url = session.imageURL
             session.photo = await Task.detached { url.flatMap { try? PageImaging.load($0) }.map { NSImage(cgImage: $0, size: .zero) } }.value
         }
