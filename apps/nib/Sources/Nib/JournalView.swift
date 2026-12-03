@@ -119,7 +119,9 @@ struct FreeflowView: View {
         if days.isEmpty {
             StateView(kind: .empty("calendar", "Reviewed pages become days"))
         } else {
-            ScrollViewReader { reader in
+            // A viewport of space after the last day, so every day, the oldest too, can scroll to the top: the day at the
+            // top is the selection, and a day that could not get there would hand the selection back to the one above.
+            GeometryReader { geo in ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
@@ -127,14 +129,14 @@ struct FreeflowView: View {
                         }
                     }
                     .scrollTargetLayout()
-                    .padding(.top, 20).padding(.bottom, 240)
+                    .padding(.top, 20).padding(.bottom, max(240, geo.size.height))
                 }
                 .scrollPosition(id: $model.selectedDayID, anchor: .top)
                 .onAppear { if let id = model.selectedDayID { reader.scrollTo(id, anchor: .top) } }
                 .onChange(of: model.journalNoteDraft?.anchor) { _, anchor in
                     if let anchor { reader.scrollTo(NoteEditorTarget(anchor: anchor), anchor: .center) }
                 }
-            }
+            } }
             .glossaryLinks(model)
         }
     }
