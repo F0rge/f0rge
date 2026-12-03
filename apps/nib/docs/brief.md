@@ -38,7 +38,7 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
 16. As someone who journals differently, I want to edit signifiers and the date format, so that the app follows my notation.
 17. As the journal owner, I want the transcript to be plain text I click and type into, with no buttons on each line; a yellow word opens a small box where I click it, holding the word to edit, Accept (↵) and the other reader's version, and it moves straight on to the next yellow word; Accept all settles the rest, so that a clean page takes seconds.
 18. As the journal owner, I want a small set of Mac-standard shortcuts, all listed in the app's menus, so that I never need the mouse:
-    - ↩ accept, ⌥↩ the other reading, ⇥ / ⇧⇥ next or previous word, ⇧⌘↩ accept all;
+    - ↩ accept, ⌥↩ or ⌘2 the other reading, ⇥ / ⇧⇥ next or previous word, ⇧⌘↩ accept all;
     - ⌘↩ done and open the next page, ⌘] / ⌘[ next or previous page;
     - ⇧⌘K add comment, ⌥⌘I show or hide the photo, ⌘Z undo;
     - esc closes whatever is open: the word box, a comment, or editing a line.
@@ -93,7 +93,7 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
   - every command is in the menu bar with its shortcut;
   - the toolbar holds the page title and its dates, with back/forward arrows at the leading edge;
   - the photo is an inspector you toggle;
-  - the word box is a popover that points at its word;
+  - the word box is a popover that points at its word: the handwriting cropped from the photo on top (the line's crop while the word is being found, never a guessed box), the reason and the other reading (⌘2), the word to type, Accept ↩ and Can't read ⌘.;
   - Done opens the next page, the way Mail opens the next message.
   The app keeps Primer's colours and type.
 - **Panes (Review and Days):** sidebar, list, main pane, and a trailing pane (the photo in Review, comments in Days), following Apple's split view guidance and W3C's window-splitter pattern:

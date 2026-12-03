@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import NibCore
 
 /// A highlighted span the user settles in the word box: one core `ReviewItem`.
@@ -16,6 +16,8 @@ struct ReviewDoubt: Identifiable, Hashable {
     let second: String?
     /// Who offered it: the second reader's name or "Glossary".
     let secondLabel: String?
+    /// Why it is highlighted, in a few words ("Readers disagree").
+    var reason = ""
     /// The word(s) or line-start mark on the photo, grounded by the model; nil when none would be right (the doubt is
     /// still listed and reviewable). Never a line's box.
     var box: NormalizedRect?
@@ -32,7 +34,7 @@ struct ReviewBuild {
     var items: [ReviewItem]
     var doubts: [ReviewDoubt]
 
-    init(parsed: ParsedPage, fixes: [GlossaryFix], items: [ReviewItem], secondName: String?) {
+    init(parsed: ParsedPage, fixes: [GlossaryFix], items: [ReviewItem], secondName: String?, mainName: String? = nil) {
         self.parsed = parsed
         self.fixes = fixes
         self.items = items
@@ -51,7 +53,26 @@ struct ReviewBuild {
             case .insertWords, .insertLine: ""
             }
             return ReviewDoubt(id: i, line: item.line, tokens: item.tokens, reasons: item.reasons, kind: item.kind, main: main,
-                               second: second, secondLabel: label)
+                               second: second, secondLabel: label,
+                               reason: Self.reason(item, in: parsed, mainName: mainName, secondName: secondName))
+        }
+    }
+
+    /// The word box's one-line reason: the item's first reason; `[?]` names the reader that wrote it.
+    static func reason(_ item: ReviewItem, in page: ParsedPage, mainName: String?, secondName: String?) -> String {
+        switch item.reasons.first {
+        case .disagreement?, .signifierDisagreement?: return "Readers disagree"
+        case .unclear?:
+            let tokens = page.lines.indices.contains(item.line) ? page.lines[item.line].tokens : []
+            let mainUnsure = item.tokens.isEmpty || item.tokens.contains { tokens.indices.contains($0) && tokens[$0].unclear }
+            return "\((mainUnsure ? mainName : secondName) ?? "Reader") unsure"
+        case .unknownSignifier?: return "Unknown mark"
+        case .invalidDate?: return "Date not valid"
+        case .dateBeforePrevious?: return "Date out of order"
+        case .missingLine?: return "Line only \(secondName ?? "one reader") saw"
+        case .glossaryMisread?: return "Known misreading"
+        case .glossaryNearMatch?: return "Close to a glossary term"
+        case nil: return ""
         }
     }
 
@@ -116,6 +137,8 @@ final class ReviewSession {
     let fixes: [GlossaryFix]
     private(set) var doubts: [ReviewDoubt]
     let imageURL: URL?
+    /// The page photo at full resolution, for the photo pane and the word box's strip; loaded once by `ReviewEditor`.
+    var photo: NSImage?
 
     var settled: [Int: Settled] = [:]
     var edits: [Int: String] = [:]

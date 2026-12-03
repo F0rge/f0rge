@@ -23,8 +23,15 @@ struct NibApp: App {
                 PaneMenuItems(model: model)
                 Divider()
                 ForEach(Array(Section.journal.enumerated()), id: \.offset) { i, section in
-                    Button(section.title) { model.section = section }
-                        .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
+                    Button(section.title) {
+                        // ⌘2 in a word box with another reading takes that reading (its chip shows ⌘2).
+                        if section == .days, model.section == .review, model.session?.selectedDoubt?.second != nil {
+                            model.acceptSecond()
+                        } else {
+                            model.section = section
+                        }
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
                 }
             }
             CommandMenu("Review") {

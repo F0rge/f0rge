@@ -178,6 +178,11 @@ struct ReviewEditor: View {
             .padding(.bottom, 120)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .task(id: session.page.id) {
+            // Full resolution, for the zooms; decoded off the main actor, once per page.
+            let url = session.imageURL
+            session.photo = await Task.detached { url.flatMap { try? PageImaging.load($0) }.map { NSImage(cgImage: $0, size: .zero) } }.value
+        }
     }
 }
 
@@ -352,7 +357,7 @@ struct PlainWord: View {
                 .popover(isPresented: Binding(get: { session.word.map { $0.line == line && $0.index == index && !$0.insert } ?? false },
                                               set: { if !$0, target { model.closeWord() } }),
                          attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                    WordPopover(session: session)
+                    WordBoxPopover(session: session, doubt: nil)
                 }
         }
         .buttonStyle(.plain)
@@ -397,7 +402,7 @@ struct InsertGap: View {
                 .contentShape(Rectangle())
                 .popover(isPresented: Binding(get: { target }, set: { if !$0, target { model.closeWord() } }),
                          attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                    WordPopover(session: session)
+                    WordBoxPopover(session: session, doubt: nil)
                 }
         }
         .buttonStyle(.plain)
@@ -447,7 +452,7 @@ struct DoubtWord: View {
                 .popover(isPresented: Binding(get: { session.selected == doubt.id },
                                               set: { if !$0, session.selected == doubt.id { session.selected = nil } }),
                          attachmentAnchor: .rect(.bounds), arrowEdge: isMark ? .trailing : .bottom) {
-                    DoubtPopover(session: session, doubt: doubt)
+                    WordBoxPopover(session: session, doubt: doubt)
                 }
         }
         .buttonStyle(.plain)
@@ -461,114 +466,193 @@ struct DoubtWord: View {
     }
 }
 
-/// The word box: position, the word to edit, Accept, and the other reading.
-struct DoubtPopover: View {
+/// The word box, for a doubt or any clicked word (or a gap to insert one): the handwriting from the photo on top, then
+/// why it is here with the other reading, the word to type, Accept (↩) and Can't Read (⌘.).
+struct WordBoxPopover: View {
     @Environment(AppModel.self) private var model
     @Bindable var session: ReviewSession
-    let doubt: ReviewDoubt
+    /// nil: a word nobody flagged, or an insertion (`session.word`).
+    let doubt: ReviewDoubt?
     @FocusState private var focused: Bool
 
     var body: some View {
-        let (n, total) = session.position(doubt)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 2) {
-                Text("\(n) of \(total)").font(Primer.small).foregroundStyle(Primer.fgMuted)
-                Spacer()
-                Button { model.moveSelection(-1) } label: { Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold)) }
-                    .buttonStyle(.primerInvisible).help("Previous Word ⇧⇥").accessibilityLabel("Previous word")
-                Button { model.moveSelection(1) } label: { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)) }
-                    .buttonStyle(.primerInvisible).help("Next Word ⇥").accessibilityLabel("Next word")
-            }
-            .padding(.horizontal, 2)
-            HStack(spacing: 6) {
-                TextField("Word", text: $session.draft)
+        let insert = doubt == nil && session.word?.insert == true
+        VStack(spacing: 0) {
+            HandwritingStrip(session: session, doubt: doubt)
+            VStack(alignment: .leading, spacing: 10) {
+                if let doubt { reasonRow(doubt) }
+                TextField(insert ? "New word" : "Word", text: $session.draft)
+                    .font(doubt?.kind == .mark ? Primer.signifier : Primer.transcript)
+                    .padding(.vertical, 3)
                     .primerField(focused: true)
                     .focused($focused)
                     .onSubmit { model.acceptDraft() }
-                    .onKeyPress(.tab, phases: .down) { press in
-                        model.moveSelection(press.modifiers.contains(.shift) ? -1 : 1)
+                    // ⇧⇥ arrives as the back-tab character, not as tab with shift.
+                    .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")], phases: .down) { press in
+                        guard doubt != nil else { return .ignored }
+                        model.moveSelection(press.key == .tab && !press.modifiers.contains(.shift) ? 1 : -1)
                         return .handled
                     }
                     .onKeyPress(.return, phases: .down) { press in
-                        guard press.modifiers.contains(.option) else { return .ignored }
+                        guard doubt != nil, press.modifiers.contains(.option) else { return .ignored }
                         model.acceptSecond()
                         return .handled
                     }
-                    .accessibilityLabel("Word")
-                Button { model.acceptDraft() } label: {
-                    HStack(spacing: 4) { Text("Accept"); Text("↩").opacity(0.85) }
+                    .accessibilityLabel(insert ? "New word" : "Word")
+                HStack(spacing: 8) {
+                    Button { model.acceptDraft() } label: { KeyedTitle(title: doubt != nil ? "Accept" : insert ? "Insert" : "Fix", key: "↩", onEmphasis: true) }
+                        .buttonStyle(PrimerButtonStyle(kind: .primary, height: 32))
+                        .accessibilityHint("Return")
+                    Button { model.markUnreadable() } label: { KeyedTitle(title: "Can't read", key: "⌘.") }
+                        .buttonStyle(PrimerButtonStyle(height: 32))
+                        .keyboardShortcut(".", modifiers: .command)
+                        .accessibilityHint("Command period")
                 }
-                .buttonStyle(PrimerButtonStyle(kind: .primary, height: 30))
-                if doubt.kind != .mark { CantReadButton() }
+                if let doubt, doubt.offersNewSignifier {
+                    Button { model.newSignifierFromUnknown() } label: {
+                        HStack {
+                            Text("New Signifier…").foregroundStyle(Primer.fgDefault)
+                            Spacer()
+                            if doubt.second == nil { KeyCap(key: "⌥↩") }
+                        }
+                        .font(Primer.body)
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(RoundedRectangle(cornerRadius: Primer.radius).fill(Primer.canvasSubtle))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                HStack {
+                    if doubt != nil { Text("⇥ next · ⇧⇥ previous") }
+                    Spacer()
+                    Text("esc close")
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(Primer.fgSubtle)
+                .accessibilityHidden(true)
             }
+            .padding(12)
+        }
+        .frame(width: 330)
+        .background(Primer.canvasOverlay)
+        .presentationBackground(Primer.canvasOverlay)
+        .onAppear { focused = true }
+    }
+
+    /// Why the word is here, the other reading as a chip (click or ⌘2), and the position among the page's doubts.
+    private func reasonRow(_ doubt: ReviewDoubt) -> some View {
+        let (n, total) = session.position(doubt)
+        return HStack(spacing: 6) {
+            Text(doubt.reason).font(Primer.small).foregroundStyle(Primer.fgMuted).lineLimit(1)
             if let second = doubt.second {
-                option(second.isEmpty ? "—" : second, detail: [doubt.secondLabel, "⌥↩"].compactMap { $0 }.joined(separator: "  ")) { model.acceptSecond() }
-                    .accessibilityLabel(second.isEmpty ? "Remove the word, \(doubt.secondLabel ?? "")" : "Use \(second), \(doubt.secondLabel ?? "other reading")")
+                Button { model.acceptSecond() } label: {
+                    HStack(spacing: 5) {
+                        Text(second.isEmpty ? "—" : second).font(Primer.smallStrong).foregroundStyle(Primer.fgDefault).lineLimit(1)
+                        KeyCap(key: "⌘2")
+                    }
+                    .padding(.leading, 8).padding(.trailing, 3)
+                    .frame(height: 22)
+                    .background(Capsule().fill(Primer.canvasSubtle))
+                    .overlay(Capsule().strokeBorder(Primer.borderDefault))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Use \(second.isEmpty ? "no word" : second)\(doubt.secondLabel.map { ", from \($0)" } ?? "") ⌘2")
+                .accessibilityLabel(second.isEmpty ? "Remove the word" : "Use \(second)")
+                .accessibilityHint("\(doubt.secondLabel.map { "From \($0). " } ?? "")Command 2")
             }
-            if doubt.offersNewSignifier {
-                option("New Signifier…", detail: doubt.second == nil ? "⌥↩" : nil) { model.newSignifierFromUnknown() }
-            }
-            if doubt.kind == .mark {
-                option("Can't Read", detail: "⌘.") { model.markUnreadable() }
-                    .keyboardShortcut(".", modifiers: .command)
-            }
+            Spacer(minLength: 4)
+            Text("\(n) of \(total)").font(Primer.small).foregroundStyle(Primer.fgMuted).monospacedDigit()
+                .accessibilityLabel("Word \(n) of \(total)")
+            Button { model.moveSelection(-1) } label: { Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold)) }
+                .buttonStyle(PrimerButtonStyle(kind: .invisible, height: 22)).help("Previous Word ⇧⇥")
+                .accessibilityLabel("Previous word").accessibilityHint("Shift Tab")
+            Button { model.moveSelection(1) } label: { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)) }
+                .buttonStyle(PrimerButtonStyle(kind: .invisible, height: 22)).help("Next Word ⇥")
+                .accessibilityLabel("Next word").accessibilityHint("Tab")
         }
-        .padding(8)
-        .frame(width: doubt.kind == .mark ? 290 : 360)
-        .onAppear { focused = true }
-    }
-
-    /// A row under the field: the other reading, or New Signifier.
-    private func option(_ text: String, detail: String?, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Text(text).foregroundStyle(Primer.fgDefault)
-                Spacer()
-                if let detail { Text(detail).font(Primer.small).foregroundStyle(Primer.fgMuted) }
-            }
-            .font(Primer.body)
-            .padding(.horizontal, 8)
-            .frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: Primer.radius).fill(Primer.canvasSubtle))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }
 
-/// The word box of a word nobody flagged (or an insertion): the word to edit and Accept.
-struct WordPopover: View {
-    @Environment(AppModel.self) private var model
-    @Bindable var session: ReviewSession
-    @FocusState private var focused: Bool
-
+/// A button title with its key cap, filling the button so two side by side are equal.
+private struct KeyedTitle: View {
+    let title: String
+    let key: String
+    var onEmphasis = false
     var body: some View {
-        HStack(spacing: 6) {
-            TextField(session.word?.insert == true ? "New word" : "Word", text: $session.draft)
-                .primerField(focused: true)
-                .focused($focused)
-                .onSubmit { model.acceptDraft() }
-                .accessibilityLabel(session.word?.insert == true ? "New word" : "Word")
-            Button { model.acceptDraft() } label: {
-                HStack(spacing: 4) { Text("Accept"); Text("↩").opacity(0.85) }
-            }
-            .buttonStyle(PrimerButtonStyle(kind: .primary, height: 30))
-            CantReadButton()
+        HStack(spacing: 8) {
+            Text(title)
+            KeyCap(key: key, onEmphasis: onEmphasis)
         }
-        .padding(8)
-        .frame(width: 360)
-        .onAppear { focused = true }
+        .frame(maxWidth: .infinity)
     }
 }
 
-/// ⌘. in a word box: the word becomes `[?]`.
-struct CantReadButton: View {
-    @Environment(AppModel.self) private var model
+/// A small bordered key label: ↩, ⌘., ⌘2.
+struct KeyCap: View {
+    let key: String
+    var onEmphasis = false
     var body: some View {
-        Button("Can't Read") { model.markUnreadable() }
-            .buttonStyle(PrimerButtonStyle(height: 30))
-            .keyboardShortcut(".", modifiers: .command)
-            .help("Can't Read ⌘.")
+        Text(key)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(onEmphasis ? Primer.fgOnEmphasis.opacity(0.9) : Primer.fgMuted)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 18, minHeight: 16)
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(onEmphasis ? Primer.fgOnEmphasis.opacity(0.45) : Primer.borderDefault))
+            .accessibilityHidden(true)
+    }
+}
+
+/// The top of the word box: the word cropped from the photo at its grounded box, neighbours faded, outlined. While the
+/// box is being found, the line's crop with "Finding on page…"; with neither, a plain "Not on the photo yet". Never a
+/// guessed box.
+struct HandwritingStrip: View {
+    @Environment(AppModel.self) private var model
+    let session: ReviewSession
+    let doubt: ReviewDoubt?
+
+    var body: some View {
+        let line = doubt?.line ?? session.word?.line ?? 0
+        let word = doubt.map { $0.main.isEmpty ? "missing words" : $0.main } ?? session.word?.text ?? ""
+        let box = doubt.map(\.box) ?? session.wordRect
+        let pending: Bool = if doubt != nil, case .pending? = model.boxStatus(session.page.id) { true } else { doubt == nil && session.findingWord }
+        let crop = model.lineCrop(page: session.page.id, line: line)
+        ZStack {
+            Primer.paper
+            if let image = session.photo, let box {
+                PhotoCrop(image: image, box: box, inset: CGSize(width: 160, height: 48), fade: true)
+                    .accessibilityLabel("Handwriting for \(word)")
+            } else if let image = session.photo, let crop {
+                // The line, not a claim where the word is: no outline.
+                PhotoCrop(image: image, box: crop, inset: CGSize(width: 8, height: 8), outline: false)
+                    .accessibilityLabel(pending ? "Finding on page" : "Line \(line + 1) on the photo")
+                if pending {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text("Finding on page…").font(Primer.small).foregroundStyle(Primer.fgMuted)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 22)
+                    .background(Capsule().fill(Primer.canvasOverlay.opacity(0.92)))
+                    .overlay(Capsule().strokeBorder(Primer.borderDefault))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .padding(8)
+                    .accessibilityHidden(true)
+                }
+            } else {
+                HStack(spacing: 6) {
+                    if pending { ProgressView().controlSize(.mini) }
+                    Text("Not on the photo yet").font(Primer.small).foregroundStyle(Primer.fgMuted)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .frame(height: 96)
+        .clipped()
+        // Paper is light in both modes, like the photo, so faded ink and the labels on it use the light palette.
+        .environment(\.colorScheme, .light)
+        .overlay(alignment: .bottom) { Rectangle().fill(Primer.borderMuted).frame(height: 1) }
     }
 }
 
@@ -576,12 +660,11 @@ struct CantReadButton: View {
 struct PhotoInspector: View {
     @Environment(AppModel.self) private var model
     let session: ReviewSession
-    @State private var image: NSImage?
 
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
-                if let image {
+                if let image = session.photo {
                     if let d = session.selectedDoubt, let box = d.box {
                         Zoom(image: image, box: box).accessibilityLabel("Magnified: \(d.main)")
                     } else if let word = session.word {
@@ -621,12 +704,6 @@ struct PhotoInspector: View {
             .padding(16)
         }
         .background(Primer.canvasDefault)
-        .task(id: session.page.id) {
-            // Full resolution, for the zoom; decoded off the main actor.
-            let url = session.imageURL
-            image = await Task.detached { url.flatMap { try? PageImaging.load($0) }.map { NSImage(cgImage: $0, size: .zero) } }.value
-        }
-
     }
 
     private func boxes(in size: CGSize) -> some View {
@@ -705,18 +782,44 @@ struct Zoom: View {
     var outline = true
 
     var body: some View {
-        ZoomFrame {
-            Color.clear
+        ZoomFrame { PhotoCrop(image: image, box: box, inset: CGSize(width: 50, height: 50), outline: outline) }
+    }
+}
+
+/// `box` of the photo, centred and magnified (up to 3×) to leave `inset` around it; `fade` dims the ink either side.
+struct PhotoCrop: View {
+    let image: NSImage
+    let box: NormalizedRect
+    var inset: CGSize
+    var outline = true
+    var fade = false
+
+    var body: some View {
+        Color.clear
             .overlay {
                 GeometryReader { geo in
                     let zw = geo.size.width, zh = geo.size.height
                     let w = image.size.width, h = image.size.height
                     let bw = box.width * w, bh = box.height * h
-                    let k = min((zw - 50) / max(bw, 1), (zh - 50) / max(bh, 1), 3)
+                    let k = min((zw - inset.width) / max(bw, 1), (zh - inset.height) / max(bh, 1), 3)
                     let cx = (box.x * w + bw / 2) * k, cy = (box.y * h + bh / 2) * k
+                    // The word's half-width as a share of the strip, plus a little: fully inked; fading out to the edges.
+                    let half = min(0.45, (bw * k / 2 + 10) / max(zw, 1))
                     ZStack(alignment: .topLeading) {
                         Image(nsImage: image).resizable().frame(width: w * k, height: h * k)
                             .offset(x: zw / 2 - cx, y: zh / 2 - cy)
+                            .frame(width: zw, height: zh, alignment: .topLeading)
+                            .mask {
+                                if fade {
+                                    LinearGradient(stops: [.init(color: .black.opacity(0.18), location: 0),
+                                                           .init(color: .black, location: 0.5 - half),
+                                                           .init(color: .black, location: 0.5 + half),
+                                                           .init(color: .black.opacity(0.18), location: 1)],
+                                                   startPoint: .leading, endPoint: .trailing)
+                                } else {
+                                    Color.black
+                                }
+                            }
                         if outline {
                             RoundedRectangle(cornerRadius: 6).strokeBorder(Primer.accentFg, lineWidth: 2)
                                 .frame(width: bw * k + 12, height: bh * k + 12)
@@ -730,7 +833,6 @@ struct Zoom: View {
             .allowsHitTesting(false)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isImage)
-        }
     }
 }
 

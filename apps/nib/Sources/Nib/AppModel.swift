@@ -362,7 +362,8 @@ final class AppModel {
         let previousHeading = previous.flatMap { ParsedPage(parsing: pageText($0), profile: profile).lastHeading }
         let result = Doubt.review(main: mainPage, second: second.map { ParsedPage(parsing: $0.text, profile: profile) },
                                   glossary: Glossary(glossary), previousHeading: previousHeading)
-        return ReviewBuild(parsed: result.page, fixes: result.fixes, items: result.items, secondName: second?.readerName)
+        return ReviewBuild(parsed: result.page, fixes: result.fixes, items: result.items, secondName: second?.readerName,
+                           mainName: main.readerName)
     }
 
     /// The rows to store for a page: the line anchors the model used, then a tight box for each doubtful word and

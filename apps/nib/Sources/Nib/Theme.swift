@@ -12,6 +12,10 @@ enum Primer {
     static let borderDefault = dynamic(0xd1d9e0, 0x3d444d)
     static let borderMuted = dynamic(0xd1d9e0, 0x3d444d, lightAlpha: 0.7, darkAlpha: 0.7)
     static let borderEmphasis = dynamic(0x818b98, 0x656c76)
+    /// Popovers and menus (`overlay-bgColor`).
+    static let canvasOverlay = dynamic(0xffffff, 0x151b23)
+    /// Not a Primer token: the page's paper, behind a crop of the handwriting. Light in both modes, like the photo.
+    static let paper = Color(red: 0xf4 / 255, green: 0xf0 / 255, blue: 0xe8 / 255)
     /// UnderlineNav's selected-tab underline (`underlineNav-borderColor-active`).
     static let borderActive = dynamic(0xfd8c73, 0xf78166)
     static let neutralMuted = dynamic(0x818b98, 0x656c76, lightAlpha: 0.15, darkAlpha: 0.2)
