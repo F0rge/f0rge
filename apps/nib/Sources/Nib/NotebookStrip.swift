@@ -48,7 +48,7 @@ struct NotebookStrip: View {
                     Spacer(minLength: 4)
                     Button { model.undoManager?.undo() } label: { Image(systemName: "arrow.uturn.backward") }
                         .buttonStyle(.primerInvisible)
-                        .disabled(model.reorderingJournalPages || model.undoManager?.canUndo != true)
+                        .disabled(model.undoManager?.canUndo != true)
                         .help("Undo ⌘Z").accessibilityLabel("Undo")
                     Button("All Pages…") { organizer = true }.buttonStyle(.primer)
                 }
@@ -108,7 +108,7 @@ struct NotebookStrip: View {
                 }
                 Spacer()
                 Button("Undo") { model.undoManager?.undo() }.buttonStyle(.primer)
-                    .disabled(model.reorderingJournalPages || model.undoManager?.canUndo != true)
+                    .disabled(model.undoManager?.canUndo != true)
                 Button("Done") { organizer = false }.buttonStyle(.primer)
             }
             .padding(16)

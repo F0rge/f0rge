@@ -81,6 +81,8 @@ final class AppModel {
     /// Store writes run one after another, in the order issued.
     @ObservationIgnored private var lastWrite: Task<Void, Never>?
     @ObservationIgnored private let journalUndoTarget = NSObject()
+    /// Page moves undo apart from everything else, so leaving Days can drop them.
+    @ObservationIgnored let pageOrderUndoTarget = NSObject()
     @ObservationIgnored private var unknownCache: (marks: [(page: PageRecord, line: Int)], count: Int)?
     @ObservationIgnored private var openCountCache: [PageID: Int] = [:]
 
@@ -141,7 +143,6 @@ final class AppModel {
     var journalPageID: PageID?
     var journalPassage: Comment.Anchor?
     var journalNoteDraft: JournalNoteDraft?
-    private(set) var reorderingJournalPages = false
     var selectedGlossary: String?
 
     // Settings
@@ -822,7 +823,6 @@ final class AppModel {
 
     /// Days › Edit: reopen a reviewed page in Review.
     func edit(page id: PageID) {
-        guard !reorderingJournalPages else { return }
         editingPageID = id
         section = .review
         selectedPageID = id
@@ -879,54 +879,38 @@ final class AppModel {
     }
 
     func moveJournalPage(_ source: PageID, relativeTo target: PageID, after: Bool) {
-        guard source != target, let from = page(source), let to = page(target), from.notebookID == to.notebookID else { return }
-        let expected = pages.filter { $0.notebookID == from.notebookID && $0.status == .reviewed }.map(\.id)
-        var reordered = expected.filter { $0 != source }
-        guard expected.contains(source), let index = reordered.firstIndex(of: target) else { return }
-        reordered.insert(source, at: index + (after ? 1 : 0))
-        reorderJournalPages(notebook: from.notebookID, expected: expected, ordered: reordered)
+        if let move = PageMove.moving(source, relativeTo: target, after: after, in: pages) { apply(move) }
     }
 
-    private func reorderJournalPages(notebook: UUID, expected: [PageID], ordered: [PageID]) {
-        guard ordered != expected, !reorderingJournalPages, let store = services?.store else { return }
-        reorderingJournalPages = true
-        let isUndoOrRedo = undoManager.map { $0.isUndoing || $0.isRedoing } ?? false
-        if isUndoOrRedo { registerJournalOrderUndo(notebook: notebook, previous: expected, current: ordered) }
+    /// Moves at once in memory and queues the store write behind earlier writes, so a second move (or ⌘Z) made
+    /// before the first is saved builds on it. A failed write reloads the order from the store.
+    private func apply(_ move: PageMove) {
+        guard let moved = try? move.applied(to: pages), let store = services?.store else { return }
+        pages = moved
+        days = JournalDocument.days(from: pages, profile: profile)
+        refreshDerived()
+        if showsDays, let selected = journalPageID, selectedJournalDay?.pageIDs.contains(selected) != true {
+            selectedDayID = dayID(page: selected, line: 0) ?? selectedDayID
+        }
+        undoManager?.registerUndo(withTarget: pageOrderUndoTarget) { [weak self] _ in
+            MainActor.assumeIsolated { self?.apply(move.inverse) }
+        }
+        undoManager?.setActionName("Move Page")
         let previous = lastWrite
         lastWrite = Task {
             await previous?.value
-            defer { reorderingJournalPages = false }
             do {
-                try await store.reorderReviewedPages(notebookID: notebook, expected: expected, ordered: ordered)
-                let persisted = try await store.pages()
-                let indexes = Dictionary(uniqueKeysWithValues: persisted.enumerated().map { ($1.id, $0) })
-                let newOrders = Dictionary(uniqueKeysWithValues: persisted.map { ($0.id, $0.order) })
-                pages = pages.map { page in
-                    var page = page
-                    if let order = newOrders[page.id] { page.order = order }
-                    return page
-                }.sorted {
-                    if $0.order == $1.order { return indexes[$0.id, default: .max] < indexes[$1.id, default: .max] }
-                    return $0.order < $1.order
+                try await store.reorderReviewedPages(notebookID: move.notebookID, expected: move.expected, ordered: move.ordered)
+            } catch {
+                self.error = Self.message(error)
+                undoManager?.removeAllActions(withTarget: pageOrderUndoTarget)
+                if let stored = try? await store.pages() {
+                    pages = stored
+                    days = JournalDocument.days(from: pages, profile: profile)
+                    refreshDerived()
                 }
-                days = JournalDocument.days(from: pages, profile: profile)
-                let selected = journalPageID
-                refreshDerived()
-                if showsDays, let selected {
-                    if selectedJournalDay?.pageIDs.contains(selected) != true {
-                        selectedDayID = dayID(page: selected, line: 0) ?? dayList.first?.id
-                    }
-                }
-                if !isUndoOrRedo { registerJournalOrderUndo(notebook: notebook, previous: expected, current: ordered) }
-            } catch { self.error = Self.message(error) }
+            }
         }
-    }
-
-    private func registerJournalOrderUndo(notebook: UUID, previous: [PageID], current: [PageID]) {
-        undoManager?.registerUndo(withTarget: journalUndoTarget) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reorderJournalPages(notebook: notebook, expected: current, ordered: previous) }
-        }
-        undoManager?.setActionName("Reorder Pages")
     }
 
     // MARK: Profile
