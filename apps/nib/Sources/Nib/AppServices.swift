@@ -222,7 +222,7 @@ actor FakeReader: Reader {
             progress(.writing)
             try await Task.sleep(for: delay * 0.3)
             progress(.finished(ReadStats(model: "claude-opus-4-8", effort: ClaudeCLIReader.defaultEffort, durationMs: Int(delay / .milliseconds(1)),
-                                         apiMs: Int(delay / .milliseconds(1)), ttftMs: 1_200, inputTokens: 15_120, outputTokens: 1_904)))
+                                         ttftMs: 1_200, inputTokens: 15_120, outputTokens: 1_904)))
         }
         reads += 1
         if failures > 0 {

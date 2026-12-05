@@ -307,7 +307,9 @@ extension AppModel {
         let image = photo
         do {
             let input = await promptInput(excluding: id)
-            var readers: Readers, tried: (Provider, Provider?)?, failure: String?, trace: ReadTrace?
+            var readers: Readers, tried: (Provider, Provider?)?, failure: String?
+            // From an earlier pass or read of this page: an offline retry that runs only the second reader keeps it.
+            var trace = readTraces[id]
             while true {
                 // A pick that does not change after a reader went offline (the demo's fixed readers) waits too.
                 guard let pick = services.readers(isAvailable), tried.map({ $0 != (pick.mainProvider, pick.secondProvider) }) ?? true else {
@@ -322,20 +324,14 @@ extension AppModel {
                 var offline = false
                 failure = nil
                 readingWith = jobs.map(\.1.name)
-                // A new trace per pass, unless the pass asks only other readers (a fallback second reader): the traced
-                // reader's thinking stays.
+                // A new trace when the traced reader reads again; a pass that asks only other readers keeps its thinking.
                 if trace == nil || jobs.contains(where: { $0.1.name == trace?.reader }) { trace = ReadTrace(reader: jobs.first?.1.name ?? "") }
                 let current = trace!
                 if !jobs.isEmpty { readTraces[id] = current }
                 // Progress comes on each reader's own thread, in order: one stream brings it to the main actor in that order.
                 let (events, sink) = AsyncStream.makeStream(of: (reader: String, progress: ReadProgress).self)
                 let tracing = Task { @MainActor in
-                    for await event in events {
-                        current.apply(event.progress, from: event.reader)
-                        if case let .finished(stats) = event.progress {
-                            log.info("Page \(page.order): \(event.reader, privacy: .public) read, \(stats.logLine, privacy: .public)")
-                        }
-                    }
+                    for await event in events { current.apply(event.progress, from: event.reader) }
                 }
                 let results = await Self.readAll(jobs, image: image, prompts: input.prompts, attachments: input.examples + input.crops,
                                                  progress: { @Sendable reader, progress in sink.yield((reader, progress)) })
@@ -347,7 +343,8 @@ extension AppModel {
                     let provider = role == .main ? readers.mainProvider : readers.secondProvider
                     switch result {
                     case let .success(text):
-                        log.info("Page \(page.order): \(role.rawValue, privacy: .public) reader \(name, privacy: .public) answered")
+                        let stats = name == current.reader ? current.stats.map { ", " + $0.logLine } ?? "" : ""
+                        log.info("Page \(page.order): \(role.rawValue, privacy: .public) reader \(name, privacy: .public) answered\(stats, privacy: .public)")
                         let out = ReaderOutput(pageID: id, role: role, readerName: name, text: text)
                         outputs[id, default: []].removeAll { $0.role == role }
                         outputs[id, default: []].append(out)

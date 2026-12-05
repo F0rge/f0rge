@@ -173,7 +173,7 @@ struct ImportRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(page.map { "Page \(model.pageNumber($0))" } ?? item.file ?? "Photo").font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault)
                 if let detail = detail(page) { Text(detail).font(Primer.small).foregroundStyle(Primer.fgMuted) }
-                if item.status == .reading, let thought = model.readTraces[item.id]?.latestSentence {
+                if item.status == .reading, let trace = model.readTraces[item.id], trace.phase != .done, let thought = trace.latestSentence {
                     Text(thought).font(Primer.small).foregroundStyle(Primer.fgMuted)
                 }
             }

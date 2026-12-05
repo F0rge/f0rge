@@ -11,7 +11,6 @@ final class ReadTrace {
     private(set) var reader: String
     private(set) var phase = Phase.reading
     let startedAt = Date()
-    private(set) var thinkingAt: Date?
     private(set) var writingAt: Date?
     private(set) var doneAt: Date?
     private(set) var reasoning = ""
@@ -26,7 +25,6 @@ final class ReadTrace {
         if phase == .reading { reader = name } else if name != reader { return }
         switch progress {
         case let .thinking(chunk):
-            if thinkingAt == nil { thinkingAt = .now }
             if phase == .reading { phase = .thinking }
             reasoning += chunk
         case .writing:
@@ -45,13 +43,12 @@ final class ReadTrace {
         phase = .done
     }
 
-    /// "Thinking", "Writing", or "Reading with Claude" before the reader reports anything.
+    /// "Thinking", "Writing", or "Reading with Claude" before the reader reports anything. Not shown once done.
     var phaseTitle: String {
         switch phase {
-        case .reading: "Reading with \(reader)"
         case .thinking: "Thinking"
         case .writing: "Writing"
-        case .done: "Read with \(reader)"
+        default: "Reading with \(reader)"
         }
     }
 
@@ -67,14 +64,15 @@ final class ReadTrace {
     }
 
     /// "Opus 4.8 · Medium · thought 0:17 · wrote 0:04 · 1,904 tokens out"; a reader that reported nothing: "Gemma · read 0:42".
+    /// Thought runs from the start: summaries can arrive in one burst just before the first written word.
     var summary: String {
         func time(_ from: Date?, _ to: Date?) -> String? {
             guard let from, let to else { return nil }
             return Duration.seconds(max(to.timeIntervalSince(from), 0)).formatted(.time(pattern: .minuteSecond))
         }
         var parts = [stats?.model.map(Self.modelTitle) ?? reader, stats?.effort.map(ReaderSettings.effortTitle)].compactMap { $0 }
-        if thinkingAt != nil || writingAt != nil {
-            parts += [time(thinkingAt, writingAt ?? doneAt).map { "thought " + $0 }, time(writingAt, doneAt).map { "wrote " + $0 }].compactMap { $0 }
+        if !reasoning.isEmpty || writingAt != nil {
+            parts += [time(startedAt, writingAt ?? doneAt).map { "thought " + $0 }, time(writingAt, doneAt).map { "wrote " + $0 }].compactMap { $0 }
         } else if let read = time(startedAt, doneAt) {
             parts.append("read " + read)
         }
