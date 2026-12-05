@@ -363,6 +363,8 @@ extension AppModel {
             replace(current)
             if let started = queue.first(where: { $0.id == id })?.started { readDurations.append(Date().timeIntervalSince(started)) }
             setItem(id, .ready)
+            // A reader just answered: pages that found none go back in line.
+            for i in queue.indices where queue[i].status.isOffline { queue[i].status = .queued }
             if selectedPageID == nil { select(page: id) }
             // Reviewable now; the boxes show when located.
             boxCache[id] = nil

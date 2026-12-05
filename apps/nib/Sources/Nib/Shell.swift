@@ -381,7 +381,9 @@ struct SidebarActivity {
         let preparing = model.queue.count { $0.status == .preparing }
         if let p = model.readingProgress, p.total > 0 {
             // "Reading 15 of 19 · boxes 11"; once every page is read, the boxes still being placed.
-            let reading = p.read < p.total ? "Reading \(p.read + 1) of \(p.total)" : "Boxes \(p.located) of \(p.total)"
+            // Only pages waiting for a reader left in line: nothing is being read.
+            let stalled = !model.queue.contains { $0.status == .queued || $0.status == .reading }
+            let reading = p.read < p.total ? (stalled ? "Waiting for a reader" : "Reading \(p.read + 1) of \(p.total)") : "Boxes \(p.located) of \(p.total)"
             progress = p.read < p.total && p.boxes > 0 ? "\(reading) · boxes \(p.boxes)" : reading
             fraction = Double(p.read < p.total ? p.read : p.located) / Double(p.total)
         } else if preparing > 0 {

@@ -1198,7 +1198,7 @@ final class AppModel {
 extension ImportItem.Status {
     var isOffline: Bool { if case .offline = self { true } else { false } }
     var isFailed: Bool { if case .failed = self { true } else { false } }
-    var importFailed: Bool { if case .importFailed = self { true } else { false } }
+    var isImportFailed: Bool { if case .importFailed = self { true } else { false } }
 }
 
 /// The New/Edit Signifier sheet's form.

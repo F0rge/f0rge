@@ -59,9 +59,11 @@ struct ImportView: View {
                 } isTargeted: { targeted = $0 }
                 .accessibilityElement(children: .combine)
 
+                // Only when nothing else is in line: the next page read puts these back in line anyway.
                 let offline = model.queue.filter(\.status.isOffline)
-                if !offline.isEmpty {
-                    Flash(tone: .attention, icon: "exclamationmark.triangle", text: "No reader is available. \(offline.count) \(offline.count == 1 ? "page waits" : "pages wait").") {
+                if !offline.isEmpty, !model.queue.contains(where: { $0.status == .queued || $0.status == .reading }) {
+                    Flash(tone: .attention, icon: "exclamationmark.triangle",
+                          text: offline.count == 1 ? "1 page is waiting for a reader." : "\(offline.count) pages are waiting for a reader.") {
                         Button("Retry") { model.retryOffline() }.buttonStyle(.primer)
                     }
                 }
@@ -85,7 +87,7 @@ struct ImportView: View {
             Button("Cancel", role: .cancel) {}
         } message: { c in
             switch c {
-            case .remove: Text("Its reading, fixes, word boxes and notes are deleted with its photo. This can't be undone.")
+            case .remove: Text("Its reading, fixes, word boxes and line notes are deleted with its photo; day notes stay. This can't be undone.")
             case .readAgain: Text("Its reading, fixes and word boxes are dropped and it is read afresh. Notes stay.")
             }
         }
@@ -117,10 +119,10 @@ struct BatchSection: View {
                     Button("Read All") { model.readBatch(batch.id) { $0 == .waiting } }.buttonStyle(.primer)
                         .help("Read the pages not read yet (Read on import is off)")
                 }
-                if rows.contains(where: { $0.status.isFailed || $0.status.isOffline }) {
-                    Button("Retry Failed") { model.readBatch(batch.id) { $0.isFailed || $0.isOffline } }.buttonStyle(.primer)
+                if rows.contains(where: { $0.status.isFailed }) {
+                    Button("Retry Failed") { model.readBatch(batch.id) { $0.isFailed } }.buttonStyle(.primer)
                 }
-                if !rows.isEmpty, rows.allSatisfy({ $0.status == .ready || $0.status.importFailed }) {
+                if !rows.isEmpty, rows.allSatisfy({ $0.status == .ready || $0.status.isImportFailed }) {
                     Button("Clear") { model.clearBatch(batch.id) }.buttonStyle(.primerInvisible)
                         .help("Remove these rows from Import; the pages stay")
                 }
@@ -194,8 +196,8 @@ struct ImportRow: View {
 
             Menu { actions(page) } label: { Image(systemName: "ellipsis") }
                 .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.primerInvisible).fixedSize()
-                .opacity(page == nil && !item.status.importFailed ? 0 : 1)
-                .disabled(page == nil && !item.status.importFailed)
+                .opacity(page == nil && !item.status.isImportFailed ? 0 : 1)
+                .disabled(page == nil && !item.status.isImportFailed)
                 .accessibilityLabel("More")
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
@@ -291,7 +293,7 @@ struct ImportRow: View {
             Divider()
             Button("Remove Page…", role: .destructive) { confirm = .remove(page.id) }
                 .disabled(item.status == .reading || model.recutting.contains(page.id))
-        } else if item.status.importFailed {
+        } else if item.status.isImportFailed {
             Button("Dismiss") { model.dismissItem(item.id) }
         }
     }
@@ -343,7 +345,7 @@ extension AppModel {
             let cut = batch.photos - preparing
             return ("Preparing \(min(cut + 1, batch.photos)) of \(batch.photos)", Double(cut) / Double(max(batch.photos, 1)))
         }
-        let pages = rows.filter { !$0.status.importFailed }, unusable = rows.count - pages.count
+        let pages = rows.filter { !$0.status.isImportFailed }, unusable = rows.count - pages.count
         let read = pages.count { $0.status == .ready }
         var parts: [String] = []
         if !pages.isEmpty { parts.append(read == pages.count ? "All \(read) read" : "\(read) of \(pages.count) read") }
