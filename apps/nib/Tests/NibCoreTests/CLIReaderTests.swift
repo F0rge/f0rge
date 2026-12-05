@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import NibCore
 
@@ -245,6 +246,116 @@ final class CLIReaderTests {
         #expect(await ClaudeCLIReader(runner: signedIn.runner).status() == .signedIn)
         try await ClaudeCLIReader(runner: signedIn.runner).signIn()
         #expect(signedIn.log("args.txt") == "auth\nlogin\n--claudeai\n")
+    }
+
+    @Test func claudeAsksForItsOwnModelAndEffortWithReasoningSummaries() async throws {
+        let stub = try StubCLI("claude", body: #"echo '{"type":"result","is_error":false,"result":"ok"}'"#)
+        func args(_ reader: ClaudeCLIReader) async throws -> [String] {
+            _ = try await reader.read(image: image, prompt: "p", attachments: [])
+            return stub.log("args.txt").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        }
+        func value(_ flag: String, _ args: [String]) -> String? { args.firstIndex(of: flag).map { args[$0 + 1] } }
+
+        let standard = try await args(ClaudeCLIReader(runner: stub.runner))
+        #expect(value("--model", standard) == "opus" && value("--effort", standard) == "medium")
+        #expect(value("--thinking-display", standard) == "summarized" && standard.contains("--include-partial-messages"))
+        #expect(ClaudeCLIReader().name == "Claude", "stored outputs named Claude stay this reader's")
+
+        let sonnet = ClaudeCLIReader(model: "sonnet", effort: "high", runner: stub.runner)
+        let chosen = try await args(sonnet)
+        #expect(value("--model", chosen) == "sonnet" && value("--effort", chosen) == "high")
+        #expect(sonnet.name == "Claude (sonnet)")
+
+        let inherit = try await args(ClaudeCLIReader(model: nil, effort: nil, runner: stub.runner))
+        #expect(!inherit.contains("--model") && !inherit.contains("--effort"))
+    }
+
+    @Test func claudeStreamsReasoningThenWritingThenStats() async throws {
+        let stub = try StubCLI("claude", body: """
+        cat <<'EOF'
+        {"type":"system","subtype":"init","model":"claude-test-1"}
+        {"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}}
+        {"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":""}}}
+        {"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Two dated lines."}}}
+        {"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"c2ln"}}}
+        {"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":" One task."}}}
+        {"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"• Pay"}}}
+        {"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" the rent"}}}
+        {"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"}}}
+        {"type":"result","subtype":"success","is_error":false,"duration_ms":25700,"duration_api_ms":25100,"ttft_ms":1200,"usage":{"input_tokens":3,"cache_read_input_tokens":10000,"cache_creation_input_tokens":5000,"output_tokens":1900},"result":"• Pay the rent"}
+        EOF
+        """)
+        let log = OSAllocatedUnfairLock(initialState: [ReadProgress]())
+        let text = try await ClaudeCLIReader(runner: stub.runner).read(image: image, prompt: "p", attachments: []) { p in
+            log.withLock { $0.append(p) }
+        }
+        #expect(text == "• Pay the rent")
+        #expect(log.withLock { $0 } == [
+            .thinking("Two dated lines."), .thinking(" One task."), .writing,
+            .finished(ReadStats(model: "claude-test-1", effort: "medium", durationMs: 25700, ttftMs: 1200,
+                                inputTokens: 15003, outputTokens: 1900)),
+        ], "empty thinking deltas and signatures send nothing; writing is sent once")
+    }
+
+    @Test func claudeRetriesOnceWithoutThinkingDisplayAndRemembers() async throws {
+        let stub = try StubCLI("claude", body: """
+        echo run >> "$log/calls.txt"
+        for a in "$@"; do [ "$a" = "--thinking-display" ] && { echo "error: unknown option '--thinking-display'" >&2; exit 1; }; done
+        echo '{"type":"result","is_error":false,"result":"ok"}'
+        """)
+        #expect(try await ClaudeCLIReader(runner: stub.runner).read(image: image, prompt: "p", attachments: []) == "ok")
+        #expect(stub.log("calls.txt") == "run\nrun\n")
+        #expect(!stub.log("args.txt").contains("--thinking-display"))
+        #expect(try await ClaudeCLIReader(runner: stub.runner).read(image: image, prompt: "p", attachments: []) == "ok")
+        #expect(stub.log("calls.txt") == "run\nrun\nrun\n", "the refusal is remembered for this binary")
+
+        let other = try StubCLI("claude", body: #"echo run >> "$log/calls.txt"; echo 'overloaded' >&2; exit 2"#)
+        await #expect(throws: ReaderFailure("Claude exited 2")) {
+            try await ClaudeCLIReader(runner: other.runner).read(image: image, prompt: "p", attachments: [])
+        }
+        #expect(other.log("calls.txt") == "run\n", "other failures are not retried")
+
+        let always = try StubCLI("claude", body: #"echo run >> "$log/calls.txt"; echo "error: unknown option '--thinking-display'" >&2; exit 1"#)
+        for _ in 0..<2 { _ = try? await ClaudeCLIReader(runner: always.runner).read(image: image, prompt: "p", attachments: []) }
+        #expect(always.log("calls.txt") == "run\nrun\nrun\n", "no retry once the flag is no longer sent")
+    }
+
+    @Test func claudeFailureAfterReasoningIsNotSignedOut() async throws {
+        // The CLI writes errors to stdout only, next to event ids and reasoning that can contain sign-in markers.
+        for (id, thinking, error) in [("msg_401abc", "Reading the dates.", "API Error: 529 overloaded"),
+                                      ("msg_7f2", "A note about a login reminder.", "API Error: 500")] {
+            let stub = try StubCLI("claude", body: """
+            echo '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"\(thinking)"}},"uuid":"\(id)"}'
+            echo '{"type":"result","subtype":"success","is_error":true,"result":"\(error)"}'
+            exit 1
+            """)
+            await #expect(throws: ReaderFailure("Claude exited 1")) {
+                try await ClaudeCLIReader(runner: stub.runner).read(image: image, prompt: "p", attachments: [])
+            }
+        }
+    }
+
+    @Test func stdoutLinesArriveAsTheyAreWrittenAcrossReads() async throws {
+        // A handshake, not a clock: the tool waits (up to 5 s) for the `go` file the callback writes on the first line,
+        // so lines delivered only at exit print "late" instead of "second". The sleeps only split the writes.
+        let stub = try StubCLI("claude", body: #"""
+        printf '{"a":'; sleep 0.2; printf '1}\n'
+        i=0; while [ ! -f go ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+        if [ -f go ]; then printf 'second\npar'; else printf 'late\npar'; fi
+        sleep 0.2; printf 'tial'
+        """#)
+        let runner = stub.runner
+        let exe = try #require(await runner.locate("claude"))
+        let lines = OSAllocatedUnfairLock(initialState: [String]())
+        let result = try await CLIRunner.withScratchDirectory { dir in
+            try await runner.run(exe, [], in: dir, timeout: .seconds(20)) { line in
+                lines.withLock { $0.append(line) }
+                if line == #"{"a":1}"# { FileManager.default.createFile(atPath: dir.appending(path: "go").path, contents: nil) }
+            }
+        }
+        #expect(lines.withLock { $0 } == [#"{"a":1}"#, "second", "partial"],
+                "the first line came while the tool ran; split on newlines, partial lines joined, the tail at exit")
+        #expect(result.stdoutText == "{\"a\":1}\nsecond\npartial", "stdout is still collected")
     }
 
     @Test func locateRejectsPaths() async {

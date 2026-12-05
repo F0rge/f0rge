@@ -200,6 +200,23 @@ extension HTTPReaderTests {
         #expect(R.count(want: 3, got: 2).description == "count mismatch: 3 lines, 2 entries")
         let grid = "{" + (1...12).map { #""\#($0)":[100,\#($0 * 70),900,\#($0 * 70 + 30)]"# }.joined(separator: ",") + "}"
         #expect(why(grid, 12) == .collapsed)
+        #expect(why(#"{"1":[],"2":[],"3":[]}"#) == .sparse(found: 0, of: 3), "right keys, every value empty")
+        #expect(why(#"{"1":[50,100,600,200],"2":[],"3":[]}"#) == .sparse(found: 1, of: 3))
+        #expect(why(#"{"1":[50,100,600,200],"2":[],"3":[50,500,400,600],"4":[]}"#, 4) == nil, "half the lines is enough")
+        #expect(R.sparse(found: 0, of: 27).description == "0 of 27 lines found")
+    }
+
+    @Test func aReplyFindingUnderHalfTheLinesIsFollowedByOneCallPerLine() async throws {
+        let calls = Calls()
+        calls.stub { prompt in
+            if prompt.contains("keyed by line number") { return (200, #"{"1":[],"2":[],"3":[]}"#) }
+            let line = (1...3).first { prompt.contains("Locate line \($0) on the page") } ?? 0
+            return (200, #"[{"bbox_2d":[100,\#(line * 200),500,\#(line * 200 + 50)],"label":"line \#(line)"}]"#)
+        }
+        let insert = DoubtFlag(line: 0, tokens: 0..<0, reason: .missingLine(second: "· Buy bread"))
+        let located = try await WordLocator(session: StubProtocol.session).boxes(for: [insert], page: Self.threeLines, image: image, lines: [:])
+        #expect(calls.bodies.count == 4, "the line call, then one call per line")
+        #expect(located.lines.count == 3)
     }
 
     @Test func aCropClampedAtThePageEdgeKeepsTheBoxNearestItsLine() async throws {

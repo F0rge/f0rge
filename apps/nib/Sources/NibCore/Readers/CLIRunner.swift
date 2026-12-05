@@ -41,8 +41,10 @@ public struct CLIRunner: Sendable {
     /// Runs `executable` with `arguments` in `directory`. `stdin` is passed through a 0600 file in that directory
     /// (keeps prompt text out of `ps` and avoids pipe deadlocks). Timeout and launch failure throw `ReaderError.unavailable`.
     /// Timeout and cancellation signal the whole process group: SIGTERM, then SIGKILL after two seconds.
+    /// `onStdoutLine` gets each stdout line (without its newline) as it arrives, on a background thread, past the cap too;
+    /// a last line without a newline comes at exit.
     public func run(_ executable: URL, _ arguments: [String], stdin: Data? = nil, in directory: URL,
-                    timeout: Duration) async throws -> CLIResult {
+                    timeout: Duration, onStdoutLine: (@Sendable (String) -> Void)? = nil) async throws -> CLIResult {
         let name = executable.lastPathComponent
         var stdinPath = "/dev/null"
         if let stdin {
@@ -52,7 +54,7 @@ public struct CLIRunner: Sendable {
         }
         let child = try Child.spawn(executable.path, arguments, environment: Self.environment(for: executable),
                                     directory: directory.path, stdin: stdinPath, name: name)
-        async let out = child.drain(child.stdout, cap: outputCap)
+        async let out = child.drain(child.stdout, cap: outputCap, onLine: onStdoutLine)
         async let err = child.drain(child.stderr, cap: outputCap)
 
         let status = await withTaskCancellationHandler {
@@ -250,10 +252,11 @@ private final class Child: @unchecked Sendable {
     func exited(grace: Duration) { lock.withLock { drainDeadline = .now + grace } }
 
     /// Reads `fd` to EOF, or until the grace period after exit runs out (`late`), keeping at most `cap` bytes.
-    func drain(_ fd: Int32, cap: Int) async -> (data: Data, late: Bool) {
+    /// `onLine` gets every complete line as it arrives, then any unterminated tail.
+    func drain(_ fd: Int32, cap: Int, onLine: (@Sendable (String) -> Void)? = nil) async -> (data: Data, late: Bool) {
         await withCheckedContinuation { c in
             DispatchQueue.global().async { [self] in
-                var data = Data(), late = false
+                var data = Data(), late = false, line: [UInt8] = []
                 var buffer = [UInt8](repeating: 0, count: 64 << 10)
                 while true {
                     var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
@@ -262,11 +265,23 @@ private final class Child: @unchecked Sendable {
                         let n = read(fd, &buffer, buffer.count)
                         if n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN) { break }
                         if n > 0, data.count < cap { data.append(contentsOf: buffer[0..<min(n, cap - data.count)]) }
+                        if n > 0, let onLine {
+                            line += buffer[0..<n]
+                            var start = 0
+                            while let end = line[start...].firstIndex(of: UInt8(ascii: "\n")) {
+                                onLine(String(decoding: line[start..<end], as: UTF8.self))
+                                start = end + 1
+                            }
+                            line.removeFirst(start)
+                            // ponytail: a line longer than the cap is dropped; its tail arrives as a broken line.
+                            if line.count > cap { line.removeAll() }
+                        }
                     } else if ready < 0, errno != EINTR {
                         break
                     }
                     if lock.withLock({ drainDeadline.map { ContinuousClock.now >= $0 } ?? false }) { late = true; break }
                 }
+                if let onLine, !line.isEmpty { onLine(String(decoding: line, as: UTF8.self)) }
                 close(fd)
                 c.resume(returning: (data, late))
             }

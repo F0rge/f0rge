@@ -111,6 +111,8 @@ struct ReviewMenuItems: View {
         .disabled(!reviewing && model.journalNoteAnchor == nil)
         Button("Adjust Split…") { model.splitPageID = session?.page.id }
             .disabled(!(session.map { model.canAdjustSplit($0.page.id) } ?? false))
+        Button("Show Reasoning…") { model.reasoningPageID = session?.page.id }
+            .disabled(!(session.map { model.readTraces[$0.page.id] != nil } ?? false))
 
         if includeAll {
             Button("Undo") { model.undoManager?.undo() }.keyboardShortcut("z").disabled(model.undoManager?.canUndo != true)

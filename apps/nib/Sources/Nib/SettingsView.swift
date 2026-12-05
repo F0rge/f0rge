@@ -175,9 +175,10 @@ struct ReadersTab: View {
     /// "3.1"
     private static func one(_ x: Double) -> String { x.formatted(.number.precision(.fractionLength(1))) }
 
-    /// Ollama picks an installed model; OpenRouter takes a model ID.
+    /// Ollama picks an installed model; OpenRouter takes a model ID; the Claude subscription a model and thinking effort.
     @ViewBuilder private func modelRow(_ role: ReaderRole, provider: String) -> some View {
         switch Provider(rawValue: provider) {
+        case .claude where claudeMode != "apiKey" && (role == .main || mainReader != Provider.claude.rawValue): ClaudeRows()
         case .ollama: OllamaModelRow(key: ReaderSettings.ollamaModel(role), default: ReaderSettings.defaultOllamaModel, models: model.ollamaModels,
                                      running: model.accounts[.ollama]?.isReady == true)
         case .openRouter: OpenRouterModelRow(key: ReaderSettings.openRouterModel(role))
@@ -269,6 +270,29 @@ private struct OllamaModelRow: View {
         if let size = models.first(where: { $0.name == model })?.size, size > ProcessInfo.processInfo.physicalMemory / 2 {
             Text("Needs about \(Int((Double(size) / 1e9).rounded())) GB; may slow this Mac.")
                 .font(Primer.small).foregroundStyle(Primer.attentionFg)
+        }
+    }
+}
+
+/// The Claude subscription's model and thinking, Nib's own rather than Claude Code's.
+private struct ClaudeRows: View {
+    @AppStorage(ReaderSettings.claudeCLIModel) private var model = ClaudeCLIReader.defaultModel
+    @AppStorage(ReaderSettings.claudeEffort) private var effort = ClaudeCLIReader.defaultEffort
+
+    var body: some View {
+        Row(label: "Model") {
+            Picker("", selection: $model) { ForEach(ReaderSettings.claudeModels, id: \.self) { Text($0.capitalized).tag($0) } }
+                .labelsHidden().fixedSize().accessibilityLabel("Claude model")
+        }
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Thinking")
+                Text("Higher thinking reads more carefully and more slowly: about 25 s a page at Medium, 1½–3 min at Extra high.")
+                    .font(Primer.small).foregroundStyle(Primer.fgMuted).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Picker("", selection: $effort) { ForEach(ClaudeCLIReader.efforts, id: \.self) { Text(ReaderSettings.effortTitle($0)).tag($0) } }
+                .labelsHidden().fixedSize().accessibilityLabel("Claude thinking")
         }
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Codex CLI with the user's existing ChatGPT login (`codex login`). The app never sees the token.
 public struct CodexCLIReader: Reader {
@@ -67,22 +68,34 @@ public struct CodexCLIReader: Reader {
 
 /// Claude Code CLI with a Claude subscription. Sign-in stays with the CLI (`claude auth login`); the app never sees the token.
 public struct ClaudeCLIReader: Reader {
-    /// nil uses the CLI's default model.
+    /// Nib's own model and effort, so reads don't inherit Claude Code's global settings (`~/.claude/settings.json`).
+    public static let defaultModel = "opus"
+    // ponytail: provisional; an accuracy run against reviewed pages settles it.
+    public static let defaultEffort = "medium"
+    /// What `--effort` accepts (CLI 2.1.195). `--model` takes an alias (opus, sonnet, fable) or a full model id.
+    public static let efforts = ["low", "medium", "high", "xhigh", "max"]
+
+    /// nil leaves it to the CLI's own settings.
     public var model: String?
+    public var effort: String?
     public var runner: CLIRunner
     public var timeout: Duration
 
-    public init(model: String? = nil, runner: CLIRunner = CLIRunner(), timeout: Duration = .seconds(600)) {
+    public init(model: String? = ClaudeCLIReader.defaultModel, effort: String? = ClaudeCLIReader.defaultEffort,
+                runner: CLIRunner = CLIRunner(), timeout: Duration = .seconds(600)) {
         self.model = model
+        self.effort = effort
         self.runner = runner
         self.timeout = timeout
     }
 
-    public var name: String { model.map { "Claude (\($0))" } ?? "Claude" }
+    /// "Claude" for the default model (and none), so outputs stored as "Claude" still count as this reader's.
+    /// Effort is left out: changing it does not make stored pages stale.
+    public var name: String { model.flatMap { $0 == Self.defaultModel ? nil : "Claude (\($0))" } ?? "Claude" }
 
     /// `claude -p` with no tools at all: images go in as base64 content blocks over stream-json stdin, so the model
     /// never needs the Read tool or any file access.
-    static func arguments(model: String?) -> [String] {
+    static func arguments(model: String?, effort: String?, thinkingSummaries: Bool = true) -> [String] {
         var args = ["-p",
                     "--input-format", "stream-json",    // lets stdin carry image content blocks
                     "--output-format", "stream-json",   // required with stream-json input
@@ -91,9 +104,21 @@ public struct ClaudeCLIReader: Reader {
                     "--strict-mcp-config",              // no MCP servers (none passed)
                     "--safe-mode",                      // no hooks, plugins, CLAUDE.md or custom agents
                     "--disable-slash-commands",
-                    "--no-session-persistence"]
+                    "--no-session-persistence",
+                    "--include-partial-messages"]       // stream_event deltas, for progress
+        // Hidden flag: without it thinking deltas are empty. See `rejectedThinkingDisplay`.
+        if thinkingSummaries { args += ["--thinking-display", "summarized"] }
         if let model { args += ["--model", model] }
+        if let effort { args += ["--effort", effort] }
         return args
+    }
+
+    /// Claude binaries (by path) that refused `--thinking-display`; they are not asked again while Nib runs.
+    private static let noThinkingDisplay = OSAllocatedUnfairLock(initialState: Set<String>())
+
+    /// The CLI refused the undocumented `--thinking-display` (renamed or removed): it exits before any output, naming the flag.
+    static func rejectedThinkingDisplay(_ result: CLIResult) -> Bool {
+        result.status != 0 && result.stdout.isEmpty && result.stderrText.contains("--thinking-display")
     }
 
     /// The single stream-json user message: the images (page, then attachments), then the prompt text.
@@ -121,14 +146,33 @@ public struct ClaudeCLIReader: Reader {
     }
 
     public func read(image: URL, prompt: String, attachments: [URL]) async throws -> String {
+        try await read(image: image, prompt: prompt, attachments: attachments) { _ in }
+    }
+
+    public func read(image: URL, prompt: String, attachments: [URL],
+                     progress: @escaping @Sendable (ReadProgress) -> Void) async throws -> String {
         guard let exe = await runner.locate("claude") else { throw ReaderError.unavailable("Claude Code is not installed") }
         return try await ReaderImages.withCopies(of: image, attachments) { dir, images in
             let stdin = try Self.input(images: images, prompt: prompt)
-            let result = try await runner.run(exe, Self.arguments(model: model), stdin: stdin, in: dir, timeout: timeout)
+            func run(summaries: Bool) async throws -> CLIResult {
+                let stream = ClaudeStream(effort: effort, progress: progress)
+                return try await runner.run(exe, Self.arguments(model: model, effort: effort, thinkingSummaries: summaries),
+                                            stdin: stdin, in: dir, timeout: timeout, onStdoutLine: stream.take)
+            }
+            let summaries = !Self.noThinkingDisplay.withLock { $0.contains(exe.path) }
+            var result = try await run(summaries: summaries)
+            if summaries, Self.rejectedThinkingDisplay(result) {
+                Self.noThinkingDisplay.withLock { _ = $0.insert(exe.path) }
+                result = try await run(summaries: false)
+            }
+            // ponytail: the answer comes from the capped stdout. Deltas cost ~60 bytes per output token, so the 8 MiB cap
+            // holds ~130k output tokens; keep the non-delta lines from `ClaudeStream` if reads ever get longer.
             do {
                 return try Self.answer(from: result.stdoutText)
             } catch is ReaderFailure where result.status != 0 {
-                throw CLIRunner.failure("Claude", result)
+                // stderr only: stdout carries reasoning and event ids that can match a sign-in marker, and `answer(from:)`
+                // already turned a signed-out result into `unavailable`.
+                throw CLIRunner.failure("Claude", CLIResult(status: result.status, stdout: Data(), stderr: result.stderr))
             }
         }
     }
@@ -160,5 +204,57 @@ public struct ClaudeCLIReader: Reader {
             try await runner.run(exe, ["auth", "login", "--claudeai"], in: $0, timeout: timeout)
         }
         guard r.status == 0 else { throw CLIRunner.failure("Claude sign-in", r) }
+    }
+}
+
+/// Turns `claude -p` stream-json stdout lines into `ReadProgress`. Lines come one at a time from the runner's stdout thread.
+/// Only fixed fields are read; reasoning text goes to `progress` and nowhere else.
+struct ClaudeStream: Sendable {
+    let effort: String?
+    let progress: @Sendable (ReadProgress) -> Void
+    private let state = OSAllocatedUnfairLock(initialState: (model: String?.none, writing: false))
+
+    init(effort: String?, progress: @escaping @Sendable (ReadProgress) -> Void) {
+        self.effort = effort
+        self.progress = progress
+    }
+
+    private struct Line: Decodable {
+        struct Event: Decodable { var delta: Delta? }
+        struct Delta: Decodable { var type: String; var thinking: String? }
+        struct Usage: Decodable {
+            var input_tokens, cache_read_input_tokens, cache_creation_input_tokens, output_tokens: Int?
+        }
+        var type: String
+        var subtype: String?
+        var model: String?
+        var event: Event?
+        var duration_ms, ttft_ms: Int?
+        var usage: Usage?
+    }
+
+    func take(_ text: String) {
+        guard let line = try? JSONDecoder().decode(Line.self, from: Data(text.utf8)) else { return }
+        let update: ReadProgress? = state.withLock { s in
+            switch (line.type, line.event?.delta?.type) {
+            case ("system", _) where line.subtype == "init":
+                s.model = line.model
+                return nil
+            case ("stream_event", "thinking_delta"):
+                return line.event?.delta?.thinking.flatMap { $0.isEmpty ? nil : .thinking($0) }
+            case ("stream_event", "text_delta") where !s.writing:
+                s.writing = true
+                return .writing
+            case ("result", _):
+                let u = line.usage
+                let input = [u?.input_tokens, u?.cache_read_input_tokens, u?.cache_creation_input_tokens].compactMap { $0 }
+                return .finished(ReadStats(model: s.model, effort: effort, durationMs: line.duration_ms, ttftMs: line.ttft_ms,
+                                           inputTokens: input.isEmpty ? nil : input.reduce(0, +),
+                                           outputTokens: u?.output_tokens))
+            default:
+                return nil
+            }
+        }
+        if let update { progress(update) }
     }
 }

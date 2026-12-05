@@ -184,6 +184,22 @@ enum Sample {
         x Pick up the seed ordure
         · Water the beans
         """
+    /// Invented summarized thinking, streamed by the demo's Claude while it reads.
+    static let reasoning = """
+        **Reading the page layout**
+
+        The date sits in the top right corner, so this page starts a new day. Most lines begin with a dot, which marks \
+        them as tasks.
+
+        **Checking unclear words**
+
+        One word on the third line is faint and could be "seed" or "seal"; the order mentioned earlier makes "seed" \
+        likelier. The line with an x is a task already done.
+
+        **Writing the transcript**
+
+        Keeping every line in the order it was written.
+        """
 
     static let glossary: [GlossaryEntry] = [
         GlossaryEntry(term: "Lantern", kind: .project, misreads: ["Lanteen"], mode: .fixSilently, note: "Side project"),
