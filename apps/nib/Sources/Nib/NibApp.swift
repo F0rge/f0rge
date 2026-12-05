@@ -5,6 +5,13 @@ import SwiftUI
 struct NibApp: App {
     @State private var model = AppModel { try await AppServices.make() }
 
+    init() {
+        // An Objective-C exception that AppKit swallows inside a main-actor Task leaves Swift's executor tracking on a
+        // dead frame: the main queue stops draining (reading and saves stop silently) and the next MainActor check
+        // crashes far from the cause. Crash at the exception instead, with its backtrace.
+        UserDefaults.standard.register(defaults: ["NSApplicationCrashOnExceptions": true])
+    }
+
     var body: some Scene {
         Window("Nib", id: "main") {
             RootView()
