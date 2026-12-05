@@ -31,7 +31,7 @@
     "@medusajs/draft-order": "2.22.7",
     "@medusajs/framework": "2.22.7",
     "@medusajs/medusa": "2.22.7",
-    "@medusajs/ui": "4.2.14",
+    "@medusajs/ui": "4.3.1",
     "@tanstack/react-query": "5.64.2",
     "react-i18next": "18.0.1",
     "react-router-dom": "7.18.7",
