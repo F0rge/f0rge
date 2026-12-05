@@ -18,6 +18,55 @@ public protocol Reader: Sendable {
     ///   - attachments: example page images, then signifier crops, in prompt order.
     /// - Throws: `ReaderError.unavailable` when the reader cannot be reached; anything else is a failed read.
     func read(image: URL, prompt: String, attachments: [URL]) async throws -> String
+    /// `read`, reporting progress while it runs. Readers that cannot report any never call `progress`.
+    /// - Parameter progress: called on a background thread, in order; hop to the main actor with `Task { @MainActor in … }`.
+    ///   Reasoning text quotes the page: show it, never log it.
+    func read(image: URL, prompt: String, attachments: [URL],
+              progress: @escaping @Sendable (ReadProgress) -> Void) async throws -> String
+}
+
+extension Reader {
+    public func read(image: URL, prompt: String, attachments: [URL],
+                     progress: @escaping @Sendable (ReadProgress) -> Void) async throws -> String {
+        try await read(image: image, prompt: prompt, attachments: attachments)
+    }
+}
+
+/// What a reader is doing while it reads a page.
+public enum ReadProgress: Sendable, Equatable {
+    /// A chunk of summarized reasoning; append chunks in order.
+    case thinking(String)
+    /// The transcript started; sent once.
+    case writing
+    /// The model finished (a read can still throw after this, e.g. signed out).
+    case finished(ReadStats)
+}
+
+/// Numbers from one read. Each is nil when the reader did not report it.
+public struct ReadStats: Sendable, Equatable {
+    /// The model that answered, as the reader resolved it (e.g. a full id for an alias).
+    public var model: String?
+    /// The effort asked for; nil when left to the reader's default.
+    public var effort: String?
+    /// Wall time of the whole read, time spent in the API, and time to the first token.
+    public var durationMs: Int?
+    public var apiMs: Int?
+    public var ttftMs: Int?
+    /// Every prompt token, cached or not.
+    public var inputTokens: Int?
+    /// Reasoning and transcript.
+    public var outputTokens: Int?
+
+    public init(model: String? = nil, effort: String? = nil, durationMs: Int? = nil, apiMs: Int? = nil, ttftMs: Int? = nil,
+                inputTokens: Int? = nil, outputTokens: Int? = nil) {
+        self.model = model
+        self.effort = effort
+        self.durationMs = durationMs
+        self.apiMs = apiMs
+        self.ttftMs = ttftMs
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+    }
 }
 
 /// A doubt's stored box: its words, their rect on the page and their transcript line.
