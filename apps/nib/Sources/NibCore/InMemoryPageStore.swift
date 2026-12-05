@@ -23,7 +23,20 @@ public actor InMemoryPageStore: PageStore {
     public func pages() -> [PageRecord] { pageList.sorted { $0.order < $1.order } }
     public func save(_ page: PageRecord) throws {
         guard notebookList.contains(where: { $0.id == page.notebookID }) else { throw SQLiteError.foreignKey }
+        var page = page
+        // As SQLite: only `reorderReviewedPages` moves an existing page.
+        if let existing = pageList.first(where: { $0.id == page.id }) { page.order = existing.order }
         upsert(&pageList, page)
+    }
+    public func reorderReviewedPages(notebookID: UUID, expected: [PageID], ordered: [PageID]) throws {
+        guard notebookList.contains(where: { $0.id == notebookID }) else { throw PageOrderError.staleOrder }
+        let changes = try ReviewedPageOrder.assignments(in: pages(), notebookID: notebookID, expected: expected, ordered: ordered)
+        guard !changes.isEmpty else { return }
+        let positions = Dictionary(uniqueKeysWithValues: changes.map { ($0.id, $0.order) })
+        for index in pageList.indices {
+            if let order = positions[pageList[index].id] { pageList[index].order = order }
+        }
+        documents = JournalDocument.days(from: pages(), profile: currentProfile)
     }
     public func deletePage(id: PageID) {
         pageList.removeAll { $0.id == id }

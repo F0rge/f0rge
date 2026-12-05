@@ -2,8 +2,7 @@ import NibCore
 import SwiftUI
 
 /// Sidebar | list | detail | photo, in Nib's own panes (`Panes.swift`). Sections without a list skip it; the photo
-/// pane (Review's photo, Days' page photos) is the
-/// trailing pane.
+/// pane (Review's photo, Days' page photos) is the trailing pane; Days adds the page strip along the bottom.
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.undoManager) private var undoManager
@@ -14,8 +13,11 @@ struct RootView: View {
     @AppStorage("pane.list") private var listWidth = Double(Pane.listIdeal)
     /// The photo pane's share of the detail plus photo area.
     @AppStorage("pane.photo") private var photoShare = Pane.photoIdeal
+    @AppStorage("pane.strip") private var stripHeight = Double(Pane.stripIdeal)
+    @SceneStorage("stripShown") private var stripStored = true
     /// The pane being dragged and its proposed width; stored when the drag ends.
     @State private var drag: (pane: Pane, width: CGFloat)?
+    @State private var reviewPhotoAspect: ReviewPhotoAspect?
 
     var body: some View {
         GeometryReader { geo in panes(geo.size) }
@@ -33,16 +35,26 @@ struct RootView: View {
                 }
                 .ownBackground() // a plain icon on macOS 26, so the page arrows keep their own capsule
             }
-            .animation(.easeInOut(duration: 0.2), value: [model.sidebarShown, model.listShown, model.inspectorShown])
+            .animation(.easeInOut(duration: 0.2), value: [model.sidebarShown, model.listShown, model.inspectorShown, model.stripShown])
             .onAppear {
                 model.sidebarShown = sidebarStored
                 model.listShown = listStored
                 model.inspectorShown = inspectorStored
+                model.stripShown = stripStored
                 model.undoManager = undoManager
             }
             .onChange(of: model.sidebarShown) { _, v in sidebarStored = v }
             .onChange(of: model.listShown) { _, v in listStored = v }
             .onChange(of: model.inspectorShown) { _, v in inspectorStored = v }
+            .onChange(of: model.stripShown) { _, v in stripStored = v }
+            // Kept while the next page's photo loads (no preference then), so the pane does not widen and snap back.
+            .onPreferenceChange(ReviewPhotoAspectKey.self) { if let aspect = $0 { reviewPhotoAspect = aspect } }
+            .onChange(of: model.section) { _, _ in model.restoreJournalSelection() }
+            .onChange(of: model.selectedDayID) { _, _ in
+                // Freeflow moves the selection as you scroll, so a note being written there stays open.
+                if !model.showsFreeflow { model.finishJournalNote() }
+                model.restoreJournalSelection()
+            }
             .task {
                 #if DEBUG
                 Task { await DebugSnapshot.runIfRequested(model) }
@@ -69,21 +81,38 @@ struct RootView: View {
                               photo: model.inspectorShown && model.section.hasPhotoPane)
         let sidebar = fit.sidebar.map { CGFloat($0) }, list = fit.list.map { CGFloat($0) }
         let area = max(CGFloat(fit.area), 0)
-        let photoRange = Pane.photoRange(in: area)
+        // Review's photo pane stops at the width of the page fitted to its height: the last photo shown until the
+        // next one is decoded.
+        let reviewWidth = model.section == .review ? reviewPhotoAspect?.maximumPaneWidth(height: size.height) : nil
+        let photoRange = Pane.photoRange(in: area, maximumWidth: reviewWidth)
         let photo = fit.photo ? width(.photo, stored: CGFloat(photoShare) * area, in: photoRange) : nil
+        // The strip gives way first when the window gets short, like the sidebar when it gets narrow.
+        let stripRange = Pane.stripRange.lowerBound...max(Pane.stripRange.lowerBound, min(Pane.stripRange.upperBound, size.height - Pane.aboveStripMin))
+        let strip = model.stripShown && model.showsDays && model.load.isReady && !model.stripPages.isEmpty
+            && size.height - Pane.stripRange.lowerBound >= Pane.aboveStripMin
+            ? width(.strip, stored: CGFloat(stripHeight), in: stripRange) : nil
         return HStack(spacing: 0) {
             if let sidebar {
                 Sidebar().frame(width: sidebar).clipped()
                 divider(.sidebar, "Resize sidebar", width: sidebar, range: Pane.sidebarRange, ideal: Pane.sidebarIdeal, area: area)
             }
-            if let list {
-                ListColumn().frame(width: list).clipped()
-                divider(.list, "Resize list", width: list, range: Pane.listRange, ideal: Pane.listIdeal, area: area)
-            }
-            Detail().frame(maxWidth: .infinity)
-            if let photo {
-                divider(.photo, "Resize photo", width: photo, range: photoRange, ideal: area * Pane.photoIdeal, area: area, sign: -1)
-                TrailingPane().frame(width: photo).clipped()
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    if let list {
+                        ListColumn().frame(width: list).clipped()
+                        divider(.list, "Resize list", width: list, range: Pane.listRange, ideal: Pane.listIdeal, area: area)
+                    }
+                    Detail().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if let photo {
+                        divider(.photo, "Resize photo", width: photo, range: photoRange, ideal: area * Pane.photoIdeal, area: area, sign: -1)
+                        TrailingPane().frame(width: photo).clipped()
+                    }
+                }
+                if let strip {
+                    divider(.strip, "Resize pages", width: strip, range: stripRange, ideal: Pane.stripIdeal, area: area,
+                            sign: -1, axis: .horizontal)
+                    NotebookStrip(height: strip).frame(height: strip).clipped()
+                }
             }
         }
         .frame(width: size.width, height: size.height)
@@ -96,8 +125,8 @@ struct RootView: View {
     }
 
     private func divider(_ pane: Pane, _ label: String, width: CGFloat, range: ClosedRange<CGFloat>, ideal: CGFloat,
-                         area: CGFloat, sign: CGFloat = 1) -> some View {
-        PaneDivider(label: label, width: width, sign: sign) { proposed in
+                         area: CGFloat, sign: CGFloat = 1, axis: Axis = .vertical) -> some View {
+        PaneDivider(label: label, width: width, sign: sign, axis: axis) { proposed in
             var t = Transaction()
             t.disablesAnimations = true
             withTransaction(t) { drag = (pane, proposed) }
@@ -112,6 +141,7 @@ struct RootView: View {
                     case .sidebar: model.sidebarShown = false
                     case .list: model.listShown = false
                     case .photo: model.inspectorShown = false
+                    case .strip: model.stripShown = false
                     }
                     drag = nil
                 }
@@ -131,6 +161,7 @@ struct RootView: View {
         case .sidebar: sidebarWidth = Double(width)
         case .list: listWidth = Double(width)
         case .photo: photoShare = area > 0 ? Double(width / area) : Pane.photoIdeal
+        case .strip: stripHeight = Double(width)
         }
     }
 }

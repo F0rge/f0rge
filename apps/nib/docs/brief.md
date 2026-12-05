@@ -41,7 +41,7 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
     - ↩ accept, ⌥↩ the other reading, ⇥ / ⇧⇥ next or previous word, ⇧⌘↩ accept all;
     - ⌘1 To review, ⌘2 Days, ⌘3 Glossary;
     - ⌘↩ done and open the next page, ⌘] / ⌘[ next or previous page;
-    - ⇧⌘K add comment, ⌥⌘I show or hide the photo, ⌘Z undo;
+    - ⇧⌘K add a note, ⌥⌘I show or hide the photo, ⌥⌘P show or hide the page strip, ⌘Z undo;
     - esc closes whatever is open: the word box, a comment, or editing a line.
 19. As the journal owner, I want to comment on a line (⇧⌘K, or the icon shown only on the line I am in; esc cancels, ⌘↩ saves) or on a day, so that I can add context or follow-ups without changing what I wrote.
 20. As the journal owner, I want each day to show how many of its tasks are still open, and Days to filter to days with open tasks, so that I can see what keeps slipping.
@@ -103,7 +103,8 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
   - Dragging a pane below half its minimum snaps it shut. Dragging the divider back out reopens it.
   - Double-click a divider to collapse or restore its pane.
   - Dividers take keyboard focus: arrows resize, ⇧ for bigger steps, Enter collapses or restores, Home/End go to minimum/maximum.
-  - Every pane can also be toggled from the toolbar and the View menu: ⌃⌘S sidebar, ⌃⌘L list, ⌥⌘I photo or comments.
+  - Every pane can also be toggled from the toolbar and the View menu: ⌃⌘S sidebar, ⌃⌘L list, ⌥⌘I photo or comments, ⌥⌘P page strip.
+  - Days adds a page strip along the bottom under the list, day and photo (112–260 points tall, the same divider turned on its side); it gives way first when the window gets short.
   - Opening and closing panes is animated (about 0.2 s); dragging is not.
   - Sizes and collapsed states are remembered per window. The sidebar collapses on its own when the window gets narrow, and is never hidden by default.
   - In SwiftUI: NavigationSplitView for the sidebar and list, with column visibility and widths stored in SceneStorage; .inspector for the trailing pane.
@@ -123,6 +124,9 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
 - **Tasks:** counted per day from signifiers (Days shows "N open" and filters to open tasks). There is no separate Tasks view.
 - **Style:** Primer's colours, type, buttons, labels and navigation list, built in SwiftUI. Primer has no SwiftUI library, so the app uses Primer's design tokens.
 - **Days:** split at date headings across pages. Each day note links the photo of every page it touches.
+  - Read one day at a time, or as Freeflow: every day as one document in the list's order, with the same month headers and day headings. The day at the top is the selected day: the list, the title, the photo pane and the strip follow the scroll.
+  - Notes: hover or click a passage for + (or ⇧⌘K, Return on a focused passage) to add a note beside it; notes show under their passage and can be edited; ⌘Z undoes.
+  - The page strip shows the notebook's reviewed pages in reading order. Click a page to read it; drag a page (or ⌥← ⌥→, or All Pages…) to fix the reading order. The new order is saved in one transaction with the days rebuilt from it, and ⌘Z puts it back.
 
 ## Testing Decisions
 

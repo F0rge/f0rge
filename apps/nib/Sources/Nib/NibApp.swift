@@ -42,7 +42,8 @@ struct NibApp: App {
     }
 }
 
-/// View menu: sidebar, list and photo toggles. SidebarCommands is not used: Nib draws its own panes.
+/// View menu: sidebar, list, photo and page strip toggles, and Days' reading mode. SidebarCommands is not used: Nib
+/// draws its own panes.
 struct PaneMenuItems: View {
     let model: AppModel
     var body: some View {
@@ -54,6 +55,13 @@ struct PaneMenuItems: View {
         Button(model.inspectorShown ? "Hide Photo" : "Show Photo") { model.inspectorShown.toggle() }
             .keyboardShortcut("i", modifiers: [.option, .command])
             .disabled(!model.section.hasPhotoPane)
+        Button(model.stripShown ? "Hide Pages" : "Show Pages") { model.stripShown.toggle() }
+            .keyboardShortcut("p", modifiers: [.option, .command])
+            .disabled(!model.showsDays)
+        Button(model.showsFreeflow ? "Read by Day" : "Read as Freeflow") {
+            model.setJournalMode(model.journalMode == .days ? .freeflow : .days)
+        }
+        .disabled(!model.showsDays)
     }
 }
 
@@ -77,15 +85,23 @@ struct ReviewMenuItems: View {
         Button("Accept All") { model.acceptAll() }.keyboardShortcut(.return, modifiers: [.shift, .command])
             .disabled(session?.open.isEmpty != false)
         Divider()
-        Button("Done & Next Page") { model.done() }.keyboardShortcut(.return, modifiers: .command).disabled(!reviewing)
-        Button("Next Page") { model.go(1) }.keyboardShortcut("]", modifiers: .command).disabled(!model.canGo(1))
-        Button("Previous Page") { model.go(-1) }.keyboardShortcut("[", modifiers: .command).disabled(!model.canGo(-1))
+        Button(model.journalNoteDraft != nil ? "Save Note" : "Done & Next Page") {
+            if model.showsDays { model.saveJournalNote() } else { model.done() }
+        }
+        .keyboardShortcut(.return, modifiers: .command).disabled(!reviewing && model.journalNoteDraft == nil)
+        let unit = model.showsDays ? "Day" : "Page"
+        Button("Next " + unit) { model.go(1) }.keyboardShortcut("]", modifiers: .command).disabled(!model.canGo(1))
+        Button("Previous " + unit) { model.go(-1) }.keyboardShortcut("[", modifiers: .command).disabled(!model.canGo(-1))
         Divider()
         if includeAll {
             PaneMenuItems(model: model)
             Divider()
         }
-        Button("Add Comment") { model.startComment() }.keyboardShortcut("k", modifiers: [.shift, .command]).disabled(!reviewing)
+        Button("Add Note") {
+            if model.showsDays { model.startJournalNote() } else { model.startComment() }
+        }
+        .keyboardShortcut("k", modifiers: [.shift, .command])
+        .disabled(!reviewing && model.journalNoteAnchor == nil)
         Button("Adjust Split…") { model.splitPageID = session?.page.id }
             .disabled(!(session.map { model.canAdjustSplit($0.page.id) } ?? false))
 

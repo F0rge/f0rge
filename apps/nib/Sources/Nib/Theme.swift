@@ -441,6 +441,8 @@ struct SelectList<Item: Identifiable, Row: View>: View {
                 proxy.scrollTo(items[next].id)
             }
             .onChange(of: focused) { _, now in if now { voiceOver = selection } }
+            // A selection made elsewhere (Freeflow's scroll, the arrows) stays in view.
+            .onChange(of: selection) { _, id in if let id, !focused { proxy.scrollTo(id) } }
             .accessibilityLabel(label)
         }
     }

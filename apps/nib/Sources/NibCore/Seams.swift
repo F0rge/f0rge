@@ -232,10 +232,77 @@ public struct Comment: Sendable, Hashable, Codable, Identifiable {
     }
 }
 
+public enum PageOrderError: LocalizedError, Sendable, Equatable {
+    case invalidPermutation, staleOrder, duplicateSlots
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidPermutation: "The new order must contain each reviewed page exactly once."
+        case .staleOrder: "The notebook changed. Choose the pages to move again."
+        case .duplicateSlots: "Some reviewed pages share the same position, so they cannot be reordered."
+        }
+    }
+}
+
+/// Moving one reviewed page within its notebook's reading order: the reviewed pages trade their existing slots, so
+/// pages waiting for review and other notebooks keep theirs. The app applies a move to its pages at once and queues
+/// the store write behind the writes before it; each move (and its undo) is worked out from the order the moves
+/// before it left, which is the order the store has by the time the write runs.
+public struct PageMove: Sendable, Equatable {
+    public let notebookID: UUID
+    /// The notebook's reviewed pages in order before the move, and after.
+    public let expected: [PageID]
+    public let ordered: [PageID]
+
+    public var inverse: PageMove { PageMove(notebookID: notebookID, expected: ordered, ordered: expected) }
+
+    /// `source` just before (or after) `target`; nil when either is not a reviewed page of the same notebook or
+    /// nothing would change.
+    public static func moving(_ source: PageID, relativeTo target: PageID, after: Bool, in pages: [PageRecord]) -> PageMove? {
+        guard source != target, let from = pages.first(where: { $0.id == source }), from.status == .reviewed else { return nil }
+        let expected = pages.filter { $0.notebookID == from.notebookID && $0.status == .reviewed }.map(\.id)
+        var ordered = expected.filter { $0 != source }
+        guard let index = ordered.firstIndex(of: target) else { return nil }
+        ordered.insert(source, at: index + (after ? 1 : 0))
+        return ordered == expected ? nil : PageMove(notebookID: from.notebookID, expected: expected, ordered: ordered)
+    }
+
+    /// `pages` (in page order) with the move made, still in page order. Throws as the store does for a stale order.
+    public func applied(to pages: [PageRecord]) throws -> [PageRecord] {
+        let slots = Dictionary(uniqueKeysWithValues: try ReviewedPageOrder.assignments(
+            in: pages, notebookID: notebookID, expected: expected, ordered: ordered).map { ($0.id, $0.order) })
+        var moved = pages
+        for i in moved.indices { if let slot = slots[moved[i].id] { moved[i].order = slot } }
+        let position = Dictionary(uniqueKeysWithValues: pages.enumerated().map { ($1.id, $0) })
+        return moved.sorted { a, b in a.order == b.order ? position[a.id, default: 0] < position[b.id, default: 0] : a.order < b.order }
+    }
+}
+
+enum ReviewedPageOrder {
+    static func assignments(in pages: [PageRecord], notebookID: UUID, expected: [PageID], ordered: [PageID]) throws -> [(id: PageID, order: Int)] {
+        let expectedIDs = Set(expected)
+        guard expectedIDs.count == expected.count, ordered.count == expected.count, Set(ordered) == expectedIDs else {
+            throw PageOrderError.invalidPermutation
+        }
+        let reviewed = pages.filter { $0.notebookID == notebookID && $0.status == .reviewed }
+        guard reviewed.map(\.id) == expected else { throw PageOrderError.staleOrder }
+        guard expected != ordered else { return [] }
+        let slots = reviewed.map(\.order)
+        guard Set(slots).count == slots.count else { throw PageOrderError.duplicateSlots }
+        return ordered.enumerated().compactMap { index, id in
+            expected[index] == id ? nil : (id, slots[index])
+        }
+    }
+}
+
 /// Persistence for the library. `save` inserts or replaces by identity.
 public protocol PageStore: Sendable {
     func pages() async throws -> [PageRecord]
+    /// Inserts or replaces a page. An existing page keeps its position (`order`): only `reorderReviewedPages` moves it.
     func save(_ page: PageRecord) async throws
+    /// Compares the complete reviewed order in one notebook with `expected`, then assigns its existing slots to
+    /// the IDs in `ordered` and refreshes the derived days in the same operation.
+    func reorderReviewedPages(notebookID: UUID, expected: [PageID], ordered: [PageID]) async throws
     /// Deletes the page with its reader outputs, corrections, line edits, word boxes and line comments.
     /// Day comments stay. The image file stays; remove it with `ImageLibrary.delete`. A missing page does nothing.
     func deletePage(id: PageID) async throws

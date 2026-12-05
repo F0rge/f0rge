@@ -55,12 +55,25 @@ public actor SQLiteStore: PageStore {
         }
     }
 
+    /// A new page takes `page.order`; an existing page keeps its position, which only `reorderReviewedPages` changes.
     public func save(_ page: PageRecord) throws {
-        try upsert("pages", key: ["id"], [
+        try upsert("pages", key: ["id"], keep: ["sort_order"], [
             "id": page.id, "notebook_id": page.notebookID, "sort_order": page.order, "image_file": page.imageFile, "type": page.type.rawValue,
             "status": page.status.rawValue, "transcript": page.transcript, "imported_at": page.importedAt,
             "source_image": page.sourceImage, "quarter_turns": page.quarterTurns, "split_fraction": page.splitFraction, "side": page.side,
         ])
+    }
+
+    public func reorderReviewedPages(notebookID: UUID, expected: [PageID], ordered: [PageID]) throws {
+        try db.transaction {
+            guard try notebooks().contains(where: { $0.id == notebookID }) else { throw PageOrderError.staleOrder }
+            let changes = try ReviewedPageOrder.assignments(in: pages(), notebookID: notebookID, expected: expected, ordered: ordered)
+            guard !changes.isEmpty else { return }
+            for change in changes {
+                try db.run("UPDATE pages SET sort_order = ? WHERE id = ?", [change.order, change.id])
+            }
+            try writeDays(JournalDocument.days(from: pages(), profile: profile()))
+        }
     }
 
     /// Children go by `ON DELETE CASCADE`.
@@ -271,11 +284,14 @@ public actor SQLiteStore: PageStore {
 
     // ponytail: each document is one JSON blob because days are a derived cache rebuilt wholesale; split into columns when something queries inside them.
     public func replaceDays(_ documents: [JournalDocument]) throws {
-        try db.transaction {
-            try db.run("DELETE FROM days")
-            for (i, doc) in documents.enumerated() {
-                try db.run("INSERT INTO days (position, id, document) VALUES (?, ?, ?)", [i, doc.id, try Self.json(doc)])
-            }
+        try db.transaction { try writeDays(documents) }
+    }
+
+    /// Call inside the transaction that changes the records the days are derived from.
+    private func writeDays(_ documents: [JournalDocument]) throws {
+        try db.run("DELETE FROM days")
+        for (i, doc) in documents.enumerated() {
+            try db.run("INSERT INTO days (position, id, document) VALUES (?, ?, ?)", [i, doc.id, try Self.json(doc)])
         }
     }
 
@@ -300,9 +316,10 @@ public actor SQLiteStore: PageStore {
 
     /// INSERT, or UPDATE in place on a key conflict. Unlike INSERT OR REPLACE this keeps the rowid (list order)
     /// and never deletes the row, so re-saving a page does not cascade away its children.
-    private func upsert(_ table: String, key: [String], _ values: KeyValuePairs<String, Any?>) throws {
+    /// `keep`: columns written on insert only.
+    private func upsert(_ table: String, key: [String], keep: [String] = [], _ values: KeyValuePairs<String, Any?>) throws {
         let columns = values.map(\.key)
-        let updates = columns.filter { !key.contains($0) }.map { "\($0) = excluded.\($0)" }
+        let updates = columns.filter { !key.contains($0) && !keep.contains($0) }.map { "\($0) = excluded.\($0)" }
         let sql = """
             INSERT INTO \(table) (\(columns.joined(separator: ", "))) VALUES (\(columns.map { _ in "?" }.joined(separator: ", ")))
             ON CONFLICT (\(key.joined(separator: ", "))) DO UPDATE SET \(updates.joined(separator: ", "))

@@ -8,6 +8,42 @@ import Testing
         ReviewedPage(id: UUID(), type: type, page: ParsedPage(parsing: s, profile: profile))
     }
 
+    /// After a reorder, notebooks can interleave in page order: a page carries on its own notebook's day, never the
+    /// day of the notebook read just before it.
+    @Test func daysRunWithinANotebook() {
+        let a = UUID(), b = UUID()
+        let p = { (s: String, nb: UUID, order: Int) in
+            PageRecord(notebookID: nb, order: order, imageFile: "Images/\(order).jpg", status: .reviewed, transcript: s)
+        }
+        let a1 = p("01/04/2026\n- Planted beans", a, 1)
+        let b1 = p("- Undated sketch notes", b, 2)
+        let a2 = p("  by the fence\n- Watered", a, 3)
+        let b2 = p("05/04/2026\n- Trip", b, 4)
+        let docs = JournalDocument.days(from: [a1, b1, a2, b2], profile: profile)
+        #expect(docs.map(\.kind) == [.day(JournalDate(year: 2026, month: 4, day: 1)), .undated, .day(JournalDate(year: 2026, month: 4, day: 5))])
+        #expect(docs[0].pageIDs == [a1.id, a2.id])
+        #expect(docs[0].text == "- Planted beans by the fence\n- Watered")
+        #expect(docs[1].pageIDs == [b1.id])
+        // Pages that are not reviewed are left out.
+        var waiting = p("02/04/2026\n- x", a, 5)
+        waiting.status = .toReview
+        #expect(JournalDocument.days(from: [a1, waiting], profile: profile).count == 1)
+    }
+
+    /// Where a note on a page line sits in its day: under the entry that line belongs to, a continuation at the top of
+    /// the next page included; nil (the heading) for the heading line.
+    @Test func entryOfALineFollowsReadingOrderAcrossPages() {
+        let p1 = reviewed("01/04/2026\n- Quiet morning\n· Post the parcel")
+        let p2 = reviewed("  to Vela\nx Swept the yard")
+        let day = JournalDocument.assemble([p1, p2])[0]
+        #expect(day.entryIndex(page: p1.id, line: 0) == nil)
+        #expect(day.entryIndex(page: p1.id, line: 1) == 0)
+        #expect(day.entryIndex(page: p1.id, line: 2) == 1)
+        #expect(day.entryIndex(page: p2.id, line: 0) == 1)
+        #expect(day.entryIndex(page: p2.id, line: 1) == 2)
+        #expect(day.entryIndex(page: UUID(), line: 0) == nil)
+    }
+
     @Test func dayAcrossTwoPagesIsOneDayReferencingBoth() {
         let p1 = reviewed("01/04/2026\n- Quiet morning\n02/04/2026\n· Post the parcel\n  to Vela")
         let p2 = reviewed("  before noon\nx Swept the yard\n03/04/2026\n- Rain")

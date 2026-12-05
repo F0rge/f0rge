@@ -79,7 +79,7 @@ enum DebugSnapshot {
             }
             .padding(20).frame(width: 520, alignment: .topLeading)
             VStack(spacing: 12) {
-                if let photo, let box = session.selectedDoubt?.box { Zoom(image: photo, box: box) }
+                if let photo, let box = session.selectedDoubt?.box { Zoom(image: photo, box: box).frame(height: 120) }
                 if let photo {
                     Image(nsImage: photo).resizable().aspectRatio(contentMode: .fit)
                         .overlay { GeometryReader { geo in

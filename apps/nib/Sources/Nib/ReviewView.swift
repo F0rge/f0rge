@@ -96,12 +96,14 @@ struct ReviewToolbar: ToolbarContent {
     }
 }
 
-/// A small separator, then one grey group: the shortcuts menu (Review) and the trailing pane toggle. Grey, never
-/// the accent tint.
+/// A small separator, then one grey group: the shortcuts menu (Review), the page strip toggle (Days) and the trailing
+/// pane toggle. Grey, never the accent tint.
 struct PaneToolbarItems: ToolbarContent {
     @Environment(AppModel.self) private var model
     var pane: String
     var shortcuts = false
+    /// Days: the page strip's toggle too.
+    var strip = false
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
@@ -110,6 +112,12 @@ struct PaneToolbarItems: ToolbarContent {
         .ownBackground()
         ToolbarItemGroup(placement: .primaryAction) {
             if shortcuts { ShortcutsMenu().tint(Primer.fgMuted) }
+            if strip {
+                Button { model.stripShown.toggle() } label: { Image(systemName: "rectangle.bottomthird.inset.filled") }
+                    .tint(Primer.fgMuted)
+                    .help("\(model.stripShown ? "Hide" : "Show") Pages ⌥⌘P")
+                    .accessibilityLabel("\(model.stripShown ? "Hide" : "Show") pages")
+            }
             Button { model.inspectorShown.toggle() } label: { Image(systemName: "sidebar.trailing") }
                 .tint(Primer.fgMuted)
                 .help("\(model.inspectorShown ? "Hide" : "Show") \(pane) ⌥⌘I")
@@ -194,7 +202,6 @@ struct TranscriptLine: View {
     @Bindable var session: ReviewSession
     let index: Int
     @FocusState private var fieldFocused: Bool
-    @FocusState private var commentFocused: Bool
 
     private var line: ParsedLine { session.parsed.lines[index] }
 
@@ -211,10 +218,10 @@ struct TranscriptLine: View {
                     WordsRow(session: session, line: index, font: line.kind == .heading ? Primer.heading : Primer.transcript)
                 }
                 if focused {
-                    Button { model.startComment() } label: { Image(systemName: "text.bubble") }
+                    Button { model.startComment() } label: { Image(systemName: "plus") }
                         .buttonStyle(.primerInvisible)
-                        .help("Add Comment ⇧⌘K")
-                        .accessibilityLabel("Add comment")
+                        .help("Add note ⇧⌘K")
+                        .accessibilityLabel("Add note")
                 }
             }
             .padding(.horizontal, 6)
@@ -225,7 +232,7 @@ struct TranscriptLine: View {
 
             ForEach(model.comments(page: session.page.id, line: index)) { c in
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(c.createdAt, format: .relative(presentation: .named)).font(Primer.small).foregroundStyle(Primer.fgMuted)
+                    Text("My note").font(Primer.small).foregroundStyle(Primer.fgMuted)
                     Text(c.text).font(Primer.body).foregroundStyle(Primer.fgDefault)
                 }
                 .padding(.vertical, 2).padding(.horizontal, 10)
@@ -233,25 +240,26 @@ struct TranscriptLine: View {
                 .frame(maxWidth: 560, alignment: .leading)
                 .padding(.leading, 52).padding(.top, 2).padding(.bottom, 8)
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Comment: \(c.text)")
             }
 
             if session.commentingLine == index {
                 VStack(alignment: .leading, spacing: 4) {
-                    TextField("Add a comment", text: $session.commentDraft, axis: .vertical)
-                        .lineLimit(2...6)
-                        .padding(.vertical, 6)
-                        .primerField(focused: true)
-                        .focused($commentFocused)
-                        .onExitCommand { session.commentingLine = nil; session.commentDraft = "" }
-                        .accessibilityLabel("Comment")
-                    Text("⌘↩ save · esc cancel").font(Primer.small).foregroundStyle(Primer.fgMuted)
+                    NoteTextEditor(text: $session.commentDraft, save: model.saveComment, cancel: cancelNote)
+                    HStack {
+                        Button("Save ⌘↩", action: model.saveComment).buttonStyle(.primerPrimary)
+                            .disabled(session.commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Cancel", action: cancelNote).buttonStyle(.primer)
+                    }
                 }
                 .frame(maxWidth: 560)
                 .padding(.leading, 52).padding(.top, 4).padding(.bottom, 8)
-                .onAppear { commentFocused = true }
             }
         }
+    }
+
+    private func cancelNote() {
+        session.commentingLine = nil
+        session.commentDraft = ""
     }
 
     @ViewBuilder private var mark: some View {
@@ -667,54 +675,66 @@ struct HandwritingStrip: View {
     }
 }
 
-/// The page photo with a box over each open doubt the model grounded, and a magnified view of the selected one.
+/// The page photo fitted to the pane, with a box over each open doubt the model grounded. While a word is open, the
+/// lines around it sit above the photo; the word itself, close up, is in its word box.
 struct PhotoInspector: View {
     @Environment(AppModel.self) private var model
     let session: ReviewSession
 
+    /// The selected word's grounded box (outlined), else its line's crop (not outlined: the line, not a claim
+    /// where the word is).
+    private var context: (box: NormalizedRect, outline: Bool, subject: String)? {
+        if let d = session.selectedDoubt, let box = d.box { return (box, true, d.main) }
+        guard let word = session.word else { return nil }
+        if !session.findingWord, let box = session.wordRect { return (box, true, word.text) }
+        return model.lineCrop(page: session.page.id, line: word.line).map { ($0, false, "line \(word.line + 1)") }
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                if let image = session.photo {
-                    if let d = session.selectedDoubt, let box = d.box {
-                        Zoom(image: image, box: box).accessibilityLabel("Magnified: \(d.main)")
-                    } else if let word = session.word {
-                        if session.findingWord {
-                            ZoomFrame {
-                                HStack(spacing: 6) {
-                                    ProgressView().controlSize(.small)
-                                    Text("Finding on page…").font(Primer.small).foregroundStyle(Primer.fgMuted)
-                                }
-                            }
-                        } else if let box = session.wordRect {
-                            Zoom(image: image, box: box).accessibilityLabel("Magnified: \(word.text)")
-                        } else if let crop = model.lineCrop(page: session.page.id, line: word.line) {
-                            // The line, not a claim where the word is: no outline.
-                            Zoom(image: image, box: crop, outline: false).accessibilityLabel("Magnified: line \(word.line + 1)")
-                        }
-                    }
-                    Image(nsImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .overlay { GeometryReader { geo in boxes(in: geo.size) } }
-                        .accessibilityLabel("Photo of page \(session.page.order)")
-                        .overlay(alignment: .bottomLeading) {
-                            // Bottom-left, and never over a box.
-                            let drawn = session.open.compactMap(\.box) + (session.word == nil ? [] : [session.wordRect].compactMap { $0 })
-                            if !drawn.contains(where: { $0.x < 0.6 && $0.y + $0.height > 0.88 }) {
-                                BoxStatusChip(status: model.boxStatus(session.page.id)).padding(10)
-                            }
-                        }
-                } else if session.imageURL == nil {
-                    StateView(kind: .empty("photo", "No photo"))
-                } else {
-                    StateView(kind: .loading("Loading photo…"))
-                }
+        Group {
+            if let image = session.photo {
+                GeometryReader { geo in photo(image, in: geo.size) }
+                    .padding(ReviewPhotoAspect.padding)
+                    .preference(key: ReviewPhotoAspectKey.self,
+                                value: ReviewPhotoAspect(ratio: image.size.width / max(image.size.height, 1)))
+            } else if session.imageURL == nil {
+                StateView(kind: .empty("photo", "No photo"))
+            } else if session.photoLoaded {
+                StateView(kind: .error("Couldn’t load the page photo.", retry: nil))
+            } else {
+                StateView(kind: .loading("Loading photo…"))
             }
-            .padding(16)
         }
         .background(Primer.canvasDefault)
+    }
+
+    /// The whole page in view, shrunk to leave room for the context strip when a word is open.
+    private func photo(_ image: NSImage, in size: CGSize) -> some View {
+        let context = context
+        let stripHeight = min(size.height * 0.22, 120)
+        let ratio = image.size.width / max(image.size.height, 1)
+        let width = min(size.width, max(0, size.height - (context == nil ? 0 : stripHeight + 12)) * ratio)
+        return VStack(spacing: 12) {
+            if let context {
+                Zoom(image: image, box: context.box, outline: context.outline)
+                    .frame(height: stripHeight)
+                    .accessibilityLabel("Around \(context.subject)")
+            }
+            Image(nsImage: image)
+                .resizable()
+                .frame(width: width, height: width / ratio)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay { boxes(in: CGSize(width: width, height: width / ratio)) }
+                .accessibilityLabel("Photo of page \(session.page.order)")
+                .overlay(alignment: .bottomLeading) {
+                    // Bottom-left, and never over a box.
+                    let drawn = session.open.compactMap(\.box) + (session.word == nil ? [] : [session.wordRect].compactMap { $0 })
+                    if !drawn.contains(where: { $0.x < 0.6 && $0.y + $0.height > 0.88 }) {
+                        BoxStatusChip(status: model.boxStatus(session.page.id)).padding(10)
+                    }
+                }
+        }
+        .frame(width: size.width, height: size.height, alignment: .top)
     }
 
     private func boxes(in size: CGSize) -> some View {
@@ -786,16 +806,58 @@ struct BoxShape: View {
     }
 }
 
-/// A crop of the page around the selected word, magnified, with the word outlined (or a line's crop, not outlined).
+/// The lines around the selected word at reading size, the word outlined (or a line's crop, not outlined). The word
+/// close up is the word box's handwriting strip; this is the context the strip leaves out.
 struct Zoom: View {
     let image: NSImage
     let box: NormalizedRect
     var outline = true
 
     var body: some View {
-        ZoomFrame { PhotoCrop(image: image, box: box, inset: CGSize(width: 50, height: 50), outline: outline) }
+        GeometryReader { geo in crop(in: geo.size) }
+            .background(Primer.canvasSubtle)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Primer.borderDefault))
+            // The magnified photo extends far past the clip; it must not take clicks meant for the photo's word boxes.
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isImage)
+    }
+
+    /// About three lines tall and at most 60 % of the page wide, the box centred unless that runs off the page.
+    private func crop(in size: CGSize) -> some View {
+        let source = image.size
+        let target = CGRect(x: box.x * source.width, y: box.y * source.height,
+                            width: box.width * source.width, height: box.height * source.height)
+            .intersection(CGRect(origin: .zero, size: source))
+        return Color.clear.overlay(alignment: .topLeading) {
+            if !target.isEmpty, size.width > 0, size.height > 0 {
+                let close = min(max(1, size.width - 24) / max(target.width, 1), max(1, size.height - 20) / max(target.height, 1), 3)
+                let scale = min(close * 0.55, size.width / (source.width * 0.60),
+                                size.height / max(target.height * 3.4, source.height * 0.11))
+                let drawn = CGSize(width: source.width * scale, height: source.height * scale)
+                let x = origin(focus: target.midX * scale, length: drawn.width, viewport: size.width)
+                let y = origin(focus: target.midY * scale, length: drawn.height, viewport: size.height)
+                ZStack(alignment: .topLeading) {
+                    Image(nsImage: image).resizable().frame(width: drawn.width, height: drawn.height)
+                        .offset(x: x, y: y)
+                    if outline {
+                        RoundedRectangle(cornerRadius: 4).strokeBorder(Primer.accentFg, lineWidth: 2)
+                            .frame(width: target.width * scale + 8, height: target.height * scale + 8)
+                            .offset(x: x + target.minX * scale - 4, y: y + target.minY * scale - 4)
+                    }
+                }
+            }
+        }
+        .clipped()
+    }
+
+    private func origin(focus: CGFloat, length: CGFloat, viewport: CGFloat) -> CGFloat {
+        if length < viewport { return (viewport - length) / 2 }
+        return (viewport / 2 - focus).clamped(to: (viewport - length)...0)
     }
 }
+
 
 /// `box` of the photo, centred and magnified (up to 3×) to leave `inset` around it; `fade` dims the ink either side.
 struct PhotoCrop: View {
@@ -844,18 +906,5 @@ struct PhotoCrop: View {
             .allowsHitTesting(false)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isImage)
-    }
-}
-
-/// The zoom strip's frame above the photo: the magnified word, or what stands in for it.
-struct ZoomFrame<Content: View>: View {
-    @ViewBuilder var content: Content
-    var body: some View {
-        Color.clear
-            .aspectRatio(1 / 0.57, contentMode: .fit)
-            .overlay { content }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .background(RoundedRectangle(cornerRadius: 10).fill(Primer.canvasSubtle))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Primer.borderDefault))
     }
 }
