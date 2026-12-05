@@ -156,7 +156,11 @@ struct SplitSheet: View {
                                 Rectangle().fill(Primer.accentFg).frame(width: 2).position(x: geo.size.width * split, y: geo.size.height / 2)
                                     .frame(height: geo.size.height)
                                 Color.clear.contentShape(Rectangle())
-                                    .gesture(DragGesture(minimumDistance: 0).onChanged { split = min(max($0.location.x / geo.size.width, 0.1), 0.9) })
+                                    // A zero width while laid out would make NaN, which traps when the spread is cut.
+                                    .gesture(DragGesture(minimumDistance: 0).onChanged {
+                                        guard geo.size.width > 0 else { return }
+                                        split = min(max($0.location.x / geo.size.width, 0.1), 0.9)
+                                    })
                             }
                         }
                 } else {

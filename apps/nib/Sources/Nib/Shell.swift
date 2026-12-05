@@ -349,7 +349,9 @@ struct SidebarActivity {
             progress = p.read < p.total && p.boxes > 0 ? "\(reading) · boxes \(p.boxes)" : reading
             fraction = Double(p.read < p.total ? p.read : p.located) / Double(p.total)
         }
-        status = model.readingWith.map { ("\($0) reading", Primer.accentFg) }
+        // One line per name: both readers can be the same model.
+        var seen = Set<String>()
+        status = model.readingWith.filter { seen.insert($0).inserted }.map { ("\($0) reading", Primer.accentFg) }
         if let placing = model.placingWith {
             // "qwen3-vl:8b-instruct" → "Qwen"
             let name = String(placing.prefix { $0.isLetter }).capitalized

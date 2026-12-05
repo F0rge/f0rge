@@ -106,7 +106,8 @@ extension AppModel {
     /// Cuts both pages of a spread again and reads them afresh. Their readings, corrections, line edits and
     /// word boxes are deleted with the old cut; line comments are kept.
     func adjustSplit(_ id: PageID, to split: Double) {
-        guard let services, canAdjustSplit(id), let page = page(id), let original = page.sourceImage else { return }
+        // `contains` also turns away NaN, which would trap in `PageImaging.split`.
+        guard let services, (0.1...0.9).contains(split), canAdjustSplit(id), let page = page(id), let original = page.sourceImage else { return }
         let spread = spread(of: page), ids = spread.map(\.id)
         let images = services.images, turns = page.quarterTurns
         // Held out of the reading queue while their files are rewritten.
