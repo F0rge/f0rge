@@ -117,6 +117,8 @@ final class AppModel {
     @ObservationIgnored var pendingPhotos: [(item: UUID, url: URL, temporary: Bool)] = []
     /// The photo being cut now.
     var cuttingID: UUID?
+    /// Spread pages whose files Adjust Split is rewriting: nothing else may read, reset or remove them meanwhile.
+    var recutting: Set<PageID> = []
     /// How long each page read this launch took, for the batches' time left.
     var readDurations: [TimeInterval] = []
     var showImporter = false
@@ -888,7 +890,8 @@ final class AppModel {
     /// Import › Remove Page: the page goes with its readings, fixes, line edits, word boxes and line notes, its crop,
     /// and its photo when no other page was cut from it. Not while it is being read.
     func removePage(_ id: PageID) {
-        guard let services, let page = page(id), !queue.contains(where: { $0.id == id && $0.status == .reading }) else { return }
+        guard let services, let page = page(id), !recutting.contains(id),
+              !queue.contains(where: { $0.id == id && $0.status == .reading }) else { return }
         let wasOpen = session?.page.id == id || selectedPageID == id
         if wasOpen { closeSession() }
         if editingPageID == id { editingPageID = nil }
@@ -907,8 +910,9 @@ final class AppModel {
         queue.removeAll { $0.id == id }
         readingRun.remove(id)
         dropEmptyBatches()
-        // Fixes still on the undo stack would bring back rows of a page that is gone.
+        // Fixes and notes still on the undo stack would bring back rows of a page that is gone.
         undoManager?.removeAllActions(withTarget: self)
+        undoManager?.removeAllActions(withTarget: journalUndoTarget)
         let images = services.images, crop = page.imageFile
         let photo = page.sourceImage.flatMap { source in pages.contains { $0.sourceImage == source } ? nil : source }
         write { store in

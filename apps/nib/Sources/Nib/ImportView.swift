@@ -113,7 +113,7 @@ struct BatchSection: View {
                     + Text(" · " + model.batchDetail(batch)).font(Primer.body).foregroundStyle(Primer.fgMuted))
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                if rows.contains(where: { $0.status == .waiting }) {
+                if rows.contains(where: { $0.status == .waiting && !model.recutting.contains($0.id) }) {
                     Button("Read All") { model.readBatch(batch.id) { $0 == .waiting } }.buttonStyle(.primer)
                         .help("Read the pages not read yet (Read on import is off)")
                 }
@@ -152,7 +152,7 @@ struct ImportRow: View {
     @State private var thumbnail: NSImage?
 
     var body: some View {
-        let page = model.page(item.id)
+        let page = model.page(item.id), recut = model.recutting.contains(item.id)
         HStack(spacing: 12) {
             Group {
                 if let thumbnail {
@@ -183,7 +183,7 @@ struct ImportRow: View {
 
             Group {
                 switch item.status {
-                case .waiting: Button("Read") { model.retry(item.id) }.buttonStyle(.primer)
+                case .waiting where !recut: Button("Read") { model.retry(item.id) }.buttonStyle(.primer)
                 case .offline, .failed: Button("Retry") { model.retry(item.id) }.buttonStyle(.primer)
                 case .importFailed: Button("Dismiss") { model.dismissItem(item.id) }.buttonStyle(.primer)
                 case .ready where page?.status == .toReview: Button("Review") { review() }.buttonStyle(.primer)
@@ -224,6 +224,8 @@ struct ImportRow: View {
             Text("Couldn't import").foregroundStyle(Primer.dangerFg).help(message)
         case .queued:
             Text(ahead.map { $0 == 0 ? "Next" : "Waiting · \($0) ahead" } ?? "Waiting").foregroundStyle(Primer.fgMuted)
+        case .waiting where model.recutting.contains(item.id):
+            Text("Cutting again…").foregroundStyle(Primer.fgMuted)
         case .waiting:
             Text("Not read").foregroundStyle(Primer.fgMuted).help("Read on import is off")
         case .reading:
@@ -258,6 +260,7 @@ struct ImportRow: View {
 
     /// 0 Prepare, 1 Read, 2 Place words, 3 all done.
     private func step(_ page: PageRecord?) -> Int {
+        if model.recutting.contains(item.id) { return 0 }
         switch item.status {
         case .preparing, .importFailed: return 0
         case .queued, .waiting, .reading, .offline, .failed: return 1
@@ -279,14 +282,15 @@ struct ImportRow: View {
         if let page {
             if page.status == .toReview { Button("Review") { review() } }
             switch item.status {
-            case .waiting: Button("Read") { model.retry(item.id) }
+            case .waiting where !model.recutting.contains(item.id): Button("Read") { model.retry(item.id) }
             case .failed, .offline: Button("Retry") { model.retry(item.id) }
             default: EmptyView()
             }
             if model.canReadAgain(page.id) { Button("Read Again…") { confirm = .readAgain(page.id) } }
             if model.canAdjustSplit(page.id) { Button("Adjust Split…") { model.splitPageID = page.id } }
             Divider()
-            Button("Remove Page…", role: .destructive) { confirm = .remove(page.id) }.disabled(item.status == .reading)
+            Button("Remove Page…", role: .destructive) { confirm = .remove(page.id) }
+                .disabled(item.status == .reading || model.recutting.contains(page.id))
         } else if item.status.importFailed {
             Button("Dismiss") { model.dismissItem(item.id) }
         }

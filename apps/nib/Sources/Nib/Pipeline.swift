@@ -88,7 +88,8 @@ extension AppModel {
     /// Copies, straightens and splits one photo into pages of its batch's notebook; its row becomes their rows, queued.
     /// A photo that fails keeps its row with the reason.
     private func importPhoto(_ item: UUID, _ url: URL) async {
-        guard let services, let row = queue.first(where: { $0.id == item }) else { return }
+        guard let row = queue.first(where: { $0.id == item }) else { return }
+        guard let services else { return setItem(item, .importFailed("The library isn't open.")) }
         let notebook = batches.first { $0.id == row.batchID }?.notebookID ?? currentNotebookID
         let images = services.images, keep = keepOriginals
         do {
@@ -134,7 +135,7 @@ extension AppModel {
         guard let page = page(id) else { return false }
         let spread = spread(of: page)
         return spread.count == 2 && !spread.contains { p in
-            p.status == .reviewed || queue.contains { $0.id == p.id && $0.status == .reading }
+            p.status == .reviewed || recutting.contains(p.id) || queue.contains { $0.id == p.id && $0.status == .reading }
         }
     }
 
@@ -148,11 +149,13 @@ extension AppModel {
         // Held out of the reading queue while their files are rewritten.
         let held = queue.filter { ids.contains($0.id) }.map { ($0.id, $0.status) }
         for i in queue.indices where ids.contains(queue[i].id) { queue[i].status = .waiting }
+        recutting.formUnion(ids)
         if let open = session?.page.id, ids.contains(open) {
             closeSession()
             select(page: reviewPages.first { !ids.contains($0.id) }?.id)
         }
         Task {
+            defer { recutting.subtract(ids) }
             do {
                 try await Task.detached { try PhotoImport.resplit(original: original, quarterTurns: turns, split: split, library: images) }.value
             } catch {
@@ -160,18 +163,20 @@ extension AppModel {
                 self.error = Self.message(error)
                 return
             }
-            for var p in spread {
+            // Fresh copies: a page removed meanwhile must not come back.
+            let current = spread.compactMap { self.page($0.id) }
+            for var p in current {
                 p.splitFraction = split
                 reset(p)
             }
-            enqueue(spread, read: readOnImport)
+            enqueue(current, read: readOnImport)
             log.info("Split adjusted to \(String(format: "%.3f", split), privacy: .public)")
         }
     }
 
     /// A page not reviewed yet can be read again while it is not being read.
     func canReadAgain(_ id: PageID) -> Bool {
-        page(id)?.status == .toReview && !queue.contains { $0.id == id && $0.status == .reading }
+        page(id)?.status == .toReview && !recutting.contains(id) && !queue.contains { $0.id == id && $0.status == .reading }
     }
 
     /// Import › Read Again: drops the page's reading and what was made from it, and reads it afresh.
@@ -241,7 +246,7 @@ extension AppModel {
     }
 
     func retry(_ id: ImportItem.ID) {
-        guard let i = queue.firstIndex(where: { $0.id == id }) else { return }
+        guard !recutting.contains(id), let i = queue.firstIndex(where: { $0.id == id }) else { return }
         queue[i].status = .queued
         pump()
     }
@@ -253,7 +258,7 @@ extension AppModel {
 
     /// Read All (`which` = not read) and Retry Failed for one batch.
     func readBatch(_ id: UUID, where which: (ImportItem.Status) -> Bool) {
-        for i in queue.indices where queue[i].batchID == id && which(queue[i].status) { queue[i].status = .queued }
+        for i in queue.indices where queue[i].batchID == id && which(queue[i].status) && !recutting.contains(queue[i].id) { queue[i].status = .queued }
         pump()
     }
 
