@@ -71,8 +71,8 @@ public struct WordLocator: BoxLocator {
 
     /// A box per transcript line the model found, keyed by line. One call boxes every line (most pages, ~20 s); on a
     /// dense page the model instead fits an even grid that drifts a line every few lines (4 of 6 failing real pages
-    /// collapsed, 2 ran past the page bottom), so a refused reply is followed by one grounding call per line (the page and
-    /// transcript are a cached prefix: ~1.3 s a line). Lines out of reading order are dropped: no anchor rather than a
+    /// collapsed, 2 ran past the page bottom), or answers `[]` for most lines (3 real pages: every line), so a refused reply
+    /// is followed by one grounding call per line (the page and transcript are a cached prefix: ~1.3 s a line). Lines out of reading order are dropped: no anchor rather than a
     /// wrong one. Empty when nothing could be boxed.
     func lineBoxes(_ page: ParsedPage, _ cg: CGImage) async throws -> [Int: NormalizedRect] {
         let jpeg = try Self.jpeg(cg, maxEdge: Self.pageEdge)
@@ -186,6 +186,8 @@ public struct WordLocator: BoxLocator {
         case invalid(Int)
         /// Boxes stacked at even steps on one x-range (`collapsed`).
         case collapsed
+        /// Under half the lines boxed; the rest `[]`.
+        case sparse(found: Int, of: Int)
 
         var description: String {
             switch self {
@@ -194,12 +196,13 @@ public struct WordLocator: BoxLocator {
             case let .missing(n): "line \(n) missing"
             case let .invalid(n): "line \(n) box invalid"
             case .collapsed: "collapsed grid"
+            case let .sparse(found, of): "\(found) of \(of) lines found"
             }
         }
     }
 
     /// Line boxes from a keyed `{"1": [...]}` or native `[{"bbox_2d": [...], "label": "1"}]` reply, normalized to the page.
-    /// nil unless it has exactly the keys 1...count, each `[]` or a valid box, and is not collapsed.
+    /// nil unless it has exactly the keys 1...count, each `[]` or a valid box, boxes at least half the lines and is not collapsed.
     static func parseLines(_ reply: String, count: Int) -> [NormalizedRect?]? { try? checkLines(reply, count: count).get() }
 
     /// `parseLines` with the reason a reply was refused.
@@ -222,6 +225,8 @@ public struct WordLocator: BoxLocator {
             boxes.append(box)
         }
         let found = boxes.compactMap { $0 }
+        // A dense page can come back with the right keys and every value `[]`; at temperature 0 it would every launch.
+        guard found.count * 2 >= count else { return .failure(.sparse(found: found.count, of: count)) }
         guard !collapsed(found) else { return .failure(.collapsed) }
         return .success(boxes.map { $0.map { mapped($0, from: NormalizedRect(x: 0, y: 0, width: 1, height: 1)) } })
     }
