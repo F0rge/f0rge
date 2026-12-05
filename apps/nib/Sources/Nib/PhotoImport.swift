@@ -19,6 +19,10 @@ enum PhotoImport {
     /// Copies the photo into the library, turns it upright and cuts a spread into two pages
     /// (`Images/<photo>-1.jpg`, `-2.jpg`) at full resolution.
     static func run(_ source: URL, library: ImageLibrary, keepOriginal: Bool) throws -> Result {
+        // Header only: a file that is no photo is turned away by its own name, before it is copied.
+        guard let header = CGImageSourceCreateWithURL(source as CFURL, nil), CGImageSourceCopyPropertiesAtIndex(header, 0, nil) != nil else {
+            throw ReaderFailure("Not a photo Nib can open.")
+        }
         let original = try library.importFile(source)
         do {
             let image = try PageImaging.load(try library.url(for: original))

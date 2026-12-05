@@ -13,35 +13,69 @@ extension AppModel {
 
     // MARK: Import
 
-    /// Folders, photos and drops. `temporary` files are deleted once copied into the library.
-    func importFiles(_ urls: [URL], temporary: Bool = false) {
-        log.info("Importing \(urls.count) item(s)")
-        let photos = urls.flatMap { url -> [URL] in
+    /// Folders, photos and drops as one batch into `notebook`, else Import's notebook, captured now. Items go in by
+    /// file name, a folder's photos in its place. `temporary` files are deleted once copied into the library. One loop
+    /// cuts the photos of every batch one at a time, in the order they came.
+    func importFiles(_ urls: [URL], temporary: Bool = false, into notebook: UUID? = nil) {
+        func byName(_ a: URL, _ b: URL) -> Bool { a.lastPathComponent.localizedStandardCompare(b.lastPathComponent) == .orderedAscending }
+        let photos = urls.sorted(by: byName).flatMap { url -> [URL] in
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
                 let files = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []
-                return files.filter(Self.isImage).sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+                return files.filter(Self.isImage).sorted(by: byName)
             }
             return Self.isImage(url) ? [url] : []
         }
+        log.info("Importing \(photos.count) photo(s)")
         guard !photos.isEmpty else { return }
-        importing += photos.count
+        let batch = ImportBatch(notebookID: notebook ?? currentNotebookID, started: Date(), photos: photos.count)
+        batches.append(batch)
+        for url in photos {
+            let item = ImportItem(id: UUID(), status: .preparing, batchID: batch.id, file: url.lastPathComponent)
+            queue.append(item)
+            pendingPhotos.append((item.id, url, temporary))
+        }
+        guard cuttingID == nil else { return }
+        cuttingID = pendingPhotos.first?.item
         Task {
-            for url in photos {
-                await importPhoto(url)
-                importing -= 1
-                if temporary { try? FileManager.default.removeItem(at: url) }
+            while !pendingPhotos.isEmpty {
+                let next = pendingPhotos.removeFirst()
+                cuttingID = next.item
+                await importPhoto(next.item, next.url)
+                if next.temporary { try? FileManager.default.removeItem(at: next.url) }
             }
+            cuttingID = nil
         }
     }
 
-    /// Continuity Camera and dragged image data.
-    func importImageData(_ data: Data, type: UTType) {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "NibIncoming", directoryHint: .isDirectory)
-        let url = folder.appending(path: "\(UUID().uuidString).\(type.preferredFilenameExtension ?? "jpg")")
+    /// Continuity Camera: the photos delivered together are one batch into Import's notebook, and Import opens.
+    func importProviders(_ providers: [NSItemProvider]) {
+        section = .importer
+        Task {
+            var photos: [(Data, UTType)] = []
+            for provider in providers {
+                let type = provider.registeredContentTypes.first { $0.conforms(to: .image) } ?? .jpeg
+                // @Sendable: the provider calls back off the main thread, so the closure must not be main-actor isolated.
+                let data = await withCheckedContinuation { (done: CheckedContinuation<Data?, Never>) in
+                    _ = provider.loadDataRepresentation(for: type) { @Sendable data, _ in done.resume(returning: data) }
+                }
+                if let data { photos.append((data, type)) }
+            }
+            importImageData(photos)
+        }
+    }
+
+    /// Image data (Continuity Camera) written to temporary files, then imported as one batch.
+    func importImageData(_ photos: [(data: Data, type: UTType)]) {
+        guard !photos.isEmpty else { return }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "NibIncoming/\(UUID().uuidString)", directoryHint: .isDirectory)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try data.write(to: url)
-            importFiles([url], temporary: true)
+            let urls = try photos.enumerated().map { i, photo in
+                let url = folder.appending(path: "iPhone photo \(i + 1).\(photo.type.preferredFilenameExtension ?? "jpg")")
+                try photo.data.write(to: url)
+                return url
+            }
+            importFiles(urls, temporary: true)
         } catch {
             self.error = Self.message(error)
         }
@@ -51,16 +85,18 @@ extension AppModel {
         UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
     }
 
-    /// Copies, straightens and splits one photo into pages of the current notebook, then queues them.
-    private func importPhoto(_ url: URL) async {
-        guard let services else { return }
+    /// Copies, straightens and splits one photo into pages of its batch's notebook; its row becomes their rows, queued.
+    /// A photo that fails keeps its row with the reason.
+    private func importPhoto(_ item: UUID, _ url: URL) async {
+        guard let services, let row = queue.first(where: { $0.id == item }) else { return }
+        let notebook = batches.first { $0.id == row.batchID }?.notebookID ?? currentNotebookID
         let images = services.images, keep = keepOriginals
         do {
             let result = try await Task.detached { try PhotoImport.run(url, library: images, keepOriginal: keep) }.value
             var order = pages.map(\.order).max() ?? 0
             let new = result.pages.enumerated().map { i, file in
                 order += 1
-                return PageRecord(notebookID: currentNotebookID, order: order, imageFile: file, sourceImage: result.original,
+                return PageRecord(notebookID: notebook, order: order, imageFile: file, sourceImage: result.original,
                                   quarterTurns: result.quarterTurns, splitFraction: result.split, side: result.split == nil ? nil : i)
             }
             pages += new
@@ -78,13 +114,12 @@ extension AppModel {
                 throw error
             }
             log.info("Imported a photo as \(new.count) page(s), split: \(result.split.map { String(format: "%.3f", $0) } ?? "none", privacy: .public)")
-            for page in new.reversed() {
-                queue.insert(ImportItem(id: page.id, status: readOnImport ? .queued : .waiting), at: 0)
-            }
+            let rows = new.map { ImportItem(id: $0.id, status: readOnImport ? .queued : .waiting, batchID: row.batchID, file: row.file) }
+            if let i = queue.firstIndex(where: { $0.id == item }) { queue.replaceSubrange(i...i, with: rows) } else { queue += rows }
             pump()
         } catch {
             log.error("Import failed: \(Self.message(error), privacy: .private)")
-            self.error = "\(url.lastPathComponent): \(Self.message(error))"
+            setItem(item, .importFailed(Self.message(error)))
         }
     }
 
@@ -94,11 +129,11 @@ extension AppModel {
         return pages.filter { $0.sourceImage == source }.sorted { ($0.side ?? 0) < ($1.side ?? 0) }
     }
 
-    /// A spread whose original is kept can be cut again while none of its pages is reading or reviewed.
+    /// A spread whose original is kept can be cut again while both its pages are there and none is reading or reviewed.
     func canAdjustSplit(_ id: PageID) -> Bool {
         guard let page = page(id) else { return false }
         let spread = spread(of: page)
-        return !spread.isEmpty && !spread.contains { p in
+        return spread.count == 2 && !spread.contains { p in
             p.status == .reviewed || queue.contains { $0.id == p.id && $0.status == .reading }
         }
     }
@@ -126,42 +161,81 @@ extension AppModel {
                 return
             }
             for var p in spread {
-                p.status = .queued
-                p.transcript = nil
                 p.splitFraction = split
-                let lineComments = comments.filter { if case let .line(page, _) = $0.anchor { page == p.id } else { false } }
-                outputs[p.id] = []
-                boxCache[p.id] = nil
-                boxesTried.remove(p.id)
-                boxesFailed.remove(p.id)
-                wordRects[p.id] = nil
-                markRects[p.id] = nil
-                marksTried[p.id] = nil
-                corrections.removeAll { $0.pageID == p.id }
-                if let i = pages.firstIndex(where: { $0.id == p.id }) { pages[i] = p }
-                let saved = p
-                write { store in
-                    try await store.deletePage(id: saved.id)
-                    try await store.save(saved)
-                    for c in lineComments { try await store.save(c) }
-                }
-                if let i = queue.firstIndex(where: { $0.id == p.id }) {
-                    queue[i].revision += 1
-                    queue[i].status = readOnImport ? .queued : .waiting
-                } else {
-                    queue.insert(ImportItem(id: p.id, status: readOnImport ? .queued : .waiting), at: 0)
-                }
+                reset(p)
             }
+            enqueue(spread, read: readOnImport)
             log.info("Split adjusted to \(String(format: "%.3f", split), privacy: .public)")
-            refreshDerived()
-            pump()
         }
     }
 
-    /// Unread pages from an earlier launch go back on the queue.
+    /// A page not reviewed yet can be read again while it is not being read.
+    func canReadAgain(_ id: PageID) -> Bool {
+        page(id)?.status == .toReview && !queue.contains { $0.id == id && $0.status == .reading }
+    }
+
+    /// Import › Read Again: drops the page's reading and what was made from it, and reads it afresh.
+    func readAgain(_ id: PageID) {
+        guard canReadAgain(id), let page = page(id) else { return }
+        if session?.page.id == id {
+            closeSession()
+            select(page: reviewPages.first { $0.id != id }?.id)
+        }
+        reset(page)
+        enqueue([page], read: true)
+    }
+
+    /// Back to unread: its readings, corrections, line edits and word boxes are deleted (line notes are kept).
+    private func reset(_ page: PageRecord) {
+        var p = page
+        p.status = .queued
+        p.transcript = nil
+        let lineComments = comments.filter { if case let .line(page, _) = $0.anchor { page == p.id } else { false } }
+        outputs[p.id] = []
+        boxCache[p.id] = nil
+        boxQueue.removeAll { $0 == p.id }
+        boxesTried.remove(p.id)
+        boxesFailed.remove(p.id)
+        wordRects[p.id] = nil
+        markRects[p.id] = nil
+        marksTried[p.id] = nil
+        corrections.removeAll { $0.pageID == p.id }
+        undoManager?.removeAllActions(withTarget: self) // its fixes are gone
+        if let i = pages.firstIndex(where: { $0.id == p.id }) { pages[i] = p }
+        let saved = p
+        write { store in
+            try await store.deletePage(id: saved.id)
+            try await store.save(saved)
+            for c in lineComments { try await store.save(c) }
+        }
+        refreshDerived()
+    }
+
+    /// Puts pages back in line on Import: on their rows, else in a new batch.
+    private func enqueue(_ pages: [PageRecord], read: Bool) {
+        let status: ImportItem.Status = read ? .queued : .waiting
+        var batch: ImportBatch?
+        for p in pages {
+            if let i = queue.firstIndex(where: { $0.id == p.id }) {
+                queue[i].revision += 1
+                queue[i].status = status
+            } else {
+                if batch == nil { batch = ImportBatch(notebookID: p.notebookID, started: Date()) }
+                queue.append(ImportItem(id: p.id, status: status, batchID: batch!.id))
+            }
+        }
+        if let batch { batches.append(batch) }
+        pump()
+    }
+
+    /// Unread pages from an earlier launch go back on Import, as an "Earlier import" batch per notebook.
     func requeue() {
-        for page in pages where page.status == .queued && !queue.contains(where: { $0.id == page.id }) {
-            queue.append(ImportItem(id: page.id, status: readOnImport ? .queued : .waiting))
+        let left = pages.filter { p in p.status == .queued && !queue.contains { $0.id == p.id } }
+        for notebook in notebooks.reversed() where left.contains(where: { $0.notebookID == notebook.id }) {
+            let batch = ImportBatch(notebookID: notebook.id)
+            batches.insert(batch, at: 0)
+            let rows = left.filter { $0.notebookID == notebook.id }.map { ImportItem(id: $0.id, status: readOnImport ? .queued : .waiting, batchID: batch.id) }
+            queue.insert(contentsOf: rows, at: 0)
         }
         pump()
     }
@@ -177,12 +251,30 @@ extension AppModel {
         pump()
     }
 
+    /// Read All (`which` = not read) and Retry Failed for one batch.
+    func readBatch(_ id: UUID, where which: (ImportItem.Status) -> Bool) {
+        for i in queue.indices where queue[i].batchID == id && which(queue[i].status) { queue[i].status = .queued }
+        pump()
+    }
+
+    /// Clear: the batch's rows go; their pages stay.
+    func clearBatch(_ id: UUID) {
+        queue.removeAll { $0.batchID == id }
+        batches.removeAll { $0.id == id }
+    }
+
+    /// Dismiss: a photo that could not be imported.
+    func dismissItem(_ id: UUID) {
+        queue.removeAll { $0.id == id }
+        dropEmptyBatches()
+    }
+
     // MARK: Reading
 
     /// Reads queued pages one at a time, in journal order, after probing which readers are available.
     func pump() {
-        if readingProgress == nil { batch = [] }
-        batch.formUnion(queue.filter { $0.status == .queued }.map(\.id))
+        if readingProgress == nil { readingRun = [] }
+        readingRun.formUnion(queue.filter { $0.status == .queued }.map(\.id))
         guard !pumping else { return }
         pumping = true
         Task {
@@ -194,8 +286,10 @@ extension AppModel {
         }
     }
 
-    private func setItem(_ id: PageID, _ status: ImportItem.Status) {
-        if let i = queue.firstIndex(where: { $0.id == id }) { queue[i].status = status }
+    private func setItem(_ id: UUID, _ status: ImportItem.Status) {
+        guard let i = queue.firstIndex(where: { $0.id == id }) else { return }
+        queue[i].status = status
+        if status == .reading { queue[i].started = Date() }
     }
 
     /// Both readers at once, then doubts and word boxes. A reader that turns out offline is marked so and the page
@@ -262,6 +356,7 @@ extension AppModel {
 
             current.status = .toReview
             replace(current)
+            if let started = queue.first(where: { $0.id == id })?.started { readDurations.append(Date().timeIntervalSince(started)) }
             setItem(id, .ready)
             if selectedPageID == nil { select(page: id) }
             // Reviewable now; the boxes show when located.
@@ -446,16 +541,17 @@ extension AppModel {
         return page.status == .toReview || boxQueue.contains(id) ? .pending(done: 0, total: 0) : nil
     }
 
-    /// The Import batch for the sidebar: pages read of those queued since the readers were last idle, how many of them
+    /// The reading run for the sidebar: pages done of those queued since the readers were last idle, how many of them
     /// have their boxes located, and how many doubt boxes they got. nil when idle.
     var readingProgress: ReadingProgress? {
-        guard !batch.isEmpty else { return nil }
-        let reading = queue.contains { batch.contains($0.id) && ($0.status == .queued || $0.status == .reading || $0.status.isOffline) }
-        let boxing = locating.map { batch.contains($0.id) } == true || boxQueue.contains(where: batch.contains)
-        guard reading || boxing else { return nil }
-        let read = queue.count { batch.contains($0.id) && $0.status == .ready }
-        let boxed = batch.compactMap { boxCache[$0] }.filter { !$0.lines.isEmpty }
-        return ReadingProgress(read: read, total: batch.count, located: boxed.count, boxes: boxed.reduce(0) { $0 + $1.words.count })
+        guard !readingRun.isEmpty else { return nil }
+        let inLine = queue.count { readingRun.contains($0.id) && ($0.status == .queued || $0.status == .reading || $0.status.isOffline) }
+        let boxing = locating.map { readingRun.contains($0.id) } == true || boxQueue.contains(where: readingRun.contains)
+        guard inLine > 0 || boxing else { return nil }
+        let boxed = readingRun.compactMap { boxCache[$0] }.filter { !$0.lines.isEmpty }
+        // Done = out of line: read, failed, or its row cleared or removed, so the count always reaches the total.
+        return ReadingProgress(read: readingRun.count - inLine, total: readingRun.count, located: boxed.count,
+                               boxes: boxed.reduce(0) { $0 + $1.words.count })
     }
 
     /// The grounding model's name while it places boxes (the pipeline or a clicked word); nil when idle or Off.
@@ -653,6 +749,7 @@ enum BoxStatus: Equatable {
 
 /// The current Import batch (`AppModel.readingProgress`).
 struct ReadingProgress: Equatable {
+    /// Pages out of line: read, failed, or no longer on Import.
     var read: Int
     var total: Int
     /// Pages of the batch with their boxes located.

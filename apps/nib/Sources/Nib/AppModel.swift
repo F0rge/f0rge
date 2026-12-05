@@ -29,15 +29,32 @@ enum Section: Hashable {
 
 enum SettingsTab: String, CaseIterable { case readers = "Readers", journal = "Journal", storage = "Storage" }
 
-/// One page moving through Import and reading.
+/// One Import row: a photo waiting to be cut into pages, or one page moving through reading.
 struct ImportItem: Identifiable {
-    /// `offline`: no reader is available; the page waits for one.
-    enum Status: Equatable { case queued, reading, ready, waiting, failed(String), offline }
+    /// `preparing`: a photo not cut yet; `importFailed`: one that could not be. `waiting`: not read (Read on import is
+    /// off). `offline`: no reader is available; the page waits for one.
+    enum Status: Equatable { case preparing, importFailed(String), queued, reading, ready, waiting, failed(String), offline }
 
-    let id: PageID
+    /// The page; for a photo not cut yet, the row's own id.
+    let id: UUID
     var status: Status
+    let batchID: UUID
+    /// The photo's file name, for photos imported this launch.
+    var file: String?
+    /// When reading started, for the elapsed time.
+    var started: Date?
     /// Bumped when the page image is cut again, so thumbnails reload.
     var revision = 0
+}
+
+/// One import (a drop, Choose Photos, iPhone photos, a launch import) into one notebook, or the pages a past launch
+/// left unread (`started` nil).
+struct ImportBatch: Identifiable {
+    let id = UUID()
+    let notebookID: UUID
+    var started: Date?
+    /// Photos in the import; 0 when it is made of pages (left unread, or cut again).
+    var photos = 0
 }
 
 /// Reader accounts in Settings › Readers.
@@ -92,8 +109,16 @@ final class AppModel {
     // Readers and import
     var accounts: [Account: ReaderStatus] = [:]
     var ollamaModels: [(name: String, size: Int64)] = []
+    /// Import's rows, oldest batch first.
     var queue: [ImportItem] = []
-    var importing = 0
+    /// Oldest first.
+    var batches: [ImportBatch] = []
+    /// Photos waiting to be cut, in import order: one loop cuts them one at a time (`importFiles`).
+    @ObservationIgnored var pendingPhotos: [(item: UUID, url: URL, temporary: Bool)] = []
+    /// The photo being cut now.
+    var cuttingID: UUID?
+    /// How long each page read this launch took, for the batches' time left.
+    var readDurations: [TimeInterval] = []
     var showImporter = false
     var pumping = false
     var retryScheduled = false
@@ -138,7 +163,7 @@ final class AppModel {
     /// Names of the readers reading a page now ("Claude"); empty when none is.
     var readingWith: [String] = []
     /// Pages queued for reading since the readers and the box queue were last idle (`readingProgress`).
-    var batch: Set<PageID> = []
+    var readingRun: Set<PageID> = []
 
     // Days and Glossary
     var selectedDayID: String?
@@ -308,17 +333,24 @@ final class AppModel {
         UserDefaults.standard.set(id.uuidString, forKey: "notebook")
     }
 
-    /// New pages go into the new notebook.
-    func createNotebook(_ name: String) {
+    /// `target`: new pages go into it (Import's notebook menu); otherwise it opens (the sidebar's +).
+    func createNotebook(_ name: String, target: Bool) {
         let name = name.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty, let store = services?.store else { return }
         Task {
             do {
                 let notebook = try await store.createNotebook(name: name)
                 notebooks.append(notebook)
-                setNotebook(notebook.id)
+                if target { setNotebook(notebook.id) } else { section = .notebook(notebook) }
             } catch { self.error = Self.message(error) }
         }
+    }
+
+    /// Add Pages (sidebar, ⌘O): opens Import, aimed at the notebook on show; ⌘O also opens the file chooser.
+    func addPages(choosing: Bool = false) {
+        if case let .notebook(notebook) = section { setNotebook(notebook.id) }
+        section = .importer
+        if choosing { showImporter = true }
     }
 
     func notebookName(_ page: PageRecord) -> String? {
@@ -853,6 +885,47 @@ final class AppModel {
         Task { await openPage(id) }
     }
 
+    /// Import › Remove Page: the page goes with its readings, fixes, line edits, word boxes and line notes, its crop,
+    /// and its photo when no other page was cut from it. Not while it is being read.
+    func removePage(_ id: PageID) {
+        guard let services, let page = page(id), !queue.contains(where: { $0.id == id && $0.status == .reading }) else { return }
+        let wasOpen = session?.page.id == id || selectedPageID == id
+        if wasOpen { closeSession() }
+        if editingPageID == id { editingPageID = nil }
+        if journalPageID == id { journalPageID = nil }
+        pages.removeAll { $0.id == id }
+        outputs[id] = nil
+        corrections.removeAll { $0.pageID == id }
+        comments.removeAll { if case let .line(p, _) = $0.anchor { p == id } else { false } }
+        boxCache[id] = nil
+        boxQueue.removeAll { $0 == id }
+        boxesTried.remove(id)
+        boxesFailed.remove(id)
+        wordRects[id] = nil
+        markRects[id] = nil
+        marksTried[id] = nil
+        queue.removeAll { $0.id == id }
+        readingRun.remove(id)
+        dropEmptyBatches()
+        // Fixes still on the undo stack would bring back rows of a page that is gone.
+        undoManager?.removeAllActions(withTarget: self)
+        let images = services.images, crop = page.imageFile
+        let photo = page.sourceImage.flatMap { source in pages.contains { $0.sourceImage == source } ? nil : source }
+        write { store in
+            try await store.deletePage(id: id)
+            try? images.delete(crop)
+            if let photo { try? images.delete(photo) }
+        }
+        if page.status == .reviewed { rebuildDays() } else { refreshDerived() }
+        if wasOpen { select(page: reviewPages.first?.id) }
+        log.info("Removed a page")
+    }
+
+    /// Batches whose rows were all cleared, dismissed or removed.
+    func dropEmptyBatches() {
+        batches.removeAll { b in !queue.contains { $0.batchID == b.id } }
+    }
+
     // MARK: Glossary
 
     /// Adds the suggestion's misreads to the entry for its term (new or existing) with these settings, and selects it.
@@ -1120,6 +1193,8 @@ final class AppModel {
 
 extension ImportItem.Status {
     var isOffline: Bool { if case .offline = self { true } else { false } }
+    var isFailed: Bool { if case .failed = self { true } else { false } }
+    var importFailed: Bool { if case .importFailed = self { true } else { false } }
 }
 
 /// The New/Edit Signifier sheet's form.

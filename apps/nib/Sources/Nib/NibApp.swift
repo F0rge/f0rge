@@ -16,7 +16,7 @@ struct NibApp: App {
         .commands {
             ImportFromDevicesCommands()
             CommandGroup(replacing: .newItem) {
-                Button("Add Pages…") { model.section = .importer }
+                Button("Add Pages…") { model.addPages(choosing: true) }
                     .keyboardShortcut("o")
             }
             CommandGroup(after: .sidebar) {
