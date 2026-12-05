@@ -116,30 +116,73 @@ enum Sample {
             """),
     ]
 
+    /// `-NibDemo import`'s incoming photos, in file-name order; the pair at 103 is drawn as one two-page spread.
     static let importPages: [Page] = [
-        Page(number: 15, truth: """
+        Page(number: 101, truth: """
             16/11/2026
             · Sort the seed tins by month
             - Odile liked the Lantern cover
             x Mend the bird feeder
             """, main: "", second: nil),
-        Page(number: 16, truth: """
+        Page(number: 102, truth: """
             17/11/2026
             · Prune the apple tree
             x Pay the allotment fee
             - Rain all afternoon
             """, main: "", second: nil),
+        Page(number: 103, truth: """
+            18/11/2026
+            · Sweep the shed
+            - Bruno lent me a ladder
+            """, main: "", second: nil),
+        Page(number: 103, truth: """
+            19/11/2026
+            x Repot the chillies
+            · Label the jam jars
+            """, main: "", second: nil),
+        Page(number: 104, truth: """
+            20/11/2026
+            · Oil the garden bench
+            - Tomas brought pears
+            """, main: "", second: nil),
+        Page(number: 105, truth: """
+            21/11/2026
+            x Clear the gutters
+            △ Long walk, cold wind
+            """, main: "", second: nil),
+    ]
+
+    /// A second notebook for `-NibDemo import`: two reviewed pages and one left unread by an earlier launch.
+    static let pocketPages: [Page] = [
+        Page(number: 1, truth: """
+            03/11/2026
+            · Measure the shed door
+            - Ines found the spare hinge
+            """, main: "", reviewed: true),
+        Page(number: 2, truth: """
+            06/11/2026
+            x Buy wood glue
+            · Sketch the bench repair
+            """, main: "", reviewed: true),
+        Page(number: 3, truth: """
+            09/11/2026
+            · Ask Tomas about the trailer
+            """, main: ""),
     ]
 
     static let genericMain = """
         18/11/2026
         · Sweep the shed
         - Bruno lent me a ladder
+        x Pick up the seed order
+        · Water the beans
         """
     static let genericSecond = """
         18/11/2026
-        · Sweep the shed
+        · Sweep the shad
         - Bruno sent me a ladder
+        x Pick up the seed ordure
+        · Water the beans
         """
 
     static let glossary: [GlossaryEntry] = [
@@ -187,6 +230,38 @@ enum Sample {
 
         try await store.replaceDays(JournalDocument.days(from: store.pages(), profile: profile))
         return boxes
+    }
+}
+
+extension Sample {
+    /// `-NibDemo import`: a second notebook with its own pages, then the incoming photos (one spread, one broken
+    /// file), returned in the order they are dropped.
+    static func seedImport(_ store: some PageStore, location: LibraryLocation) async throws -> [URL] {
+        let profile = try await store.profile()
+        let pocket = try await store.createNotebook(name: "Pocket Notebook")
+        let first = (try await store.pages().map(\.order).max() ?? 0) + 1
+        for (i, page) in pocketPages.enumerated() {
+            let file = "Images/pocket-\(page.number).png"
+            _ = try PlaceholderPage.render(page.truth, to: location.folder.appending(path: file), seed: 70 + i)
+            try await store.save(PageRecord(notebookID: pocket.id, order: first + i, imageFile: file, status: page.reviewed ? .reviewed : .queued,
+                                            transcript: page.reviewed ? ParsedPage(parsing: page.truth, profile: profile).text : nil))
+        }
+        try await store.replaceDays(JournalDocument.days(from: store.pages(), profile: profile))
+
+        var urls: [URL] = []
+        for number in Array(Set(importPages.map(\.number))).sorted() {
+            let url = location.folder.appending(path: "IMG_0\(number).png")
+            let truths = importPages.filter { $0.number == number }.map(\.truth)
+            if truths.count == 2 {
+                try PlaceholderPage.renderSpread(truths[0], truths[1], to: url, seed: number)
+            } else {
+                _ = try PlaceholderPage.render(truths[0], to: url, seed: number)
+            }
+            urls.append(url)
+        }
+        let broken = location.folder.appending(path: "IMG_0106.jpg")
+        try Data("not a photo".utf8).write(to: broken)
+        return urls + [broken]
     }
 }
 
@@ -246,6 +321,35 @@ enum PlaceholderPage {
         CGImageDestinationAddImage(dest, image, nil)
         guard CGImageDestinationFinalize(dest) else { throw CocoaError(.fileWriteUnknown) }
         return boxes
+    }
+}
+
+extension PlaceholderPage {
+    /// Two placeholder pages side by side with a shaded gutter, like a photo of an open notebook.
+    static func renderSpread(_ left: String, _ right: String, to url: URL, seed: Int) throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "nib-spread-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let halves = try [left, right].enumerated().map { i, text in
+            let file = dir.appending(path: "\(i).png")
+            _ = try render(text, to: file, seed: seed + i)
+            return try PageImaging.load(file)
+        }
+        let w = Int(size.width) * 2, h = Int(size.height)
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw CocoaError(.fileWriteUnknown) }
+        for (i, half) in halves.enumerated() { ctx.draw(half, in: CGRect(x: Double(i) * size.width, y: 0, width: size.width, height: size.height)) }
+        // The gutter's shadow, darkest in the middle, where the split goes.
+        for dx in -24...24 {
+            ctx.setFillColor(CGColor(gray: 0, alpha: 0.35 * (1 - Double(abs(dx)) / 25)))
+            ctx.fill(CGRect(x: size.width + Double(dx), y: 0, width: 1, height: size.height))
+        }
+        guard let image = ctx.makeImage(),
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+        else { throw CocoaError(.fileWriteUnknown) }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else { throw CocoaError(.fileWriteUnknown) }
     }
 }
 

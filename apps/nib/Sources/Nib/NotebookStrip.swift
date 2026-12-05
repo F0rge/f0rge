@@ -173,7 +173,7 @@ struct NotebookStrip: View {
                 PagePhoto(url: model.imageURL(page), maxEdge: 320)
                     .frame(width: thumb.width, height: thumb.height)
                     .accessibilityHidden(true)
-                Text("\(page.order)").font(Primer.small).monospacedDigit()
+                Text("\(model.pageNumber(page))").font(Primer.small).monospacedDigit()
             }
             .frame(width: width).padding(.vertical, 4)
             .foregroundStyle(selected ? Primer.accentFg : Primer.fgMuted)
@@ -200,11 +200,11 @@ struct NotebookStrip: View {
             return .handled
         }
         .onKeyPress(keys: [.return, .space]) { _ in open(); return .handled }
-        .accessibilityLabel("Page \(page.order)")
+        .accessibilityLabel("Page \(model.pageNumber(page))")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityAction(named: Text("Move Earlier")) { move(page.id, delta: -1) }
         .accessibilityAction(named: Text("Move Later")) { move(page.id, delta: 1) }
-        .help("Page \(page.order) · Drag to reorder")
+        .help("Page \(model.pageNumber(page)) · Drag to reorder")
     }
 
     private func dragGesture(grid: Bool) -> some Gesture {

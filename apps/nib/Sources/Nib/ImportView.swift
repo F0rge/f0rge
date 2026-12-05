@@ -3,59 +3,73 @@ import NibCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Import: where new pages go, then one section per import (newest first) with a row per photo or page, showing how
+/// far each has got: Prepare · Read · Place words.
 struct ImportView: View {
     @Environment(AppModel.self) private var model
     @State private var targeted = false
+    @State private var naming = false
+    @State private var newName = ""
+    @State private var confirm: ImportConfirm?
 
     var body: some View {
-        @Bindable var model = model
+        let line = model.readingLine
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 20) {
                 HStack(spacing: 8) {
-                    Spacer()
-                    Button("Choose Folder…") { model.showImporter = true }.buttonStyle(PrimerButtonStyle(height: 32))
+                    Text("Add to").font(Primer.body).foregroundStyle(Primer.fgMuted)
+                    Menu {
+                        Picker("Notebook", selection: Binding(get: { model.currentNotebookID }, set: { model.setNotebook($0) })) {
+                            ForEach(model.notebooks) { Text($0.name).tag($0.id) }
+                        }
+                        .pickerStyle(.inline).labelsHidden()
+                        Divider()
+                        Button("New Notebook…") { newName = ""; naming = true }
+                    } label: {
+                        Label(model.currentNotebook?.name ?? "Notebook", systemImage: "book.closed")
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(PrimerButtonStyle(height: 32, capsule: true))
+                    .tint(Primer.fgDefault)
+                    .fixedSize()
+                    .help("The notebook new pages go into")
+                    .accessibilityLabel("Add to notebook")
+                    .accessibilityValue(model.currentNotebook?.name ?? "")
+                    Spacer(minLength: 8)
+                    Button("Choose Photos…") { model.showImporter = true }.buttonStyle(PrimerButtonStyle(height: 32))
+                        .help("Photos or folders of photos ⌘O")
                     Button("Take Photo with iPhone") { ContinuityCamera.showMenu() }.buttonStyle(PrimerButtonStyle(kind: .primary, height: 32))
                         .help("Continuity Camera")
                 }
 
-                VStack(spacing: 8) {
-                    Image(systemName: "camera").font(.system(size: 28, weight: .light)).accessibilityHidden(true)
-                    Text("Drop photos here")
+                VStack(spacing: 6) {
+                    Image(systemName: "camera").font(.system(size: 24, weight: .light)).accessibilityHidden(true)
+                    Text("Drop photos or folders here")
+                    Text("They go into \(model.currentNotebook?.name ?? "the notebook"), in file-name order.").font(Primer.small)
                 }
                 .font(Primer.body)
                 .foregroundStyle(Primer.fgMuted)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 40)
+                .padding(.vertical, model.batches.isEmpty ? 40 : 18)
                 .background(RoundedRectangle(cornerRadius: Primer.radius).fill(targeted ? Primer.accentSubtle : Primer.canvasSubtle))
                 .overlay(RoundedRectangle(cornerRadius: Primer.radius).strokeBorder(targeted ? Primer.accentFg : Primer.borderDefault, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
                 .dropDestination(for: URL.self) { urls, _ in
                     model.importFiles(urls)
                     return true
                 } isTargeted: { targeted = $0 }
-                .accessibilityLabel("Drop photos here")
+                .accessibilityElement(children: .combine)
 
+                // Only when nothing else is in line: the next page read puts these back in line anyway.
                 let offline = model.queue.filter(\.status.isOffline)
-                if !offline.isEmpty {
-                    Flash(tone: .attention, icon: "exclamationmark.triangle", text: "No reader is available. \(offline.count) \(offline.count == 1 ? "page waits" : "pages wait").") {
+                if !offline.isEmpty, !model.queue.contains(where: { $0.status == .queued || $0.status == .reading }) {
+                    Flash(tone: .attention, icon: "exclamationmark.triangle",
+                          text: offline.count == 1 ? "1 page is waiting for a reader." : "\(offline.count) pages are waiting for a reader.") {
                         Button("Retry") { model.retryOffline() }.buttonStyle(.primer)
                     }
                 }
 
-                if model.importing > 0 {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        PrimerLabel(text: "Importing \(model.importing)")
-                    }
-                }
-
-                if !model.queue.isEmpty {
-                    VStack(spacing: 0) {
-                        ForEach(Array(model.queue.enumerated()), id: \.element.id) { i, item in
-                            QueueRow(item: item)
-                                .overlay(alignment: .top) { if i > 0 { Rectangle().fill(Primer.borderDefault).frame(height: 1) } }
-                        }
-                    }
-                    .primerBox()
+                ForEach(model.batches.reversed()) { batch in
+                    BatchSection(batch: batch, rows: model.queue.filter { $0.batchID == batch.id }, line: line, confirm: $confirm)
                 }
             }
             .padding(.horizontal, 24).padding(.vertical, 20)
@@ -63,37 +77,92 @@ struct ImportView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Primer.canvasDefault)
-        // Continuity Camera (File › Import from iPhone) delivers here.
-        .importsItemProviders([.image]) { [model] providers in
-            for provider in providers {
-                let type = provider.registeredContentTypes.first { $0.conforms(to: .image) } ?? .jpeg
-                _ = provider.loadDataRepresentation(for: type) { data, _ in
-                    guard let data else { return }
-                    Task { @MainActor in model.importImageData(data, type: type) }
-                }
+        .notebookNamer(isPresented: $naming, name: $newName, target: true)
+        .confirmationDialog(confirm.map { model.confirmTitle($0) } ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
+                            titleVisibility: .visible, presenting: confirm) { c in
+            switch c {
+            case let .remove(id): Button("Remove Page", role: .destructive) { model.removePage(id) }
+            case let .readAgain(id): Button("Read Again") { model.readAgain(id) }
             }
-            return true
-        }
-
-        .fileImporter(isPresented: $model.showImporter, allowedContentTypes: [.folder, .image], allowsMultipleSelection: true) { result in
-            if case let .success(urls) = result { model.importFiles(urls) }
+            Button("Cancel", role: .cancel) {}
+        } message: { c in
+            switch c {
+            case .remove: Text("Its reading, fixes, word boxes and line notes are deleted with its photo; day notes stay. This can't be undone.")
+            case .readAgain: Text("Its reading, fixes and word boxes are dropped and it is read afresh. Notes stay.")
+            }
         }
     }
 }
 
-struct QueueRow: View {
+/// A Remove Page or Read Again waiting for its confirmation.
+enum ImportConfirm {
+    case remove(PageID), readAgain(PageID)
+}
+
+/// One import: what, when and where to, overall progress, and its rows.
+struct BatchSection: View {
+    @Environment(AppModel.self) private var model
+    let batch: ImportBatch
+    let rows: [ImportItem]
+    let line: [PageID: Int]
+    @Binding var confirm: ImportConfirm?
+
+    var body: some View {
+        let progress = model.progress(batch, rows: rows, line: line)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                (Text(model.batchCount(batch, rows: rows)).font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault)
+                    + Text(" · " + model.batchDetail(batch)).font(Primer.body).foregroundStyle(Primer.fgMuted))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if rows.contains(where: { $0.status == .waiting && !model.recutting.contains($0.id) }) {
+                    Button("Read All") { model.readBatch(batch.id) { $0 == .waiting } }.buttonStyle(.primer)
+                        .help("Read the pages not read yet (Read on import is off)")
+                }
+                if rows.contains(where: { $0.status.isFailed }) {
+                    Button("Retry Failed") { model.readBatch(batch.id) { $0.isFailed } }.buttonStyle(.primer)
+                }
+                if !rows.isEmpty, rows.allSatisfy({ $0.status == .ready || $0.status.isImportFailed }) {
+                    Button("Clear") { model.clearBatch(batch.id) }.buttonStyle(.primerInvisible)
+                        .help("Remove these rows from Import; the pages stay")
+                }
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(progress.text).font(Primer.small).foregroundStyle(Primer.fgMuted)
+                ProgressBar(value: progress.fraction)
+            }
+            .accessibilityElement(children: .combine)
+            LazyVStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { i, item in
+                    ImportRow(item: item, ahead: line[item.id], confirm: $confirm)
+                        .overlay(alignment: .top) { if i > 0 { Rectangle().fill(Primer.borderDefault).frame(height: 1) } }
+                }
+            }
+            .primerBox()
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// A photo being cut, or a page: thumbnail, "Page N", where it came from, the three steps and what it is doing now.
+struct ImportRow: View {
     @Environment(AppModel.self) private var model
     let item: ImportItem
+    /// Pages ahead of it in line for reading; nil when it is not in line.
+    let ahead: Int?
+    @Binding var confirm: ImportConfirm?
     @State private var thumbnail: NSImage?
 
     var body: some View {
-        let page = model.page(item.id)
+        let page = model.page(item.id), recut = model.recutting.contains(item.id)
         HStack(spacing: 12) {
             Group {
                 if let thumbnail {
                     Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fill)
                 } else {
-                    Primer.canvasSubtle
+                    Primer.canvasSubtle.overlay {
+                        if page == nil { Image(systemName: "photo").foregroundStyle(Primer.fgSubtle) }
+                    }
                 }
             }
             .frame(width: 40, height: 56)
@@ -101,38 +170,206 @@ struct QueueRow: View {
             .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Primer.borderDefault))
             .accessibilityHidden(true)
 
-            Text(page.map { "Page \($0.order)" } ?? "Page").font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if model.canAdjustSplit(item.id) {
-                Button("Adjust Split…") { model.splitPageID = item.id }.buttonStyle(.primerInvisible)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(page.map { "Page \(model.pageNumber($0))" } ?? item.file ?? "Photo").font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault)
+                if let detail = detail(page) { Text(detail).font(Primer.small).foregroundStyle(Primer.fgMuted) }
             }
-            switch item.status {
-            case .queued:
-                PrimerLabel(text: "Queued")
-            case .reading:
-                ProgressView().controlSize(.small)
-                PrimerLabel(text: "Reading")
-            case .waiting:
-                Button("Read") { model.retry(item.id) }.buttonStyle(.primer)
-            case .ready:
-                Button("Review") {
-                    model.section = .review
-                    model.select(page: item.id)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(alignment: .trailing, spacing: 5) {
+                status(page)
+                ImportSteps(current: step(page), stuck: stuck)
+            }
+            .font(Primer.small)
+
+            Group {
+                switch item.status {
+                case .waiting where !recut: Button("Read") { model.retry(item.id) }.buttonStyle(.primer)
+                case .offline, .failed: Button("Retry") { model.retry(item.id) }.buttonStyle(.primer)
+                case .importFailed: Button("Dismiss") { model.dismissItem(item.id) }.buttonStyle(.primer)
+                case .ready where page?.status == .toReview: Button("Review") { review() }.buttonStyle(.primer)
+                default: EmptyView()
                 }
-                .buttonStyle(.plain).foregroundStyle(Primer.accentFg).font(.system(size: 14, weight: .medium))
-            case .offline:
-                PrimerLabel(text: "Offline", tone: .attention)
-                Button("Retry") { model.retry(item.id) }.buttonStyle(.primer)
-            case let .failed(message):
-                PrimerLabel(text: "Error", tone: .danger).help(message)
-                Button("Retry") { model.retry(item.id) }.buttonStyle(.primer)
             }
+            .frame(minWidth: 72, alignment: .trailing)
+
+            Menu { actions(page) } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.primerInvisible).fixedSize()
+                .opacity(page == nil && !item.status.isImportFailed ? 0 : 1)
+                .disabled(page == nil && !item.status.isImportFailed)
+                .accessibilityLabel("More")
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .contextMenu { actions(page) }
         .accessibilityElement(children: .contain)
-        .task(id: "\(item.id)-\(item.revision)") {
+        .task(id: "\(item.id)-\(item.revision)-\(page != nil)") {
             guard let url = page.flatMap(model.imageURL) else { return }
             thumbnail = await Task.detached { (try? PageImaging.load(url, maxEdge: 160)).map { NSImage(cgImage: $0, size: .zero) } }.value
+        }
+    }
+
+    /// The photo's file name (this launch) and which half of a spread it is; for a photo that failed, why.
+    private func detail(_ page: PageRecord?) -> String? {
+        if case let .importFailed(message) = item.status { return message }
+        let side = page?.side.map { $0 == 0 ? "left page" : "right page" }
+        let parts = [page == nil ? nil : item.file, side].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder private func status(_ page: PageRecord?) -> some View {
+        switch item.status {
+        case .preparing:
+            Text(item.id == model.cuttingID ? "Preparing…" : "Waiting to prepare").foregroundStyle(Primer.fgMuted)
+        case .importFailed(let message):
+            Text("Couldn't import").foregroundStyle(Primer.dangerFg).help(message)
+        case .queued:
+            Text(ahead.map { $0 == 0 ? "Next" : "Waiting · \($0) ahead" } ?? "Waiting").foregroundStyle(Primer.fgMuted)
+        case .waiting where model.recutting.contains(item.id):
+            Text("Cutting again…").foregroundStyle(Primer.fgMuted)
+        case .waiting:
+            Text("Not read").foregroundStyle(Primer.fgMuted).help("Read on import is off")
+        case .reading:
+            let who = model.readingWith.isEmpty ? "Reading" : "Reading with " + ListFormatter.localizedString(byJoining: Array(Set(model.readingWith)).sorted())
+            // A live timer: counts up from the start without redrawing the row.
+            (Text(who + " · ") + Text(item.started ?? .now, style: .timer)).foregroundStyle(Primer.accentFg).monospacedDigit()
+        case .offline:
+            Text("Waiting for a reader").foregroundStyle(Primer.attentionText)
+        case .failed(let message):
+            Text("Couldn't read").foregroundStyle(Primer.dangerFg).help(message)
+        case .ready:
+            if page?.status == .reviewed {
+                Text("Reviewed").foregroundStyle(Primer.successFg)
+            } else if let locating = model.locating, locating.id == item.id, locating.total > 0 {
+                Text("Placing words \(min(locating.done + 1, locating.total)) of \(locating.total)").foregroundStyle(Primer.accentFg)
+            } else if model.locating?.id == item.id {
+                Text("Placing words…").foregroundStyle(Primer.accentFg)
+            } else {
+                Text("Ready").foregroundStyle(Primer.successFg)
+            }
+        }
+    }
+
+    /// The current step's colour when it is not moving on its own: failed in red, waiting for a reader in amber.
+    private var stuck: Color? {
+        switch item.status {
+        case .importFailed, .failed: Primer.dangerFg
+        case .offline: Primer.attentionDot
+        default: nil
+        }
+    }
+
+    /// 0 Prepare, 1 Read, 2 Place words, 3 all done.
+    private func step(_ page: PageRecord?) -> Int {
+        if model.recutting.contains(item.id) { return 0 }
+        switch item.status {
+        case .preparing, .importFailed: return 0
+        case .queued, .waiting, .reading, .offline, .failed: return 1
+        case .ready:
+            if page?.status == .reviewed { return 3 }
+            switch model.boxStatus(item.id) {
+            case .pending?, .waitingForOllama?: return 2
+            default: return 3 // placed, Off, or could not be placed: nothing more happens on its own
+            }
+        }
+    }
+
+    private func review() {
+        model.section = .review
+        model.select(page: item.id)
+    }
+
+    @ViewBuilder private func actions(_ page: PageRecord?) -> some View {
+        if let page {
+            if page.status == .toReview { Button("Review") { review() } }
+            switch item.status {
+            case .waiting where !model.recutting.contains(item.id): Button("Read") { model.retry(item.id) }
+            case .failed, .offline: Button("Retry") { model.retry(item.id) }
+            default: EmptyView()
+            }
+            if model.canReadAgain(page.id) { Button("Read Again…") { confirm = .readAgain(page.id) } }
+            if model.canAdjustSplit(page.id) { Button("Adjust Split…") { model.splitPageID = page.id } }
+            Divider()
+            Button("Remove Page…", role: .destructive) { confirm = .remove(page.id) }
+                .disabled(item.status == .reading || model.recutting.contains(page.id))
+        } else if item.status.isImportFailed {
+            Button("Dismiss") { model.dismissItem(item.id) }
+        }
+    }
+}
+
+/// Prepare · Read · Place words: done in green, the current step in blue (`stuck`: its own colour), later ones grey.
+struct ImportSteps: View {
+    var current: Int
+    var stuck: Color?
+    private static let names = ["Prepare", "Read", "Place words"]
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(0..<3, id: \.self) { i in
+                Capsule().fill(i < current ? Primer.successFg : i == current ? stuck ?? Primer.accentFg : Primer.neutralMuted).frame(width: 18, height: 4)
+            }
+        }
+        .help(Self.names.joined(separator: " · "))
+        .accessibilityElement()
+        .accessibilityLabel(current >= 3 ? "Done" : "Step \(current + 1) of 3, \(Self.names[current])")
+    }
+}
+
+extension AppModel {
+    /// Pages in line for reading (queued or reading) and how many are ahead of each: pages are read in journal order.
+    var readingLine: [PageID: Int] {
+        let line = queue.filter { $0.status == .queued || $0.status == .reading }.compactMap { page($0.id) }.sorted { $0.order < $1.order }
+        return Dictionary(line.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// "77 photos", or "59 pages" for pages left unread or cut again.
+    func batchCount(_ batch: ImportBatch, rows: [ImportItem]) -> String {
+        batch.photos > 0 ? (batch.photos == 1 ? "1 photo" : "\(batch.photos) photos") : (rows.count == 1 ? "1 page" : "\(rows.count) pages")
+    }
+
+    /// "Today 18:54 → Previous Notebook", "Earlier import → Notebook 1".
+    func batchDetail(_ batch: ImportBatch) -> String {
+        let name = notebooks.first { $0.id == batch.notebookID }?.name ?? "Notebook"
+        guard let d = batch.started else { return "Earlier import → \(name)" }
+        let calendar = Calendar.current
+        let day = calendar.isDateInToday(d) ? "Today" : calendar.isDateInYesterday(d) ? "Yesterday" : d.formatted(.dateTime.day().month(.abbreviated))
+        return "\(day) \(d.formatted(date: .omitted, time: .shortened)) → \(name)"
+    }
+
+    /// The batch's line and bar: photos cut, then pages read, with the time left once a page was read this launch.
+    func progress(_ batch: ImportBatch, rows: [ImportItem], line: [PageID: Int]) -> (text: String, fraction: Double) {
+        let preparing = rows.count { $0.status == .preparing }
+        if preparing > 0 {
+            let cut = batch.photos - preparing
+            return ("Preparing \(min(cut + 1, batch.photos)) of \(batch.photos)", Double(cut) / Double(max(batch.photos, 1)))
+        }
+        let pages = rows.filter { !$0.status.isImportFailed }, unusable = rows.count - pages.count
+        let read = pages.count { $0.status == .ready }
+        var parts: [String] = []
+        if !pages.isEmpty { parts.append(read == pages.count ? "All \(read) read" : "\(read) of \(pages.count) read") }
+        // Pages read before this batch's last one in line, at this launch's mean time per page.
+        if let last = rows.compactMap({ line[$0.id] }).max(), !readDurations.isEmpty {
+            parts.append(Self.timeLeft(readDurations.reduce(0, +) / Double(readDurations.count) * Double(last + 1)))
+        }
+        let notRead = pages.count { $0.status == .waiting }, failed = pages.count { $0.status.isFailed }
+        if notRead > 0 { parts.append("\(notRead) not read") }
+        if failed > 0 { parts.append("\(failed) couldn't be read") }
+        if unusable > 0 { parts.append(unusable == 1 ? "1 photo couldn't be imported" : "\(unusable) photos couldn't be imported") }
+        return (parts.joined(separator: " · "), pages.isEmpty ? 1 : Double(read) / Double(pages.count))
+    }
+
+    static func timeLeft(_ seconds: Double) -> String {
+        if seconds < 60 { return "less than a minute left" }
+        if seconds < 3600 { return "about \(Int((seconds / 60).rounded())) min left" }
+        return "about \(Int((seconds / 3600).rounded())) h left"
+    }
+
+    func confirmTitle(_ confirm: ImportConfirm) -> String {
+        switch confirm {
+        case let .remove(id): "Remove \(page(id).map { "Page \(pageNumber($0))" } ?? "this page")\(page(id).flatMap(notebookName).map { " of \($0)" } ?? "")?"
+        case let .readAgain(id): "Read \(page(id).map { "Page \(pageNumber($0))" } ?? "this page") again?"
         }
     }
 }
@@ -156,7 +393,11 @@ struct SplitSheet: View {
                                 Rectangle().fill(Primer.accentFg).frame(width: 2).position(x: geo.size.width * split, y: geo.size.height / 2)
                                     .frame(height: geo.size.height)
                                 Color.clear.contentShape(Rectangle())
-                                    .gesture(DragGesture(minimumDistance: 0).onChanged { split = min(max($0.location.x / geo.size.width, 0.1), 0.9) })
+                                    // A zero width while laid out would make NaN, which traps when the spread is cut.
+                                    .gesture(DragGesture(minimumDistance: 0).onChanged {
+                                        guard geo.size.width > 0 else { return }
+                                        split = min(max($0.location.x / geo.size.width, 0.1), 0.9)
+                                    })
                             }
                         }
                 } else {

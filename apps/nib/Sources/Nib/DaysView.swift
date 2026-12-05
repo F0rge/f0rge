@@ -61,7 +61,7 @@ extension AppModel {
         return (n.count == 1 ? "Page " : "Pages ") + DaySummary.span(n)
     }
 
-    func pageNumbers(_ doc: JournalDocument) -> [Int] { doc.pageIDs.compactMap { page($0)?.order } }
+    func pageNumbers(_ doc: JournalDocument) -> [Int] { doc.pageIDs.compactMap { page($0).map(pageNumber) } }
 
     func isDone(_ entry: Entry) -> Bool {
         entry.signifier.flatMap { profile.signifier(for: $0)?.meaning } == .task(.done)
@@ -420,8 +420,8 @@ struct DayPhotos: View {
                 ForEach(doc.pageIDs, id: \.self) { id in
                     if let page = model.page(id) {
                         VStack(alignment: .leading, spacing: 6) {
-                            if doc.pageIDs.count > 1 { Text("Page \(page.order)").font(Primer.small).foregroundStyle(Primer.fgMuted) }
-                            PagePhoto(url: model.imageURL(page)).accessibilityLabel("Photo of page \(page.order)")
+                            if doc.pageIDs.count > 1 { Text("Page \(model.pageNumber(page))").font(Primer.small).foregroundStyle(Primer.fgMuted) }
+                            PagePhoto(url: model.imageURL(page)).accessibilityLabel("Photo of page \(model.pageNumber(page))")
                         }
                     }
                 }

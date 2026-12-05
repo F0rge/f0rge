@@ -154,44 +154,46 @@ enum Demo: String {
         var imports: [URL] = []
         if self != .empty {
             boxes = try await Sample.seed(store, location: location)
-            if self == .import {
-                for (i, page) in Sample.importPages.enumerated() {
-                    let url = location.folder.appending(path: "incoming-\(i + 1).png")
-                    _ = try PlaceholderPage.render(page.truth, to: url, seed: 50 + i)
-                    imports.append(url)
-                }
-            }
+            if self == .import { imports = try await Sample.seedImport(store, location: location) }
         }
-        let main = FakeReader(name: "Claude", delay: .seconds(1.5), failures: 0) { _ in Sample.genericMain }
-        // The second reader starts offline for one read so Import shows the offline state and Retry.
-        let second = FakeReader(name: "Gemma", delay: .seconds(2.5), failures: self == .import ? 1 : 0) { _ in Sample.genericSecond }
-        let locator = FakeLocator(boxes: boxes)
+        // Import is slow on purpose, so each step shows: the second reader starts offline for one read (the offline
+        // state and Retry), and the main reader fails its third read (Couldn't read).
+        let slow = self == .import
+        let main = FakeReader(name: "Claude", delay: .seconds(slow ? 4 : 1.5), failures: 0, failingRead: slow ? 3 : nil) { _ in Sample.genericMain }
+        let second = FakeReader(name: "Gemma", delay: .seconds(slow ? 6 : 2.5), failures: slow ? 1 : 0) { _ in Sample.genericSecond }
+        let locator = FakeLocator(boxes: boxes, delay: .seconds(slow ? 2.5 : 0.8))
         return AppServices(store: store, location: location, locator: { locator },
                            readers: { _ in Readers(main: main, second: second, mainProvider: .claude, secondProvider: .ollama) },
                            launchImports: imports, launchImportsAreTemporary: true)
     }
 }
 
-/// A reader that answers from canned synthetic text, optionally offline for its first reads.
+/// A reader that answers from canned synthetic text, optionally offline for its first reads or failing one read.
 actor FakeReader: Reader {
     nonisolated let name: String
     private let delay: Duration
     private var failures: Int
+    /// This read (1-based) fails with an error that is not "offline".
+    private let failingRead: Int?
+    private var reads = 0
     private let text: @Sendable (String) -> String
 
-    init(name: String, delay: Duration, failures: Int, text: @escaping @Sendable (String) -> String) {
+    init(name: String, delay: Duration, failures: Int, failingRead: Int? = nil, text: @escaping @Sendable (String) -> String) {
         self.name = name
         self.delay = delay
         self.failures = failures
+        self.failingRead = failingRead
         self.text = text
     }
 
     func read(image: URL, prompt: String, attachments: [URL]) async throws -> String {
         try await Task.sleep(for: delay)
+        reads += 1
         if failures > 0 {
             failures -= 1
             throw ReaderError.unavailable("\(name) is offline")
         }
+        if reads == failingRead { throw ReaderFailure("The page came back empty.") }
         return text(image.lastPathComponent)
     }
 }
@@ -200,6 +202,7 @@ actor FakeReader: Reader {
 /// A drawn line's first words are its marks, then one box per transcript token.
 struct FakeLocator: BoxLocator {
     var boxes: [String: [WordBox]]
+    var delay: Duration = .seconds(0.8)
     func boxes(for flags: [DoubtFlag], page: ParsedPage, image: URL, lines: [Int: NormalizedRect],
                progress: @escaping @Sendable (Int) -> Void) async throws -> LocatedBoxes {
         let drawn = boxes.first { image.lastPathComponent.hasSuffix($0.key) }?.value ?? []
@@ -210,7 +213,7 @@ struct FakeLocator: BoxLocator {
         }
         // Slow enough to show "Placing boxes" and "Finding on page…".
         for i in flags.indices {
-            try await Task.sleep(for: .seconds(0.8))
+            try await Task.sleep(for: delay)
             progress(i + 1)
         }
         var out = LocatedBoxes()

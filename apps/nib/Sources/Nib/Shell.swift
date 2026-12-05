@@ -69,6 +69,18 @@ struct RootView: View {
             .sheet(isPresented: Binding(get: { model.splitPageID != nil }, set: { if !$0 { model.splitPageID = nil } })) {
                 if let id = model.splitPageID { SplitSheet(pageID: id) }
             }
+            // Here rather than on Import, so ⌘O and File › Import from iPhone work from every section.
+            .fileImporter(isPresented: Binding(get: { model.showImporter }, set: { model.showImporter = $0 }),
+                          allowedContentTypes: [.folder, .image], allowsMultipleSelection: true) { result in
+                if case let .success(urls) = result {
+                    model.importFiles(urls)
+                    model.section = .importer
+                }
+            }
+            .importsItemProviders([.image]) { providers in
+                model.importProviders(providers)
+                return true
+            }
     }
 
     private func panes(_ size: CGSize) -> some View {
@@ -200,6 +212,8 @@ struct Sidebar: View {
     @AccessibilityFocusState private var voiceOver: Section?
     @State private var naming = false
     @State private var newName = ""
+    /// The notebook row photos are being dragged over.
+    @State private var dropTarget: UUID?
 
     private var order: [Section] { Section.journal + model.notebooks.map { .notebook($0) } + [.settings] }
 
@@ -210,18 +224,24 @@ struct Sidebar: View {
             Label { Text("Nib") } icon: { NibMark().frame(width: 16, height: 16).accessibilityHidden(true) }
                 .font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault)
                 .padding(.horizontal, 8).padding(.bottom, 12)
-            Button { model.section = .importer } label: {
+            Button { model.addPages() } label: {
                 Label("Add Pages", systemImage: "plus").frame(maxWidth: .infinity)
             }
             .buttonStyle(.primerPrimary)
-            .help("Add Pages ⌘O")
+            .help(model.section.notebook.map { "Add pages to \($0.name) ⌘O" } ?? "Add Pages ⌘O")
             if let progress = activity.progress {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(progress).font(Primer.small).foregroundStyle(Primer.fgMuted).lineLimit(1)
-                    if let fraction = activity.fraction { ProgressBar(value: fraction) }
+                Button { model.section = .importer } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(progress).font(Primer.small).foregroundStyle(Primer.fgMuted).lineLimit(1)
+                        if let fraction = activity.fraction { ProgressBar(value: fraction) }
+                    }
+                    .padding(.horizontal, 2).padding(.vertical, 4).contentShape(Rectangle())
                 }
-                .padding(.horizontal, 2).padding(.top, 10)
+                .buttonStyle(.plain)
+                .padding(.top, 6)
+                .help("Show Import")
                 .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
             }
             GroupHeader(title: "Journal").padding(.horizontal, 8).padding(.top, 18).padding(.bottom, 4)
             item(.review, icon: "tray", badge: ready && !model.reviewPages.isEmpty ? .attention(model.reviewPages.count) : nil)
@@ -235,7 +255,22 @@ struct Sidebar: View {
             }
             .padding(.leading, 8).padding(.top, 16).padding(.bottom, 2)
             ForEach(model.notebooks) { notebook in
+                // Photos dropped on a notebook go into it, whatever Import's notebook is.
                 item(.notebook(notebook), icon: "book.closed", detail: ready ? notebookDetail(notebook) : nil)
+                    .overlay {
+                        if dropTarget == notebook.id {
+                            RoundedRectangle(cornerRadius: Primer.radius).fill(Primer.accentSubtle.opacity(0.6))
+                                .overlay(RoundedRectangle(cornerRadius: Primer.radius).strokeBorder(Primer.accentFg, lineWidth: 2))
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .dropDestination(for: URL.self) { urls, _ in
+                        model.importFiles(urls, into: notebook.id)
+                        model.section = .importer
+                        return true
+                    } isTargeted: { on in
+                        if on { dropTarget = notebook.id } else if dropTarget == notebook.id { dropTarget = nil }
+                    }
             }
             Spacer(minLength: 12)
             ForEach(activity.status, id: \.text) { line in
@@ -270,7 +305,7 @@ struct Sidebar: View {
         .onChange(of: focused) { _, now in if now { voiceOver = model.section } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Main")
-        .notebookNamer(isPresented: $naming, name: $newName)
+        .notebookNamer(isPresented: $naming, name: $newName, target: false)
     }
 
     /// What a row shows at its trailing edge: amber when it needs you, grey otherwise, a blue dot for suggestions.
@@ -343,13 +378,23 @@ struct SidebarActivity {
     var status: [(text: String, color: Color)] = []
 
     @MainActor init(_ model: AppModel) {
+        let preparing = model.queue.count { $0.status == .preparing }
         if let p = model.readingProgress, p.total > 0 {
             // "Reading 15 of 19 · boxes 11"; once every page is read, the boxes still being placed.
-            let reading = p.read < p.total ? "Reading \(p.read + 1) of \(p.total)" : "Boxes \(p.located) of \(p.total)"
+            // Only pages waiting for a reader left in line: nothing is being read.
+            let stalled = !model.queue.contains { $0.status == .queued || $0.status == .reading }
+            let reading = p.read < p.total ? (stalled ? "Waiting for a reader" : "Reading \(p.read + 1) of \(p.total)") : "Boxes \(p.located) of \(p.total)"
             progress = p.read < p.total && p.boxes > 0 ? "\(reading) · boxes \(p.boxes)" : reading
             fraction = Double(p.read < p.total ? p.read : p.located) / Double(p.total)
+        } else if preparing > 0 {
+            progress = preparing == 1 ? "Preparing 1 photo" : "Preparing \(preparing) photos"
+        } else if case let notRead = model.queue.count(where: { $0.status == .waiting }), notRead > 0 {
+            // Read on import is off: Import's Read All is one click away.
+            progress = notRead == 1 ? "1 page not read" : "\(notRead) pages not read"
         }
-        status = model.readingWith.map { ("\($0) reading", Primer.accentFg) }
+        // One line per name: both readers can be the same model.
+        var seen = Set<String>()
+        status = model.readingWith.filter { seen.insert($0).inserted }.map { ("\($0) reading", Primer.accentFg) }
         if let placing = model.placingWith {
             // "qwen3-vl:8b-instruct" → "Qwen"
             let name = String(placing.prefix { $0.isLetter }).capitalized
@@ -361,6 +406,8 @@ struct SidebarActivity {
 extension Section {
     /// The Journal group in sidebar order; ⌘1–⌘3.
     static let journal: [Section] = [.review, .days, .glossary]
+
+    var notebook: Notebook? { if case let .notebook(n) = self { n } else { nil } }
 }
 
 /// The app icon's nib (`Resources/AppIcon.icon/Assets/nib.svg`): a Reuleaux triangle with rounded corners,
@@ -386,9 +433,9 @@ struct NibMark: Shape {
 }
 
 extension View {
-    /// The New Notebook prompt; new pages go into the notebook it creates.
-    func notebookNamer(isPresented: Binding<Bool>, name: Binding<String>) -> some View {
-        modifier(NotebookNamer(isPresented: isPresented, name: name))
+    /// The New Notebook prompt. `target`: new pages go into the notebook it creates; otherwise the notebook opens.
+    func notebookNamer(isPresented: Binding<Bool>, name: Binding<String>, target: Bool) -> some View {
+        modifier(NotebookNamer(isPresented: isPresented, name: name, target: target))
     }
 }
 
@@ -396,12 +443,13 @@ private struct NotebookNamer: ViewModifier {
     @Environment(AppModel.self) private var model
     @Binding var isPresented: Bool
     @Binding var name: String
+    let target: Bool
 
     func body(content: Content) -> some View {
         content.alert("New Notebook", isPresented: $isPresented) {
             TextField("Name", text: $name)
             Button("Cancel", role: .cancel) {}
-            Button("Create") { model.createNotebook(name) }
+            Button("Create") { model.createNotebook(name, target: target) }
         }
     }
 }
@@ -450,7 +498,7 @@ extension AppModel {
         switch section {
         case .review:
             guard let s = session else { return (section.title, "") }
-            return ("Page \(s.page.order)", [notebookName(s.page), s.dateRange].compactMap { $0 }.joined(separator: " · "))
+            return ("Page \(pageNumber(s.page))", [notebookName(s.page), s.dateRange].compactMap { $0 }.joined(separator: " · "))
         case .days, .notebook:
             guard let doc = days.first(where: { $0.id == selectedDayID }) else { return (section.title, "") }
             return (DayFormat.title(doc, long: true), pagesLabel(doc))

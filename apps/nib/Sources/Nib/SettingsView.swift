@@ -288,8 +288,6 @@ private struct OpenRouterModelRow: View {
 struct JournalTab: View {
     @Environment(AppModel.self) private var model
     @Binding var sheet: SignifierDraft?
-    @State private var naming = false
-    @State private var newName = ""
 
     var body: some View {
         VStack(spacing: 20) {
@@ -299,7 +297,7 @@ struct JournalTab: View {
                     Crop(page: first.page, line: first.line).frame(width: 96, height: 34)
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Unknown mark").font(Primer.bodyStrong)
-                        Text("\(model.unknownMarkCount) \(model.unknownMarkCount == 1 ? "line" : "lines") · page \(first.page.order)").font(Primer.small).foregroundStyle(Primer.attentionText)
+                        Text("\(model.unknownMarkCount) \(model.unknownMarkCount == 1 ? "line" : "lines") · page \(model.pageNumber(first.page))").font(Primer.small).foregroundStyle(Primer.attentionText)
                     }
                     Spacer()
                     Button("Name It…") { model.newSignifierFromUnknown() }.buttonStyle(.primer)
@@ -344,17 +342,8 @@ struct JournalTab: View {
                     }
                     .labelsHidden().fixedSize()
                 }
-                Row(label: "Notebook") {
-                    Menu(model.currentNotebook?.name ?? "") {
-                        ForEach(model.notebooks) { n in Button(n.name) { model.setNotebook(n.id) } }
-                        Divider()
-                        Button("New…") { newName = ""; naming = true }
-                    }
-                    .fixedSize()
-                }
             }
         }
-        .notebookNamer(isPresented: $naming, name: $newName)
     }
 }
 
@@ -386,7 +375,7 @@ struct Crop: View {
         .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Primer.borderDefault))
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isImage)
-        .accessibilityLabel("Mark from page \(page.order)")
+        .accessibilityLabel("Mark from page \(model.pageNumber(page))")
         .task(id: page.id) {
             // A small decode off the main actor: the crop shows a mark about 34pt high.
             let url = model.imageURL(page)
