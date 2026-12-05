@@ -198,6 +198,7 @@ extension AppModel {
         let lineComments = comments.filter { if case let .line(page, _) = $0.anchor { page == p.id } else { false } }
         outputs[p.id] = []
         boxCache[p.id] = nil
+        readTraces[p.id] = nil
         boxQueue.removeAll { $0 == p.id }
         boxesTried.remove(p.id)
         boxesFailed.remove(p.id)
@@ -306,7 +307,7 @@ extension AppModel {
         let image = photo
         do {
             let input = await promptInput(excluding: id)
-            var readers: Readers, tried: (Provider, Provider?)?, failure: String?
+            var readers: Readers, tried: (Provider, Provider?)?, failure: String?, trace: ReadTrace?
             while true {
                 // A pick that does not change after a reader went offline (the demo's fixed readers) waits too.
                 guard let pick = services.readers(isAvailable), tried.map({ $0 != (pick.mainProvider, pick.secondProvider) }) ?? true else {
@@ -321,7 +322,26 @@ extension AppModel {
                 var offline = false
                 failure = nil
                 readingWith = jobs.map(\.1.name)
-                let results = await Self.readAll(jobs, image: image, prompts: input.prompts, attachments: input.examples + input.crops)
+                // A new trace per pass, unless the pass asks only other readers (a fallback second reader): the traced
+                // reader's thinking stays.
+                if trace == nil || jobs.contains(where: { $0.1.name == trace?.reader }) { trace = ReadTrace(reader: jobs.first?.1.name ?? "") }
+                let current = trace!
+                if !jobs.isEmpty { readTraces[id] = current }
+                // Progress comes on each reader's own thread, in order: one stream brings it to the main actor in that order.
+                let (events, sink) = AsyncStream.makeStream(of: (reader: String, progress: ReadProgress).self)
+                let tracing = Task { @MainActor in
+                    for await event in events {
+                        current.apply(event.progress, from: event.reader)
+                        if case let .finished(stats) = event.progress {
+                            log.info("Page \(page.order): \(event.reader, privacy: .public) read, \(stats.logLine, privacy: .public)")
+                        }
+                    }
+                }
+                let results = await Self.readAll(jobs, image: image, prompts: input.prompts, attachments: input.examples + input.crops,
+                                                 progress: { @Sendable reader, progress in sink.yield((reader, progress)) })
+                sink.finish()
+                await tracing.value
+                current.finish()
                 readingWith = []
                 for (role, name, result) in results {
                     let provider = role == .main ? readers.mainProvider : readers.secondProvider
@@ -376,14 +396,18 @@ extension AppModel {
         }
     }
 
+    /// `progress` gets each reader's name with what it reports, on that reader's thread.
     nonisolated private static func readAll(_ jobs: [(ReaderRole, any Reader)], image: URL, prompts: (main: String, second: String),
-                                            attachments: [URL]) async -> [(ReaderRole, String, Result<String, any Error>)] {
+                                            attachments: [URL], progress: @escaping @Sendable (String, ReadProgress) -> Void)
+        async -> [(ReaderRole, String, Result<String, any Error>)] {
         await withTaskGroup(of: (ReaderRole, String, Result<String, any Error>).self) { group in
             for (role, reader) in jobs {
-                let prompt = role == .main ? prompts.main : prompts.second
+                let prompt = role == .main ? prompts.main : prompts.second, name = reader.name
                 group.addTask {
-                    do { return (role, reader.name, .success(try await reader.read(image: image, prompt: prompt, attachments: attachments))) }
-                    catch { return (role, reader.name, .failure(error)) }
+                    do {
+                        let text = try await reader.read(image: image, prompt: prompt, attachments: attachments) { progress(name, $0) }
+                        return (role, name, .success(text))
+                    } catch { return (role, name, .failure(error)) }
                 }
             }
             return await group.reduce(into: []) { $0.append($1) }
