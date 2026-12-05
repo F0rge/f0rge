@@ -336,16 +336,25 @@ final class CLIReaderTests {
     }
 
     @Test func stdoutLinesArriveAsTheyAreWrittenAcrossReads() async throws {
-        let stub = try StubCLI("claude", body: #"printf '{"a":'; sleep 0.5; printf '1}\nsecond\npar'; sleep 0.5; printf 'tial'"#)
+        // A handshake, not a clock: the tool waits (up to 5 s) for the `go` file the callback writes on the first line,
+        // so lines delivered only at exit print "late" instead of "second". The sleeps only split the writes.
+        let stub = try StubCLI("claude", body: #"""
+        printf '{"a":'; sleep 0.2; printf '1}\n'
+        i=0; while [ ! -f go ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+        if [ -f go ]; then printf 'second\npar'; else printf 'late\npar'; fi
+        sleep 0.2; printf 'tial'
+        """#)
         let runner = stub.runner
         let exe = try #require(await runner.locate("claude"))
-        let lines = OSAllocatedUnfairLock(initialState: [(String, ContinuousClock.Instant)]())
-        let result = try await CLIRunner.withScratchDirectory {
-            try await runner.run(exe, [], in: $0, timeout: .seconds(10)) { line in lines.withLock { $0.append((line, .now)) } }
+        let lines = OSAllocatedUnfairLock(initialState: [String]())
+        let result = try await CLIRunner.withScratchDirectory { dir in
+            try await runner.run(exe, [], in: dir, timeout: .seconds(20)) { line in
+                lines.withLock { $0.append(line) }
+                if line == #"{"a":1}"# { FileManager.default.createFile(atPath: dir.appending(path: "go").path, contents: nil) }
+            }
         }
-        let got = lines.withLock { $0 }
-        #expect(got.map(\.0) == [#"{"a":1}"#, "second", "partial"], "split on newlines, partial lines joined, the tail at exit")
-        #expect(got[2].1 - got[0].1 > .milliseconds(300), "the first line came before the tool exited")
+        #expect(lines.withLock { $0 } == [#"{"a":1}"#, "second", "partial"],
+                "the first line came while the tool ran; split on newlines, partial lines joined, the tail at exit")
         #expect(result.stdoutText == "{\"a\":1}\nsecond\npartial", "stdout is still collected")
     }
 
