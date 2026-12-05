@@ -292,7 +292,7 @@ final class CLIReaderTests {
         #expect(text == "• Pay the rent")
         #expect(log.withLock { $0 } == [
             .thinking("Two dated lines."), .thinking(" One task."), .writing,
-            .finished(ReadStats(model: "claude-test-1", effort: "medium", durationMs: 25700, apiMs: 25100, ttftMs: 1200,
+            .finished(ReadStats(model: "claude-test-1", effort: "medium", durationMs: 25700, ttftMs: 1200,
                                 inputTokens: 15003, outputTokens: 1900)),
         ], "empty thinking deltas and signatures send nothing; writing is sent once")
     }
@@ -314,6 +314,25 @@ final class CLIReaderTests {
             try await ClaudeCLIReader(runner: other.runner).read(image: image, prompt: "p", attachments: [])
         }
         #expect(other.log("calls.txt") == "run\n", "other failures are not retried")
+
+        let always = try StubCLI("claude", body: #"echo run >> "$log/calls.txt"; echo "error: unknown option '--thinking-display'" >&2; exit 1"#)
+        for _ in 0..<2 { _ = try? await ClaudeCLIReader(runner: always.runner).read(image: image, prompt: "p", attachments: []) }
+        #expect(always.log("calls.txt") == "run\nrun\nrun\n", "no retry once the flag is no longer sent")
+    }
+
+    @Test func claudeFailureAfterReasoningIsNotSignedOut() async throws {
+        // The CLI writes errors to stdout only, next to event ids and reasoning that can contain sign-in markers.
+        for (id, thinking, error) in [("msg_401abc", "Reading the dates.", "API Error: 529 overloaded"),
+                                      ("msg_7f2", "A note about a login reminder.", "API Error: 500")] {
+            let stub = try StubCLI("claude", body: """
+            echo '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"\(thinking)"}},"uuid":"\(id)"}'
+            echo '{"type":"result","subtype":"success","is_error":true,"result":"\(error)"}'
+            exit 1
+            """)
+            await #expect(throws: ReaderFailure("Claude exited 1")) {
+                try await ClaudeCLIReader(runner: stub.runner).read(image: image, prompt: "p", attachments: [])
+            }
+        }
     }
 
     @Test func stdoutLinesArriveAsTheyAreWrittenAcrossReads() async throws {

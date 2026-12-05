@@ -48,21 +48,19 @@ public struct ReadStats: Sendable, Equatable {
     public var model: String?
     /// The effort asked for; nil when left to the reader's default.
     public var effort: String?
-    /// Wall time of the whole read, time spent in the API, and time to the first token.
+    /// Wall time of the whole read, and time to the first token.
     public var durationMs: Int?
-    public var apiMs: Int?
     public var ttftMs: Int?
     /// Every prompt token, cached or not.
     public var inputTokens: Int?
     /// Reasoning and transcript.
     public var outputTokens: Int?
 
-    public init(model: String? = nil, effort: String? = nil, durationMs: Int? = nil, apiMs: Int? = nil, ttftMs: Int? = nil,
+    public init(model: String? = nil, effort: String? = nil, durationMs: Int? = nil, ttftMs: Int? = nil,
                 inputTokens: Int? = nil, outputTokens: Int? = nil) {
         self.model = model
         self.effort = effort
         self.durationMs = durationMs
-        self.apiMs = apiMs
         self.ttftMs = ttftMs
         self.inputTokens = inputTokens
         self.outputTokens = outputTokens

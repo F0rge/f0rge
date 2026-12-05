@@ -159,8 +159,9 @@ public struct ClaudeCLIReader: Reader {
                 return try await runner.run(exe, Self.arguments(model: model, effort: effort, thinkingSummaries: summaries),
                                             stdin: stdin, in: dir, timeout: timeout, onStdoutLine: stream.take)
             }
-            var result = try await run(summaries: !Self.noThinkingDisplay.withLock { $0.contains(exe.path) })
-            if Self.rejectedThinkingDisplay(result) {
+            let summaries = !Self.noThinkingDisplay.withLock { $0.contains(exe.path) }
+            var result = try await run(summaries: summaries)
+            if summaries, Self.rejectedThinkingDisplay(result) {
                 Self.noThinkingDisplay.withLock { _ = $0.insert(exe.path) }
                 result = try await run(summaries: false)
             }
@@ -169,7 +170,9 @@ public struct ClaudeCLIReader: Reader {
             do {
                 return try Self.answer(from: result.stdoutText)
             } catch is ReaderFailure where result.status != 0 {
-                throw CLIRunner.failure("Claude", result)
+                // stderr only: stdout carries reasoning and event ids that can match a sign-in marker, and `answer(from:)`
+                // already turned a signed-out result into `unavailable`.
+                throw CLIRunner.failure("Claude", CLIResult(status: result.status, stdout: Data(), stderr: result.stderr))
             }
         }
     }
@@ -226,7 +229,7 @@ struct ClaudeStream: Sendable {
         var subtype: String?
         var model: String?
         var event: Event?
-        var duration_ms, duration_api_ms, ttft_ms: Int?
+        var duration_ms, ttft_ms: Int?
         var usage: Usage?
     }
 
@@ -245,8 +248,8 @@ struct ClaudeStream: Sendable {
             case ("result", _):
                 let u = line.usage
                 let input = [u?.input_tokens, u?.cache_read_input_tokens, u?.cache_creation_input_tokens].compactMap { $0 }
-                return .finished(ReadStats(model: s.model, effort: effort, durationMs: line.duration_ms, apiMs: line.duration_api_ms,
-                                           ttftMs: line.ttft_ms, inputTokens: input.isEmpty ? nil : input.reduce(0, +),
+                return .finished(ReadStats(model: s.model, effort: effort, durationMs: line.duration_ms, ttftMs: line.ttft_ms,
+                                           inputTokens: input.isEmpty ? nil : input.reduce(0, +),
                                            outputTokens: u?.output_tokens))
             default:
                 return nil
