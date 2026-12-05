@@ -87,6 +87,7 @@ final class AppModel {
     @ObservationIgnored let pageOrderUndoTarget = NSObject()
     @ObservationIgnored private var unknownCache: (marks: [(page: PageRecord, line: Int)], count: Int)?
     @ObservationIgnored private var openCountCache: [PageID: Int] = [:]
+    @ObservationIgnored private var pageNumberCache: [PageID: Int]?
 
     // Readers and import
     var accounts: [Account: ReaderStatus] = [:]
@@ -232,6 +233,7 @@ final class AppModel {
     private func invalidateCaches() {
         unknownCache = nil
         openCountCache = [:]
+        pageNumberCache = nil
     }
 
     func imageURL(_ page: PageRecord) -> URL? { try? services?.images.url(for: page.imageFile) }
@@ -249,6 +251,20 @@ final class AppModel {
         let order = pages[i].order
         pages[i] = page
         pages[i].order = order
+    }
+
+    /// "Page N" everywhere: the page's place in its own notebook, from 1. `order` runs across notebooks.
+    func pageNumber(_ page: PageRecord) -> Int {
+        _ = pages // read even on a cache hit, so labels redraw when pages change
+        if pageNumberCache == nil {
+            var counts: [UUID: Int] = [:], numbers: [PageID: Int] = [:]
+            for p in pages {
+                counts[p.notebookID, default: 0] += 1
+                numbers[p.id] = counts[p.notebookID]
+            }
+            pageNumberCache = numbers
+        }
+        return pageNumberCache?[page.id] ?? 0
     }
 
     // MARK: Lists and counts
@@ -384,7 +400,7 @@ final class AppModel {
         if page.status == .reviewed {
             return ReviewBuild(parsed: mainPage, fixes: [], items: [], secondName: nil)
         }
-        let previous = pages.last { $0.order < page.order }
+        let previous = pages.last { $0.notebookID == page.notebookID && $0.order < page.order }
         let previousHeading = previous.flatMap { ParsedPage(parsing: pageText($0), profile: profile).lastHeading }
         let result = Doubt.review(main: mainPage, second: second.map { ParsedPage(parsing: $0.text, profile: profile) },
                                   glossary: Glossary(glossary), previousHeading: previousHeading)
@@ -658,13 +674,14 @@ final class AppModel {
         undoManager?.removeAllActions(withTarget: pageOrderUndoTarget)
         if editingPageID == page.id { editingPageID = nil }
         let next = reviewPages.first { $0.order > page.order } ?? reviewPages.first
-        doneNote = ("Page \(page.order) done.", next.map { "Opening page \($0.order)." })
+        let note = "Page \(pageNumber(page)) done."
+        doneNote = (note, next.map { "Opening page \(pageNumber($0))." })
         self.session = nil
         selectedPageID = next?.id
         if let next { Task { await openPage(next.id) } }
         Task {
             try? await Task.sleep(for: .seconds(3))
-            if self.doneNote?.done == "Page \(page.order) done." { self.doneNote = nil }
+            if self.doneNote?.done == note { self.doneNote = nil }
         }
     }
 

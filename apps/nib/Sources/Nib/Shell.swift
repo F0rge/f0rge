@@ -450,7 +450,7 @@ extension AppModel {
         switch section {
         case .review:
             guard let s = session else { return (section.title, "") }
-            return ("Page \(s.page.order)", [notebookName(s.page), s.dateRange].compactMap { $0 }.joined(separator: " · "))
+            return ("Page \(pageNumber(s.page))", [notebookName(s.page), s.dateRange].compactMap { $0 }.joined(separator: " · "))
         case .days, .notebook:
             guard let doc = days.first(where: { $0.id == selectedDayID }) else { return (section.title, "") }
             return (DayFormat.title(doc, long: true), pagesLabel(doc))

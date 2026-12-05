@@ -10,7 +10,7 @@ struct ReviewList: View {
     var body: some View {
         VStack(spacing: 0) {
             TextField("Filter", text: $filter).primerField().padding(12).accessibilityLabel("Filter pages")
-            let pages = model.reviewPages.filter { filter.isEmpty || "Page \($0.order) \(model.snippet($0))".localizedCaseInsensitiveContains(filter) }
+            let pages = model.reviewPages.filter { filter.isEmpty || "Page \(model.pageNumber($0)) \(model.snippet($0))".localizedCaseInsensitiveContains(filter) }
             if pages.isEmpty {
                 StateView(kind: .empty("tray", filter.isEmpty ? "Nothing to review" : "No matches"))
             } else {
@@ -18,7 +18,7 @@ struct ReviewList: View {
                     let left = model.openCount(page)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            RowTitle(text: "Page \(page.order)")
+                            RowTitle(text: "Page \(model.pageNumber(page))")
                             if case .pending? = model.boxStatus(page.id) {
                                 ProgressView().controlSize(.mini).accessibilityLabel("Placing boxes")
                             }
@@ -725,7 +725,7 @@ struct PhotoInspector: View {
                 .frame(width: width, height: width / ratio)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay { boxes(in: CGSize(width: width, height: width / ratio)) }
-                .accessibilityLabel("Photo of page \(session.page.order)")
+                .accessibilityLabel("Photo of page \(model.pageNumber(session.page))")
                 .overlay(alignment: .bottomLeading) {
                     // Bottom-left, and never over a box.
                     let drawn = session.open.compactMap(\.box) + (session.word == nil ? [] : [session.wordRect].compactMap { $0 })
