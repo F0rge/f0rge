@@ -68,6 +68,10 @@ enum ReaderSettings {
     /// "subscription" (Claude Code CLI) or "apiKey".
     static let claudeMode = "reader.claudeMode"
     static let claudeModel = "reader.claudeModel"
+    /// The subscription's model alias and thinking effort, so reads don't inherit Claude Code's own settings.
+    static let claudeCLIModel = "reader.claudeCLIModel"
+    static let claudeEffort = "reader.claudeEffort"
+    static let claudeModels = ["opus", "sonnet", "fable"]
     static let claudeFallback = "reader.claudeFallback"
     static let none = "none"
     static let defaultOllamaModel = "gemma4:31b-it-qat"
@@ -99,7 +103,10 @@ enum ReaderSettings {
         let d = UserDefaults.standard
         switch provider {
         case .claude:
-            guard usesClaudeKey else { return ClaudeCLIReader() }
+            guard usesClaudeKey else {
+                return ClaudeCLIReader(model: d.string(forKey: claudeCLIModel) ?? ClaudeCLIReader.defaultModel,
+                                       effort: d.string(forKey: claudeEffort) ?? ClaudeCLIReader.defaultEffort)
+            }
             return AnthropicAPIReader(model: d.string(forKey: claudeModel).flatMap { $0.isEmpty ? nil : $0 } ?? AnthropicAPIReader.defaultModel,
                                       serverSideFallback: d.bool(forKey: claudeFallback))
         case .codex: return CodexCLIReader()
@@ -107,6 +114,11 @@ enum ReaderSettings {
         case .ollama: return OllamaReader(model: model(ollamaModel, role) ?? defaultOllamaModel)
         case .openRouter: return OpenRouterReader(model: model(openRouterModel, role) ?? "")
         }
+    }
+
+    /// "xhigh" → "Extra high".
+    static func effortTitle(_ effort: String) -> String {
+        ["low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra high", "max": "Max"][effort] ?? effort.capitalized
     }
 
     private static func model(_ key: (ReaderRole) -> String, _ role: ReaderRole) -> String? {
@@ -159,7 +171,8 @@ enum Demo: String {
         // Import is slow on purpose, so each step shows: the second reader starts offline for one read (the offline
         // state and Retry), and the main reader fails its third read (Couldn't read).
         let slow = self == .import
-        let main = FakeReader(name: "Claude", delay: .seconds(slow ? 4 : 1.5), failures: 0, failingRead: slow ? 3 : nil) { _ in Sample.genericMain }
+        let main = FakeReader(name: "Claude", delay: .seconds(slow ? 8 : 1.5), failures: 0, failingRead: slow ? 3 : nil,
+                              reasoning: Sample.reasoning) { _ in Sample.genericMain }
         let second = FakeReader(name: "Gemma", delay: .seconds(slow ? 6 : 2.5), failures: slow ? 1 : 0) { _ in Sample.genericSecond }
         let locator = FakeLocator(boxes: boxes, delay: .seconds(slow ? 2.5 : 0.8))
         return AppServices(store: store, location: location, locator: { locator },
@@ -168,7 +181,8 @@ enum Demo: String {
     }
 }
 
-/// A reader that answers from canned synthetic text, optionally offline for its first reads or failing one read.
+/// A reader that answers from canned synthetic text, optionally offline for its first reads or failing one read. With
+/// `reasoning` it reports progress as Claude does: thinking a few words at a time, then writing, then made-up numbers.
 actor FakeReader: Reader {
     nonisolated let name: String
     private let delay: Duration
@@ -176,18 +190,40 @@ actor FakeReader: Reader {
     /// This read (1-based) fails with an error that is not "offline".
     private let failingRead: Int?
     private var reads = 0
+    private let reasoning: String
     private let text: @Sendable (String) -> String
 
-    init(name: String, delay: Duration, failures: Int, failingRead: Int? = nil, text: @escaping @Sendable (String) -> String) {
+    init(name: String, delay: Duration, failures: Int, failingRead: Int? = nil, reasoning: String = "",
+         text: @escaping @Sendable (String) -> String) {
         self.name = name
         self.delay = delay
         self.failures = failures
         self.failingRead = failingRead
+        self.reasoning = reasoning
         self.text = text
     }
 
     func read(image: URL, prompt: String, attachments: [URL]) async throws -> String {
-        try await Task.sleep(for: delay)
+        try await read(image: image, prompt: prompt, attachments: attachments) { _ in }
+    }
+
+    func read(image: URL, prompt: String, attachments: [URL], progress: @escaping @Sendable (ReadProgress) -> Void) async throws -> String {
+        if reasoning.isEmpty {
+            try await Task.sleep(for: delay)
+        } else {
+            let words = reasoning.split(separator: " ")
+            let chunks = stride(from: 0, to: words.count, by: 3).map { i in
+                words[i..<min(i + 3, words.count)].joined(separator: " ") + (i + 3 < words.count ? " " : "")
+            }
+            for chunk in chunks {
+                try await Task.sleep(for: delay * 0.7 / chunks.count)
+                progress(.thinking(chunk))
+            }
+            progress(.writing)
+            try await Task.sleep(for: delay * 0.3)
+            progress(.finished(ReadStats(model: "claude-opus-4-8", effort: ClaudeCLIReader.defaultEffort, durationMs: Int(delay / .milliseconds(1)),
+                                         apiMs: Int(delay / .milliseconds(1)), ttftMs: 1_200, inputTokens: 15_120, outputTokens: 1_904)))
+        }
         reads += 1
         if failures > 0 {
             failures -= 1
