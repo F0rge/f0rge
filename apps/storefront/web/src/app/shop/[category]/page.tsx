@@ -15,10 +15,10 @@ const categoryFor = async (params: Props["params"]) => {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const category = await categoryFor(params);
   if (!category) return {};
-  const pageCopy = "pageCopy" in category ? category.pageCopy : undefined;
+  const { title, description } = category.pageCopy;
   return publicPageMetadata({
-    title: pageCopy?.title ?? category.name,
-    description: pageCopy?.description ?? `${category.blurb} Shop DasKasas furniture online or in the Bedfordview showroom.`,
+    title,
+    description: `${description} Delivery to selected areas in Johannesburg and Pretoria.`,
     path: category.href,
     image: {
       url: `/merchandising/category-${category.handle}.webp`,

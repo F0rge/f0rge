@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Ban, CalendarClock, Clock, Mail, MapPin, PackageX, Phone, Receipt, RefreshCw, Store, Truck, Undo2, type LucideIcon } from "lucide-react";
+import { Ban, CalendarClock, Mail, MapPin, PackageX, Phone, Receipt, RefreshCw, Store, Truck, Undo2, type LucideIcon } from "lucide-react";
 import { PublicEmailLink } from "@/components/public-email-link";
 import { COLLECTION_ADDRESS, COLLECTION_INSTRUCTIONS, DELIVERY_DESCRIPTION } from "@/lib/checkout-fulfillment";
 import { POLICY_DRAFT_NOTICE, RETURNS_SUMMARY, currentCustomerPolicies } from "@/lib/customer-policies";
@@ -10,8 +10,8 @@ import { publicPageMetadata } from "@/lib/storefront-metadata";
 // Rendered per request so the layout's robots meta reads the live indexing switch.
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = publicPageMetadata({
-  title: "Help",
-  description: "Delivery, collection, returns and how to reach the DasKasas showroom.",
+  title: "Delivery, Returns & Shopping Help",
+  description: "Get help buying DasKasas furniture online, including delivery to selected areas of Johannesburg and Pretoria, collection and returns.",
   path: "/help",
 });
 
@@ -22,9 +22,8 @@ const columns: { id: string; title: string; items: { icon: LucideIcon; title: st
     title: "Delivery and collection",
     items: [
       { icon: Truck, title: "Delivery", description: DELIVERY_DESCRIPTION },
-      { icon: Receipt, title: "Delivery charges", description: "Shown in rand, including VAT, and confirmed in your order total before payment." },
+      { icon: Receipt, title: "Delivery charges", description: "Enter your delivery address at checkout. The charge is shown in rand, including VAT, and confirmed in your order total before payment." },
       { icon: Store, title: "Collection", description: `${COLLECTION_ADDRESS}. ${COLLECTION_INSTRUCTIONS}` },
-      { icon: Clock, title: "Showroom hours", description: `${SHOWROOM.hours.map((row) => `${row.days} ${row.time}`).join(", ")}.` },
     ],
   },
   {

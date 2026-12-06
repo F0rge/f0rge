@@ -16,7 +16,7 @@ it("publishes a plain-text guide to the public shop and policies", async () => {
   expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
   const text = await response.text();
   expect(text).toMatch(/^# DasKasas\n/);
-  expect(text).toContain("Shop GL15, Bedford Square");
+  expect(text).toContain("Shop DasKasas furniture online, with delivery to selected areas in Johannesburg and Pretoria.");
   expect(text).toContain("[Sofas & Armchairs](https://www.daskasas.co.za/shop/sofas-armchairs)");
   expect(text).toContain("[Return policy](https://www.daskasas.co.za/policies/returns)");
 });

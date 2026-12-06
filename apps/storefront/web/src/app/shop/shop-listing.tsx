@@ -124,8 +124,8 @@ export function ShopListing({ pieces, categoryId, categoryName, shopAll, heading
           <p className="hidden text-4xl font-bold tracking-tight text-primary-foreground/80 lg:block">{blurb}</p>
         </div>
         <div className="flex flex-wrap gap-x-4 lg:ml-4 lg:shrink-0 lg:gap-3">
-          <Button size="lg" variant="secondary" className="max-lg:h-8 max-lg:rounded-none max-lg:border-0 max-lg:bg-transparent max-lg:p-0 max-lg:text-xs max-lg:text-primary-foreground max-lg:underline max-lg:underline-offset-4" nativeButton={false} role="link" render={<Link href="/#visit" />}>Visit the showroom</Button>
-          <Button size="lg" variant="ghost" className="text-primary-foreground hover:bg-primary/80 hover:text-primary-foreground max-lg:h-8 max-lg:rounded-none max-lg:p-0 max-lg:text-xs max-lg:underline max-lg:underline-offset-4" nativeButton={false} role="link" render={<Link href="/help" />}>Delivery and returns</Button>
+          <Button size="lg" variant="secondary" className="max-lg:h-8 max-lg:rounded-none max-lg:border-0 max-lg:bg-transparent max-lg:p-0 max-lg:text-xs max-lg:text-primary-foreground max-lg:underline max-lg:underline-offset-4" nativeButton={false} role="link" render={<Link href="/help#delivery" />}>Delivery details</Button>
+          <Button size="lg" variant="ghost" className="text-primary-foreground hover:bg-primary/80 hover:text-primary-foreground max-lg:h-8 max-lg:rounded-none max-lg:p-0 max-lg:text-xs max-lg:underline max-lg:underline-offset-4" nativeButton={false} role="link" render={<Link href="/help#contact" />}>Contact us</Button>
         </div>
       </div>
     </section>
@@ -207,8 +207,9 @@ export function ShopListing({ pieces, categoryId, categoryName, shopAll, heading
             </>
             : <div className="py-12 text-center">
               <h2 className="text-lg font-medium">No pieces found</h2>
-              <p className="mt-1 text-muted-foreground">{pieces.length ? "Try clearing a filter." : "New pieces arrive in the showroom often. Visit us or try another category."}</p>
+              <p className="mt-1 text-muted-foreground">{pieces.length ? "Try clearing a filter." : "Check back for new pieces."}</p>
               {selectionCount > 0 && <Button variant="link" onClick={clear}>Clear filters</Button>}
+              {!pieces.length && !shopAll && <Button variant="link" nativeButton={false} role="link" render={<Link href="/shop" />}>Shop all furniture</Button>}
             </div>}
         </div>
       </div>

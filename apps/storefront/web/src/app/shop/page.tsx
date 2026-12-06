@@ -4,8 +4,8 @@ import { Listing } from "./listing";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = publicPageMetadata({
-  title: "Shop furniture",
-  description: "Browse sofas and armchairs, dining and bedroom furniture, and coffee and console tables at DasKasas. Filter by price and availability.",
+  title: "Shop Furniture Online",
+  description: "Shop sofas, dining tables, beds and more at DasKasas. Compare prices and availability, with delivery to selected areas in Johannesburg and Pretoria.",
   path: "/shop",
 });
 

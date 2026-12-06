@@ -98,7 +98,7 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
     {path === AVANZI_SOFA_PATH && <section aria-labelledby="avanzi-fit-title" className="mx-auto w-full max-w-7xl space-y-2 px-6 pb-8">
       <h2 id="avanzi-fit-title" className="text-lg font-semibold">Will the Avanzi fit your room?</h2>
       <p className="max-w-prose text-muted-foreground">
-        Mark out both sides of this L-shaped sofa on your floor. Check that the return leaves enough room to walk past and open nearby doors. <Link href="/help#contact" className="font-medium text-foreground underline underline-offset-4">Ask the showroom</Link> to confirm the dimensions and which side the return is on before ordering.
+        Mark out both sides of this L-shaped sofa on your floor. Check that the return leaves enough room to walk past and open nearby doors. <Link href="/help#contact" className="font-medium text-foreground underline underline-offset-4">Ask us to confirm the dimensions</Link> and which side the return is on before ordering.
       </p>
     </section>}
     <DeliveryAndReturns />

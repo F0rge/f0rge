@@ -37,8 +37,8 @@ test('the menu opens each category with only its pieces; an uncategorised piece 
 
 test('the sofa category describes the range and helps shoppers choose a sofa', async ({ page }) => {
   await page.goto('/shop/sofas-armchairs')
-  await expect(page).toHaveTitle('Sofa & Armchair Shop in Bedfordview | DasKasas')
-  await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /Find a sofa or armchair at DasKasas/)
+  await expect(page).toHaveTitle('Sofas & Armchairs Online | DasKasas')
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /Shop straight sofas, corner sofas and armchairs at DasKasas/)
   const guide = page.getByRole('region', { name: 'Choosing a sofa for your living room' })
   await expect(guide).toContainText('For an L-shaped sofa, check which side the return sits on')
   await expect(guide).toContainText('A U-shaped layout also needs a clear opening')
@@ -56,12 +56,12 @@ test('the sofa guide links to fit advice for the Avanzi when it is published', a
   await avanzi.press('Enter')
   const fitAdvice = page.getByRole('region', { name: 'Will the Avanzi fit your room?' })
   await expect(fitAdvice).toContainText('Mark out both sides of this L-shaped sofa on your floor.')
-  await expect(fitAdvice.getByRole('link', { name: 'Ask the showroom' })).toHaveAttribute('href', '/help#contact')
+  await expect(fitAdvice.getByRole('link', { name: 'Ask us to confirm the dimensions' })).toHaveAttribute('href', '/help#contact')
 })
 
 test('the bedroom guide helps shoppers choose a chair and leads them to the seating catalogue', async ({ page }) => {
   await page.goto('/shop/bedroom')
-  await expect(page).toHaveTitle('Bedroom Furniture in Bedfordview | DasKasas')
+  await expect(page).toHaveTitle('Bedroom Furniture Online | DasKasas')
   await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /Shop beds, headboards and bedside tables/)
   const guide = page.getByRole('region', { name: 'Choosing bedroom furniture' })
   await expect(guide).toContainText('For a bedroom chair, check that you can walk between the chair and the bed')
@@ -103,13 +103,14 @@ test('availability filter, sort and counts agree with the grid', async ({ page }
   await expect(grid(page).getByRole('heading', { level: 3 })).toHaveText([...byPrice].reverse().filter((title) => title !== 'Wren Coffee Table'))
 })
 
-test('the shop and category pages show the showroom and link directly to buying policies', async ({ page }) => {
+test('the shop and category pages explain delivery and link to shopping help', async ({ page }) => {
   for (const path of ['/shop', '/shop/sofas-armchairs', '/shop/dining-room', '/shop/bedroom', '/shop/coffee-console-tables']) {
     await page.goto(path)
-    const help = page.getByRole('region', { name: 'Showroom and shopping help' })
-    await expect(help).toContainText('Shop GL15, Bedford Square')
-    await expect(help.getByRole('link', { name: '010 745 1980' })).toHaveAttribute('href', 'tel:0107451980')
-    await expect(help.getByRole('link', { name: 'Showroom hours and contact' })).toHaveAttribute('href', '/help#contact')
+    await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /delivery to selected areas in Johannesburg and Pretoria/i)
+    await expect(page.getByRole('link', { name: 'Delivery details', exact: true })).toHaveAttribute('href', '/help#delivery')
+    const help = page.getByRole('region', { name: 'Delivery and shopping help' })
+    await expect(help).toContainText('selected areas in Johannesburg and Pretoria')
+    await expect(help.getByRole('link', { name: 'Contact us about a piece' })).toHaveAttribute('href', '/help#contact')
     await expect(help.getByRole('link', { name: 'Delivery and collection policy' })).toHaveAttribute('href', '/policies/delivery')
     await expect(help.getByRole('link', { name: 'Return policy' })).toHaveAttribute('href', '/policies/returns')
   }
@@ -272,9 +273,9 @@ test('an unknown category is a 404 and the old query forms move to the category 
 
 test('the home page links each category with its count', async ({ page }) => {
   await page.goto('/')
-  await expect(page).toHaveTitle('DasKasas | Sofas, Dining Tables & Bedroom Furniture')
+  await expect(page).toHaveTitle('DasKasas | Online Furniture in Johannesburg & Pretoria')
   await expect(page.locator('meta[name="description"]')).toHaveAttribute(
-    'content', 'Shop sofas, armchairs, dining tables, beds and coffee tables online at DasKasas.',
+    'content', 'Shop sofas, dining tables, beds and more at DasKasas. We deliver to selected areas in Johannesburg and Pretoria and confirm the cost before you pay.',
   )
   // The hero photos are covered by homepage-hero.spec.ts.
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Rooms worth coming home to.')
