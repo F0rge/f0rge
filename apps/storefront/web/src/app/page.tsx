@@ -65,9 +65,9 @@ const featuredPieces = [
 ];
 
 export const metadata: Metadata = publicPageMetadata({
-  title: "DasKasas | Sofas, Dining Tables & Bedroom Furniture",
+  title: "DasKasas | Online Furniture in Johannesburg & Pretoria",
   absoluteTitle: true,
-  description: "Shop sofas, armchairs, dining tables, beds and coffee tables online at DasKasas.",
+  description: "Shop sofas, dining tables, beds and more at DasKasas. We deliver to selected areas in Johannesburg and Pretoria and confirm the cost before you pay.",
   path: "/",
   image: {
     url: `${roomPhotoDirectory}/${featuredPieces[0].photo}-room.webp`,
@@ -109,14 +109,9 @@ function ReturnPolicyLink() {
 
 const faqs: ShowroomQuestion[] = [
   {
-    label: "Showroom",
-    question: "Where is your showroom?",
-    answer: `${SHOWROOM.address}. ${SHOWROOM.note} We are open ${SHOWROOM.hours.map((row) => `${row.days} ${row.time}`).join(", ")}.`,
-  },
-  {
     label: "Delivery",
     question: "Do you deliver?",
-    answer: DELIVERY_DESCRIPTION,
+    answer: <>{DELIVERY_DESCRIPTION} <Link href="/help#delivery">Delivery and collection details</Link>.</>,
   },
   {
     label: "Collection",
@@ -159,9 +154,8 @@ export default async function HomePage() {
     <HomepageHero pieces={pieces} />
     <CloserLook pieces={pieces} />
 
-    <CategoryTiles products={products} title="Shop by category" description="Every piece in the showroom, by room." />
-    <ShowroomContact />
-
+    <CategoryTiles products={products} title="Shop by category" description="Compare sizes, finishes and prices for each room." />
     <ShowroomQuestions questions={faqs} />
+    <ShowroomContact />
   </StorefrontMotion>;
 }

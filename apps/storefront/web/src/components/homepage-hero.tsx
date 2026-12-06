@@ -42,7 +42,7 @@ function HeroIntro() {
   }}>
     <div className={styles.title}>
       <h1 id="hero-title">Rooms worth coming home to.</h1>
-      <p>Shop sofas, armchairs, dining tables and bedroom furniture online.</p>
+      <p>Shop DasKasas furniture online, with delivery to selected areas in Johannesburg and Pretoria.</p>
     </div>
     <div className={styles.actions}>
       <Link href="/shop" className={styles.action} data-glass-dark>

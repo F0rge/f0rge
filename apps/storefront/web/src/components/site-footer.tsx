@@ -21,7 +21,7 @@ export function SiteFooter() {
           <BrandMark className="h-auto w-full" />
           <Wordmark />
         </Link>
-        <p className="mt-2 max-w-md text-sm text-muted-foreground">Furniture for living and dining rooms, from our showroom in Bedford Square, Bedfordview.</p>
+        <p className="mt-2 max-w-md text-sm text-muted-foreground">Shop furniture online with delivery to selected areas in Johannesburg and Pretoria.</p>
       </div>
       <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-4">
         {columns.map((column) => <nav key={column.title} aria-label={column.title} className="space-y-4">
@@ -33,12 +33,10 @@ export function SiteFooter() {
           </ul>
         </nav>)}
         <div className="space-y-4">
-          <h2 className="text-sm font-semibold tracking-wider uppercase">Visit us</h2>
+          <h2 className="text-sm font-semibold tracking-wider uppercase">Customer support</h2>
           <address className="space-y-3 text-sm text-muted-foreground not-italic">
-            <p>{SHOWROOM.address}</p>
-            <ul className="space-y-1">{SHOWROOM.hours.map((row) => <li key={row.short}>{row.short} {row.time}</li>)}</ul>
-            <ul className="space-y-1">{SHOWROOM.phones.map((phone) => <li key={phone.number}>{phone.label}: {phone.number}</li>)}</ul>
             <p><PublicEmailLink address={SHOWROOM.email} /></p>
+            <p><Link href="/help#contact" className={linkClass}>Contact and showroom details</Link></p>
           </address>
         </div>
       </div>

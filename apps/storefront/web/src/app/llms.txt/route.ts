@@ -1,6 +1,5 @@
 import { canonicalUrl, storefrontIndexable } from "@/lib/launch-indexing";
 import { SHOP_CATEGORIES } from "@/lib/shop-categories";
-import { SHOWROOM } from "@/lib/showroom";
 
 export const dynamic = "force-dynamic";
 
@@ -13,21 +12,19 @@ export function GET(): Response {
   const text = [
     "# DasKasas",
     "",
-    "> DasKasas is a furniture store in Bedfordview with an online shop and a showroom at Bedford Square.",
-    "",
-    `Visit the showroom at ${SHOWROOM.address}. ${SHOWROOM.note}`,
+    "> Shop DasKasas furniture online, with delivery to selected areas in Johannesburg and Pretoria. We confirm coverage and the delivery charge before you pay.",
     "",
     "## Shop",
     "",
     link("Shop all furniture", "/shop"),
     ...SHOP_CATEGORIES.map(({ name, href }) => link(name, href)),
     "",
-    "## Showroom and help",
+    "## Delivery, returns and help",
     "",
-    link("Showroom hours, contact and help", "/help"),
     link("Delivery and collection policy", "/policies/delivery"),
     link("Return policy", "/policies/returns"),
     link("Refund policy", "/policies/refunds"),
+    link("Shopping help and contact", "/help"),
     "",
   ].join("\n");
 

@@ -13,7 +13,7 @@ export interface ShowroomQuestion {
 }
 
 export function ShowroomQuestions({ questions }: { questions: ShowroomQuestion[] }) {
-  const [active, setActive] = useState(() => Math.max(0, questions.findIndex(({ label }) => label === "Delivery")));
+  const [active, setActive] = useState(0);
   const rail = useRef<HTMLDivElement>(null);
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
   const previousLeft = useRef<number[] | null>(null);
@@ -131,7 +131,7 @@ export function ShowroomQuestions({ questions }: { questions: ShowroomQuestion[]
       <header className={styles.header}>
         <div>
           <h2 id="faq-title">Questions</h2>
-          <p>About the showroom, delivery and returns.</p>
+          <p>Ordering online, delivery and returns.</p>
         </div>
         <div className={styles.controls}>
           <span className={styles.count} aria-live="polite" aria-atomic="true">

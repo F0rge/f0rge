@@ -9,6 +9,7 @@ test('help covers delivery and collection, returns and contact with the showroom
   await expect(main).not.toContainText('[PLACEHOLDER')
 
   const delivery = page.getByRole('region', { name: 'Delivery and collection' })
+  await expect(delivery).toContainText('selected areas in Johannesburg and Pretoria')
   await expect(delivery).toContainText('confirmed in your order total before payment')
   await expect(delivery).toContainText('32 4th Street, Wynberg, Sandton, Gauteng, 2090')
   await expect(delivery).toContainText('Collection is free and by appointment.')
@@ -45,9 +46,11 @@ test('/support and /contact land on help', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Contact us' })).toBeInViewport()
 })
 
-test('the listing banner links delivery and returns to help', async ({ page }) => {
+test('the listing banner links shoppers directly to delivery details', async ({ page }) => {
   await page.goto('/shop')
-  await expect(page.getByRole('link', { name: 'Delivery and returns' })).toHaveAttribute('href', '/help')
+  await page.getByRole('link', { name: 'Delivery details', exact: true }).click()
+  await expect(page).toHaveURL(/\/help#delivery$/)
+  await expect(page.getByRole('heading', { name: 'Delivery and collection' })).toBeVisible()
 })
 
 for (const route of ['/help', '/account', '/account/sign-in', '/sign-in', '/sign-up', '/policies/terms']) {

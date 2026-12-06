@@ -7,23 +7,40 @@ export const SHOP_CATEGORIES = [
     href: "/shop/sofas-armchairs",
     pageCopy: {
       heading: "Find a sofa or armchair",
-      title: "Sofa & Armchair Shop in Bedfordview",
-      description: "Find a sofa or armchair at DasKasas. Compare sizes and finishes online or visit the showroom at Bedford Square, Bedfordview.",
+      title: "Sofas & Armchairs Online",
+      description: "Shop straight sofas, corner sofas and armchairs at DasKasas. Compare sizes and finishes online.",
     },
   },
-  { handle: "dining-room", name: "Dining Room", blurb: "Dining tables and chairs.", href: "/shop/dining-room" },
+  {
+    handle: "dining-room",
+    name: "Dining Room",
+    blurb: "Dining tables and chairs.",
+    href: "/shop/dining-room",
+    pageCopy: {
+      title: "Dining Tables & Chairs Online",
+      description: "Shop dining tables and chairs at DasKasas. Compare shapes, dimensions and finishes.",
+    },
+  },
   {
     handle: "bedroom",
     name: "Bedroom",
     blurb: "Beds, headboards and bedside tables.",
     href: "/shop/bedroom",
     pageCopy: {
-      heading: "Bedroom",
-      title: "Bedroom Furniture in Bedfordview",
-      description: "Shop beds, headboards and bedside tables at DasKasas. Compare dimensions online or visit the showroom at Bedford Square, Bedfordview.",
+      title: "Bedroom Furniture Online",
+      description: "Shop beds, headboards and bedside tables at DasKasas. Check dimensions before you buy.",
     },
   },
-  { handle: "coffee-console-tables", name: "Coffee & Console Tables", blurb: "Coffee and console tables.", href: "/shop/coffee-console-tables" },
+  {
+    handle: "coffee-console-tables",
+    name: "Coffee & Console Tables",
+    blurb: "Coffee and console tables.",
+    href: "/shop/coffee-console-tables",
+    pageCopy: {
+      title: "Coffee & Console Tables Online",
+      description: "Shop coffee and console tables at DasKasas. Compare sizes and finishes for your space.",
+    },
+  },
 ] as const;
 
 export type ShopCategory = (typeof SHOP_CATEGORIES)[number];

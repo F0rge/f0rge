@@ -130,13 +130,13 @@ for (const { path, width } of [
 }
 
 for (const width of [1440, 390]) {
-  test(`the showroom link leaves its heading below the sticky header at ${width}px`, async ({ page }) => {
+  test(`the delivery link leaves its heading below the sticky header at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/shop')
-    await page.getByRole('link', { name: 'Visit our showroom at Bedford Square, Bedfordview.' }).click()
-    await expect(page).toHaveURL(/\/#visit$/)
-    const showroom = page.getByRole('region', { name: 'Visit the showroom' })
-    const heading = showroom.getByRole('heading', { name: 'Find us' })
+    await page.getByRole('link', { name: 'Delivery to selected areas in Johannesburg and Pretoria' }).click()
+    await expect(page).toHaveURL(/\/help#delivery$/)
+    const delivery = page.getByRole('region', { name: 'Delivery and collection' })
+    const heading = delivery.getByRole('heading', { name: 'Delivery and collection', exact: true })
     await expect(heading).toBeInViewport()
     const header = page.getByRole('banner')
     await expect.poll(async () => {
@@ -157,6 +157,7 @@ test('the showroom logo settles after hovering and honours reduced motion', asyn
   const light = mark.locator('canvas')
   const hoverMark = () => mark.hover({ force: true })
 
+  await mark.scrollIntoViewIfNeeded()
   await expect(light).toBeHidden()
   await hoverMark()
   await expect.poll(() => light.evaluate((node) => Number(getComputedStyle(node).opacity))).toBeGreaterThan(0)
@@ -173,14 +174,12 @@ test('the showroom logo settles after hovering and honours reduced motion', asyn
   await expect(mark).toHaveAttribute('data-active', 'false')
 })
 
-test('the footer carries the showroom facts and the published privacy policy names the Information Officer', async ({ page }) => {
+test('the footer links to showroom details and the published privacy policy names the Information Officer', async ({ page }) => {
   for (const route of ['/', '/shop', '/bag', '/policies/privacy']) {
     await page.goto(route)
     const footer = page.getByRole('contentinfo')
-    await expect(footer).toContainText('Shop GL15, Bedford Square, Smith Road, Bedfordview, Johannesburg, 2007')
-    for (const fact of ['Mon–Fri 09:00–18:00', 'Sat 09:00–17:00', 'Sun 09:00–15:00', '+27 63 025 4010', '010 745 1980', 'Cindy@daskasas.co.za']) {
-      await expect(footer).toContainText(fact)
-    }
+    await expect(footer).toContainText('delivery to selected areas in Johannesburg and Pretoria')
+    await expect(footer.getByRole('link', { name: 'Contact and showroom details' })).toHaveAttribute('href', '/help#contact')
     await expect(footer.getByRole('link', { name: 'Cindy@daskasas.co.za' })).toHaveAttribute('href', 'mailto:Cindy@daskasas.co.za')
   }
   const policy = page.locator('article')
@@ -191,6 +190,13 @@ test('the footer carries the showroom facts and the published privacy policy nam
   }
   await expect(policy).toContainText('Our Information Officer is Cindy Gomes.')
   await expect(policy).not.toContainText(/\[PLACEHOLDER:|Draft for owner/)
+  await page.getByRole('contentinfo').getByRole('link', { name: 'Contact and showroom details' }).click()
+  await expect(page).toHaveURL(/\/help#contact$/)
+  const contact = page.getByRole('region', { name: 'Contact us' })
+  await expect(contact).toContainText('Shop GL15, Bedford Square, Smith Road, Bedfordview, Johannesburg, 2007')
+  for (const fact of ['09:00–18:00', '09:00–17:00', '09:00–15:00', '+27 63 025 4010', '010 745 1980']) {
+    await expect(contact).toContainText(fact)
+  }
 })
 
 test('public contact links retain Cloudflare opt-out comments in the HTML response', async ({ request }) => {

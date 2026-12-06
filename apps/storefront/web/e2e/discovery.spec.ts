@@ -16,11 +16,11 @@ test('draft product is absent from discovery and direct navigation', async ({ pa
 
 test('catalogue metadata and non-production robots policy describe public routes', async ({ page }) => {
   await page.goto('/shop')
-  await expect(page).toHaveTitle(/Shop furniture \| DasKasas/)
+  await expect(page).toHaveTitle('Shop Furniture Online | DasKasas')
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'http://localhost:3004/shop')
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/)
-  await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /Browse sofas and armchairs.*Filter by price and availability/)
-  await expect(page.locator('meta[property="og:title"]')).toHaveAttribute('content', 'Shop furniture | DasKasas')
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /selected areas (?:in|of) Johannesburg and Pretoria/)
+  await expect(page.locator('meta[property="og:title"]')).toHaveAttribute('content', 'Shop Furniture Online | DasKasas')
   await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', 'http://localhost:3004/shop')
   await expect(page.locator('meta[property="og:image"]')).toHaveAttribute('content', 'http://localhost:3004/hero-sofas.jpg')
 
@@ -43,20 +43,18 @@ test('the homepage keeps its canonical and private pages have no canonical', asy
   }
 })
 
-test('the homepage describes the catalogue and keeps the shared showroom link working', async ({ page }) => {
+test('the homepage gives mobile shoppers a path to the catalogue and delivery details', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
 
-  await expect(page).toHaveTitle('DasKasas | Sofas, Dining Tables & Bedroom Furniture')
-  await expect(page.locator('meta[name="description"]')).toHaveAttribute('content',
-    'Shop sofas, armchairs, dining tables, beds and coffee tables online at DasKasas.')
+  await expect(page).toHaveTitle('DasKasas | Online Furniture in Johannesburg & Pretoria')
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /selected areas in Johannesburg and Pretoria/)
   const introduction = page.getByRole('region', { name: 'Rooms worth coming home to.' })
-  await expect(introduction.getByText('Shop sofas, armchairs, dining tables and bedroom furniture online.')).toBeInViewport()
+  await expect(introduction.getByText('Shop DasKasas furniture online, with delivery to selected areas in Johannesburg and Pretoria.')).toBeInViewport()
   await expect(introduction.getByRole('link', { name: 'Shop all' })).toHaveAttribute('href', '/shop')
-  await page.getByRole('link', { name: 'Visit our showroom at Bedford Square, Bedfordview.' }).click()
-  const showroom = page.getByRole('region', { name: 'Visit the showroom' })
-  await expect(showroom.getByRole('heading', { name: 'Find us' })).toBeInViewport()
-  await expect(page).toHaveURL(/#visit$/)
+  await page.getByRole('link', { name: 'Delivery to selected areas in Johannesburg and Pretoria', exact: true }).click()
+  await expect(page).toHaveURL(/\/help#delivery$/)
+  await expect(page.getByRole('region', { name: 'Delivery and collection' })).toBeInViewport()
 })
 
 test('mobile keyboard path reaches a piece and its gallery without horizontal overflow', async ({ page }) => {

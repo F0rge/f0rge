@@ -68,8 +68,7 @@ export function SiteHeader({ clerkConfigured }: { clerkConfigured: boolean }) {
   return <>
     <div ref={stripRef} className="bg-muted">
       <p className="mx-auto max-w-[1400px] px-4 py-3 text-center text-sm md:px-6">
-        <Link href="/#visit" className="font-semibold underline-offset-4 hover:underline">Visit our showroom at Bedford Square, Bedfordview.</Link>
-        <span className="hidden sm:inline"> Open seven days a week.</span>
+        <Link href="/help#delivery" className="font-semibold underline-offset-4 hover:underline">Delivery to selected areas in Johannesburg and Pretoria</Link>
       </p>
     </div>
     <header ref={headerRef} className="glass-header" data-glass-header>
