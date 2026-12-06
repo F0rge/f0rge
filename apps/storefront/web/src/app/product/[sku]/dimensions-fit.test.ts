@@ -44,6 +44,37 @@ describe("product fit measurement fallbacks", () => {
     expect(html).toContain("<dt>Height</dt><dd>91 cm</dd>");
   });
 
+  it.each([
+    ["P20326", 232, "1796574907765-firstout-3b81542c-0440-46f9-8192-1aa52781d2eb-1.jpg"],
+    ["P20327", 188, "1796574910680-firstout-a2d3f4d1-7a44-4aa2-9479-72f4d358183f-1.jpg"],
+    ["P20328", 232, "1796574909664-firstout-7740f05e-1db8-44f9-b415-722ef66b9740-1.jpg"],
+    ["P20329", 188, "1796574911688-firstout-c2881eab-48da-49e7-a9be-865f3899bea4-1.jpg"],
+  ])("renders the Kidman guide for %s using its selected gallery", (sku, width, file) => {
+    const selected = { ...variant, sku, metadata: { dimensions_cm: { width, depth: 101, height: 78, diameter: null } } };
+    const photo = `https://medusa.firstout.co.za/static/${file}`;
+    const html = render({ ...product, title: "Kidman" }, selected, [photo]);
+    expect(html).toContain('aria-label="Kidman with measurement guides"');
+    expect(html).toContain(`href="${photo}"`);
+    expect(html).toContain(`Width ${width} cm`);
+    expect(html).toContain("<dt>Depth</dt><dd>101 cm</dd>");
+  });
+
+  it("draws the Zendaya recliner guides alongside the verified measurements for other modules", () => {
+    const selected = { ...variant, sku: "P20331PC6", metadata: { component_dimensions_cm: [
+      { label: "Left power recliner (raised headrest)", width: 94, depth: 105.5, height: 98.5 },
+      { label: "Console", width: 33, height: 66 },
+      { label: "Right power recliner (raised headrest)", width: 94, depth: 105.5, height: 98.5 },
+    ] } };
+    const photo = "https://medusa.firstout.co.za/static/1796574912386-firstout-3af50915-d707-4ef8-b214-56ffeaf2871a-1.jpg";
+    const [left, consoleSection, right] = render({ ...product, title: "Zendaya" }, selected, [photo]).split("<section").slice(1);
+    expect(left).toContain("Left power recliner (raised headrest) with measurement guides");
+    expect(right).toContain("Right power recliner (raised headrest) with measurement guides");
+    expect(right).toContain("<dt>Height</dt><dd>98.5 cm</dd>");
+    expect(consoleSection).toContain("<dt>Width</dt><dd>33 cm</dd>");
+    expect(consoleSection).not.toContain("<dt>Depth</dt>");
+    expect(consoleSection).not.toContain("<figure");
+  });
+
   it("uses only positive measurements published for this variant", () => {
     const partial = { ...variant, metadata: { dimensions_cm: { diameter: 0, height: 72, width: Infinity, depth: -1 } } };
     expect(publishedDimensions(product, partial)).toEqual([{ axis: "height", value: 72, unit: "cm" }]);
