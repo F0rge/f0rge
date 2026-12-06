@@ -166,6 +166,10 @@ final class AppModel {
     var readingWith: [String] = []
     /// Pages queued for reading since the readers and the box queue were last idle (`readingProgress`).
     var readingRun: Set<PageID> = []
+    /// This launch's reads by page: phase, timing, reasoning and numbers. Memory only, never logged.
+    var readTraces: [PageID: ReadTrace] = [:]
+    /// The page Show Reasoning… is showing.
+    var reasoningPageID: PageID?
 
     // Days and Glossary
     var selectedDayID: String?
@@ -901,6 +905,7 @@ final class AppModel {
         corrections.removeAll { $0.pageID == id }
         comments.removeAll { if case let .line(p, _) = $0.anchor { p == id } else { false } }
         boxCache[id] = nil
+        readTraces[id] = nil
         boxQueue.removeAll { $0 == id }
         boxesTried.remove(id)
         boxesFailed.remove(id)

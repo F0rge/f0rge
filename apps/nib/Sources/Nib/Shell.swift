@@ -69,6 +69,9 @@ struct RootView: View {
             .sheet(isPresented: Binding(get: { model.splitPageID != nil }, set: { if !$0 { model.splitPageID = nil } })) {
                 if let id = model.splitPageID { SplitSheet(pageID: id) }
             }
+            .sheet(isPresented: Binding(get: { model.reasoningPageID != nil }, set: { if !$0 { model.reasoningPageID = nil } })) {
+                if let id = model.reasoningPageID { ReasoningSheet(pageID: id) }
+            }
             // Here rather than on Import, so ⌘O and File › Import from iPhone work from every section.
             .fileImporter(isPresented: Binding(get: { model.showImporter }, set: { model.showImporter = $0 }),
                           allowedContentTypes: [.folder, .image], allowsMultipleSelection: true) { result in

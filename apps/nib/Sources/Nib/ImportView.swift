@@ -173,6 +173,9 @@ struct ImportRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(page.map { "Page \(model.pageNumber($0))" } ?? item.file ?? "Photo").font(Primer.bodyStrong).foregroundStyle(Primer.fgDefault)
                 if let detail = detail(page) { Text(detail).font(Primer.small).foregroundStyle(Primer.fgMuted) }
+                if item.status == .reading, let trace = model.readTraces[item.id], trace.phase != .done, let thought = trace.latestSentence {
+                    Text(thought).font(Primer.small).foregroundStyle(Primer.fgMuted)
+                }
             }
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -231,7 +234,9 @@ struct ImportRow: View {
         case .waiting:
             Text("Not read").foregroundStyle(Primer.fgMuted).help("Read on import is off")
         case .reading:
-            let who = model.readingWith.isEmpty ? "Reading" : "Reading with " + ListFormatter.localizedString(byJoining: Array(Set(model.readingWith)).sorted())
+            let phase = model.readTraces[item.id]?.phase
+            let who = phase == .thinking ? "Thinking" : phase == .writing ? "Writing"
+                : model.readingWith.isEmpty ? "Reading" : "Reading with " + ListFormatter.localizedString(byJoining: Array(Set(model.readingWith)).sorted())
             // A live timer: counts up from the start without redrawing the row.
             (Text(who + " · ") + Text(item.started ?? .now, style: .timer)).foregroundStyle(Primer.accentFg).monospacedDigit()
         case .offline:
@@ -288,6 +293,7 @@ struct ImportRow: View {
             case .failed, .offline: Button("Retry") { model.retry(item.id) }
             default: EmptyView()
             }
+            Button("Show Reasoning…") { model.reasoningPageID = page.id }.disabled(model.readTraces[page.id] == nil)
             if model.canReadAgain(page.id) { Button("Read Again…") { confirm = .readAgain(page.id) } }
             if model.canAdjustSplit(page.id) { Button("Adjust Split…") { model.splitPageID = page.id } }
             Divider()
