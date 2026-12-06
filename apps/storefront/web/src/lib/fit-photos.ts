@@ -19,6 +19,10 @@ const calibrations: Readonly<Record<string, Calibration>> = {
   P20306: ["1795356276608-firstout-529ea062-296d-4bec-88ab-f9745c308c5f-1.jpg", [540, 540], [10, 17, 529, 503]],
   P20307PC3: ["1795673406123-firstout-d493e5ef-11c4-43c2-aa04-ef0e735a6264-1.jpg", [860, 359], [21, 88, 845, 288]],
   P20318: ["1795356258940-firstout-d6343a1f-80eb-491e-9443-d361905c097c-2.jpg", [300, 213], [57, 16, 244, 198]],
+  P20326: ["1796574907765-firstout-3b81542c-0440-46f9-8192-1aa52781d2eb-1.jpg", [1536, 1024], [98, 315, 1421, 822]],
+  P20327: ["1796574910680-firstout-a2d3f4d1-7a44-4aa2-9479-72f4d358183f-1.jpg", [1536, 1024], [207, 300, 1321, 834]],
+  P20328: ["1796574909664-firstout-7740f05e-1db8-44f9-b415-722ef66b9740-1.jpg", [1536, 1024], [93, 272, 1444, 798]],
+  P20329: ["1796574911688-firstout-c2881eab-48da-49e7-a9be-865f3899bea4-1.jpg", [1536, 1024], [226, 294, 1303, 806]],
   P35043PC2: ["1795356259513-firstout-f2862f06-6712-4f6a-8098-9baec5e4361b-2.jpg", [300, 153], [14, 36, 284, 127]],
   P36441: ["1795356260843-firstout-56af39b1-c2d5-448f-bfe6-dc227794dfc7-2.jpg", [300, 200], [72, 16, 228, 181]],
   P36453: ["1795364584961-firstout-28bb3428-f153-412d-8aa6-494d3530a3c5-1.jpg", [540, 540], [34, 221, 506, 381]],
@@ -63,6 +67,10 @@ const calibrations: Readonly<Record<string, Calibration>> = {
 
 // Each label selects the photographed component whose published measurements it describes.
 const componentCalibrations: Readonly<Record<string, Readonly<Record<string, Calibration>>>> = {
+  P20331PC6: {
+    "Left power recliner (raised headrest)": ["1796574912386-firstout-3af50915-d707-4ef8-b214-56ffeaf2871a-1.jpg", [1536, 1024], [103, 486, 555, 812]],
+    "Right power recliner (raised headrest)": ["1796574912386-firstout-3af50915-d707-4ef8-b214-56ffeaf2871a-1.jpg", [1536, 1024], [982, 494, 1454, 826]],
+  },
   P62726PC6: {
     "Larger table": ["1795961117832-firstout-edc3c004-3168-429f-a054-4c0d41c653fd-1.jpg", [1200, 760], [124, 273, 716, 668], { cx: 420, cy: 390, rx: 296, ry: 117 }],
     "Smaller table": ["1795961117832-firstout-edc3c004-3168-429f-a054-4c0d41c653fd-1.jpg", [1200, 760], [698, 278, 1074, 645], { cx: 886, cy: 349, rx: 188, ry: 71 }],
