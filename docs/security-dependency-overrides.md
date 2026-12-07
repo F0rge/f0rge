@@ -106,3 +106,22 @@ require `@graphql-tools/utils` 13.x, while Codegen requires 12.x.
 Separate overrides pin the fixed 12.1.0 and 13.2.2 releases in their
 respective ranges. The existing CI guard checks every installed copy and
 exercises Medusa's schema generator from the commerce workspace.
+
+## DasKasas Medusa 2.23.2
+
+The Medusa bundler brings in `@vercel/nft` → `@mapbox/node-pre-gyp` → `tar`.
+`node-pre-gyp` requests tar 7, and the audit reported high advisories on the
+resolved 7.5.24. At least one requires tar 8.0.2 or newer. The override pins
+8.1.4 only under that dependency chain. [GitHub advisory](https://github.com/advisories/GHSA-7c32-79xj-j3jp)
+
+The tracer reads native binary metadata and locates installed bindings. The
+`node-pre-gyp package` command uses a tar callback API removed in tar 8, so
+keep that CLI outside this dependency path. A synthetic native-binding trace
+included the `.node` file without warnings. Remove the override when upstream
+drops the chain or accepts a patched tar release. After removal, run a clean
+install, the production audit, and the commerce image and native-binding checks.
+
+Medusa's admin bundler now resolves Vite 8.4.1, and its dependencies resolve
+OpenTelemetry's PostgreSQL instrumentation 0.78.0. The earlier Medusa Vite
+7.3.7 override and both instrumentation 0.73.0 overrides were removed so
+the upgrade uses the supported dependency ranges.

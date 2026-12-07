@@ -8,16 +8,16 @@ loadEnv(process.env.NODE_ENV || 'development', process.cwd())
 // Compilation opens no runtime services and needs no deployment credentials.
 // Actual start/develop/exec commands always validate their runtime configuration.
 const compileOnly = process.argv[2] === 'build'
-if (!compileOnly) assertHostedCommerceConfig(process.env)
+const redisUrl = compileOnly ? undefined : assertHostedCommerceConfig(process.env)
 
-const modules: Record<string, unknown>[] = process.env.REDIS_URL ? [
+const modules: Record<string, unknown>[] = redisUrl ? [
   {
     resolve: "@medusajs/medusa/event-bus-redis",
-    options: { redisUrl: process.env.REDIS_URL },
+    options: { redisUrl },
   },
   {
     resolve: "@medusajs/medusa/workflow-engine-redis",
-    options: { redis: { redisUrl: process.env.REDIS_URL } },
+    options: { redis: { redisUrl } },
   },
   {
     resolve: "@medusajs/medusa/locking",
@@ -25,7 +25,7 @@ const modules: Record<string, unknown>[] = process.env.REDIS_URL ? [
       resolve: "@medusajs/medusa/locking-redis",
       id: "locking-redis",
       is_default: true,
-      options: { redisUrl: process.env.REDIS_URL },
+      options: { redisUrl },
     }] },
   },
 ] : []
@@ -91,7 +91,7 @@ modules.push({
 module.exports = defineConfig({
   projectConfig: {
     databaseUrl: process.env.DATABASE_URL,
-    redisUrl: process.env.REDIS_URL,
+    redisUrl,
     workerMode: "shared",
     http: {
       storeCors: process.env.STORE_CORS || "http://localhost:3004",

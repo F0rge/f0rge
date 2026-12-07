@@ -1,6 +1,6 @@
 import { setTimeout } from "node:timers/promises";
 import { Client } from "@medusajs/framework/pg";
-import { assertHostedCommerceConfig } from "../hosted-commerce-config";
+import { assertHostedCommerceConfig, HostedCommerceConfigError } from "../hosted-commerce-config";
 import { refundCutoverSchema } from "../modules/storefront-refund-cutover/schema";
 
 const gateId = "medusa-refunds";
@@ -112,6 +112,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  console.error(error instanceof CutoverError ? error.message : "DasKasas refund cutover could not access its database state.");
+  console.error(error instanceof CutoverError || error instanceof HostedCommerceConfigError
+    ? error.message
+    : "DasKasas refund cutover could not access its database state.");
   process.exitCode = 1;
 });

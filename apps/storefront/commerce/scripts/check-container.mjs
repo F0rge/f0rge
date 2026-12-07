@@ -120,9 +120,13 @@ const local = {
 };
 assert.throws(() => testPaymentEnabled(local), /disabled on hosted/i);
 assert.throws(() => testPaymentEnabled({ ...local, NODE_ENV: 'test', STOREFRONT_RUNTIME_KIND: 'test' }), /disabled on hosted/i);
-assert.throws(() => assertHostedCommerceConfig(local), /JWT_SECRET/);
+assert.throws(() => assertHostedCommerceConfig(local), /STOREFRONT_MEDUSA_223_REDIS_URL/);
 assert.throws(() => assertHostedCommerceConfig({}), /DATABASE_URL/);
-assertHostedCommerceConfig({ ...local, JWT_SECRET: 'j'.repeat(32), COOKIE_SECRET: 'c'.repeat(32), STOREFRONT_BFF_SECRET: 'b'.repeat(32) });
+const cutoverRedisUrl = 'redis://queue.redis.internal:6379';
+assert.equal(assertHostedCommerceConfig({
+  ...local, STOREFRONT_MEDUSA_223_REDIS_URL: cutoverRedisUrl,
+  JWT_SECRET: 'j'.repeat(32), COOKIE_SECRET: 'c'.repeat(32), STOREFRONT_BFF_SECRET: 'b'.repeat(32),
+}), cutoverRedisUrl);
 console.log('Commerce image: runtime imports and immutable hosted guard PASS');
 `;
 

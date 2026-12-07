@@ -297,3 +297,49 @@ test("a configured Gauteng delivery rate is paid and saved in the order", async 
   expect(confirmation.order.address.address_1).toBe("1 Test Street");
   expect(confirmation.order.address.postal_code).toBe(process.env.STOREFRONT_TEST_DELIVERY_POSTAL_CODE);
 });
+
+test("native completion rejects a profiled SKU without a shipping method", async ({ page, request }) => {
+  test.skip(!skuId || !publishableKey || !bffSecret || !process.env.DATABASE_URL,
+    "Set a shippable checkout SKU and use the disposable local checkout stack");
+  assertLocalCheckoutEnvironment(process.env);
+  await page.goto("/product/" + skuId);
+  await page.getByRole("button", { name: "Add to bag" }).click();
+  await expect(page.getByRole("dialog", { name: "Your bag" })).toBeVisible();
+  const { body: bag } = await browserGet<{ id: string }>(page, "/api/bag");
+  const headers = { "x-publishable-api-key": publishableKey!, "x-storefront-bff-secret": bffSecret! };
+  const cartUrl = `${backendUrl}/store/carts/${bag.id}`;
+  const updated = await request.post(cartUrl, {
+    headers,
+    data: {
+      shipping_address: {
+        first_name: "Synthetic", last_name: "Shopper", address_1: "32 4th Street",
+        city: "Sandton", province: "Gauteng", postal_code: "2090", country_code: "za",
+      },
+    },
+  });
+  expect(updated.ok()).toBe(true);
+
+  const collection = await request.post(backendUrl + "/store/payment-collections", { headers, data: { cart_id: bag.id } });
+  expect(collection.ok()).toBe(true);
+  const { payment_collection: { id: collectionId } } = await collection.json() as { payment_collection: { id: string } };
+  // The built-in system provider performs no external payment.
+  const session = await request.post(`${backendUrl}/store/payment-collections/${collectionId}/payment-sessions`, {
+    headers, data: { provider_id: "pp_system_default" },
+  });
+  expect(session.ok()).toBe(true);
+
+  const completion = await request.post(cartUrl + "/complete", { headers, data: {} });
+  const error = await completion.json() as { message?: string };
+  expect(completion.status(), error.message).toBe(400);
+  expect(error).toMatchObject({ message: expect.stringMatching(/no shipping method selected/i) });
+  const database = new Client({ connectionString: process.env.DATABASE_URL });
+  await database.connect();
+  try {
+    const orders = await database.query(
+      "SELECT COUNT(*)::int AS count FROM order_cart WHERE cart_id = $1 AND deleted_at IS NULL", [bag.id],
+    );
+    expect(orders.rows[0].count).toBe(0);
+  } finally {
+    await database.end();
+  }
+});
