@@ -49,7 +49,7 @@ export function catalogueIndexable(pathname: string, env: IndexingEnv = process.
 
 export function robotsHeader(pathname: string, env: IndexingEnv = process.env): "noindex, nofollow, noarchive" | null {
   const path = pathOnly(pathname);
-  const indexable = path === ORGANIZATION_LOGO_PATH || path === "/llms.txt"
+  const indexable = path === ORGANIZATION_LOGO_PATH || path === "/llms.txt" || path === "/sitemap.xml"
     ? storefrontIndexable(env)
     : catalogueIndexable(path, env);
   return indexable ? null : "noindex, nofollow, noarchive";

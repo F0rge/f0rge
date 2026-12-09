@@ -43,9 +43,9 @@ describe("Clerk and private-preview proxy composition", () => {
     }
   });
 
-  it("denies anonymous traffic before Clerk can redirect or start a request", async () => {
+  it.each(["/shop", "/sitemap.xml"])("denies anonymous traffic to %s before Clerk can redirect or start a request", async (path) => {
     const { proxy } = await import("./proxy");
-    const response = await proxy(new NextRequest("https://storefront.example/shop"), {} as never);
+    const response = await proxy(new NextRequest(`https://storefront.example${path}`), {} as never);
     expect(response.status).toBe(401);
     expect(response.headers.get("x-robots-tag")).toContain("noindex");
     expect(clerkState.invoked).not.toHaveBeenCalled();
@@ -106,7 +106,7 @@ describe("Clerk and private-preview proxy composition", () => {
     expect(config.matcher.filter((pattern) => pattern === "/__clerk/:path*")).toHaveLength(1);
   });
 
-  it("indexes catalogue routes only when production indexing is explicitly enabled", async () => {
+  it("allows discovery of catalogue routes and the sitemap only when production indexing is explicitly enabled", async () => {
     process.env.STOREFRONT_PRIVATE_PREVIEW = "off";
     process.env.RAILWAY_ENVIRONMENT_NAME = "production";
     process.env.NEXT_PUBLIC_BASE_URL = "https://daskasas.example";
@@ -114,9 +114,12 @@ describe("Clerk and private-preview proxy composition", () => {
     delete process.env.STOREFRONT_PREVIEW_PASSWORD;
     delete process.env.CLERK_SECRET_KEY;
     const { proxy } = await import("./proxy");
-    expect((await proxy(new NextRequest("https://daskasas.example/shop"), {} as never)).headers.get("x-robots-tag")).toContain("noindex");
+    for (const path of ["/shop", "/sitemap.xml"]) {
+      const response = await proxy(new NextRequest(`https://daskasas.example${path}`), {} as never);
+      expect(response.headers.get("x-robots-tag")).toContain("noindex");
+    }
     process.env.STOREFRONT_INDEXING_ENABLED = "true";
-    for (const path of ["/", "/shop", "/shop/dining-room", "/product/chair", "/policies/terms"]) {
+    for (const path of ["/", "/shop", "/shop/dining-room", "/product/chair", "/policies/terms", "/sitemap.xml"]) {
       const response = await proxy(new NextRequest(`https://daskasas.example${path}`), {} as never);
       expect(response.status).toBe(200);
       expect(response.headers.get("x-robots-tag")).toBeNull();
