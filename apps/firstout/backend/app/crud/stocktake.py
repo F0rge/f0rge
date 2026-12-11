@@ -16,17 +16,20 @@ class StocktakeCRUD(BaseCRUD):
     def __init__(self, db: AsyncSession) -> None:
         super().__init__(db)
 
-    async def get_by_id(self, stocktake_id: uuid.UUID) -> Optional[Stocktake]:
-        return (
-            await self.db.execute(
-                select(Stocktake)
-                .options(
-                    selectinload(Stocktake.location),
-                    selectinload(Stocktake.lines).selectinload(StocktakeLine.sku),
-                )
-                .where(Stocktake.id == stocktake_id)
+    async def get_by_id(
+        self, stocktake_id: uuid.UUID, *, for_update: bool = False
+    ) -> Optional[Stocktake]:
+        stmt = (
+            select(Stocktake)
+            .options(
+                selectinload(Stocktake.location),
+                selectinload(Stocktake.lines).selectinload(StocktakeLine.sku),
             )
-        ).scalar_one_or_none()
+            .where(Stocktake.id == stocktake_id)
+        )
+        if for_update:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        return (await self.db.execute(stmt)).scalar_one_or_none()
 
     async def list_all(self) -> list[Stocktake]:
         result = await self.db.execute(

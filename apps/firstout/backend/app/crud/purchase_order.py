@@ -21,18 +21,21 @@ class PurchaseOrderCRUD(BaseCRUD):
     def __init__(self, db: AsyncSession) -> None:
         super().__init__(db)
 
-    async def get_by_id(self, po_id: uuid.UUID) -> Optional[PurchaseOrder]:
-        return (
-            await self.db.execute(
-                select(PurchaseOrder)
-                .options(
-                    selectinload(PurchaseOrder.supplier),
-                    selectinload(PurchaseOrder.lines).selectinload(PoLine.sku),
-                    selectinload(PurchaseOrder.bills),
-                )
-                .where(PurchaseOrder.id == po_id)
+    async def get_by_id(
+        self, po_id: uuid.UUID, *, for_update: bool = False
+    ) -> Optional[PurchaseOrder]:
+        stmt = (
+            select(PurchaseOrder)
+            .options(
+                selectinload(PurchaseOrder.supplier),
+                selectinload(PurchaseOrder.lines).selectinload(PoLine.sku),
+                selectinload(PurchaseOrder.bills),
             )
-        ).scalar_one_or_none()
+            .where(PurchaseOrder.id == po_id)
+        )
+        if for_update:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        return (await self.db.execute(stmt)).scalar_one_or_none()
 
     async def list_all(
         self,

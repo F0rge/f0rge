@@ -147,14 +147,14 @@ class StocktakeService:
             stocktake.completed_at = datetime.datetime.utcnow()
         return self._to_response(await self._get_or_404(stocktake.id))
 
-    async def _get_or_404(self, stocktake_id: uuid.UUID) -> Stocktake:
-        stocktake = await self.crud.get_by_id(stocktake_id)
+    async def _get_or_404(self, stocktake_id: uuid.UUID, *, for_update: bool = False) -> Stocktake:
+        stocktake = await self.crud.get_by_id(stocktake_id, for_update=for_update)
         if stocktake is None:
             raise NotFoundError("Stocktake not found")
         return stocktake
 
     async def _require_in_progress(self, stocktake_id: uuid.UUID) -> Stocktake:
-        stocktake = await self._get_or_404(stocktake_id)
+        stocktake = await self._get_or_404(stocktake_id, for_update=True)
         if stocktake.status != StocktakeStatus.IN_PROGRESS:
             raise ConflictError("Stocktake is not in progress")
         return stocktake

@@ -521,7 +521,7 @@ class PurchaseOrderService:
     async def receive(self, data: ReceiveRequest, user_id: uuid.UUID) -> PurchaseOrderResponse:
         await assert_date_postable(self.db, shop_today())
         await StocktakeService(self.db).assert_location_unlocked(data.location_id)
-        po = await self._get_po_or_404(data.purchase_order_id)
+        po = await self._get_po_or_404(data.purchase_order_id, for_update=True)
         assert_operational_document(po)
         _require_complete_lines(po, "this step")
 
@@ -647,8 +647,8 @@ class PurchaseOrderService:
             self.db.expire(current, ["lines"])
         return await self._get_po_or_404(po_id)
 
-    async def _get_po_or_404(self, po_id: uuid.UUID) -> PurchaseOrder:
-        po = await self.crud.get_by_id(po_id)
+    async def _get_po_or_404(self, po_id: uuid.UUID, *, for_update: bool = False) -> PurchaseOrder:
+        po = await self.crud.get_by_id(po_id, for_update=for_update)
         if po is None:
             raise NotFoundError("Purchase order not found")
         return po
