@@ -4,13 +4,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
-    # Nx packages must move together: a single-package bump leaves `nx` and its
-    # siblings on mixed versions and `npm ci` fails. Majors still need `nx migrate`.
-    # @nxlv/python versions separately (peer @nx/devkit >=22), so it stays out.
-    groups:
-      nx:
-        patterns: ['nx', '@nx/*']
+    # 0 turns off version-update PRs: most failed CI, so npm bumps are made by hand.
+    # Security updates ignore this limit (GitHub fixes theirs at 10), but they open PRs only
+    # while "Dependabot security updates" is on in the repository settings:
+    # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#open-pull-requests-limit-
+    open-pull-requests-limit: 0
 
   - package-ecosystem: pip
     directory: /apps/marrow/backend

@@ -2,17 +2,19 @@ name: CI
 
 # Runs on every pull request and every push to main. Read it top to bottom:
 #
-#   plan        asks Nx what the change affects, and runs the cheap repository guards
+#   plan        asks Nx what the change affects, and runs the cheap repository guards; on pull
+#               requests also npm's advisory check
 #   python      )
 #   typescript  )  one `nx affected` line each; skipped when no Project of that language is affected
 #   rust        )
 #   swift       macOS runner: builds, tests and bundles the Apple apps through their scripts (no Node).
-#               Images do not wait for it; merge-gate does.
-#   image       pull requests: once per affected App, after the language jobs pass, build every
+#   image       pull requests: once per affected App, alongside the language jobs, build every
 #               deployable Project's image for the App's Host, start it and expect its health
 #               endpoint to answer. Read-only: it cannot push.
 #   image-push  main only: the same build and check, then push to GHCR. The only job that can
 #               write packages, so a pull request can never overwrite an image a release pulls.
+#               It does not wait for the language jobs either, so an image can exist for a commit
+#               whose tests fail. `cd` never releases it; a release by hand could.
 #   merge-gate  the single required check (the branch ruleset requires this exact name). When it
 #               passes it records the tested tree, so main does not test the same tree twice.
 #   cd          main only, after `merge-gate`: release the affected Apps with the images just pushed (cd.yml)
@@ -70,7 +72,10 @@ jobs:
           bash .github/scripts/check-lib-boundary.sh
           test ! -f uv.lock # a root uv.lock flips @nxlv/python into workspace mode
           node scripts/security/check-ci-dependencies.cjs
-          npm audit --omit=dev --audit-level=high
+      # Not on main: an advisory published after review would hold back a reviewed change.
+      - name: npm advisories
+        if: github.event_name == 'pull_request'
+        run: npm audit --omit=dev --audit-level=high
       - name: Plan
         id: plan
         shell: bash # pipefail: a failing plan must not be hidden by tee
@@ -156,11 +161,10 @@ jobs:
 
   image:
     name: image (${{ matrix.app }})
-    # Only after the tests: a language job that ran must have passed. One that was skipped
-    # (its language not affected, or its tree already tested) does not block; hence the status
-    # check is written out.
-    needs: [plan, python, typescript, rust]
-    if: ${{ github.event_name == 'pull_request' && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.apps != '[]' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    # Alongside the language jobs; merge-gate waits for both. Without a status function in the
+    # `if`, GitHub adds success(), so this runs only when plan succeeded.
+    needs: plan
+    if: github.event_name == 'pull_request' && needs.plan.outputs.apps != '[]'
     strategy:
       fail-fast: false
       matrix:
@@ -183,8 +187,8 @@ jobs:
   # reaches a pull request.
   image-push:
     name: image-push (${{ matrix.app }})
-    needs: [plan, python, typescript, rust]
-    if: ${{ github.event_name == 'push' && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.apps != '[]' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    needs: plan
+    if: github.event_name == 'push' && needs.plan.outputs.apps != '[]'
     strategy:
       fail-fast: false
       matrix:

@@ -7,7 +7,8 @@ name: CD
 #                release, a redeploy or a rollback
 #
 # Nothing is built here. A commit can only be released if CI on main pushed an image
-# for every deployable Project of the App; a manual run fails otherwise.
+# for every deployable Project of the App; a manual run fails otherwise. An image does not
+# prove the tests passed: before a run by hand, check that commit's `merge-gate`.
 # What an App consists of is the `metadata.deploy` block in its Projects' project.json.
 # How a release, its health wait and its automatic rollback work: .github/deploy/deploy.mjs.
 
