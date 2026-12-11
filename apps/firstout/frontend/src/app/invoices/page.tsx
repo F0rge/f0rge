@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Button, InlineNotification, Stack, Tag } from "@carbon/react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -153,7 +154,7 @@ function InvoicesContent() {
   // The filter still works without names until the colleagues arrive.
   const colleaguesData = useQuery({ ...referenceQueries.salesStaffOptions, enabled: Boolean(user) }).data;
   const summaryQuery = useQuery({ queryKey: ["invoices", "summary"], queryFn: getInvoiceSummary, enabled: Boolean(user) });
-  const summary: InvoiceSummary | null | undefined = summaryQuery.isError ? null : summaryQuery.data;
+  const summary: InvoiceSummary | null | undefined = summaryQuery.data ?? (summaryQuery.isError ? null : undefined);
   const [refreshKey, setRefreshKey] = useState(0);
   const { error, setError } = usePageError(summaryQuery.error, "Failed to load invoice totals.");
   const [notice, setNotice] = useState<string | null>(null);
@@ -235,7 +236,7 @@ function InvoicesContent() {
                 <RecordDetail label="Source"><SourceTag invoice={item} /></RecordDetail>
               </RecordDetails>
               <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
-                <Button kind="tertiary" size="sm" href={`/invoices/${item.id}`}>
+                <Button as={Link} kind="tertiary" size="sm" href={`/invoices/${item.id}`}>
                   Open
                 </Button>
                 {live ? (
@@ -252,12 +253,12 @@ function InvoicesContent() {
                   </Button>
                 ) : null}
                 {canMutate && live && Number(item.balance) > 0 ? (
-                  <Button kind="primary" size="sm" href={`/invoices/${item.id}?action=pay`}>
+                  <Button as={Link} kind="primary" size="sm" href={`/invoices/${item.id}?action=pay`}>
                     Record payment
                   </Button>
                 ) : null}
                 {canMutate && live && !(Number(item.amount_credited) > 0) ? (
-                  <Button kind="ghost" size="sm" href={`/invoices/${item.id}?action=credit`}>
+                  <Button as={Link} kind="ghost" size="sm" href={`/invoices/${item.id}?action=credit`}>
                     Issue credit note
                   </Button>
                 ) : null}

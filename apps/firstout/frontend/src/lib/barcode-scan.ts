@@ -1,4 +1,4 @@
-import type { Sku } from "@/lib/api";
+import type { SaleSku } from "@/lib/api";
 
 export const SAME_CODE_COOLDOWN_MS = 1000;
 
@@ -28,7 +28,7 @@ type BarcodeDetectorCtor = {
 export type TillScanError = "unknown" | "not_sellable" | "no_retail" | "no_service_price" | "not_on_floor" | "over_floor";
 
 export type TillScanResult =
-  | { ok: true; sku: Sku; qty: number }
+  | { ok: true; sku: SaleSku; qty: number }
   | { ok: false; error: TillScanError };
 
 function nativeCtor(): BarcodeDetectorCtor | undefined {
@@ -94,18 +94,18 @@ export function tillScanErrorMessage(error: TillScanError): string {
   }
 }
 
-export function requiresTillFloorStock(sku: Pick<Sku, "is_kit" | "till_no_stock_required">): boolean {
+export function requiresTillFloorStock(sku: Pick<SaleSku, "is_kit" | "till_no_stock_required">): boolean {
   return !sku.is_kit && !sku.till_no_stock_required;
 }
 
 export function resolveTillScan(options: {
   code: string;
-  skus: Sku[];
+  skus: SaleSku[];
   allowOurRef: boolean;
   addQty: number;
   floorOnHand: (skuId: string) => number;
   cartQty: (skuId: string) => number;
-  hasServicePrice?: (sku: Sku) => boolean;
+  hasServicePrice?: (sku: SaleSku) => boolean;
 }): TillScanResult {
   const code = options.code.trim();
   if (!code || options.addQty <= 0) {

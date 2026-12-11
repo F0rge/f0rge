@@ -25,6 +25,15 @@ class AccountUpdate(BaseModel):
     is_bank: Optional[bool] = None
 
 
+class AccountOption(BaseModel):
+    id: uuid.UUID
+    code: str
+    name: str
+    type: AccountType
+    is_bank: bool
+    is_archived: bool
+
+
 class AccountResponse(BaseModel):
     id: uuid.UUID
     code: str

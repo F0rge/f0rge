@@ -1,7 +1,7 @@
 "use client";
 
 import { ErrorNotice } from "@/components/error-notice";
-import { PageLoading } from "@/components/page-loading";
+import { PageLoading, StaleRows } from "@/components/page-loading";
 import { Printer } from "@carbon/icons-react";
 import {
   Button,
@@ -52,7 +52,6 @@ import {
   listLaybys,
   previewLaybyPrices,
   roundHalfUp,
-  type CustomerCrm,
   type CustomerDuplicateMatch,
   type Layby,
   type LaybyListItem,
@@ -315,12 +314,13 @@ function LaybysPageContent() {
       }
       return { items, total: data.total };
     },
-    enabled: Boolean(user),
+    enabled: Boolean(user && (!customerFilter || customerSearchQ || searchQuery.trim())),
     placeholderData: keepPreviousData,
   });
-  const laybys = useMemo(() => laybysQuery.data?.items ?? [], [laybysQuery.data]);
+  const laybys = useMemo(() => customerFilter && !customerSearchQ && !searchQuery.trim() ? [] : laybysQuery.data?.items ?? [], [customerFilter, customerSearchQ, searchQuery, laybysQuery.data]);
   const total = laybysQuery.data?.total ?? 0;
-  const loading = laybysQuery.isPending || laybysQuery.isFetching;
+  // Without the customer's name the list is everyone's, so `?customer=` waits for it.
+  const loading = (laybysQuery.isPending && !customerFilterQuery.isError) || customerFilterQuery.isLoading;
 
   const formDataEnabled = createOpen && canMutate;
   const customersQuery = useQuery({ ...referenceQueries.customers, enabled: formDataEnabled });
@@ -338,7 +338,7 @@ function LaybysPageContent() {
   );
 
   const loadFailure =
-    laybysQuery.error ?? customersQuery.error ?? locationsQuery.error ?? skusQuery.error ?? priceListsQuery.error;
+    customerFilterQuery.error ?? laybysQuery.error ?? customersQuery.error ?? locationsQuery.error ?? skusQuery.error ?? priceListsQuery.error;
   const { error, setError } = usePageError(loadFailure, laybysQuery.error ? "Failed to load laybys." : "Failed to load layby form data.");
   const loadLaybys = () => client.invalidateQueries({ queryKey: ["laybys"] });
 
@@ -449,7 +449,11 @@ function LaybysPageContent() {
         }
       }
       const created = await createCustomer({ name });
-      client.setQueryData<CustomerCrm[]>(queryKeys.customers, (current = []) => [...current, created]);
+      const { id, name: createdName, email, phone, is_archived, customer_type, price_classification, price_list_id, payment_terms_days, on_hold } = created;
+      client.setQueryData(referenceQueries.customers.queryKey, (current = []) => [...current, {
+        id, name: createdName, email: email ?? null, phone: phone ?? null, is_archived, customer_type,
+        price_classification, price_list_id: price_list_id ?? null, payment_terms_days: payment_terms_days ?? null, on_hold,
+      }]);
       void client.invalidateQueries({ queryKey: queryKeys.customers });
       setCustomerId(created.id);
       setNewCustomerName("");
@@ -682,6 +686,7 @@ function LaybysPageContent() {
             />
           ) : (
             <>
+            <StaleRows stale={laybysQuery.isPlaceholderData}>
             <DataTable rows={rows} headers={[...TABLE_HEADERS]}>
               {({ rows: tableRows, headers, getTableProps, getHeaderProps, getRowProps }) => (
                 <TableContainer title="Laybys" description="Open laybys and payment progress">
@@ -756,6 +761,7 @@ function LaybysPageContent() {
                 </TableContainer>
               )}
             </DataTable>
+            </StaleRows>
             <Pagination
               page={page}
               pageSize={pageSize}

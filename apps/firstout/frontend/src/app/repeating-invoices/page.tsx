@@ -18,7 +18,7 @@ import {
   createRepeatingInvoice,
   formatPriceAmount,
   formatZarAmount,
-  listCustomers,
+  listCustomerOptions,
   apiFetch,
   previewInvoicePrices,
   runRepeatingInvoice,
@@ -27,7 +27,7 @@ import {
 } from "@/lib/api";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
-import { queryKeys, referenceQueries } from "@/lib/queries";
+import { queryKeys } from "@/lib/queries";
 import { localIsoDate } from "@/lib/dates";
 import { workspaceIdentity } from "@/lib/record-workspace";
 import { RecordWorkspace, RecordDetails, RecordDetail, type RecordWorkspaceAdapter } from "@/components/record-workspace";
@@ -62,15 +62,13 @@ function RepeatingInvoicesContent() {
   const [editDay, setEditDay] = useState<number | "">(1);
   const [editDate, setEditDate] = useState("");
   const [runTarget, setRunTarget] = useState<RepeatingInvoice | null>(null);
-  const customersQuery = useQuery({ ...referenceQueries.customers, enabled: Boolean(user) });
-  const archivedQuery = useQuery({
-    queryKey: [...queryKeys.customers, { archived: true }],
-    queryFn: () => listCustomers({ archived: true }),
+  const allCustomers = useQuery({
+    queryKey: [...queryKeys.customers, "options", { archived: "all" }],
+    queryFn: () => listCustomerOptions("all"),
     enabled: Boolean(user),
   });
-  const customers = useMemo(() => customersQuery.data ?? [], [customersQuery.data]);
-  const archivedCustomers = useMemo(() => archivedQuery.data ?? [], [archivedQuery.data]);
-  const loadFailure = customersQuery.error ?? archivedQuery.error;
+  const customers = useMemo(() => (allCustomers.data ?? []).filter((item) => !item.is_archived), [allCustomers.data]);
+  const loadFailure = allCustomers.error;
   const { error, setError } = usePageError(loadFailure, "Failed to load repeating invoices.");
   const [success, setSuccess] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -82,14 +80,8 @@ function RepeatingInvoicesContent() {
   const [nextDate, setNextDate] = useState(localIsoDate());
   const [lines, setLines] = useState<InvoiceLineForm[]>([emptyLine()]);
 
-  const customerNameById = useMemo(() => {
-    const names = new Map<string, string>();
-    for (const customer of [...customers, ...archivedCustomers]) {
-      names.set(customer.id, customer.name);
-    }
-    return names;
-  }, [customers, archivedCustomers]);
-  const archivedCustomerIds = useMemo(() => new Set(archivedCustomers.map((customer) => customer.id)), [archivedCustomers]);
+  const customerNameById = useMemo(() => new Map(allCustomers.data?.map((row) => [row.id, row.name])), [allCustomers.data]);
+  const archivedCustomerIds = useMemo(() => new Set(allCustomers.data?.filter((row) => row.is_archived).map((row) => row.id)), [allCustomers.data]);
 
   const linesValid = lines.every(
     (line) =>

@@ -1,0 +1,28 @@
+{
+  "services": {
+    "77a83033-b75e-4da1-88d0-b6db39bcedaf": {
+      "deploy": {
+        "multiRegionConfig": {
+          "sfo": null,
+          "europe-west4-drams3a": { "numReplicas": 1 }
+        }
+      },
+      "variables": {
+        "BUCKET_NAME": { "value": "${{firstout-prod-ams.BUCKET}}" },
+        "AWS_ACCESS_KEY_ID": { "value": "${{firstout-prod-ams.ACCESS_KEY_ID}}" },
+        "AWS_SECRET_ACCESS_KEY": { "value": "${{firstout-prod-ams.SECRET_ACCESS_KEY}}" },
+        "AWS_S3_URL_STYLE": { "value": "virtual" },
+        "AWS_REGION": { "value": "${{firstout-prod-ams.REGION}}" },
+        "AWS_ENDPOINT_URL_S3": { "value": "${{firstout-prod-ams.ENDPOINT}}" }
+      }
+    },
+    "10838be1-7a37-4dfc-810a-8805d040d5d7": {
+      "deploy": {
+        "multiRegionConfig": {
+          "sfo": null,
+          "europe-west4-drams3a": { "numReplicas": 1 }
+        }
+      }
+    }
+  }
+}

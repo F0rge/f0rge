@@ -41,6 +41,12 @@ class PaymentCRUD(BaseCRUD):
         )
         return list(result.scalars().all())
 
+    async def list_by_ids(self, payment_ids: list[uuid.UUID]) -> list[Payment]:
+        result = await self.db.execute(
+            select(Payment).options(*_DOCUMENTS).where(Payment.id.in_(payment_ids))
+        )
+        return list(result.scalars().all())
+
     async def summary(
         self, start: datetime.date, end: datetime.date
     ) -> tuple[dict[PaymentDirection, tuple[int, Decimal]], int, Decimal]:

@@ -11,7 +11,7 @@ from typing import Optional, Union
 from fastapi import UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import Response
-from sqlalchemy import delete, select
+from sqlalchemy import Row, delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +31,8 @@ from app.schemas.sku import (
     SkuCreate,
     SkuListPage,
     SkuMaterialSummary,
+    SkuLabel,
+    SkuOption,
     SkuPricePreviewChanges,
     SkuPricePreviewRequest,
     SkuPricePreviewResponse,
@@ -53,7 +55,7 @@ from app.services.sku_classification import (
     unknown_category_message,
 )
 from app.services.stock_movements import StockMovementService
-from app.services.suspect_price import average_costs_by_sku_id, tier_price_below_cost
+from app.services.suspect_price import average_costs_by_sku_id, cents, tier_price_below_cost
 from app.services.vat import (
     CENT,
     current_vat_rate,
@@ -62,10 +64,8 @@ from app.services.vat import (
     retail_inc_to_ex,
     validate_non_negative_price,
 )
-from app.services.object_storage import (
-    read_bytes,
-    save_bytes,
-)
+from app.services.object_storage import save_bytes
+from app.services.stored_image import ImageSize, keys_digest, serve_stored_image
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
 from f0rge_db.organisation import tenant_id_ctx
@@ -175,6 +175,35 @@ class SkuService:
             categories=await self.crud.list_categories(lifecycle=lifecycle),
         )
 
+    async def list_labels(self, q: Optional[str], limit: Optional[int]) -> list[SkuLabel]:
+        rows = await self.crud.list_labels(_blank_to_none(q), limit)
+        return [SkuLabel.model_validate(row, from_attributes=True) for row in rows]
+
+    async def list_options(
+        self, lifecycle: str = "active", our_barcode: Optional[str] = None
+    ) -> list[SkuOption]:
+        rows = await self.crud.list_options(lifecycle, our_barcode)
+        if not rows:
+            return []
+        vat_rate = await current_vat_rate(self.db)
+        options = []
+        for row in rows:
+            fields = {
+                key: value for key, value in row._mapping.items() if key in SkuOption.model_fields
+            }
+            retail_ex = fields.pop("retail_ex_vat")
+            version = photo_version(row)
+            options.append(
+                SkuOption(
+                    **fields,
+                    has_photo=version is not None,
+                    photo_version=version,
+                    retail_ex_vat=cents(retail_ex) if retail_ex is not None else None,
+                    retail_inc_vat=inc_vat_or_none(retail_ex, vat_rate),
+                )
+            )
+        return options
+
     async def list_unit_costs(
         self,
         user_id: Optional[uuid.UUID] = None,
@@ -209,6 +238,11 @@ class SkuService:
         if sku is None:
             raise NotFoundError("SKU not found")
         return (await self._to_responses([sku], user_id))[0]
+
+    async def list_by_ids(
+        self, sku_ids: list[uuid.UUID], user_id: Optional[uuid.UUID] = None
+    ) -> list[SkuResponse]:
+        return await self._to_responses(await self.crud.list_by_ids(sku_ids), user_id)
 
     async def price_preview(
         self, sku_id: uuid.UUID, data: SkuPricePreviewRequest
@@ -502,19 +536,25 @@ class SkuService:
         assert reloaded is not None
         return (await self._to_responses([reloaded], user_id))[0]
 
-    async def serve_photo(self, sku_id: uuid.UUID, *, slot: int = 1) -> Response:
-        sku = await self.crud.get_by_id(sku_id)
-        if sku is None:
-            raise NotFoundError("SKU photo not found")
-
-        keys = _staff_photo_storage_keys(sku)
-        if not 1 <= slot <= len(keys):
-            raise NotFoundError("SKU photo not found")
-        try:
-            data = await asyncio.to_thread(read_bytes, keys[slot - 1])
-        except FileNotFoundError as exc:
-            raise NotFoundError("SKU photo not found") from exc
-        return Response(content=data, media_type="image/jpeg")
+    async def serve_photo(
+        self,
+        sku_id: uuid.UUID,
+        *,
+        slot: int = 1,
+        size: Optional[ImageSize] = None,
+        version: Optional[str] = None,
+        if_none_match: Optional[str] = None,
+    ) -> Response:
+        photo = await self.crud.photo_keys(sku_id)
+        keys = _staff_photo_storage_keys(photo) if photo is not None else ()
+        return await serve_stored_image(
+            self.db,
+            keys[slot - 1] if 1 <= slot <= len(keys) else None,
+            "SKU photo not found",
+            size=size,
+            immutable=photo is not None and version == photo_version(photo),
+            if_none_match=if_none_match,
+        )
 
     async def _to_responses(
         self, skus: list[Sku], user_id: Optional[uuid.UUID] = None
@@ -663,6 +703,7 @@ class SkuService:
                 or sku.second_detail_photo_storage_key
                 else 0
             ),
+            photo_version=photo_version(sku),
             **{field: getattr(sku, field) for field in SKU_DETAIL_FIELDS},
             stockist_ex_vat=sku.stockist_ex_vat,
             stockist_inc_vat=inc_vat_or_none(sku.stockist_ex_vat, vat_rate),
@@ -939,7 +980,17 @@ class _CatalogueLists:
         )
 
 
-def _staff_photo_storage_keys(sku: Sku) -> tuple[str, ...]:
+def photo_version(sku: Union[Sku, Row]) -> Optional[str]:
+    """Changes whenever any staff photo of the SKU does; None without one.
+
+    Takes a SKU or a row that selected ``SKU_PHOTO_KEY_COLUMNS``. Short because the SKU lists
+    send one per row: it only has to differ from the same SKU's earlier versions.
+    """
+    keys = _staff_photo_storage_keys(sku)
+    return keys_digest(*keys)[:16] if keys else None
+
+
+def _staff_photo_storage_keys(sku: Union[Sku, Row]) -> tuple[str, ...]:
     studio = sku.gallery_photo_keys or [sku.photo_storage_key]
     return tuple(
         key

@@ -28,16 +28,23 @@ class StocktakeCRUD(BaseCRUD):
             )
         ).scalar_one_or_none()
 
-    async def list_all(self) -> list[Stocktake]:
-        result = await self.db.execute(
+    async def list_all(
+        self,
+        *,
+        include_lines: bool = True,
+        status: Optional[StocktakeStatus] = None,
+        limit: Optional[int] = None,
+    ) -> list[Stocktake]:
+        stmt = (
             select(Stocktake)
-            .options(
-                selectinload(Stocktake.location),
-                selectinload(Stocktake.lines).selectinload(StocktakeLine.sku),
-            )
+            .options(selectinload(Stocktake.location))
             .order_by(Stocktake.started_at.desc())
         )
-        return list(result.scalars().all())
+        if status is not None:
+            stmt = stmt.where(Stocktake.status == status)
+        if include_lines:
+            stmt = stmt.options(selectinload(Stocktake.lines).selectinload(StocktakeLine.sku))
+        return list((await self.db.execute(stmt.limit(limit))).scalars().all())
 
     async def get_in_progress_for_location(self, location_id: uuid.UUID) -> Optional[Stocktake]:
         return (

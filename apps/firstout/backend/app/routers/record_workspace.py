@@ -4,6 +4,7 @@ import uuid
 
 from fastapi import APIRouter, Depends
 
+from app.database import request_read_snapshot
 from app.dependencies.auth import get_current_user_id
 from app.dependencies.record_workspace import (
     get_record_workspace_execute_service,
@@ -24,7 +25,11 @@ from app.services.record_workspace_execute import RecordWorkspaceExecuteService
 record_workspace_router = APIRouter(prefix="/api/v1/record-workspaces", tags=["record-workspaces"])
 
 
-@record_workspace_router.post("/{resource}/query", response_model=WorkspaceQueryResponse)
+@record_workspace_router.post(
+    "/{resource}/query",
+    response_model=WorkspaceQueryResponse,
+    dependencies=[Depends(request_read_snapshot)],
+)
 async def query_records(
     resource: WorkspaceResource,
     body: WorkspaceQuery,

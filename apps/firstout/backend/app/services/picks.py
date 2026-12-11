@@ -166,11 +166,22 @@ class PickService:
             user_id,
         )
 
-    async def list(self, source_type: Optional[PickSourceType] = None) -> list[PickResponse]:
-        if source_type is None:
-            rows = await self.crud.list_all()
-        else:
-            rows = await self.crud.list_by_source_type(source_type)
+    async def list(
+        self,
+        source_type: Optional[PickSourceType] = None,
+        *,
+        open_only: bool = False,
+        exclude_status: Optional[list[PickStatus]] = None,
+    ) -> list[PickResponse]:
+        rows = await self.crud.list_all(
+            source_type, open_only=open_only, exclude_status=exclude_status
+        )
+        return await self._to_responses(rows)
+
+    async def list_by_ids(self, pick_ids: list[uuid.UUID]) -> list[PickResponse]:
+        return await self._to_responses(await self.crud.list_by_ids(pick_ids))
+
+    async def _to_responses(self, rows: list[Pick]) -> list[PickResponse]:
         # One stock read for every pick's SKUs, instead of several per pick and per line.
         snapshot = await self._stock_snapshot(
             list({line.sku_id for row in rows for line in row.lines})

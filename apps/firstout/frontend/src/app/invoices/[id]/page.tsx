@@ -1,5 +1,6 @@
 "use client";
 
+import { currentForWrite } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
 import { LoadingField, LoadingRegion, LoadingTableRows } from "@/components/page-loading";
 import { StaffImage } from "@/components/staff-image";
@@ -27,8 +28,8 @@ import {
 } from "@carbon/react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 
 import { ArchiveInvoiceModal } from "@/components/archive-invoice-modal";
 import { BooksHistory } from "@/components/books-history";
@@ -42,7 +43,6 @@ import {
   formatZarAmount,
   getCustomer,
   getInvoice,
-  getSettings,
   invoiceAction,
   settingsLogoUrl,
   listCreditNotes,
@@ -50,13 +50,11 @@ import {
   updateInvoiceSalesStaff,
   listPayments,
   vatPercentLabel,
-  type AppSettings,
-  type CreditNote,
-  type CustomerCrm,
   type Invoice,
   type Payment,
   type PaymentMethod,
 } from "@/lib/api";
+import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { referenceQueries } from "@/lib/queries";
 import { formatDiscount } from "@/lib/sale-preview";
@@ -70,17 +68,41 @@ function hasPositiveBalance(balance: string): boolean {
 
 export default function InvoiceDetailPage() {
   const params = useParams<{ id: string }>();
+  return <InvoiceDetail key={params.id} id={params.id} />;
+}
+
+function InvoiceDetail({ id }: { id: string }) {
   const router = useRouter();
   // The invoices list opens Record payment or Issue credit note here with ?action=.
   const requestedAction = useSearchParams().get("action");
   const { user } = useAuth();
   const canMutate = canMutateBooks(user);
-  const [invoice, setInvoice] = useState<Invoice | null>(null);
-  const [companySettings, setCompanySettings] = useState<AppSettings | null>(null);
-  const [customer, setCustomer] = useState<CustomerCrm | null>(null);
-  const [creditNote, setCreditNote] = useState<CreditNote | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const client = useQueryClient();
+  const detailKey = ["invoices", "detail", id];
+  const detail = useQuery({
+    queryKey: detailKey,
+    queryFn: async () => {
+      const invoice = await getInvoice(id);
+      if (invoice.is_archive) return { invoice };
+      const [customer, creditNotes, companySettings, payments] = await Promise.all([
+        getCustomer(invoice.customer_id),
+        listCreditNotes({ invoice_id: invoice.id, limit: 1 }),
+        client.fetchQuery(referenceQueries.settings),
+        listPayments({ invoice_id: invoice.id, limit: 100 }),
+      ]);
+      return {
+        invoice,
+        customer,
+        creditNote: creditNotes.items.find((entry) => entry.invoice_id === invoice.id),
+        companySettings,
+        payments: payments.items,
+      };
+    },
+    enabled: Boolean(user && id),
+  });
+  const current = currentForWrite(detail);
+  const { invoice, customer, creditNote, companySettings, payments = [] } = detail.data ?? {};
+  const { error, setError } = usePageError(detail.error, "Failed to load invoice.");
   const [success, setSuccess] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
@@ -91,54 +113,25 @@ export default function InvoiceDetailPage() {
   const [creditOpen, setCreditOpen] = useState(false);
   const [creditReason, setCreditReason] = useState("");
   const [lastPayment, setLastPayment] = useState<Payment | null>(null);
-  const [payments, setPayments] = useState<Payment[]>([]);
-  const [noteDraft, setNoteDraft] = useState("");
+  // null until typed in, so a refresh never replaces what someone is writing.
+  const [noteDraft, setNoteDraft] = useState<string | null>(null);
   const [noteSaving, setNoteSaving] = useState(false);
   const colleagues = useQuery({ ...referenceQueries.salesStaffOptions, enabled: canMutate }).data ?? null;
   const [colleagueSaving, setColleagueSaving] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [actionHandled, setActionHandled] = useState(false);
 
-  const loadInvoice = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const invoiceData = await getInvoice(params.id);
-      setNoteDraft(invoiceData.note_internal ?? "");
-      if (invoiceData.is_archive) {
-        setInvoice(invoiceData);
-        setCustomer(null);
-        setPayments([]);
-        setCreditNote(null);
-        setCompanySettings(null);
-        return;
-      }
-      const [crmCustomer, creditNotePage, settingsData, paymentPage] = await Promise.all([
-        getCustomer(invoiceData.customer_id),
-        listCreditNotes({ limit: 100 }),
-        getSettings(),
-        listPayments({ invoice_id: invoiceData.id, limit: 100 }),
-      ]);
-      setInvoice(invoiceData);
-      setPayments(paymentPage.items);
-      setCompanySettings(settingsData);
-      setCustomer(crmCustomer);
-      setCreditNote(
-        creditNotePage.items.find((entry) => entry.invoice_id === invoiceData.id) ?? null,
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load invoice.");
-    } finally {
-      setLoading(false);
-    }
-  }, [params.id]);
+  // Also restarts a load still in flight from before the change, which would undo `setInvoice`.
+  const refresh = () => Promise.all([
+    client.invalidateQueries({ queryKey: ["invoices"] }),
+    client.invalidateQueries({ queryKey: ["books-events"] }),
+  ]);
+  const setInvoice = (saved: Invoice) => {
+    client.setQueryData<typeof detail.data>(detailKey, (current) => current && { ...current, invoice: saved });
+    void refresh();
+  };
 
-  useEffect(() => {
-    if (user && params.id) {
-      void loadInvoice();
-    }
-  }, [user, params.id, loadInvoice]);
-
+  const noteText = noteDraft ?? invoice?.note_internal ?? "";
 
   async function handleDownload() {
     if (!invoice || invoice.is_archive) {
@@ -157,7 +150,7 @@ export default function InvoiceDetailPage() {
 
 
   function openPaymentModal() {
-    if (!invoice || invoice.is_archive) {
+    if (!current || !invoice || invoice.is_archive) {
       return;
     }
     setPaymentAmount(invoice.balance);
@@ -168,7 +161,7 @@ export default function InvoiceDetailPage() {
   }
 
   async function handleRecordPayment() {
-    if (!invoice || invoice.is_archive) {
+    if (!canMutate || !current || !invoice || invoice.is_archive) {
       return;
     }
     const validationError = partialPaymentError({
@@ -195,7 +188,7 @@ export default function InvoiceDetailPage() {
       setLastPayment(payment);
       setPaymentOpen(false);
       setSuccess(`Payment ${payment.payment_number} recorded.`);
-      await loadInvoice();
+      await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to record payment.");
     } finally {
@@ -204,7 +197,8 @@ export default function InvoiceDetailPage() {
   }
 
   useEffect(() => {
-    if (actionHandled || !invoice || invoice.is_archive || !canMutate) return;
+    // Opens on the current balance, not on one kept from an earlier visit.
+    if (actionHandled || !invoice || !current || invoice.is_archive || !canMutate) return;
     setActionHandled(true);
     if (requestedAction === "pay" && hasPositiveBalance(invoice.balance)) {
       setPaymentAmount(invoice.balance);
@@ -214,10 +208,10 @@ export default function InvoiceDetailPage() {
     } else if (requestedAction === "credit" && !creditNote) {
       setCreditOpen(true);
     }
-  }, [actionHandled, canMutate, creditNote, invoice, requestedAction]);
+  }, [actionHandled, canMutate, creditNote, current, invoice, requestedAction]);
 
   async function handleArchive(archived: boolean) {
-    if (!invoice) return;
+    if (!invoice || !current) return;
     setArchiveOpen(false);
     setActionLoading(true);
     setError(null);
@@ -237,7 +231,7 @@ export default function InvoiceDetailPage() {
   }
 
   async function handleSalesColleague(staffId: string) {
-    if (!invoice) return;
+    if (!invoice || !current) return;
     setColleagueSaving(true);
     setError(null);
     try {
@@ -256,15 +250,15 @@ export default function InvoiceDetailPage() {
   }
 
   async function handleSaveNote() {
-    if (!invoice) {
+    if (!invoice || !current) {
       return;
     }
     setNoteSaving(true);
     setError(null);
     try {
-      const saved = await updateInvoiceNote(invoice.id, noteDraft.trim());
+      const saved = await updateInvoiceNote(invoice.id, noteText.trim());
       setInvoice(saved);
-      setNoteDraft(saved.note_internal ?? "");
+      setNoteDraft(null);
       setSuccess("Internal note saved.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save the internal note.");
@@ -274,7 +268,7 @@ export default function InvoiceDetailPage() {
   }
 
   async function handleIssueCreditNote() {
-    if (!invoice || invoice.is_archive) {
+    if (!canMutate || !current || creditNote || !invoice || invoice.is_archive) {
       return;
     }
     setActionLoading(true);
@@ -287,7 +281,7 @@ export default function InvoiceDetailPage() {
       setCreditOpen(false);
       setCreditReason("");
       setSuccess(`Credit note ${created.credit_note_number} issued.`);
-      await loadInvoice();
+      await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to issue credit note.");
     } finally {
@@ -295,7 +289,7 @@ export default function InvoiceDetailPage() {
     }
   }
 
-  if (loading) {
+  if (detail.isPending) {
     return (
       <Stack gap={6}>
         <div style={{ alignSelf: "flex-start" }}>
@@ -328,9 +322,7 @@ export default function InvoiceDetailPage() {
               </div>
               <TableContainer title="Line items">
                 <LoadingTableRows
-                  columns={invoice?.is_archive
-                    ? ["Description", "Qty", "Ex VAT", "VAT", "Inc VAT"]
-                    : ["Description", "Qty", "Unit", "Discount", "Ex VAT", "VAT", "Inc VAT"]}
+                  columns={["Description", "Qty", "Unit", "Discount", "Ex VAT", "VAT", "Inc VAT"]}
                 />
               </TableContainer>
               <div className="firstout-tax-invoice__totals" aria-hidden="true">
@@ -364,7 +356,7 @@ export default function InvoiceDetailPage() {
   const balance = invoiceBalance(invoice.balance);
   const formatInvoiceAmount = invoice.is_archive ? formatArchiveCurrency : formatZarAmount;
   const canEditNote = !invoice.is_archive && canMutate;
-  const noteChanged = noteDraft.trim() !== (invoice.note_internal ?? "");
+  const noteChanged = noteText.trim() !== (invoice.note_internal ?? "");
 
   return (
     <Stack gap={6}>
@@ -425,28 +417,28 @@ export default function InvoiceDetailPage() {
           Download tax invoice
         </Button>
         {showPayment ? (
-          <Button disabled={actionLoading} onClick={openPaymentModal}>
+          <Button disabled={actionLoading || !current} onClick={openPaymentModal}>
             Record payment in
           </Button>
         ) : null}
         {showCreditNote ? (
-          <Button kind="tertiary" disabled={actionLoading} onClick={() => { setError(null); setCreditOpen(true); }}>
+          <Button kind="tertiary" disabled={actionLoading || !current} onClick={() => { setError(null); setCreditOpen(true); }}>
             Issue credit note
           </Button>
         ) : null}
         {canMutate ? (
           <OverflowMenu aria-label="More invoice actions" iconDescription="More invoice actions" flipped size="lg">
             {invoice.is_archived ? (
-              <OverflowMenuItem itemText="Restore" disabled={actionLoading} onClick={() => void handleArchive(false)} />
+              <OverflowMenuItem itemText="Restore" disabled={!current || actionLoading} onClick={() => void handleArchive(false)} />
             ) : (
-              <OverflowMenuItem itemText="Archive" disabled={actionLoading} onClick={() => { setError(null); setArchiveOpen(true); }} />
+              <OverflowMenuItem itemText="Archive" disabled={!current || actionLoading} onClick={() => { setError(null); setArchiveOpen(true); }} />
             )}
           </OverflowMenu>
         ) : null}
       </Stack> : null}
 
       <ArchiveInvoiceModal
-        invoiceNumber={archiveOpen ? invoice.invoice_number : null}
+        invoiceNumber={archiveOpen && current ? invoice.invoice_number : null}
         onClose={() => setArchiveOpen(false)}
         onConfirm={() => void handleArchive(true)}
       />
@@ -585,7 +577,7 @@ export default function InvoiceDetailPage() {
             labelText="Sales colleague"
             helperText="Who made this sale. Their commission counts it."
             value={invoice.sales_staff_id ?? ""}
-            disabled={colleagueSaving}
+            disabled={!current || colleagueSaving}
             onChange={(event) => void handleSalesColleague(event.target.value)}
           >
             <SelectItem value="" text="No colleague (unattributed)" />
@@ -611,19 +603,19 @@ export default function InvoiceDetailPage() {
             rows={3}
             maxCount={INVOICE_NOTE_MAX}
             enableCounter
-            value={noteDraft}
+            value={noteText}
             onChange={(event) => setNoteDraft(event.target.value)}
           />
           {noteChanged ? (
             <Stack gap={3} orientation="horizontal">
-              <Button size="sm" disabled={noteSaving} onClick={() => void handleSaveNote()}>
+              <Button size="sm" disabled={!current || noteSaving} onClick={() => void handleSaveNote()}>
                 {noteSaving ? "Saving…" : "Save note"}
               </Button>
               <Button
                 size="sm"
                 kind="ghost"
                 disabled={noteSaving}
-                onClick={() => setNoteDraft(invoice.note_internal ?? "")}
+                onClick={() => setNoteDraft(null)}
               >
                 Cancel
               </Button>
@@ -671,14 +663,14 @@ export default function InvoiceDetailPage() {
         </Table>
       </TableContainer>}
 
-      <BooksHistory key={invoice.sales_staff_id ?? ""} documentType="invoice" documentId={invoice.id} />
+      <BooksHistory documentType="invoice" documentId={invoice.id} />
 
       {!invoice.is_archive ? <Modal
-        open={paymentOpen}
+        open={paymentOpen && showPayment}
         modalHeading="Record payment in"
         primaryButtonText={actionLoading ? "Recording…" : "Record payment"}
         secondaryButtonText="Cancel"
-        primaryButtonDisabled={actionLoading || !paymentAmount.trim() || !paymentDate}
+        primaryButtonDisabled={!current || actionLoading || !paymentAmount.trim() || !paymentDate}
         onRequestClose={() => setPaymentOpen(false)}
         onRequestSubmit={() => void handleRecordPayment()}
       >
@@ -710,11 +702,11 @@ export default function InvoiceDetailPage() {
       </Modal> : null}
 
       {!invoice.is_archive ? <Modal
-        open={creditOpen}
+        open={creditOpen && !creditNote}
         modalHeading="Issue credit note"
         primaryButtonText={actionLoading ? "Issuing…" : "Issue credit note"}
         secondaryButtonText="Cancel"
-        primaryButtonDisabled={actionLoading}
+        primaryButtonDisabled={!current || actionLoading}
         onRequestClose={() => setCreditOpen(false)}
         onRequestSubmit={() => void handleIssueCreditNote()}
       >

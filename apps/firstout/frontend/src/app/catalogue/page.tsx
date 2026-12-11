@@ -1,15 +1,17 @@
 "use client";
 
+import { referenceQueries } from "@/lib/queries";
+
 import { PageLoading } from "@/components/page-loading";
 import { Catalog, DocumentExport, DocumentImport, Printer } from "@carbon/icons-react";
 import { Button, InlineNotification } from "@carbon/react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { RecordWorkspace, type RecordWorkspaceAdapter, type WorkspaceField } from "@/components/record-workspace";
 import { useSkuPanel } from "@/components/sku-panel/provider";
 import { StaffImage } from "@/components/staff-image";
-import { canMutateCatalogue, canViewCostAudit, formatZarAmount, listSkuUnitCosts, listSuppliers, skuPhotoUrl, type Sku, type WorkspaceSkuRow } from "@/lib/api";
+import { canMutateCatalogue, canViewCostAudit, formatZarAmount, listSkuUnitCosts, skuPhotoUrl } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { catalogueCsv } from "@/lib/catalogue-export";
 import { MATERIAL_FAMILY_LABELS, catalogueListKeys, listCategories, listMaterials, type MaterialFamily } from "@/lib/catalogue-lists";
@@ -17,7 +19,7 @@ import { loadCatalogueSelection } from "@/lib/catalogue-workspace";
 import { downloadCsv } from "@/lib/csv";
 import { formatQuantity } from "@/lib/quantity";
 import { workspaceIdentity } from "@/lib/record-workspace";
-import { type WorkspaceQuery } from "@/lib/record-workspace-api";
+import type { WorkspaceCatalogueRow, WorkspaceQuery } from "@/lib/record-workspace-api";
 import { readSkuPanel } from "@/lib/sku-panel";
 import { printSkuLabels } from "@/lib/sku-label-print";
 import styles from "./page.module.css";
@@ -29,12 +31,10 @@ function stockQuantity(value: string | null | undefined) {
   return value == null || value === "" ? "—" : formatQuantity(Number(value));
 }
 
-function ProductImage({ sku }: { sku: Sku }) {
+function ProductImage({ sku }: { sku: WorkspaceCatalogueRow }) {
   return <span className={styles.image}>
     <Catalog size={24} aria-hidden="true" />
-    {(sku.photo_storage_key || sku.gallery_photo_count > 0) && (
-      <StaffImage src={skuPhotoUrl(sku.id)} alt="" width={44} height={44} />
-    )}
+    <StaffImage src={skuPhotoUrl(sku, "thumb")} alt="" width={44} height={44} />
   </span>;
 }
 function CatalogueScreen() {
@@ -44,8 +44,7 @@ function CatalogueScreen() {
   const panel = useSkuPanel();
   const allowed = canMutateCatalogue(user);
   const canViewCost = canViewCostAudit(user);
-  const client = useQueryClient();
-  const suppliersQuery = useQuery({ queryKey: ["catalogue", "suppliers"], queryFn: () => listSuppliers() });
+  const suppliersQuery = useQuery({ ...referenceQueries.suppliers });
   const categoriesQuery = useQuery({ queryKey: catalogueListKeys.categories(), queryFn: () => listCategories() });
   const materialsQuery = useQuery({ queryKey: catalogueListKeys.materials(), queryFn: () => listMaterials() });
   const categories = categoriesQuery.data?.categories ?? [];
@@ -57,9 +56,9 @@ function CatalogueScreen() {
     ? "Supplier, category or material options could not be loaded. Existing products remain available."
     : null;
   const reloadMetadata = () => {
-    void client.invalidateQueries({ queryKey: ["catalogue"] });
-    void client.invalidateQueries({ queryKey: catalogueListKeys.categories() });
-    void client.invalidateQueries({ queryKey: catalogueListKeys.materials() });
+    if (suppliersQuery.isError) void suppliersQuery.refetch();
+    if (categoriesQuery.isError) void categoriesQuery.refetch();
+    if (materialsQuery.isError) void materialsQuery.refetch();
   };
   const [actionError, setActionError] = useState<string | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
@@ -111,8 +110,8 @@ function CatalogueScreen() {
     { key: "is_kit", label: "Kit", type: "boolean" },
     { key: "is_sellable", label: "Sellable", type: "boolean" },
   ];
-  const adapter: RecordWorkspaceAdapter<WorkspaceSkuRow> = {
-    resource: "skus", title: "Catalogue", singular: "SKU", plural: "products", breadcrumb: "Products",
+  const adapter: RecordWorkspaceAdapter<WorkspaceCatalogueRow> = {
+    resource: "skus", projection: "catalogue", title: "Catalogue", singular: "SKU", plural: "products", breadcrumb: "Products",
     description: "Find products, manage pricing and print barcode labels.", defaultSort: "name",
     columns: [
       { key: "name", label: "Product / SKU", render: (item) => item.name, sortable: true },

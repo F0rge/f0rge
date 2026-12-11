@@ -472,6 +472,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/suppliers/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Supplier Options */
+        get: operations["list_supplier_options_api_v1_suppliers_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/suppliers/archive-counts": {
         parameters: {
             query?: never;
@@ -536,6 +553,23 @@ export interface paths {
         put?: never;
         /** Create Price List */
         post: operations["create_price_list_api_v1_price_lists_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/price-lists/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Price List Options */
+        get: operations["list_price_list_options_api_v1_price_lists_options_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -624,6 +658,23 @@ export interface paths {
         put?: never;
         /** Create Proforma */
         post: operations["create_proforma_api_v1_proformas_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/proformas/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Proforma Options */
+        get: operations["list_proforma_options_api_v1_proformas_options_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -761,6 +812,40 @@ export interface paths {
         put?: never;
         /** Create Sku */
         post: operations["create_sku_api_v1_skus_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/skus/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sku Labels */
+        get: operations["list_sku_labels_api_v1_skus_labels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/skus/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sku Options */
+        get: operations["list_sku_options_api_v1_skus_options_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1432,6 +1517,23 @@ export interface paths {
         };
         /** List Inventory */
         get: operations["list_inventory_api_v1_inventory_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory/levels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Inventory Levels */
+        get: operations["list_inventory_levels_api_v1_inventory_levels_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2751,6 +2853,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/accounts/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Account Options */
+        get: operations["list_account_options_api_v1_accounts_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/accounts/{account_id}": {
         parameters: {
             query?: never;
@@ -2798,6 +2917,23 @@ export interface paths {
         put?: never;
         /** Create Customer */
         post: operations["create_customer_api_v1_customers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/customers/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Customer Options */
+        get: operations["list_customer_options_api_v1_customers_options_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4903,6 +5039,23 @@ export interface components {
              */
             is_bank?: boolean;
         };
+        /** AccountOption */
+        AccountOption: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            type: components["schemas"]["AccountType"];
+            /** Is Bank */
+            is_bank: boolean;
+            /** Is Archived */
+            is_archived: boolean;
+        };
         /** AccountResponse */
         AccountResponse: {
             /**
@@ -6534,6 +6687,41 @@ export interface components {
             /** Matched Fields */
             matched_fields: ("name" | "email" | "phone")[];
         };
+        /**
+         * CustomerOption
+         * @description What customer pickers show and price with. ``GET /customers/{id}`` has the balances.
+         */
+        CustomerOption: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Email */
+            email: string | null;
+            /** Phone */
+            phone: string | null;
+            /** Is Archived */
+            is_archived: boolean;
+            /**
+             * Customer Type
+             * @enum {string}
+             */
+            customer_type: "retail" | "trade";
+            /**
+             * Price Classification
+             * @enum {string}
+             */
+            price_classification: "Stockist" | "Wholesale" | "Decorator" | "Retail";
+            /** Price List Id */
+            price_list_id: string | null;
+            /** Payment Terms Days */
+            payment_terms_days: number | null;
+            /** On Hold */
+            on_hold: boolean;
+        };
         /** DefaultAllocation */
         DefaultAllocation: {
             /**
@@ -6600,6 +6788,8 @@ export interface components {
         };
         /** DeliveryListItem */
         DeliveryListItem: {
+            /** Line Count */
+            line_count: number;
             /**
              * Id
              * Format: uuid
@@ -7399,6 +7589,37 @@ export interface components {
              * Format: uuid
              */
             supplier_price_id: string;
+        };
+        /**
+         * InventoryLevel
+         * @description Where a SKU is on hand. Costs are null without stock.cost.view.
+         */
+        InventoryLevel: {
+            /**
+             * Sku Id
+             * Format: uuid
+             */
+            sku_id: string;
+            /** On Hand */
+            on_hand: number;
+            /** Unit Cost Zar */
+            unit_cost_zar: string | null;
+            /** Locations */
+            locations: components["schemas"]["InventoryLevelLocation"][];
+        };
+        /** InventoryLevelLocation */
+        InventoryLevelLocation: {
+            /**
+             * Location Id
+             * Format: uuid
+             */
+            location_id: string;
+            /** Location Name */
+            location_name: string;
+            /** On Hand */
+            on_hand: number;
+            /** Unit Cost Zar */
+            unit_cost_zar: string | null;
         };
         /** InventorySkuResponse */
         InventorySkuResponse: {
@@ -9139,6 +9360,8 @@ export interface components {
              * @default false
              */
             needs_sku: boolean;
+            /** Carton Count */
+            carton_count: number | null;
             /** Qty */
             qty: number;
             /** Factory Unit Amount */
@@ -9318,6 +9541,21 @@ export interface components {
             /** Unit Ex Vat */
             unit_ex_vat: number | string;
         };
+        /**
+         * PriceListOption
+         * @description An active list without its prices: enough to pick or name it.
+         */
+        PriceListOption: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Till Require Listed Price */
+            till_require_listed_price: boolean;
+        };
         /** PriceListResponse */
         PriceListResponse: {
             /**
@@ -9400,6 +9638,28 @@ export interface components {
         ProformaConfirmResponse: {
             proforma: components["schemas"]["ProformaResponse"];
             purchase_order: components["schemas"]["PurchaseOrderResponse"];
+        };
+        /** ProformaOption */
+        ProformaOption: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Supplier Id
+             * Format: uuid
+             */
+            supplier_id: string;
+            /** Invoice Number */
+            invoice_number: string;
+            /**
+             * Invoice Date
+             * Format: date
+             */
+            invoice_date: string;
+            /** Is Archived */
+            is_archived: boolean;
         };
         /** ProformaResponse */
         ProformaResponse: {
@@ -11095,6 +11355,18 @@ export interface components {
             /** Parent Is Archived */
             parent_is_archived: boolean;
         };
+        /** SkuLabel */
+        SkuLabel: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Our Ref */
+            our_ref: string;
+            /** Name */
+            name: string;
+        };
         /** SkuLeadTimeLine */
         SkuLeadTimeLine: {
             /**
@@ -11186,6 +11458,59 @@ export interface components {
             expected_on: string | null;
             /** Expected On Basis */
             expected_on_basis: "planned_lead_time" | null;
+        };
+        /**
+         * SkuOption
+         * @description What pickers, the till and barcode scans show or decide on. No costs.
+         */
+        SkuOption: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Our Ref */
+            our_ref: string;
+            /** Our Barcode */
+            our_barcode: string;
+            /** Name */
+            name: string;
+            /** Fabric */
+            fabric: string;
+            /** Category */
+            category: string | null;
+            /** Supplier Ref */
+            supplier_ref: string | null;
+            /** Preferred Supplier Id */
+            preferred_supplier_id: string | null;
+            /** Is Archived */
+            is_archived: boolean;
+            /** Is Sellable */
+            is_sellable: boolean;
+            /** Is Kit */
+            is_kit: boolean;
+            /** Till No Stock Required */
+            till_no_stock_required: boolean;
+            /** Exclude From Commission */
+            exclude_from_commission: boolean;
+            /** Sell Multiple */
+            sell_multiple: number;
+            /** Min Sell Qty */
+            min_sell_qty: number;
+            /** Stockist Ex Vat */
+            stockist_ex_vat: string | null;
+            /** Wholesale Ex Vat */
+            wholesale_ex_vat: string | null;
+            /** Decorator Ex Vat */
+            decorator_ex_vat: string | null;
+            /** Retail Ex Vat */
+            retail_ex_vat: string | null;
+            /** Retail Inc Vat */
+            retail_inc_vat: string | null;
+            /** Has Photo */
+            has_photo: boolean;
+            /** Photo Version */
+            photo_version: string | null;
         };
         /** SkuOverviewResponse */
         SkuOverviewResponse: {
@@ -11378,6 +11703,8 @@ export interface components {
              * @default 0
              */
             gallery_photo_count: number;
+            /** Photo Version */
+            photo_version: string | null;
             /** Stockist Ex Vat */
             stockist_ex_vat: string | null;
             /** Stockist Inc Vat */
@@ -11454,6 +11781,8 @@ export interface components {
              * @default false
              */
             has_photo: boolean;
+            /** Photo Version */
+            photo_version: string | null;
             /** Retail Inc Vat */
             retail_inc_vat: string | null;
             /**
@@ -12746,6 +13075,20 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** SupplierOption */
+        SupplierOption: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Default Currency */
+            default_currency: string;
+            /** Is Archived */
+            is_archived: boolean;
+        };
         /** SupplierPriceRow */
         SupplierPriceRow: {
             /**
@@ -13519,6 +13862,32 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** WorkspaceCatalogueRow */
+        WorkspaceCatalogueRow: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Our Ref */
+            our_ref: string;
+            /** Category */
+            category: string | null;
+            /** Subcategory */
+            subcategory: string | null;
+            /** Preferred Supplier Name */
+            preferred_supplier_name: string | null;
+            /** Is Kit */
+            is_kit: boolean;
+            /** Retail Inc Vat */
+            retail_inc_vat: string | null;
+            /** On Hand */
+            on_hand: string;
+            /** Photo Version */
+            photo_version: string | null;
+        };
         /** WorkspaceCounts */
         WorkspaceCounts: {
             /** Active */
@@ -13528,6 +13897,8 @@ export interface components {
         };
         /** WorkspaceDeliveryRow */
         WorkspaceDeliveryRow: {
+            /** Line Count */
+            line_count: number;
             /**
              * Id
              * Format: uuid
@@ -13801,6 +14172,43 @@ export interface components {
             /** Blocked Count */
             blocked_count: number;
         };
+        /**
+         * WorkspacePriceListRow
+         * @description Price lists include their items by default. Summary queries return the count alone.
+         */
+        WorkspacePriceListRow: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Is Archived
+             * @default false
+             */
+            is_archived: boolean;
+            /**
+             * Till Require Listed Price
+             * @default false
+             */
+            till_require_listed_price: boolean;
+            /** Items */
+            items: components["schemas"]["PriceListItemResponse"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Item Count */
+            item_count: number;
+        };
         /** WorkspaceQuery */
         WorkspaceQuery: {
             /**
@@ -13833,11 +14241,22 @@ export interface components {
              * @default 0
              */
             offset?: number;
+            /**
+             * Projection
+             * @description For SKUs, opt into the staff catalogue's compact row.
+             */
+            projection?: "catalogue" | null;
+            /**
+             * Include Items
+             * @description For price lists, set to false to return an empty items array and the item count. GET /price-lists/{id} returns the prices.
+             * @default true
+             */
+            include_items?: boolean;
         };
         /** WorkspaceQueryResponse */
         WorkspaceQueryResponse: {
             /** Items */
-            items: (components["schemas"]["WorkspaceSkuRow"] | components["schemas"]["CustomerCrmResponse"] | components["schemas"]["SupplierResponse"] | components["schemas"]["PriceListResponse"] | components["schemas"]["LocationResponse"] | components["schemas"]["UserResponse"] | components["schemas"]["RoleResponse"] | components["schemas"]["AccountResponse"] | components["schemas"]["RepeatingInvoiceResponse"] | components["schemas"]["ProformaResponse"] | components["schemas"]["QuoteListItem"] | components["schemas"]["PaymentResponse"] | components["schemas"]["BillListItem"] | components["schemas"]["InvoiceListItem"] | components["schemas"]["WorkspaceTransferRow"] | components["schemas"]["WorkspacePickRow"] | components["schemas"]["WorkspaceDeliveryRow"] | components["schemas"]["WorkspaceInboundOrderRow"])[];
+            items: (components["schemas"]["WorkspaceSkuRow"] | components["schemas"]["WorkspaceCatalogueRow"] | components["schemas"]["CustomerCrmResponse"] | components["schemas"]["SupplierResponse"] | components["schemas"]["WorkspacePriceListRow"] | components["schemas"]["LocationResponse"] | components["schemas"]["UserResponse"] | components["schemas"]["RoleResponse"] | components["schemas"]["AccountResponse"] | components["schemas"]["RepeatingInvoiceResponse"] | components["schemas"]["ProformaResponse"] | components["schemas"]["QuoteListItem"] | components["schemas"]["PaymentResponse"] | components["schemas"]["BillListItem"] | components["schemas"]["InvoiceListItem"] | components["schemas"]["WorkspaceTransferRow"] | components["schemas"]["WorkspacePickRow"] | components["schemas"]["WorkspaceDeliveryRow"] | components["schemas"]["WorkspaceInboundOrderRow"])[];
             /** Total */
             total: number;
             counts: components["schemas"]["WorkspaceCounts"];
@@ -13974,6 +14393,8 @@ export interface components {
              * @default 0
              */
             gallery_photo_count: number;
+            /** Photo Version */
+            photo_version: string | null;
             /** Stockist Ex Vat */
             stockist_ex_vat: string | null;
             /** Stockist Inc Vat */
@@ -15266,6 +15687,37 @@ export interface operations {
             };
         };
     };
+    list_supplier_options_api_v1_suppliers_options_get: {
+        parameters: {
+            query?: {
+                archived?: "false" | "true" | "all";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierOption"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     supplier_archive_counts_api_v1_suppliers_archive_counts_get: {
         parameters: {
             query?: never;
@@ -15447,6 +15899,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PriceListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_price_list_options_api_v1_price_lists_options_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceListOption"][];
                 };
             };
             /** @description Validation Error */
@@ -15708,6 +16189,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProformaResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_proforma_options_api_v1_proformas_options_get: {
+        parameters: {
+            query?: {
+                supplier_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProformaOption"][];
                 };
             };
             /** @description Validation Error */
@@ -16019,6 +16531,70 @@ export interface operations {
             };
         };
     };
+    list_sku_labels_api_v1_skus_labels_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+                limit?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkuLabel"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sku_options_api_v1_skus_options_get: {
+        parameters: {
+            query?: {
+                lifecycle?: "active" | "all";
+                our_barcode?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkuOption"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_sku_unit_costs_api_v1_skus_unit_costs_get: {
         parameters: {
             query?: {
@@ -16232,6 +16808,10 @@ export interface operations {
         parameters: {
             query?: {
                 slot?: number;
+                /** @description Longest edge: thumb 160 px, card 640 px. Omit for the original. */
+                size?: ("thumb" | "card") | null;
+                /** @description The SKU's photo_version. While current, the browser may keep the image. */
+                v?: string | null;
             };
             header?: never;
             path: {
@@ -17664,6 +18244,37 @@ export interface operations {
             };
         };
     };
+    list_inventory_levels_api_v1_inventory_levels_get: {
+        parameters: {
+            query?: {
+                sku_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryLevel"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_reorder_api_v1_reorder_get: {
         parameters: {
             query?: never;
@@ -17987,6 +18598,9 @@ export interface operations {
         parameters: {
             query?: {
                 source_type?: components["schemas"]["PickSourceType"] | null;
+                exclude_status?: components["schemas"]["PickStatus"][] | null;
+                /** @description Leave out cancelled and invoiced picks. */
+                open_only?: boolean;
             };
             header?: never;
             path?: never;
@@ -18278,7 +18892,12 @@ export interface operations {
     };
     list_stocktakes_api_v1_stocktakes_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description False leaves `lines` empty: a whole-shop count has thousands. */
+                include_lines?: boolean;
+                status?: components["schemas"]["StocktakeStatus"] | null;
+                limit?: number | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -18504,7 +19123,10 @@ export interface operations {
     };
     list_adjustments_api_v1_adjustments_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description False leaves `lines` empty. */
+                include_lines?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -18922,6 +19544,8 @@ export interface operations {
         parameters: {
             query?: {
                 status?: components["schemas"]["DeliveryStatus"] | null;
+                line_sku_id?: string | null;
+                line_description?: string | null;
                 limit?: number;
                 offset?: number;
                 q?: string | null;
@@ -20634,6 +21258,35 @@ export interface operations {
             };
         };
     };
+    list_account_options_api_v1_accounts_options_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountOption"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_account_api_v1_accounts__account_id__patch: {
         parameters: {
             query?: never;
@@ -20786,6 +21439,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CustomerCrmResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_customer_options_api_v1_customers_options_get: {
+        parameters: {
+            query?: {
+                archived?: "false" | "true" | "all";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerOption"][];
                 };
             };
             /** @description Validation Error */
@@ -21859,6 +22543,7 @@ export interface operations {
     list_credit_notes_api_v1_credit_notes_get: {
         parameters: {
             query?: {
+                invoice_id?: string[] | null;
                 limit?: number;
                 offset?: number;
                 q?: string | null;
@@ -23868,7 +24553,9 @@ export interface operations {
     };
     sku_lead_times_api_v1_reports_sku_lead_times_get: {
         parameters: {
-            query?: never;
+            query?: {
+                sku_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;

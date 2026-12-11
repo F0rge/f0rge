@@ -1,10 +1,12 @@
 "use client";
 
+import { referenceQueries } from "@/lib/queries";
+
 import { Add, Close } from "@carbon/icons-react";
 import { Button, Select, SelectItem, TextInput } from "@carbon/react";
 import { useQuery } from "@tanstack/react-query";
 import { useRef } from "react";
-import { canViewCostAudit, getSkuLeadTimes, listSuppliers, updateSku } from "@/lib/api";
+import { canViewCostAudit, getSkuLeadTimes, updateSku } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
   newSupplierRow,
@@ -29,9 +31,8 @@ export function SupplyEdit({ overview }: { overview: SkuOverview }) {
   const card = useCardDraft(sku.id, () => supplyFormFromSku(sku, saved));
   const { draft, update, errors } = card;
   const nextKey = useRef(0);
-  // Same keys as the catalogue page and the read card, so these load once.
-  const suppliers = useQuery({ queryKey: ["catalogue", "suppliers"], queryFn: () => listSuppliers() });
-  const leadTimes = useQuery({ queryKey: ["catalogue", "lead-times"], queryFn: getSkuLeadTimes });
+  const suppliers = useQuery({ ...referenceQueries.suppliers });
+  const leadTimes = useQuery({ queryKey: ["catalogue", "lead-times", sku.id], queryFn: () => getSkuLeadTimes(sku.id) });
   const observed = skuLeadTimeById((!leadTimes.error && leadTimes.data?.rows) || []).get(sku.id);
   const active = (suppliers.data ?? []).filter((item) => !item.is_archived);
   // A supplier already on the SKU or a row stays nameable even when archived.

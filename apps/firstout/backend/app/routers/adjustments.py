@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 
 from app.dependencies.auth import (
     get_adjustment_service,
@@ -23,10 +23,11 @@ adjustments_router = APIRouter(prefix="/api/v1/adjustments", tags=["adjustments"
 
 @adjustments_router.get("", response_model=list[StockAdjustmentResponse])
 async def list_adjustments(
+    include_lines: bool = Query(default=True, description="False leaves `lines` empty."),
     _: uuid.UUID = Depends(get_current_user_id),
     service: StockAdjustmentService = Depends(get_adjustment_service),
 ):
-    return await service.list()
+    return await service.list(include_lines=include_lines)
 
 
 @adjustments_router.post(

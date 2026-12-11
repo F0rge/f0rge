@@ -43,12 +43,11 @@ export function reportsView(sectionParam: string | null | undefined, tabParam?: 
     sectionLabel: copy?.label ?? null,
     tabs,
     selected,
+    activeTab: tabs[selected].id,
     title: copy?.title ?? "Reports",
     /** Date controls for the reports on screen only, labelled with those reports; null hides the control. */
     asOfLabel: using("as_of").length ? `As of${list(using("as_of"))}` : null,
     rangeLabels: using("range").length ? { from: `From${list(using("range"))}`, to: `To${list(using("range"))}` } : null,
-    /** Which tabs to fetch: only the visible section's (all thirteen without a section). */
-    shows: (id: ReportTabId) => tabs.some((tab) => tab.id === id),
     description: copy?.description
       ?? "Financial and stock reports in ZAR: aged AR and AP, P&L, balance sheet, trial balance, journals, cash summary, stock valuation, aged stock, sales, lead times and criticality.",
   };

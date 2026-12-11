@@ -18,6 +18,7 @@ from app.schemas.search import (
     SearchResponse,
     SkuSearchHit,
 )
+from app.services.skus import photo_version
 from app.services.stock_availability import StockAvailability
 from app.services.vat import current_vat_rate, inc_vat_or_none
 from f0rge_core.exceptions import ValidationError
@@ -109,6 +110,7 @@ class SearchService:
                 name=sku.name,
                 category=sku.category,
                 has_photo=bool(sku.gallery_photo_keys or sku.photo_storage_key),
+                photo_version=photo_version(sku),
                 retail_inc_vat=inc_vat_or_none(sku.retail_ex_vat, vat_rate),
                 available=max(Decimal(0), available.get(sku.id, Decimal(0))),
                 is_kit=sku.id in kits,

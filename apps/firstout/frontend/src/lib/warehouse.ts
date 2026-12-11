@@ -2,7 +2,7 @@ import {
   PO_STATUS_LABELS,
   type DeliverySourceType,
   type DeliveryStatus,
-  type InventorySku,
+  type InventoryLevel,
   type PurchaseOrderStatus,
   type Transfer,
   type TransferStatus,
@@ -72,7 +72,7 @@ export function newTransferDraftLine(): TransferDraftLine {
   return { key: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, skuId: "", qty: 1, fromBinId: "", toBinId: "" };
 }
 
-export function onHandAt(inventory: ReadonlyMap<string, InventorySku>, skuId: string, locationId: string): number {
+export function onHandAt(inventory: ReadonlyMap<string, InventoryLevel>, skuId: string, locationId: string): number {
   return inventory.get(skuId)?.locations.find((loc) => loc.location_id === locationId)?.on_hand ?? 0;
 }
 

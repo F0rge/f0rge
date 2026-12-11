@@ -9,11 +9,11 @@ import { catalogueListKeys, listCategories, listMaterials, type ListLifecycle } 
  * "all" so an archived category already on a record still has its name; they hide archived
  * options themselves.
  */
-export function useCategories(lifecycle: ListLifecycle = "all") {
-  return useQuery({ queryKey: catalogueListKeys.categories(lifecycle), queryFn: () => listCategories(lifecycle) });
+export function useCategories(lifecycle: ListLifecycle = "all", enabled = true) {
+  return useQuery({ queryKey: catalogueListKeys.categories(lifecycle), queryFn: () => listCategories(lifecycle), enabled });
 }
 
 /** The managed materials; "all" by default for the same reason as `useCategories`. */
-export function useMaterials(lifecycle: ListLifecycle = "all") {
-  return useQuery({ queryKey: catalogueListKeys.materials(lifecycle), queryFn: () => listMaterials(lifecycle) });
+export function useMaterials(lifecycle: ListLifecycle = "all", enabled = true) {
+  return useQuery({ queryKey: catalogueListKeys.materials(lifecycle), queryFn: () => listMaterials(lifecycle), enabled });
 }

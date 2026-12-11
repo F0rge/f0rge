@@ -29,11 +29,11 @@ import {
   previewQuotePrices,
   replaceQuote,
   type CreateQuotePayload,
-  type CustomerCrm,
-  type PriceList,
+  type CustomerOption,
+  type PriceListOption,
   type Quote,
   type SalesStaffOption,
-  type Sku,
+  type SkuOption,
   type SalePricePreview,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -53,9 +53,9 @@ import { rememberedColleague } from "@/lib/sales-staff";
 const WALK_IN_CUSTOMER_NAME = "Walk-in customer";
 
 type Loaded = {
-  skus: Sku[];
-  customers: CustomerCrm[];
-  priceLists: PriceList[];
+  skus: SkuOption[];
+  customers: CustomerOption[];
+  priceLists: PriceListOption[];
   quote: Quote | null;
 };
 
@@ -64,7 +64,6 @@ export function QuoteEditor({ id }: { id?: string }) {
   const router = useRouter();
   const { user } = useAuth();
   const canMutate = canMutateQuotes(user);
-  const reference = useSaleReference();
   const client = useQueryClient();
   // A saved new quote becomes an edit of that quote before the route changes.
   const [quoteId, setQuoteId] = useState(id);
@@ -75,10 +74,14 @@ export function QuoteEditor({ id }: { id?: string }) {
     // The form seeds once from this quote; never seed it from a copy cached by an earlier visit.
     gcTime: 0,
   });
-  const staff = useQuery(referenceQueries.salesStaffOptions);
   const quote = quoteQuery.data ?? null;
-  const loaded: Loaded | null = reference.data && (!quoteId || quote) ? { ...reference.data, quote } : null;
-  const failure = reference.error ?? quoteQuery.error;
+  const closed = Boolean(quote && !isQuoteOpen(quote));
+  const needsFinder = Boolean(user && (!quoteId || (quote && !closed)));
+  const reference = useSaleReference(needsFinder);
+  const staff = useQuery({ ...referenceQueries.salesStaffOptions, enabled: needsFinder });
+  const loaded: Loaded | null = closed ? { quote, skus: [], customers: [], priceLists: [] }
+    : needsFinder && reference.data ? { ...reference.data, quote } : null;
+  const failure = quoteQuery.error ?? (needsFinder ? reference.error : null);
   const loadError = failure && !loaded ? failure.message || "Could not load the quote." : null;
   const colleagues = staff.data ?? null;
   const colleaguesError = staff.isError;
@@ -154,7 +157,7 @@ function QuoteForm({
 
   // Lines on an archived SKU are not in the catalogue list; fetch them once.
   useEffect(() => {
-    if (!missingLines.length) return;
+    if (!missingLines.length || !quote || !isQuoteOpen(quote)) return;
     let live = true;
     Promise.all(missingLines.map((line) => getSku(line.sku_id))).then((found) => {
       if (!live) return;

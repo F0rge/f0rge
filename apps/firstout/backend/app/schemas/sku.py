@@ -262,6 +262,8 @@ class SkuResponse(SkuDetails):
     swatch_hex: Optional[str] = None
     photo_storage_key: Optional[str]
     gallery_photo_count: int = 0
+    # Null without a photo. Send as `v` on /skus/{id}/photo so the browser can keep the image.
+    photo_version: Optional[str] = None
     stockist_ex_vat: Optional[Decimal] = None
     stockist_inc_vat: Optional[Decimal] = None
     wholesale_ex_vat: Optional[Decimal] = None
@@ -288,6 +290,39 @@ class SkuResponse(SkuDetails):
     @field_serializer(*SKU_DIMENSION_FIELDS, when_used="json")
     def serialize_dimension(self, value: Optional[Decimal]) -> Optional[float]:
         return float(value) if value is not None else None
+
+
+class SkuLabel(BaseModel):
+    id: uuid.UUID
+    our_ref: str
+    name: str
+
+
+class SkuOption(BaseModel):
+    """What pickers, the till and barcode scans show or decide on. No costs."""
+
+    id: uuid.UUID
+    our_ref: str
+    our_barcode: str
+    name: str
+    fabric: str
+    category: Optional[str]
+    supplier_ref: Optional[str]
+    preferred_supplier_id: Optional[uuid.UUID]
+    is_archived: bool
+    is_sellable: bool
+    is_kit: bool
+    till_no_stock_required: bool
+    exclude_from_commission: bool
+    sell_multiple: int
+    min_sell_qty: int
+    stockist_ex_vat: Optional[Decimal]
+    wholesale_ex_vat: Optional[Decimal]
+    decorator_ex_vat: Optional[Decimal]
+    retail_ex_vat: Optional[Decimal]
+    retail_inc_vat: Optional[Decimal]
+    has_photo: bool
+    photo_version: Optional[str] = None
 
 
 class SkuUnitCostItem(BaseModel):

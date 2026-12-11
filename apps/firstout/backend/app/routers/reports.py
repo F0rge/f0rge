@@ -267,10 +267,11 @@ async def supplier_lead_times_csv(
 
 @reports_router.get("/sku-lead-times", response_model=SkuLeadTimesReport)
 async def sku_lead_times(
+    sku_id: Optional[uuid.UUID] = None,
     _: uuid.UUID = Depends(get_current_user_id),
     service: ReportsService = Depends(get_reports_service),
 ):
-    return await service.sku_lead_times()
+    return await service.sku_lead_times(sku_id)
 
 
 @reports_router.get("/sku-lead-times/csv")

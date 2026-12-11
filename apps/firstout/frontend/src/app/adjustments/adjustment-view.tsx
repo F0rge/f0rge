@@ -6,7 +6,7 @@ import {
   ADJUSTMENT_REASON_LABELS,
   ADJUSTMENT_STATUS_LABELS,
   type Adjustment,
-  type InventorySku,
+  type InventoryLevel,
 } from "@/lib/api";
 
 import { AdjustmentLinesTable } from "./adjustment-lines-table";
@@ -14,7 +14,7 @@ import { AdjustmentLinesTable } from "./adjustment-lines-table";
 type AdjustmentViewProps = {
   adjustment: Adjustment;
   locationName: string;
-  inventory: InventorySku[];
+  inventory: InventoryLevel[];
   onBack: () => void;
 };
 

@@ -30,7 +30,7 @@ type LocationBinsPanelProps = {
 };
 
 export function LocationBinsPanel({ location, canMutate }: LocationBinsPanelProps) {
-  const { bins, loading, error, reload } = useLocationBins(location.id);
+  const { bins, current, loading, error, reload } = useLocationBins(location.id);
   const [panelError, setPanelError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -131,6 +131,7 @@ export function LocationBinsPanel({ location, canMutate }: LocationBinsPanelProp
   }
 
   async function handlePatch(binId: string, payload: { is_archived?: boolean; is_default?: boolean }) {
+    if (!current) return;
     setSaving(true);
     setPanelError(null);
     try {
@@ -243,7 +244,7 @@ export function LocationBinsPanel({ location, canMutate }: LocationBinsPanelProp
                         <Button
                           kind="ghost"
                           size="sm"
-                          disabled={saving}
+                          disabled={saving || !current}
                           onClick={() => void handlePatch(bin.id, { is_default: true })}
                         >
                           Set default
@@ -253,7 +254,7 @@ export function LocationBinsPanel({ location, canMutate }: LocationBinsPanelProp
                         <Button
                           kind="danger--ghost"
                           size="sm"
-                          disabled={saving}
+                          disabled={saving || !current}
                           onClick={() => void handlePatch(bin.id, { is_archived: true })}
                         >
                           Archive

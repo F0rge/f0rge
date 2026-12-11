@@ -1,5 +1,6 @@
 "use client";
 
+import { currentForWrite } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import {
@@ -183,10 +184,13 @@ export default function Vat201Page() {
   const client = useQueryClient();
   const periodsQuery = useQuery({ queryKey: ["vat201-periods"], queryFn: listVat201Periods, enabled: Boolean(user) });
   const periods = useMemo(() => periodsQuery.data ?? [], [periodsQuery.data]);
-  const loading = periodsQuery.isPending || periodsQuery.isFetching;
+  const loading = periodsQuery.isPending;
   const { error, setError } = usePageError(periodsQuery.error, "Failed to load VAT201 periods.");
-  const setPeriods = (update: (current: Vat201Period[]) => Vat201Period[]) =>
+  const setPeriods = (update: (current: Vat201Period[]) => Vat201Period[]) => {
     client.setQueryData<Vat201Period[]>(["vat201-periods"], (current = []) => update(current));
+    // Restarts a load still in flight from before this change, which would undo it.
+    void client.invalidateQueries({ queryKey: ["vat201-periods"] });
+  };
 
   const periodById = useMemo(
     () => Object.fromEntries(periods.map((period) => [period.id, period])),
@@ -203,6 +207,8 @@ export default function Vat201Page() {
       })),
     [periods],
   );
+
+  const selectedCurrent = currentForWrite(periodsQuery) && selected != null && periodById[selected.id]?.status === selected.status;
 
   const selectPeriod = async (id: string) => {
     setDetailLoading(true);
@@ -244,7 +250,7 @@ export default function Vat201Page() {
   }
 
   async function handleLock() {
-    if (!selected || selected.status === "locked") {
+    if (!selectedCurrent || !selected || selected.status === "locked") {
       return;
     }
     setLocking(true);
@@ -263,7 +269,7 @@ export default function Vat201Page() {
   }
 
   async function handleReopen() {
-    if (!selected || !reopenReason.trim()) {
+    if (!selectedCurrent || !selected || !reopenReason.trim()) {
       return;
     }
     setReopening(true);
@@ -420,7 +426,7 @@ export default function Vat201Page() {
 
       {detailLoading ? <p className="cds--type-body-01">Loading draft…</p> : null}
 
-      {selected ? (
+      {selected && periodById[selected.id] ? (
         <Stack gap={6}>
           <DraftFields draft={selected.draft} />
           <Stack gap={4} orientation="horizontal">
@@ -438,7 +444,7 @@ export default function Vat201Page() {
                   checked={lockBooks}
                   onChange={(_, { checked }) => setLockBooks(checked)}
                 />
-                <Button kind="primary" disabled={locking} onClick={() => void handleLock()}>
+                <Button kind="primary" disabled={!selectedCurrent || locking} onClick={() => void handleLock()}>
                   {locking ? "Locking…" : "Lock"}
                 </Button>
               </>
@@ -446,6 +452,7 @@ export default function Vat201Page() {
             {canReopen && selected.status === "locked" ? (
               <Button
                 kind="danger--tertiary"
+                disabled={!selectedCurrent}
                 onClick={() => {
                   setReopenReason("");
                   setError(null);
@@ -464,7 +471,7 @@ export default function Vat201Page() {
         modalHeading="Reopen period"
         primaryButtonText={reopening ? "Reopening…" : "Reopen"}
         secondaryButtonText="Cancel"
-        primaryButtonDisabled={reopening || !reopenReason.trim()}
+        primaryButtonDisabled={!selectedCurrent || reopening || !reopenReason.trim()}
         onRequestClose={() => setReopenOpen(false)}
         onRequestSubmit={() => void handleReopen()}
       >

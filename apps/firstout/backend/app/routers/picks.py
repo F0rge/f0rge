@@ -4,7 +4,7 @@ import uuid
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import Response
 
 from app.dependencies.auth import (
@@ -12,7 +12,7 @@ from app.dependencies.auth import (
     get_pick_service,
     require_picks_mutate,
 )
-from app.models.pick import PickSourceType
+from app.models.pick import PickSourceType, PickStatus
 from app.schemas.pick import (
     PickComplete,
     PickConfirm,
@@ -49,10 +49,14 @@ async def create_pick(
 @picks_router.get("", response_model=list[PickResponse])
 async def list_picks(
     source_type: Optional[PickSourceType] = None,
+    exclude_status: Optional[list[PickStatus]] = Query(default=None),
+    open_only: bool = Query(default=False, description="Leave out cancelled and invoiced picks."),
     _: uuid.UUID = Depends(get_current_user_id),
     service: PickService = Depends(get_pick_service),
 ):
-    return await service.list(source_type=source_type)
+    return await service.list(
+        source_type=source_type, open_only=open_only, exclude_status=exclude_status
+    )
 
 
 @picks_router.get("/{pick_id}", response_model=PickResponse)

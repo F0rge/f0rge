@@ -14,7 +14,7 @@ from app.crud.proforma import ProformaCRUD
 from app.crud.supplier import SupplierCRUD
 from app.services.party_archive import require_active_supplier
 from app.models.proforma import Proforma
-from app.schemas.proforma import ProformaResponse
+from app.schemas.proforma import ProformaOption, ProformaResponse
 from app.services.object_storage import save_bytes
 from app.services.stored_pdf import serve_stored_pdf
 from app.services.suppliers import SupplierService
@@ -34,6 +34,13 @@ class ProformaService:
             if archived is None or row.is_archived == archived
         ]
         return [self._to_response(p) for p in proformas]
+
+    async def list_options(self, supplier_id: Optional[uuid.UUID]) -> list[ProformaOption]:
+        rows = await self.crud.list_options(supplier_id)
+        return [ProformaOption(**row._mapping) for row in rows]
+
+    async def list_by_ids(self, proforma_ids: list[uuid.UUID]) -> list[ProformaResponse]:
+        return [self._to_response(p) for p in await self.crud.list_by_ids(proforma_ids)]
 
     async def set_archived(self, proforma_id: uuid.UUID, is_archived: bool) -> ProformaResponse:
         proforma = await self.crud.get_by_id(proforma_id, for_update=True)

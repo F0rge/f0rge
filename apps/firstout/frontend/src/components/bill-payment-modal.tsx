@@ -11,10 +11,12 @@ import { localIsoDate } from "@/lib/dates";
 /** Record a payment out against one approved bill, from the bills list or a bill page. */
 export function BillPaymentModal({
   bill,
+  disabled = false,
   onClose,
   onRecorded,
 }: {
   bill: BillListItem;
+  disabled?: boolean;
   onClose: () => void;
   onRecorded: (payment: Payment) => void;
 }) {
@@ -28,6 +30,7 @@ export function BillPaymentModal({
   const [error, setError] = useState<string | null>(null);
 
   async function submit() {
+    if (disabled) return;
     const invalid = partialPaymentError({
       amount,
       balance: bill.balance_foreign,
@@ -70,7 +73,7 @@ export function BillPaymentModal({
       modalHeading="Record payment"
       primaryButtonText={saving ? "Recording…" : "Record payment"}
       secondaryButtonText="Cancel"
-      primaryButtonDisabled={saving || !amount.trim() || !paidOn}
+      primaryButtonDisabled={disabled || saving || !amount.trim() || !paidOn}
       onRequestClose={() => {
         if (!saving) onClose();
       }}

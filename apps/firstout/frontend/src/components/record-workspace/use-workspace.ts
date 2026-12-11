@@ -47,8 +47,11 @@ export function useWorkspace<T extends { id: string }>(
   const router = useRouter();
   const client = useQueryClient();
   const query = useMemo(
-    () => readWorkspaceQuery(params, adapter.defaultSort),
-    [params, adapter.defaultSort],
+    () => ({
+      ...readWorkspaceQuery(params, adapter.defaultSort),
+      ...(adapter.resource === "price-lists" ? { include_items: false } : {}),
+    }),
+    [params, adapter.defaultSort, adapter.resource],
   );
   const identity = workspaceIdentity(user);
   const context = selectionContext(query, identity, adapter.resource);
@@ -93,15 +96,17 @@ export function useWorkspace<T extends { id: string }>(
     const timer = window.setTimeout(() => update({ q: search.trim() }), 300);
     return () => window.clearTimeout(timer);
   }, [query.q, search, update]);
+  // Exports and label printing still use the full workspace query.
+  const rowQuery = adapter.projection ? { ...query, projection: adapter.projection } : query;
   const result = useQuery({
     queryKey: [
       "record-workspace",
       identity,
       adapter.resource,
-      query,
+      rowQuery,
       refreshKey,
     ],
-    queryFn: ({ signal }) => queryWorkspace<T>(adapter.resource, query, signal),
+    queryFn: ({ signal }) => queryWorkspace<T>(adapter.resource, rowQuery, signal),
     enabled: !!user,
     retry: false,
   });

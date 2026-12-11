@@ -109,18 +109,20 @@ export default function AuditPage() {
             {canViewCostAudit(user) && <SelectItem value="cost" text="Cost" />}
           </Select>
         </div>
-        {activity.isError ? (
-          <InlineNotification
-            kind="error"
-            title="Could not load activity"
-            subtitle={activity.error.message}
-            hideCloseButton
-          >
+        {activity.isError && (
+          <>
+            <InlineNotification
+              kind="error"
+              title="Could not load activity"
+              subtitle={activity.error.message}
+              hideCloseButton
+            />
             <Button kind="ghost" onClick={() => void activity.refetch()}>
               Try again
             </Button>
-          </InlineNotification>
-        ) : activity.isPending ? (
+          </>
+        )}
+        {activity.isPending ? (
           <PageLoading
             label="Loading audit events…"
             title="Audit events"
@@ -176,7 +178,7 @@ export default function AuditPage() {
               }}
             />
           </>
-        ) : (
+        ) : !activity.isError && (
           <p className={styles.padding}>
             {query || source
               ? "No events match these filters."

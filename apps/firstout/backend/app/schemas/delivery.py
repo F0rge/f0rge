@@ -73,6 +73,7 @@ class DeliveryLineResponse(BaseModel):
 
 
 class DeliveryListItem(BaseModel):
+    line_count: int
     id: uuid.UUID
     delivery_number: str
     source_type: DeliverySourceType

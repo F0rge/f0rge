@@ -4,7 +4,7 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 import type { SettingsSection } from "@/lib/admin-navigation";
 import type { AppSettings, DocumentSequence } from "@/lib/api";
 
-export type SettingsDraft = { fields: Partial<AppSettings>; sequence?: Pick<DocumentSequence, "doc_type" | "prefix" | "padding"> };
+export type SettingsDraft = { fields: Partial<AppSettings>; sequence?: Pick<DocumentSequence, "doc_type"> & Partial<Pick<DocumentSequence, "prefix" | "padding">> };
 
 function createDraftStore() {
   const drafts = new Map<SettingsSection, SettingsDraft>();

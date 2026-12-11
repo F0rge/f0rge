@@ -43,7 +43,7 @@ function Photos({ sku }: { sku: Sku }) {
   const photos = photoCount(sku);
   if (!photos) return null;
   return (
-    <ul className={styles.photos} aria-label="Photos" key={sku.photo_storage_key ?? sku.updated_at}>
+    <ul className={styles.photos} aria-label="Photos">
       {Array.from({ length: photos }, (_, index) => (
         <li key={index}>
           <SkuThumb sku={sku} slot={sku.gallery_photo_count ? index + 1 : undefined} className={styles.photo} />

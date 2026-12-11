@@ -27,16 +27,17 @@ class StockAdjustmentCRUD(BaseCRUD):
             )
         ).scalar_one_or_none()
 
-    async def list_all(self) -> list[StockAdjustment]:
-        result = await self.db.execute(
+    async def list_all(self, *, include_lines: bool = True) -> list[StockAdjustment]:
+        stmt = (
             select(StockAdjustment)
-            .options(
-                selectinload(StockAdjustment.location),
-                selectinload(StockAdjustment.lines).selectinload(StockAdjustmentLine.sku),
-            )
+            .options(selectinload(StockAdjustment.location))
             .order_by(StockAdjustment.created_at.desc())
         )
-        return list(result.scalars().all())
+        if include_lines:
+            stmt = stmt.options(
+                selectinload(StockAdjustment.lines).selectinload(StockAdjustmentLine.sku)
+            )
+        return list((await self.db.execute(stmt)).scalars().all())
 
 
 class StockAdjustmentLineCRUD(BaseCRUD):

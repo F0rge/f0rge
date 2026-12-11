@@ -3,14 +3,12 @@
 import { Stack, TableContainer, Tag } from "@carbon/react";
 import Link from "next/link";
 import { SkuLink } from "@/components/sku-link";
-import { useCallback } from "react";
 import { LoadingField, LoadingTableRows } from "@/components/page-loading";
 
 import {
   listPurchaseHistory,
   listSalesHistory,
   listSupplierPrices,
-  type ListParams,
   type PurchaseHistoryRow,
   type SalesHistoryRow,
   type SupplierPriceRow,
@@ -133,16 +131,14 @@ export function PartyHistoryLoading({ type }: { type: "sales" | "purchases" | "p
 }
 
 export function SalesHistoryTable({ customerId }: { customerId?: string }) {
-  const load = useCallback(
-    (params: ListParams) => listSalesHistory(params, { customer_id: customerId }),
-    [customerId],
-  );
   return (
     <RecordsTable
+      key={customerId}
+      queryKey={["sales-history", { customerId }]}
       title="Sales history"
       description="Imported Cin7 invoices and credit notes. Archive only: no journals, no stock."
       columns={SALES_COLUMNS}
-      load={load}
+      load={(params) => listSalesHistory(params, { customer_id: customerId })}
       rowId={(row, index) => `${row.document_id}-${index}`}
       hideWhenMissing={Boolean(customerId)}
       searchPlaceholder="Search document, product, customer, or SKU"
@@ -151,16 +147,14 @@ export function SalesHistoryTable({ customerId }: { customerId?: string }) {
 }
 
 export function PurchaseHistoryTable({ supplierId }: { supplierId?: string }) {
-  const load = useCallback(
-    (params: ListParams) => listPurchaseHistory(params, { supplier_id: supplierId }),
-    [supplierId],
-  );
   return (
     <RecordsTable
+      key={supplierId}
+      queryKey={["purchase-history", { supplierId }]}
       title="Purchase history"
       description="Imported Cin7 supplier invoices in their original currency. Amounts need cost access."
       columns={PURCHASE_COLUMNS}
-      load={load}
+      load={(params) => listPurchaseHistory(params, { supplier_id: supplierId })}
       rowId={(row, index) => `${row.bill_id}-${index}`}
       searchPlaceholder="Search bill, product, or supplier"
     />
@@ -168,16 +162,14 @@ export function PurchaseHistoryTable({ supplierId }: { supplierId?: string }) {
 }
 
 export function SupplierPricesTable({ supplierId }: { supplierId?: string }) {
-  const load = useCallback(
-    (params: ListParams) => listSupplierPrices(params, { supplier_id: supplierId }),
-    [supplierId],
-  );
   return (
     <RecordsTable
+      key={supplierId}
+      queryKey={["supplier-prices", { supplierId }]}
       title="Supplier prices"
       description="Cin7 price by supplier. Prices need cost access."
       columns={PRICE_COLUMNS}
-      load={load}
+      load={(params) => listSupplierPrices(params, { supplier_id: supplierId })}
       rowId={(row) => row.id}
       searchPlaceholder="Search SKU, product, or supplier SKU"
     />

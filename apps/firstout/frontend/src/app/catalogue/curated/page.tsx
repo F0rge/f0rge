@@ -12,6 +12,7 @@ import {
   Stack,
   Tile,
 } from "@carbon/react";
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRef, useState } from "react";
 
@@ -23,6 +24,7 @@ import {
   type CuratedCatalogueScope,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { queryKeys } from "@/lib/queries";
 
 const MAX_ARCHIVE_BYTES = 40 * 1024 * 1024;
 
@@ -65,6 +67,7 @@ function receiptText(scope: CuratedCatalogueScope, result: CuratedCatalogueResul
 
 export default function CuratedCataloguePage() {
   const { user, loading } = useAuth();
+  const client = useQueryClient();
   const [archive, setArchive] = useState<File | null>(null);
   const [scope, setScope] = useState<CuratedCatalogueScope>("catalogue");
   const [result, setResult] = useState<CuratedCatalogueResult | null>(null);
@@ -93,6 +96,11 @@ export default function CuratedCataloguePage() {
     try {
       const response = await uploadCuratedCatalogue(archive, dryRun, scope);
       if (response.applied === dryRun) throw new Error("Firstout returned an unexpected import result. Check the catalogue before trying again.");
+      if (response.applied) {
+        for (const queryKey of [queryKeys.skus, ["sku-overview"], ["search"], ["record-workspace"]]) {
+          void client.invalidateQueries({ queryKey });
+        }
+      }
       setResult(response);
       setConfirmOpen(false);
     } catch (reason) {

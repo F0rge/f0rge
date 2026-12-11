@@ -44,6 +44,9 @@ class RepeatingInvoiceService:
     async def list(self) -> list[RepeatingInvoiceResponse]:
         return [self._to_response(row) for row in await self.crud.list_all()]
 
+    async def list_by_ids(self, schedule_ids: list[uuid.UUID]) -> list[RepeatingInvoiceResponse]:
+        return [self._to_response(row) for row in await self.crud.list_by_ids(schedule_ids)]
+
     async def get(self, schedule_id: uuid.UUID) -> RepeatingInvoiceResponse:
         return self._to_response(await self._get_or_404(schedule_id))
 

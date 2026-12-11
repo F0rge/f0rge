@@ -19,6 +19,7 @@ from app.schemas.customer_crm import (
     CustomerCrmResponse,
     CustomerCrmUpdate,
     CustomerDuplicateMatch,
+    CustomerOption,
 )
 from app.schemas.party_archive import PartyArchiveCounts
 from app.services.draft_reprice import DraftRepriceService
@@ -80,6 +81,12 @@ class CustomersCrmService:
         if on_hold is not None:
             responses = [row for row in responses if row.on_hold is on_hold]
         return responses
+
+    async def list_options(self, archived: Optional[bool] = False) -> list[CustomerOption]:
+        return [CustomerOption(**row._mapping) for row in await self.crud.list_options(archived)]
+
+    async def list_by_ids(self, customer_ids: list[uuid.UUID]) -> list[CustomerCrmResponse]:
+        return await self._to_responses(await self.crud.list_by_ids(customer_ids))
 
     async def archive_counts(self) -> PartyArchiveCounts:
         active, archived = await self.crud.archive_counts()

@@ -43,6 +43,13 @@ class UserService:
         users = await self.crud.list_all()
         return [await self._response(user) for user in users if user.role != "system"]
 
+    async def list_by_ids(self, ids: list[uuid.UUID]) -> list[UserResponse]:
+        team = await self.team_crud.get_first()
+        return [
+            self._directory_response(user, team, member)
+            for user, member in await self.crud.members_by_ids(ids)
+        ]
+
     async def get(self, user_id: uuid.UUID) -> UserResponse:
         user = await self.crud.get_by_id(user_id)
         if user is None or user.role == "system":
@@ -55,6 +62,11 @@ class UserService:
         member = await self.db.scalar(
             select(Membership).where(Membership.user_id == user.id, Membership.team_id == team_id)
         )
+        return self._directory_response(user, team, member)
+
+    def _directory_response(
+        self, user: User, team: Team, member: Optional[Membership]
+    ) -> UserResponse:
         record = UserResponse.model_validate(user)
         if member is not None:
             record = record.model_copy(
@@ -66,7 +78,7 @@ class UserService:
         if member is not None and not member.is_legacy_home:
             record = record.model_copy(
                 update={
-                    "team_id": team_id,
+                    "team_id": team.id,
                     "team": TeamBrief(id=team.id, name=team.name),
                     "role": member.role,
                     "default_location_id": member.default_location_id,

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import Response
 
 from app.dependencies.auth import (
@@ -20,10 +20,11 @@ credit_notes_router = APIRouter(prefix="/api/v1/credit-notes", tags=["credit-not
 @credit_notes_router.get("", response_model=Page[CreditNoteResponse])
 async def list_credit_notes(
     params: PageParams = Depends(get_page_params),
+    invoice_id: list[uuid.UUID] | None = Query(default=None, max_length=100),
     _: uuid.UUID = Depends(get_current_user_id),
     service: CreditNoteService = Depends(get_credit_note_service),
 ):
-    return await service.list(params)
+    return await service.list(params, invoice_ids=invoice_id)
 
 
 @credit_notes_router.post(

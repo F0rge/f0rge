@@ -1,7 +1,8 @@
 "use client";
 
+import { currentForWrite } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
-import { PageLoading } from "@/components/page-loading";
+import { PageLoading, StaleRows } from "@/components/page-loading";
 import { ServerSearchComboBox } from "@/components/server-search-combo-box";
 import {
   Button,
@@ -151,7 +152,7 @@ function ReturnsPageContent() {
   });
   const returns = useMemo(() => returnsQuery.data?.items ?? [], [returnsQuery.data]);
   const total = returnsQuery.data?.total ?? 0;
-  const loading = returnsQuery.isPending || returnsQuery.isFetching;
+  const loading = returnsQuery.isPending;
 
   const locationsQuery = useQuery({ ...referenceQueries.locations, enabled: createOpen && canMutate });
   const locations = useMemo(() => (locationsQuery.data ?? []).filter(isActiveLocation), [locationsQuery.data]);
@@ -299,6 +300,7 @@ function ReturnsPageContent() {
   }
 
   async function handleComplete(returnId: string) {
+    if (!currentForWrite(returnsQuery)) return;
     setActionId(returnId);
     setError(null);
     try {
@@ -312,6 +314,7 @@ function ReturnsPageContent() {
   }
 
   async function handleCancel(returnId: string) {
+    if (!currentForWrite(returnsQuery)) return;
     setActionId(returnId);
     setError(null);
     try {
@@ -401,6 +404,7 @@ function ReturnsPageContent() {
         />
       ) : (
         <>
+        <StaleRows stale={returnsQuery.isPlaceholderData}>
         <DataTable rows={rows} headers={[...TABLE_HEADERS]}>
           {({ rows: tableRows, headers, getTableProps, getHeaderProps, getRowProps }) => (
             <TableContainer title="Returns" description="Customer returns and RMA requests">
@@ -448,7 +452,7 @@ function ReturnsPageContent() {
                                     <Button
                                       kind="ghost"
                                       size="sm"
-                                      disabled={busy}
+                                      disabled={!currentForWrite(returnsQuery) || busy}
                                       onClick={() => void handleComplete(entry.id)}
                                     >
                                       {busy ? "Processing…" : "Process"}
@@ -456,7 +460,7 @@ function ReturnsPageContent() {
                                     <Button
                                       kind="ghost"
                                       size="sm"
-                                      disabled={busy}
+                                      disabled={!currentForWrite(returnsQuery) || busy}
                                       onClick={() => void handleCancel(entry.id)}
                                     >
                                       Cancel
@@ -490,6 +494,7 @@ function ReturnsPageContent() {
             </TableContainer>
           )}
         </DataTable>
+        </StaleRows>
         <Pagination
           page={page}
           pageSize={pageSize}

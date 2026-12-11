@@ -29,7 +29,7 @@ function sku(patch: Partial<Sku> = {}): Sku {
     made_to_order_lead_time_max_days: null, made_to_order_expires_at: null, made_to_order_offer_id: null, reorder_min: 8,
     last_landed_cost_zar: null, category: "Dining", category_id: "c1", subcategory_id: "sub1", subcategory: "Chairs", colour_name: "Oat",
     main_material_id: "m1", main_material: null, other_material_ids: ["m2"], other_materials: [], sell_multiple: 2, min_sell_qty: 2,
-    order_up_to: 24, do_not_reorder: false, swatch_hex: "#e6dccb", photo_storage_key: null, gallery_photo_count: 0,
+    order_up_to: 24, do_not_reorder: false, swatch_hex: "#e6dccb", photo_version: null, photo_storage_key: null, gallery_photo_count: 0,
     stockist_ex_vat: "1000.00", stockist_inc_vat: "1150.00", wholesale_ex_vat: null, wholesale_inc_vat: null, decorator_ex_vat: null,
     decorator_inc_vat: null, retail_ex_vat: "2130.43", retail_inc_vat: "2450.00", average_unit_cost_zar: null,
     stockist_below_cost: false, wholesale_below_cost: false, decorator_below_cost: false, retail_below_cost: false,

@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, Column, Grid, InlineNotification, Stack } from "@carbon/react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
 import {
@@ -12,6 +13,7 @@ import {
   type CatalogueImportPreview,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { queryKeys } from "@/lib/queries";
 
 import { ColumnMapTable } from "./column-map-table";
 import { ImportDocs } from "./import-docs";
@@ -62,6 +64,7 @@ export default function ImportPage() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CatalogueImportCommit | null>(null);
   const previewRequest = useRef(0);
+  const client = useQueryClient();
 
   async function runPreview(
     inventory: File,
@@ -139,6 +142,7 @@ export default function ImportPage() {
         buildFormData(inventoryFile, sohFile, inventoryMap, sohMap, true),
       );
       setResult(data);
+      void client.invalidateQueries({ queryKey: queryKeys.skus });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Import failed.");
     } finally {

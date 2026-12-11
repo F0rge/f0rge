@@ -9,7 +9,7 @@ import { PageLoading } from "@/components/page-loading";
 import { RecordWorkspace, type RecordWorkspaceAdapter } from "@/components/record-workspace";
 import { useSkuPanel } from "@/components/sku-panel/provider";
 import { StaffImage } from "@/components/staff-image";
-import { listSuppliers, skuPhotoUrl, type WorkspaceSkuRow } from "@/lib/api";
+import { skuPhotoUrl, type WorkspaceSkuRow } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { catalogueListKeys, listCategories } from "@/lib/catalogue-lists";
 import { loadCatalogueSelection } from "@/lib/catalogue-workspace";
@@ -40,16 +40,14 @@ const RENDER: Record<(typeof STOCK_ON_HAND_COLUMNS)[number]["key"], (item: Works
 function ProductImage({ sku }: { sku: WorkspaceSkuRow }) {
   return <span className={catalogueStyles.image}>
     <Catalog size={24} aria-hidden="true" />
-    {(sku.photo_storage_key || sku.gallery_photo_count > 0) && (
-      <StaffImage src={skuPhotoUrl(sku.id)} alt="" width={44} height={44} />
-    )}
+    <StaffImage src={skuPhotoUrl(sku, "thumb")} alt="" width={44} height={44} />
   </span>;
 }
 
 function StockOnHandScreen() {
   const params = useSearchParams();
   const panel = useSkuPanel();
-  const suppliersQuery = useQuery({ queryKey: ["catalogue", "suppliers"], queryFn: () => listSuppliers() });
+  const suppliersQuery = useQuery({ ...referenceQueries.suppliers });
   const categoriesQuery = useQuery({ queryKey: catalogueListKeys.categories(), queryFn: () => listCategories() });
   const locationsQuery = useQuery(referenceQueries.locations);
   const categories = categoriesQuery.data?.categories ?? [];

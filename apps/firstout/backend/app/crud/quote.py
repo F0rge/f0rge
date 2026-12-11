@@ -71,12 +71,14 @@ class QuoteCRUD(BaseCRUD):
         result = await self.db.execute(stmt)
         return list(result.scalars().unique().all()), total
 
-    async def list_all(self) -> list[Quote]:
+    async def list_by_ids(self, quote_ids: list[uuid.UUID]) -> list[Quote]:
         result = await self.db.execute(
-            select(Quote).options(
+            select(Quote)
+            .options(
                 selectinload(Quote.customer),
                 selectinload(Quote.lines).selectinload(QuoteLine.sku),
             )
+            .where(Quote.id.in_(quote_ids))
         )
         return list(result.scalars().unique().all())
 

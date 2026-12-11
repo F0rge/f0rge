@@ -17,7 +17,7 @@ from app.dependencies.auth import (
     require_receive,
 )
 from app.models.purchase_order import PurchaseOrderStatus
-from app.schemas.inventory import InventorySkuResponse
+from app.schemas.inventory import InventoryLevel, InventorySkuResponse
 from app.schemas.page import Page, PageParams, get_page_params
 from app.schemas.purchase_order import (
     PoLineSkuCreate,
@@ -192,3 +192,12 @@ async def list_inventory(
     service: InventoryService = Depends(get_inventory_service),
 ):
     return await service.list(user_id)
+
+
+@inventory_router.get("/levels", response_model=list[InventoryLevel])
+async def list_inventory_levels(
+    sku_id: Optional[uuid.UUID] = None,
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    service: InventoryService = Depends(get_inventory_service),
+):
+    return await service.list_levels(user_id, sku_id)

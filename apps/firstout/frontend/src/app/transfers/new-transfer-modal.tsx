@@ -1,12 +1,13 @@
 "use client";
 
+import { currentForWrite } from "@/lib/query-client";
 import { Button, ComboBox, InlineNotification, Modal, NumberInput, Select, SelectItem, Stack, TextArea } from "@carbon/react";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { BinSelect } from "@/components/bin-select";
 import { useLocationBins } from "@/hooks/use-location-bins";
-import { createTransfer, isActiveLocation, type Sku, type Transfer } from "@/lib/api";
+import { createTransfer, isActiveLocation, type SkuOption, type Transfer } from "@/lib/api";
 import { formatQuantity, QUANTITY_STEP, quantityError } from "@/lib/quantity";
 import { referenceQueries, stockQueries } from "@/lib/queries";
 import {
@@ -17,11 +18,11 @@ import {
   type TransferDraftLine,
 } from "@/lib/warehouse";
 
-function skuItemToString(item: Sku | null): string {
+function skuItemToString(item: SkuOption | null): string {
   return item ? `${item.our_ref} — ${item.name}${item.is_archived ? " (Archived)" : ""}` : "";
 }
 
-function shouldFilterSku({ item, inputValue }: { item: Sku; inputValue: string | null }): boolean {
+function shouldFilterSku({ item, inputValue }: { item: SkuOption; inputValue: string | null }): boolean {
   return !inputValue || skuItemToString(item).toLowerCase().includes(inputValue.toLowerCase());
 }
 
@@ -42,8 +43,8 @@ export function NewTransferModal({ open, onClose, onCreated, onError }: {
   const [submitting, setSubmitting] = useState(false);
 
   const locationsQuery = useQuery({ ...referenceQueries.locations, enabled: open });
-  const skusQuery = useQuery({ ...referenceQueries.allSkus, enabled: open });
-  const inventoryQuery = useQuery({ ...stockQueries.inventory, enabled: open });
+  const skusQuery = useQuery({ ...referenceQueries.allSkus, enabled: open && Boolean(fromLocationId) });
+  const inventoryQuery = useQuery({ ...stockQueries.inventory, enabled: open && Boolean(fromLocationId) });
   const locations = (locationsQuery.data ?? []).filter(isActiveLocation);
   const inventory = useMemo(
     () => new Map((inventoryQuery.data ?? []).map((entry) => [entry.sku_id, entry])),
@@ -52,10 +53,12 @@ export function NewTransferModal({ open, onClose, onCreated, onError }: {
   const onHand = (skuId: string) => onHandAt(inventory, skuId, fromLocationId);
   // Only what the source holds can leave it.
   const skuOptions = fromLocationId ? (skusQuery.data ?? []).filter((sku) => onHand(sku.id) > 0) : [];
-  const { activeBins: fromBins, defaultBinId: fromDefaultBinId } = useLocationBins(fromLocationId);
-  const { activeBins: toBins, defaultBinId: toDefaultBinId } = useLocationBins(toLocationId);
+  const { activeBins: fromBins, defaultBinId: fromDefaultBinId, current: fromBinsCurrent } = useLocationBins(fromLocationId);
+  const { activeBins: toBins, defaultBinId: toDefaultBinId, current: toBinsCurrent } = useLocationBins(toLocationId);
   const loadError = locationsQuery.error ?? skusQuery.error ?? inventoryQuery.error;
-  const valid = transferDraftValid({ from: fromLocationId, to: toLocationId, lines }, onHand);
+  const valid = currentForWrite(inventoryQuery) &&
+    lines.every((line) => (!line.fromBinId || fromBinsCurrent) && (!line.toBinId || toBinsCurrent)) &&
+    transferDraftValid({ from: fromLocationId, to: toLocationId, lines }, onHand);
 
   function updateLine(key: string, patch: Partial<TransferDraftLine>) {
     setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));

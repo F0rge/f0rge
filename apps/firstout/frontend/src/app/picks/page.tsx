@@ -15,7 +15,8 @@ import {
   TableRow,
   Tag,
 } from "@carbon/react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
@@ -32,13 +33,14 @@ import {
   ApiError,
   canMutatePicks,
   createPick,
-  previewPick,
   type PickPreview,
-  type Sku,
+  type SkuOption,
   type WorkspacePickRow,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { PICK_STATUS_LABELS, pickStatusTagType, type PickStatus } from "@/lib/picks";
+import { currentForWrite, isAccessDenied } from "@/lib/query-client";
+import { pickDetailQuery, pickPreviewQuery } from "@/lib/pick-queries";
 import { referenceQueries } from "@/lib/queries";
 import { workspaceIdentity } from "@/lib/record-workspace";
 import { formatDateTime, pickQty } from "@/lib/warehouse";
@@ -50,11 +52,11 @@ const SOURCE_LABELS: Record<WorkspacePickRow["source_type"], string> = {
   sales_order: "Sales order",
 };
 
-function skuItemToString(item: Sku | null): string {
+function skuItemToString(item: SkuOption | null): string {
   return item ? `${item.our_ref} — ${item.name}` : "";
 }
 
-function shouldFilterSku({ item, inputValue }: { item: Sku; inputValue: string | null }): boolean {
+function shouldFilterSku({ item, inputValue }: { item: SkuOption; inputValue: string | null }): boolean {
   return !inputValue || skuItemToString(item).toLowerCase().includes(inputValue.toLowerCase());
 }
 
@@ -144,7 +146,7 @@ function PickDetails({ pick }: { pick: WorkspacePickRow }) {
         </Table>
       ) : null}
       <div>
-        <Button size="sm" href={`/picks/${pick.id}`}>Open pick</Button>
+        <Button as={Link} size="sm" href={`/picks/${pick.id}`}>Open pick</Button>
       </div>
     </Stack>
   );
@@ -155,6 +157,7 @@ function PicksContent() {
   const searchParams = useSearchParams();
   const { user } = useAuth();
   const canMutate = canMutatePicks(user);
+  const client = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [skuId, setSkuId] = useState("");
@@ -184,21 +187,22 @@ function PicksContent() {
     router.replace(qs ? `/picks?${qs}` : "/picks");
   }, [canMutate, searchParams, router]);
 
-  const previewEnabled = createOpen && Boolean(skuId) && numericQty >= 1;
+  const previewEnabled = canMutate && createOpen && Boolean(selectedSku) && Number.isInteger(numericQty) && numericQty >= 1;
   const previewQuery = useQuery({
-    queryKey: ["picks", "preview", { skuId, qty: numericQty }],
-    queryFn: () => previewPick({ sku_id: skuId, qty: numericQty }),
+    ...pickPreviewQuery(skuId, numericQty),
     enabled: previewEnabled,
-    placeholderData: keepPreviousData,
   });
-  const preview: PickPreview | null = previewEnabled && !previewQuery.isError ? previewQuery.data ?? null : null;
+  const preview: PickPreview | null = previewEnabled && !isAccessDenied(previewQuery.error) ? previewQuery.data ?? null : null;
+  const canCreate = previewEnabled && currentForWrite(skusQuery) && currentForWrite(previewQuery) && !saving;
+  const failedReads = [skusQuery, ...(previewEnabled ? [previewQuery] : [])].filter((query) => query.isError);
 
   async function handleCreate() {
-    if (!canMutate || !skuId || numericQty < 1) return;
+    if (!canCreate) return;
     setSaving(true);
     setError(null);
     try {
       const created = await createPick({ sku_id: skuId, qty: numericQty });
+      client.setQueryData(pickDetailQuery(created.id).queryKey, created);
       setCreateOpen(false);
       setSkuId("");
       setQty(1);
@@ -224,7 +228,7 @@ function PicksContent() {
         modalHeading="New pick"
         primaryButtonText={saving ? "Creating…" : "Create pick"}
         secondaryButtonText="Cancel"
-        primaryButtonDisabled={!canMutate || !skuId || numericQty < 1 || saving}
+        primaryButtonDisabled={!canCreate}
         onRequestClose={() => setCreateOpen(false)}
         onRequestSubmit={() => void handleCreate()}
       >
@@ -249,6 +253,12 @@ function PicksContent() {
               setQty(value === "" ? "" : typeof value === "number" ? value : Number(value));
             }}
           />
+          {failedReads.length > 0 && (
+            <Stack gap={3}>
+              <InlineNotification kind="error" title="Could not load pick options" subtitle={failedReads[0].error?.message} hideCloseButton lowContrast />
+              <Button kind="secondary" onClick={() => failedReads.forEach((query) => { void query.refetch(); })}>Try again</Button>
+            </Stack>
+          )}
           {preview?.needs_confirm ? (
             <InlineNotification
               kind="warning"
