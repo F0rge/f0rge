@@ -58,6 +58,7 @@ class BankImportService:
         self.crud = BankImportCRUD(db)
         self.line_crud = BankImportLineCRUD(db)
         self.payment_crud = PaymentCRUD(db)
+        self.payments = PaymentService(db)
         self.account_crud = AccountCRUD(db)
         self.journal_crud = JournalCRUD(db)
         self.rule_crud = BankRuleCRUD(db)
@@ -469,17 +470,15 @@ class BankImportService:
     ) -> BankImportLineResponse:
         bank_import = await self._require_import(import_id)
         line = self._require_unmatched_line(bank_import, line_id)
-        payment, number = await self._create_document_payment(
-            line,
-            invoice_id=data.invoice_id,
-            bill_id=data.bill_id,
-            amount=cents(abs(line.amount_zar)),
-            user_id=user_id,
-        )
-        await self._reconcile_payments(line, [(payment.id, payment.amount_zar, number)])
-        reloaded = await self.line_crud.get_by_id(line_id)
-        assert reloaded is not None
-        return await self._line_to_response(reloaded)
+        async with unit_of_work(self.db):
+            payment = await self._prepare_document_payment(
+                line,
+                invoice_id=data.invoice_id,
+                bill_id=data.bill_id,
+                amount=cents(abs(line.amount_zar)),
+            )
+            await self._stage_reconciliation(line, [payment], user_id)
+        return await self._line_to_response(line)
 
     async def split_line(
         self,
@@ -495,25 +494,32 @@ class BankImportService:
         if total != bank_abs:
             raise ValidationError(f"Split amounts must add up to the bank line of {bank_abs}.")
         money_in = line.amount_zar > 0
-        await self._assert_split_fits(data, money_in=money_in)
-        created: list[tuple[uuid.UUID, Decimal, str]] = []
-        for item in data.allocations:
-            if money_in and item.invoice_id is None:
-                raise ValidationError("Money in can only be split across customer invoices.")
-            if not money_in and item.bill_id is None:
-                raise ValidationError("Money out can only be split across supplier bills.")
-            payment, number = await self._create_document_payment(
-                line,
-                invoice_id=item.invoice_id,
-                bill_id=item.bill_id,
-                amount=cents(item.amount),
-                user_id=user_id,
+        async with unit_of_work(self.db):
+            await self._lock_reconciliation_targets(
+                invoice_ids={
+                    item.invoice_id for item in data.allocations if money_in and item.invoice_id
+                },
+                bill_ids={
+                    item.bill_id for item in data.allocations if not money_in and item.bill_id
+                },
             )
-            created.append((payment.id, payment.amount_zar, number))
-        await self._reconcile_payments(line, created)
-        reloaded = await self.line_crud.get_by_id(line_id)
-        assert reloaded is not None
-        return await self._line_to_response(reloaded)
+            await self._assert_split_fits(data, money_in=money_in)
+            payments = []
+            for item in data.allocations:
+                if money_in and item.invoice_id is None:
+                    raise ValidationError("Money in can only be split across customer invoices.")
+                if not money_in and item.bill_id is None:
+                    raise ValidationError("Money out can only be split across supplier bills.")
+                payment = await self._prepare_document_payment(
+                    line,
+                    invoice_id=item.invoice_id,
+                    bill_id=item.bill_id,
+                    amount=cents(item.amount),
+                )
+                await self.payments.validate_payment(payment[0])
+                payments.append(payment)
+            await self._stage_reconciliation(line, payments, user_id)
+        return await self._line_to_response(line)
 
     async def auto_match_preview(self, account_id: Optional[uuid.UUID] = None) -> AutoMatchPreview:
         lines = await self.line_crud.list_unmatched(account_id)
@@ -538,53 +544,81 @@ class BankImportService:
         data: AutoMatchConfirmRequest,
         user_id: uuid.UUID,
     ) -> AutoMatchConfirmResult:
-        applied: list[AutoMatchPreviewItem] = []
+        planned: list[tuple[BankImportLine, tuple[PaymentCreate, str], AutoMatchPreviewItem]] = []
+        selected_line_ids: set[uuid.UUID] = set()
         skipped: list[str] = []
         documents = await self.open_documents()
-        for line_id in data.line_ids:
-            line = await self.line_crud.get_by_id(line_id)
-            if line is None or self._is_matched(line):
-                skipped.append(f"{line_id} is no longer unmatched")
-                continue
-            ranked = rank_documents(
-                amount_zar=line.amount_zar,
-                transaction_date=line.transaction_date,
-                description=line.description,
-                reference=line.reference,
-                documents=documents,
+        async with unit_of_work(self.db):
+            for line_id in data.line_ids:
+                line = await self.line_crud.get_by_id(line_id)
+                if line is None or self._is_matched(line) or line_id in selected_line_ids:
+                    skipped.append(f"{line_id} is no longer unmatched")
+                    continue
+                ranked = rank_documents(
+                    amount_zar=line.amount_zar,
+                    transaction_date=line.transaction_date,
+                    description=line.description,
+                    reference=line.reference,
+                    documents=documents,
+                )
+                chosen = unique_auto_match(ranked)
+                if chosen is None:
+                    skipped.append(f"{line_id} is not an exact reference match")
+                    continue
+                document = chosen.document
+                payment = await self._prepare_document_payment(
+                    line,
+                    invoice_id=document.document_id if document.kind == "invoice" else None,
+                    bill_id=document.document_id if document.kind == "bill" else None,
+                    amount=cents(abs(line.amount_zar)),
+                )
+                planned.append((line, payment, self._preview_item(line, chosen)))
+                selected_line_ids.add(line_id)
+                documents = [doc for doc in documents if doc.document_id != document.document_id]
+            await self._lock_reconciliation_targets(
+                invoice_ids={item.document_id for _, _, item in planned if item.kind == "invoice"},
+                bill_ids={item.document_id for _, _, item in planned if item.kind == "bill"},
             )
-            chosen = unique_auto_match(ranked)
-            if chosen is None:
-                skipped.append(f"{line_id} is not an exact reference match")
-                continue
-            invoice_id = chosen.document.document_id if chosen.document.kind == "invoice" else None
-            bill_id = chosen.document.document_id if chosen.document.kind == "bill" else None
-            payment, number = await self._create_document_payment(
-                line,
-                invoice_id=invoice_id,
-                bill_id=bill_id,
-                amount=cents(abs(line.amount_zar)),
-                user_id=user_id,
-            )
-            await self._reconcile_payments(line, [(payment.id, payment.amount_zar, number)])
-            applied.append(self._preview_item(line, chosen))
-            documents = [doc for doc in documents if doc.document_id != chosen.document.document_id]
-        return AutoMatchConfirmResult(applied=applied, skipped=skipped)
+            for _, payment, _ in planned:
+                await self.payments.validate_payment(payment[0])
+            for line, payment, _ in planned:
+                await self._stage_reconciliation(line, [payment], user_id)
+        return AutoMatchConfirmResult(applied=[item for _, _, item in planned], skipped=skipped)
 
-    async def _create_document_payment(
+    async def _lock_reconciliation_targets(
+        self,
+        *,
+        invoice_ids: set[uuid.UUID],
+        bill_ids: set[uuid.UUID],
+        payment_ids: Optional[set[uuid.UUID]] = None,
+    ) -> None:
+        # Payment voiding takes the payment lock before its invoice or bill lock.
+        # Batches follow that order and lock rows by ID within each table.
+        for model, ids in ((Payment, payment_ids), (TaxInvoice, invoice_ids), (Bill, bill_ids)):
+            if ids:
+                await self.db.execute(
+                    select(model)
+                    .where(model.id.in_(ids))
+                    .order_by(model.id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+
+    async def _prepare_document_payment(
         self,
         line: BankImportLine,
         *,
         invoice_id: Optional[uuid.UUID],
         bill_id: Optional[uuid.UUID],
         amount: Decimal,
-        user_id: uuid.UUID,
-    ):
-        payments = PaymentService(self.db)
+    ) -> tuple[PaymentCreate, str]:
         if invoice_id is not None:
             if line.amount_zar <= 0:
                 raise ValidationError("A customer invoice can only match money in.")
-            payment = await payments.create(
+            invoice = await self.db.get(TaxInvoice, invoice_id)
+            if invoice is None:
+                raise NotFoundError("Invoice not found")
+            return (
                 PaymentCreate(
                     direction="in",
                     invoice_id=invoice_id,
@@ -592,11 +626,8 @@ class BankImportService:
                     currency="ZAR",
                     paid_on=line.transaction_date,
                 ),
-                user_id,
+                invoice.invoice_number,
             )
-            invoice = await self.db.get(TaxInvoice, invoice_id)
-            number = invoice.invoice_number if invoice is not None else payment.payment_number
-            return payment, number
         if bill_id is None:
             raise ValidationError("Choose an invoice or a bill.")
         if line.amount_zar >= 0:
@@ -612,7 +643,7 @@ class BankImportService:
                     "A foreign bill can only be matched when the bank line equals the rand still owing."
                 )
             pay_amount = cents(bill.amount_foreign - bill.amount_paid_foreign)
-        payment = await payments.create(
+        return (
             PaymentCreate(
                 direction="out",
                 bill_id=bill.id,
@@ -621,33 +652,29 @@ class BankImportService:
                 fx_to_zar=bill.fx_to_zar,
                 paid_on=line.transaction_date,
             ),
-            user_id,
+            bill.bill_number,
         )
-        return payment, bill.bill_number
 
-    async def _reconcile_payments(
+    async def _stage_reconciliation(
         self,
         line: BankImportLine,
-        created: list[tuple[uuid.UUID, Decimal, str]],
+        payments: list[tuple[PaymentCreate, str]],
+        user_id: uuid.UUID,
     ) -> None:
         now = datetime.datetime.utcnow()
-        async with unit_of_work(self.db):
-            line.matched_payment_id = created[0][0]
-            for payment_id, amount_zar, number in created:
-                payment = await self.payment_crud.get_by_id(payment_id)
-                if payment is None:
-                    raise NotFoundError("Payment not found")
-                payment.is_reconciled = True
-                payment.reconciled_at = now
-                self.db.add(
-                    BankImportLineAllocation(
-                        line_id=line.id,
-                        payment_id=payment_id,
-                        amount_zar=amount_zar,
-                        document_number=number,
-                    )
+        for index, (data, number) in enumerate(payments):
+            payment = await self.payments.stage_payment(data, user_id)
+            if index == 0:
+                line.matched_payment = payment
+            payment.is_reconciled = True
+            payment.reconciled_at = now
+            line.allocations.append(
+                BankImportLineAllocation(
+                    payment_id=payment.id,
+                    amount_zar=payment.amount_zar,
+                    document_number=number,
                 )
-            await self.crud.commit_refresh(line)
+            )
 
     async def _assert_split_fits(self, data: BankSplitRequest, *, money_in: bool) -> None:
         totals: dict[uuid.UUID, Decimal] = {}
@@ -661,7 +688,7 @@ class BankImportService:
                 invoice = await self.db.get(TaxInvoice, document_id)
                 if invoice is None:
                     raise NotFoundError("Invoice not found")
-                remaining = await PaymentService(self.db).assert_invoice_owing(invoice)
+                remaining = await self.payments.assert_invoice_owing(invoice)
             else:
                 bill = await self.db.get(Bill, document_id)
                 if bill is None:

@@ -7,6 +7,8 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from httpx import AsyncClient
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -111,7 +113,9 @@ async def _invoice(owner_client: AsyncClient, name: str, unit_ex_vat: str) -> di
     return invoice.json()
 
 
-async def _zar_bill(owner_client: AsyncClient, name: str, unit_amount: str) -> dict:
+async def _zar_bill(
+    owner_client: AsyncClient, name: str, unit_amount: str, *, approval_status: str = "approved"
+) -> dict:
     supplier = await owner_client.post(
         "/api/v1/suppliers",
         json={"name": name, "default_currency": "ZAR"},
@@ -124,6 +128,7 @@ async def _zar_bill(owner_client: AsyncClient, name: str, unit_amount: str) -> d
             "supplier_ref": "LOCAL",
             "issue_date": "2026-09-01",
             "currency": "ZAR",
+            "approval_status": approval_status,
             "lines": [{"description": "Timber", "qty": 1, "unit_amount": unit_amount}],
         },
     )
@@ -319,3 +324,149 @@ async def test_auto_match_preview_does_not_post_until_confirm(
     assert again.status_code == 200
     assert again.json()["applied"] == []
     assert again.json()["skipped"]
+
+
+async def test_refused_bill_split_leaves_no_payments_and_can_retry(
+    owner_client: AsyncClient,
+) -> None:
+    first = await _zar_bill(owner_client, "Approved Split Supplier", "100.00")
+    second = await _zar_bill(
+        owner_client, "Draft Split Supplier", "200.00", approval_status="draft"
+    )
+    uploaded = await _upload(
+        owner_client,
+        "Date,Description,Reference,Amount\n2026-09-02,Combined payment,REF,-300.00\n",
+    )
+    url = f"/api/v1/bank-imports/{uploaded['id']}"
+    split_url = f"{url}/lines/{uploaded['lines'][0]['id']}/split"
+    request = {
+        "allocations": [
+            {"bill_id": first["id"], "amount": "100.00"},
+            {"bill_id": second["id"], "amount": "200.00"},
+        ]
+    }
+    balances_before = await _balances(owner_client)
+    refused = await owner_client.post(split_url, json=request)
+    assert refused.status_code == 400, refused.text
+    assert "Approve this bill" in refused.json()["detail"]
+    assert (await owner_client.get("/api/v1/payments")).json()["items"] == []
+    assert (await owner_client.get(f"/api/v1/bills/{first['id']}")).json()[
+        "amount_paid_zar"
+    ] == "0.00"
+    assert await _balances(owner_client) == balances_before
+    line = (await owner_client.get(url)).json()["lines"][0]
+    assert line["matched_payment_id"] is None
+    assert line["allocations"] == []
+
+    approved = await owner_client.post(f"/api/v1/bills/{second['id']}/approve")
+    assert approved.status_code == 200, approved.text
+    retried = await owner_client.post(split_url, json=request)
+    assert retried.status_code == 200, retried.text
+    allocations = retried.json()["allocations"]
+    assert {item["document_number"] for item in allocations} == {
+        first["bill_number"],
+        second["bill_number"],
+    }
+    payments = (await owner_client.get("/api/v1/payments")).json()["items"]
+    assert len(payments) == 2
+    assert all(payment["is_reconciled"] for payment in payments)
+
+
+async def test_auto_match_confirm_leaves_batch_unmatched_when_a_later_date_is_locked(
+    owner_client: AsyncClient,
+) -> None:
+    first = await _invoice(owner_client, "Open Period Customer", "100.00")
+    second = await _invoice(owner_client, "Locked Period Customer", "200.00")
+    uploaded = await _upload(
+        owner_client,
+        "Date,Description,Reference,Amount\n"
+        f"2026-09-02,Receipt {first['invoice_number']},REF1,115.00\n"
+        f"2026-09-03,Receipt {second['invoice_number']},REF2,230.00\n",
+    )
+    period = await owner_client.post(
+        "/api/v1/books-periods",
+        json={"period_from": "2026-09-03", "period_to": "2026-09-03"},
+    )
+    assert period.status_code == 201, period.text
+    period_url = f"/api/v1/books-periods/{period.json()['id']}"
+    locked = await owner_client.post(f"{period_url}/lock")
+    assert locked.status_code == 200, locked.text
+    confirm_url = "/api/v1/bank-imports/auto-match/confirm"
+    line_ids = [line["id"] for line in uploaded["lines"]]
+    balances_before = await _balances(owner_client)
+
+    refused = await owner_client.post(confirm_url, json={"line_ids": line_ids})
+    assert refused.status_code == 409, refused.text
+    assert "Books period is locked" in refused.json()["detail"]
+    assert (await owner_client.get("/api/v1/payments")).json()["items"] == []
+    assert await _balances(owner_client) == balances_before
+    for invoice in (first, second):
+        detail = await owner_client.get(f"/api/v1/invoices/{invoice['id']}")
+        assert detail.json()["balance"] == invoice["total_inc_vat"]
+    bank_import = await owner_client.get(f"/api/v1/bank-imports/{uploaded['id']}")
+    for line in bank_import.json()["lines"]:
+        assert line["matched_payment_id"] is None
+        assert line["allocations"] == []
+
+    reopened = await owner_client.post(f"{period_url}/reopen", json={"reason": "Test retry"})
+    assert reopened.status_code == 200, reopened.text
+    retried = await owner_client.post(confirm_url, json={"line_ids": line_ids})
+    assert retried.status_code == 200, retried.text
+    assert [item["line_id"] for item in retried.json()["applied"]] == line_ids
+    assert retried.json()["skipped"] == []
+    payments = (await owner_client.get("/api/v1/payments")).json()["items"]
+    assert len(payments) == 2
+    assert all(payment["is_reconciled"] for payment in payments)
+
+
+async def test_split_rolls_back_after_database_rejects_later_allocation(
+    owner_client: AsyncClient, async_db: AsyncSession
+) -> None:
+    first = await _invoice(owner_client, "First Staged Customer", "100.00")
+    second = await _invoice(owner_client, "Second Staged Customer", "200.00")
+    uploaded = await _upload(
+        owner_client,
+        "Date,Description,Reference,Amount\n2026-09-02,Combined receipt,REF,345.00\n",
+    )
+    import_url = f"/api/v1/bank-imports/{uploaded['id']}"
+    split_url = f"{import_url}/lines/{uploaded['lines'][0]['id']}/split"
+    request = {
+        "allocations": [
+            {"invoice_id": first["id"], "amount": "115.00"},
+            {"invoice_id": second["id"], "amount": "230.00"},
+        ]
+    }
+    balances_before = await _balances(owner_client)
+
+    # The second allocation is inserted only after its payment and journal were flushed.
+    await async_db.execute(
+        text(
+            "ALTER TABLE bank_import_line_allocations ADD CONSTRAINT test_reject_second_allocation "
+            "CHECK (amount_zar <> 230.00)"
+        )
+    )
+    await async_db.commit()
+    with pytest.raises(IntegrityError, match="test_reject_second_allocation"):
+        await owner_client.post(split_url, json=request)
+
+    assert (await owner_client.get("/api/v1/payments")).json()["items"] == []
+    assert await _balances(owner_client) == balances_before
+    for invoice in (first, second):
+        detail = await owner_client.get(f"/api/v1/invoices/{invoice['id']}")
+        assert detail.json()["balance"] == invoice["total_inc_vat"]
+    line = (await owner_client.get(import_url)).json()["lines"][0]
+    assert line["matched_payment_id"] is None
+    assert line["allocations"] == []
+
+    await async_db.execute(
+        text(
+            "ALTER TABLE bank_import_line_allocations DROP CONSTRAINT test_reject_second_allocation"
+        )
+    )
+    await async_db.commit()
+    retried = await owner_client.post(split_url, json=request)
+    assert retried.status_code == 200, retried.text
+    assert len(retried.json()["allocations"]) == 2
+    payments = (await owner_client.get("/api/v1/payments")).json()["items"]
+    assert len(payments) == 2
+    assert all(payment["is_reconciled"] for payment in payments)
