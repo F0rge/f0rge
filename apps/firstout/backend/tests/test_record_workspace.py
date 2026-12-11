@@ -658,25 +658,28 @@ async def test_archive_lock_serializes_new_references_and_refreshes_cached_recor
             task = asyncio.create_task(link_record())
 
             async def await_database_lock():
-                async with maker() as observer:
-                    while not task.done():
+                while not task.done():
+                    # PostgreSQL keeps its activity snapshot until the transaction ends.
+                    async with maker() as observer:
                         waiting = await observer.scalar(
                             text(
                                 "SELECT count(*) FROM pg_stat_activity WHERE application_name = :name AND wait_event_type = 'Lock'"
                             ),
                             {"name": application_name},
                         )
-                        if waiting:
-                            return
-                        await asyncio.sleep(0.01)
+                    if waiting:
+                        return
+                    await asyncio.sleep(0.01)
                 raise AssertionError("Reference validation did not wait for the archive lock")
 
             try:
                 await asyncio.wait_for(await_database_lock(), timeout=3)
-            finally:
                 await archiver.commit()
-            with pytest.raises(ValidationError, match="Restore"):
-                await asyncio.wait_for(task, timeout=3)
+                with pytest.raises(ValidationError, match="Restore"):
+                    await asyncio.wait_for(task, timeout=3)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
             await linker.rollback()
             # The direct archive endpoint uses the same locking CRUD contract.
             restored = await service_type(archiver).set_archived(record_id, False)
