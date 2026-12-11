@@ -11,6 +11,7 @@ A reviewed merge to `main` with CI passing releases every App the change affects
   - Railway: sets the service's image, health path, pre-deploy and start command, and triggers a deployment. Railway's own health check decides success. Needs `RAILWAY_TOKEN`, a project token.
   - Pi: sets the image tag on the Coolify "Docker image" application with the service's name and triggers a deployment. Needs `COOLIFY_URL` and `COOLIFY_TOKEN`. `preDeployCommand` and `startCommand` are refused on a Pi service. Coolify's own Healthcheck stays off: each Pi image carries a Docker `HEALTHCHECK`, and a service counts as healthy only when Coolify reports `running:healthy` (or `running:unknown`) for the whole settle window.
   - Before changing a service it records the image the Host has it configured to run. On failure it puts each service it touched back on that image, in reverse order and without its `preDeployCommand`, then exits non-zero. A service that had no previous image (a first Release, or a service still built from the repository) is left as it is.
+  - After that it prints, for each service that did not become healthy, the Host's deployment id and status, the failing stage (Railway only; Coolify's API has none) and where to read the logs. It never prints log lines or a deployment's error text, because this repository's Actions logs are public. A failed lookup is only noted.
   - It fails closed, before changing anything, when a token is missing or a service is not found by name on the Host.
 
 | Variable | Default | Meaning |

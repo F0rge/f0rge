@@ -10,20 +10,24 @@ import { pathToFileURL } from 'node:url';
 import { listApps } from './deployables.mjs';
 
 const POLL_SECONDS = 10;
+const REPORT_SECONDS = 10;
 const HOST_ENV = { railway: ['RAILWAY_TOKEN'], pi: ['COOLIFY_URL', 'COOLIFY_TOKEN'] };
 
-// Each Host answers the same four questions:
+// Each Host answers the same five questions:
 //   find(service) → the provider id of the service (undefined: none); throws if that is ambiguous
 //   read(id) → { image } the service is configured to run now (undefined: none yet)
 //   start(id, service, image, rollback, now) → a handle for the deployment it started (null: nothing to do)
 //   status(id, handle) → 'pending' | 'ok' | 'failed'; called every POLL_SECONDS
+//   report(id, handle, service) → what the Host says about a deployment that did not become healthy, and
+//     where its logs are. This output is public: ids, statuses and stage names, never log lines or a deployment's error text.
 const hosts = {
   async railway(env, fetch) {
-    const gql = async (query, variables = {}) => {
+    const gql = async (query, variables = {}, signal) => {
       const res = await fetch('https://backboard.railway.com/graphql/v2', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'project-access-token': env.RAILWAY_TOKEN },
         body: JSON.stringify({ query, variables }),
+        signal,
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok || body.errors)
@@ -69,11 +73,29 @@ const hosts = {
         );
         return { before: now.deployment?.id };
       },
-      async status(id, { before }) {
+      async status(id, handle) {
         const { deployment } = await read(id);
-        if (!deployment || deployment.id === before) return 'pending';
+        if (!deployment || deployment.id === handle.before) return 'pending';
+        handle.seen = deployment;
         if (deployment.status === 'SUCCESS') return 'ok';
         return ['FAILED', 'CRASHED', 'REMOVED', 'SKIPPED'].includes(deployment.status) ? 'failed' : 'pending';
+      },
+      async report(id, { seen }) {
+        if (!seen) return 'Railway showed no new deployment';
+        // `error` only tells which step failed. It is free text, so it is never printed.
+        let stage;
+        try {
+          const { deploymentEvents } = await gql(
+            'query($id:String!){ deploymentEvents(id:$id,first:100){ edges { node { step payload { error skipped } } } } }',
+            { id: seen.id },
+            AbortSignal.timeout(REPORT_SECONDS * 1000),
+          );
+          const failed = deploymentEvents.edges.filter(({ node }) => node.payload?.error && !node.payload.skipped);
+          stage = failed.map(({ node }) => node.step).join(', ') || 'not reported';
+        } catch (error) {
+          stage = `unknown (${error.message})`;
+        }
+        return `Railway deployment ${seen.id} is ${seen.status}, failing stage ${stage}; read its logs with: railway logs ${seen.id} --deployment --project ${projectId} --environment ${environmentId} --service ${id}`;
       },
     };
   },
@@ -119,6 +141,7 @@ const hosts = {
       async status(uuid, handle) {
         if (!handle.finished) {
           const { status } = await api(`/deployments/${handle.deployment}`);
+          handle.status = status;
           if (['failed', 'cancelled-by-user'].includes(status)) return 'failed';
           handle.finished = status === 'finished';
           return 'pending';
@@ -127,10 +150,15 @@ const hosts = {
         // running:healthy | running:unknown (no HEALTHCHECK) | running:unhealthy | exited |
         // restarting:… | degraded:… | starting:…
         const { status = '' } = await api(`/applications/${uuid}`);
+        handle.container = status;
         handle.good = ['running:healthy', 'running:unknown'].includes(status) ? handle.good + 1 : 0;
         handle.bad = /^(exited|restarting|degraded)|unhealthy/.test(status) ? handle.bad + 1 : 0;
         if (handle.bad >= 2) return 'failed'; // twice: one read can still describe the old container
         return handle.good >= settle ? 'ok' : 'pending';
+      },
+      // Coolify has no failing stage or reason outside the log itself, and its address is not public.
+      async report(uuid, { deployment, status = 'in an unknown state', container }, service) {
+        return `Coolify deployment ${deployment} is ${status}${container ? `, container ${container}` : ''}; read its logs in Coolify, application ${service.name}`;
       },
     };
   },
@@ -166,6 +194,7 @@ export async function deploy({
 
   const timeout = Number(env.DEPLOY_TIMEOUT_SECONDS) || 900;
   const touched = []; // { service, previous }: what to put back, recorded before each change
+  const unhealthy = []; // { service, handle }: what to ask the Host about once everything is put back
   const release = async (service, image, rollback = false) => {
     const id = ids.get(service.name);
     const now = await host.read(id);
@@ -173,10 +202,14 @@ export async function deploy({
     const handle = await host.start(id, service, image, rollback, now);
     if (!handle) return log(`${service.name}: already running ${image}`);
     log(`${service.name}: ${rollback ? 'putting back' : 'releasing'} ${image}`);
+    unhealthy.push({ service, handle });
     for (let waited = 0; waited < timeout; waited += POLL_SECONDS) {
       await sleep(POLL_SECONDS);
       const status = await host.status(id, handle).catch(() => 'pending'); // one bad poll is not a failed Release
-      if (status === 'ok') return log(`${service.name}: healthy`);
+      if (status === 'ok') {
+        unhealthy.pop();
+        return log(`${service.name}: healthy`);
+      }
       if (status === 'failed') throw new Error(`${service.name} failed to become healthy on ${image}`);
     }
     throw new Error(`${service.name} was not healthy within ${timeout}s on ${image}`);
@@ -193,6 +226,11 @@ export async function deploy({
         continue;
       }
       await release(service, previous, true).catch((rollbackError) => log(`${service.name}: rollback failed: ${rollbackError.message}`));
+    }
+    // Last and best-effort: nothing here can hold up a rollback or change the outcome.
+    for (const { service, handle } of unhealthy) {
+      const report = await host.report(ids.get(service.name), handle, service).catch((reportError) => `no report from the Host: ${reportError.message}`);
+      log(`${service.name}: ${report}`);
     }
     throw new Error(`Release of ${app} at ${commit} failed`);
   }
