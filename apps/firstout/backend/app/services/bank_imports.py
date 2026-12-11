@@ -50,12 +50,13 @@ from app.services.bank_match_rank import (
     rank_documents,
     unique_auto_match,
 )
-from app.services.settlement import cents
+from app.services.settlement import cents, format_money
 from app.services.bank_csv import parse_bank_csv
 from app.services.chart_of_accounts import CODE_BANK
 from app.services.accounts import require_postable_account
 from app.services.journals import JournalService
 from app.services.books_periods import assert_date_postable
+from app.services.packing_sheet import convert_bill_to_zar
 from app.services.payments import PaymentService
 from f0rge_core.exceptions import NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
@@ -284,7 +285,7 @@ class BankImportService:
         ]
 
     async def _match_payment(self, line: BankImportLine, payment_id: uuid.UUID) -> None:
-        payment = await self.payment_crud.get_by_id(payment_id)
+        payment = await self.payment_crud.get_by_id(payment_id, for_update=True)
         if payment is None:
             raise NotFoundError("Payment not found")
         if payment.voided_at is not None:
@@ -299,6 +300,9 @@ class BankImportService:
             raise ValidationError(
                 f"Amount mismatch: bank line {line.amount_zar} vs payment {expected_amount}"
             )
+
+        if not await self._posted_to_statement(line, payment.id):
+            raise ValidationError("Payment is not posted to this bank account")
 
         now = datetime.datetime.utcnow()
         line.matched_payment_id = payment.id
@@ -505,6 +509,7 @@ class BankImportService:
             for payment in payments
             if self._payment_fits(line, payment)
             and abs((payment.paid_on - line.transaction_date).days) <= 3
+            and await self._posted_to_statement(line, payment.id)
         ]
         return PaymentSuggestion(
             payment=nearby[0] if len(nearby) == 1 else None,
@@ -753,6 +758,12 @@ class BankImportService:
                     "A foreign bill can only be matched when the bank line equals the rand still owing."
                 )
             pay_amount = cents(bill.amount_foreign - bill.amount_paid_foreign)
+            cash_zar = cents(convert_bill_to_zar(pay_amount, bill.currency, bill.fx_to_zar))
+            if cash_zar != amount:
+                raise ValidationError(
+                    f"The foreign payment would post {format_money(cash_zar, 'ZAR')}, "
+                    "which does not match the statement amount."
+                )
         return (
             PaymentCreate(
                 direction="out",
@@ -771,9 +782,18 @@ class BankImportService:
         payments: list[tuple[PaymentCreate, str]],
         user_id: uuid.UUID,
     ) -> None:
+        bank_account_code = await self.db.scalar(
+            select(Account.code)
+            .join(BankImport, BankImport.account_id == Account.id)
+            .where(BankImport.id == line.import_id)
+        )
+        if bank_account_code is None:
+            raise NotFoundError("Bank import account not found")
         now = datetime.datetime.utcnow()
         for index, (data, number) in enumerate(payments):
-            payment = await self.payments.stage_payment(data, user_id)
+            payment = await self.payments.stage_payment(
+                data, user_id, bank_account_code=bank_account_code
+            )
             if index == 0:
                 line.matched_payment = payment
             payment.is_reconciled = True

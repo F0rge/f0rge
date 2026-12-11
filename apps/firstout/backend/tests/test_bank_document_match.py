@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from typing import Optional
 from uuid import UUID, uuid4
 
 import pytest
@@ -161,9 +162,17 @@ async def _zar_bill(
     return bill.json()
 
 
-async def _upload(owner_client: AsyncClient, csv_text: str) -> dict:
+async def _upload(
+    owner_client: AsyncClient, csv_text: str, *, account_code: Optional[str] = None
+) -> dict:
+    form = {}
+    if account_code is not None:
+        accounts = await owner_client.get("/api/v1/accounts")
+        assert accounts.status_code == 200
+        form["account_id"] = next(a["id"] for a in accounts.json() if a["code"] == account_code)
     resp = await owner_client.post(
         "/api/v1/bank-imports",
+        data=form,
         files={"file": ("bank.csv", csv_text.encode(), "text/csv")},
     )
     assert resp.status_code == 201
@@ -231,13 +240,15 @@ async def test_suggestions_rank_exact_invoice_and_bill(
     assert "part of the outstanding balance" in partial["document_suggestions"][0]["reason"]
 
 
+@pytest.mark.parametrize("account_code", ["1100", "1120"])
 async def test_match_document_posts_a_partial_payment(
-    owner_client: AsyncClient, async_db: AsyncSession
+    owner_client: AsyncClient, async_db: AsyncSession, account_code: str
 ) -> None:
     invoice = await _invoice(owner_client, "Partial Match Customer", "1000.00")
     uploaded = await _upload(
         owner_client,
         "Date,Description,Reference,Amount\n2026-09-02,Part payment,REF,400.00\n",
+        account_code=account_code,
     )
     line = uploaded["lines"][0]
     matched = await owner_client.post(
@@ -254,11 +265,127 @@ async def test_match_document_posts_a_partial_payment(
     assert detail.json()["payment_status"] == "partially_paid"
     assert detail.json()["balance"] == "750.00"
     balances = await _balances(owner_client)
-    assert balances["1100"] == "400.00"
+    assert balances[account_code] == "400.00"
+    assert Decimal(balances["1120" if account_code == "1100" else "1100"]) == 0
     assert balances["1200"] == "750.00"
     assert await _payment_lines(async_db, body["matched_payment_id"]) == [
-        ("1100", "400.00", "0.00"),
+        (account_code, "400.00", "0.00"),
         ("1200", "0.00", "400.00"),
+    ]
+
+
+async def test_match_bill_credits_the_statement_account(owner_client: AsyncClient) -> None:
+    bill = await _zar_bill(owner_client, "Card Supplier", "100.00")
+    uploaded = await _upload(
+        owner_client,
+        f"Date,Description,Reference,Amount\n2026-09-02,Supplier payment,REF,-{bill['amount_zar']}\n",
+        account_code="1110",
+    )
+    line = uploaded["lines"][0]
+    matched = await owner_client.post(
+        f"/api/v1/bank-imports/{uploaded['id']}/lines/{line['id']}/match-document",
+        json={"bill_id": bill["id"]},
+    )
+    assert matched.status_code == 200, matched.text
+    assert matched.json()["matched_payment_id"] is not None
+    balances = await _balances(owner_client)
+    assert balances["1110"] == f"-{bill['amount_zar']}"
+    assert Decimal(balances["1100"]) == 0
+    assert Decimal(balances["2100"]) == 0
+
+
+@pytest.mark.parametrize("auto_match", [False, True], ids=["manual", "auto"])
+@pytest.mark.parametrize(
+    ("bill_rate", "statement_amount", "expected_status"),
+    [("18.35", "1833.16", 400), ("18.30", "1828.17", 200)],
+    ids=["cash-mismatch", "cash-exact"],
+)
+async def test_final_foreign_bill_match_requires_actual_statement_cents(
+    owner_client: AsyncClient,
+    async_db: AsyncSession,
+    auto_match: bool,
+    bill_rate: str,
+    statement_amount: str,
+    expected_status: int,
+) -> None:
+    supplier = await owner_client.post(
+        "/api/v1/suppliers", json={"name": "FX Supplier", "default_currency": "USD"}
+    )
+    assert supplier.status_code == 201
+    created = await owner_client.post(
+        "/api/v1/bills",
+        json={
+            "supplier_id": supplier.json()["id"],
+            "supplier_ref": "FX-FINAL",
+            "currency": "USD",
+            "fx_to_zar": bill_rate,
+            "issue_date": "2026-09-01",
+            "lines": [{"description": "Timber", "qty": 1, "unit_amount": "100.00"}],
+        },
+    )
+    assert created.status_code == 201, created.text
+    bill = created.json()
+    bill_url = f"/api/v1/bills/{bill['id']}"
+    partial = await owner_client.post(
+        "/api/v1/payments",
+        json={
+            "direction": "out",
+            "bill_id": bill["id"],
+            "amount": "0.10",
+            "currency": "USD",
+            "fx_to_zar": "19.00",
+            "paid_on": "2026-09-01",
+        },
+    )
+    assert partial.status_code == 201, partial.text
+    assert Decimal(partial.json()["fx_gain_loss_zar"]) < 0
+    before = (await owner_client.get(bill_url)).json()
+    assert before["balance_zar"] == statement_amount
+    uploaded = await _upload(
+        owner_client,
+        "Date,Description,Reference,Amount\n"
+        f"2026-09-02,Final settlement,{bill['bill_number']},-{statement_amount}\n",
+        account_code="1110",
+    )
+    line_id = uploaded["lines"][0]["id"]
+    import_url = f"/api/v1/bank-imports/{uploaded['id']}"
+    if auto_match:
+        preview = await owner_client.post("/api/v1/bank-imports/auto-match/preview")
+        assert preview.status_code == 200
+        targets = [row for row in preview.json()["matches"] if row["line_id"] == line_id]
+        assert len(targets) == 1 and targets[0]["document_id"] == bill["id"]
+        matched = await owner_client.post(
+            "/api/v1/bank-imports/auto-match/confirm", json=_confirm_payload(targets)
+        )
+    else:
+        matched = await owner_client.post(
+            f"{import_url}/lines/{line_id}/match-document", json={"bill_id": bill["id"]}
+        )
+    assert matched.status_code == expected_status, matched.text
+    line = (await owner_client.get(import_url)).json()["lines"][0]
+    detail = (await owner_client.get(bill_url)).json()
+    balances = await _balances(owner_client)
+    payments = (await owner_client.get(f"/api/v1/payments?bill_id={bill['id']}")).json()["items"]
+    assert balances["1100"] == "-1.90"
+
+    if expected_status == 400:
+        assert "R 1 833.17" in matched.json()["detail"]
+        assert line["matched_payment_id"] is None and line["allocations"] == []
+        assert detail["balance_foreign"] == "99.90"
+        assert detail["balance_zar"] == statement_amount
+        assert Decimal(balances["1110"]) == 0
+        assert [payment["id"] for payment in payments] == [partial.json()["id"]]
+        return
+
+    final = next(payment for payment in payments if payment["id"] == line["matched_payment_id"])
+    assert line["allocations"][0]["amount_zar"] == statement_amount
+    assert final["is_reconciled"] is True
+    assert final["fx_gain_loss_zar"] == "0.00"
+    assert detail["balance_foreign"] == detail["balance_zar"] == "0.00"
+    assert balances["1110"] == f"-{statement_amount}"
+    assert await _payment_lines(async_db, final["id"]) == [
+        ("1110", "0.00", statement_amount),
+        ("2100", statement_amount, "0.00"),
     ]
 
 
@@ -271,6 +398,7 @@ async def test_split_one_bank_line_across_two_invoices(
     uploaded = await _upload(
         owner_client,
         f"Date,Description,Reference,Amount\n2026-09-02,Combined receipt,REF,{total:.2f}\n",
+        account_code="1120",
     )
     line = uploaded["lines"][0]
     matched = await owner_client.post(
@@ -293,11 +421,12 @@ async def test_split_one_bank_line_across_two_invoices(
         assert detail.json()["payment_status"] == "paid"
         assert detail.json()["balance"] == "0.00"
     balances = await _balances(owner_client)
-    assert balances["1100"] == f"{total:.2f}"
+    assert balances["1120"] == f"{total:.2f}"
+    assert Decimal(balances["1100"]) == 0
     assert balances["1200"] == "0.00"
     for allocation in body["allocations"]:
         lines = await _payment_lines(async_db, allocation["payment_id"])
-        debit = next(row for row in lines if row[0] == "1100")
+        debit = next(row for row in lines if row[0] == "1120")
         credit = next(row for row in lines if row[0] == "1200")
         assert debit[1] == allocation["amount_zar"]
         assert credit[2] == allocation["amount_zar"]
@@ -317,6 +446,7 @@ async def test_auto_match_preview_does_not_post_until_confirm(
                 "2026-09-04,Loose deposit,REF2,400.00",
             ]
         ),
+        account_code="1140",
     )
     before = await owner_client.get("/api/v1/payments")
     assert before.status_code == 200
@@ -339,7 +469,8 @@ async def test_auto_match_preview_does_not_post_until_confirm(
     detail = await owner_client.get(f"/api/v1/invoices/{invoice['id']}")
     assert detail.json()["payment_status"] == "paid"
     balances = await _balances(owner_client)
-    assert balances["1100"] == invoice["total_inc_vat"]
+    assert balances["1140"] == invoice["total_inc_vat"]
+    assert Decimal(balances["1100"]) == 0
     assert balances["1200"] == invoice["total_inc_vat"]
 
     again = await owner_client.post(

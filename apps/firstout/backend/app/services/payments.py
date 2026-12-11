@@ -112,16 +112,24 @@ class PaymentService:
             await self._prepare_payment_out(data)
         await assert_date_postable(self.db, data.paid_on)
 
-    async def stage_payment(self, data: PaymentCreate, user_id: Optional[uuid.UUID]) -> Payment:
+    async def stage_payment(
+        self,
+        data: PaymentCreate,
+        user_id: Optional[uuid.UUID],
+        *,
+        bank_account_code: str = CODE_BANK,
+    ) -> Payment:
         """Stage a payment and its accounting records in the caller's transaction."""
         if data.direction == "in":
-            return await self.stage_payment_in(data, user_id)
-        return await self._stage_payment_out(data, user_id)
+            return await self.stage_payment_in(data, user_id, bank_account_code=bank_account_code)
+        return await self._stage_payment_out(data, user_id, bank_account_code=bank_account_code)
 
     async def stage_payment_in(
         self,
         data: PaymentCreate,
         user_id: Optional[uuid.UUID] = None,
+        *,
+        bank_account_code: str = CODE_BANK,
     ) -> Payment:
         """Validate and flush a payment in without committing, so a caller can make it
         part of a larger transaction (an invoice issued already paid)."""
@@ -134,7 +142,7 @@ class PaymentService:
             payment.id,
             f"Payment {payment.payment_number} received",
             [
-                (CODE_BANK, amount, Decimal(0)),
+                (bank_account_code, amount, Decimal(0)),
                 (CODE_AR, Decimal(0), amount),
             ],
             entry_date=payment.paid_on,
@@ -203,8 +211,12 @@ class PaymentService:
         self,
         data: PaymentCreate,
         user_id: Optional[uuid.UUID],
+        *,
+        bank_account_code: str,
     ) -> Payment:
-        payment, bill, cleared_zar, journal_lines = await self._prepare_payment_out(data)
+        payment, bill, cleared_zar, journal_lines = await self._prepare_payment_out(
+            data, bank_account_code=bank_account_code
+        )
         payment.payment_number = await self.crud.get_next_payment_number()
         await self.crud.add_and_flush(payment)
         await self.posting.post(
@@ -225,7 +237,7 @@ class PaymentService:
         return payment
 
     async def _prepare_payment_out(
-        self, data: PaymentCreate
+        self, data: PaymentCreate, *, bank_account_code: str = CODE_BANK
     ) -> tuple[Payment, Bill, Decimal, list[tuple[str, Decimal, Decimal]]]:
         if data.bill_id is None:
             raise ValidationError("bill_id is required for payment out")
@@ -272,7 +284,7 @@ class PaymentService:
 
         journal_lines: list[tuple[str, Decimal, Decimal]] = [
             (CODE_AP, cleared_zar, Decimal(0)),
-            (CODE_BANK, Decimal(0), settlement_zar),
+            (bank_account_code, Decimal(0), settlement_zar),
         ]
         if diff > 0:
             journal_lines.append((CODE_FX, diff, Decimal(0)))

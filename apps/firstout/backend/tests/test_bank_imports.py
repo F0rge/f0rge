@@ -99,6 +99,28 @@ async def test_match_marks_payment_reconciled(owner_client: AsyncClient) -> None
     assert payment["is_reconciled"] is False
 
     files = {"file": ("bank.csv", SAMPLE_CSV.encode(), "text/csv")}
+    accounts = await owner_client.get("/api/v1/accounts")
+    assert accounts.status_code == 200
+    petty_cash = next(account for account in accounts.json() if account["code"] == "1120")
+    wrong_import = await owner_client.post(
+        "/api/v1/bank-imports", files=files, data={"account_id": petty_cash["id"]}
+    )
+    assert wrong_import.status_code == 201
+    wrong_statement = wrong_import.json()
+    wrong_url = f"/api/v1/bank-imports/{wrong_statement['id']}"
+    wrong_line_id = wrong_statement["lines"][0]["id"]
+    rejected = await owner_client.post(
+        f"{wrong_url}/lines/{wrong_line_id}/match", json={"payment_id": payment["id"]}
+    )
+    assert rejected.status_code == 400
+    assert rejected.json()["detail"] == "Payment is not posted to this bank account"
+    detail = await owner_client.get(wrong_url)
+    assert detail.status_code == 200
+    assert detail.json()["lines"][0]["matched_payment_id"] is None
+    payments = await owner_client.get("/api/v1/payments")
+    assert payments.status_code == 200
+    assert payments.json()["items"][0]["is_reconciled"] is False
+
     import_resp = await owner_client.post("/api/v1/bank-imports", files=files)
     assert import_resp.status_code == 201
     import_body = import_resp.json()
