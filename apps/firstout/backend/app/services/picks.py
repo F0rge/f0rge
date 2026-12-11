@@ -31,7 +31,7 @@ from app.models.inventory import LocationStock
 from app.models.location import Location, LocationType
 from app.models.pick import Pick, PickAllocation, PickLine, PickSourceType, PickStatus
 from app.models.sales_order import SalesOrderStatus
-from app.models.tax_invoice import InvoiceLine
+from app.models.tax_invoice import InvoiceLine, KitComponentWithdrawal
 from app.models.sku_bom_line import SkuBomLine
 from app.models.transfer import Transfer, TransferStatus
 from app.schemas.delivery import DeliveryCreate
@@ -224,6 +224,9 @@ class PickService:
         if pick.status != PickStatus.DRAFT:
             raise ConflictError("Pick is not a draft")
 
+        if await self._kit_order_hold_location(pick) is not None:
+            raise ConflictError("Pick allocations come from the sales order's existing kit hold")
+
         incoming = {line.sku_id: line.allocations for line in data.lines}
         expected = {line.sku_id for line in pick.lines}
         if set(incoming.keys()) != expected:
@@ -281,7 +284,8 @@ class PickService:
                 await TillInvoicePick(self.db).deduct(pick, user_id)
                 pick.status = PickStatus.CONFIRMED
             return await self.get(pick_id)
-        if await self._needs_confirm(pick) and not data.confirm_split:
+        held_kit_location = await self._kit_order_hold_location(pick)
+        if held_kit_location is None and await self._needs_confirm(pick) and not data.confirm_split:
             raise ConflictError("confirm_split required")
         async with unit_of_work(self.db):
             pick.status = PickStatus.CONFIRMED
@@ -325,9 +329,14 @@ class PickService:
                 staging_id = sold_location
                 skip_transfers = True
             else:
-                skip_transfers = False
-                staging_id = data.staging_location_id
-                if data.collect_from_showroom and len(alloc_locations) == 1:
+                held_kit_location = await self._kit_order_hold_location(pick)
+                skip_transfers = held_kit_location is not None
+                staging_id = held_kit_location or data.staging_location_id
+                if (
+                    held_kit_location is None
+                    and data.collect_from_showroom
+                    and len(alloc_locations) == 1
+                ):
                     only_id = next(iter(alloc_locations))
                     only = await self._active_location(only_id)
                     if only.type == LocationType.SHOWROOM:
@@ -386,17 +395,29 @@ class PickService:
         return await self.get(pick_id)
 
     async def _sold_kit_locations(self, pick: Pick) -> Optional[set[uuid.UUID]]:
-        if pick.source_type != PickSourceType.TILL or pick.invoice_id is None:
+        components = await self._sold_kit_components(pick)
+        if components is None:
             return None
-        snapshot = await self.db.scalar(
-            select(InvoiceLine.kit_fulfillment).where(
-                InvoiceLine.invoice_id == pick.invoice_id,
-                InvoiceLine.kit_fulfillment["pick_id"].astext == str(pick.id),
+        return {uuid.UUID(component["location_id"]) for component in components}
+
+    async def _sold_kit_components(self, pick: Pick) -> Optional[list[KitComponentWithdrawal]]:
+        if pick.invoice_id is None or pick.source_type not in (
+            PickSourceType.TILL,
+            PickSourceType.LAYBY,
+            PickSourceType.SALES_ORDER,
+        ):
+            return None
+        snapshots = (
+            await self.db.scalars(
+                select(InvoiceLine.kit_fulfillment).where(
+                    InvoiceLine.invoice_id == pick.invoice_id,
+                    InvoiceLine.kit_fulfillment["pick_id"].astext == str(pick.id),
+                )
             )
-        )
-        if snapshot is None:
+        ).all()
+        if not snapshots:
             return None
-        return {uuid.UUID(component["location_id"]) for component in snapshot["components"]}
+        return [component for snapshot in snapshots for component in snapshot["components"]]
 
     async def cancel(self, pick_id: uuid.UUID) -> PickResponse:
         await SkuArchiveService(self.db).lock_skus([])
@@ -482,37 +503,61 @@ class PickService:
             coverage = staging_coverage(pick, location_id, transfers)
             if coverage is None or not coverage.ready:
                 return
+        sold_components = await self._sold_kit_components(pick)
+        retain_document_source = pick.invoice_id is None or sold_components is not None
         if pick.invoice_id is not None:
             existing = await self.delivery_crud.get_active_by_invoice_id(pick.invoice_id)
             if existing is not None:
                 return
-            source_type = DeliverySourceType.INVOICE
-            invoice_id = pick.invoice_id
-            layby_id = None
-            sales_order_id = None
-        elif pick.source_type == PickSourceType.LAYBY and pick.source_id is not None:
+        invoice_id = None
+        layby_id = None
+        sales_order_id = None
+        if (
+            retain_document_source
+            and pick.source_type == PickSourceType.LAYBY
+            and pick.source_id is not None
+        ):
             existing = await self.delivery_crud.get_active_by_layby_id(pick.source_id)
             if existing is not None:
                 return
             source_type = DeliverySourceType.LAYBY
-            invoice_id = None
             layby_id = pick.source_id
-            sales_order_id = None
-        elif pick.source_type == PickSourceType.SALES_ORDER and pick.source_id is not None:
+        elif (
+            retain_document_source
+            and pick.source_type == PickSourceType.SALES_ORDER
+            and pick.source_id is not None
+        ):
             existing = await self.delivery_crud.get_active_by_sales_order_id(pick.source_id)
             if existing is not None:
                 return
             source_type = DeliverySourceType.SALES_ORDER
-            invoice_id = None
-            layby_id = None
             sales_order_id = pick.source_id
+        elif pick.invoice_id is not None:
+            source_type = DeliverySourceType.INVOICE
+            invoice_id = pick.invoice_id
         else:
             return
+
+        if invoice_id is None and pick.invoice_id is not None:
+            from app.services.archive_documents import assert_operational_document
+
+            invoice = await self.invoice_crud.get_by_id(pick.invoice_id)
+            if invoice is None:
+                raise NotFoundError("Invoice not found")
+            assert_operational_document(invoice)
+            assert_invoice_fulfillable(invoice)
+            await self.deliveries.deliverable_invoice_lines(invoice)
+
+        quantities = {line.sku_id: line.qty_needed for line in pick.lines}
+        if sold_components is not None:
+            quantities = defaultdict(int)
+            for component in sold_components:
+                quantities[uuid.UUID(component["sku_id"])] += component["qty"]
         overrides = [
             DeliveryLine(
                 sku_id=line.sku_id,
                 description=line.sku.name if line.sku.name else line.sku.our_ref,
-                qty=line.qty_needed,
+                qty=quantities[line.sku_id],
                 sort_order=index,
             )
             for index, line in enumerate(pick.lines)
@@ -600,14 +645,34 @@ class PickService:
             needs=needs,
         )
 
+    async def _kit_order_hold_location(self, pick: Pick) -> Optional[uuid.UUID]:
+        if pick.sales_order_line_id is None or pick.kit_sku_id is None:
+            return None
+        line = await self.sales_order_crud.get_line_by_id(pick.sales_order_line_id)
+        if line is None or line.kit_hold is None:
+            return None
+        if line.held_qty < line.qty or line.hold_location_id is None:
+            raise ConflictError("Sales order kit hold has been released")
+        expected = {(part["sku_id"], part["location_id"], part["qty"]) for part in line.kit_hold}
+        allocated = {
+            (str(part.sku_id), str(item.location_id), item.qty)
+            for part in pick.lines
+            for item in part.allocations
+        }
+        if allocated != expected:
+            raise ConflictError("Pick allocations do not match the sales order's kit hold")
+        return line.hold_location_id
+
     async def _held_sales_order_allocation(
         self,
         origin: "_PickOrigin",
     ) -> Optional[AllocationResult]:
-        if origin.sales_order_line_id is None or origin.kit_sku_id is not None:
+        if origin.sales_order_line_id is None:
             return None
         line = await self.sales_order_crud.get_line_by_id(origin.sales_order_line_id)
         if line is None or line.hold_location_id is None or line.held_qty < line.qty:
+            return None
+        if origin.kit_sku_id is not None and line.kit_hold is None:
             return None
         return AllocationResult(
             lines=[
@@ -644,20 +709,23 @@ class PickService:
         existing = await self.crud.get_active_by_sales_order_line_id(line.id)
         if existing is not None:
             raise ConflictError("Pick already exists for this sales order line")
-        bom = await self.bom_crud.list_by_parent(line.sku_id)
-        if bom:
+        if line.kit_hold is not None:
+            needs = [
+                ComponentNeed(sku_id=uuid.UUID(part["sku_id"]), qty_needed=part["qty"])
+                for part in line.kit_hold
+            ]
+        else:
+            bom = await self.bom_crud.list_by_parent(line.sku_id)
             needs = [
                 ComponentNeed(
                     sku_id=row.component_sku_id, qty_needed=whole_component_qty(row.qty, line.qty)
                 )
                 for row in bom
             ]
-            kit_sku_id = line.sku_id
-            kit_qty = line.qty
-        else:
+        kit_sku_id = line.sku_id if needs else None
+        kit_qty = line.qty if needs else None
+        if not needs:
             needs = [ComponentNeed(sku_id=line.sku_id, qty_needed=line.qty)]
-            kit_sku_id = None
-            kit_qty = None
         return _PickOrigin(
             source_type=PickSourceType.SALES_ORDER,
             source_id=order.id,

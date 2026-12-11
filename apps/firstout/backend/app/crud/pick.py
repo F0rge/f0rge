@@ -63,6 +63,31 @@ class PickCRUD(BaseCRUD):
             )
         ).scalar_one_or_none()
 
+    async def lock_document_kit_picks(
+        self,
+        source_type: PickSourceType,
+        source_id: uuid.UUID,
+        line_keys: list[uuid.UUID],
+    ) -> list[Pick]:
+        key_column = (
+            Pick.kit_sku_id if source_type == PickSourceType.LAYBY else Pick.sales_order_line_id
+        )
+        rows = await self.db.scalars(
+            select(Pick)
+            .options(*self._options())
+            .where(
+                Pick.source_type == source_type,
+                Pick.source_id == source_id,
+                Pick.kit_sku_id.is_not(None),
+                key_column.in_(line_keys),
+                Pick.status.in_((PickStatus.CONFIRMED, PickStatus.PICKING, PickStatus.STAGED)),
+            )
+            .order_by(Pick.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return list(rows.all())
+
     async def get_next_pick_number(self) -> str:
         from app.services.document_numbering import DocumentNumberingService
 

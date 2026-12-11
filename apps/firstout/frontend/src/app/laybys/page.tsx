@@ -1113,7 +1113,7 @@ function LaybysPageContent() {
           ) : (
             <p>
               Firstout issues a tax invoice and applies the payments already recorded.
-              {!selectedLayby.hold_stock && ` Stock is issued from ${selectedLayby.location_name}.`}
+              {!selectedLayby.hold_stock && ` Kits with picks use their confirmed stock location. Other stock comes from ${selectedLayby.location_name}.`}
             </p>
           )}
         </ActionModal>

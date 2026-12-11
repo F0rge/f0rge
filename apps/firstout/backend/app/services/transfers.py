@@ -65,6 +65,8 @@ class TransferService:
         return self._to_response(transfer, show_cost=await self._can_view_cost(viewer_id))
 
     async def create(self, data: TransferCreate, user_id: uuid.UUID) -> TransferResponse:
+        if data.pick_id is not None:
+            raise ConflictError("Stage the pick to create its transfers")
         async with unit_of_work(self.db):
             return await self.stage_draft(data, user_id)
 
@@ -129,13 +131,17 @@ class TransferService:
 
     async def dispatch(self, transfer_id: uuid.UUID, user_id: uuid.UUID) -> TransferResponse:
         async with unit_of_work(self.db):
-            return await self.stage_dispatch(transfer_id, user_id)
+            return await self.stage_dispatch(transfer_id, user_id, standalone_only=True)
 
-    async def stage_dispatch(self, transfer_id: uuid.UUID, user_id: uuid.UUID) -> TransferResponse:
+    async def stage_dispatch(
+        self, transfer_id: uuid.UUID, user_id: uuid.UUID, *, standalone_only: bool = False
+    ) -> TransferResponse:
         await assert_date_postable(self.db, shop_today())
         transfer = await self._get_or_404(transfer_id, for_update=True)
         if transfer.status != TransferStatus.DRAFT:
             raise ConflictError("Transfer is not a draft")
+        if standalone_only and transfer.pick_id is not None:
+            raise ConflictError("Cancel this draft and stage the pick to dispatch its stock")
 
         await self.stocktakes.assert_location_unlocked(transfer.from_location_id)
         await self.stocktakes.assert_location_unlocked(transfer.to_location_id)

@@ -23,6 +23,7 @@ from app.models.journal import JournalDocumentType
 from app.models.location import LocationType
 from app.models.ops_commerce_order import OpsCommerceOrder
 from app.models.ops_commerce_refund import OpsCommerceRefund
+from app.models.pick import PickSourceType
 from app.models.quote import Quote, QuoteStatus
 from app.models.sales_order import (
     SalesOrder,
@@ -60,6 +61,7 @@ from app.services.sale_line_pricing import (
     document_totals,
     line_amounts,
 )
+from app.services.sale_kit_stock import SaleKitStock, set_invoice_kit_fulfillment
 from app.services.stock_movements import StockCost, StockMovementService
 from app.services.suspect_price import annotate_line_warnings
 from app.services.stocktakes import StocktakeService
@@ -79,6 +81,7 @@ class SalesOrdersService:
         self.sku_crud = SkuCRUD(db)
         self.location_stock_crud = LocationStockCRUD(db)
         self.stock_movements = StockMovementService(db)
+        self.kit_stock = SaleKitStock(db)
         self.stocktakes = StocktakeService(db)
         self.posting = LedgerPostingService(db)
         self.category_posting = CategoryPostingService(db)
@@ -298,6 +301,12 @@ class SalesOrdersService:
         for line in order.lines:
             if line.held_qty <= 0 or line.hold_location_id is None:
                 continue
+            if line.kit_hold is not None:
+                await self.kit_stock.release(
+                    line.kit_hold, user_id, UnitCostAuditSource.SALES_ORDER, note
+                )
+                line.held_qty = 0
+                continue
             held = await self._held_cost(line)
             if held.unit_cost_zar is None:
                 raise ValidationError("unit cost required")
@@ -477,7 +486,12 @@ class SalesOrdersService:
                 raise ValidationError("Storefront tax snapshot does not match the paid order")
 
         outgoing_needed = [line for line in order.lines if line.held_qty < line.qty]
-        if outgoing_needed:
+        picked = await self.kit_stock.document_picks(
+            PickSourceType.SALES_ORDER,
+            order.id,
+            {line.id: (line.sku_id, line.qty) for line in outgoing_needed if line.held_qty == 0},
+        )
+        if any(line.id not in picked for line in outgoing_needed):
             location_id = order.location_id
             if location_id is None:
                 raise ValidationError("Location is required to issue remaining stock")
@@ -503,25 +517,52 @@ class SalesOrdersService:
             cogs_parts: list[tuple[str, Decimal, Decimal]] = []
             # Order lines come first in invoice_line_models; delivery, if any, follows.
             for line, invoice_line in zip(order.lines, invoice_line_models):
-                # A line is either held in full or not at all (_apply_hold).
-                if line.held_qty < line.qty:
-                    assert order.location_id is not None
-                    sold = await self.stock_movements.apply_outgoing_qty(
-                        sku_id=line.sku_id,
-                        location_id=order.location_id,
-                        qty=line.qty - line.held_qty,
-                        user_id=user_id,
-                        source=stock_source,
-                        note=f"Sales order {order.so_number} remainder",
-                    )
-                    line.held_qty = line.qty
-                    line.hold_location_id = order.location_id
-                else:
-                    sold = await self._held_cost(line)
-                line_cogs = sold.total_zar
-                invoice_line.unit_cost_zar = sold.unit_cost_zar
-                total_cogs += line_cogs
                 cogs_code = await self.category_posting.cogs_code_for_sku(line.sku)
+                components = line.kit_hold
+                sold = None
+                plan = picked.get(line.id)
+                if line.held_qty < line.qty:
+                    location_id = plan.location_id if plan is not None else order.location_id
+                    assert location_id is not None
+                    remaining = line.qty - line.held_qty
+                    # Keep historical holds of the parent on the legacy path.
+                    requirements = []
+                    if plan is not None:
+                        requirements = plan.requirements_for(remaining)
+                    elif line.held_qty == 0:
+                        requirements = await self.kit_stock.requirements(line.sku_id, remaining)
+                    note = f"Sales order {order.so_number} remainder"
+                    if requirements:
+                        components = await self.kit_stock.take(
+                            requirements, location_id, user_id, stock_source, note
+                        )
+                        line.kit_hold = components
+                    else:
+                        sold = await self.stock_movements.apply_outgoing_qty(
+                            sku_id=line.sku_id,
+                            location_id=location_id,
+                            qty=remaining,
+                            user_id=user_id,
+                            source=stock_source,
+                            note=note,
+                        )
+                    line.held_qty = line.qty
+                    line.hold_location_id = location_id
+                if plan is not None:
+                    plan.pick.invoice_id = invoice.id
+                if components is not None:
+                    line_cogs = set_invoice_kit_fulfillment(
+                        invoice_line,
+                        components,
+                        cogs_code,
+                        pick_id=plan.pick.id if plan is not None else None,
+                    )
+                else:
+                    if sold is None:
+                        sold = await self._held_cost(line)
+                    line_cogs = sold.total_zar
+                    invoice_line.unit_cost_zar = sold.unit_cost_zar
+                total_cogs += line_cogs
                 cogs_parts.append((cogs_code, line_cogs, Decimal(0)))
 
             if total_cogs > 0:
@@ -575,25 +616,38 @@ class SalesOrdersService:
             if eligible_line_ids is not None and line.id not in eligible_line_ids:
                 any_unheld = True
                 continue
-            loc_stock = await self.location_stock_crud.get_by_sku_and_location(
-                line.sku_id,
-                location_id,
-            )
-            on_hand = loc_stock.on_hand if loc_stock is not None else 0
-            if loc_stock is None or loc_stock.unit_cost_zar is None or on_hand < line.qty:
-                any_unheld = True
-                continue
-            held = await self.stock_movements.apply_outgoing_qty(
-                sku_id=line.sku_id,
-                location_id=location_id,
-                qty=line.qty,
-                user_id=user_id,
-                source=UnitCostAuditSource.SALES_ORDER,
-                note=f"Sales order {order.so_number} hold",
-            )
+            requirements = await self.kit_stock.requirements(line.sku_id, line.qty)
+            if requirements:
+                if not await self.kit_stock.can_hold(requirements, location_id):
+                    any_unheld = True
+                    continue
+                line.kit_hold = await self.kit_stock.take(
+                    requirements,
+                    location_id,
+                    user_id,
+                    UnitCostAuditSource.SALES_ORDER,
+                    f"Sales order {order.so_number} hold",
+                )
+            else:
+                loc_stock = await self.location_stock_crud.get_by_sku_and_location(
+                    line.sku_id,
+                    location_id,
+                )
+                on_hand = loc_stock.on_hand if loc_stock is not None else 0
+                if loc_stock is None or loc_stock.unit_cost_zar is None or on_hand < line.qty:
+                    any_unheld = True
+                    continue
+                held = await self.stock_movements.apply_outgoing_qty(
+                    sku_id=line.sku_id,
+                    location_id=location_id,
+                    qty=line.qty,
+                    user_id=user_id,
+                    source=UnitCostAuditSource.SALES_ORDER,
+                    note=f"Sales order {order.so_number} hold",
+                )
+                line.hold_unit_cost_zar = held.unit_cost_zar
             line.held_qty = line.qty
             line.hold_location_id = location_id
-            line.hold_unit_cost_zar = held.unit_cost_zar
             any_held = True
         order.hold_stock = any_held
         order.awaiting_stock = any_unheld

@@ -17,10 +17,11 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.tax_invoice import KitComponentWithdrawal
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
@@ -123,6 +124,10 @@ class LaybyLine(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     unit_ex_vat: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     # Hold cost: the unit cost the stock left the shelf at when the layby held it.
     hold_unit_cost_zar: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
+    # The stock actually withdrawn before invoice issue, independent of later BOM changes.
+    kit_hold: Mapped[Optional[list[KitComponentWithdrawal]]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
 
     layby: Mapped[Layby] = relationship(back_populates="lines")
     sku: Mapped["Sku"] = relationship()

@@ -23,7 +23,6 @@ from app.crud.purchase_order import LocationStockCRUD
 from app.crud.sku import SkuCRUD
 from app.crud.sku_bom_line import SkuBomLineCRUD
 from app.crud.tax_invoice import TaxInvoiceCRUD
-from app.crud.transfer import TransferCRUD
 from app.crud.user import TeamCRUD
 from app.models.pick import Pick, PickSourceType, PickStatus
 from app.models.books_event import BooksDocumentType, BooksEventAction
@@ -34,7 +33,6 @@ from app.models.quote import QuoteStatus
 from app.models.customer import Customer
 from app.models.sku import Sku
 from app.models.tax_invoice import InvoiceLine, KitComponentWithdrawal
-from app.models.transfer import TransferStatus
 from app.models.unit_cost_audit import UnitCostAuditSource
 from app.schemas.invoice import InvoiceLineResponse
 from app.schemas.sale_line_pricing import SaleLinePrice, SalePricePreview
@@ -44,7 +42,11 @@ from app.schemas.till import (
     TillSaleLocationStock,
     TillSaleResponse,
 )
-from app.services.sku_bom import whole_component_qty
+from app.services.sale_kit_stock import (
+    StockWithdrawal,
+    kit_component_quantities,
+    plan_pick_withdrawals,
+)
 from app.services.books_events import BooksEventService
 from app.services.category_posting import CategoryPostingService
 from app.services.customer_credit import CustomerCreditService
@@ -74,14 +76,6 @@ from app.services.suspect_price import annotate_line_warnings
 from app.services.vat import CENT, ex_to_inc
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
-
-
-@dataclass(frozen=True)
-class StockWithdrawal:
-    sku_id: uuid.UUID
-    location_id: uuid.UUID
-    qty: int
-    sku_ref: str
 
 
 @dataclass(frozen=True)
@@ -289,7 +283,7 @@ class TillOrchestrator:
                 )
             if pick is None:
                 continue
-            withdrawals = await self._pick_withdrawals(pick)
+            withdrawals = await plan_pick_withdrawals(self.db, pick)
             picked_lines[index] = (pick, withdrawals)
             picks_to_link.append(pick)
             for item in withdrawals:
@@ -655,10 +649,9 @@ class TillOrchestrator:
         line_qty: int,
         reserved: dict[uuid.UUID, int],
     ) -> str:
-        for bom in bom_lines:
-            need = whole_component_qty(bom.qty, line_qty)
-            available = await self._component_on_hand_total(bom.component_sku_id)
-            available -= reserved.get(bom.component_sku_id, 0)
+        for component_id, need in kit_component_quantities(bom_lines, line_qty):
+            available = await self._component_on_hand_total(component_id)
+            available -= reserved.get(component_id, 0)
             if available < need:
                 return REASON_MISSING_PARTS
         return REASON_SPLIT_PICK
@@ -673,14 +666,13 @@ class TillOrchestrator:
         reserved: dict[uuid.UUID, int],
     ) -> tuple[list[StockWithdrawal], Optional[dict]]:
         withdrawals = []
-        for bom in bom_lines:
-            need = whole_component_qty(bom.qty, line_qty)
+        for component_id, need in kit_component_quantities(bom_lines, line_qty):
             loc_stock = await self.location_stock_crud.get_by_sku_and_location(
-                bom.component_sku_id,
+                component_id,
                 location_id,
             )
             available = (loc_stock.on_hand if loc_stock is not None else 0) - reserved.get(
-                bom.component_sku_id, 0
+                component_id, 0
             )
             if available < need:
                 reason = await self._kit_block_reason(bom_lines, line_qty, reserved)
@@ -694,7 +686,7 @@ class TillOrchestrator:
                     "reason": reason,
                     "message": kit_pick_message(sku.name, sku.our_ref, location_name, reason),
                 }
-            component = await self.sku_crud.get_by_id(bom.component_sku_id)
+            component = await self.sku_crud.get_by_id(component_id)
             if component is None:
                 raise NotFoundError("SKU not found")
             withdrawals.append(StockWithdrawal(component.id, location_id, need, component.our_ref))
@@ -702,49 +694,6 @@ class TillOrchestrator:
         for item in withdrawals:
             reserved[item.sku_id] = reserved.get(item.sku_id, 0) + item.qty
         return withdrawals, None
-
-    async def _pick_withdrawals(self, pick: Pick) -> list[StockWithdrawal]:
-        if pick.status != PickStatus.STAGED:
-            transfers = await TransferCRUD(self.db).list_by_pick_id(pick.id)
-            if pick.status == PickStatus.PICKING or any(
-                transfer.status != TransferStatus.CANCELLED for transfer in transfers
-            ):
-                raise ConflictError(
-                    f"Receive the staging transfers for pick {pick.number} before selling it"
-                )
-        staging_id = pick.staging_location_id
-        if pick.status == PickStatus.STAGED and staging_id is None:
-            raise ConflictError(f"Pick {pick.number} has no staging location")
-
-        withdrawals = []
-        for line in pick.lines:
-            if sum(item.qty for item in line.allocations) != line.qty_needed:
-                raise ConflictError(f"Pick {pick.number} requires a full allocation")
-            if pick.status == PickStatus.STAGED:
-                assert staging_id is not None
-                withdrawals.append(
-                    StockWithdrawal(line.sku_id, staging_id, line.qty_needed, line.sku.our_ref)
-                )
-            else:
-                withdrawals.extend(
-                    StockWithdrawal(line.sku_id, item.location_id, item.qty, line.sku.our_ref)
-                    for item in line.allocations
-                )
-        if not withdrawals:
-            raise ConflictError(f"Pick {pick.number} has no allocations")
-
-        source_locations = {item.location_id for item in withdrawals}
-        if len(source_locations) > 1:
-            raise ConflictError(f"Stage split pick {pick.number} at one location before selling it")
-
-        stocktakes = StocktakeService(self.db)
-        locations = LocationCRUD(self.db)
-        for location_id in sorted(source_locations):
-            await stocktakes.assert_location_unlocked(location_id)
-            location = await locations.get_by_id(location_id)
-            if location is None or location.is_archived:
-                raise ConflictError(f"Pick {pick.number} uses an archived location")
-        return withdrawals
 
     async def _get_walk_in_customer(self) -> Customer:
         walk_in = (

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_revision": "089_merge_record_workspaces",
-  "target_revision": "122_invoice_kit_fulfillment",
+  "target_revision": "124_kit_rollback_guard",
   "revisions": {
     "001_stub": {
       "sha256": "7483762ff30abeded02a2990580a74d21fba5f27f1707d410dd33da803858925",
@@ -493,6 +493,14 @@
     },
     "122_invoice_kit_fulfillment": {
       "sha256": "add408ec60087cd61dcad3b0954242199496cef4f9d41d53d624fee2984dda68",
+      "automatic": true
+    },
+    "123_sale_kit_holds": {
+      "sha256": "df1ff613fccd7ad51cfff9f55069482edf9a01a4d43bc44652d201695b5b1e5e",
+      "automatic": true
+    },
+    "124_kit_rollback_guard": {
+      "sha256": "9f237a3aa61311c72d4d2e52f1ffe969a6edbebbdcba2059930879c27112b81c",
       "automatic": true
     }
   }

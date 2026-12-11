@@ -40582,7 +40582,8 @@
                 "type": "null"
               }
             ],
-            "title": "Pick Id"
+            "title": "Pick Id",
+            "description": "Omit when creating a standalone transfer. Complete the pick to create its linked transfers."
           },
           "lines": {
             "items": {

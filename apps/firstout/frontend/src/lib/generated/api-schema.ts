@@ -13140,7 +13140,10 @@ export interface components {
             to_location_id: string;
             /** Notes */
             notes?: string | null;
-            /** Pick Id */
+            /**
+             * Pick Id
+             * @description Omit when creating a standalone transfer. Complete the pick to create its linked transfers.
+             */
             pick_id?: string | null;
             /** Lines */
             lines: components["schemas"]["TransferLineCreate"][];

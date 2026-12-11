@@ -19,6 +19,7 @@ from app.crud.sku import SkuCRUD
 from app.models.journal import JournalDocumentType
 from app.models.layby import Layby, LaybyLine, LaybyPayment, LaybyStatus
 from app.models.location import LocationType
+from app.models.pick import PickSourceType
 from app.models.tax_invoice import InvoiceLine
 from app.models.unit_cost_audit import UnitCostAuditSource
 from app.schemas.layby import (
@@ -41,6 +42,7 @@ from app.services.chart_of_accounts import (
     LedgerPostingService,
 )
 from app.services.settings import SettingsService
+from app.services.sale_kit_stock import SaleKitStock, set_invoice_kit_fulfillment
 from app.services.stock_movements import StockCost, StockMovementService
 from app.services.stocktakes import StocktakeService
 from app.services.pricing import shows_prices_including_vat
@@ -64,6 +66,7 @@ class LaybysService:
         self.sku_crud = SkuCRUD(db)
         self.location_stock_crud = LocationStockCRUD(db)
         self.stock_movements = StockMovementService(db)
+        self.kit_stock = SaleKitStock(db)
         self.stocktakes = StocktakeService(db)
         self.posting = LedgerPostingService(db)
         self.category_posting = CategoryPostingService(db)
@@ -130,8 +133,6 @@ class LaybysService:
         line_models, priced = await self._build_line_models(
             customer,
             data.lines,
-            data.location_id,
-            data.hold_stock,
             user_id,
         )
 
@@ -171,6 +172,16 @@ class LaybysService:
 
             if data.hold_stock:
                 for line in line_models:
+                    requirements = await self.kit_stock.requirements(line.sku_id, line.qty)
+                    if requirements:
+                        line.kit_hold = await self.kit_stock.take(
+                            requirements,
+                            data.location_id,
+                            user_id,
+                            UnitCostAuditSource.LAYBY,
+                            f"Layby {layby.layby_number} hold",
+                        )
+                        continue
                     held = await self.stock_movements.apply_outgoing_qty(
                         sku_id=line.sku_id,
                         location_id=data.location_id,
@@ -216,7 +227,13 @@ class LaybysService:
     async def complete(self, layby_id: uuid.UUID, user_id: uuid.UUID) -> LaybyResponse:
         layby = await self._require_ready(layby_id)
 
+        kit_lines: dict[uuid.UUID, tuple[uuid.UUID, int]] = {}
         if not layby.hold_stock:
+            for line in layby.lines:
+                _, qty = kit_lines.get(line.sku_id, (line.sku_id, 0))
+                kit_lines[line.sku_id] = (line.sku_id, qty + line.qty)
+        picked = await self.kit_stock.document_picks(PickSourceType.LAYBY, layby.id, kit_lines)
+        if kit_lines.keys() - picked.keys():
             await self.stocktakes.assert_location_unlocked(layby.location_id)
 
         issue_date = shop_today()
@@ -264,21 +281,47 @@ class LaybysService:
             total_cogs = Decimal(0)
             cogs_parts: list[tuple[str, Decimal, Decimal]] = []
             for line, invoice_line in zip(layby.lines, invoice_line_models, strict=True):
-                if layby.hold_stock:
-                    sold = await self._held_cost(layby, line)
-                else:
-                    sold = await self.stock_movements.apply_outgoing_qty(
-                        sku_id=line.sku_id,
-                        location_id=layby.location_id,
-                        qty=line.qty,
-                        user_id=user_id,
-                        source=UnitCostAuditSource.LAYBY,
-                        note=f"Layby {layby.layby_number} complete",
-                    )
-                line_cogs = sold.total_zar
-                invoice_line.unit_cost_zar = sold.unit_cost_zar
-                total_cogs += line_cogs
                 cogs_code = await self.category_posting.cogs_code_for_sku(line.sku)
+                components = line.kit_hold
+                plan = picked.get(line.sku_id)
+                if not layby.hold_stock:
+                    requirements = (
+                        plan.requirements_for(line.qty)
+                        if plan is not None
+                        else await self.kit_stock.requirements(line.sku_id, line.qty)
+                    )
+                    if requirements:
+                        components = await self.kit_stock.take(
+                            requirements,
+                            plan.location_id if plan is not None else layby.location_id,
+                            user_id,
+                            UnitCostAuditSource.LAYBY,
+                            f"Layby {layby.layby_number} complete",
+                        )
+                if plan is not None:
+                    plan.pick.invoice_id = invoice.id
+                if components is not None:
+                    line_cogs = set_invoice_kit_fulfillment(
+                        invoice_line,
+                        components,
+                        cogs_code,
+                        pick_id=plan.pick.id if plan is not None else None,
+                    )
+                else:
+                    if layby.hold_stock:
+                        sold = await self._held_cost(layby, line)
+                    else:
+                        sold = await self.stock_movements.apply_outgoing_qty(
+                            sku_id=line.sku_id,
+                            location_id=layby.location_id,
+                            qty=line.qty,
+                            user_id=user_id,
+                            source=UnitCostAuditSource.LAYBY,
+                            note=f"Layby {layby.layby_number} complete",
+                        )
+                    line_cogs = sold.total_zar
+                    invoice_line.unit_cost_zar = sold.unit_cost_zar
+                total_cogs += line_cogs
                 cogs_parts.append((cogs_code, line_cogs, Decimal(0)))
 
             if total_cogs > 0:
@@ -309,6 +352,14 @@ class LaybysService:
         async with unit_of_work(self.db):
             if layby.hold_stock:
                 for line in layby.lines:
+                    if line.kit_hold is not None:
+                        await self.kit_stock.release(
+                            line.kit_hold,
+                            user_id,
+                            UnitCostAuditSource.LAYBY,
+                            f"Layby {layby.layby_number} cancel restock",
+                        )
+                        continue
                     held = await self._held_cost(layby, line)
                     if held.unit_cost_zar is None:
                         raise ValidationError("unit cost required")
@@ -372,8 +423,6 @@ class LaybysService:
         self,
         customer,
         lines: list,
-        location_id: uuid.UUID,
-        hold_stock: bool,
         user_id: uuid.UUID,
     ) -> tuple[list[LaybyLine], SalePricePreview]:
         await SkuArchiveService(self.db).lock_skus([line.sku_id for line in lines])
@@ -382,23 +431,6 @@ class LaybysService:
             LaybyLine(sku_id=line.sku_id, qty=line.qty, unit_ex_vat=price.unit_ex_vat)
             for line, price in zip(lines, priced.lines, strict=True)
         ]
-        qty_by_sku: dict[uuid.UUID, int] = {}
-        for line in lines:
-            qty_by_sku[line.sku_id] = qty_by_sku.get(line.sku_id, 0) + line.qty
-
-        if hold_stock:
-            for sku_id, qty in qty_by_sku.items():
-                sku = await self.sku_crud.get_by_id(sku_id)
-                assert sku is not None
-                location_stock = await self.location_stock_crud.get_by_sku_and_location(
-                    sku_id,
-                    location_id,
-                )
-                if location_stock is None or location_stock.on_hand < qty:
-                    raise ConflictError(
-                        f"Insufficient on-hand quantity for {sku.our_ref} at this location"
-                    )
-
         return models, priced
 
     async def _post_deposit(

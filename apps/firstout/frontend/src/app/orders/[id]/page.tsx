@@ -121,7 +121,7 @@ export default function SalesOrderPage() {
           lowContrast
           hideCloseButton
           title="Awaiting stock"
-          subtitle={`${unheldLines} line${unheldLines === 1 ? "" : "s"} could not be held at ${order.location_name ?? "the order's location"}. Receive or transfer stock there before invoicing; the invoice issues those lines from it.`}
+          subtitle={`${unheldLines} line${unheldLines === 1 ? "" : "s"} could not be held at ${order.location_name ?? "the order's location"}. Complete any kit picks. Receive or transfer the remaining stock there before invoicing.`}
         />
       )}
       {order.status === "invoiced" && order.invoice_id && (
@@ -262,7 +262,7 @@ export default function SalesOrderPage() {
           Issues a tax invoice for the full order ({money(order.total_inc_vat)})
           {hasDeposits ? `, applies the ${money(order.amount_paid)} paid in deposits` : ""} and leaves{" "}
           {money(order.balance)} owing on it.
-          {unheldLines > 0 && ` ${unheldLines} unheld line${unheldLines === 1 ? "" : "s"} will be issued from ${order.location_name ?? "the order's location"}.`}
+          {unheldLines > 0 && ` ${unheldLines} unheld line${unheldLines === 1 ? "" : "s"} will be issued. Kits with picks use their confirmed stock location. Other stock comes from ${order.location_name ?? "the order's location"}.`}
         </p>
       </ActionModal>
 
