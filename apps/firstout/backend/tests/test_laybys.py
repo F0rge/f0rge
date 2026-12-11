@@ -2,12 +2,37 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as, create_test_staff
-
+import asyncio
+import uuid
 from decimal import Decimal
+from typing import AsyncIterator
 
-from httpx import AsyncClient
+import pytest
+import pytest_asyncio
+from fastapi import Request
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
+from app.database import Base, TenantSession, get_db, tenant_id_ctx
+from app.main import app
+from app.models.location import Location
+from app.models.sku import Sku
+from app.models.tax_invoice import TaxInvoice
+from app.models.unit_cost_audit import UnitCostAuditSource
+from app.models.user import User
+from app.services.chart_of_accounts import ChartOfAccountsSeedService
+from app.services.locations import LocationSeedService
+from app.services.roles import RoleSeedService
+from app.services.stock_movements import StockMovementService
+from app.services.users import BootstrapService
+from tests.conftest import (
+    OWNER_EMAIL,
+    _link_test_staff,
+    authenticate_as,
+    create_test_staff,
+    signed_clerk_token,
+)
 from tests.test_ledger_accounts import _account_balance
 from tests.test_purchase_orders import _relogin_owner
 from tests.test_till import _inventory_on_hand, _set_retail_price, _transfer_to_bedfordview
@@ -327,3 +352,163 @@ async def test_deposit_over_total_rejected_and_complete_while_open_conflicts(
     complete = await till.post(f"/api/v1/laybys/{layby_id}/complete")
     assert complete.status_code == 409
     assert complete.json()["detail"] == "Layby is not ready to complete"
+
+
+@pytest_asyncio.fixture
+async def concurrent_layby_engine(
+    second_postgres_url: str,
+) -> AsyncIterator[AsyncEngine]:
+    # Real commits from independent sessions require a database outside the
+    # usual shared SAVEPOINT fixture. This one is dropped after each case.
+    engine = create_async_engine(second_postgres_url)
+    tenant_token = tenant_id_ctx.set(None)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS citext"))
+            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+            await conn.run_sync(Base.metadata.create_all)
+        yield engine
+    finally:
+        tenant_id_ctx.reset(tenant_token)
+        await engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("action", "hold_stock", "deposit", "on_hand", "ledger", "error"),
+    [
+        ("payments", True, "500.00", 1, (1150, -1150, 0, 0), "Payment would exceed layby total"),
+        ("complete", False, "1150.00", 1, (1150, 0, -1000, -150), "Layby is not ready to complete"),
+        ("cancel", True, "500.00", 2, (0, 0, 0, 0), "Layby cannot be cancelled"),
+    ],
+)
+async def test_concurrent_layby_mutations_post_once(
+    concurrent_layby_engine, monkeypatch, action, hold_stock, deposit, on_hand, ledger, error
+):
+    maker = async_sessionmaker(
+        concurrent_layby_engine, expire_on_commit=False, sync_session_class=TenantSession
+    )
+    async with maker() as setup:
+        await BootstrapService(setup).seed_if_empty()
+        owner = (await setup.scalars(select(User).where(User.email == OWNER_EMAIL))).one()
+        tenant_id_ctx.set(owner.team_id)
+        team = await _link_test_staff(setup, owner)
+        await setup.commit()
+        await RoleSeedService(setup).seed()
+        await LocationSeedService(setup).seed_if_empty()
+        await ChartOfAccountsSeedService(setup).seed_if_empty()
+
+        location = (
+            await setup.scalars(select(Location).where(Location.name == "Bedfordview"))
+        ).one()
+        sku = Sku(
+            our_ref="LB-RACE",
+            our_barcode="LB-RACE",
+            name="Test chair",
+            design="Test",
+            fabric="Test",
+            retail_ex_vat=Decimal(1000),
+        )
+        setup.add(sku)
+        await setup.flush()
+        await StockMovementService(setup).apply_incoming_qty(
+            sku.id,
+            location.id,
+            Decimal(2),
+            Decimal(200),
+            owner.id,
+            UnitCostAuditSource.ADJUSTMENT,
+            "Layby concurrency fixture",
+        )
+        await setup.commit()
+        sku_id, location_id = str(sku.id), str(location.id)
+        token = signed_clerk_token(
+            owner.clerk_user_id, org_id=team.clerk_org_id, org_slug=team.slug
+        )
+
+    async with concurrent_layby_engine.connect() as conn, maker() as observer:
+        transaction = await conn.begin()
+        first_pid = await conn.scalar(select(func.pg_backend_pid()))
+
+        async def request_db(request: Request):
+            # Keep the first request's real writes pending after its response
+            # so the second request reaches PostgreSQL before they are visible.
+            bind = (
+                conn if request.headers.get("x-test-hold-transaction") else concurrent_layby_engine
+            )
+            async with maker(bind=bind) as session:
+                yield session
+
+        monkeypatch.setitem(app.dependency_overrides, get_db, request_db)
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+            headers={"Authorization": f"Bearer {token}"},
+        ) as client:
+            customer_id = await _create_customer(client)
+            created = await client.post(
+                "/api/v1/laybys",
+                json=_layby_payload(
+                    customer_id, location_id, sku_id, hold_stock=hold_stock, deposit=deposit
+                ),
+            )
+            assert created.status_code == 201, created.text
+            detail_url = f"/api/v1/laybys/{created.json()['id']}"
+            url = f"{detail_url}/{action}"
+            payload = {"amount": "650.00", "tender": "card"} if action == "payments" else None
+            first = await client.post(url, json=payload, headers={"x-test-hold-transaction": "1"})
+            assert first.status_code == (201 if action == "payments" else 200), first.text
+
+            async def wait_for_blocker():
+                while not second.done():
+                    # Clear PostgreSQL's cached activity snapshot between polls.
+                    await observer.execute(select(func.pg_stat_clear_snapshot()))
+                    if await observer.scalar(
+                        text(
+                            "SELECT EXISTS (SELECT FROM pg_stat_activity "
+                            "WHERE datname = current_database() AND :pid = ANY(pg_blocking_pids(pid)))"
+                        ),
+                        {"pid": first_pid},
+                    ):
+                        return
+                    await asyncio.sleep(0.01)
+                pytest.fail("The second request finished before the first transaction committed")
+
+            second = asyncio.create_task(client.post(url, json=payload))
+            try:
+                try:
+                    await asyncio.wait_for(wait_for_blocker(), timeout=10)
+                finally:
+                    await transaction.commit()
+                rejected = await asyncio.wait_for(second, timeout=10)
+            finally:
+                if not second.done():
+                    second.cancel()
+                    await asyncio.gather(second, return_exceptions=True)
+
+            final = (await client.get(detail_url)).json()
+            assert (
+                final["status"]
+                == {"payments": "ready", "complete": "completed", "cancel": "cancelled"}[action]
+            )
+            assert [Decimal(payment["amount"]) for payment in final["payments"]] == (
+                [Decimal(500), Decimal(650)] if action == "payments" else [Decimal(deposit)]
+            )
+            assert Decimal(final["amount_paid"]) == sum(
+                Decimal(payment["amount"]) for payment in final["payments"]
+            )
+            invoice_ids = (
+                await observer.scalars(
+                    select(TaxInvoice.id).where(TaxInvoice.customer_id == uuid.UUID(customer_id))
+                )
+            ).all()
+            assert [str(invoice_id) for invoice_id in invoice_ids] == (
+                [final["invoice_id"]] if action == "complete" else []
+            )
+            assert await _inventory_on_hand(client, sku_id, location_id) == on_hand
+            balances = [
+                Decimal(await _account_balance(client, code))
+                for code in ("1100", "2300", "4000", "2200")
+            ]
+            assert balances == list(ledger)
+            assert rejected.status_code == (400 if action == "payments" else 409), rejected.text
+            assert rejected.json()["detail"] == error

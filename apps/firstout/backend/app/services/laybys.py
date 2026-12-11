@@ -418,26 +418,26 @@ class LaybysService:
             entry_date=payment.paid_on,
         )
 
-    async def _get_or_404(self, layby_id: uuid.UUID) -> Layby:
-        layby = await self.crud.get_by_id(layby_id)
+    async def _get_or_404(self, layby_id: uuid.UUID, *, for_update: bool = False) -> Layby:
+        layby = await self.crud.get_by_id(layby_id, for_update=for_update)
         if layby is None:
             raise NotFoundError("Layby not found")
         return layby
 
     async def _require_active(self, layby_id: uuid.UUID) -> Layby:
-        layby = await self._get_or_404(layby_id)
+        layby = await self._get_or_404(layby_id, for_update=True)
         if layby.status not in (LaybyStatus.OPEN, LaybyStatus.READY):
             raise ConflictError("Layby is not active")
         return layby
 
     async def _require_ready(self, layby_id: uuid.UUID) -> Layby:
-        layby = await self._get_or_404(layby_id)
+        layby = await self._get_or_404(layby_id, for_update=True)
         if layby.status != LaybyStatus.READY:
             raise ConflictError("Layby is not ready to complete")
         return layby
 
     async def _require_cancellable(self, layby_id: uuid.UUID) -> Layby:
-        layby = await self._get_or_404(layby_id)
+        layby = await self._get_or_404(layby_id, for_update=True)
         if layby.status not in (LaybyStatus.OPEN, LaybyStatus.READY):
             raise ConflictError("Layby cannot be cancelled")
         return layby
