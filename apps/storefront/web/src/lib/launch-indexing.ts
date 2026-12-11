@@ -2,6 +2,7 @@ import { currentCustomerPolicies } from "./customer-policies";
 import { ORGANIZATION_LOGO_PATH } from "./homepage-structured-data";
 import { SHOP_CATEGORIES } from "./shop-categories";
 
+// Also the paths the proxy hands to Clerk: a route that reads the session (getCustomerContext) must live under one.
 const PRIVATE_PREFIXES = ["/account", "/checkout", "/bag", "/sign-in", "/sign-up", "/order", "/stock-alerts", "/api"];
 
 type IndexingEnv = Record<string, string | undefined>;
@@ -23,7 +24,7 @@ function pathOnly(pathname: string): string {
   return (pathname.split("?")[0] || "/").replace(/\/+$/, "") || "/";
 }
 
-function isPrivatePath(path: string): boolean {
+export function isPrivatePath(path: string): boolean {
   return PRIVATE_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 }
 

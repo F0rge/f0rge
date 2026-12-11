@@ -43,9 +43,13 @@ describe("Clerk and private-preview proxy composition", () => {
     }
   });
 
-  it.each(["/shop", "/sitemap.xml"])("denies anonymous traffic to %s before Clerk can redirect or start a request", async (path) => {
+  it.each([
+    ["/shop", undefined], ["/sitemap.xml", undefined],
+    // These reach Clerk once the gate passes, so they prove the gate runs first.
+    ["/account", undefined], ["/?__clerk_handshake=x", undefined], ["/", "__session=x"],
+  ])("denies anonymous traffic to %s before Clerk can redirect or start a request", async (path, cookie) => {
     const { proxy } = await import("./proxy");
-    const response = await proxy(new NextRequest(`https://storefront.example${path}`), {} as never);
+    const response = await proxy(new NextRequest(`https://storefront.example${path}`, { headers: cookie ? { cookie } : {} }), {} as never);
     expect(response.status).toBe(401);
     expect(response.headers.get("x-robots-tag")).toContain("noindex");
     expect(clerkState.invoked).not.toHaveBeenCalled();
@@ -68,11 +72,10 @@ describe("Clerk and private-preview proxy composition", () => {
     delete process.env.STOREFRONT_PREVIEW_PASSWORD;
     const { proxy } = await import("./proxy");
     const response = await proxy(new NextRequest("https://storefront.example/"), {} as never);
-    expect(response.status).not.toBe(401);
-    expect(response.status).not.toBe(503);
+    expect(response.status).toBe(200);
     expect(await response.text()).not.toContain("Private preview access is unavailable.");
     expect(response.headers.get("x-robots-tag")).toContain("noindex");
-    expect(clerkState.invoked).toHaveBeenCalledTimes(1);
+    expect(clerkState.invoked).not.toHaveBeenCalled();
   });
 
   it("still fail-closes hosted traffic when the private preview flag is unset", async () => {
@@ -128,6 +131,59 @@ describe("Clerk and private-preview proxy composition", () => {
       const response = await proxy(new NextRequest(`https://daskasas.example${path}`), {} as never);
       expect(response.headers.get("x-robots-tag")).toContain("noindex");
     }
+  });
+
+  describe("with the preview off and indexing on", () => {
+    const html = { accept: "text/html,application/xhtml+xml" };
+    beforeEach(() => {
+      process.env.STOREFRONT_PRIVATE_PREVIEW = "off";
+      process.env.STOREFRONT_INDEXING_ENABLED = "true";
+      process.env.RAILWAY_ENVIRONMENT_NAME = "production";
+      process.env.NEXT_PUBLIC_BASE_URL = "https://daskasas.example";
+      delete process.env.STOREFRONT_PREVIEW_USERNAME;
+      delete process.env.STOREFRONT_PREVIEW_PASSWORD;
+    });
+
+    it.each([
+      ["/", {}], ["/shop", {}], ["/shop/dining-room", {}], ["/product/x", {}], ["/help", {}], ["/policies/terms", {}], ["/sitemap.xml", {}],
+      ["/?utm_source=x", {}], ["/", { method: "HEAD" }], ["/", { headers: { ...html, cookie: "_ga=1; daskasas_cart=abc" } }],
+      ["/shop", { headers: { ...html, rsc: "1", "next-router-prefetch": "1" } }],
+    ] as const)(
+      "serves a request with no Clerk state to %s without the Clerk handshake", async (path, init) => {
+        const { proxy } = await import("./proxy");
+        const response = await proxy(new NextRequest(`https://daskasas.example${path}`, { headers: html, ...init }), {} as never);
+        expect(response.status).toBe(200);
+        expect(response.headers.get("location")).toBeNull();
+        expect(response.headers.get("x-robots-tag")).toBeNull();
+        expect(clerkState.invoked).not.toHaveBeenCalled();
+      });
+
+    it.each([
+      ["a __client_uat cookie", "/", { ...html, cookie: "__client_uat=0" }],
+      ["a __session cookie", "/shop", { ...html, cookie: "theme=x; __session=abc" }],
+      ["a suffixed dev-browser cookie", "/help", { ...html, cookie: "__clerk_db_jwt_AbCd=abc" }],
+      ["a suffixed session cookie", "/", { ...html, cookie: "__session_AbCd=abc" }],
+      ["a suffixed __client_uat cookie", "/", { ...html, cookie: "__client_uat_AbCd=0" }],
+      ["a __refresh cookie", "/", { ...html, cookie: "__refresh_AbCd=abc" }],
+    ] as const)("hands a public request with %s to Clerk", async (_label, path, headers) => {
+      const { proxy } = await import("./proxy");
+      await proxy(new NextRequest(`https://daskasas.example${path}`, { headers }), {} as never);
+      expect(clerkState.invoked).toHaveBeenCalledTimes(1);
+    });
+
+    it("hands a handshake return to Clerk", async () => {
+      const { proxy } = await import("./proxy");
+      await proxy(new NextRequest("https://daskasas.example/?__clerk_handshake=abc", { headers: html }), {} as never);
+      expect(clerkState.invoked).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["/account", "/account/", "/account/orders/x", "/api/account/session", "/api/bag", "/bag", "/sign-in", "/sign-up", "/checkout", "/__clerk/x"])(
+      "hands a cookieless request to %s to Clerk", async (path) => {
+        const { proxy } = await import("./proxy");
+        const response = await proxy(new NextRequest(`https://daskasas.example${path}`, { headers: html }), {} as never);
+        expect(response.headers.get("location")).toBe("https://clerk.example/redirect");
+        expect(clerkState.invoked).toHaveBeenCalledTimes(1);
+      });
   });
 
   it("permanently redirects old routes behind the preview gate, without indexing", async () => {

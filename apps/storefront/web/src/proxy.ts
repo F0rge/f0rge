@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { clerkMiddleware } from "@clerk/nextjs/server";
 import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
-import { robotsHeader } from "./lib/launch-indexing";
+import { isPrivatePath, robotsHeader } from "./lib/launch-indexing";
 import { SHOP_CATEGORIES } from "./lib/shop-categories";
 
 const ROBOTS_HEADER = "noindex, nofollow, noarchive";
@@ -115,6 +115,18 @@ const clerkConfigured = Boolean(
 // requires CLERK_ENCRYPTION_KEY, which this single-tenant app does not use.
 const clerkProxy = clerkMiddleware(() => withRobotsHeader(NextResponse.next()));
 
+// A Clerk development instance redirects every cookieless page request to its
+// own noindex handshake host, so crawlers never reach a page. Public pages never
+// read the session on the server; only private paths, Clerk's own routes and
+// requests already carrying Clerk state need the middleware.
+const CLERK_STATE = /^(?:__clerk|__session|__client_uat|__refresh)/;
+function needsClerk(request: NextRequest): boolean {
+  const { pathname, searchParams } = request.nextUrl;
+  return isPrivatePath(pathname) || pathname.startsWith("/__clerk") ||
+    request.cookies.getAll().some(({ name }) => CLERK_STATE.test(name)) ||
+    [...searchParams.keys()].some((name) => CLERK_STATE.test(name));
+}
+
 export function proxy(request: NextRequest, event: NextFetchEvent) {
   // Check Basic Auth before Clerk. Clerk can answer redirect or handshake
   // requests before invoking its callback, which must never bypass this gate.
@@ -122,7 +134,7 @@ export function proxy(request: NextRequest, event: NextFetchEvent) {
   if (denied) return denied;
   const moved = movedPath(request.nextUrl);
   if (moved) return withNoIndex(NextResponse.redirect(new URL(moved, request.url), 308), request.nextUrl.pathname);
-  if (!clerkConfigured) return withNoIndex(NextResponse.next(), request.nextUrl.pathname);
+  if (!clerkConfigured || !needsClerk(request)) return withNoIndex(NextResponse.next(), request.nextUrl.pathname);
   return Promise.resolve(clerkProxy(request, event)).then((result) => withNoIndex(result, request.nextUrl.pathname));
 }
 
