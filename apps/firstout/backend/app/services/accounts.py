@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
+from typing import Optional
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,6 +12,19 @@ from app.models.account import Account, AccountType, default_tax_treatment
 from app.schemas.account import AccountCreate, AccountResponse, AccountUpdate
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
+
+
+def archive_block_reason(is_system: bool, balance: Decimal) -> Optional[str]:
+    if is_system:
+        return "System posting accounts are protected"
+    if balance != 0:
+        return "Clear the account balance before archiving it"
+    return None
+
+
+def require_postable_account(account: Account) -> None:
+    if account.is_archived:
+        raise ConflictError(f"Account {account.code} is archived")
 
 
 class AccountService:
@@ -59,21 +73,30 @@ class AccountService:
         return self._to_response(account, Decimal(0))
 
     async def update(self, account_id: uuid.UUID, data: AccountUpdate) -> AccountResponse:
-        account = await self.crud.get_by_id(account_id)
-        if account is None:
-            raise NotFoundError("Account not found")
+        async with unit_of_work(self.db):
+            account = await self.crud.get_by_id(account_id, for_update=data.is_archived is not None)
+            if account is None:
+                raise NotFoundError("Account not found")
 
-        if data.name is not None:
-            account.name = data.name
-        if data.is_archived is not None:
-            account.is_archived = data.is_archived
-        if data.tax_treatment is not None:
-            account.tax_treatment = data.tax_treatment
-        if data.is_bank is not None:
-            self._require_bank_flag_allowed(account.type, data.is_bank)
-            account.is_bank = data.is_bank
+            if data.is_archived:
+                balances = await self.crud.get_balances(account_id)
+                reason = archive_block_reason(
+                    account.is_system, balances.get(account.id, Decimal(0))
+                )
+                if reason is not None:
+                    raise ConflictError(reason)
 
-        await self.crud.commit_refresh(account)
+            if data.name is not None:
+                account.name = data.name
+            if data.is_archived is not None:
+                account.is_archived = data.is_archived
+            if data.tax_treatment is not None:
+                account.tax_treatment = data.tax_treatment
+            if data.is_bank is not None:
+                self._require_bank_flag_allowed(account.type, data.is_bank)
+                account.is_bank = data.is_bank
+
+        await self.crud.refresh(account)
         balances = await self.crud.get_balances(account_id)
         return self._to_response(account, balances.get(account.id, Decimal(0)))
 

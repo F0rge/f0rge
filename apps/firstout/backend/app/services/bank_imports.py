@@ -45,6 +45,7 @@ from app.services.bank_match_rank import OpenDocument, rank_documents, unique_au
 from app.services.settlement import cents
 from app.services.bank_csv import parse_bank_csv
 from app.services.chart_of_accounts import CODE_BANK
+from app.services.accounts import require_postable_account
 from app.services.journals import JournalService
 from app.services.books_periods import assert_date_postable
 from app.services.payments import PaymentService
@@ -204,7 +205,7 @@ class BankImportService:
         if line.matched_journal_id is None:
             raise ValidationError("Line is not matched to a journal")
 
-        journal = await self.journal_crud.get_entry_by_id(line.matched_journal_id)
+        journal = await self.journal_crud.get_entry_by_id(line.matched_journal_id, for_update=True)
         if journal is None:
             raise NotFoundError("Journal not found")
         if journal.document_type != JournalDocumentType.MANUAL:
@@ -223,9 +224,14 @@ class BankImportService:
         if len(counterparties) != 1:
             raise ValidationError("Journal must have exactly one non-bank line")
 
-        target = await self.account_crud.get_by_id(data.account_id)
+        accounts = await self.account_crud.lock_posting_accounts_by_id(
+            {counterparties[0].account_id, data.account_id}
+        )
+        target = accounts.get(data.account_id)
         if target is None:
             raise NotFoundError("Account not found")
+        require_postable_account(target)
+        require_postable_account(accounts[counterparties[0].account_id])
         if target.id == bank_import.account_id:
             raise ValidationError("Target account cannot be the bank account")
 

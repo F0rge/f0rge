@@ -21,10 +21,13 @@ class JournalCRUD(BaseCRUD):
             selectinload(JournalEntry.lines).selectinload(JournalLine.account)
         )
 
-    async def get_entry_by_id(self, entry_id: uuid.UUID) -> Optional[JournalEntry]:
-        return (
-            await self.db.execute(self._with_lines().where(JournalEntry.id == entry_id))
-        ).scalar_one_or_none()
+    async def get_entry_by_id(
+        self, entry_id: uuid.UUID, *, for_update: bool = False
+    ) -> Optional[JournalEntry]:
+        statement = self._with_lines().where(JournalEntry.id == entry_id)
+        if for_update:
+            statement = statement.with_for_update().execution_options(populate_existing=True)
+        return (await self.db.execute(statement)).scalar_one_or_none()
 
     async def list_posted_for_document(
         self, document_type: JournalDocumentType, document_id: uuid.UUID

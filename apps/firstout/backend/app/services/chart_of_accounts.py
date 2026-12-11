@@ -13,6 +13,7 @@ from app.crud.category_account_map import CategoryAccountMapCRUD
 from app.models.account import Account, AccountType, default_tax_treatment
 from app.models.category_account_map import CategoryAccountMap
 from app.models.journal import JournalDocumentType, JournalEntry, JournalLine, JournalStatus
+from app.services.accounts import require_postable_account
 from app.services.books_periods import assert_date_postable
 from f0rge_core.exceptions import NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
@@ -207,10 +208,9 @@ class LedgerPostingService:
     ) -> JournalEntry:
         """Post a balanced journal. Each line: (account_code, debit_zar, credit_zar).
 
-        The one seam for system postings: it refuses an unbalanced entry
-        (``ValidationError``) and an entry dated in a locked books period
-        (``ConflictError``, HTTP 409), before writing anything. Callers stage inside
-        their ``unit_of_work``, so a refusal rolls back the whole document.
+        The one seam for system postings: it refuses an unbalanced entry, a
+        locked books period or an archived account before staging the journal.
+        Callers use ``unit_of_work`` so a refusal rolls back the whole document.
         """
         total_debit = Decimal(0)
         total_credit = Decimal(0)
@@ -224,6 +224,14 @@ class LedgerPostingService:
         entry_date = entry_date or shop_today()
         await assert_date_postable(self.db, entry_date)
 
+        codes = {code for code, _, _ in lines}
+        accounts = await self.account_crud.lock_posting_accounts_by_code(codes)
+        for code, _, _ in lines:
+            account = accounts.get(code)
+            if account is None:
+                raise NotFoundError(f"Account {code} not found")
+            require_postable_account(account)
+
         entry = JournalEntry(
             document_type=document_type,
             document_id=document_id,
@@ -235,12 +243,9 @@ class LedgerPostingService:
         await self.account_crud.add_and_flush(entry)
 
         for account_code, debit, credit in lines:
-            account = await self.account_crud.get_by_code(account_code)
-            if account is None:
-                raise NotFoundError(f"Account {account_code} not found")
             journal_line = JournalLine(
                 entry_id=entry.id,
-                account_id=account.id,
+                account_id=accounts[account_code].id,
                 debit_zar=debit,
                 credit_zar=credit,
             )
