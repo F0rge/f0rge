@@ -17,10 +17,10 @@ reorder_router = APIRouter(prefix="/api/v1/reorder", tags=["reorder"])
 
 @reorder_router.get("", response_model=list[ReorderItemResponse])
 async def list_reorder(
-    _: uuid.UUID = Depends(get_current_user_id),
+    user_id: uuid.UUID = Depends(get_current_user_id),
     service: ReorderService = Depends(get_reorder_service),
 ):
-    return await service.list()
+    return await service.list(user_id)
 
 
 @reorder_router.post(

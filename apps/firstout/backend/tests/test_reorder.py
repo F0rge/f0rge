@@ -19,6 +19,8 @@ from app.models.inventory import SkuStock
 from app.models.purchase_order import PurchaseOrder, PurchaseOrderStatus
 from app.models.sku import Sku
 from app.models.sku_supplier_price import SkuSupplierPrice
+from app.models.unit_cost_audit import UnitCostAudit, UnitCostAuditSource
+from app.permissions import STOCK_COST_VIEW
 
 from tests.test_purchase_orders import _create_supplier, _pdf_text, _relogin_owner
 
@@ -193,6 +195,59 @@ async def test_open_po_qty_counts_as_on_order(owner_client: AsyncClient) -> None
     after_item = next(row for row in after.json() if row["sku_id"] == sku["id"])
     assert after_item["on_order"] == 5
     assert after_item["suggested_qty"] == 3
+
+
+async def test_reorder_landed_cost_requires_stock_cost_view(
+    owner_client: AsyncClient,
+    async_db: AsyncSession,
+) -> None:
+    supplier = await _create_supplier(owner_client, "Reorder Cost Supplier")
+    sku = await _sku_with_opening(
+        owner_client,
+        our_ref="RO-S12-COST",
+        opening_qty=3,
+        reorder_min=10,
+        preferred_supplier_id=supplier,
+    )
+    owner = await owner_client.get("/api/v1/auth/me")
+    assert owner.status_code == 200
+    landed_cost = Decimal("123.45")
+    async_db.add(
+        UnitCostAudit(
+            sku_id=UUID(sku["id"]),
+            changed_by_user_id=UUID(owner.json()["id"]),
+            source=UnitCostAuditSource.LAND,
+            new_cost_zar=landed_cost,
+        )
+    )
+    await async_db.flush()
+
+    cost_role = await owner_client.post(
+        "/api/v1/roles", json={"name": "Reorder cost reader", "permissions": [STOCK_COST_VIEW]}
+    )
+    assert cost_role.status_code == 201
+    cost_role_slug = cost_role.json()["slug"]
+    restricted_roles = ("warehouse", "till")
+    for role in (cost_role_slug, *restricted_roles):
+        await create_test_staff(owner_client, email=f"{role}-reorder@example.com", role=role)
+
+    authorised = await authenticate_as(owner_client, f"{cost_role_slug}-reorder@example.com")
+    assert authorised.status_code == 200
+    assert STOCK_COST_VIEW in authorised.json()["permissions"]
+    visible = await _reorder_item(owner_client, sku["id"])
+    assert visible is not None
+    assert Decimal(visible["last_landed_cost_zar"]) == landed_cost
+    assert visible["suggested_qty"] == 7
+    assert visible["preferred_supplier_name"] == "Reorder Cost Supplier"
+
+    for role in restricted_roles:
+        restricted = await authenticate_as(owner_client, f"{role}-reorder@example.com")
+        assert restricted.status_code == 200
+        assert STOCK_COST_VIEW not in restricted.json()["permissions"]
+        assert await _reorder_item(owner_client, sku["id"]) == {
+            **visible,
+            "last_landed_cost_zar": None,
+        }
 
 
 @pytest.mark.parametrize("legacy_placeholder", [False, True])

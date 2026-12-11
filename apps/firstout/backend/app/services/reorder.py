@@ -9,8 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.crud.reorder import ReorderCRUD, ReorderRow
 from app.crud.supplier import SupplierCRUD
 from app.crud.unit_cost_audit import UnitCostAuditCRUD
+from app.permissions import STOCK_COST_VIEW
 from app.schemas.purchase_order import PoLineCreate, PurchaseOrderCreate
 from app.schemas.reorder import ReorderDraftPoCreate, ReorderDraftPoResponse, ReorderItemResponse
+from app.services.permissions import PermissionService
 from app.services.purchase_orders import PurchaseOrderService
 from f0rge_core.exceptions import ValidationError
 
@@ -23,9 +25,9 @@ class ReorderService:
         self.unit_cost_audit_crud = UnitCostAuditCRUD(db)
         self.purchase_order_service = PurchaseOrderService(db)
 
-    async def list(self) -> list[ReorderItemResponse]:
+    async def list(self, user_id: uuid.UUID) -> list[ReorderItemResponse]:
         rows = await self.crud.list_below_min()
-        return await self._to_responses(rows)
+        return await self._to_responses(rows, user_id)
 
     async def create_draft_pos(
         self, data: ReorderDraftPoCreate, user_id: uuid.UUID
@@ -101,15 +103,20 @@ class ReorderService:
             )
         )
 
-    async def _to_responses(self, rows: list[ReorderRow]) -> list[ReorderItemResponse]:
+    async def _to_responses(
+        self, rows: list[ReorderRow], user_id: uuid.UUID
+    ) -> list[ReorderItemResponse]:
         if not rows:
             return []
 
-        sku_ids = [row.sku_id for row in rows]
         supplier_ids = [
             row.preferred_supplier_id for row in rows if row.preferred_supplier_id is not None
         ]
-        landed_costs = await self.unit_cost_audit_crud.latest_landed_costs_by_sku_ids(sku_ids)
+        landed_costs = {}
+        if await PermissionService(self.db).has_permission(user_id, STOCK_COST_VIEW):
+            landed_costs = await self.unit_cost_audit_crud.latest_landed_costs_by_sku_ids(
+                [row.sku_id for row in rows]
+            )
         supplier_names = await self.supplier_crud.names_by_ids(supplier_ids)
         factory_amounts = await self._latest_factory_amounts(rows)
 
