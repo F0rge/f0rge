@@ -28,6 +28,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useCallback, useEffect, useMemo, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
+import { ActionModal } from "@/app/orders/order-dialogs";
 import {
   CustomerDuplicateModal,
   DUPLICATE_NAME_TAKEN,
@@ -89,6 +90,7 @@ const TABLE_HEADERS = [
 const SUGGESTED_DEPOSIT_RATE = 0.2;
 
 type StatusFilter = "all" | "active" | "overdue" | "ready";
+type LaybyAction = "cancel" | "complete";
 
 type LaybyRow = {
   id: string;
@@ -269,8 +271,9 @@ function LaybysPageContent() {
   const [createOpen, setCreateOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
   const [selectedLayby, setSelectedLayby] = useState<Layby | null>(null);
+  const [laybyAction, setLaybyAction] = useState<LaybyAction | null>(null);
   const [saving, setSaving] = useState(false);
-  const [actionBusy, setActionBusy] = useState(false);
+  const [paymentBusy, setPaymentBusy] = useState(false);
   const [customerId, setCustomerId] = useState("");
   const [newCustomerName, setNewCustomerName] = useState("");
   const [creatingCustomer, setCreatingCustomer] = useState(false);
@@ -527,7 +530,7 @@ function LaybysPageContent() {
     if (!selectedLayby || typeof paymentAmount !== "number" || paymentAmount <= 0) {
       return;
     }
-    setActionBusy(true);
+    setPaymentBusy(true);
     setError(null);
     try {
       await addLaybyPayment(selectedLayby.id, {
@@ -539,48 +542,18 @@ function LaybysPageContent() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to record payment.");
     } finally {
-      setActionBusy(false);
+      setPaymentBusy(false);
     }
   }
 
-  async function handleComplete() {
-    if (!selectedLayby) {
-      return;
-    }
-    setActionBusy(true);
+  async function confirmLaybyAction(laybyId: string, action: LaybyAction) {
+    const submit = action === "cancel" ? cancelLayby : completeLayby;
+    await submit(laybyId);
+    setLaybyAction(null);
+    setManageOpen(false);
+    setSelectedLayby(null);
     setError(null);
-    try {
-      await completeLayby(selectedLayby.id);
-      setManageOpen(false);
-      setSelectedLayby(null);
-      await loadLaybys();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to complete layby.");
-    } finally {
-      setActionBusy(false);
-    }
-  }
-
-  async function handleCancel() {
-    if (!selectedLayby) {
-      return;
-    }
-    setActionBusy(true);
-    setError(null);
-    try {
-      await cancelLayby(selectedLayby.id);
-      setManageOpen(false);
-      setSelectedLayby(null);
-      await loadLaybys();
-    } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.message);
-      } else {
-        setError(err instanceof Error ? err.message : "Failed to cancel layby.");
-      }
-    } finally {
-      setActionBusy(false);
-    }
+    await loadLaybys();
   }
 
   const laybyById = useMemo(
@@ -992,7 +965,7 @@ function LaybysPageContent() {
       />
 
       <Modal
-        open={manageOpen}
+        open={manageOpen && laybyAction === null}
         modalHeading={selectedLayby ? `Manage ${selectedLayby.layby_number}` : "Manage layby"}
         passiveModal
         onRequestClose={() => {
@@ -1091,16 +1064,16 @@ function LaybysPageContent() {
                 <Stack gap={3} orientation="horizontal">
                   <Button
                     kind="primary"
-                    disabled={actionBusy || !paymentFormValid}
+                    disabled={paymentBusy || !paymentFormValid}
                     onClick={() => void handleRecordPayment()}
                   >
-                    {actionBusy ? "Saving…" : "Record payment"}
+                    {paymentBusy ? "Saving…" : "Record payment"}
                   </Button>
                   {selectedLayby.status === "ready" ? (
                     <Button
                       kind="secondary"
-                      disabled={actionBusy}
-                      onClick={() => void handleComplete()}
+                      disabled={paymentBusy}
+                      onClick={() => setLaybyAction("complete")}
                     >
                       Complete
                     </Button>
@@ -1108,8 +1081,8 @@ function LaybysPageContent() {
                   {selectedLayby.status === "open" || selectedLayby.status === "ready" ? (
                     <Button
                       kind="danger--tertiary"
-                      disabled={actionBusy}
-                      onClick={() => void handleCancel()}
+                      disabled={paymentBusy}
+                      onClick={() => setLaybyAction("cancel")}
                     >
                       Cancel layby
                     </Button>
@@ -1120,6 +1093,36 @@ function LaybysPageContent() {
           </Stack>
         ) : null}
       </Modal>
+
+      {selectedLayby && laybyAction && (
+        <ActionModal
+          open
+          heading={`${laybyAction === "cancel" ? "Cancel" : "Complete"} ${selectedLayby.layby_number}?`}
+          danger={laybyAction === "cancel"}
+          primaryText={laybyAction === "cancel" ? "Cancel layby" : "Complete layby"}
+          secondaryText={laybyAction === "cancel" ? "Keep layby" : "Back"}
+          onClose={() => setLaybyAction(null)}
+          onSubmit={() => confirmLaybyAction(selectedLayby.id, laybyAction)}
+        >
+          <p>Amount paid: {formatZarAmount(selectedLayby.amount_paid)}</p>
+          {laybyAction === "cancel" ? (
+            <>
+              {selectedLayby.hold_stock && <p>Held stock goes back on the shelf.</p>}
+              <p>This can&apos;t be undone.</p>
+              {Number(selectedLayby.amount_paid) > 0 && (
+                <p>
+                  Firstout records the refund in the books. Remember to refund the customer separately.
+                </p>
+              )}
+            </>
+          ) : (
+            <p>
+              Firstout issues a tax invoice and applies the payments already recorded.
+              {!selectedLayby.hold_stock && ` Stock is issued from ${selectedLayby.location_name}.`}
+            </p>
+          )}
+        </ActionModal>
+      )}
     </Stack>
   );
 }
