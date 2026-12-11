@@ -19,6 +19,7 @@ from app.schemas.bank_import import (
     BankImportMatchRequest,
     BankImportResponse,
     BankImportSummary,
+    BankMatchCandidates,
     BankMatchDocumentRequest,
     BankRecodeRequest,
     BankSplitRequest,
@@ -107,6 +108,19 @@ async def match_bank_line(
     service: BankImportService = Depends(get_bank_import_service),
 ):
     return await service.match_line(import_id, line_id, body)
+
+
+@bank_imports_router.get(
+    "/{import_id}/lines/{line_id}/match-candidates",
+    response_model=BankMatchCandidates,
+)
+async def list_bank_match_candidates(
+    import_id: uuid.UUID,
+    line_id: uuid.UUID,
+    _: uuid.UUID = Depends(require_books_mutate),
+    service: BankImportService = Depends(get_bank_import_service),
+):
+    return await service.match_candidates(import_id, line_id)
 
 
 @bank_imports_router.post(

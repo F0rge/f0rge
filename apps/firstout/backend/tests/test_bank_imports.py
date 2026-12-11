@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as, create_test_staff
-
+import datetime
+import uuid
+from decimal import Decimal
 
 from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.account import Account, AccountType
+from app.models.bank_import import BankImport, BankImportLine
+from app.models.journal import JournalDocumentType, JournalEntry
+from app.models.payment import Payment, PaymentDirection
+from app.models.team import Team
+from tests.conftest import authenticate_as, create_test_staff
 
 
 SAMPLE_CSV = """Date,Description,Reference,Amount
@@ -166,3 +176,297 @@ async def test_debit_credit_csv_format(owner_client: AsyncClient) -> None:
     lines = resp.json()["lines"]
     assert lines[0]["amount_zar"] == "-100.00"
     assert lines[1]["amount_zar"] == "200.00"
+
+
+async def test_manual_match_candidates_find_entries_older_than_the_list_page(
+    owner_client: AsyncClient, async_db: AsyncSession
+) -> None:
+    invoice_id = uuid.UUID((await _create_customer_invoice(owner_client))["id"])
+    old_payment_response = await owner_client.post(
+        "/api/v1/payments",
+        json={
+            "direction": "in",
+            "invoice_id": str(invoice_id),
+            "amount": "1150.00",
+            "paid_on": "2026-09-01",
+            "currency": "ZAR",
+        },
+    )
+    assert old_payment_response.status_code == 201
+    old_payment = old_payment_response.json()
+
+    accounts = {
+        row["code"]: row["id"] for row in (await owner_client.get("/api/v1/accounts")).json()
+    }
+
+    async def create_journal(amount: str, bank_code: str, status: str = "posted") -> dict:
+        response = await owner_client.post(
+            "/api/v1/journals",
+            json={
+                "entry_date": "2026-09-01",
+                "status": status,
+                "lines": [
+                    {"account_id": accounts[bank_code], "debit_zar": amount},
+                    {"account_id": accounts["4000"], "credit_zar": amount},
+                ],
+            },
+        )
+        assert response.status_code == 201
+        return response.json()
+
+    old_journal = await create_journal("1150.00", "1100")
+    # Some deposits post a payment-type journal without a Payment record.
+    deposit = await async_db.get(JournalEntry, uuid.UUID(old_journal["id"]))
+    assert deposit is not None
+    deposit.document_type = JournalDocumentType.PAYMENT
+    deposit.document_id = uuid.uuid4()
+    await create_journal("1149.99", "1100")
+    await create_journal("1150.00", "1110")
+    await create_journal("1150.00", "1100", "draft")
+
+    async_db.add_all(
+        [
+            Payment(
+                payment_number=f"NEWER-{i:03d}",
+                direction=PaymentDirection.IN,
+                invoice_id=invoice_id,
+                amount=Decimal("1"),
+                currency="ZAR",
+                amount_zar=Decimal("1"),
+                paid_on=datetime.date(2026, 9, 29),
+            )
+            for i in range(101)
+        ]
+        + [
+            JournalEntry(
+                document_type=JournalDocumentType.INVOICE,
+                document_id=uuid.uuid4(),
+                entry_date=datetime.date(2026, 9, 29),
+            )
+            for _ in range(101)
+        ]
+    )
+    await async_db.flush()
+    for resource, older in [("payments", old_payment), ("journals", old_journal)]:
+        page = await owner_client.get(f"/api/v1/{resource}?limit=100")
+        assert page.status_code == 200
+        assert older["id"] not in {row["id"] for row in page.json()["items"]}
+
+    upload = await owner_client.post(
+        "/api/v1/bank-imports",
+        files={
+            "file": (
+                "month-end.csv",
+                "Date,Description,Amount\n2026-09-30,Settlement,1150.00"
+                "\n2026-09-30,Other settlement,1150.00"
+                "\n2026-09-30,Outgoing,-1150.00",
+                "text/csv",
+            )
+        },
+    )
+    assert upload.status_code == 201
+    bank_import = upload.json()
+    paths = {
+        line["description"]: f"/api/v1/bank-imports/{bank_import['id']}/lines/{line['id']}"
+        for line in bank_import["lines"]
+    }
+    settlement = next(line for line in bank_import["lines"] if line["description"] == "Settlement")
+    assert settlement["suggested_payment_id"] is None
+
+    response = await owner_client.get(f"{paths['Settlement']}/match-candidates")
+    assert response.status_code == 200, response.text
+    candidates = response.json()
+    assert [row["id"] for row in candidates["payments"]] == [old_payment["id"]]
+    assert [row["id"] for row in candidates["journals"]] == [old_journal["id"]]
+    assert (await owner_client.get(f"{paths['Outgoing']}/match-candidates")).json() == {
+        "payments": [],
+        "journals": [],
+    }
+
+    other = paths["Other settlement"]
+    payment_journal_id = await async_db.scalar(
+        select(JournalEntry.id).where(
+            JournalEntry.document_type == JournalDocumentType.PAYMENT,
+            JournalEntry.document_id == uuid.UUID(old_payment["id"]),
+        )
+    )
+    assert payment_journal_id is not None
+    payment_match = await owner_client.post(
+        f"{paths['Settlement']}/match", json={"journal_id": str(payment_journal_id)}
+    )
+    assert payment_match.status_code == 200
+    assert payment_match.json()["matched_payment_id"] == old_payment["id"]
+    assert payment_match.json()["matched_journal_id"] is None
+    duplicate = await owner_client.post(f"{other}/match", json={"payment_id": old_payment["id"]})
+    assert duplicate.status_code == 400
+    candidates = (await owner_client.get(f"{other}/match-candidates")).json()
+    assert candidates["payments"] == []
+    assert [row["id"] for row in candidates["journals"]] == [old_journal["id"]]
+    journal_match = await owner_client.post(
+        f"{other}/match", json={"journal_id": old_journal["id"]}
+    )
+    assert journal_match.status_code == 200
+    assert journal_match.json()["matched_journal_number"] == old_journal["journal_number"]
+    matched_candidates = await owner_client.get(f"{other}/match-candidates")
+    assert matched_candidates.status_code == 400
+
+
+async def test_manual_match_candidates_use_posted_bank_account_and_zar_value(
+    owner_client: AsyncClient, async_client: AsyncClient
+) -> None:
+    bill = await _create_usd_bill(owner_client)
+    payment_response = await owner_client.post(
+        "/api/v1/payments",
+        json={
+            "direction": "out",
+            "bill_id": bill["id"],
+            "amount": "40.00",
+            "currency": "USD",
+            "fx_to_zar": "19.00",
+            "paid_on": "2026-09-10",
+        },
+    )
+    assert payment_response.status_code == 201
+    payment = payment_response.json()
+    accounts = {
+        row["code"]: row["id"] for row in (await owner_client.get("/api/v1/accounts")).json()
+    }
+
+    async def upload(bank_code: str, amount: str) -> str:
+        response = await owner_client.post(
+            "/api/v1/bank-imports",
+            files={
+                "file": (
+                    "fx.csv",
+                    f"Date,Description,Amount\n2026-09-30,FX settlement,{amount}",
+                    "text/csv",
+                )
+            },
+            data={"account_id": accounts[bank_code]},
+        )
+        assert response.status_code == 201
+        statement = response.json()
+        return f"/api/v1/bank-imports/{statement['id']}/lines/{statement['lines'][0]['id']}"
+
+    bank = await upload("1100", "-760.00")
+    card = await upload("1110", "-760.00")
+    foreign_amount = await upload("1100", "-40.00")
+    reversal_amount = await upload("1100", "760.00")
+
+    response = await owner_client.get(f"{bank}/match-candidates")
+    assert response.status_code == 200
+    assert [row["id"] for row in response.json()["payments"]] == [payment["id"]]
+    assert response.json()["payments"][0]["amount_zar"] == "-760.00"
+    assert response.json()["journals"] == []
+    for path in (card, foreign_amount, reversal_amount):
+        response = await owner_client.get(f"{path}/match-candidates")
+        assert response.status_code == 200
+        assert response.json() == {"payments": [], "journals": []}
+
+    wrong_import_line = card.split("/lines/")[0] + "/lines/" + bank.split("/lines/")[1]
+    assert (await owner_client.get(f"{wrong_import_line}/match-candidates")).status_code == 404
+
+    void = await owner_client.post(
+        f"/api/v1/payments/{payment['id']}/void", json={"reason": "Synthetic duplicate"}
+    )
+    assert void.status_code == 200
+    for path in (bank, reversal_amount):
+        response = await owner_client.get(f"{path}/match-candidates")
+        assert response.status_code == 200
+        assert response.json() == {"payments": [], "journals": []}
+
+    await create_test_staff(
+        owner_client,
+        email="till-bank-candidates@example.com",
+        password="till-password",
+        role="till",
+    )
+    async_client.headers.pop("Authorization", None)
+    assert (await async_client.get(f"{bank}/match-candidates")).status_code == 401
+    login = await authenticate_as(async_client, "till-bank-candidates@example.com")
+    assert login.status_code == 200
+    assert (await async_client.get(f"{bank}/match-candidates")).status_code == 403
+
+
+async def test_manual_match_candidates_cannot_read_another_tenants_import(
+    owner_client: AsyncClient, async_db: AsyncSession
+) -> None:
+    other_team = Team(id=uuid.uuid4(), slug="other-banks", name="Other Bank Company")
+    other_bank = Account(
+        team_id=other_team.id, code="1100", name="Other Bank", type=AccountType.ASSET, is_bank=True
+    )
+    async_db.add(other_team)
+    await async_db.flush()
+    async_db.add(other_bank)
+    await async_db.flush()
+    line = BankImportLine(
+        team_id=other_team.id,
+        transaction_date=datetime.date(2026, 9, 30),
+        description="Other company's settlement",
+        amount_zar=Decimal("1150.00"),
+    )
+    statement = BankImport(
+        team_id=other_team.id,
+        account_id=other_bank.id,
+        filename="other-bank.csv",
+        line_count=1,
+        lines=[line],
+    )
+    async_db.add(statement)
+    await async_db.flush()
+
+    response = await owner_client.get(
+        f"/api/v1/bank-imports/{statement.id}/lines/{line.id}/match-candidates"
+    )
+    assert response.status_code == 404
+
+
+async def test_payment_candidate_cannot_reuse_a_legacy_journal_match(
+    owner_client: AsyncClient, async_db: AsyncSession
+) -> None:
+    invoice = await _create_customer_invoice(owner_client)
+    response = await owner_client.post(
+        "/api/v1/payments",
+        json={
+            "direction": "in",
+            "invoice_id": invoice["id"],
+            "amount": "1150.00",
+            "currency": "ZAR",
+            "paid_on": "2026-09-02",
+        },
+    )
+    assert response.status_code == 201
+    payment_id = response.json()["id"]
+    journal_id = await async_db.scalar(
+        select(JournalEntry.id).where(
+            JournalEntry.document_type == JournalDocumentType.PAYMENT,
+            JournalEntry.document_id == uuid.UUID(payment_id),
+        )
+    )
+    assert journal_id is not None
+    upload = await owner_client.post(
+        "/api/v1/bank-imports",
+        files={
+            "file": (
+                "older-matches.csv",
+                "Date,Description,Amount\n2026-09-02,Legacy match,1150.00"
+                "\n2026-09-03,Duplicate line,1150.00",
+                "text/csv",
+            )
+        },
+    )
+    assert upload.status_code == 201
+    statement = upload.json()
+    legacy_line, new_line = statement["lines"]
+    legacy = await async_db.get(BankImportLine, uuid.UUID(legacy_line["id"]))
+    assert legacy is not None
+    legacy.matched_journal_id = journal_id
+    await async_db.flush()
+
+    path = f"/api/v1/bank-imports/{statement['id']}/lines/{new_line['id']}"
+    candidates = await owner_client.get(f"{path}/match-candidates")
+    assert candidates.status_code == 200
+    assert candidates.json() == {"payments": [], "journals": []}
+    assert (
+        await owner_client.post(f"{path}/match", json={"payment_id": payment_id})
+    ).status_code == 400

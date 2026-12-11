@@ -118,6 +118,7 @@ list_accounts
 list_adjustments
 list_audit_events
 list_bank_imports
+list_bank_match_candidates
 list_bank_rules
 list_bills
 list_books_events

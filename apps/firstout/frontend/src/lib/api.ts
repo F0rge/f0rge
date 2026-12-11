@@ -1863,6 +1863,8 @@ export type BankLineAllocation = Schema["BankLineAllocationResponse"];
 
 export type BankImportLine = Schema["BankImportLineResponse"];
 
+export type BankMatchCandidates = Schema["BankMatchCandidates"];
+
 export type AutoMatchPreviewItem = Schema["AutoMatchPreviewItem"];
 
 export type BankRule = Schema["BankRuleResponse"];
@@ -1915,6 +1917,17 @@ export function listUnmatchedLines(accountId?: string): Promise<BankImportLine[]
   }
   const qs = params.toString();
   return apiFetch<BankImportLine[]>(`/bank-imports/unmatched-lines${qs ? `?${qs}` : ""}`);
+}
+
+export function listBankMatchCandidates(
+  importId: string,
+  lineId: string,
+  signal: AbortSignal,
+): Promise<BankMatchCandidates> {
+  return apiFetch<BankMatchCandidates>(
+    `/bank-imports/${importId}/lines/${lineId}/match-candidates`,
+    { signal },
+  );
 }
 
 export function uploadBankImport(file: File, accountId?: string): Promise<BankImport> {

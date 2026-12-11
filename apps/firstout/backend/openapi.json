@@ -13382,6 +13382,59 @@
         }
       }
     },
+    "/api/v1/bank-imports/{import_id}/lines/{line_id}/match-candidates": {
+      "get": {
+        "tags": [
+          "bank-imports"
+        ],
+        "summary": "List Bank Match Candidates",
+        "operationId": "list_bank_match_candidates_api_v1_bank_imports__import_id__lines__line_id__match_candidates_get",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "line_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Line Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankMatchCandidates"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/bank-imports/{import_id}/lines/{line_id}/match-document": {
       "post": {
         "tags": [
@@ -17768,6 +17821,17 @@
             ],
             "title": "Matched Payment Number"
           },
+          "matched_journal_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Journal Number"
+          },
           "suggested_payment_id": {
             "anyOf": [
               {
@@ -17862,6 +17926,7 @@
           "matched_payment_id",
           "matched_journal_id",
           "matched_payment_number",
+          "matched_journal_number",
           "suggested_payment_id",
           "suggested_payment_number",
           "suggested_rule_id",
@@ -18062,6 +18127,80 @@
           "document_number"
         ],
         "title": "BankLineAllocationResponse"
+      },
+      "BankMatchCandidate": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "posted_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Posted On"
+          },
+          "amount_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount Zar"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "description",
+          "posted_on",
+          "amount_zar"
+        ],
+        "title": "BankMatchCandidate"
+      },
+      "BankMatchCandidates": {
+        "properties": {
+          "payments": {
+            "items": {
+              "$ref": "#/components/schemas/BankMatchCandidate"
+            },
+            "type": "array",
+            "title": "Payments"
+          },
+          "journals": {
+            "items": {
+              "$ref": "#/components/schemas/BankMatchCandidate"
+            },
+            "type": "array",
+            "title": "Journals"
+          }
+        },
+        "type": "object",
+        "required": [
+          "payments",
+          "journals"
+        ],
+        "title": "BankMatchCandidates"
       },
       "BankMatchDocumentRequest": {
         "properties": {

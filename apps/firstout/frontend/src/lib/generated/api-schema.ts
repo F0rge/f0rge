@@ -3773,6 +3773,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bank-imports/{import_id}/lines/{line_id}/match-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Bank Match Candidates */
+        get: operations["list_bank_match_candidates_api_v1_bank_imports__import_id__lines__line_id__match_candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bank-imports/{import_id}/lines/{line_id}/match-document": {
         parameters: {
             query?: never;
@@ -5243,6 +5260,8 @@ export interface components {
             matched_journal_id: string | null;
             /** Matched Payment Number */
             matched_payment_number: string | null;
+            /** Matched Journal Number */
+            matched_journal_number: string | null;
             /** Suggested Payment Id */
             suggested_payment_id: string | null;
             /** Suggested Payment Number */
@@ -5343,6 +5362,32 @@ export interface components {
             amount_zar: string;
             /** Document Number */
             document_number: string | null;
+        };
+        /** BankMatchCandidate */
+        BankMatchCandidate: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string | null;
+            /** Description */
+            description: string | null;
+            /**
+             * Posted On
+             * Format: date
+             */
+            posted_on: string;
+            /** Amount Zar */
+            amount_zar: string;
+        };
+        /** BankMatchCandidates */
+        BankMatchCandidates: {
+            /** Payments */
+            payments: components["schemas"]["BankMatchCandidate"][];
+            /** Journals */
+            journals: components["schemas"]["BankMatchCandidate"][];
         };
         /** BankMatchDocumentRequest */
         BankMatchDocumentRequest: {
@@ -23043,6 +23088,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BankImportLineResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_bank_match_candidates_api_v1_bank_imports__import_id__lines__line_id__match_candidates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankMatchCandidates"];
                 };
             };
             /** @description Validation Error */

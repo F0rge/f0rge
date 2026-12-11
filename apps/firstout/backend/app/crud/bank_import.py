@@ -1,14 +1,28 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
+from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, case, func, select
+from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.sql.selectable import CTE
 
 from app.models.bank_import import BankImport, BankImportLine
+from app.models.journal import JournalDocumentType, JournalEntry, JournalLine, JournalStatus
+from app.models.payment import Payment, PaymentDirection
 from f0rge_db.crud import BaseCRUD
+from f0rge_db.organisation import current_tenant_id
+
+
+_MATCHED_JOURNAL_NUMBER = (
+    selectinload(BankImportLine.matched_journal)
+    .load_only(JournalEntry.journal_number)
+    .lazyload(JournalEntry.lines)
+)
 
 
 class BankImportCRUD(BaseCRUD):
@@ -22,6 +36,7 @@ class BankImportCRUD(BaseCRUD):
                 .options(
                     selectinload(BankImport.account),
                     selectinload(BankImport.lines).selectinload(BankImportLine.matched_payment),
+                    selectinload(BankImport.lines).options(_MATCHED_JOURNAL_NUMBER),
                     selectinload(BankImport.lines).selectinload(BankImportLine.allocations),
                 )
                 .where(BankImport.id == import_id)
@@ -62,11 +77,173 @@ class BankImportLineCRUD(BaseCRUD):
                 select(BankImportLine)
                 .options(
                     selectinload(BankImportLine.matched_payment),
+                    _MATCHED_JOURNAL_NUMBER,
                     selectinload(BankImportLine.allocations),
                 )
                 .where(BankImportLine.id == line_id)
             )
         ).scalar_one_or_none()
+
+    async def get_for_matching(
+        self, import_id: uuid.UUID, line_id: uuid.UUID
+    ) -> Optional[tuple[BankImportLine, uuid.UUID]]:
+        team_id = current_tenant_id()
+        result = await self.db.execute(
+            select(BankImportLine, BankImport.account_id)
+            .join(BankImport, BankImport.id == BankImportLine.import_id)
+            .where(
+                BankImportLine.id == line_id,
+                BankImportLine.import_id == import_id,
+                BankImportLine.team_id == team_id,
+                BankImport.team_id == team_id,
+            )
+        )
+        row = result.one_or_none()
+        return (row[0], row[1]) if row is not None else None
+
+    def _bank_movements(self, account_id: uuid.UUID) -> Select:
+        team_id = current_tenant_id()
+        # A transfer can be reconciled on both accounts. Compare only the net
+        # movement on this account and check whether this side is already matched.
+        used_journal = (
+            select(BankImportLine.id)
+            .join(BankImport, BankImport.id == BankImportLine.import_id)
+            .where(
+                BankImportLine.matched_journal_id == JournalEntry.id,
+                BankImportLine.team_id == team_id,
+                BankImport.team_id == team_id,
+                BankImport.account_id == account_id,
+            )
+            .exists()
+        )
+        return (
+            select(
+                JournalEntry.id,
+                JournalEntry.document_id,
+                JournalEntry.document_type,
+                func.sum(JournalLine.debit_zar - JournalLine.credit_zar).label("amount_zar"),
+                used_journal.label("already_matched"),
+            )
+            .join(JournalLine, JournalLine.entry_id == JournalEntry.id)
+            .where(
+                JournalEntry.team_id == team_id,
+                JournalEntry.status == JournalStatus.POSTED,
+                JournalLine.team_id == team_id,
+                JournalLine.account_id == account_id,
+            )
+            .group_by(JournalEntry.id)
+        )
+
+    @staticmethod
+    def _eligible_journal_sides(movements: CTE, amount_zar: Decimal) -> Select:
+        return select(movements.c.id).where(
+            movements.c.amount_zar == amount_zar, ~movements.c.already_matched
+        )
+
+    @staticmethod
+    def _eligible_payment_movements(movements: CTE, amount_zar: Decimal) -> Select:
+        return (
+            select(movements.c.document_id)
+            .where(movements.c.document_type == JournalDocumentType.PAYMENT)
+            .group_by(movements.c.document_id)
+            .having(
+                func.sum(movements.c.amount_zar) == amount_zar,
+                ~func.bool_or(movements.c.already_matched),
+            )
+        )
+
+    @staticmethod
+    def _linked_payment() -> Select:
+        # Some payment-type journals represent deposits or refunds that have
+        # no corresponding Payment row. Those are matched as journals.
+        return select(Payment.id).where(
+            JournalEntry.document_type == JournalDocumentType.PAYMENT,
+            Payment.id == JournalEntry.document_id,
+            Payment.team_id == JournalEntry.team_id,
+        )
+
+    async def get_journal_match_target(
+        self, journal_id: uuid.UUID
+    ) -> Optional[tuple[uuid.UUID, Optional[uuid.UUID]]]:
+        result = await self.db.execute(
+            select(JournalEntry.id, self._linked_payment().scalar_subquery()).where(
+                JournalEntry.id == journal_id, JournalEntry.team_id == current_tenant_id()
+            )
+        )
+        row = result.one_or_none()
+        return (row[0], row[1]) if row is not None else None
+
+    async def lock_eligible_journal_side(
+        self, journal_id: uuid.UUID, account_id: uuid.UUID, amount_zar: Decimal
+    ) -> bool:
+        # Use a separate query after acquiring the lock so it sees a prior
+        # match committed by a request that held the journal lock first.
+        locked = await self.db.scalar(
+            select(JournalEntry.id)
+            .where(JournalEntry.id == journal_id, JournalEntry.team_id == current_tenant_id())
+            .with_for_update()
+        )
+        if locked is None:
+            return False
+        movement = self._bank_movements(account_id).where(JournalEntry.id == journal_id).cte()
+        eligible = self._eligible_journal_sides(movement, amount_zar)
+        return bool(await self.db.scalar(select(eligible.exists())))
+
+    async def payment_posted_to_statement(
+        self, payment_id: uuid.UUID, account_id: uuid.UUID, amount_zar: Decimal
+    ) -> bool:
+        movements = (
+            self._bank_movements(account_id).where(JournalEntry.document_id == payment_id).cte()
+        )
+        eligible = self._eligible_payment_movements(movements, amount_zar)
+        return bool(await self.db.scalar(select(eligible.exists())))
+
+    async def match_candidates(
+        self, account_id: uuid.UUID, amount_zar: Decimal
+    ) -> tuple[Sequence[RowMapping], Sequence[RowMapping]]:
+        team_id = current_tenant_id()
+        movements = self._bank_movements(account_id).cte()
+
+        # Payments can settle foreign bills. Use the booked ZAR value and
+        # the real journal posting to establish which account moved.
+        signed_payment = case(
+            (Payment.direction == PaymentDirection.IN, Payment.amount_zar),
+            else_=-Payment.amount_zar,
+        )
+        payment_candidates = await self.db.execute(
+            select(
+                Payment.id,
+                Payment.payment_number.label("number"),
+                Payment.reference.label("description"),
+                Payment.paid_on.label("posted_on"),
+            )
+            .where(
+                Payment.team_id == team_id,
+                Payment.voided_at.is_(None),
+                Payment.is_reconciled.is_(False),
+                signed_payment == amount_zar,
+                Payment.id.in_(self._eligible_payment_movements(movements, amount_zar)),
+            )
+            .order_by(Payment.paid_on.desc(), Payment.payment_number.desc(), Payment.id)
+        )
+        journal_candidates = await self.db.execute(
+            select(
+                JournalEntry.id,
+                JournalEntry.journal_number.label("number"),
+                JournalEntry.memo.label("description"),
+                JournalEntry.entry_date.label("posted_on"),
+            )
+            .where(
+                JournalEntry.id.in_(self._eligible_journal_sides(movements, amount_zar)),
+                ~self._linked_payment().exists(),
+            )
+            .order_by(
+                JournalEntry.entry_date.desc(),
+                JournalEntry.journal_number.desc().nulls_last(),
+                JournalEntry.id,
+            )
+        )
+        return payment_candidates.mappings().all(), journal_candidates.mappings().all()
 
     async def list_unmatched(self, account_id: Optional[uuid.UUID] = None) -> list[BankImportLine]:
         stmt = (

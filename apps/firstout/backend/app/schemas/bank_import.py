@@ -36,6 +36,7 @@ class BankImportLineResponse(BaseModel):
     matched_payment_id: Optional[uuid.UUID]
     matched_journal_id: Optional[uuid.UUID] = None
     matched_payment_number: Optional[str] = None
+    matched_journal_number: Optional[str] = None
     suggested_payment_id: Optional[uuid.UUID] = None
     suggested_payment_number: Optional[str] = None
     suggested_rule_id: Optional[uuid.UUID] = None
@@ -81,6 +82,21 @@ class BankUnmatchedCount(BaseModel):
     account_code: str
     account_name: str
     unmatched_count: int
+
+
+class BankMatchCandidate(BaseModel):
+    id: uuid.UUID
+    number: Optional[str]
+    description: Optional[str]
+    posted_on: datetime.date
+    amount_zar: Decimal
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class BankMatchCandidates(BaseModel):
+    payments: list[BankMatchCandidate]
+    journals: list[BankMatchCandidate]
 
 
 class BankImportMatchRequest(BaseModel):

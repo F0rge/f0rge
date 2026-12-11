@@ -32,6 +32,8 @@ from app.schemas.bank_import import (
     BankImportResponse,
     BankImportSummary,
     BankLineAllocationResponse,
+    BankMatchCandidate,
+    BankMatchCandidates,
     BankMatchDocumentRequest,
     BankRecodeRequest,
     BankSplitRequest,
@@ -67,6 +69,21 @@ class BankImportService:
 
     async def get(self, import_id: uuid.UUID) -> BankImportResponse:
         return await self._to_response(await self._require_import(import_id))
+
+    async def match_candidates(
+        self, import_id: uuid.UUID, line_id: uuid.UUID
+    ) -> BankMatchCandidates:
+        target = await self.line_crud.get_for_matching(import_id, line_id)
+        if target is None:
+            raise NotFoundError("Bank import line not found")
+        line, account_id = target
+        if self._is_matched(line):
+            raise ValidationError("Line is already matched")
+        payments, journals = await self.line_crud.match_candidates(account_id, line.amount_zar)
+        return BankMatchCandidates(
+            payments=[BankMatchCandidate(**row, amount_zar=line.amount_zar) for row in payments],
+            journals=[BankMatchCandidate(**row, amount_zar=line.amount_zar) for row in journals],
+        )
 
     async def create_from_csv(
         self,
@@ -108,11 +125,12 @@ class BankImportService:
         bank_import = await self._require_import(import_id)
         line = self._require_unmatched_line(bank_import, line_id)
 
-        if data.payment_id is not None:
-            await self._match_payment(line, data.payment_id)
-        else:
-            assert data.journal_id is not None
-            await self._match_journal(bank_import, line, data.journal_id)
+        async with unit_of_work(self.db):
+            if data.payment_id is not None:
+                await self._match_payment(line, data.payment_id)
+            else:
+                assert data.journal_id is not None
+                await self._match_journal(bank_import, line, data.journal_id)
 
         reloaded = await self.line_crud.get_by_id(line_id)
         assert reloaded is not None
@@ -260,11 +278,17 @@ class BankImportService:
             )
 
         now = datetime.datetime.utcnow()
-        async with unit_of_work(self.db):
-            line.matched_payment_id = payment.id
-            payment.is_reconciled = True
-            payment.reconciled_at = now
-            await self.crud.commit_refresh(line)
+        line.matched_payment_id = payment.id
+        payment.is_reconciled = True
+        payment.reconciled_at = now
+
+    async def _posted_to_statement(self, line: BankImportLine, payment_id: uuid.UUID) -> bool:
+        bank_import = await self.db.get(BankImport, line.import_id)
+        if bank_import is None:
+            raise NotFoundError("Bank import not found")
+        return await self.line_crud.payment_posted_to_statement(
+            payment_id, bank_import.account_id, line.amount_zar
+        )
 
     async def _match_journal(
         self,
@@ -272,17 +296,20 @@ class BankImportService:
         line: BankImportLine,
         journal_id: uuid.UUID,
     ) -> None:
-        journal = await self.journal_crud.get_entry_by_id(journal_id)
-        if journal is None:
+        target = await self.line_crud.get_journal_match_target(journal_id)
+        if target is None:
             raise NotFoundError("Journal not found")
-        if journal.status != JournalStatus.POSTED:
-            raise ValidationError("Journal is not posted")
-        if not any(jl.account_id == bank_import.account_id for jl in journal.lines):
-            raise ValidationError("Journal has no line on this bank account")
+        journal_id, payment_id = target
+        if payment_id is not None:
+            # Payment voiding acquires the payment lock before changing journals.
+            await self._match_payment(line, payment_id)
 
-        async with unit_of_work(self.db):
-            line.matched_journal_id = journal.id
-            await self.crud.commit_refresh(line)
+        if not await self.line_crud.lock_eligible_journal_side(
+            journal_id, bank_import.account_id, line.amount_zar
+        ):
+            raise ValidationError("Journal has no eligible unmatched movement for this bank line")
+        if payment_id is None:
+            line.matched_journal_id = journal_id
 
     async def _resolve_bank_account(self, account_id: Optional[uuid.UUID]) -> Account:
         if account_id is None:
@@ -357,6 +384,7 @@ class BankImportService:
         matched_payment_number = None
         if line.matched_payment is not None:
             matched_payment_number = line.matched_payment.payment_number
+        matched_journal = line.matched_journal if line.matched_journal_id else None
 
         suggested = await self._suggest_payment(line)
         rule = await self._suggest_rule(line, rules)
@@ -371,6 +399,7 @@ class BankImportService:
             matched_payment_id=line.matched_payment_id,
             matched_journal_id=line.matched_journal_id,
             matched_payment_number=matched_payment_number,
+            matched_journal_number=matched_journal.journal_number if matched_journal else None,
             suggested_payment_id=suggested.id if suggested else None,
             suggested_payment_number=suggested.payment_number if suggested else None,
             suggested_rule_id=rule.id if rule else None,
