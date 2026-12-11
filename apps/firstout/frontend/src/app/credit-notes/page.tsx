@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/dates";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import { ServerSearchComboBox } from "@/components/server-search-combo-box";
@@ -176,7 +177,7 @@ export default function CreditNotesPage() {
     invoice_id: entry.invoice_id,
     credit_note_number: entry.credit_note_number,
     invoice_number: entry.invoice_number,
-    issue_date: entry.issue_date,
+    issue_date: formatDate(entry.issue_date),
     reason: entry.reason?.trim() || "—",
     subtotal_ex_vat: formatZarAmount(entry.subtotal_ex_vat),
     vat_amount: formatZarAmount(entry.vat_amount),

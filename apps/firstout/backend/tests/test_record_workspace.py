@@ -189,7 +189,7 @@ def test_short_dedicated_signing_key_is_rejected():
         Settings(_env_file=None, record_workspace_signing_key="too-short")
 
 
-async def test_timestamps_sort_by_time_and_filter_by_day(owner_client, async_db):
+async def test_timestamps_sort_by_time_and_filter_by_shop_day(owner_client, async_db):
     day = datetime.datetime(2026, 11, 30)
     # Ascending ids run morning, afternoon, midday: a day-only sort key would tie and fall back
     # to id order, so only a full-time sort gives afternoon, midday, morning.
@@ -203,7 +203,11 @@ async def test_timestamps_sort_by_time_and_filter_by_day(owner_client, async_db)
             )
             for index, (name, hour) in enumerate(hours.items())
         ]
-        + [Customer(name="Same day sort yesterday", updated_at=day - datetime.timedelta(hours=1))]
+        + [
+            Customer(
+                name="Same day sort after midnight", updated_at=day - datetime.timedelta(hours=1)
+            )
+        ]
     )
     await async_db.flush()
     newest = await query(
@@ -213,14 +217,14 @@ async def test_timestamps_sort_by_time_and_filter_by_day(owner_client, async_db)
         "Same day sort afternoon",
         "Same day sort midday",
         "Same day sort morning",
-        "Same day sort yesterday",
+        "Same day sort after midnight",
     ]
     on_the_day = await query(
         owner_client,
         q="Same day sort",
         filters=[{"field": "updated_at", "operator": "eq", "value": "2026-11-30"}],
     )
-    assert on_the_day["total"] == 3
+    assert on_the_day["total"] == 4
     # Aware timestamps compare in UTC: 00:30+02:00 on the 1st is 22:30 UTC on the 30th.
     late_utc = datetime.datetime(2026, 11, 30, 23, 30, tzinfo=datetime.timezone.utc)
     early_sast = datetime.datetime(

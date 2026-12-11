@@ -13,6 +13,7 @@ from fastapi.responses import Response
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.crud.location import LocationCRUD
 from app.crud.proforma import ProformaCRUD
 from app.crud.purchase_order import PurchaseOrderCRUD, SkuStockCRUD
@@ -518,7 +519,7 @@ class PurchaseOrderService:
         )
 
     async def receive(self, data: ReceiveRequest, user_id: uuid.UUID) -> PurchaseOrderResponse:
-        await assert_date_postable(self.db, datetime.date.today())
+        await assert_date_postable(self.db, shop_today())
         await StocktakeService(self.db).assert_location_unlocked(data.location_id)
         po = await self._get_po_or_404(data.purchase_order_id)
         assert_operational_document(po)

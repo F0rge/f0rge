@@ -28,7 +28,7 @@ import {
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { queryKeys, referenceQueries } from "@/lib/queries";
-import { localIsoDate } from "@/lib/dates";
+import { formatDate, localIsoDate } from "@/lib/dates";
 import { workspaceIdentity } from "@/lib/record-workspace";
 import { RecordWorkspace, RecordDetails, RecordDetail, type RecordWorkspaceAdapter } from "@/components/record-workspace";
 
@@ -45,7 +45,7 @@ const emptyLine = (): InvoiceLineForm => ({
 });
 
 function defaultDayOfMonth(): number {
-  return Math.min(new Date().getDate(), 28);
+  return Math.min(Number(localIsoDate().slice(-2)), 28);
 }
 
 export default function RepeatingInvoicesPage() {
@@ -231,7 +231,7 @@ function RepeatingInvoicesContent() {
           columns: [
             { key: "name", label: "Schedule / customer", render: (item) => item.name || "Unnamed schedule" },
             { key: "day_of_month", label: "Day of month", render: (item) => item.day_of_month, numeric: true },
-            { key: "next_date", label: "Next invoice", render: (item) => item.next_date },
+            { key: "next_date", label: "Next invoice", render: (item) => formatDate(item.next_date) },
           ],
           filters: [
             { key: "name", label: "Schedule name", type: "text" },
@@ -253,7 +253,7 @@ function RepeatingInvoicesContent() {
             <RecordDetail label="Customer">{customerNameById.get(item.customer_id) ?? item.customer_id}</RecordDetail>
             <RecordDetail label="Status">{item.is_active ? "Active" : "Paused"}</RecordDetail>
             <RecordDetail label="Day of month">{item.day_of_month}</RecordDetail>
-            <RecordDetail label="Next invoice">{item.next_date}</RecordDetail>
+            <RecordDetail label="Next invoice">{formatDate(item.next_date)}</RecordDetail>
           </RecordDetails>
           <div><h3 className="cds--type-heading-compact-01">Invoice lines</h3><ul>{item.lines.map((line) => <li key={line.id}>{line.description} × {line.qty} · {formatZarCents(line.unit_ex_vat)} ex VAT</li>)}</ul></div>
           {archivedCustomerIds.has(item.customer_id) ? <Button kind="ghost" href={`/customers/${item.customer_id}`}>Open archived customer</Button> :

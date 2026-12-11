@@ -1,4 +1,4 @@
-import { localIsoDate } from "./dates";
+import { addIsoDays } from "./dates";
 
 /** Default due date for a statement sale: issue date + customer terms, else team terms. */
 export function statementDueDate(
@@ -7,6 +7,5 @@ export function statementDueDate(
   teamTermsDays: number | undefined,
 ): string {
   const days = customerTermsDays ?? teamTermsDays ?? 30;
-  const [year, month, day] = issueDate.split("-").map(Number);
-  return localIsoDate(new Date(year, month - 1, day + days));
+  return addIsoDays(issueDate, days);
 }

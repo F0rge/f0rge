@@ -34,15 +34,6 @@ export const DELIVERY_STATUS_TAGS: Record<DeliveryStatus, StatusTag> = {
   cancelled: "gray",
 };
 
-export function formatDateTime(iso: string | null | undefined): string {
-  return iso ? new Date(iso).toLocaleString("en-ZA") : "—";
-}
-
-/** A date-only value (YYYY-MM-DD) in the local calendar, not shifted by the time zone. */
-export function formatDate(iso: string | null | undefined): string {
-  return iso ? new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString("en-ZA") : "—";
-}
-
 /** What a transfer offers this user. The server checks each action again. */
 export function transferActions(transfer: Pick<Transfer, "status">, user: PermissionHolder) {
   const { status } = transfer;

@@ -9,6 +9,7 @@ from fastapi.responses import Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.crud.books_period import BooksPeriodCRUD
 from app.crud.vat201_period import Vat201PeriodCRUD
 from app.models.books_period import BooksPeriod, BooksPeriodStatus
@@ -227,7 +228,7 @@ class Vat201PeriodService:
 
     @staticmethod
     def _exposed_status(period: Vat201Period) -> Vat201PeriodStatus:
-        if period.status == Vat201PeriodStatus.DRAFT and datetime.date.today() > period.period_to:
+        if period.status == Vat201PeriodStatus.DRAFT and shop_today() > period.period_to:
             return Vat201PeriodStatus.DUE
         return period.status
 

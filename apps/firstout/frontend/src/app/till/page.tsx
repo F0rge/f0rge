@@ -70,7 +70,7 @@ import styles from "@/components/cart-editor.module.css";
 import { TillLoading } from "./loading-layout";
 import { HeldSalesWorkspace, useHeldSales } from "./held-sales-workspace";
 import { TillPickList } from "./till-pick-list";
-import { localIsoDate } from "@/lib/dates";
+import { formatDate, localIsoDate } from "@/lib/dates";
 import { statementDueDate } from "@/lib/till-statement";
 import { rememberedColleague } from "@/lib/sales-staff";
 import { anyLineBlocked, formatDiscount, mayBePriced } from "@/lib/sale-preview";
@@ -1811,7 +1811,7 @@ function TillWorkspace() {
                     On statement
                   </Tag>{" "}
                   {formatZarAmount(lastSale.total_inc_vat)} owing
-                  {lastSale.due_date ? `, due ${lastSale.due_date}` : ""}
+                  {lastSale.due_date ? `, due ${formatDate(lastSale.due_date)}` : ""}
                 </p>
               )}
             </div>

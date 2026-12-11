@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.shop_dates import shop_date, shop_today
 from app.crud.customer import CustomerCRUD
 from app.services.party_archive import assert_customer_active
 from app.services.sellability import assert_sku_sellable
@@ -124,7 +125,7 @@ class QuotesService:
             notes=data.notes,
             internal_note=data.internal_note,
             valid_until=data.valid_until
-            or datetime.date.today() + datetime.timedelta(days=QUOTE_VALID_DAYS),
+            or shop_today() + datetime.timedelta(days=QUOTE_VALID_DAYS),
             sales_staff_id=data.sales_staff_id,
             prices_include_vat=shows_prices_including_vat(customer),
             created_by_user_id=user_id,
@@ -307,7 +308,7 @@ class QuotesService:
         return DocumentData(
             kind="quote",
             number=quote.quote_number,
-            issue_date=quote.created_at.date().isoformat(),
+            issue_date=shop_date(quote.created_at).isoformat(),
             details=[("Valid until", quote.valid_until.isoformat())] if quote.valid_until else [],
             served_by=await SalesStaffService(self.db).served_by(quote.sales_staff_id),
             party=DocumentParty(
@@ -475,7 +476,7 @@ class QuotesService:
     async def _items(self, quotes: list[Quote]) -> list[QuoteListItem]:
         staff, invoices = await self._labels(quotes)
         orders = await self._sales_orders(quotes)
-        today = datetime.date.today()
+        today = shop_today()
         return [self._to_list_item(quote, staff, invoices, today, orders) for quote in quotes]
 
     def _to_list_item(
@@ -502,7 +503,7 @@ class QuotesService:
             sales_staff_id=quote.sales_staff_id,
             sales_staff_name=staff.get(quote.sales_staff_id) if quote.sales_staff_id else None,
             valid_until=quote.valid_until,
-            issue_date=quote.created_at.date(),
+            issue_date=shop_date(quote.created_at),
             converted_invoice_id=quote.converted_invoice_id,
             converted_invoice_number=invoices.get(quote.converted_invoice_id)
             if quote.converted_invoice_id
@@ -538,7 +539,7 @@ class QuotesService:
             internal_note=quote.internal_note,
             sales_staff_id=quote.sales_staff_id,
             valid_until=quote.valid_until,
-            issue_date=quote.created_at.date(),
+            issue_date=shop_date(quote.created_at),
             converted_invoice_id=quote.converted_invoice_id,
             converted_invoice_number=invoices.get(quote.converted_invoice_id)
             if quote.converted_invoice_id

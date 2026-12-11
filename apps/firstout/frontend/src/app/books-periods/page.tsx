@@ -1,6 +1,7 @@
 // Superdesign skipped — implemented Carbon from /vat201 lock/reopen pattern (CLI available).
 "use client";
 
+import { calendarIsoDate, formatDate, localIsoDate } from "@/lib/dates";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import {
@@ -51,18 +52,9 @@ type PeriodRow = {
   actions: string;
 };
 
-function pad2(value: number): string {
-  return String(value).padStart(2, "0");
-}
-
 function defaultMonthRange(): { from: string; to: string } {
-  const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth(), 1);
-  const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-  return {
-    from: `${start.getFullYear()}-${pad2(start.getMonth() + 1)}-01`,
-    to: `${end.getFullYear()}-${pad2(end.getMonth() + 1)}-${pad2(end.getDate())}`,
-  };
+  const [year, month] = localIsoDate().split("-").map(Number);
+  return { from: calendarIsoDate(year, month - 1, 1), to: calendarIsoDate(year, month, 0) };
 }
 
 function statusLabel(status: BooksPeriodStatus): string {
@@ -106,8 +98,8 @@ export default function BooksPeriodsPage() {
     () =>
       periods.map((period) => ({
         id: period.id,
-        period_from: period.period_from,
-        period_to: period.period_to,
+        period_from: formatDate(period.period_from),
+        period_to: formatDate(period.period_to),
         status: statusLabel(period.status),
         actions: period.id,
       })),

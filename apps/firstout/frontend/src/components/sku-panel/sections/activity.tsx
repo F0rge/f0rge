@@ -1,10 +1,11 @@
 "use client";
 
+import { formatDate } from "@/lib/dates";
 import { CostAuditPanel } from "@/components/cost-audit-panel";
 import { canViewCostAudit } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatZarCents } from "@/lib/money";
-import { formatDay, sectionSummary } from "@/lib/sku-summary";
+import { sectionSummary } from "@/lib/sku-summary";
 import { SkuSectionFrame, useSkuSection, type SkuSectionProps } from "./section";
 import styles from "../sku-panel.module.css";
 
@@ -38,7 +39,7 @@ export function ActivitySection({ overview }: SkuSectionProps) {
                   ].filter(Boolean).join(" · ")}
                 </small>
               </span>
-              <span className={styles.help}>{formatDay(row.created_at)}</span>
+              <span className={styles.help}>{formatDate(row.created_at)}</span>
             </li>
           ))}
         </ul>

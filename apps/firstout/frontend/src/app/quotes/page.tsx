@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/dates";
 import { Button, Stack, Tag } from "@carbon/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
@@ -69,8 +70,8 @@ function QuotesContent() {
     columns: [
       { key: "quote_number", label: "Reference", sortable: true, render: (item) => item.quote_number },
       { key: "customer_name", label: "Customer", sortable: true, render: (item) => item.customer_name },
-      { key: "issue_date", label: "Issue date", sortable: true, render: (item) => item.issue_date },
-      { key: "valid_until", label: "Valid until", sortable: true, render: (item) => item.valid_until ?? "—" },
+      { key: "issue_date", label: "Issue date", sortable: true, render: (item) => formatDate(item.issue_date) },
+      { key: "valid_until", label: "Valid until", sortable: true, render: (item) => formatDate(item.valid_until) },
       { key: "sales_staff_name", label: "Sales colleague", sortable: true, render: (item) => item.sales_staff_name ?? "—" },
       { key: "item_count", label: "Items", numeric: true, sortable: true, render: (item) => item.item_count },
       {
@@ -120,8 +121,8 @@ function QuotesContent() {
               <RecordDetails>
                 <RecordDetail label="Status"><Tag size="sm" type={state.tag}>{state.label}</Tag></RecordDetail>
                 <RecordDetail label="Customer">{item.customer_name}</RecordDetail>
-                <RecordDetail label="Issue date">{item.issue_date}</RecordDetail>
-                <RecordDetail label="Valid until">{item.valid_until ?? "—"}</RecordDetail>
+                <RecordDetail label="Issue date">{formatDate(item.issue_date)}</RecordDetail>
+                <RecordDetail label="Valid until">{formatDate(item.valid_until)}</RecordDetail>
                 <RecordDetail label="Sales colleague">{item.sales_staff_name ?? "—"}</RecordDetail>
                 <RecordDetail label="Items">{item.items_label}</RecordDetail>
                 <RecordDetail label="Total incl. VAT">{formatZarAmount(item.total_inc_vat)}</RecordDetail>

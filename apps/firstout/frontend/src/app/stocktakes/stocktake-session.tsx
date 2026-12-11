@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDateTime } from "@/lib/dates";
 import { Button, InlineNotification, Select, SelectItem, Stack, TextInput } from "@carbon/react";
 import { Checkmark } from "@carbon/icons-react";
 import Link from "next/link";
@@ -28,10 +29,6 @@ type StocktakeSessionProps = {
 };
 
 type LineFilter = "all" | "uncounted" | "variance";
-
-function formatDateTime(iso: string): string {
-  return new Date(iso).toLocaleString("en-ZA");
-}
 
 function draftsFromLines(lines: StocktakeLine[]): Record<string, DraftQty> {
   const next: Record<string, DraftQty> = {};

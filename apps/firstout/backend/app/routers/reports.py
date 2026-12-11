@@ -7,6 +7,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 
+from app.shop_dates import shop_today
 from app.dependencies.auth import (
     get_current_user_id,
     get_reports_service,
@@ -157,7 +158,7 @@ async def stock_valuation_csv(
 ):
     report = await service.stock_valuation()
     content = build_stock_valuation_csv(report)
-    filename = f"stock-valuation-{datetime.date.today().isoformat()}.csv"
+    filename = f"stock-valuation-{shop_today().isoformat()}.csv"
     return Response(
         content=content,
         media_type="text/csv",
@@ -180,7 +181,7 @@ async def aged_stock_csv(
 ):
     report = await service.aged_stock()
     content = build_aged_stock_csv(report)
-    filename = f"aged-stock-{datetime.date.today().isoformat()}.csv"
+    filename = f"aged-stock-{shop_today().isoformat()}.csv"
     return Response(
         content=content,
         media_type="text/csv",
@@ -257,7 +258,7 @@ async def supplier_lead_times_csv(
 ):
     report = await service.supplier_lead_times()
     content = build_supplier_lead_times_csv(report)
-    filename = f"supplier-lead-times-{datetime.date.today().isoformat()}.csv"
+    filename = f"supplier-lead-times-{shop_today().isoformat()}.csv"
     return Response(
         content=content,
         media_type="text/csv",
@@ -280,7 +281,7 @@ async def sku_lead_times_csv(
 ):
     report = await service.sku_lead_times()
     content = build_sku_lead_times_csv(report)
-    filename = f"sku-lead-times-{datetime.date.today().isoformat()}.csv"
+    filename = f"sku-lead-times-{shop_today().isoformat()}.csv"
     return Response(
         content=content,
         media_type="text/csv",

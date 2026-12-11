@@ -1,5 +1,6 @@
 "use client";
 
+import { calendarIsoDate, formatDate, localIsoDate } from "@/lib/dates";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import {
@@ -62,18 +63,9 @@ type PeriodRow = {
   status: string;
 };
 
-function pad2(value: number): string {
-  return String(value).padStart(2, "0");
-}
-
 function defaultBimonthly(): { from: string; to: string } {
-  const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth() - 2, 1);
-  const end = new Date(start.getFullYear(), start.getMonth() + 2, 0);
-  return {
-    from: `${start.getFullYear()}-${pad2(start.getMonth() + 1)}-01`,
-    to: `${end.getFullYear()}-${pad2(end.getMonth() + 1)}-${pad2(end.getDate())}`,
-  };
+  const [year, month] = localIsoDate().split("-").map(Number);
+  return { from: calendarIsoDate(year, month - 3, 1), to: calendarIsoDate(year, month - 1, 0) };
 }
 
 function statusLabel(status: Vat201PeriodStatus): string {
@@ -142,7 +134,7 @@ function DraftWorksheet({ draft }: { draft: Vat201Draft }) {
         </Table>
       </TableContainer>
       <p className="cds--type-body-01">
-        Period: {draft.period_from} to {draft.period_to} — {draft.invoice_count} invoice(s),{" "}
+        Period: {formatDate(draft.period_from)} to {formatDate(draft.period_to)} — {draft.invoice_count} invoice(s),{" "}
         {draft.credit_note_count} credit note(s).
       </p>
     </Stack>
@@ -180,8 +172,8 @@ export default function Vat201Page() {
     () =>
       periods.map((period) => ({
         id: period.id,
-        period_from: period.period_from,
-        period_to: period.period_to,
+        period_from: formatDate(period.period_from),
+        period_to: formatDate(period.period_to),
         status: statusLabel(period.status),
       })),
     [periods],

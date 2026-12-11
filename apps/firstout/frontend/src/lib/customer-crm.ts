@@ -1,12 +1,5 @@
 import { formatZarAmount, type CustomerCrm } from "@/lib/api";
 
-export function formatIsoDate(iso: string | null | undefined): string {
-  if (!iso) {
-    return "—";
-  }
-  return new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString("en-ZA");
-}
-
 export function overdueBadgeLabel(customer: CustomerCrm): string {
   return `${customer.overdue_invoices_count} · ${formatZarAmount(customer.overdue_invoices_zar)}`;
 }

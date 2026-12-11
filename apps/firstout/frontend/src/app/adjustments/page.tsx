@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDateTime } from "@/lib/dates";
 import { PageLoading } from "@/components/page-loading";
 import {
   Button,
@@ -45,13 +46,6 @@ import { PREFILL_SKU_PARAM } from "@/lib/sku-panel";
 
 import { AdjustmentDraft } from "./adjustment-draft";
 import { AdjustmentView } from "./adjustment-view";
-
-function formatDateTime(iso: string | undefined | null): string {
-  if (!iso) {
-    return "—";
-  }
-  return new Date(iso).toLocaleString("en-ZA");
-}
 
 function withLines(entry: Adjustment | AdjustmentSummary): Adjustment {
   return { ...entry, lines: entry.lines ?? [] };

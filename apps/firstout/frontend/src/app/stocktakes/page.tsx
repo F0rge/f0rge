@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDateTime } from "@/lib/dates";
 import { PageLoading } from "@/components/page-loading";
 import {
   Button,
@@ -35,13 +36,6 @@ import { useAuth } from "@/lib/auth";
 import { useCategories } from "@/components/catalogue-lists/hooks";
 
 import { StocktakeSession } from "./stocktake-session";
-
-function formatDateTime(iso: string | null): string {
-  if (!iso) {
-    return "—";
-  }
-  return new Date(iso).toLocaleString("en-ZA");
-}
 
 export default function StocktakesPage() {
   const { user } = useAuth();

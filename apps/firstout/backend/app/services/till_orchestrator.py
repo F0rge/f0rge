@@ -9,6 +9,7 @@ from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.crud.customer import CustomerCRUD
 from app.crud.location import LocationCRUD
 from app.services.sales_staff import SalesStaffService
@@ -249,7 +250,7 @@ class TillOrchestrator:
                 user_id=user_id,
             )
             await self.credit.assert_not_held(customer, credit_override=data.credit_override)
-        sale_date = datetime.date.today()
+        sale_date = shop_today(started)
         if data.due_date is not None and data.due_date < sale_date:
             raise ValidationError("Due date cannot be before the issue date")
 

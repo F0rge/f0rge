@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/dates";
 import { Button, InlineNotification, Modal, Stack, Tag, TextInput } from "@carbon/react";
 import { Checkmark, Close, Copy, Download, Purchase, Send, TrashCan, View } from "@carbon/icons-react";
 import { useRouter } from "next/navigation";
@@ -285,7 +286,7 @@ function QuoteForm({
             {dirty && <Tag type="warm-gray">Unsaved changes</Tag>}
           </h1>
           <p className="cds--type-body-01">
-            {quote ? `${quote.customer_name} · issued ${quote.issue_date}` : "Build the quote like a till sale."}
+            {quote ? `${quote.customer_name} · issued ${formatDate(quote.issue_date)}` : "Build the quote like a till sale."}
           </p>
         </div>
         <div className="firstout-catalogue-actions">

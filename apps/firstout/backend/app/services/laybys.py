@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import datetime
 import uuid
 from decimal import Decimal
 from typing import Optional
@@ -8,6 +7,7 @@ from typing import Optional
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.crud.customer import CustomerCRUD
 from app.services.party_archive import require_active_customer
 from app.services.sellability import assert_sku_sellable
@@ -138,7 +138,7 @@ class LaybysService:
         if data.deposit_amount > priced.total_inc_vat:
             raise ValidationError("Deposit cannot exceed layby total")
 
-        paid_on = datetime.date.today()
+        paid_on = shop_today()
         layby = Layby(
             layby_number="",
             customer_id=data.customer_id,
@@ -197,7 +197,7 @@ class LaybysService:
         if new_total_paid > layby.total_inc_vat:
             raise ValidationError("Payment would exceed layby total")
 
-        paid_on = datetime.date.today()
+        paid_on = shop_today()
         payment = LaybyPayment(
             layby_id=layby.id,
             amount=data.amount,
@@ -219,7 +219,7 @@ class LaybysService:
         if not layby.hold_stock:
             await self.stocktakes.assert_location_unlocked(layby.location_id)
 
-        issue_date = datetime.date.today()
+        issue_date = shop_today()
 
         invoice_line_models: list[InvoiceLine] = []
         total_inc = Decimal(0)

@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/dates";
 import { ArrowRight, UserFollow } from "@carbon/icons-react";
 import {
   Button, DataTableSkeleton, InlineNotification, Modal, OverflowMenu, OverflowMenuItem, SkeletonText, Stack,
@@ -225,7 +226,7 @@ function SalesStaffScreen() {
                       <Tag size="sm" type={person.is_active ? "green" : "gray"}>{person.is_active ? "Active" : "Inactive"}</Tag>
                     </TableCell>
                     <TableCell>{report ? zar(monthSales(person.id) ?? 0) : "—"}</TableCell>
-                    <TableCell>{person.created_at.slice(0, 10)}</TableCell>
+                    <TableCell>{formatDate(person.created_at)}</TableCell>
                     <TableCell>
                       <OverflowMenu aria-label={"Actions for " + person.name} iconDescription={"Actions for " + person.name} flipped size="sm">
                         <OverflowMenuItem itemText="Edit" onClick={() => setEditing(person)} />

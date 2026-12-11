@@ -8,6 +8,8 @@ from typing import NamedTuple, Optional
 
 from f0rge_core.exceptions import ValidationError
 
+from app.shop_dates import shop_today
+
 
 A_THRESHOLD = Decimal("0.80")
 B_THRESHOLD = Decimal("0.95")
@@ -59,7 +61,7 @@ class AbcReportResult(NamedTuple):
 def default_report_date_range(
     today: Optional[datetime.date] = None,
 ) -> tuple[datetime.date, datetime.date]:
-    end = today or datetime.date.today()
+    end = today or shop_today()
     year = end.year
     month = end.month - 12
     while month <= 0:

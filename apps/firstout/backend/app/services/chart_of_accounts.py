@@ -7,6 +7,7 @@ from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.crud.account import AccountCRUD
 from app.crud.category_account_map import CategoryAccountMapCRUD
 from app.models.account import Account, AccountType, default_tax_treatment
@@ -220,7 +221,7 @@ class LedgerPostingService:
         if total_debit != total_credit:
             raise ValidationError("Journal entry must balance")
 
-        entry_date = entry_date or datetime.date.today()
+        entry_date = entry_date or shop_today()
         await assert_date_postable(self.db, entry_date)
 
         entry = JournalEntry(

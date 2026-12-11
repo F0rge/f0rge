@@ -1,6 +1,7 @@
 /** Plain-language lines the SKU panel, full view and search preview show. Pure, so they are tested. */
 
 import { formatZarCents } from "./money";
+import { formatDate } from "./dates";
 import type { components } from "./generated/api-schema";
 
 type Schema = components["schemas"];
@@ -104,13 +105,8 @@ export function shopReadiness(sku: Sku, shopSection: string | null | undefined):
 export function nextArrivalText(arrival: Overview["stock"]["next_arrival"]): string {
   if (!arrival) return "Nothing on order";
   const status = { open: "open", on_water: "on the water", landed: "landed" }[arrival.status];
-  const when = arrival.expected_on ? `, expected ${formatDay(arrival.expected_on)}` : "";
+  const when = arrival.expected_on ? `, expected ${formatDate(arrival.expected_on)}` : "";
   return `${arrival.po_number} (${status}), ${formatCount(arrival.qty)}${when}`;
-}
-
-export function formatDay(iso: string): string {
-  const date = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: "numeric" });
 }
 
 /** The one-line summary a collapsed panel group shows. */
@@ -152,7 +148,7 @@ export function sectionSummary(id: SkuSectionId, overview: Overview, extra: { sh
         : "Not a kit";
     case "activity": {
       const last = overview.activity[0];
-      return last ? `Last: ${formatDay(last.created_at)}, ${last.source_label.toLowerCase()}` : "No activity recorded";
+      return last ? `Last: ${formatDate(last.created_at)}, ${last.source_label.toLowerCase()}` : "No activity recorded";
     }
   }
 }

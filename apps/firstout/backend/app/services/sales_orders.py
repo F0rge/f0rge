@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import datetime
 import uuid
 from collections.abc import Awaitable, Callable
 from decimal import Decimal
@@ -9,6 +8,7 @@ from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
+from app.shop_dates import shop_today
 from app.crud.customer import CustomerCRUD
 from app.services.party_archive import assert_customer_active
 from app.services.sellability import assert_sku_sellable
@@ -412,7 +412,7 @@ class SalesOrdersService:
         tax_snapshot = await self._storefront_tax_snapshot(order)
         if tax_snapshot is not None:
             stock_source = UnitCostAuditSource.STOREFRONT
-        issue_date = datetime.date.today()
+        issue_date = shop_today()
 
         invoice_line_models: list[InvoiceLine] = []
         subtotal = Decimal(0)
@@ -609,7 +609,7 @@ class SalesOrdersService:
     ) -> None:
         if data.amount > (order.total_inc_vat - order.amount_paid):
             raise ValidationError("Deposit cannot exceed remaining balance")
-        paid_on = datetime.date.today()
+        paid_on = shop_today()
         payment = SalesOrderPayment(
             sales_order_id=order.id,
             amount=data.amount,

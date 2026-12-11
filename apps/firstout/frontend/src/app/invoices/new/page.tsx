@@ -39,7 +39,7 @@ import { quantityRuleRefusal, type QuantityRuleRefusal } from "@/lib/sale-quanti
 import { referenceQueries, useSaleReference } from "@/lib/queries";
 import { rememberedColleague } from "@/lib/sales-staff";
 import { alignPreviewLines, anyLineBlocked, mayBePriced } from "@/lib/sale-preview";
-import { localIsoDate } from "@/lib/dates";
+import { addIsoDays, localIsoDate } from "@/lib/dates";
 
 type Loaded = {
   skus: Sku[];
@@ -50,11 +50,6 @@ type Loaded = {
 
 /** A line for a service or item that isn't in the catalogue. */
 type FreeLine = { key: string; description: string; qty: number; unitExVat: string };
-
-function addDays(iso: string, days: number): string {
-  const [year, month, day] = iso.split("-").map(Number);
-  return localIsoDate(new Date(year, month - 1, day + days));
-}
 
 export default function NewInvoicePage() {
   const { user } = useAuth();
@@ -173,7 +168,7 @@ function InvoiceForm({
   }, [customerId, lines, pricingKey]);
 
   const termsDays = selectedCustomer?.payment_terms_days ?? loaded.termsDays;
-  const dueDate = dueOverride || addDays(issueDate, termsDays);
+  const dueDate = dueOverride || addIsoDays(issueDate, termsDays);
   const dueInvalid = dueDate < issueDate;
   const colleagueChosen = !colleagues?.length || colleagues.some((item) => item.id === salesStaffId);
   const missing = [

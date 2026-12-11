@@ -46,7 +46,7 @@ import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { partialPaymentError } from "@/lib/payment-status";
 import { workspaceIdentity } from "@/lib/record-workspace";
-import { localIsoDate } from "@/lib/dates";
+import { formatDate, localIsoDate } from "@/lib/dates";
 
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -86,7 +86,7 @@ const adapter = {
     { key: "currency", label: "Currency", render: (item) => item.currency },
     { key: "amount_zar", label: "ZAR", numeric: true, sortable: true, render: (item) => formatZarAmount(item.amount_zar) },
     { key: "fx_gain_loss_zar", label: "FX gain/loss", numeric: true, render: (item) => formatFxGainLoss(item.fx_gain_loss_zar) },
-    { key: "paid_on", label: "Paid on", sortable: true, render: (item) => item.paid_on },
+    { key: "paid_on", label: "Paid on", sortable: true, render: (item) => formatDate(item.paid_on) },
     { key: "tender", label: "Method", render: (item) => paymentMethodLabel(item.tender) },
     { key: "reference", label: "Reference", render: (item) => item.reference ?? "—" },
     { key: "is_reconciled", label: "Reconciled", render: (item) => <PaymentStatusTag payment={item} /> },
@@ -208,7 +208,7 @@ function PaymentsContent() {
                 <InlineNotification
                   kind="warning"
                   title="Voided"
-                  subtitle={`${item.voided_at?.slice(0, 10) ?? ""}. ${item.void_reason ?? ""}`}
+                  subtitle={`${item.voided_at ? formatDate(item.voided_at) : ""}. ${item.void_reason ?? ""}`}
                   hideCloseButton
                   lowContrast
                 />
@@ -219,7 +219,7 @@ function PaymentsContent() {
                 </RecordDetail>
                 <RecordDetail label={item.direction === "in" ? "Customer" : "Supplier"}>{item.party_name}</RecordDetail>
                 <RecordDetail label="Against"><AgainstLink payment={item} /></RecordDetail>
-                <RecordDetail label="Paid on">{item.paid_on}</RecordDetail>
+                <RecordDetail label="Paid on">{formatDate(item.paid_on)}</RecordDetail>
                 <RecordDetail label="Method">{paymentMethodLabel(item.tender)}</RecordDetail>
                 <RecordDetail label="Reference">{item.reference}</RecordDetail>
                 <RecordDetail label="Amount">

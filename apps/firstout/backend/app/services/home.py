@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.shop_dates import shop_today
 from app.models.bank_import import BankImportLine
 from app.models.inventory import LocationStock, SkuStock
 from app.models.layby import Layby, LaybyStatus
@@ -184,7 +185,7 @@ class HomeService:
         return int(result.scalar_one())
 
     async def _count_overdue_laybys(self) -> int:
-        today = datetime.date.today()
+        today = shop_today()
         result = await self.db.execute(
             select(func.count())
             .select_from(Layby)

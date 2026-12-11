@@ -12,6 +12,7 @@ from fastapi import UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.config import settings
 from app.crud.bill import BillCRUD
 from app.crud.location import LocationCRUD
@@ -134,7 +135,7 @@ class PlaygroundSeedService:
         if owner is None:
             raise NotFoundError("Owner user not found for playground seed")
 
-        today = datetime.date.today()
+        today = shop_today()
         await self._ensure_transaction()
         supplier_service = SupplierService(self.db)
         sku_service = SkuService(self.db)
@@ -370,7 +371,7 @@ class PlaygroundSeedService:
 
         kramerville = await self._location_by_name(LocationSeedService.SEED_ROWS[0][0])
         bedfordview = await self._location_by_name(LocationSeedService.SEED_ROWS[1][0])
-        today = datetime.date.today()
+        today = shop_today()
 
         await self._ensure_transaction()
         sku_service = SkuService(self.db)
@@ -640,7 +641,7 @@ class PlaygroundSeedService:
 
         kramerville = await self._location_by_name(LocationSeedService.SEED_ROWS[0][0])
         bedfordview = await self._location_by_name(LocationSeedService.SEED_ROWS[1][0])
-        today = datetime.date.today()
+        today = shop_today()
 
         await self._ensure_transaction()
         sku_service = SkuService(self.db)

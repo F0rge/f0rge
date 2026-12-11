@@ -7,6 +7,7 @@ from typing import Optional
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.crud.location import LocationCRUD
 from app.crud.sku import SkuCRUD
 from app.crud.transfer import TransferCRUD
@@ -131,7 +132,7 @@ class TransferService:
             return await self.stage_dispatch(transfer_id, user_id)
 
     async def stage_dispatch(self, transfer_id: uuid.UUID, user_id: uuid.UUID) -> TransferResponse:
-        await assert_date_postable(self.db, datetime.date.today())
+        await assert_date_postable(self.db, shop_today())
         transfer = await self._get_or_404(transfer_id, for_update=True)
         if transfer.status != TransferStatus.DRAFT:
             raise ConflictError("Transfer is not a draft")
@@ -182,7 +183,7 @@ class TransferService:
     async def stage_receipt(
         self, transfer_id: uuid.UUID, data: TransferReceive, user_id: uuid.UUID
     ) -> TransferResponse:
-        await assert_date_postable(self.db, datetime.date.today())
+        await assert_date_postable(self.db, shop_today())
         transfer = await self._get_or_404(transfer_id, for_update=True)
         if transfer.status != TransferStatus.IN_TRANSIT:
             raise ConflictError("Transfer is not in transit")

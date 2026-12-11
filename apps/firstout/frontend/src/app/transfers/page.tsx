@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDateTime } from "@/lib/dates";
 import {
   Button,
   InlineNotification,
@@ -40,7 +41,7 @@ import { useAuth } from "@/lib/auth";
 import { formatQuantity } from "@/lib/quantity";
 import { referenceQueries } from "@/lib/queries";
 import { workspaceIdentity } from "@/lib/record-workspace";
-import { TRANSFER_STATUS_TAGS, formatDateTime, fullQtyReceivePayload, recordSearch, transferActions } from "@/lib/warehouse";
+import { TRANSFER_STATUS_TAGS, fullQtyReceivePayload, recordSearch, transferActions } from "@/lib/warehouse";
 import { NewTransferModal } from "./new-transfer-modal";
 
 const DEFAULT_SORT = "-updated_at";

@@ -4,10 +4,15 @@ from __future__ import annotations
 
 from tests.conftest import authenticate_as
 
+import datetime
 from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
 
 from httpx import AsyncClient
 
+from app.services import till_orchestrator
 from app.services.till_seed import WALK_IN_CUSTOMER_NAME
 from tests.test_purchase_orders import (
     _create_buyer,
@@ -71,6 +76,7 @@ async def _transfer_to_bedfordview(
 async def test_till_cash_sale_decrements_bedfordview_stock(
     async_client: AsyncClient,
     owner_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     data = await _receive_qty_at_location(
         async_client,
@@ -84,6 +90,24 @@ async def test_till_cash_sale_decrements_bedfordview_stock(
     bedford_id = await _transfer_to_bedfordview(async_client, owner_client, sku_id, 2)
 
     till = await _create_till(async_client, owner_client)
+
+    class UTCDate(datetime.date):
+        @classmethod
+        def today(cls) -> datetime.date:
+            return datetime.date(2026, 12, 10)
+
+    class FrozenDateTime(datetime.datetime):
+        @classmethod
+        def now(cls, tz: datetime.tzinfo) -> datetime.datetime:
+            return datetime.datetime(2026, 12, 10, 22, 30, tzinfo=datetime.timezone.utc).astimezone(
+                tz
+            )
+
+    monkeypatch.setattr(
+        till_orchestrator,
+        "datetime",
+        SimpleNamespace(date=UTCDate, datetime=FrozenDateTime, timezone=datetime.timezone),
+    )
     sale = await till.post(
         "/api/v1/till/sales",
         json={
@@ -108,6 +132,7 @@ async def test_till_cash_sale_decrements_bedfordview_stock(
     invoice = await owner_client.get(f"/api/v1/invoices/{body['invoice_id']}")
     assert invoice.status_code == 200
     payload = invoice.json()
+    assert payload["issue_date"] == "2026-12-11"
     assert payload["balance"] == "0.00"
     assert payload["lines"][0]["sku_id"] == sku_id
 

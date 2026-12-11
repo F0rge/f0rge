@@ -8,6 +8,7 @@ from typing import Optional, Union
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.crud.delivery import DeliveryCRUD
 from app.crud.layby import LaybyCRUD
 from app.crud.location import LocationCRUD
@@ -371,7 +372,7 @@ class DeliveriesService:
             delivery, source = await self._lock_for_transition(delivery_id)
             if delivery.status not in (DeliveryStatus.PACKED, DeliveryStatus.LOADED):
                 raise ConflictError("Delivery is not packed")
-            delivery_date = body.delivery_date or datetime.date.today()
+            delivery_date = body.delivery_date or shop_today()
             await self._assert_dispatch_coverage(delivery, source)
             delivery.status = DeliveryStatus.DELIVERED
             delivery.delivery_date = delivery_date

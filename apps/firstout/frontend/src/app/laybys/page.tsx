@@ -63,7 +63,7 @@ import {
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { queryKeys, referenceQueries } from "@/lib/queries";
-import { localIsoDate } from "@/lib/dates";
+import { calendarIsoDate, formatDate, localIsoDate } from "@/lib/dates";
 import { printHtml } from "@/lib/print-html";
 import { anyLineBlocked, mayBePriced } from "@/lib/sale-preview";
 import {
@@ -111,13 +111,8 @@ type LineForm = {
 };
 
 function addMonthsIso(months: number): string {
-  const date = new Date();
-  date.setMonth(date.getMonth() + months);
-  return localIsoDate(date);
-}
-
-function formatDate(iso: string): string {
-  return new Date(`${iso}T00:00:00`).toLocaleDateString("en-ZA");
+  const [year, month, day] = localIsoDate().split("-").map(Number);
+  return calendarIsoDate(year, month - 1 + months, day);
 }
 
 function isOverdue(layby: Pick<LaybyListItem, "status" | "due_date">): boolean {

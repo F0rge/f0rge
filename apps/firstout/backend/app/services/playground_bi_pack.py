@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Optional
 from fastapi import UploadFile
 from sqlalchemy import func, select, update
 
+from app.shop_dates import shop_today
 from app.crud.bill import BillCRUD
 from app.crud.purchase_order import LocationStockCRUD, PurchaseOrderCRUD
 from app.crud.transfer import TransferCRUD
@@ -98,7 +99,7 @@ class PlaygroundBiPack:
 
         kramerville = await self.seed._location_by_name(LocationSeedService.SEED_ROWS[0][0])
         bedfordview = await self.seed._location_by_name(LocationSeedService.SEED_ROWS[1][0])
-        today = datetime.date.today()
+        today = shop_today()
 
         suppliers = await self._ensure_suppliers()
         customers = await self._ensure_customers()

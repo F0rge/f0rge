@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/dates";
 import {
   Button,
   InlineNotification,
@@ -94,7 +95,7 @@ export default function SalesOrderPage() {
             {order.is_archive && <Tag type="warm-gray">Imported history</Tag>}
           </h1>
           <p className="cds--type-body-01">
-            {order.customer_name} · created {order.created_at.slice(0, 10)}
+            {order.customer_name} · created {formatDate(order.created_at)}
             {order.location_name ? ` · ${order.location_name}` : ""}
             {order.quote_id && <> · <a className="cds--link" href={`/quotes/${order.quote_id}`}>From quote</a></>}
           </p>
@@ -210,7 +211,7 @@ export default function SalesOrderPage() {
             <TableBody>
               {order.payments.map((payment) => (
                 <TableRow key={payment.id}>
-                  <TableCell>{payment.paid_on}</TableCell>
+                  <TableCell>{formatDate(payment.paid_on)}</TableCell>
                   <TableCell>{payment.tender === "eft" ? "EFT" : "Cash"}</TableCell>
                   <TableCell>{money(payment.amount)}</TableCell>
                 </TableRow>

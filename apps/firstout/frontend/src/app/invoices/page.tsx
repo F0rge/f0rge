@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/dates";
 import { Button, InlineNotification, Stack, Tag } from "@carbon/react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -73,8 +74,8 @@ function invoicesAdapter(colleagues: readonly SalesStaffOption[]) {
     columns: [
       { key: "invoice_number", label: "Number", sortable: true, render: (item) => item.invoice_number },
       { key: "customer_name", label: "Customer", sortable: true, render: (item) => item.customer_name },
-      { key: "issue_date", label: "Issue date", sortable: true, render: (item) => item.issue_date },
-      { key: "due_date", label: "Due date", sortable: true, render: (item) => item.due_date ?? "—" },
+      { key: "issue_date", label: "Issue date", sortable: true, render: (item) => formatDate(item.issue_date) },
+      { key: "due_date", label: "Due date", sortable: true, render: (item) => formatDate(item.due_date) },
       {
         key: "sales_staff_name",
         label: "Sales colleague",
@@ -136,7 +137,7 @@ function invoicesAdapter(colleagues: readonly SalesStaffOption[]) {
     ],
     lifecycle: { activeLabel: "Active", archivedLabel: "Archived" },
     getTitle: (item) => item.invoice_number,
-    getSubtitle: (item) => [item.customer_name, item.issue_date].join(" · "),
+    getSubtitle: (item) => [item.customer_name, formatDate(item.issue_date)].join(" · "),
   } satisfies RecordWorkspaceAdapter<InvoiceListItem>;
 }
 
@@ -226,8 +227,8 @@ function InvoicesContent() {
             <Stack gap={5}>
               <RecordDetails>
                 <RecordDetail label="Customer">{item.customer_name}</RecordDetail>
-                <RecordDetail label="Issue date">{item.issue_date}</RecordDetail>
-                <RecordDetail label="Due date">{item.due_date}</RecordDetail>
+                <RecordDetail label="Issue date">{formatDate(item.issue_date)}</RecordDetail>
+                <RecordDetail label="Due date">{formatDate(item.due_date)}</RecordDetail>
                 <RecordDetail label="Sales colleague">{item.sales_staff_name}</RecordDetail>
                 <RecordDetail label="Total">{formatZarAmount(item.total_inc_vat)}</RecordDetail>
                 <RecordDetail label="Balance owing">{formatSettlementAmount(item.balance, item.is_archive, formatInvoiceBalance)}</RecordDetail>

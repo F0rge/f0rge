@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDateTime } from "@/lib/dates";
 import {
   Button,
   ComboBox,
@@ -41,7 +42,7 @@ import { useAuth } from "@/lib/auth";
 import { PICK_STATUS_LABELS, pickStatusTagType, type PickStatus } from "@/lib/picks";
 import { referenceQueries } from "@/lib/queries";
 import { workspaceIdentity } from "@/lib/record-workspace";
-import { formatDateTime, pickQty } from "@/lib/warehouse";
+import { pickQty } from "@/lib/warehouse";
 
 const SOURCE_LABELS: Record<WorkspacePickRow["source_type"], string> = {
   till: "Till",

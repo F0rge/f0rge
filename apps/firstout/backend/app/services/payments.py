@@ -9,6 +9,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.crud.bill import BillCRUD
 from app.crud.journal import JournalCRUD
 from app.crud.payment import PaymentCRUD
@@ -355,7 +356,7 @@ class PaymentService:
         return [PaymentOpenDocument.model_validate(document) for document in documents]
 
     async def summary(self) -> PaymentSummary:
-        start = datetime.date.today().replace(day=1)
+        start = shop_today().replace(day=1)
         end = (start + datetime.timedelta(days=32)).replace(day=1)
         month, unreconciled_count, unreconciled_net = await self.crud.summary(start, end)
         received = month.get(PaymentDirection.IN, (0, Decimal(0)))

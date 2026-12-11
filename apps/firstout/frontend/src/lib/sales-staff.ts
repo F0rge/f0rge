@@ -1,3 +1,4 @@
+import { calendarIsoDate, localIsoDate } from "./dates";
 import type { CommissionReport, CommissionRow } from "./api";
 export { formatZarCents as zar } from "./money";
 
@@ -28,13 +29,13 @@ export function commissionBase(
 }
 
 /** YYYY-MM for this month and the eleven before it, newest first. */
+const monthLabel = new Intl.DateTimeFormat("en-ZA", { month: "long", year: "numeric", timeZone: "UTC" });
+
 export function recentMonths(today = new Date()): { value: string; label: string }[] {
+  const [year, month] = localIsoDate(today).split("-").map(Number);
   return Array.from({ length: 12 }, (_, back) => {
-    const date = new Date(today.getFullYear(), today.getMonth() - back, 1);
-    return {
-      value: `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`,
-      label: date.toLocaleDateString("en-ZA", { month: "long", year: "numeric" }),
-    };
+    const date = calendarIsoDate(year, month - 1 - back, 1);
+    return { value: date.slice(0, 7), label: monthLabel.format(new Date(date)) };
   });
 }
 

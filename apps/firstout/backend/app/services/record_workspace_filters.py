@@ -11,6 +11,7 @@ from f0rge_core.exceptions import ValidationError
 from pydantic import BaseModel
 
 from app.schemas.record_workspace import WorkspaceFilter, WorkspaceQuery
+from app.shop_dates import shop_date
 
 
 def revision(row: BaseModel) -> str:
@@ -78,8 +79,10 @@ def scalar(value, kind: str):
                 return False
             raise ValueError
         if kind == "date":
-            if isinstance(value, (datetime.date, datetime.datetime)):
-                return value.isoformat()[:10]
+            if isinstance(value, datetime.datetime):
+                return shop_date(value).isoformat()
+            if isinstance(value, datetime.date):
+                return value.isoformat()
             return datetime.date.fromisoformat(str(value)).isoformat()
         if isinstance(value, list):
             return " ".join(str(part) for part in value).casefold()

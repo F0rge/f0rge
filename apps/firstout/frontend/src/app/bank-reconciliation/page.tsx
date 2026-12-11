@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/dates";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import {
@@ -642,7 +643,7 @@ export default function BankReconciliationPage() {
 
   const unmatchedRows = unmatchedLines.map((line) => ({
     id: line.id,
-    transaction_date: line.transaction_date,
+    transaction_date: formatDate(line.transaction_date),
     description: line.description,
     reference: line.reference ?? "—",
     amount_zar: formatZarAmount(line.amount_zar),
@@ -653,7 +654,7 @@ export default function BankReconciliationPage() {
   const lineRows =
     selectedImport?.lines.map((line) => ({
       id: line.id,
-      transaction_date: line.transaction_date,
+      transaction_date: formatDate(line.transaction_date),
       description: line.description,
       reference: line.reference ?? "—",
       amount_zar: formatZarAmount(line.amount_zar),

@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDateTime } from "@/lib/dates";
 import { Button, InlineNotification, Stack, TextInput, Tile } from "@carbon/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -66,13 +67,13 @@ export function CustomerPortalAccessPanel({ customerId, defaultEmail }: { custom
     <TextInput id="portal-invitation-email" type="email" labelText="Customer sign-in email" value={email} onChange={(event) => setEmail(event.target.value)} disabled={busy} />
     <Button kind="secondary" disabled={busy || !email.trim()} onClick={() => void create()}>{busy ? "Working…" : "Create invitation link"}</Button>
     {created ? <Stack gap={3}>
-      <TextInput id="portal-invitation-link" labelText="Invitation link" value={created.invitation_url} readOnly helperText={`Share this link with ${created.email}. Expires ${new Date(created.expires_at).toLocaleString()}. The link is shown only now and is not emailed automatically.`} />
+      <TextInput id="portal-invitation-link" labelText="Invitation link" value={created.invitation_url} readOnly helperText={`Share this link with ${created.email}. Expires ${formatDateTime(created.expires_at)}. The link is shown only now and is not emailed automatically.`} />
       <Button kind="tertiary" onClick={() => void copy()}>{copied ? "Copied" : "Copy invitation link"}</Button>
     </Stack> : null}
     {loading ? <p>Loading trade access…</p> : <>
       <h3 className="cds--type-productive-heading-02">Invitations</h3>
       {!invitations.length ? <p>No invitations.</p> : invitations.map((entry) => <div key={entry.id} className="firstout-catalogue-actions">
-        <span>{entry.email} · {entry.status} · expires {new Date(entry.expires_at).toLocaleString()}</span>
+        <span>{entry.email} · {entry.status} · expires {formatDateTime(entry.expires_at)}</span>
         {entry.status === "pending" ? <Button kind="danger--ghost" size="sm" disabled={busy} onClick={() => void revoke("invitation", entry.id)}>Revoke invitation</Button> : null}
       </div>)}
       <h3 className="cds--type-productive-heading-02">Customer accounts</h3>

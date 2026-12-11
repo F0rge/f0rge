@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/dates";
 import {
   SkeletonText,
   Stack,
@@ -13,7 +14,7 @@ import {
 } from "@carbon/react";
 import { useQuery } from "@tanstack/react-query";
 
-import { orderDate, statusPresentation } from "@/components/purchase-orders/selected-order";
+import { statusPresentation } from "@/components/purchase-orders/selected-order";
 import { RecordDetail, RecordDetails, type RecordWorkspaceAdapter } from "@/components/record-workspace";
 import { SkuLink } from "@/components/sku-link";
 import {
@@ -52,10 +53,10 @@ export function inboundOrdersAdapter({ title, description, viewingReceived }: {
       { key: "status", label: "Status", sortable: true, render: (item) => <PoStatusTag status={item.status} /> },
       { key: "line_count", label: "Lines", numeric: true, sortable: true, render: (item) => item.line_count },
       ...(viewingReceived
-        ? [{ key: "received_at", label: "Received", sortable: true, render: (item: WorkspaceInboundOrderRow) => orderDate(item.received_at) }]
+        ? [{ key: "received_at", label: "Received", sortable: true, render: (item: WorkspaceInboundOrderRow) => formatDate(item.received_at) }]
         : [
-            { key: "on_water_at", label: "On water", sortable: true, render: (item: WorkspaceInboundOrderRow) => orderDate(item.on_water_at) },
-            { key: "landed_at", label: "Landed", sortable: true, render: (item: WorkspaceInboundOrderRow) => orderDate(item.landed_at) },
+            { key: "on_water_at", label: "On water", sortable: true, render: (item: WorkspaceInboundOrderRow) => formatDate(item.on_water_at) },
+            { key: "landed_at", label: "Landed", sortable: true, render: (item: WorkspaceInboundOrderRow) => formatDate(item.landed_at) },
           ]),
     ],
     filters: [
@@ -78,11 +79,11 @@ export function InboundOrderSummary({ order, receivedInto }: { order: WorkspaceI
       <RecordDetail label="Status"><PoStatusTag status={order.status} /></RecordDetail>
       <RecordDetail label="Supplier">{order.supplier_name}</RecordDetail>
       <RecordDetail label="Supplier ref">{order.supplier_ref}</RecordDetail>
-      <RecordDetail label="Ordered">{order.ordered_at ? orderDate(order.ordered_at) : null}</RecordDetail>
-      <RecordDetail label="On water">{order.on_water_at ? orderDate(order.on_water_at) : null}</RecordDetail>
-      <RecordDetail label="Landed">{order.landed_at ? orderDate(order.landed_at) : null}</RecordDetail>
+      <RecordDetail label="Ordered">{order.ordered_at ? formatDate(order.ordered_at) : null}</RecordDetail>
+      <RecordDetail label="On water">{order.on_water_at ? formatDate(order.on_water_at) : null}</RecordDetail>
+      <RecordDetail label="Landed">{order.landed_at ? formatDate(order.landed_at) : null}</RecordDetail>
       {order.received_at ? (
-        <RecordDetail label="Received">{orderDate(order.received_at)}{receivedInto ? ` into ${receivedInto}` : ""}</RecordDetail>
+        <RecordDetail label="Received">{formatDate(order.received_at)}{receivedInto ? ` into ${receivedInto}` : ""}</RecordDetail>
       ) : null}
     </RecordDetails>
   );

@@ -32,6 +32,7 @@ from app.models.ops_commerce_acknowledgement import OpsCommerceAcknowledgement
 from app.models.ops_commerce_order import OpsCommerceOrder
 from app.models.sales_order import SalesOrder, SalesOrderLine, SalesOrderStatus
 from app.models.sku import Sku
+from app.shop_dates import shop_date
 from app.models.team import Team
 from f0rge_db.organisation import apply_tenant_context, tenant_id_ctx
 from app.models.user import User
@@ -321,7 +322,7 @@ class OpsCommerceService:
             logger.warning(
                 "Storefront order %s captured on %s falls in a locked books period",
                 data.external_order_id,
-                data.payment.captured_at.date().isoformat(),
+                shop_date(data.payment.captured_at).isoformat(),
             )
             raise HTTPException(
                 status_code=503,
@@ -559,7 +560,7 @@ class OpsCommerceService:
                     (CODE_STOREFRONT_CLEARING, order_total, Decimal(0)),
                     (CODE_DEPOSITS, Decimal(0), order_total),
                 ],
-                entry_date=data.payment.captured_at.date(),
+                entry_date=shop_date(data.payment.captured_at),
                 source="storefront",
             )
             handoff = OpsCommerceOrder(

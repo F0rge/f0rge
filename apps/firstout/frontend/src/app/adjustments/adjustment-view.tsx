@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDateTime } from "@/lib/dates";
 import { Button, Stack } from "@carbon/react";
 
 import {
@@ -17,13 +18,6 @@ type AdjustmentViewProps = {
   inventory: InventorySku[];
   onBack: () => void;
 };
-
-function formatDateTime(iso: string | undefined | null): string {
-  if (!iso) {
-    return "—";
-  }
-  return new Date(iso).toLocaleString("en-ZA");
-}
 
 export function AdjustmentView({
   adjustment,

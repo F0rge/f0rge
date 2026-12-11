@@ -50,7 +50,7 @@ import {
 } from "@/lib/api";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
-import { localIsoDate } from "@/lib/dates";
+import { formatDate, localIsoDate } from "@/lib/dates";
 
 const TABLE_HEADERS = [
   { key: "entry_date", header: "Date" },
@@ -354,7 +354,7 @@ export default function JournalsPage() {
 
   const rows: JournalRow[] = journals.map((entry) => ({
     id: entry.id,
-    entry_date: entry.entry_date,
+    entry_date: formatDate(entry.entry_date),
     journal_number: entry.journal_number ?? "—",
     narration: entry.memo ?? "—",
     source: entry.source ?? "—",
@@ -612,7 +612,7 @@ export default function JournalsPage() {
           {importPreview ? (
             <Stack gap={4}>
               <p className="cds--type-body-01">
-                Date: {importPreview.entry_date ?? "—"}
+                Date: {formatDate(importPreview.entry_date)}
               </p>
               <p className="cds--type-body-01">
                 Narration: {importPreview.narration || "—"}
@@ -795,7 +795,7 @@ export default function JournalsPage() {
       >
         {viewJournal ? (
           <Stack gap={4}>
-            <p className="cds--type-body-01">Date: {viewJournal.entry_date}</p>
+            <p className="cds--type-body-01">Date: {formatDate(viewJournal.entry_date)}</p>
             <p className="cds--type-body-01">
               Status:{" "}
               <Tag type={statusTagType(viewJournal.status)}>

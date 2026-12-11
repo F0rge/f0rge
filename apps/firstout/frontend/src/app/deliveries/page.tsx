@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate, formatDateTime } from "@/lib/dates";
 import { Button, InlineNotification, SkeletonText, Stack, Tag } from "@carbon/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -34,8 +35,6 @@ import {
   DELIVERY_STATUS_TAGS,
   deliveryActions,
   deliverySource,
-  formatDate,
-  formatDateTime,
   recordSearch,
 } from "@/lib/warehouse";
 import { NewDeliveryModal } from "./new-delivery-modal";

@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/dates";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import { ServerSearchComboBox } from "@/components/server-search-combo-box";
@@ -84,10 +85,6 @@ function invoiceToOption(invoice: InvoiceListItem): InvoiceOption {
     id: invoice.id,
     label: `${invoice.invoice_number} — ${invoice.customer_name}`,
   };
-}
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-ZA");
 }
 
 function statusLabel(status: StockReturnStatus): string {

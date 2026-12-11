@@ -1,6 +1,7 @@
 "use client";
 
 import { formatCurrencyAmount } from "@/lib/money";
+import { formatDate } from "@/lib/dates";
 import { Stack, TableContainer, Tag } from "@carbon/react";
 import Link from "next/link";
 import { SkuLink } from "@/components/sku-link";
@@ -21,7 +22,7 @@ import { formatArchiveCurrency } from "@/lib/source-history";
 import { RecordsTable, type RecordsColumn } from "./records-table";
 
 const SALES_COLUMNS: RecordsColumn<SalesHistoryRow>[] = [
-  { key: "issue_date", header: "Date", render: (row) => row.issue_date },
+  { key: "issue_date", header: "Date", render: (row) => formatDate(row.issue_date) },
   {
     key: "document_number",
     header: "Document",
@@ -55,7 +56,7 @@ const SALES_COLUMNS: RecordsColumn<SalesHistoryRow>[] = [
 ];
 
 const PURCHASE_COLUMNS: RecordsColumn<PurchaseHistoryRow>[] = [
-  { key: "issue_date", header: "Date", render: (row) => row.issue_date },
+  { key: "issue_date", header: "Date", render: (row) => formatDate(row.issue_date) },
   { key: "bill_number", header: "Bill", render: (row) => row.bill_number },
   {
     key: "supplier_name",

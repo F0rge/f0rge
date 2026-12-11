@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDateTime } from "@/lib/dates";
 import { Button, ComboBox, NumberInput, Stack } from "@carbon/react";
 import { Checkmark } from "@carbon/icons-react";
 import { useMemo, useRef, useState } from "react";
@@ -39,13 +40,6 @@ type AdjustmentDraftProps = {
   /** Preselects this SKU in the add-line picker (`/adjustments?prefill_sku=<id>`). */
   initialSkuId?: string | null;
 };
-
-function formatDateTime(iso: string | undefined): string {
-  if (!iso) {
-    return "—";
-  }
-  return new Date(iso).toLocaleString("en-ZA");
-}
 
 export function skuItemToString(item: Sku | null): string {
   if (!item) {

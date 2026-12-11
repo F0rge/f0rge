@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDateTime } from "@/lib/dates";
 import { LoadingRegion, PageLoading } from "@/components/page-loading";
 import {
   Button,
@@ -296,7 +297,7 @@ export default function OrdersPage() {
                 className="storefront-handoff-row"
               >
                 <span>
-                  {handoff.external_order_id} · {handoff.status} · {handoff.fulfillment_type} · {handoff.fulfillment_status} · received {new Date(handoff.created_at).toLocaleString()}
+                  {handoff.external_order_id} · {handoff.status} · {handoff.fulfillment_type} · {handoff.fulfillment_status} · received {formatDateTime(handoff.created_at)}
                   {handoff.failure_code ? ` · ${handoff.failure_code}` : ""}
                   {` · attempts ${handoff.attempt_count} · ${handoff.correlation_id}`}
                 </span>

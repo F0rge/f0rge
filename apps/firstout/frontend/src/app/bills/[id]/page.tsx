@@ -45,7 +45,7 @@ import {
 import { useAuth } from "@/lib/auth";
 import { formatSettlementAmount } from "@/lib/source-history";
 import { BILL_STATUS } from "@/lib/payment-status";
-import { localIsoDate } from "@/lib/dates";
+import { formatDate, localIsoDate } from "@/lib/dates";
 
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -298,9 +298,9 @@ export default function BillDetailPage() {
           {formatSettlementAmount(bill.balance_foreign, imported, (value) => formatCurrencyAmount(value, bill.currency))}
           {bill.currency !== "ZAR" && !imported ? ` · ${formatZarAmount(bill.balance_zar)}` : ""}
         </p>
-        <p className="cds--type-body-01">Issue date: {bill.issue_date}</p>
+        <p className="cds--type-body-01">Issue date: {formatDate(bill.issue_date)}</p>
         <p className="cds--type-body-01">
-          Due date: {bill.due_date ?? "—"}
+          Due date: {formatDate(bill.due_date)}
           {due ? ` (${due})` : ""}
         </p>
       </div>
@@ -365,7 +365,7 @@ export default function BillDetailPage() {
               bill.attachments.map((attachment) => (
                 <TableRow key={attachment.id}>
                   <TableCell>{attachment.filename}</TableCell>
-                  <TableCell>{attachment.uploaded_at.slice(0, 10)}</TableCell>
+                  <TableCell>{formatDate(attachment.uploaded_at)}</TableCell>
                   <TableCell>
                     <Button kind="ghost" size="sm" onClick={() => void download(attachment)}>
                       Download
@@ -423,7 +423,7 @@ export default function BillDetailPage() {
                 payments.map((payment) => (
                   <TableRow key={payment.id}>
                     <TableCell>{payment.payment_number}</TableCell>
-                    <TableCell>{payment.paid_on}</TableCell>
+                    <TableCell>{formatDate(payment.paid_on)}</TableCell>
                     <TableCell>
                       {formatCurrencyAmount(payment.amount, payment.currency)}
                     </TableCell>

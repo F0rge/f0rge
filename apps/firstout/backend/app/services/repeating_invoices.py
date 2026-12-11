@@ -7,6 +7,7 @@ from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.crud.customer import CustomerCRUD
 from app.services.party_archive import require_active_customer
 from app.crud.repeating_invoice import RepeatingInvoiceCRUD
@@ -99,7 +100,7 @@ class RepeatingInvoiceService:
         invoice = await self.invoice_service.create(
             InvoiceCreate(
                 customer_id=schedule.customer_id,
-                issue_date=min(schedule.next_date, datetime.date.today()),
+                issue_date=min(schedule.next_date, shop_today()),
                 lines=[
                     InvoiceLineCreate(
                         description=line.description,

@@ -66,13 +66,12 @@ import {
   type TrialBalanceReport,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { localIsoDate } from "@/lib/dates";
+import { calendarIsoDate, formatDate, localIsoDate } from "@/lib/dates";
 import { formatInvoiceBalance, invoiceBalance } from "@/lib/payment-status";
 import { reportsView, type ReportTabId } from "@/lib/reports-sections";
 
 function monthStartIso(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+  return `${localIsoDate().slice(0, 7)}-01`;
 }
 
 const AGED_HEADERS = [
@@ -154,7 +153,7 @@ function ReportDatePicker({ id, labelText, value, onChange }: {
       datePickerType="single"
       dateFormat="Y-m-d"
       value={value}
-      onChange={([date]) => onChange(date ? localIsoDate(date) : "")}
+      onChange={([date]) => onChange(date ? calendarIsoDate(date.getFullYear(), date.getMonth(), date.getDate()) : "")}
     >
       <DatePickerInput
         id={id}
@@ -318,7 +317,7 @@ function ReportsScreen() {
         id: line.document_number,
         document_number: line.document_number,
         contact_name: line.contact_name,
-        issue_date: line.issue_date,
+        issue_date: formatDate(line.issue_date),
         days_outstanding: String(line.days_outstanding),
         bucket: line.bucket,
         balance_zar: formatBalance(line.balance_zar),
@@ -391,7 +390,7 @@ function ReportsScreen() {
       report?.entries.flatMap((entry, entryIndex) =>
         entry.lines.map((line, lineIndex) => ({
           id: `${entry.journal_number ?? "journal"}-${entryIndex}-${lineIndex}`,
-          entry_date: entry.entry_date,
+          entry_date: formatDate(entry.entry_date),
           journal_number: entry.journal_number ?? "",
           document_type: entry.document_type,
           source: entry.source ?? "",
@@ -505,7 +504,7 @@ function ReportsScreen() {
           <Stack gap={4}>
             <p className="cds--type-body-01">
               Net profit: {formatZarAmount(profitLoss.net_profit_zar)} (
-              {profitLoss.from_date} to {profitLoss.to_date})
+              {formatDate(profitLoss.from_date)} to {formatDate(profitLoss.to_date)})
             </p>
             <p className="cds--type-body-01">
               Income and expenses are grouped by account, including category sales.
@@ -577,7 +576,7 @@ function ReportsScreen() {
         {balanceSheet ? (
           <Stack gap={4}>
             <p className="cds--type-body-01">
-              As of {balanceSheet.as_of} — Equity: {formatZarAmount(balanceSheet.equity_zar)}
+              As of {formatDate(balanceSheet.as_of)} — Equity: {formatZarAmount(balanceSheet.equity_zar)}
             </p>
             <TableContainer title="Assets">
               <Table>
@@ -647,7 +646,7 @@ function ReportsScreen() {
           <Stack gap={4}>
             <Stack gap={4} orientation="horizontal">
               <p className="cds--type-body-01">
-                As of {trialBalance.as_of} — Debits {formatZarAmount(trialBalance.total_debit_zar)}{" "}
+                As of {formatDate(trialBalance.as_of)} — Debits {formatZarAmount(trialBalance.total_debit_zar)}{" "}
                 / Credits {formatZarAmount(trialBalance.total_credit_zar)}
               </p>
               <Button
@@ -703,7 +702,7 @@ function ReportsScreen() {
             />
             <Stack gap={4} orientation="horizontal">
               <p className="cds--type-body-01">
-                {journalsReport.from_date} to {journalsReport.to_date}
+                {formatDate(journalsReport.from_date)} to {formatDate(journalsReport.to_date)}
                 {journalsReport.source ? ` — source ${journalsReport.source}` : ""}
               </p>
               <Button
@@ -758,7 +757,7 @@ function ReportsScreen() {
           <Stack gap={4}>
             <Stack gap={4} orientation="horizontal">
               <p className="cds--type-body-01">
-                {cashSummary.from_date} to {cashSummary.to_date} — In{" "}
+                {formatDate(cashSummary.from_date)} to {formatDate(cashSummary.to_date)} — In{" "}
                 {formatZarAmount(cashSummary.total_cash_in_zar)} / Out{" "}
                 {formatZarAmount(cashSummary.total_cash_out_zar)} / Net{" "}
                 {formatZarAmount(cashSummary.total_net_zar)}
@@ -925,7 +924,7 @@ function ReportsScreen() {
           <Stack gap={4}>
             <Stack gap={4} orientation="horizontal">
               <p className="cds--type-body-01">
-                {salesBySku.from_date} to {salesBySku.to_date}
+                {formatDate(salesBySku.from_date)} to {formatDate(salesBySku.to_date)}
               </p>
               <Button
                 kind="tertiary"
@@ -1013,7 +1012,7 @@ function ReportsScreen() {
           <Stack gap={4}>
             <Stack gap={4} orientation="horizontal">
               <p className="cds--type-body-01">
-                {salesVat.from_date} to {salesVat.to_date}
+                {formatDate(salesVat.from_date)} to {formatDate(salesVat.to_date)}
               </p>
               <Button
                 kind="tertiary"

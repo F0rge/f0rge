@@ -1,6 +1,7 @@
 "use client";
 
 import { formatCurrencyAmount } from "@/lib/money";
+import { formatDate } from "@/lib/dates";
 import { Button, InlineNotification, Stack, Tag } from "@carbon/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -56,8 +57,8 @@ function billsAdapter(suppliers: readonly Supplier[]) {
       { key: "bill_number", label: "Number", sortable: true, render: (item) => item.bill_number },
       { key: "supplier_name", label: "Supplier", sortable: true, render: (item) => item.supplier_name },
       { key: "supplier_ref", label: "Supplier ref", sortable: true, render: (item) => item.supplier_ref || "—" },
-      { key: "issue_date", label: "Issue date", sortable: true, render: (item) => item.issue_date },
-      { key: "due_date", label: "Due date", sortable: true, render: (item) => item.due_date ?? "—" },
+      { key: "issue_date", label: "Issue date", sortable: true, render: (item) => formatDate(item.issue_date) },
+      { key: "due_date", label: "Due date", sortable: true, render: (item) => formatDate(item.due_date) },
       { key: "currency", label: "Currency", render: (item) => item.currency },
       {
         key: "amount_foreign",
@@ -224,8 +225,8 @@ function BillsContent() {
             <RecordDetails>
               <RecordDetail label="Supplier">{item.supplier_name}</RecordDetail>
               <RecordDetail label="Supplier ref">{item.supplier_ref}</RecordDetail>
-              <RecordDetail label="Issue date">{item.issue_date}</RecordDetail>
-              <RecordDetail label="Due date">{item.due_date}</RecordDetail>
+              <RecordDetail label="Issue date">{formatDate(item.issue_date)}</RecordDetail>
+              <RecordDetail label="Due date">{formatDate(item.due_date)}</RecordDetail>
               <RecordDetail label="Amount">
                 {formatCurrencyAmount(item.amount_foreign, item.currency)}
                 {item.currency !== "ZAR" ? ` (${formatZarAmount(item.amount_zar)} at ${item.fx_to_zar})` : ""}

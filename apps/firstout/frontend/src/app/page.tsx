@@ -1,6 +1,7 @@
 "use client";
 
 import { formatCurrencyAmount } from "@/lib/money";
+import { formatDateTime } from "@/lib/dates";
 import {
   Button,
   ClickableTile,
@@ -61,7 +62,7 @@ function formatRelativeTime(iso: string): string {
   if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
   const days = Math.round(hours / 24);
   if (days === 1) return "Yesterday";
-  return days < 7 ? `${days} days ago` : new Date(iso).toLocaleString("en-ZA");
+  return days < 7 ? `${days} days ago` : formatDateTime(iso);
 }
 
 const attentionActions: Record<
