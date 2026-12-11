@@ -50,7 +50,8 @@
         "redis": "redis:7-alpine",
         "env": {
           "DATABASE_URL": "postgres://f0rge:f0rge@postgres:5432/f0rge?sslmode=disable",
-          "REDIS_URL": "redis://redis:6379",
+          "REDIS_URL": "redis://legacy-redis.invalid:6379",
+          "STOREFRONT_MEDUSA_223_REDIS_URL": "redis://redis:6379",
           "JWT_SECRET": "image-check-jwt-secret-32-chars-minimum",
           "COOKIE_SECRET": "image-check-cookie-secret-32-chars-min",
           "STOREFRONT_BFF_SECRET": "image-check-bff-secret-32-chars-minimum"
