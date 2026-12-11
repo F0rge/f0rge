@@ -6,6 +6,14 @@ import uuid
 from pydantic import BaseModel, ConfigDict
 
 
+class ProformaOption(BaseModel):
+    id: uuid.UUID
+    supplier_id: uuid.UUID
+    invoice_number: str
+    invoice_date: datetime.date
+    is_archived: bool
+
+
 class ProformaResponse(BaseModel):
     id: uuid.UUID
     supplier_id: uuid.UUID

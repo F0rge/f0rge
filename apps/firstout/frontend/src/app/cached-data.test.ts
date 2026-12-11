@@ -81,7 +81,7 @@ describe("screens with data from an earlier visit", () => {
     ["a purchase order", "PO-1", () => paint(PurchaseOrderDetailPage, purchaseOrder("open"))],
     ["an invoice", "INV-1", () => paint(InvoiceDetailPage, [[["invoices", "detail", "1"], { invoice }]])],
     ["a bill", "BILL-1", () => paint(BillDetailPage, [[["bills", "detail", "1"], { payments: [], bill: { id: "1", bill_number: "BILL-1", status: "unpaid", currency: "ZAR", attachments: [], lines: [] } }]])],
-    ["a customer", "Buyer", () => paint(CustomerDetailPage, [[[...queryKeys.customers, "detail", "1"], { id: "1", name: "Buyer", price_classification: "Retail" }], [queryKeys.priceLists, []]])],
+    ["a customer", "Buyer", () => paint(CustomerDetailPage, [[[...queryKeys.customers, "detail", "1"], { id: "1", name: "Buyer", price_classification: "Retail" }], [[...queryKeys.priceLists, "options"], []]])],
     ["books history", "approved", () => paint(BooksHistory, [[["books-events", { documentType: "bill", documentId: "1" }], [{ id: "1", action: "approved", created_at: "2026-12-01" }]]], { documentType: "bill", documentId: "1" })],
     ["cost history", "Land PO", () => paint(CostAuditPanel, [[["cost-audit", "1"], [{ id: "1", source: "Land PO", created_at: "2026-12-01" }]]], { pinnedSkuId: "1" })],
     ["party history", "Old sofa", () => paint(SalesHistoryTable, [[["sales-history", { customerId: "1" }, { page: 1, pageSize: 25, q: "" }], list({ document_id: "1", description: "Old sofa", qty: "1" })]], { customerId: "1" })],
@@ -98,7 +98,7 @@ describe("screens with data from an earlier visit", () => {
     const pending = paint(PurchaseOrderDetailPage, purchaseOrder("pending_approval"));
     expect(pending).toContain("PO-1");
     expect(pending).not.toContain('id="po-edit-supplier-ref"');
-    const choices: Cached = [[["purchase-orders", "composer-choices"], { suppliers: [supplier], proformas: [], skus: [] }]];
+    const choices: Cached = [[["suppliers", "options"], [supplier]]];
     const open = { open: true, onClose() {}, onCreated() {} };
     expect(paint(PurchaseOrderComposer, choices, open)).not.toContain("Loading supplier choices");
     expect(paint(PurchaseOrderComposer, choices, { ...open, prefillSkuId: "new" })).toContain("Loading supplier choices");

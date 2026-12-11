@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import Row, and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.customer import Customer
@@ -56,6 +56,35 @@ class CustomerCRUD(BaseCRUD):
         if clause is not None:
             stmt = stmt.where(clause)
         result = await self.db.execute(stmt)
+        return list(result.scalars().all())
+
+    async def list_options(self, archived: Optional[bool]) -> list[Row]:
+        stmt = (
+            select(
+                Customer.id,
+                Customer.name,
+                Customer.email,
+                Customer.phone,
+                Customer.is_archived,
+                Customer.customer_type,
+                Customer.price_classification,
+                Customer.price_list_id,
+                Customer.payment_terms_days,
+                Customer.on_hold,
+            )
+            .where(Customer.team_id == tenant_id_ctx.get())
+            .order_by(Customer.name)
+        )
+        if archived is not None:
+            stmt = stmt.where(Customer.is_archived.is_(archived))
+        return list((await self.db.execute(stmt)).all())
+
+    async def list_by_ids(self, customer_ids: list[uuid.UUID]) -> list[Customer]:
+        result = await self.db.execute(
+            select(Customer).where(
+                Customer.id.in_(customer_ids), Customer.team_id == tenant_id_ctx.get()
+            )
+        )
         return list(result.scalars().all())
 
     async def archive_counts(self) -> tuple[int, int]:

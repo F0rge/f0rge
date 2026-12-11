@@ -29,16 +29,17 @@ import {
   canReceive,
   createAdjustment,
   getAdjustment,
+  getSku,
   isActiveLocation,
   listAdjustments,
-  listInventory,
+  listInventoryLevels,
   type Adjustment,
   type AdjustmentLine,
   type AdjustmentReason,
   type AdjustmentSummary,
-  type InventorySku,
+  type InventoryLevel,
   type Location,
-  type Sku,
+  type SkuOption,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { referenceQueries } from "@/lib/queries";
@@ -83,8 +84,9 @@ function AdjustmentsContent() {
   const client = useQueryClient();
   const [summaries, setSummaries] = useState<AdjustmentSummary[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
-  const [skus, setSkus] = useState<Sku[]>([]);
-  const [inventory, setInventory] = useState<InventorySku[]>([]);
+  const [prefillSku, setPrefillSku] = useState<{ our_ref: string; name: string } | null>(null);
+  const [skus, setSkus] = useState<SkuOption[]>([]);
+  const [inventory, setInventory] = useState<InventoryLevel[]>([]);
   const [active, setActive] = useState<Adjustment | null>(null);
   const [viewing, setViewing] = useState<Adjustment | null>(null);
   const [locationId, setLocationId] = useState("");
@@ -96,51 +98,64 @@ function AdjustmentsContent() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const clearDeniedData = useCallback(() => {
+    setCurrent(false);
+    setSummaries([]);
+    setLocations([]);
+    setPrefillSku(null);
+    setSkus([]);
+    setInventory([]);
+    setActive(null);
+    setViewing(null);
+    void refreshUser();
+  }, [refreshUser]);
+
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
     setCurrent(false);
     setError(null);
     try {
-      const [summaryData, locationData, skuData, inventoryData] = await Promise.all([
+      const [summaryData, locationData] = await Promise.all([
         listAdjustments(),
         client.fetchQuery(referenceQueries.locations),
-        client.fetchQuery(referenceQueries.allSkus),
-        listInventory(),
       ]);
       const draft = summaryData.find((entry) => entry.status === "draft");
-      const next = draft ? withLines(await getAdjustment(draft.id)) : null;
-      if (sequence !== loadSequence.current) return;
+      if (draft) {
+        const [detail, skuData, levels] = await Promise.all([
+          getAdjustment(draft.id), client.fetchQuery(referenceQueries.allSkus), listInventoryLevels(),
+        ]);
+        if (sequence !== loadSequence.current) return;
+        setSkus(skuData);
+        setInventory(levels);
+        setActive(withLines(detail));
+        setViewing(null);
+        setPrefillSku(null);
+      } else {
+        const prefill = prefillSkuId && canMutate ? await getSku(prefillSkuId).catch((err) => {
+          if (err instanceof ApiError && err.status === 404) return null;
+          throw err;
+        }) : null;
+        if (sequence !== loadSequence.current) return;
+        setActive(null);
+        setPrefillSku(prefill);
+      }
       setSummaries(summaryData);
       setLocations(locationData.filter(isActiveLocation));
-      setSkus(skuData);
-      setInventory(inventoryData);
-      setActive(next);
-      if (next) setViewing(null);
       setCurrent(true);
     } catch (err) {
       if (sequence !== loadSequence.current) return;
-      if (isAccessDenied(err)) {
-        setSummaries([]);
-        setLocations([]);
-        setSkus([]);
-        setInventory([]);
-        setActive(null);
-        setViewing(null);
-        void refreshUser();
-      }
+      if (isAccessDenied(err)) clearDeniedData();
       setError(err instanceof Error ? err.message : "Failed to load adjustments.");
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [client, refreshUser]);
+  }, [client, clearDeniedData, prefillSkuId, canMutate]);
 
   useEffect(() => {
     if (signedIn) {
       void load();
     }
   }, [signedIn, load]);
-
-  const prefillSku = prefillSkuId ? skus.find((sku) => sku.id === prefillSkuId) ?? null : null;
 
   const history = summaries
     .filter((entry) => entry.status !== "draft")
@@ -181,13 +196,19 @@ function AdjustmentsContent() {
   }
 
   async function handleOpenCompleted(entry: AdjustmentSummary) {
-    if (entry.status !== "completed" || active) {
+    if (!current || entry.status !== "completed" || active) {
       return;
     }
+    const sequence = ++loadSequence.current;
     setError(null);
     try {
-      setViewing(withLines(await getAdjustment(entry.id)));
+      const [detail, levels] = await Promise.all([getAdjustment(entry.id), listInventoryLevels()]);
+      if (sequence !== loadSequence.current) return;
+      setInventory(levels);
+      setViewing(withLines(detail));
     } catch (err) {
+      if (sequence !== loadSequence.current) return;
+      if (isAccessDenied(err)) clearDeniedData();
       setError(err instanceof Error ? err.message : "Failed to load adjustment.");
     }
   }
@@ -195,15 +216,16 @@ function AdjustmentsContent() {
   return (
     <Stack gap={6}>
       {error ? (
-        <InlineNotification
-          kind="error"
-          title="Error"
-          subtitle={error}
-          onCloseButtonClick={() => setError(null)}
-          lowContrast
-        >
+        <>
+          <InlineNotification
+            kind="error"
+            title="Error"
+            subtitle={error}
+            onCloseButtonClick={() => setError(null)}
+            lowContrast
+          />
           {!current && !loading && <Button kind="ghost" size="sm" onClick={() => void load()}>Retry</Button>}
-        </InlineNotification>
+        </>
       ) : null}
 
       <InlineNotification
@@ -346,7 +368,7 @@ function AdjustmentsContent() {
             </TableHead>
             <TableBody>
               {history.map((entry) => {
-                const clickable = entry.status === "completed" && !active;
+                const clickable = current && entry.status === "completed" && !active;
                 return (
                   <TableRow
                     key={entry.id}

@@ -27,10 +27,9 @@ function madeToOrder(sku: SkuSectionProps["overview"]["sku"]): string | null {
 }
 
 export function SupplySection({ overview }: SkuSectionProps) {
-  const { layout, modeOf } = useSkuSection();
+  const { layout, modeOf, isOpen } = useSkuSection();
   const { sku, supplier_prices: rows } = overview;
-  // Same key as the catalogue page, so the report loads once.
-  const leadTimes = useQuery({ queryKey: ["catalogue", "lead-times"], queryFn: getSkuLeadTimes, enabled: !overview.is_kit });
+  const leadTimes = useQuery({ queryKey: ["catalogue", "lead-times", sku.id], queryFn: () => getSkuLeadTimes(sku.id), enabled: !overview.is_kit && (layout === "full" || isOpen("supply")) });
   const observed = skuLeadTimeById((!leadTimes.error && leadTimes.data?.rows) || []).get(sku.id);
   const showPrices = rows.some((row) => price(row) !== null);
   return (

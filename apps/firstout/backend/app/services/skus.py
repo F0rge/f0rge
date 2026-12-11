@@ -31,6 +31,8 @@ from app.schemas.sku import (
     SkuCreate,
     SkuListPage,
     SkuMaterialSummary,
+    SkuLabel,
+    SkuOption,
     SkuPricePreviewChanges,
     SkuPricePreviewRequest,
     SkuPricePreviewResponse,
@@ -53,7 +55,7 @@ from app.services.sku_classification import (
     unknown_category_message,
 )
 from app.services.stock_movements import StockMovementService
-from app.services.suspect_price import average_costs_by_sku_id, tier_price_below_cost
+from app.services.suspect_price import average_costs_by_sku_id, cents, tier_price_below_cost
 from app.services.vat import (
     CENT,
     current_vat_rate,
@@ -173,6 +175,35 @@ class SkuService:
             categories=await self.crud.list_categories(lifecycle=lifecycle),
         )
 
+    async def list_labels(self, q: Optional[str], limit: Optional[int]) -> list[SkuLabel]:
+        rows = await self.crud.list_labels(_blank_to_none(q), limit)
+        return [SkuLabel.model_validate(row, from_attributes=True) for row in rows]
+
+    async def list_options(
+        self, lifecycle: str = "active", our_barcode: Optional[str] = None
+    ) -> list[SkuOption]:
+        rows = await self.crud.list_options(lifecycle, our_barcode)
+        if not rows:
+            return []
+        vat_rate = await current_vat_rate(self.db)
+        options = []
+        for row in rows:
+            fields = {
+                key: value for key, value in row._mapping.items() if key in SkuOption.model_fields
+            }
+            retail_ex = fields.pop("retail_ex_vat")
+            version = photo_version(row)
+            options.append(
+                SkuOption(
+                    **fields,
+                    has_photo=version is not None,
+                    photo_version=version,
+                    retail_ex_vat=cents(retail_ex) if retail_ex is not None else None,
+                    retail_inc_vat=inc_vat_or_none(retail_ex, vat_rate),
+                )
+            )
+        return options
+
     async def list_unit_costs(
         self,
         user_id: Optional[uuid.UUID] = None,
@@ -207,6 +238,11 @@ class SkuService:
         if sku is None:
             raise NotFoundError("SKU not found")
         return (await self._to_responses([sku], user_id))[0]
+
+    async def list_by_ids(
+        self, sku_ids: list[uuid.UUID], user_id: Optional[uuid.UUID] = None
+    ) -> list[SkuResponse]:
+        return await self._to_responses(await self.crud.list_by_ids(sku_ids), user_id)
 
     async def price_preview(
         self, sku_id: uuid.UUID, data: SkuPricePreviewRequest

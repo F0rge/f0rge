@@ -44,13 +44,13 @@ import {
   downloadPurchaseOrder,
   getPurchaseOrder,
   landPurchaseOrder,
-  listSkus,
+  listSkuOptions,
   getSupplier,
   markOnWater,
   rejectPurchaseOrder,
   updatePurchaseOrderLines,
   type PurchaseOrder,
-  type Sku,
+  type SkuOption,
 } from "@/lib/api";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
@@ -193,7 +193,7 @@ function PurchaseOrderDetail({ id }: { id: string }) {
     enabled: Boolean(order),
   });
   const supplier = supplierQuery.data;
-  const [skus, setSkus] = useState<Sku[]>([]);
+  const [skus, setSkus] = useState<SkuOption[]>([]);
   const [draftLines, setDraftLines] = useState<DraftLine[]>([]);
   const [supplierRef, setSupplierRef] = useState("");
   const [headerNotes, setHeaderNotes] = useState("");
@@ -201,8 +201,8 @@ function PurchaseOrderDetail({ id }: { id: string }) {
   const [skuLineKey, setSkuLineKey] = useState<string | null>(null);
   const [skuDraft, setSkuDraft] = useState<SkuDraft>(blankSkuDraft());
   const [skuFieldErrors, setSkuFieldErrors] = useState<Record<string, string>>({});
-  const categoryTree = useCategories();
-  const materialList = useMaterials();
+  const categoryTree = useCategories("all", skuOpen);
+  const materialList = useMaterials("all", skuOpen);
   const { error, setError } = usePageError(detail.error ?? supplierQuery.error, "Failed to load purchase order.");
   const [actionLoading, setActionLoading] = useState(false);
   const [landOpen, setLandOpen] = useState(false);
@@ -229,7 +229,7 @@ function PurchaseOrderDetail({ id }: { id: string }) {
   useEffect(() => {
     if (!editingPending || !order) return;
     let cancelled = false;
-    void listSkus({ lifecycle: "all" }).then((data) => {
+    void listSkuOptions("all").then((data) => {
       if (cancelled) return;
       setSkus(data);
       for (const line of order.lines) {
@@ -286,7 +286,7 @@ function PurchaseOrderDetail({ id }: { id: string }) {
   }
 
   async function handleApprove() {
-    if (!current || !order || order.is_archive) {
+    if (!draftCurrent || !order || order.status !== "pending_approval" || order.is_archive || order.needs_sku_count > 0) {
       return;
     }
     setActionLoading(true);
@@ -649,7 +649,7 @@ function PurchaseOrderDetail({ id }: { id: string }) {
       {!order.is_archive && order.status === "pending_approval" && canApprovePo ? (
         <Stack gap={4} orientation="horizontal">
           <Button
-            disabled={!current || actionLoading || missingSkus > 0}
+            disabled={!draftCurrent || actionLoading || missingSkus > 0}
             onClick={() => void handleApprove()}
           >
             Approve
@@ -703,9 +703,10 @@ function PurchaseOrderDetail({ id }: { id: string }) {
       {editingPending ? (
         <Stack gap={5}>
           {!draftCurrent && (
-            <InlineNotification kind="warning" title="This purchase order changed" subtitle="Reload the current lines before saving your edits." hideCloseButton lowContrast>
+            <>
+              <InlineNotification kind="warning" title="This purchase order changed" subtitle="Reload the current lines before saving your edits." hideCloseButton lowContrast />
               <Button kind="ghost" size="sm" onClick={() => seedDrafts(order)}>Reload lines</Button>
-            </InlineNotification>
+            </>
           )}
           <TextInput
             id="po-edit-supplier-ref"

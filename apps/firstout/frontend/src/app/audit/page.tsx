@@ -110,16 +110,17 @@ export default function AuditPage() {
           </Select>
         </div>
         {activity.isError && (
-          <InlineNotification
-            kind="error"
-            title="Could not load activity"
-            subtitle={activity.error.message}
-            hideCloseButton
-          >
+          <>
+            <InlineNotification
+              kind="error"
+              title="Could not load activity"
+              subtitle={activity.error.message}
+              hideCloseButton
+            />
             <Button kind="ghost" onClick={() => void activity.refetch()}>
               Try again
             </Button>
-          </InlineNotification>
+          </>
         )}
         {activity.isPending ? (
           <PageLoading

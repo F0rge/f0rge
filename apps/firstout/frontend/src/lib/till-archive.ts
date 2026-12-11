@@ -1,4 +1,4 @@
-import type { PickDocument, Sku } from "./api";
+import type { PickDocument, SaleSku } from "./api";
 import type { TillCartSnapshot } from "./till-kit-pick";
 
 /** Only server-origin till commitments can resume; normalized display fallbacks are insufficient. */
@@ -19,13 +19,13 @@ function serverTimestamp(value: string | null | undefined): number {
 }
 
 export function canResumeArchivedTillPick(
-  sku: Sku,
+  sku: SaleSku,
   pick: PickDocument | undefined,
   qty: number,
   customerId: string,
 ): boolean {
   if (!pick || !sku.is_archived || !sku.is_sellable || !sku.is_kit || !isPendingTillPick(pick)) return false;
-  const archivedAt = serverTimestamp(sku.archived_at);
+  const archivedAt = serverTimestamp("archived_at" in sku ? sku.archived_at : null);
   const createdAt = serverTimestamp(pick.created_at);
   return pick.kit_sku_id === sku.id && pick.kit_qty === qty
     && Number.isFinite(archivedAt) && Number.isFinite(createdAt) && createdAt <= archivedAt
@@ -35,10 +35,10 @@ export function canResumeArchivedTillPick(
 /** Fetch an archived SKU only through a saved line's concrete, eligible till pick. */
 export async function restoreTillCartSkus(
   snapshot: TillCartSnapshot,
-  activeSkus: Sku[],
+  activeSkus: SaleSku[],
   picks: PickDocument[],
-  getSku: (id: string) => Promise<Sku>,
-): Promise<Map<string, Sku>> {
+  getSku: (id: string) => Promise<SaleSku>,
+): Promise<Map<string, SaleSku>> {
   const byId = new Map(activeSkus.filter((sku) => !sku.is_archived).map((sku) => [sku.id, sku]));
   for (const line of snapshot.lines) {
     if (byId.has(line.skuId)) continue;

@@ -1,6 +1,6 @@
 "use client";
 
-import { currentForWrite } from "@/lib/query-client";
+import { currentForWrite, isAccessDenied } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading, StaleRows } from "@/components/page-loading";
 import { ServerSearchComboBox } from "@/components/server-search-combo-box";
@@ -100,34 +100,23 @@ export default function CreditNotesPage() {
   const optionsQuery = useQuery({
     queryKey: ["credit-notes", "invoice-options", debouncedInvoiceQuery],
     queryFn: async () => {
-      const [invoicePage, creditPage] = await Promise.all([
-        listInvoices({ limit: 25, q: debouncedInvoiceQuery || undefined }),
-        listCreditNotes({ limit: 100 }),
-      ]);
-      return {
-        creditedInvoiceIds: new Set(creditPage.items.map((entry) => entry.invoice_id)),
-        invoiceOptions: invoicePage.items
-          .filter((invoice) => !creditPage.items.some((cn) => cn.invoice_id === invoice.id))
-          .map(invoiceToOption),
-      };
+      const page = await listInvoices({ limit: 25, q: debouncedInvoiceQuery || undefined });
+      if (!page.items.length) return [];
+      const notes = await listCreditNotes({ invoiceIds: page.items.map((invoice) => invoice.id), limit: 100 });
+      const credited = new Set(notes.items.map((note) => note.invoice_id));
+      return page.items.filter((invoice) => !credited.has(invoice.id)).map(invoiceToOption);
     },
     enabled: createOpen && canMutate,
     placeholderData: keepPreviousData,
   });
-  const invoiceOptions = useMemo(() => optionsQuery.data?.invoiceOptions ?? [], [optionsQuery.data]);
-  const creditedInvoiceIds = useMemo(() => optionsQuery.data?.creditedInvoiceIds ?? new Set<string>(), [optionsQuery.data]);
+  const availableInvoices = optionsQuery.data ?? [];
 
   const { error, setError } = usePageError(
     creditNotesQuery.error ?? optionsQuery.error,
     creditNotesQuery.error ? "Failed to load credit notes." : "Failed to load invoices.",
   );
 
-  const availableInvoices = useMemo(
-    () => invoiceOptions.filter((option) => !creditedInvoiceIds.has(option.id)),
-    [invoiceOptions, creditedInvoiceIds],
-  );
-
-  const formValid = currentForWrite(optionsQuery) && availableInvoices.some((invoice) => invoice.id === invoiceId);
+  const formValid = createOpen && canMutate && currentForWrite(optionsQuery) && availableInvoices.some((invoice) => invoice.id === invoiceId);
 
   function resetCreateForm() {
     setError(null);
@@ -334,7 +323,9 @@ export default function CreditNotesPage() {
               lowContrast
             />
           ) : null}
-          <ServerSearchComboBox
+          {isAccessDenied(optionsQuery.error) ? (
+            <Button kind="ghost" size="sm" onClick={() => void optionsQuery.refetch()}>Retry invoice choices</Button>
+          ) : <ServerSearchComboBox
             id="credit-note-invoice"
             titleText="Tax invoice"
             placeholder="Search invoice number or customer…"
@@ -343,7 +334,7 @@ export default function CreditNotesPage() {
             onSearch={setInvoiceQuery}
             onSelect={(option) => setInvoiceId(option?.id ?? "")}
             helperText={availableInvoices.length === 0 && debouncedInvoiceQuery && !invoiceId ? "No invoices without a credit note match this search." : undefined}
-          />
+          />}
           <TextArea
             id="credit-note-reason"
             labelText="Reason (optional)"

@@ -40,6 +40,7 @@ export function ServerSearchComboBox<T extends SearchOption>({
   onSelect,
   onSearch,
   helperText,
+  disabled,
 }: {
   id: string;
   titleText: string;
@@ -49,6 +50,7 @@ export function ServerSearchComboBox<T extends SearchOption>({
   onSelect: (option: T | null) => void;
   onSearch: (query: string) => void;
   helperText?: string;
+  disabled?: boolean;
 }) {
   const [picked, setPicked] = useState<T | null>(null);
   const selected = selectedSearchOption(items, selectedId, picked);
@@ -60,6 +62,7 @@ export function ServerSearchComboBox<T extends SearchOption>({
       titleText={titleText}
       placeholder={placeholder}
       helperText={helperText}
+      disabled={disabled}
       items={itemsWithSelection(items, selected)}
       itemToString={(item) => item?.label ?? ""}
       selectedItem={selected}

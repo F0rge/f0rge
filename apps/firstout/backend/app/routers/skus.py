@@ -23,6 +23,8 @@ from app.schemas.sku import (
     SKU_SECOND_DETAIL_PHOTO_SLOT,
     SkuCreate,
     SkuListPage,
+    SkuLabel,
+    SkuOption,
     SkuPricePreviewRequest,
     SkuPricePreviewResponse,
     SkuResponse,
@@ -71,6 +73,26 @@ async def list_skus(
         preferred_supplier_id=preferred_supplier_id,
         lifecycle=lifecycle,
     )
+
+
+@skus_router.get("/labels", response_model=list[SkuLabel])
+async def list_sku_labels(
+    q: Optional[str] = None,
+    limit: Optional[int] = Query(default=None, ge=1, le=100),
+    _: uuid.UUID = Depends(get_current_user_id),
+    service: SkuService = Depends(get_sku_service),
+):
+    return await service.list_labels(q, limit)
+
+
+@skus_router.get("/options", response_model=list[SkuOption])
+async def list_sku_options(
+    lifecycle: Literal["active", "all"] = "active",
+    our_barcode: Optional[str] = None,
+    _: uuid.UUID = Depends(get_current_user_id),
+    service: SkuService = Depends(get_sku_service),
+):
+    return await service.list_options(lifecycle, our_barcode)
 
 
 @skus_router.get("/unit-costs", response_model=SkuUnitCostPage)

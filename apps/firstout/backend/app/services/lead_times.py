@@ -3,7 +3,9 @@ from __future__ import annotations
 import datetime
 import statistics
 import uuid
-from typing import Iterable, NamedTuple, Optional
+from typing import Iterable, NamedTuple, Optional, Union
+
+from sqlalchemy import Row
 
 from app.models.purchase_order import PurchaseOrder
 from app.schemas.reports_lead import (
@@ -36,13 +38,13 @@ def percentile_90(values: list[int]) -> float:
     return float(statistics.quantiles(values, n=10, method="inclusive")[8])
 
 
-def po_to_receive_days(po: PurchaseOrder) -> int:
+def po_to_receive_days(po: Union[PurchaseOrder, Row]) -> int:
     assert po.ordered_at is not None
     assert po.received_at is not None
     return calendar_lead_days(po.ordered_at, po.received_at)
 
 
-def water_to_receive_days(po: PurchaseOrder) -> Optional[int]:
+def water_to_receive_days(po: Union[PurchaseOrder, Row]) -> Optional[int]:
     if po.on_water_at is None or po.received_at is None:
         return None
     return calendar_lead_days(po.on_water_at, po.received_at)
@@ -64,7 +66,7 @@ def summarize_samples(
     )
 
 
-def _sample_from_po(po: PurchaseOrder) -> LeadSample:
+def _sample_from_po(po: Union[PurchaseOrder, Row]) -> LeadSample:
     assert po.received_at is not None
     return LeadSample(
         received_at=po.received_at,
@@ -97,16 +99,13 @@ def build_supplier_lead_times(orders: Iterable[PurchaseOrder]) -> SupplierLeadTi
     return SupplierLeadTimesReport(lines=lines)
 
 
-def build_sku_lead_times(orders: Iterable[PurchaseOrder]) -> SkuLeadTimesReport:
+def build_sku_lead_times(received_lines: Iterable[Row]) -> SkuLeadTimesReport:
+    """``received_lines`` from ``PurchaseOrderCRUD.list_received_sku_lines``."""
     grouped: dict[uuid.UUID, list[LeadSample]] = {}
     meta: dict[uuid.UUID, tuple[str, str, Optional[int]]] = {}
-    for po in orders:
-        sample = _sample_from_po(po)
-        for line in po.lines:
-            if line.sku_id is None or line.sku is None:
-                continue
-            grouped.setdefault(line.sku_id, []).append(sample)
-            meta[line.sku_id] = (line.sku.our_ref, line.sku.name, line.sku.lead_time_days)
+    for line in received_lines:
+        grouped.setdefault(line.sku_id, []).append(_sample_from_po(line))
+        meta[line.sku_id] = (line.our_ref, line.name, line.lead_time_days)
     lines = []
     for sku_id, samples in grouped.items():
         our_ref, name, manual = meta[sku_id]

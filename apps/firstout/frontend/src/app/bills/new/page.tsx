@@ -1,6 +1,7 @@
 "use client";
 
 import { currentForWrite } from "@/lib/query-client";
+import { referenceQueries } from "@/lib/queries";
 import Link from "next/link";
 import {
   Button,
@@ -23,7 +24,6 @@ import {
   canMutateBooks,
   createBill,
   getBill,
-  listSuppliers,
   uploadBillAttachment,
   type BillApprovalStatus,
 } from "@/lib/api";
@@ -53,7 +53,7 @@ function NewBill() {
   const duplicateOf = useSearchParams().get("from");
   const { user } = useAuth();
   const canMutate = canMutateBooks(user);
-  const suppliersQuery = useQuery({ queryKey: ["suppliers"], queryFn: () => listSuppliers(), enabled: Boolean(user) });
+  const suppliersQuery = useQuery({ ...referenceQueries.suppliers, enabled: Boolean(user) });
   const suppliers = suppliersQuery.data ?? [];
   const [supplierId, setSupplierId] = useState("");
   const [supplierRef, setSupplierRef] = useState("");

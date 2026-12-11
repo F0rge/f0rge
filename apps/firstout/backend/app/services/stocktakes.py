@@ -44,8 +44,19 @@ class StocktakeService:
         if existing is not None:
             raise ConflictError("Location is locked for stocktake")
 
-    async def list(self) -> list[StocktakeResponse]:
-        return [self._to_response(row) for row in await self.crud.list_all()]
+    async def list(
+        self,
+        *,
+        include_lines: bool = True,
+        status: Optional[StocktakeStatus] = None,
+        limit: Optional[int] = None,
+    ) -> list[StocktakeResponse]:
+        return [
+            self._to_response(row, include_lines=include_lines)
+            for row in await self.crud.list_all(
+                include_lines=include_lines, status=status, limit=limit
+            )
+        ]
 
     async def get(self, stocktake_id: uuid.UUID) -> StocktakeResponse:
         return self._to_response(await self._get_or_404(stocktake_id))
@@ -159,8 +170,10 @@ class StocktakeService:
             raise ConflictError("Stocktake is not in progress")
         return stocktake
 
-    def _to_response(self, stocktake: Stocktake) -> StocktakeResponse:
-        lines = sorted(stocktake.lines, key=lambda line: line.sku.our_ref)
+    def _to_response(
+        self, stocktake: Stocktake, *, include_lines: bool = True
+    ) -> StocktakeResponse:
+        lines = sorted(stocktake.lines, key=lambda line: line.sku.our_ref) if include_lines else []
         return StocktakeResponse(
             id=stocktake.id,
             location_id=stocktake.location_id,

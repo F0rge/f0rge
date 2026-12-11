@@ -22,7 +22,7 @@ import {
   TableRow,
   TextInput,
 } from "@carbon/react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Suspense, useState, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
@@ -203,7 +203,7 @@ function ReportsScreen() {
   const pathname = usePathname();
   const router = useRouter();
   const view = reportsView(params.get("section"), params.get("tab"));
-  const section = view.section;
+  const { activeTab } = view;
   // The tab lives in the URL (?tab=), so it survives a reload; other parameters (section, SKU panel) are kept.
   function selectTab(id: string | undefined) {
     if (!id) return;
@@ -220,62 +220,47 @@ function ReportsScreen() {
   const from = fromDate || monthStartIso();
   const to = toDate || localIsoDate();
 
+  const dates = view.tabs[view.selected].dates;
+  const period = dates === "as_of" ? { onDate } : dates === "range" ? { from, to } : null;
   const reportsQuery = useQuery({
-    queryKey: ["reports", "section", section, { onDate, from, to, source: appliedSource }],
+    queryKey: ["reports", activeTab, period, activeTab === "journals" ? appliedSource : null],
     queryFn: async () => {
-      // Only the visible section's reports are fetched, so a failing books report never shows on Stock.
-      const fetchIf = <T,>(id: ReportTabId, load: () => Promise<T>): Promise<T | null> => (view.shows(id) ? load() : Promise.resolve(null));
-      const [agedAr, agedAp, profitLoss, balanceSheet, trialBalance, journalsReport, cashSummary, stockValuation, agedStock, salesBySku, salesVat] =
-        await Promise.all([
-          fetchIf("aged-ar", () => getAgedAr(onDate)),
-          fetchIf("aged-ap", () => getAgedAp(onDate)),
-          fetchIf("profit-loss", () => getProfitLoss(from, to)),
-          fetchIf("balance-sheet", () => getBalanceSheet(onDate)),
-          fetchIf("trial-balance", () => getTrialBalance(onDate)),
-          fetchIf("journals", () => getJournalsReport(from, to, appliedSource)),
-          fetchIf("cash-summary", () => getCashSummary(from, to)),
-          fetchIf("stock-valuation", () => getStockValuation()),
-          fetchIf("aged-stock", () => getAgedStock()),
-          fetchIf("sales-by-sku", () => getSalesBySku(from, to)),
-          fetchIf("sales-vat", () => getSalesVat(from, to)),
-        ]);
-      return { agedAr, agedAp, profitLoss, balanceSheet, trialBalance, journalsReport, cashSummary, stockValuation, agedStock, salesBySku, salesVat };
+      switch (activeTab) {
+        case "aged-ar": return { agedAr: await getAgedAr(onDate) };
+        case "aged-ap": return { agedAp: await getAgedAp(onDate) };
+        case "profit-loss": return { profitLoss: await getProfitLoss(from, to) };
+        case "balance-sheet": return { balanceSheet: await getBalanceSheet(onDate) };
+        case "trial-balance": return { trialBalance: await getTrialBalance(onDate) };
+        case "journals": return { journalsReport: await getJournalsReport(from, to, appliedSource) };
+        case "cash-summary": return { cashSummary: await getCashSummary(from, to) };
+        case "stock-valuation": return { stockValuation: await getStockValuation() };
+        case "aged-stock": return { agedStock: await getAgedStock() };
+        case "sales-by-sku": return { salesBySku: await getSalesBySku(from, to) };
+        case "sales-vat": return { salesVat: await getSalesVat(from, to) };
+        case "criticality": return { skuCriticality: await getSkuCriticality(from, to) };
+        case "lead-times": {
+          const [suppliers, skus] = await Promise.all([getSupplierLeadTimes(), getSkuLeadTimes()]);
+          return { leadTimes: { suppliers: suppliers.rows, skus: skus.rows } };
+        }
+      }
     },
     enabled: Boolean(user),
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) => query?.queryKey[1] === activeTab ? previous : undefined,
   });
   const {
-    agedAr, agedAp, profitLoss, balanceSheet, trialBalance, journalsReport, cashSummary, stockValuation, agedStock, salesBySku, salesVat,
+    agedAr, agedAp, profitLoss, balanceSheet, trialBalance, journalsReport, cashSummary, stockValuation, agedStock, salesBySku, salesVat, skuCriticality,
   } = reportsQuery.data ?? {};
-  const { error, setError } = usePageError(reportsQuery.error, "Failed to load reports.");
-
-  const leadTimesQuery = useQuery({
-    queryKey: ["reports", "lead-times"],
-    queryFn: async () => {
-      const [suppliers, skus] = await Promise.all([getSupplierLeadTimes(), getSkuLeadTimes()]);
-      return { suppliers: suppliers.rows, skus: skus.rows };
-    },
-    enabled: Boolean(user) && view.shows("lead-times"),
-  });
-  const leadTimesError = leadTimesQuery.error ? leadTimesQuery.error.message || "Failed to load lead times." : null;
-  const leadTimes = leadTimesQuery.data ?? (leadTimesError ? { suppliers: [], skus: [] } : null);
-
-  const criticalityQuery = useQuery({
-    queryKey: ["reports", "criticality", { from, to }],
-    queryFn: () => getSkuCriticality(from, to),
-    enabled: Boolean(user) && view.shows("criticality"),
-    placeholderData: keepPreviousData,
-  });
-  const skuCriticality = criticalityQuery.data;
-  const criticalityError = criticalityQuery.error ? criticalityQuery.error.message || "Failed to load criticality." : null;
-
-  const loading = reportsQuery.isFetching || leadTimesQuery.isFetching || criticalityQuery.isFetching;
+  const leadTimesError = activeTab === "lead-times" ? reportsQuery.error?.message ?? null : null;
+  const criticalityError = activeTab === "criticality" ? reportsQuery.error?.message ?? null : null;
+  const leadTimes = reportsQuery.data?.leadTimes ?? (leadTimesError ? { suppliers: [], skus: [] } : null);
+  const { error, setError } = usePageError(
+    activeTab === "lead-times" || activeTab === "criticality" ? null : reportsQuery.error, "Failed to load reports.",
+  );
+  const loading = reportsQuery.isFetching;
   function refresh() {
     setError(null);
-    if (journalSource !== appliedSource) setAppliedSource(journalSource);
+    if (activeTab === "journals" && journalSource !== appliedSource) setAppliedSource(journalSource);
     else void reportsQuery.refetch();
-    if (view.shows("lead-times")) void leadTimesQuery.refetch();
-    if (view.shows("criticality")) void criticalityQuery.refetch();
   }
 
   // Receivables can be negative (a customer in credit after a credit note); show those as credit.

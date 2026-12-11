@@ -14,8 +14,8 @@ import {
   patchAdjustmentLine,
   type Adjustment,
   type AdjustmentLine,
-  type InventorySku,
-  type Sku,
+  type InventoryLevel,
+  type SkuOption,
 } from "@/lib/api";
 import { isQuantity, QUANTITY_STEP, quantityError } from "@/lib/quantity";
 
@@ -30,8 +30,8 @@ import {
 type AdjustmentDraftProps = {
   adjustment: Adjustment;
   locationName: string;
-  skus: Sku[];
-  inventory: InventorySku[];
+  skus: SkuOption[];
+  inventory: InventoryLevel[];
   canMutate: boolean;
   onLinesChanged: (lines: AdjustmentLine[]) => void;
   onFinished: () => Promise<void>;
@@ -47,7 +47,7 @@ function formatDateTime(iso: string | undefined): string {
   return new Date(iso).toLocaleString("en-ZA");
 }
 
-export function skuItemToString(item: Sku | null): string {
+export function skuItemToString(item: SkuOption | null): string {
   if (!item) {
     return "";
   }
@@ -59,8 +59,8 @@ function shouldFilterSku({
   itemToString,
   inputValue,
 }: {
-  item: Sku;
-  itemToString?: (item: Sku | null) => string;
+  item: SkuOption;
+  itemToString?: (item: SkuOption | null) => string;
   inputValue: string | null;
 }): boolean {
   if (!inputValue) {
@@ -72,7 +72,7 @@ function shouldFilterSku({
 
 function draftsFromLines(
   lines: AdjustmentLine[],
-  inventory: InventorySku[],
+  inventory: InventoryLevel[],
   locationId: string,
 ): Record<string, LineDraft> {
   const next: Record<string, LineDraft> = {};
@@ -85,7 +85,7 @@ function draftsFromLines(
 function isCostDirty(
   line: AdjustmentLine,
   draft: LineDraft,
-  inventory: InventorySku[],
+  inventory: InventoryLevel[],
   locationId: string,
 ): boolean {
   if (typeof draft.unit_cost !== "number" || draft.unit_cost <= 0) {

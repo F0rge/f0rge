@@ -44,14 +44,22 @@ class DeliveryCRUD(BaseCRUD):
             selectinload(Delivery.location),
         )
 
-    async def list_all(self) -> list[Delivery]:
-        """Every delivery, loaded for list items (no lines), newest first like ``list_page``."""
+    async def list_by_ids(self, delivery_ids: list[uuid.UUID]) -> list[Delivery]:
+        """Loaded for list items (no lines), like ``list_page``."""
         result = await self.db.execute(
-            select(Delivery)
-            .options(*self._list_options())
-            .order_by(Delivery.created_at.desc(), Delivery.delivery_number.desc())
+            select(Delivery).options(*self._list_options()).where(Delivery.id.in_(delivery_ids))
         )
         return list(result.scalars().all())
+
+    async def line_counts(self, delivery_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+        if not delivery_ids:
+            return {}
+        rows = await self.db.execute(
+            select(DeliveryLine.delivery_id, func.count())
+            .where(DeliveryLine.delivery_id.in_(delivery_ids))
+            .group_by(DeliveryLine.delivery_id)
+        )
+        return {delivery_id: count for delivery_id, count in rows}
 
     async def list_page(
         self,
@@ -60,6 +68,8 @@ class DeliveryCRUD(BaseCRUD):
         offset: int,
         q: Optional[str] = None,
         status: Optional[DeliveryStatus] = None,
+        line_sku_id: Optional[uuid.UUID] = None,
+        line_description: Optional[str] = None,
     ) -> tuple[list[Delivery], int]:
         invoice_customer = aliased(Customer)
         layby_customer = aliased(Customer)
@@ -77,6 +87,16 @@ class DeliveryCRUD(BaseCRUD):
             )
         if status is not None:
             filters.append(Delivery.status == status)
+
+        if line_sku_id is not None or line_description is not None:
+            matches = select(DeliveryLine.id).where(DeliveryLine.delivery_id == Delivery.id)
+            if line_sku_id is not None:
+                matches = matches.where(DeliveryLine.sku_id == line_sku_id)
+            if line_description is not None:
+                matches = matches.where(
+                    DeliveryLine.description.icontains(line_description, autoescape=True)
+                )
+            filters.append(matches.exists())
 
         count_stmt = (
             select(func.count(Delivery.id))

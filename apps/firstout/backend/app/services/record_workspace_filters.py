@@ -5,16 +5,27 @@ import hashlib
 import json
 import uuid
 from decimal import Decimal, InvalidOperation
-from typing import Optional
+from types import SimpleNamespace
+from typing import Optional, Union
 
 from f0rge_core.exceptions import ValidationError
 from pydantic import BaseModel
 
-from app.schemas.record_workspace import WorkspaceFilter, WorkspaceQuery
+from app.schemas.record_workspace import WorkspaceDeliveryRow, WorkspaceFilter, WorkspaceQuery
+from app.schemas.sku import SkuResponse
+
+# A full response, or the light row standing in for it (record_workspace_index.py).
+WorkspaceRecord = Union[BaseModel, SimpleNamespace]
 
 
 def revision(row: BaseModel) -> str:
-    return payload_hash(_canonical(row.model_dump(mode="python")))
+    # Additive read projections must not invalidate previously signed bulk selections.
+    exclude = set()
+    if isinstance(row, WorkspaceDeliveryRow):
+        exclude.add("line_count")
+    elif isinstance(row, SkuResponse):
+        exclude.add("photo_version")
+    return payload_hash(_canonical(row.model_dump(mode="python", exclude=exclude)))
 
 
 def _canonical(value):
@@ -33,33 +44,38 @@ def _canonical(value):
     return value
 
 
+def serialized_payload(payload: dict) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+
+
 def payload_hash(payload: dict) -> str:
-    serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
-    return hashlib.sha256(serialized.encode()).hexdigest()
+    return hashlib.sha256(serialized_payload(payload).encode()).hexdigest()
 
 
-def archived(row: BaseModel, field: str) -> bool:
+def archived(row: WorkspaceRecord, field: str) -> bool:
     if not field:
         return False
     value = bool(getattr(row, field, False))
     return not value if field == "is_active" else value
 
 
-def label(row: BaseModel) -> str:
-    return str(
-        getattr(row, "name", None)
-        or getattr(row, "display_name", None)
-        # Before invoice_number: a delivery row carries its invoice's number too.
-        or getattr(row, "delivery_number", None)
-        or getattr(row, "transfer_number", None)
-        or getattr(row, "po_number", None)
-        or getattr(row, "number", None)
-        or getattr(row, "invoice_number", None)
-        or getattr(row, "quote_number", None)
-        or getattr(row, "bill_number", None)
-        or getattr(row, "email", None)
-        or row.id
-    )
+# In order: a delivery is labelled by its own number before the invoice number it also carries.
+LABEL_FIELDS = (
+    "name",
+    "display_name",
+    "delivery_number",
+    "transfer_number",
+    "po_number",
+    "number",
+    "invoice_number",
+    "quote_number",
+    "bill_number",
+    "email",
+)
+
+
+def label(row: WorkspaceRecord) -> str:
+    return str(next(filter(None, (getattr(row, field, None) for field in LABEL_FIELDS)), row.id))
 
 
 def scalar(value, kind: str):
@@ -151,14 +167,14 @@ def matches(value, condition: WorkspaceFilter, fields: dict[str, str]) -> bool:
 
 
 def filter_rows(
-    rows: list[BaseModel],
+    rows: list[WorkspaceRecord],
     query: WorkspaceQuery,
     fields: dict[str, str],
     derived_values: Optional[dict[str, dict[uuid.UUID, Decimal]]] = None,
-) -> list[BaseModel]:
+) -> list[WorkspaceRecord]:
     validate_filters(query, fields)
 
-    def get_value(row: BaseModel, field: str):
+    def get_value(row: WorkspaceRecord, field: str):
         if derived_values is not None and field in derived_values:
             return derived_values[field].get(row.id, Decimal(0))
         return getattr(row, field, None)
@@ -183,7 +199,7 @@ def filter_rows(
     if query.sort:
         field = query.sort.field
 
-        def sort_value(row: BaseModel):
+        def sort_value(row: WorkspaceRecord):
             value = get_value(row, field)
             return value is None, _sort_scalar(value, fields[field]) if value is not None else ""
 

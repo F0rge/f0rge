@@ -1,5 +1,7 @@
 "use client";
 
+import { referenceQueries } from "@/lib/queries";
+
 import { ErrorNotice } from "@/components/error-notice";
 import {
   Button,
@@ -18,7 +20,6 @@ import {
   canMutateCatalogue,
   createProforma,
   downloadProformaPdf,
-  listSuppliers,
   type Proforma,
 } from "@/lib/api";
 import { usePageError } from "@/hooks/use-page-error";
@@ -50,7 +51,7 @@ function ProformasContent() {
   const canMutate = canMutateCatalogue(user);
   const [refreshKey, setRefreshKey] = useState(0);
   const [createOpen, setCreateOpen] = useState(false);
-  const suppliersQuery = useQuery({ queryKey: ["suppliers"], queryFn: () => listSuppliers(), enabled: createOpen && canMutate });
+  const suppliersQuery = useQuery({ ...referenceQueries.suppliers, enabled: createOpen && canMutate });
   const suppliers = suppliersQuery.data ?? [];
   const { error, setError } = usePageError(suppliersQuery.error, "Failed to load suppliers.");
   const [form, setForm] = useState<ProformaForm>(emptyForm);

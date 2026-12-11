@@ -8,6 +8,13 @@ from typing import Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class SupplierOption(BaseModel):
+    id: uuid.UUID
+    name: str
+    default_currency: str
+    is_archived: bool
+
+
 class SupplierCreate(BaseModel):
     name: str = Field(min_length=1)
     default_currency: Optional[str] = Field(default=None, max_length=3)

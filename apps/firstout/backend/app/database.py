@@ -12,8 +12,9 @@ from f0rge_db.organisation import (
     register_organisation_hook,
     tenant_id_ctx,
 )
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Session
+from starlette.requests import Request
 
 from app.config import settings
 
@@ -27,12 +28,15 @@ engine, _unused_session_maker = create_engine_and_sessionmaker(
     settings.database_url,
     direct_database_url=settings.direct_database_url,
 )
-async_session_maker = async_sessionmaker(
-    engine,
-    expire_on_commit=False,
-    class_=AsyncSession,
-    sync_session_class=TenantSession,
-)
+
+
+def _session_maker(bind: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+    return async_sessionmaker(
+        bind, expire_on_commit=False, class_=AsyncSession, sync_session_class=TenantSession
+    )
+
+
+async_session_maker = _session_maker(engine)
 
 
 class Base(DeclarativeBase):
@@ -43,8 +47,18 @@ def tenant_session(team_id=None):
     return organisation_session(async_session_maker, team_id)
 
 
-async def get_db() -> AsyncIterator[AsyncSession]:
-    async with tenant_session() as session:
+async def request_read_snapshot(request: Request) -> None:
+    """Declare a consistent read before FastAPI resolves the shared authentication DB."""
+    request.state.repeatable_read = True
+
+
+async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
+    maker = async_session_maker
+    if getattr(request.state, "repeatable_read", False):
+        # The option engine shares the pool. Set isolation before the first membership
+        # lookup or tenant set_config(), both of which already start the transaction.
+        maker = _session_maker(engine.execution_options(isolation_level="REPEATABLE READ"))
+    async with organisation_session(maker) as session:
         yield session
 
 
@@ -54,6 +68,7 @@ __all__ = [
     "engine",
     "async_session_maker",
     "get_db",
+    "request_read_snapshot",
     "tenant_session",
     "apply_tenant_context",
     "clear_organisation_session",

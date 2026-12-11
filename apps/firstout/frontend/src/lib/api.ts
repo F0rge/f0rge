@@ -446,11 +446,17 @@ async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+export type SupplierOption = Schema["SupplierOption"];
+
 export type Supplier = Schema["SupplierResponse"];
 
 export type CreateSupplierPayload = Schema["SupplierCreate"];
 
 export type ArchiveCounts = Schema["PartyArchiveCounts"];
+
+export function listSupplierOptions(archived: boolean | "all" = false): Promise<SupplierOption[]> {
+  return apiFetch<SupplierOption[]>(`/suppliers/options?archived=${archived}`);
+}
 
 export function listSuppliers(filters?: { archived?: boolean }): Promise<Supplier[]> {
   const query = typeof filters?.archived === "boolean" ? `?archived=${filters.archived}` : "";
@@ -477,6 +483,10 @@ export function createSupplier(payload: CreateSupplierPayload): Promise<Supplier
 
 export type PriceListItem = Schema["PriceListItemResponse"];
 
+export type PriceListOption = Schema["PriceListOption"];
+
+export type WorkspacePriceListRow = Schema["WorkspacePriceListRow"];
+
 export type PriceList = Schema["PriceListResponse"];
 
 export type CreatePriceListPayload = Schema["PriceListCreate"];
@@ -484,6 +494,14 @@ export type CreatePriceListPayload = Schema["PriceListCreate"];
 export type UpdatePriceListPayload = Schema["PriceListUpdate"];
 
 export type UpsertPriceListItemPayload = Schema["PriceListItemUpsert"];
+
+export function getPriceList(id: string): Promise<PriceList> {
+  return apiFetch<PriceList>(`/price-lists/${id}`);
+}
+
+export function listPriceListOptions(): Promise<PriceListOption[]> {
+  return apiFetch<PriceListOption[]>("/price-lists/options");
+}
 
 export function listPriceLists(): Promise<PriceList[]> {
   return apiFetch<PriceList[]>("/price-lists");
@@ -525,6 +543,8 @@ export function deletePriceListItem(priceListId: string, skuId: string): Promise
   });
 }
 
+export type ProformaOption = Schema["ProformaOption"];
+
 export type Proforma = Schema["ProformaResponse"];
 
 export type CreateProformaPayload = {
@@ -534,6 +554,10 @@ export type CreateProformaPayload = {
   currency?: string;
   file: File;
 };
+
+export function listProformaOptions(supplierId: string): Promise<ProformaOption[]> {
+  return apiFetch<ProformaOption[]>(`/proformas/options?supplier_id=${encodeURIComponent(supplierId)}`);
+}
 
 export function listProformas(): Promise<Proforma[]> {
   return apiFetch<Proforma[]>("/proformas");
@@ -640,7 +664,14 @@ export function createIntakeSku(payload: Schema["IntakeSkuCreate"]): Promise<{ s
   });
 }
 
+export type SkuLabel = Schema["SkuLabel"];
+export type SkuOption = Schema["SkuOption"];
+
 export type Sku = Schema["SkuResponse"];
+/** Restored document lines may carry an archived SKU fetched by ID. */
+export type SaleSku = SkuOption | Sku;
+export type SaleCustomer = CustomerOption | CustomerCrm;
+
 export type WorkspaceSkuRow = Schema["WorkspaceSkuRow"];
 
 export type SkuProductDetails = Partial<
@@ -689,6 +720,19 @@ function skuListQuery(options?: SkuListParams): string {
   }
   const qs = params.toString();
   return qs ? `?${qs}` : "";
+}
+
+export function listSkuLabels(options?: Pick<SkuListParams, "q" | "limit">): Promise<SkuLabel[]> {
+  return apiFetch<SkuLabel[]>(`/skus/labels${skuListQuery(options)}`);
+}
+
+export function listSkuOptions(lifecycle: "active" | "all" = "active"): Promise<SkuOption[]> {
+  return apiFetch<SkuOption[]>(`/skus/options?lifecycle=${lifecycle}`);
+}
+
+export async function getSkuByBarcode(barcode: string): Promise<SkuOption | null> {
+  const options = await apiFetch<SkuOption[]>(`/skus/options?lifecycle=all&our_barcode=${encodeURIComponent(barcode)}`);
+  return options[0] ?? null;
 }
 
 export function listSkus(
@@ -861,6 +905,8 @@ export type PurchaseOrderLineWrite = Schema["PoLineWrite"];
 export type PurchaseOrderLinesUpdate = Schema["PurchaseOrderLinesUpdate"];
 
 export type PoLineSkuCreate = Schema["PoLineSkuCreate"];
+
+export type InventoryLevel = Schema["InventoryLevel"];
 
 export type InventorySku = Schema["InventorySkuResponse"];
 
@@ -1057,6 +1103,10 @@ export function receivePurchaseOrder(payload: {
   });
 }
 
+export function listInventoryLevels(skuId?: string): Promise<InventoryLevel[]> {
+  return apiFetch<InventoryLevel[]>(skuId ? `/inventory/levels?sku_id=${encodeURIComponent(skuId)}` : "/inventory/levels");
+}
+
 export function listInventory(): Promise<InventorySku[]> {
   return apiFetch<InventorySku[]>("/inventory");
 }
@@ -1152,9 +1202,12 @@ export async function downloadTransferPdf(id: string, transferNumber: string): P
 /** A `picks` workspace row: the raw pick response (not normalised); `is_closed` drives Open / Closed. */
 export type WorkspacePickRow = Schema["WorkspacePickRow"];
 
-export function listPicks(sourceType?: string): Promise<PickDocument[]> {
-  const query = sourceType ? `?source_type=${encodeURIComponent(sourceType)}` : "";
-  return apiFetch<unknown>(`/picks${query}`).then(normalizePickList);
+export function listPicks(sourceType?: string, filters: { openOnly?: boolean; excludeStatus?: readonly Schema["PickStatus"][] } = {}): Promise<PickDocument[]> {
+  const query = new URLSearchParams();
+  if (sourceType) query.set("source_type", sourceType);
+  if (filters.openOnly) query.set("open_only", "true");
+  for (const status of filters.excludeStatus ?? []) query.append("exclude_status", status);
+  return apiFetch<unknown>(`/picks${query.size ? `?${query}` : ""}`).then(normalizePickList);
 }
 
 export function getPick(id: string): Promise<PickDocument> {
@@ -1236,8 +1289,11 @@ export const STOCKTAKE_STATUS_LABELS: Record<StocktakeStatus, string> = {
   cancelled: "Cancelled",
 };
 
-export function listStocktakes(): Promise<StocktakeSummary[]> {
-  return apiFetch<StocktakeSummary[]>("/stocktakes");
+export function listStocktakes(options?: { status?: StocktakeStatus; limit?: number }): Promise<StocktakeSummary[]> {
+  const params = new URLSearchParams({ include_lines: "false" });
+  if (options?.status) params.set("status", options.status);
+  if (options?.limit !== undefined) params.set("limit", String(options.limit));
+  return apiFetch<StocktakeSummary[]>(`/stocktakes?${params}`);
 }
 
 export function startStocktake(payload: {
@@ -1325,7 +1381,7 @@ export type CreateAdjustmentPayload = Schema["StockAdjustmentCreate"];
 export type CreateAdjustmentLinePayload = Schema["StockAdjustmentLineCreate"];
 
 export function listAdjustments(): Promise<AdjustmentSummary[]> {
-  return apiFetch<AdjustmentSummary[]>("/adjustments");
+  return apiFetch<AdjustmentSummary[]>("/adjustments?include_lines=false");
 }
 
 export function createAdjustment(payload: CreateAdjustmentPayload): Promise<Adjustment> {
@@ -1400,6 +1456,8 @@ export type AccountType = Schema["AccountType"];
 
 export type TaxTreatment = Schema["TaxTreatment"];
 
+export type AccountOption = Schema["AccountOption"];
+
 export type Account = Schema["AccountResponse"];
 
 export type CreateAccountPayload = Schema["AccountCreate"];
@@ -1425,6 +1483,10 @@ export function defaultTaxTreatment(type: AccountType): TaxTreatment {
 
 export function taxTreatmentLabel(value: TaxTreatment): string {
   return TAX_TREATMENTS.find((entry) => entry.value === value)?.label ?? value;
+}
+
+export function listAccountOptions(): Promise<AccountOption[]> {
+  return apiFetch<AccountOption[]>("/accounts/options");
 }
 
 export function listAccounts(): Promise<Account[]> {
@@ -1610,8 +1672,10 @@ export type CreditNote = Schema["CreditNoteResponse"];
 
 export type CreateCreditNotePayload = Schema["CreditNoteCreate"];
 
-export function listCreditNotes(params?: ListParams): Promise<Page<CreditNote>> {
-  return apiFetch<Page<CreditNote>>(`/credit-notes?${buildListQuery(params)}`);
+export function listCreditNotes(params?: ListParams & { invoiceIds?: string[] }): Promise<Page<CreditNote>> {
+  const search = new URLSearchParams(buildListQuery(params));
+  for (const id of params?.invoiceIds ?? []) search.append("invoice_id", id);
+  return apiFetch<Page<CreditNote>>(`/credit-notes?${search}`);
 }
 
 export function createCreditNote(payload: CreateCreditNotePayload): Promise<CreditNote> {
@@ -2262,8 +2326,8 @@ export async function getSupplierLeadTimes(): Promise<SupplierLeadTimesReport> {
   return { rows: payload.lines };
 }
 
-export async function getSkuLeadTimes(): Promise<SkuLeadTimesReport> {
-  const payload = await apiFetch<Schema["SkuLeadTimesReport"]>("/reports/sku-lead-times");
+export async function getSkuLeadTimes(skuId?: string): Promise<SkuLeadTimesReport> {
+  const payload = await apiFetch<Schema["SkuLeadTimesReport"]>(skuId ? `/reports/sku-lead-times?sku_id=${encodeURIComponent(skuId)}` : "/reports/sku-lead-times");
   return { rows: payload.lines };
 }
 
@@ -2982,6 +3046,8 @@ export const PRICE_CLASSIFICATIONS: PriceClassification[] = [
   "Retail",
 ];
 
+export type CustomerOption = Schema["CustomerOption"];
+
 export type CustomerCrm = Schema["CustomerCrmResponse"];
 
 export type CustomerListFilters = {
@@ -3030,6 +3096,10 @@ export const CUSTOMER_TYPE_LABELS: Record<CustomerType, string> = {
   retail: "Retail",
   trade: "Trade",
 };
+
+export function listCustomerOptions(archived: boolean | "all" = false): Promise<CustomerOption[]> {
+  return apiFetch<CustomerOption[]>(`/customers/options?archived=${archived}`);
+}
 
 export function listCustomers(filters?: CustomerListFilters): Promise<CustomerCrm[]> {
   const params = new URLSearchParams();
@@ -3180,8 +3250,11 @@ export const DELIVERY_STATUS_LABELS: Record<DeliveryStatus, string> = {
   cancelled: "Cancelled",
 };
 
-export function listDeliveries(params?: ListParams): Promise<Page<DeliveryListItem>> {
-  return apiFetch<Page<DeliveryListItem>>(`/deliveries?${buildListQuery(params)}`);
+export function listDeliveries(params?: ListParams & { line_sku_id?: string; line_description?: string }): Promise<Page<DeliveryListItem>> {
+  const search = new URLSearchParams(buildListQuery(params));
+  if (params?.line_sku_id) search.set("line_sku_id", params.line_sku_id);
+  if (params?.line_description) search.set("line_description", params.line_description);
+  return apiFetch<Page<DeliveryListItem>>(`/deliveries?${search}`);
 }
 
 export function getDelivery(id: string): Promise<Delivery> {

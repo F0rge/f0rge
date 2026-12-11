@@ -38,18 +38,25 @@ class PickCRUD(BaseCRUD):
             statement = statement.with_for_update().execution_options(populate_existing=True)
         return (await self.db.execute(statement)).scalar_one_or_none()
 
-    async def list_all(self) -> list[Pick]:
-        result = await self.db.execute(
-            select(Pick).options(*self._options()).order_by(Pick.created_at.desc())
-        )
-        return list(result.scalars().all())
+    async def list_all(
+        self,
+        source_type: Optional[PickSourceType] = None,
+        *,
+        open_only: bool = False,
+        exclude_status: Optional[list[PickStatus]] = None,
+    ) -> list[Pick]:
+        stmt = select(Pick).options(*self._options()).order_by(Pick.created_at.desc())
+        if source_type is not None:
+            stmt = stmt.where(Pick.source_type == source_type)
+        if exclude_status:
+            stmt = stmt.where(Pick.status.not_in(exclude_status))
+        if open_only:
+            stmt = stmt.where(Pick.status != PickStatus.CANCELLED, Pick.invoice_id.is_(None))
+        return list((await self.db.execute(stmt)).scalars().all())
 
-    async def list_by_source_type(self, source_type: PickSourceType) -> list[Pick]:
+    async def list_by_ids(self, pick_ids: list[uuid.UUID]) -> list[Pick]:
         result = await self.db.execute(
-            select(Pick)
-            .options(*self._options())
-            .where(Pick.source_type == source_type)
-            .order_by(Pick.created_at.desc())
+            select(Pick).options(*self._options()).where(Pick.id.in_(pick_ids))
         )
         return list(result.scalars().all())
 

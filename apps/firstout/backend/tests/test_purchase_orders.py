@@ -252,6 +252,8 @@ async def test_packing_sheet_carton_count_when_gt_one(owner_client: AsyncClient)
         },
     )
     assert po_resp.status_code == 201
+    # Receiving counts cartons from the order's own lines, without loading the catalogue.
+    assert [line["carton_count"] for line in po_resp.json()["lines"]] == [3]
     po_id = po_resp.json()["id"]
 
     sheet_resp = await owner_client.get(f"/api/v1/purchase-orders/{po_id}/packing-sheet")

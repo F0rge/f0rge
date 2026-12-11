@@ -31,14 +31,14 @@ import {
 import { LoadingField, LoadingRegion } from "@/components/page-loading";
 import {
   createPurchaseOrder,
-  listProformas,
-  listSkus,
-  listSuppliers,
-  type Proforma,
+  listProformaOptions,
+  getSku,
+  ApiError,
   type PurchaseOrder,
-  type Sku,
-  type Supplier,
+  type SkuOption,
+  type SupplierOption,
 } from "@/lib/api";
+import { queryKeys, referenceQueries } from "@/lib/queries";
 import {
   changeSupplierCodeSku,
   displayFabric,
@@ -69,9 +69,8 @@ type Props = {
   /** Start with this SKU on one line and its preferred supplier chosen (`?prefill_sku=` on the page). */
   prefillSkuId?: string | null;
 };
-type Choices = { suppliers: Supplier[]; proformas: Proforma[]; skus: Sku[] };
 const steps = ["Supplier & reference", "Order lines", "Review"];
-const skuLabel = (sku: Sku | null) =>
+const skuLabel = (sku: SkuOption | null) =>
   sku ? `${sku.our_ref} · ${sku.name}` : "";
 function focusField(id: string) {
   requestAnimationFrame(() => {
@@ -92,38 +91,39 @@ export function PurchaseOrderComposer(props: Props) {
 
 function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open">) {
   const [draft, setDraft] = useState<OrderDraft>(newOrderDraft);
-  const choicesQuery = useQuery({
-    queryKey: ["purchase-orders", "composer-choices"],
-    queryFn: async (): Promise<Choices> => {
-      const [suppliers, proformas, skus] = await Promise.all([
-        listSuppliers({ archived: false }),
-        listProformas(),
-        listSkus({ lifecycle: "active" }),
-      ]);
-      return {
-        suppliers: suppliers.filter((item) => !item.is_archived),
-        proformas: proformas.filter((item) => !item.is_archived),
-        skus: skus.filter((item) => !item.is_archived),
-      };
-    },
-  });
-  const current = currentForWrite(choicesQuery);
-  const choices = choicesQuery.data ?? null;
-  // Apply the prefilled SKU once, from choices loaded by this open: an earlier copy may miss
-  // a new SKU or hold its previous preferred supplier.
-  const [prefill, setPrefill] = useState<"pending" | "applied" | "missing">(prefillSkuId ? "pending" : "applied");
-  if (prefill === "pending" && choices && current) {
-    const sku = choices.skus.find((item) => item.id === prefillSkuId);
-    setPrefill(sku ? "applied" : "missing");
-    if (sku) setDraft(prefilledOrderDraft(sku, choices.suppliers));
-  }
-  const loading = choicesQuery.isPending || (prefill === "pending" && choicesQuery.fetchStatus !== "idle");
-  const loadError =
-    choicesQuery.error && !choicesQuery.isFetching
-      ? choicesQuery.error.message || "Could not load suppliers and products."
-      : null;
-  const [serverError, setServerError] = useState<string | null>(null);
   const [step, setStep] = useState(0);
+  const suppliers = useQuery({ ...referenceQueries.suppliers });
+  const proformas = useQuery({
+    queryKey: ["proformas", "options", draft.supplier_id],
+    queryFn: () => listProformaOptions(draft.supplier_id),
+    enabled: Boolean(draft.supplier_id),
+  });
+  const skus = useQuery({ ...referenceQueries.skus, enabled: step > 0 });
+  const prefillSku = useQuery({
+    queryKey: [...queryKeys.skus, "detail", prefillSkuId],
+    queryFn: async () => {
+      try { return await getSku(prefillSkuId!); }
+      catch (error) { if (error instanceof ApiError && error.status === 404) return null; throw error; }
+    },
+    enabled: Boolean(prefillSkuId),
+  });
+  const [prefill, setPrefill] = useState<"pending" | "applied" | "missing">(prefillSkuId ? "pending" : "applied");
+  if (prefill === "pending" && suppliers.data && currentForWrite(suppliers) && currentForWrite(prefillSku)) {
+    const sku = prefillSku.data;
+    setPrefill(sku && !sku.is_archived ? "applied" : "missing");
+    if (sku && !sku.is_archived) setDraft(prefilledOrderDraft(sku, suppliers.data));
+  }
+  const current = prefill !== "pending" && currentForWrite(suppliers) &&
+    (!draft.supplier_id || currentForWrite(proformas)) && (step === 0 || currentForWrite(skus)) &&
+    (!prefillSkuId || currentForWrite(prefillSku));
+  const loading = suppliers.isLoading || skus.isLoading ||
+    (prefill === "pending" && (suppliers.fetchStatus !== "idle" || prefillSku.fetchStatus !== "idle"));
+  const failedQuery = [suppliers, proformas, skus, prefillSku].find((query) => query.isEnabled && query.error && !query.isFetching);
+  const loadError = failedQuery?.error?.message;
+  const choices = suppliers.data && (step === 0 || skus.data)
+    ? { suppliers: suppliers.data, proformas: proformas.data ?? [], skus: skus.data ?? [] }
+    : null;
+  const [serverError, setServerError] = useState<string | null>(null);
   const [errors, setErrors] = useState<FormErrors>({});
   const [dirty, setDirty] = useState(false);
   const [discard, setDiscard] = useState(false);
@@ -157,10 +157,10 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
     if (prefill !== "applied" || !prefillSkuId || prefillCodeRequested.current) return;
     prefillCodeRequested.current = true;
     const line = draft.lines[0];
-    const sku = choices?.skus.find((item) => item.id === prefillSkuId);
+    const sku = prefillSku.data;
     if (sku && line?.sku_id === sku.id && draft.supplier_id)
       void prefillSupplierCode(setLines, line.key, draft.supplier_id, sku);
-  }, [prefill, prefillSkuId, choices, draft, setLines]);
+  }, [prefill, prefillSkuId, prefillSku.data, draft, setLines]);
   const supplier = choices?.suppliers.find(
     (item) => item.id === draft.supplier_id,
   );
@@ -181,7 +181,7 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
       lines.map((line) => (line.key === key ? { ...line, ...patch } : line)),
     );
   }
-  function changeSupplier(next: Supplier | null | undefined) {
+  function changeSupplier(next: SupplierOption | null | undefined) {
     const id = next?.id || "";
     if (id === draft.supplier_id) return;
     setDirty(true);
@@ -198,12 +198,12 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
     }));
     if (id)
       for (const line of draft.lines) {
-        const sku = choices?.skus.find((item) => item.id === line.sku_id);
+        const sku = choices?.skus.find((item) => item.id === line.sku_id) ?? (prefillSku.data?.id === line.sku_id ? prefillSku.data : null);
         if (sku && !line.supplierCodeTouched)
           void prefillSupplierCode(setLines, line.key, id, sku);
       }
   }
-  function chooseSku(line: OrderLine, sku: Sku | null | undefined) {
+  function chooseSku(line: OrderLine, sku: SkuOption | null | undefined) {
     const id = sku?.id || "";
     if (id === line.sku_id) return;
     setDirty(true);
@@ -368,7 +368,7 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
               />
               <Button
                 kind="tertiary"
-                onClick={() => void choicesQuery.refetch()}
+                onClick={() => void failedQuery?.refetch()}
               >
                 Try again
               </Button>
@@ -465,7 +465,7 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
                         id="po-proforma"
                         titleText="Linked proforma (optional)"
                         label="No linked proforma"
-                        disabled={!supplier}
+                        disabled={!supplier || proformas.isLoading}
                         items={choices.proformas.filter(
                           (item) => item.supplier_id === draft.supplier_id,
                         )}

@@ -1,4 +1,4 @@
-import { conflictCode, type ApiError, type InventorySku, type TillBasket, type TillBlockingReservation, type TillReservation } from "./api";
+import { conflictCode, type ApiError, type InventoryLevel, type TillBasket, type TillBlockingReservation, type TillReservation } from "./api";
 
 const clock = new Intl.DateTimeFormat("en-ZA", {
   hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Africa/Johannesburg",
@@ -69,7 +69,7 @@ export function reservationRefreshInterval(rows: TillReservation[] | undefined, 
 
 /** The server re-checks every add; this only decides what the till offers. */
 export function tillAvailability({ row, sellableLocationIds, reservation, inCart }: {
-  row: InventorySku | undefined;
+  row: InventoryLevel | undefined;
   /** Active showroom and warehouse locations: the stock the company can sell. */
   sellableLocationIds: ReadonlySet<string>;
   reservation: TillReservation | undefined;

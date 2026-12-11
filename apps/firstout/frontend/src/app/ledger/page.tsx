@@ -33,12 +33,13 @@ import {
   createAccount,
   defaultTaxTreatment,
   formatZarAmount,
-  listAccounts,
+  listAccountOptions,
   listCategoryMaps,
   taxTreatmentLabel,
   updateAccount,
   upsertCategoryMap,
   type Account,
+  type AccountOption,
   type AccountType,
   type CategoryMap,
   type CreateAccountPayload,
@@ -87,11 +88,11 @@ const emptyMapForm: UpsertCategoryMapPayload = {
   count_var_code: "",
 };
 
-function accountOptionLabel(account: Account): string {
+function accountOptionLabel(account: AccountOption): string {
   return `${account.code} — ${account.name}`;
 }
 
-function accountsOfType(accounts: Account[], type: AccountType): Account[] {
+function accountsOfType(accounts: AccountOption[], type: AccountType): AccountOption[] {
   return accounts.filter((account) => account.type === type && !account.is_archived);
 }
 
@@ -128,14 +129,14 @@ function ChartOfAccountsContent() {
   const ledgerQuery = useQuery({
     queryKey: ["ledger"],
     queryFn: async () => {
-      const [accounts, maps] = await Promise.all([listAccounts(), listCategoryMaps()]);
+      const [accounts, maps] = await Promise.all([listAccountOptions(), listCategoryMaps()]);
       return { accounts, maps };
     },
-    enabled: Boolean(user),
+    enabled: Boolean(user) && (categoryOpen || mapOpen),
   });
   const accounts = useMemo(() => ledgerQuery.data?.accounts ?? [], [ledgerQuery.data]);
   const maps = useMemo(() => ledgerQuery.data?.maps ?? [], [ledgerQuery.data]);
-  const managedCategories = useCategories("active");
+  const managedCategories = useCategories("active", mapOpen);
   // A new posting entry is for a managed category that has none yet.
   const mappableCategories = unmappedCategories(managedCategories.data?.categories ?? [], maps.map((map) => map.category));
   const loading = ledgerQuery.isPending;

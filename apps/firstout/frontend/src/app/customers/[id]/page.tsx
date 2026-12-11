@@ -28,7 +28,7 @@ import {
   updateCustomer,
   type CreateCustomerPayload,
   type CustomerCrm,
-  type PriceList,
+  type PriceListOption,
 } from "@/lib/api";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
@@ -45,7 +45,7 @@ function DetailRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function priceListLabel(customer: CustomerCrm, priceLists: PriceList[]): string {
+function priceListLabel(customer: CustomerCrm, priceLists: PriceListOption[]): string {
   if (!customer.price_list_id) {
     return "—";
   }

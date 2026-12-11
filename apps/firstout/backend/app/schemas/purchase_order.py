@@ -72,6 +72,8 @@ class PoLineResponse(BaseModel):
     description: Optional[str] = None
     notes: Optional[str] = None
     needs_sku: bool = False
+    # The SKU's cartons per unit, so receiving can count cartons. Null without a SKU.
+    carton_count: Optional[int] = None
     qty: Quantity
     factory_unit_amount: Optional[Decimal]
     unit_cost_zar: Optional[Decimal] = None

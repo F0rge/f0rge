@@ -32,6 +32,7 @@ export interface WorkspaceActionDefinition {
 }
 export interface RecordWorkspaceAdapter<T extends { id: string }> {
   resource: WorkspaceResource;
+  projection?: WorkspaceQuery["projection"];
   title: string;
   singular: string;
   plural?: string;

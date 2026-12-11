@@ -2,7 +2,7 @@ import type { CartLine } from "@/components/cart-editor";
 
 import {
   conflictCode,
-  type CustomerCrm,
+  type SaleCustomer,
   type TillPriceRequest,
   type TillSalePayload,
   type TillSaleResult,
@@ -21,7 +21,7 @@ export type TillSale = {
   cart: CartLine[];
   customerId: string;
   /** A customer outside the loaded list that a basket, pick or quote brought in. */
-  commitmentCustomer: CustomerCrm | null;
+  commitmentCustomer: SaleCustomer | null;
   pickId: string;
   linkedPickIds: Record<string, string>;
   heldNote: string;
@@ -56,7 +56,7 @@ export type TillSaleAction =
   /** A new, empty sale: after a sale, a hold, a resume and a showroom change. */
   | { type: "reset" }
   /** Show a basket the server holds; what the cashier is doing that the basket does not save stays. */
-  | { type: "restore"; snapshot: TillCartSnapshot; lines: CartLine[]; customer: CustomerCrm | null };
+  | { type: "restore"; snapshot: TillCartSnapshot; lines: CartLine[]; customer: SaleCustomer | null };
 
 export function tillSaleReducer(sale: TillSale, action: TillSaleAction): TillSale {
   let next: TillSale;

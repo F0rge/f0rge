@@ -19,10 +19,10 @@ import {
   canMutateBooks,
   formatZarAmount,
   getBillSummary,
-  listSuppliers,
+  listSupplierOptions,
   type BillListItem,
   type BillSummary,
-  type Supplier,
+  type SupplierOption,
 } from "@/lib/api";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
@@ -42,7 +42,7 @@ function payable(bill: BillListItem): boolean {
   return bill.approval_status === "approved" && !bill.is_archived && Number(bill.balance_foreign) > 0;
 }
 
-function billsAdapter(suppliers: readonly Supplier[]) {
+function billsAdapter(suppliers: readonly SupplierOption[]) {
   const currencies = [...new Set(["ZAR", ...suppliers.map((supplier) => supplier.default_currency)])].sort();
   return {
     resource: "bills",
@@ -140,10 +140,7 @@ function BillsContent() {
   const suppliersQuery = useQuery({
     queryKey: ["suppliers", "with-archived"],
     // Archived suppliers still have bills to filter by.
-    queryFn: async () => {
-      const [active, archived] = await Promise.all([listSuppliers(), listSuppliers({ archived: true })]);
-      return [...active, ...archived].sort((a, b) => a.name.localeCompare(b.name));
-    },
+    queryFn: async () => (await listSupplierOptions("all")).sort((a, b) => a.name.localeCompare(b.name)),
     enabled: Boolean(user),
     // Keep the adapter stable after the first load.
     staleTime: Infinity,

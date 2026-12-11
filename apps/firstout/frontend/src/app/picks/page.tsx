@@ -34,7 +34,7 @@ import {
   canMutatePicks,
   createPick,
   type PickPreview,
-  type Sku,
+  type SkuOption,
   type WorkspacePickRow,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -52,11 +52,11 @@ const SOURCE_LABELS: Record<WorkspacePickRow["source_type"], string> = {
   sales_order: "Sales order",
 };
 
-function skuItemToString(item: Sku | null): string {
+function skuItemToString(item: SkuOption | null): string {
   return item ? `${item.our_ref} — ${item.name}` : "";
 }
 
-function shouldFilterSku({ item, inputValue }: { item: Sku; inputValue: string | null }): boolean {
+function shouldFilterSku({ item, inputValue }: { item: SkuOption; inputValue: string | null }): boolean {
   return !inputValue || skuItemToString(item).toLowerCase().includes(inputValue.toLowerCase());
 }
 

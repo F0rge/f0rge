@@ -59,9 +59,9 @@ class StockAdjustmentService:
         self.posting = LedgerPostingService(db)
         self.category_posting = CategoryPostingService(db)
 
-    async def list(self) -> list[StockAdjustmentResponse]:
-        rows = await self.crud.list_all()
-        return [await self._to_response(row) for row in rows]
+    async def list(self, *, include_lines: bool = True) -> list[StockAdjustmentResponse]:
+        rows = await self.crud.list_all(include_lines=include_lines)
+        return [await self._to_response(row, include_lines=include_lines) for row in rows]
 
     async def get(self, adjustment_id: uuid.UUID) -> StockAdjustmentResponse:
         return await self._to_response(await self._get_or_404(adjustment_id))
@@ -292,10 +292,15 @@ class StockAdjustmentService:
             new_qty=new_qty,
         )
 
-    async def _to_response(self, adjustment: StockAdjustment) -> StockAdjustmentResponse:
-        stocks = await self.location_stock_crud.list_by_location_id(adjustment.location_id)
-        on_hand_by_sku = {row.sku_id: row.on_hand for row in stocks}
-        lines = sorted(adjustment.lines, key=lambda line: line.sku.our_ref)
+    async def _to_response(
+        self, adjustment: StockAdjustment, *, include_lines: bool = True
+    ) -> StockAdjustmentResponse:
+        lines: list[StockAdjustmentLine] = []
+        on_hand_by_sku: dict[uuid.UUID, Decimal] = {}
+        if include_lines:
+            stocks = await self.location_stock_crud.list_by_location_id(adjustment.location_id)
+            on_hand_by_sku = {row.sku_id: row.on_hand for row in stocks}
+            lines = sorted(adjustment.lines, key=lambda line: line.sku.our_ref)
         return StockAdjustmentResponse(
             id=adjustment.id,
             location_id=adjustment.location_id,

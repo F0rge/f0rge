@@ -143,15 +143,16 @@ export default function StocktakesPage() {
   return (
     <Stack gap={6}>
       {error ? (
-        <InlineNotification
-          kind="error"
-          title="Error"
-          subtitle={error}
-          onCloseButtonClick={() => setError(null)}
-          lowContrast
-        >
+        <>
+          <InlineNotification
+            kind="error"
+            title="Error"
+            subtitle={error}
+            onCloseButtonClick={() => setError(null)}
+            lowContrast
+          />
           {!current && !loading && <Button kind="ghost" size="sm" onClick={() => void load()}>Retry</Button>}
-        </InlineNotification>
+        </>
       ) : null}
 
       {loading ? (

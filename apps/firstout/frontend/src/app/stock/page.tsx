@@ -9,7 +9,7 @@ import { PageLoading } from "@/components/page-loading";
 import { RecordWorkspace, type RecordWorkspaceAdapter } from "@/components/record-workspace";
 import { useSkuPanel } from "@/components/sku-panel/provider";
 import { StaffImage } from "@/components/staff-image";
-import { listSuppliers, skuPhotoUrl, type WorkspaceSkuRow } from "@/lib/api";
+import { skuPhotoUrl, type WorkspaceSkuRow } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { catalogueListKeys, listCategories } from "@/lib/catalogue-lists";
 import { loadCatalogueSelection } from "@/lib/catalogue-workspace";
@@ -47,7 +47,7 @@ function ProductImage({ sku }: { sku: WorkspaceSkuRow }) {
 function StockOnHandScreen() {
   const params = useSearchParams();
   const panel = useSkuPanel();
-  const suppliersQuery = useQuery({ queryKey: ["catalogue", "suppliers"], queryFn: () => listSuppliers() });
+  const suppliersQuery = useQuery({ ...referenceQueries.suppliers });
   const categoriesQuery = useQuery({ queryKey: catalogueListKeys.categories(), queryFn: () => listCategories() });
   const locationsQuery = useQuery(referenceQueries.locations);
   const categories = categoriesQuery.data?.categories ?? [];

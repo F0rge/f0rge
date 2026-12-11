@@ -7,7 +7,7 @@ import { useMemo, useState } from "react";
 
 import { BinSelect } from "@/components/bin-select";
 import { useLocationBins } from "@/hooks/use-location-bins";
-import { createTransfer, isActiveLocation, type Sku, type Transfer } from "@/lib/api";
+import { createTransfer, isActiveLocation, type SkuOption, type Transfer } from "@/lib/api";
 import { formatQuantity, QUANTITY_STEP, quantityError } from "@/lib/quantity";
 import { referenceQueries, stockQueries } from "@/lib/queries";
 import {
@@ -18,11 +18,11 @@ import {
   type TransferDraftLine,
 } from "@/lib/warehouse";
 
-function skuItemToString(item: Sku | null): string {
+function skuItemToString(item: SkuOption | null): string {
   return item ? `${item.our_ref} — ${item.name}${item.is_archived ? " (Archived)" : ""}` : "";
 }
 
-function shouldFilterSku({ item, inputValue }: { item: Sku; inputValue: string | null }): boolean {
+function shouldFilterSku({ item, inputValue }: { item: SkuOption; inputValue: string | null }): boolean {
   return !inputValue || skuItemToString(item).toLowerCase().includes(inputValue.toLowerCase());
 }
 
@@ -43,8 +43,8 @@ export function NewTransferModal({ open, onClose, onCreated, onError }: {
   const [submitting, setSubmitting] = useState(false);
 
   const locationsQuery = useQuery({ ...referenceQueries.locations, enabled: open });
-  const skusQuery = useQuery({ ...referenceQueries.allSkus, enabled: open });
-  const inventoryQuery = useQuery({ ...stockQueries.inventory, enabled: open });
+  const skusQuery = useQuery({ ...referenceQueries.allSkus, enabled: open && Boolean(fromLocationId) });
+  const inventoryQuery = useQuery({ ...stockQueries.inventory, enabled: open && Boolean(fromLocationId) });
   const locations = (locationsQuery.data ?? []).filter(isActiveLocation);
   const inventory = useMemo(
     () => new Map((inventoryQuery.data ?? []).map((entry) => [entry.sku_id, entry])),

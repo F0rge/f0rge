@@ -59,6 +59,15 @@ class TransferService:
         show_cost = await self._can_view_cost(viewer_id)
         return [self._to_response(row, show_cost=show_cost) for row in rows]
 
+    async def list_by_ids(
+        self, transfer_ids: list[uuid.UUID], viewer_id: uuid.UUID
+    ) -> list[TransferResponse]:
+        show_cost = await self._can_view_cost(viewer_id)
+        return [
+            self._to_response(row, show_cost=show_cost)
+            for row in await self.crud.list_by_ids(transfer_ids)
+        ]
+
     async def get(self, transfer_id: uuid.UUID, viewer_id: uuid.UUID) -> TransferResponse:
         transfer = await self._get_or_404(transfer_id)
         return self._to_response(transfer, show_cost=await self._can_view_cost(viewer_id))

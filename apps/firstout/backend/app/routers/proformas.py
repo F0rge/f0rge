@@ -12,7 +12,7 @@ from app.dependencies.auth import (
     get_proforma_service,
     require_catalogue_mutate,
 )
-from app.schemas.proforma import ProformaResponse
+from app.schemas.proforma import ProformaOption, ProformaResponse
 from app.schemas.party_archive import PartyArchiveUpdate
 from app.services.proformas import ProformaService
 
@@ -26,6 +26,15 @@ async def list_proformas(
     service: ProformaService = Depends(get_proforma_service),
 ):
     return await service.list(archived=archived)
+
+
+@proformas_router.get("/options", response_model=list[ProformaOption])
+async def list_proforma_options(
+    supplier_id: Optional[uuid.UUID] = None,
+    _: uuid.UUID = Depends(get_current_user_id),
+    service: ProformaService = Depends(get_proforma_service),
+):
+    return await service.list_options(supplier_id)
 
 
 @proformas_router.patch("/{proforma_id}/archive", response_model=ProformaResponse)

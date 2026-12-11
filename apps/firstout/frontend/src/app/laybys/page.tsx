@@ -52,7 +52,6 @@ import {
   listLaybys,
   previewLaybyPrices,
   roundHalfUp,
-  type CustomerCrm,
   type CustomerDuplicateMatch,
   type Layby,
   type LaybyListItem,
@@ -450,7 +449,11 @@ function LaybysPageContent() {
         }
       }
       const created = await createCustomer({ name });
-      client.setQueryData<CustomerCrm[]>(queryKeys.customers, (current = []) => [...current, created]);
+      const { id, name: createdName, email, phone, is_archived, customer_type, price_classification, price_list_id, payment_terms_days, on_hold } = created;
+      client.setQueryData(referenceQueries.customers.queryKey, (current = []) => [...current, {
+        id, name: createdName, email: email ?? null, phone: phone ?? null, is_archived, customer_type,
+        price_classification, price_list_id: price_list_id ?? null, payment_terms_days: payment_terms_days ?? null, on_hold,
+      }]);
       void client.invalidateQueries({ queryKey: queryKeys.customers });
       setCustomerId(created.id);
       setNewCustomerName("");

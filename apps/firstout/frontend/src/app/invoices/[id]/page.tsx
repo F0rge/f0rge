@@ -86,7 +86,7 @@ function InvoiceDetail({ id }: { id: string }) {
       if (invoice.is_archive) return { invoice };
       const [customer, creditNotes, companySettings, payments] = await Promise.all([
         getCustomer(invoice.customer_id),
-        listCreditNotes({ limit: 100 }),
+        listCreditNotes({ invoice_id: invoice.id, limit: 1 }),
         client.fetchQuery(referenceQueries.settings),
         listPayments({ invoice_id: invoice.id, limit: 100 }),
       ]);

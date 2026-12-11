@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import Row, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.supplier import Supplier
@@ -30,6 +30,24 @@ class SupplierCRUD(BaseCRUD):
             select(Supplier)
             .where(Supplier.team_id == tenant_id_ctx.get(), Supplier.is_archived.is_(archived))
             .order_by(Supplier.name)
+        )
+        return list(result.scalars().all())
+
+    async def list_options(self, archived: Optional[bool]) -> list[Row]:
+        stmt = (
+            select(Supplier.id, Supplier.name, Supplier.default_currency, Supplier.is_archived)
+            .where(Supplier.team_id == tenant_id_ctx.get())
+            .order_by(Supplier.name)
+        )
+        if archived is not None:
+            stmt = stmt.where(Supplier.is_archived.is_(archived))
+        return list((await self.db.execute(stmt)).all())
+
+    async def list_by_ids(self, supplier_ids: list[uuid.UUID]) -> list[Supplier]:
+        result = await self.db.execute(
+            select(Supplier).where(
+                Supplier.id.in_(supplier_ids), Supplier.team_id == tenant_id_ctx.get()
+            )
         )
         return list(result.scalars().all())
 

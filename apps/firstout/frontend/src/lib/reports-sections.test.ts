@@ -42,10 +42,10 @@ describe("reports sections", () => {
     expect(reportsView(null).rangeLabels).not.toBeNull();
   });
 
-  it("fetches only the visible section's reports", () => {
-    const fetched = (section: string | null) => REPORT_TABS.filter((tab) => reportsView(section).shows(tab.id)).map((tab) => tab.id);
-    expect(fetched("stock")).toEqual(["stock-valuation", "aged-stock", "lead-times"]);
-    expect(fetched("sales")).toEqual(["sales-by-sku", "criticality", "sales-vat"]);
-    expect(fetched(null)).toHaveLength(13);
+  it("requests only the selected report, including on legacy links", () => {
+    expect(reportsView("stock").activeTab).toBe("stock-valuation");
+    expect(reportsView("stock", "lead-times").activeTab).toBe("lead-times");
+    expect(reportsView("sales", "lead-times").activeTab).toBe("sales-by-sku");
+    expect(reportsView(null).activeTab).toBe("aged-ar");
   });
 });
