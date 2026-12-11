@@ -124,9 +124,8 @@ class BankImportService:
         data: BankImportMatchRequest,
     ) -> BankImportLineResponse:
         bank_import = await self._require_import(import_id)
-        line = self._require_unmatched_line(bank_import, line_id)
-
         async with unit_of_work(self.db):
+            line = await self._lock_unmatched_line(import_id, line_id)
             if data.payment_id is not None:
                 await self._match_payment(line, data.payment_id)
             else:
@@ -144,48 +143,50 @@ class BankImportService:
         data: BankApplyRuleRequest,
     ) -> BankImportLineResponse:
         bank_import = await self._require_import(import_id)
-        line = self._require_unmatched_line(bank_import, line_id)
-        rule = await self.rule_crud.get_by_id(data.rule_id)
-        if rule is None:
-            raise NotFoundError("Bank rule not found")
-        if not rule.is_active:
-            raise ValidationError("Bank rule is not active")
-        if rule.bank_account_id != bank_import.account_id:
-            raise ValidationError("Bank rule does not belong to this bank account")
-        if line.amount_zar == 0:
-            raise ValidationError("Bank line amount cannot be zero")
+        async with unit_of_work(self.db):
+            line = await self._lock_unmatched_line(import_id, line_id)
+            rule = await self.rule_crud.get_by_id(data.rule_id)
+            if rule is None:
+                raise NotFoundError("Bank rule not found")
+            if not rule.is_active:
+                raise ValidationError("Bank rule is not active")
+            if rule.bank_account_id != bank_import.account_id:
+                raise ValidationError("Bank rule does not belong to this bank account")
+            if line.amount_zar == 0:
+                raise ValidationError("Bank line amount cannot be zero")
 
-        amount = abs(line.amount_zar)
-        zero = Decimal("0")
-        if line.amount_zar > 0:
-            journal_lines = [
-                JournalLineCreate(
-                    account_id=bank_import.account_id, debit_zar=amount, credit_zar=zero
-                ),
-                JournalLineCreate(
-                    account_id=rule.target_account_id, debit_zar=zero, credit_zar=amount
-                ),
-            ]
-        else:
-            journal_lines = [
-                JournalLineCreate(
-                    account_id=rule.target_account_id, debit_zar=amount, credit_zar=zero
-                ),
-                JournalLineCreate(
-                    account_id=bank_import.account_id, debit_zar=zero, credit_zar=amount
-                ),
-            ]
+            amount = abs(line.amount_zar)
+            zero = Decimal("0")
+            if line.amount_zar > 0:
+                journal_lines = [
+                    JournalLineCreate(
+                        account_id=bank_import.account_id, debit_zar=amount, credit_zar=zero
+                    ),
+                    JournalLineCreate(
+                        account_id=rule.target_account_id, debit_zar=zero, credit_zar=amount
+                    ),
+                ]
+            else:
+                journal_lines = [
+                    JournalLineCreate(
+                        account_id=rule.target_account_id, debit_zar=amount, credit_zar=zero
+                    ),
+                    JournalLineCreate(
+                        account_id=bank_import.account_id, debit_zar=zero, credit_zar=amount
+                    ),
+                ]
 
-        journal = await self.journals.create(
-            JournalCreate(
+            data_to_post = JournalCreate(
                 entry_date=line.transaction_date,
                 memo=line.description,
                 source="bank-rule",
                 status=JournalStatus.POSTED,
                 lines=journal_lines,
             )
-        )
-        await self._match_journal(bank_import, line, journal.id)
+            amounts = await self.journals.validate_create(data_to_post)
+            journal = await self.journals.stage_create(data_to_post, None, amounts)
+            line.matched_journal_id = journal.id
+
         reloaded = await self.line_crud.get_by_id(line_id)
         assert reloaded is not None
         return await self._line_to_response(reloaded)
@@ -345,6 +346,17 @@ class BankImportService:
             raise ValidationError("Line is already matched")
         return line
 
+    async def _lock_unmatched_line(
+        self, import_id: uuid.UUID, line_id: uuid.UUID
+    ) -> BankImportLine:
+        """Lock and recheck the line within the transaction that will match it."""
+        line = await self.line_crud.get_by_id(line_id, import_id=import_id, for_update=True)
+        if line is None:
+            raise NotFoundError("Bank import line not found")
+        if self._is_matched(line):
+            raise ValidationError("Line is already matched")
+        return line
+
     async def _to_response(self, bank_import: BankImport) -> BankImportResponse:
         rules = await self.rule_crud.list_active_for_account(bank_import.account_id)
         line_responses = [
@@ -469,8 +481,8 @@ class BankImportService:
         user_id: uuid.UUID,
     ) -> BankImportLineResponse:
         bank_import = await self._require_import(import_id)
-        line = self._require_unmatched_line(bank_import, line_id)
         async with unit_of_work(self.db):
+            line = await self._lock_unmatched_line(bank_import.id, line_id)
             payment = await self._prepare_document_payment(
                 line,
                 invoice_id=data.invoice_id,
@@ -488,13 +500,13 @@ class BankImportService:
         user_id: uuid.UUID,
     ) -> BankImportLineResponse:
         bank_import = await self._require_import(import_id)
-        line = self._require_unmatched_line(bank_import, line_id)
-        bank_abs = cents(abs(line.amount_zar))
-        total = cents(sum((cents(item.amount) for item in data.allocations), Decimal(0)))
-        if total != bank_abs:
-            raise ValidationError(f"Split amounts must add up to the bank line of {bank_abs}.")
-        money_in = line.amount_zar > 0
         async with unit_of_work(self.db):
+            line = await self._lock_unmatched_line(bank_import.id, line_id)
+            bank_abs = cents(abs(line.amount_zar))
+            total = cents(sum((cents(item.amount) for item in data.allocations), Decimal(0)))
+            if total != bank_abs:
+                raise ValidationError(f"Split amounts must add up to the bank line of {bank_abs}.")
+            money_in = line.amount_zar > 0
             await self._lock_reconciliation_targets(
                 invoice_ids={
                     item.invoice_id for item in data.allocations if money_in and item.invoice_id
@@ -549,8 +561,12 @@ class BankImportService:
         skipped: list[str] = []
         documents = await self.open_documents()
         async with unit_of_work(self.db):
+            locked = {
+                line_id: await self.line_crud.get_by_id(line_id, for_update=True)
+                for line_id in sorted(set(data.line_ids))
+            }
             for line_id in data.line_ids:
-                line = await self.line_crud.get_by_id(line_id)
+                line = locked[line_id]
                 if line is None or self._is_matched(line) or line_id in selected_line_ids:
                     skipped.append(f"{line_id} is no longer unmatched")
                     continue

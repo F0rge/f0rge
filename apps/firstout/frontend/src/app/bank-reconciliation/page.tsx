@@ -129,6 +129,7 @@ function accountLabel(account: Pick<Account, "code" | "name">): string {
 function LineActions({
   line,
   canMutate,
+  matchingDocument,
   onMatch,
   onMatchDocument,
   onSplit,
@@ -137,6 +138,7 @@ function LineActions({
 }: {
   line: BankImportLine;
   canMutate: boolean;
+  matchingDocument: boolean;
   onMatch: () => void;
   onMatchDocument: () => void;
   onSplit: () => void;
@@ -151,8 +153,8 @@ function LineActions({
   return (
     <Stack gap={2} orientation="horizontal">
       {unmatched && suggestion ? (
-        <Button kind="primary" size="sm" onClick={onMatchDocument}>
-          Match to {suggestion.document_number}
+        <Button kind="primary" size="sm" disabled={matchingDocument} onClick={onMatchDocument}>
+          {matchingDocument ? "Matching…" : `Match to ${suggestion.document_number}`}
         </Button>
       ) : null}
       {unmatched && (line.document_suggestions?.length ?? 0) > 1 ? (
@@ -199,6 +201,10 @@ export default function BankReconciliationPage() {
   const [matchPaymentId, setMatchPaymentId] = useState("");
   const [matchJournalId, setMatchJournalId] = useState("");
   const [matching, setMatching] = useState(false);
+  const [matchingDocumentIds, setMatchingDocumentIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const matchingDocumentsRef = useRef(new Set<string>());
   const [rulesOpen, setRulesOpen] = useState(false);
   const [applyImportId, setApplyImportId] = useState<string | null>(null);
   const [applyLine, setApplyLine] = useState<BankImportLine | null>(null);
@@ -438,15 +444,25 @@ export default function BankReconciliationPage() {
   }
 
   async function handleMatchDocument(line: BankImportLine) {
+    const inFlight = matchingDocumentsRef.current;
+    if (inFlight.has(line.id)) {
+      return;
+    }
     const suggestion = topDocumentSuggestion(line);
-    const importId = line.import_id ?? (await resolveImportId(line.id));
-    if (!suggestion || !importId) {
+    if (!suggestion) {
       setError("That suggestion is no longer available.");
       return;
     }
+    inFlight.add(line.id);
+    setMatchingDocumentIds(new Set(inFlight));
     setError(null);
     setSuccess(null);
     try {
+      const importId = line.import_id ?? (await resolveImportId(line.id));
+      if (!importId) {
+        setError("That suggestion is no longer available.");
+        return;
+      }
       const target =
         suggestion.kind === "invoice"
           ? { invoice_id: suggestion.document_id }
@@ -456,6 +472,9 @@ export default function BankReconciliationPage() {
       await refreshAfterMutation(importId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Match failed.");
+    } finally {
+      inFlight.delete(line.id);
+      setMatchingDocumentIds(new Set(inFlight));
     }
   }
 
@@ -803,6 +822,7 @@ export default function BankReconciliationPage() {
                                   <LineActions
                                     line={line}
                                     canMutate={canMutate}
+                                    matchingDocument={matchingDocumentIds.has(line.id)}
                                     onMatch={() => openMatchModal(line)}
                                     onMatchDocument={() => void handleMatchDocument(line)}
                                     onSplit={() => openSplitModal(line)}
@@ -890,6 +910,7 @@ export default function BankReconciliationPage() {
                                       <LineActions
                                         line={line}
                                         canMutate={canMutate}
+                                        matchingDocument={matchingDocumentIds.has(line.id)}
                                         onMatch={() => openMatchModal(line)}
                                         onMatchDocument={() => void handleMatchDocument(line)}
                                         onSplit={() => openSplitModal(line)}

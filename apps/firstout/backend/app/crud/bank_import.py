@@ -71,18 +71,28 @@ class BankImportLineCRUD(BaseCRUD):
     def __init__(self, db: AsyncSession) -> None:
         super().__init__(db)
 
-    async def get_by_id(self, line_id: uuid.UUID) -> Optional[BankImportLine]:
-        return (
-            await self.db.execute(
-                select(BankImportLine)
-                .options(
-                    selectinload(BankImportLine.matched_payment),
-                    _MATCHED_JOURNAL_NUMBER,
-                    selectinload(BankImportLine.allocations),
-                )
-                .where(BankImportLine.id == line_id)
+    async def get_by_id(
+        self,
+        line_id: uuid.UUID,
+        *,
+        import_id: Optional[uuid.UUID] = None,
+        for_update: bool = False,
+    ) -> Optional[BankImportLine]:
+        stmt = (
+            select(BankImportLine)
+            .options(
+                selectinload(BankImportLine.matched_payment),
+                _MATCHED_JOURNAL_NUMBER,
+                selectinload(BankImportLine.allocations),
             )
-        ).scalar_one_or_none()
+            .where(BankImportLine.id == line_id)
+            .execution_options(populate_existing=True)
+        )
+        if import_id is not None:
+            stmt = stmt.where(BankImportLine.import_id == import_id)
+        if for_update:
+            stmt = stmt.with_for_update()
+        return (await self.db.execute(stmt)).scalar_one_or_none()
 
     async def get_for_matching(
         self, import_id: uuid.UUID, line_id: uuid.UUID
