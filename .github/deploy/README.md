@@ -2,7 +2,7 @@
 
 A reviewed merge to `main` with CI passing releases every App the change affects ([P-006](../../docs/adr/governance.md#p-006)). Terms (Project, App, Host, Artifact, Release): [glossary](../CONTEXT.md).
 
-[`ci.yml`](../workflows/ci.yml) builds and health-checks one Artifact per deployable Project and, on `main`, pushes it as `ghcr.io/f0rge/<nx project>:<commit sha>`. On `main` the language tests are skipped when every new commit's tree already passed `merge-gate`, usually in its pull request; the images are always built, alongside the tests. Its last job calls [`cd.yml`](../workflows/cd.yml), which runs one job per affected App in the GitHub environment named after the App. That job runs `deploy.mjs`.
+[`ci.yml`](../workflows/ci.yml) builds and health-checks one Artifact per deployable Project and, on `main`, pushes it as `ghcr.io/f0rge/<nx project>:<commit sha>`. On `main` the language tests are skipped when every new commit's tree already passed `merge-gate`, usually in its pull request. Images build alongside the tests and reuse layers written by `main` to `ghcr.io/f0rge/<nx project>:buildcache` when the Docker engine supports it. The last job calls [`cd.yml`](../workflows/cd.yml), which runs one job per affected App in the GitHub environment named after the App. That job runs `deploy.mjs`.
 
 ## The two programs
 
@@ -74,4 +74,7 @@ Switch Environment Monitor first, followed by the DasKasas storefront, Marrow an
 - A tree that passed `merge-gate` in its pull request is not tested again on `main`, so a flaky or environment-only failure, or a Python advisory published in between, is not caught there.
 - `npm audit` runs on pull requests only, so a high npm advisory published after the last pull request run stays unnoticed until the next pull request's CI.
 - Dependabot opens no npm version updates; those bumps are made by hand. It opens npm security updates only while "Dependabot security updates" is on in the repository settings.
+- A cached layer is reused until one of its inputs changes. For example, `apk` and `apt` commands can reuse the previous packages when the base image and command are unchanged. Deleting the `buildcache` tag starts the next CI build cold.
+- The registry cache publishes intermediate layers as well as final layers. Build inputs must be safe to publish.
+- Docker engines using the classic image store skip registry caching.
 - A marker can be uploaded by any run of this repository; it only skips tests, not review, the image check or the Release health check.
