@@ -1,5 +1,14 @@
-import { parsePriceInput } from "@/lib/api";
+import {
+  createSku,
+  formatPriceAmount,
+  parsePriceInput,
+  updateSku,
+  uploadSkuPhoto,
+  type CreateSkuPayload,
+  type UpdateSkuPricePayload,
+} from "@/lib/api";
 import { isValidCartonCount } from "@/lib/carton-helpers";
+import { incVatToExVat } from "@/lib/money";
 
 /**
  * Native dialog + Carbon's exact-match check. `image/*` alone is not enough:
@@ -176,4 +185,71 @@ export function pickSkuPhoto(
     return { file: null, error };
   }
   return { file, error: null };
+}
+
+export const NEW_SKU_PRICE_LABELS = {
+  stockist_inc_vat: "Stockist inc VAT",
+  wholesale_inc_vat: "Wholesale inc VAT",
+  decorator_inc_vat: "Decorator inc VAT",
+  retail_inc_vat: "Retail inc VAT",
+};
+
+type NewSkuPriceField = keyof typeof NEW_SKU_PRICE_LABELS;
+export type NewSkuPrices = Record<NewSkuPriceField, string>;
+type NewSkuPriceErrors = Partial<NewSkuPrices>;
+type NewSkuFollowUp = "prices" | "photo";
+
+// All SKU price columns allow up to ten digits before the decimal point.
+const EX_VAT_LIMIT = 10_000_000_000;
+
+export async function saveNewSku(
+  sku: CreateSkuPayload,
+  prices: NewSkuPrices,
+  photo: File | null,
+  vatRate?: string,
+): Promise<{ priceErrors: NewSkuPriceErrors } | { id: string; failures: NewSkuFollowUp[] }> {
+  const changes: UpdateSkuPricePayload = {};
+  const priceErrors: NewSkuPriceErrors = {};
+
+  for (const field of Object.keys(NEW_SKU_PRICE_LABELS) as NewSkuPriceField[]) {
+    if (!prices[field].trim()) continue;
+    const parsed = parsePriceInput(prices[field]);
+    if (parsed === null || parsed < 0) {
+      priceErrors[field] = "Enter a number of 0 or more, without R or spaces.";
+      continue;
+    }
+    const formatted = formatPriceAmount(parsed);
+    const gross = Number(formatted);
+    // Retail keeps the extra precision needed to round-trip the price with VAT.
+    const net = vatRate === undefined ? undefined : field === "retail_inc_vat"
+      ? gross / (1 + Number(vatRate))
+      : incVatToExVat(gross, vatRate);
+    // VAT is at most 100%, so even without the rate this gross amount cannot fit.
+    if (gross >= 2 * EX_VAT_LIMIT || (net !== undefined && net >= EX_VAT_LIMIT)) {
+      priceErrors[field] = "The price excl. VAT must be less than R 10,000,000,000.";
+      continue;
+    }
+    changes[field] = formatted;
+  }
+  if (Object.keys(priceErrors).length) return { priceErrors };
+
+  const { id } = await createSku(sku);
+  // A created SKU (and any opening stock) must never be treated as a failed create.
+  // Try each optional write so a rejected price does not also skip the photo.
+  const failures: NewSkuFollowUp[] = [];
+  if (Object.keys(changes).length) {
+    try {
+      await updateSku(id, changes);
+    } catch {
+      failures.push("prices");
+    }
+  }
+  if (photo) {
+    try {
+      await uploadSkuPhoto(id, photo);
+    } catch {
+      failures.push("photo");
+    }
+  }
+  return { id, failures };
 }

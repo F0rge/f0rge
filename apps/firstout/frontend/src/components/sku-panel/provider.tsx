@@ -19,7 +19,11 @@ import {
  */
 export type SkuLeaveGuard = (proceed: () => void) => boolean;
 
+type SkuCreationNotice = { skuId: string; message: string };
+
 export interface SkuPanelApi {
+  creationNotice: SkuCreationNotice | null;
+  setCreationNotice: (notice: SkuCreationNotice | null) => void;
   /** Dock the panel on the current page. `context` is the ordered list ↑ ↓ step through. */
   open: (id: string, context?: SkuPanelContext | null) => void;
   /** Change docked ↔ full for the SKU already shown. */
@@ -52,11 +56,13 @@ function focusable(element: Element | null): element is HTMLElement {
 export function SkuPanelProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [context, setContext] = useState<SkuPanelContext | null>(null);
+  const [creationNotice, setCreationNotice] = useState<SkuCreationNotice | null>(null);
   const leaveGuard = useRef<SkuLeaveGuard | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
 
   const go = useCallback(
     (state: SkuPanelState | null) => {
+      setCreationNotice((notice) => notice?.skuId === state?.id ? notice : null);
       const search = skuPanelSearch(window.location.search, state);
       // replace, not push: the page underneath keeps its history entry, state and scroll.
       router.replace(`${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`, { scroll: false });
@@ -126,8 +132,8 @@ export function SkuPanelProvider({ children }: { children: ReactNode }) {
   const setLeaveGuard = useCallback((guard: SkuLeaveGuard | null) => { leaveGuard.current = guard; }, []);
 
   const api = useMemo<SkuPanelApi>(
-    () => ({ open, setView, back, close, step, context, refreshContext, navigate, setLeaveGuard }),
-    [open, setView, back, close, step, context, refreshContext, navigate, setLeaveGuard],
+    () => ({ open, setView, back, close, step, context, refreshContext, navigate, setLeaveGuard, creationNotice, setCreationNotice }),
+    [open, setView, back, close, step, context, refreshContext, navigate, setLeaveGuard, creationNotice],
   );
 
   return <SkuPanelContextValue.Provider value={api}>{children}</SkuPanelContextValue.Provider>;

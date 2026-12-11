@@ -359,8 +359,19 @@ export function SkuPanel() {
   if (!panel || !id) return null;
   const pageLabel = skuPanelPageLabel(breadcrumbsForPath(pathname), pathname);
   const error = overview.error;
+  const creationNotice = panel.creationNotice?.skuId === state?.id ? panel.creationNotice : null;
   const body = (layout: SkuSectionLayout) => (
     <>
+      {creationNotice && (layout === "full") === (view === "full") && (
+        <InlineNotification
+          kind="warning"
+          lowContrast
+          title="SKU created with unfinished changes"
+          subtitle={creationNotice.message}
+          className={styles.notice}
+          onCloseButtonClick={() => panel.setCreationNotice(null)}
+        />
+      )}
       {data?.sku.is_archived && (
         <InlineNotification kind="info" lowContrast hideCloseButton title="Archived SKU" subtitle={ARCHIVED_NOTICE} className={styles.notice} />
       )}

@@ -1,12 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   missingNewSkuFields,
   missingNewSkuMessage,
   newSkuRuleErrors,
   pickSkuPhoto,
+  saveNewSku,
   type NewSkuFieldInput,
 } from "./new-sku-form";
+
+afterEach(() => vi.unstubAllGlobals());
 
 const ready: NewSkuFieldInput = {
   ourRef: "DC-23-11G",
@@ -115,5 +118,59 @@ describe("pickSkuPhoto", () => {
 
   it("explains an empty selection", () => {
     expect(pickSkuPhoto({ target: { files: [] } }, []).error).toMatch(/No image was added/);
+  });
+});
+
+describe("saveNewSku", () => {
+  const sku = {
+    our_ref: "P1-FIXTURE",
+    name: "Synthetic lounge chair",
+    design: "P1 chair",
+    opening_location_id: "205c12cb-02ed-4cfb-a010-947d35a80c54",
+    opening_qty: 2,
+    opening_unit_cost_zar: "300.00",
+  };
+  const id = "40efe82f-625a-4628-b2c2-7f6ffe950604";
+  const prices = {
+    stockist_inc_vat: "",
+    wholesale_inc_vat: "",
+    decorator_inc_vat: "",
+    retail_inc_vat: "1200",
+  };
+
+  it.each(["1 200", "R1200", "-1", "30000000000"])(
+    "does not create the SKU or opening stock when a price is %s",
+    async (price) => {
+      const fetch = vi.fn<typeof globalThis.fetch>();
+      vi.stubGlobal("fetch", fetch);
+
+      await expect(saveNewSku(sku, { ...prices, retail_inc_vat: price }, null, "0.1500"))
+        .resolves.toMatchObject({ priceErrors: { retail_inc_vat: expect.any(String) } });
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { priceStatus: 422, photoStatus: 200, failures: ["prices"] },
+    { priceStatus: 200, photoStatus: 500, failures: ["photo"] },
+    { priceStatus: 422, photoStatus: 500, failures: ["prices", "photo"] },
+    { priceStatus: 200, photoStatus: 200, failures: [] },
+  ])("returns the created SKU after price $priceStatus and photo $photoStatus", async ({ priceStatus, photoStatus, failures }) => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ id }, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ id }, { status: priceStatus }))
+      .mockResolvedValueOnce(Response.json({ id }, { status: photoStatus }));
+    vi.stubGlobal("fetch", fetch);
+    const photo = new File(["fixture"], "test.png", { type: "image/png" });
+
+    await expect(saveNewSku(sku, { ...prices, stockist_inc_vat: "0" }, photo, "0.1500"))
+      .resolves.toEqual({ id, failures });
+    expect(fetch.mock.calls.map(([url, request]) => [url, request?.method])).toEqual([
+      ["/api/v1/skus", "POST"],
+      [`/api/v1/skus/${id}`, "PATCH"],
+      [`/api/v1/skus/${id}/photo`, "POST"],
+    ]);
+    expect(fetch.mock.calls[0]?.[1]?.body).toBe(JSON.stringify(sku));
+    expect(fetch.mock.calls[1]?.[1]?.body).toBe('{"stockist_inc_vat":"0.00","retail_inc_vat":"1200.00"}');
   });
 });

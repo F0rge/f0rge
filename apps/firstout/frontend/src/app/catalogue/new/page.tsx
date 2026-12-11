@@ -18,24 +18,21 @@ import {
 import { ArrowLeft, Save } from "@carbon/icons-react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   ApiError,
   canMutateCatalogue,
-  createSku,
   formatPriceAmount,
   isActiveLocation,
   parsePriceInput,
-  updateSku,
-  uploadSkuPhoto,
   type CreateSkuPayload,
-  type UpdateSkuPricePayload,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { CategoryPicker } from "@/components/catalogue-lists/category-picker";
 import { useCategories, useMaterials } from "@/components/catalogue-lists/hooks";
 import { MaterialPicker } from "@/components/catalogue-lists/material-picker";
+import { useSkuPanel } from "@/components/sku-panel/provider";
 import { SkuProductDetailsFields } from "@/components/sku-product-details-fields";
 import { cardSaveFailure } from "@/lib/catalogue-editor";
 import { skuPanelSearch } from "@/lib/sku-panel";
@@ -43,11 +40,14 @@ import { skuDetailsFormFromSku, skuDetailsPayload, validateSkuDetails } from "@/
 import { queryKeys, referenceQueries } from "@/lib/queries";
 import { isValidCartonCount } from "@/lib/carton-helpers";
 import {
+  NEW_SKU_PRICE_LABELS,
   SKU_PHOTO_ACCEPT,
   missingNewSkuFields,
   missingNewSkuMessage,
   newSkuRuleErrors,
   pickSkuPhoto,
+  saveNewSku,
+  type NewSkuPrices,
 } from "@/lib/new-sku-form";
 
 const emptyCreateForm: CreateSkuPayload = {
@@ -57,31 +57,26 @@ const emptyCreateForm: CreateSkuPayload = {
   design: "",
 };
 
-function parseOptionalIncVat(value: string, label: string): string | null {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  const parsed = parsePriceInput(trimmed);
-  if (parsed === null) {
-    throw new Error(`${label} must be a number.`);
-  }
-  return formatPriceAmount(parsed);
+function priceInputId(field: string) {
+  return `new-sku-${field.replaceAll("_", "-")}`;
 }
 
 export default function NewSkuPage() {
   const { user } = useAuth();
   const router = useRouter();
+  const panel = useSkuPanel();
   const canMutate = canMutateCatalogue(user);
   const [createForm, setCreateForm] = useState<CreateSkuPayload>(emptyCreateForm);
   const [details, setDetails] = useState(() => skuDetailsFormFromSku({}));
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
-  const [stockistIncVat, setStockistIncVat] = useState("");
-  const [wholesaleIncVat, setWholesaleIncVat] = useState("");
-  const [decoratorIncVat, setDecoratorIncVat] = useState("");
-  const [retailIncVat, setRetailIncVat] = useState("");
+  const [prices, setPrices] = useState<NewSkuPrices>({
+    stockist_inc_vat: "",
+    wholesale_inc_vat: "",
+    decorator_inc_vat: "",
+    retail_inc_vat: "",
+  });
   const [recordStockNow, setRecordStockNow] = useState(false);
   const [openingLocationId, setOpeningLocationId] = useState("");
   const [openingQty, setOpeningQty] = useState<number | "">(1);
@@ -100,7 +95,9 @@ export default function NewSkuPage() {
   const materials = useMaterials();
   const locationsQuery = useQuery({ ...referenceQueries.locations, enabled: canMutate });
   const locations = (locationsQuery.data ?? []).filter(isActiveLocation);
+  const settings = useQuery({ ...referenceQueries.settings, enabled: canMutate });
   const client = useQueryClient();
+  const submitInProgress = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -134,9 +131,11 @@ export default function NewSkuPage() {
   const formValid = missingFields.length === 0 && !Object.keys(detailsErrors).length && !Object.keys(ruleErrors).length;
 
   async function handleCreate() {
-    if (!canMutate || !formValid) {
+    if (!canMutate || !formValid || submitInProgress.current) {
       return;
     }
+    submitInProgress.current = true;
+    let skuCreated = false;
     setSaving(true);
     setError(null);
     setServerErrors({});
@@ -175,7 +174,6 @@ export default function NewSkuPage() {
         const cost = parsePriceInput(openingUnitCost);
         if (!openingLocationId || openingQty === "" || cost === null) {
           setError("Location, quantity, and unit cost are required to record stock.");
-          setSaving(false);
           return;
         }
         payload.opening_location_id = openingLocationId;
@@ -187,36 +185,24 @@ export default function NewSkuPage() {
         }
       }
 
-      const created = await createSku(payload);
+      const result = await saveNewSku(payload, prices, photoFile, settings.data?.vat_rate);
+      if ("priceErrors" in result) {
+        setServerErrors(result.priceErrors);
+        const firstField = Object.keys(result.priceErrors)[0];
+        document.getElementById(priceInputId(firstField))?.focus();
+        return;
+      }
+
+      skuCreated = true;
+      if (result.failures.length) {
+        const messages = result.failures.map((failed) => failed === "prices"
+          ? "Prices could not be saved. Enter them in Pricing."
+          : "The photo could not be uploaded. Add it in Shop.");
+        panel?.setCreationNotice({ skuId: result.id, message: messages.join(" ") });
+      }
       void client.invalidateQueries({ queryKey: queryKeys.skus });
-
-      const pricePayload: UpdateSkuPricePayload = {};
-      const stockist = parseOptionalIncVat(stockistIncVat, "Stockist inc VAT");
-      if (stockist !== null) {
-        pricePayload.stockist_inc_vat = stockist;
-      }
-      const wholesale = parseOptionalIncVat(wholesaleIncVat, "Wholesale inc VAT");
-      if (wholesale !== null) {
-        pricePayload.wholesale_inc_vat = wholesale;
-      }
-      const decorator = parseOptionalIncVat(decoratorIncVat, "Decorator inc VAT");
-      if (decorator !== null) {
-        pricePayload.decorator_inc_vat = decorator;
-      }
-      const retail = parseOptionalIncVat(retailIncVat, "Retail inc VAT");
-      if (retail !== null) {
-        pricePayload.retail_inc_vat = retail;
-      }
-      if (Object.keys(pricePayload).length > 0) {
-        await updateSku(created.id, pricePayload);
-      }
-
-      if (photoFile) {
-        await uploadSkuPhoto(created.id, photoFile);
-      }
-
-      // The new SKU opens in the catalogue's full view, where every card can be edited.
-      router.push(`/catalogue?${skuPanelSearch("", { id: created.id, view: "full" })}`);
+      // Replace the create form in history once the SKU and opening stock have been saved.
+      router.replace(`/catalogue?${skuPanelSearch("", { id: result.id, view: "full" })}`);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
         const failure = cardSaveFailure(err);
@@ -226,7 +212,10 @@ export default function NewSkuPage() {
         setError(err instanceof Error ? err.message : "Failed to add SKU.");
       }
     } finally {
-      setSaving(false);
+      if (!skuCreated) {
+        submitInProgress.current = false;
+        setSaving(false);
+      }
     }
   }
 
@@ -262,7 +251,7 @@ export default function NewSkuPage() {
             Add a new item to catalogue and optional opening stock.
           </p>
         </div>
-        <Button kind="ghost" renderIcon={ArrowLeft} onClick={goBack}>
+        <Button kind="ghost" renderIcon={ArrowLeft} disabled={saving} onClick={goBack}>
           Back to catalogue
         </Button>
       </div>
@@ -544,42 +533,23 @@ export default function NewSkuPage() {
                 Enter each price including VAT. Firstout stores the ex-VAT amount at the team&apos;s VAT rate.
               </p>
               <Grid condensed fullWidth>
-                <Column lg={8} md={4} sm={4}>
-                  <TextInput
-                    id="new-sku-stockist-inc-vat"
-                    labelText="Stockist inc VAT"
-                    helperText="Optional — saved after the SKU is created"
-                    value={stockistIncVat}
-                    onChange={(event) => setStockistIncVat(event.target.value)}
-                  />
-                </Column>
-                <Column lg={8} md={4} sm={4}>
-                  <TextInput
-                    id="new-sku-wholesale-inc-vat"
-                    labelText="Wholesale inc VAT"
-                    helperText="Optional — saved after the SKU is created"
-                    value={wholesaleIncVat}
-                    onChange={(event) => setWholesaleIncVat(event.target.value)}
-                  />
-                </Column>
-                <Column lg={8} md={4} sm={4}>
-                  <TextInput
-                    id="new-sku-decorator-inc-vat"
-                    labelText="Decorator inc VAT"
-                    helperText="Optional — saved after the SKU is created"
-                    value={decoratorIncVat}
-                    onChange={(event) => setDecoratorIncVat(event.target.value)}
-                  />
-                </Column>
-                <Column lg={8} md={4} sm={4}>
-                  <TextInput
-                    id="new-sku-retail-inc-vat"
-                    labelText="Retail inc VAT"
-                    helperText="Optional — saved after the SKU is created"
-                    value={retailIncVat}
-                    onChange={(event) => setRetailIncVat(event.target.value)}
-                  />
-                </Column>
+                {(Object.keys(NEW_SKU_PRICE_LABELS) as (keyof NewSkuPrices)[]).map((field) => (
+                  <Column key={field} lg={8} md={4} sm={4}>
+                    <TextInput
+                      id={priceInputId(field)}
+                      labelText={NEW_SKU_PRICE_LABELS[field]}
+                      value={prices[field]}
+                      inputMode="decimal"
+                      invalid={Boolean(errors[field])}
+                      invalidText={errors[field]}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setPrices((current) => ({ ...current, [field]: value }));
+                        setServerErrors((current) => ({ ...current, [field]: "" }));
+                      }}
+                    />
+                  </Column>
+                ))}
               </Grid>
             </Stack>
           </Tile>
