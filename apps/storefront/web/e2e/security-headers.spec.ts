@@ -17,10 +17,13 @@ test("keeps the Paystack return reference out of referrers", async ({ request })
 
   expect(response.status()).toBe(303);
   expect(response.headers()["referrer-policy"]).toBe("no-referrer");
-  expect(new URL(response.headers().location).pathname).toBe("/order/confirmation");
-  expect(new URL(response.headers().location).search).toBe("");
+  const returnUrl = new URL(response.url());
+  const confirmationUrl = new URL(response.headers().location, returnUrl);
+  expect(confirmationUrl.origin).toBe(returnUrl.origin);
+  expect(confirmationUrl.pathname).toBe("/order/confirmation");
+  expect(confirmationUrl.search).toBe("");
 
-  const confirmation = await request.get("/order/confirmation");
+  const confirmation = await request.get(confirmationUrl.href);
   expect(confirmation.ok()).toBe(true);
   expect(confirmation.headers()["referrer-policy"]).toBe("no-referrer");
 });
