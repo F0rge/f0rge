@@ -103,12 +103,34 @@ function topDocumentSuggestion(line: BankImportLine): BankDocumentSuggestion | n
   return line.document_suggestions?.[0] ?? null;
 }
 
-function documentSuggestionText(line: BankImportLine): string {
-  const top = topDocumentSuggestion(line);
-  if (!top) {
-    return "";
+function exactDocumentSuggestion(line: BankImportLine): BankDocumentSuggestion | null {
+  if (line.suggested_payment_exact || line.needs_payment_review) {
+    return null;
   }
-  return `${top.document_number} · ${top.confidence}% · ${top.reason}`;
+  return line.document_suggestions?.find((suggestion) => suggestion.auto_match) ?? null;
+}
+
+function lineSuggestion(line: BankImportLine): string {
+  if (line.suggested_payment_exact && line.suggested_payment_number) {
+    return `Existing payment ${line.suggested_payment_number} · exact number and amount`;
+  }
+  if (line.needs_payment_review) {
+    return line.suggested_payment_number
+      ? `Review nearby payment ${line.suggested_payment_number} before posting`
+      : "Review nearby payments before posting";
+  }
+  const exact = exactDocumentSuggestion(line);
+  if (exact) {
+    return `${exact.document_number} · ${exact.confidence}% · ${exact.reason}`;
+  }
+  if (line.suggested_payment_number) {
+    return `Possible payment ${line.suggested_payment_number} · amount and date`;
+  }
+  if (line.suggested_rule_id) {
+    return ruleSuggestion(line);
+  }
+  const top = topDocumentSuggestion(line);
+  return top ? `Possible ${top.document_number} · ${top.confidence}% · ${top.reason}` : "—";
 }
 
 function ruleSuggestion(line: BankImportLine): string {
@@ -149,9 +171,15 @@ function LineActions({
     return null;
   }
   const unmatched = !isLineMatched(line);
-  const suggestion = topDocumentSuggestion(line);
+  const paymentNumber = line.suggested_payment_exact ? line.suggested_payment_number : null;
+  const suggestion = exactDocumentSuggestion(line);
   return (
     <Stack gap={2} orientation="horizontal">
+      {unmatched && paymentNumber ? (
+        <Button kind="primary" size="sm" onClick={onMatch}>
+          Match payment {paymentNumber}
+        </Button>
+      ) : null}
       {unmatched && suggestion ? (
         <Button kind="primary" size="sm" disabled={matchingDocument} onClick={onMatchDocument}>
           {matchingDocument ? "Matching…" : `Match to ${suggestion.document_number}`}
@@ -167,7 +195,7 @@ function LineActions({
           Apply rule
         </Button>
       ) : null}
-      {unmatched ? (
+      {unmatched && !paymentNumber ? (
         <Button kind="ghost" size="sm" onClick={onMatch}>
           Match
         </Button>
@@ -217,6 +245,7 @@ export default function BankReconciliationPage() {
   const [splitAmounts, setSplitAmounts] = useState<Record<string, string>>({});
   const [splitting, setSplitting] = useState(false);
   const [autoPreview, setAutoPreview] = useState<AutoMatchPreviewItem[] | null>(null);
+  const [autoSkipped, setAutoSkipped] = useState<string[]>([]);
   const [autoMatching, setAutoMatching] = useState(false);
   const importIdByLineRef = useRef<Record<string, string>>({});
   const selectedImportIdRef = useRef<string | null>(null);
@@ -448,7 +477,7 @@ export default function BankReconciliationPage() {
     if (inFlight.has(line.id)) {
       return;
     }
-    const suggestion = topDocumentSuggestion(line);
+    const suggestion = exactDocumentSuggestion(line);
     if (!suggestion) {
       setError("That suggestion is no longer available.");
       return;
@@ -521,6 +550,8 @@ export default function BankReconciliationPage() {
   async function handlePreviewAutoMatch() {
     setAutoMatching(true);
     setError(null);
+    setSuccess(null);
+    setAutoSkipped([]);
     try {
       const preview = await previewAutoMatch(accountId || undefined);
       setAutoPreview(preview.matches);
@@ -541,12 +572,13 @@ export default function BankReconciliationPage() {
     setAutoMatching(true);
     setError(null);
     try {
-      const result = await confirmAutoMatch(autoPreview.map((item) => item.line_id));
+      const result = await confirmAutoMatch(autoPreview);
       setAutoPreview(null);
+      setAutoSkipped(result.skipped);
       setSuccess(
         result.applied.length
           ? `Auto-matched ${result.applied.length} line${result.applied.length === 1 ? "" : "s"}.`
-          : "Nothing was posted.",
+          : null,
       );
       await refreshAfterMutation(selectedImport?.id ?? result.applied[0]?.import_id ?? null);
     } catch (err) {
@@ -666,7 +698,7 @@ export default function BankReconciliationPage() {
     description: line.description,
     reference: line.reference ?? "—",
     amount_zar: formatZarAmount(line.amount_zar),
-    suggestion: documentSuggestionText(line) || ruleSuggestion(line),
+    suggestion: lineSuggestion(line),
     actions: "actions",
   }));
 
@@ -692,6 +724,18 @@ export default function BankReconciliationPage() {
       </div>
 
       <ErrorNotice error={error} onClose={() => setError(null)} />
+      {autoSkipped.length > 0 ? (
+        <InlineNotification
+          kind="warning"
+          title="Auto-match skipped lines"
+          onCloseButtonClick={() => setAutoSkipped([])}
+          lowContrast
+        >
+          <ul className="cds--inline-notification__subtitle">
+            {autoSkipped.map((reason, index) => <li key={index}>{reason}</li>)}
+          </ul>
+        </InlineNotification>
+      ) : null}
       {success ? (
         <InlineNotification
           kind="success"
@@ -1100,7 +1144,7 @@ export default function BankReconciliationPage() {
       <Modal
         open={autoPreview !== null && autoPreview.length > 0}
         modalHeading="Confirm auto-match"
-        primaryButtonText={autoMatching ? "Posting…" : "Post these matches"}
+        primaryButtonText={autoMatching ? "Matching…" : "Apply these matches"}
         secondaryButtonText="Cancel"
         primaryButtonDisabled={autoMatching}
         onRequestClose={() => setAutoPreview(null)}
@@ -1108,12 +1152,13 @@ export default function BankReconciliationPage() {
       >
         <Stack gap={3}>
           <p className="cds--helper-text">
-            Only exact amount and reference matches are listed. Nothing is posted until you confirm.
+            Review the exact amount and reference matches before applying them.
           </p>
           {(autoPreview ?? []).map((item) => (
             <p key={item.line_id}>
-              {item.description} · {formatZarAmount(item.amount_zar)} → {item.document_number} (
-              {item.confidence}%, {item.reason})
+              {item.description} · {formatZarAmount(item.amount_zar)} →{" "}
+              {item.kind === "payment" ? "Use existing payment" : "Create payment for"}{" "}
+              {item.document_number} ({item.confidence}%, {item.reason})
             </p>
           ))}
         </Stack>

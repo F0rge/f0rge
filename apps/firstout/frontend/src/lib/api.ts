@@ -1987,13 +1987,16 @@ export function previewAutoMatch(accountId?: string): Promise<{ matches: AutoMat
   return apiFetch(`/bank-imports/auto-match/preview${qs ? `?${qs}` : ""}`, { method: "POST" });
 }
 
-export function confirmAutoMatch(lineIds: string[]): Promise<{
-  applied: AutoMatchPreviewItem[];
-  skipped: string[];
-}> {
+export function confirmAutoMatch(matches: AutoMatchPreviewItem[]): Promise<Schema["AutoMatchConfirmResult"]> {
+  const payload: Schema["AutoMatchConfirmRequest"] = {
+    line_ids: matches.map((item) => item.line_id),
+    expected_targets: Object.fromEntries(matches.map(({ line_id, kind, document_id }) =>
+      [line_id, { kind, document_id }],
+    )),
+  };
   return apiFetch("/bank-imports/auto-match/confirm", {
     method: "POST",
-    body: JSON.stringify({ line_ids: lineIds }),
+    body: JSON.stringify(payload),
   });
 }
 

@@ -17477,6 +17477,16 @@
             "type": "array",
             "minItems": 1,
             "title": "Line Ids"
+          },
+          "expected_targets": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AutoMatchExpectedTarget"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "type": "object",
+            "title": "Expected Targets"
           }
         },
         "type": "object",
@@ -17508,6 +17518,30 @@
           "skipped"
         ],
         "title": "AutoMatchConfirmResult"
+      },
+      "AutoMatchExpectedTarget": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "invoice",
+              "bill",
+              "payment"
+            ],
+            "title": "Kind"
+          },
+          "document_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Document Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "document_id"
+        ],
+        "title": "AutoMatchExpectedTarget"
       },
       "AutoMatchPreview": {
         "properties": {
@@ -17555,7 +17589,8 @@
             "type": "string",
             "enum": [
               "invoice",
-              "bill"
+              "bill",
+              "payment"
             ],
             "title": "Kind"
           },
@@ -17855,6 +17890,16 @@
             ],
             "title": "Suggested Payment Number"
           },
+          "suggested_payment_exact": {
+            "type": "boolean",
+            "title": "Suggested Payment Exact",
+            "default": false
+          },
+          "needs_payment_review": {
+            "type": "boolean",
+            "title": "Needs Payment Review",
+            "default": false
+          },
           "suggested_rule_id": {
             "anyOf": [
               {
@@ -17929,6 +17974,8 @@
           "matched_journal_number",
           "suggested_payment_id",
           "suggested_payment_number",
+          "suggested_payment_exact",
+          "needs_payment_review",
           "suggested_rule_id",
           "suggested_rule_pattern",
           "suggested_account_code",

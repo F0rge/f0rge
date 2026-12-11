@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import re
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
@@ -36,6 +37,13 @@ class RankedMatch:
         return self.exact_amount and self.number_hit
 
 
+def has_document_number(text: str, number: str) -> bool:
+    number = number.strip()
+    return len(number) >= 4 and bool(
+        re.search(rf"(?<![\w-]){re.escape(number)}(?![\w-])", text, re.IGNORECASE)
+    )
+
+
 def rank_documents(
     *,
     amount_zar: Decimal,
@@ -66,7 +74,7 @@ def rank_documents(
             "exact outstanding balance" if exact else "part of the outstanding balance",
         ]
         number = document.number.strip()
-        number_hit = len(number) >= 4 and number.lower() in haystack
+        number_hit = has_document_number(haystack, number)
         if number_hit:
             score += 30
             reasons.append(f"{number} is in the description")
@@ -92,6 +100,7 @@ def rank_documents(
         )
     ranked.sort(
         key=lambda item: (
+            not item.auto_match,
             -item.confidence,
             abs((transaction_date - item.document.issue_date).days),
             item.document.number,

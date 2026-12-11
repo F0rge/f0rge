@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid4
 
+import pytest
 from httpx import AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
@@ -96,6 +97,30 @@ def test_two_exact_references_are_not_an_automatic_match() -> None:
         documents=documents,
     )
     assert unique_auto_match(ranked) is None
+
+
+@pytest.mark.no_db
+def test_reference_must_contain_the_full_document_number() -> None:
+    invoice = OpenDocument(
+        kind="invoice",
+        document_id=uuid4(),
+        number="INV-0001",
+        contact_name="Example Customer",
+        outstanding_zar=Decimal("100.00"),
+        issue_date=date(2026, 9, 1),
+        currency="ZAR",
+        outstanding_foreign=Decimal("100.00"),
+        fx_to_zar=Decimal("1"),
+    )
+    extended = replace(invoice, document_id=uuid4(), number="INV-0001-OLD")
+    ranked = rank_documents(
+        amount_zar=Decimal("100.00"),
+        transaction_date=date(2026, 9, 2),
+        description="Bank transfer",
+        reference="(inv-0001-old)",
+        documents=[invoice, extended],
+    )
+    assert [item.document.number for item in ranked if item.auto_match] == ["INV-0001-OLD"]
 
 
 async def _invoice(owner_client: AsyncClient, name: str, unit_ex_vat: str) -> dict:
@@ -306,7 +331,7 @@ async def test_auto_match_preview_does_not_post_until_confirm(
 
     confirmed = await owner_client.post(
         "/api/v1/bank-imports/auto-match/confirm",
-        json={"line_ids": [matches[0]["line_id"]]},
+        json=_confirm_payload(matches),
     )
     assert confirmed.status_code == 200
     assert len(confirmed.json()["applied"]) == 1
@@ -319,7 +344,7 @@ async def test_auto_match_preview_does_not_post_until_confirm(
 
     again = await owner_client.post(
         "/api/v1/bank-imports/auto-match/confirm",
-        json={"line_ids": [matches[0]["line_id"]]},
+        json=_confirm_payload(matches),
     )
     assert again.status_code == 200
     assert again.json()["applied"] == []
@@ -393,9 +418,12 @@ async def test_auto_match_confirm_leaves_batch_unmatched_when_a_later_date_is_lo
     assert locked.status_code == 200, locked.text
     confirm_url = "/api/v1/bank-imports/auto-match/confirm"
     line_ids = [line["id"] for line in uploaded["lines"]]
+    preview = (await owner_client.post("/api/v1/bank-imports/auto-match/preview")).json()["matches"]
+    payload = _confirm_payload(preview)
+    payload["line_ids"] = line_ids
     balances_before = await _balances(owner_client)
 
-    refused = await owner_client.post(confirm_url, json={"line_ids": line_ids})
+    refused = await owner_client.post(confirm_url, json=payload)
     assert refused.status_code == 409, refused.text
     assert "Books period is locked" in refused.json()["detail"]
     assert (await owner_client.get("/api/v1/payments")).json()["items"] == []
@@ -410,13 +438,181 @@ async def test_auto_match_confirm_leaves_batch_unmatched_when_a_later_date_is_lo
 
     reopened = await owner_client.post(f"{period_url}/reopen", json={"reason": "Test retry"})
     assert reopened.status_code == 200, reopened.text
-    retried = await owner_client.post(confirm_url, json={"line_ids": line_ids})
+    retried = await owner_client.post(confirm_url, json=payload)
     assert retried.status_code == 200, retried.text
     assert [item["line_id"] for item in retried.json()["applied"]] == line_ids
     assert retried.json()["skipped"] == []
     payments = (await owner_client.get("/api/v1/payments")).json()["items"]
     assert len(payments) == 2
     assert all(payment["is_reconciled"] for payment in payments)
+
+
+async def test_auto_match_binds_referenced_payment_without_posting_again(
+    owner_client: AsyncClient,
+) -> None:
+    invoice = await _invoice(owner_client, "Existing Receipt", "1000.00")
+    competing = await _invoice(owner_client, "Competing Invoice", "1000.00")
+    payments = "/api/v1/payments"
+    for paid_on in ("2026-09-11", "2026-09-01"):
+        created = await owner_client.post(
+            payments,
+            json={
+                "direction": "in",
+                "invoice_id": invoice["id"],
+                "amount": "575.00",
+                "currency": "ZAR",
+                "paid_on": paid_on,
+            },
+        )
+        assert created.status_code == 201, created.text
+    payment = created.json()
+    # Make the competing invoice an exact amount as well as an exact number hit.
+    exact = await _invoice(owner_client, "Exact Competing Invoice", "500.00")
+    number = payment["payment_number"]
+    uploaded = await _upload(
+        owner_client,
+        "Date,Description,Reference,Amount\n"
+        f"2026-09-11,Receipt {exact['invoice_number']},({number.lower()}),575.00\n"
+        f"2026-09-12,Duplicate line {exact['invoice_number']},{number},575.00\n"
+        f"2026-09-13,Adjustment {exact['invoice_number']},{number},576.00\n"
+        f"2026-09-14,Unrelated deposit,{number}0,400.00\n",
+    )
+    receipt, duplicate, adjustment, unrelated = uploaded["lines"]
+    assert receipt["suggested_payment_id"] == payment["id"]
+    assert receipt["suggested_payment_exact"] is True
+    assert receipt["document_suggestions"][0]["auto_match"] is False
+    assert adjustment["suggested_payment_id"] is None
+    assert unrelated["suggested_payment_id"] is None
+    assert unrelated["document_suggestions"]
+    assert all(not suggestion["auto_match"] for suggestion in unrelated["document_suggestions"])
+
+    preview = await owner_client.post("/api/v1/bank-imports/auto-match/preview")
+    assert preview.status_code == 200
+    matches = preview.json()["matches"]
+    assert {match["line_id"] for match in matches} == {receipt["id"], duplicate["id"]}
+    assert all(
+        match["kind"] == "payment" and match["document_id"] == payment["id"] for match in matches
+    )
+    before = await _balances(owner_client)
+    assert (await owner_client.get(payments)).json()["total"] == 2
+
+    payload = _confirm_payload(matches)
+    payload["line_ids"] = [receipt["id"], duplicate["id"], adjustment["id"], unrelated["id"]]
+    confirmed = await owner_client.post(
+        "/api/v1/bank-imports/auto-match/confirm",
+        json=payload,
+    )
+    assert confirmed.status_code == 200
+    assert [match["line_id"] for match in confirmed.json()["applied"]] == [receipt["id"]]
+    assert len(confirmed.json()["skipped"]) == 3
+    details = (await owner_client.get(f"/api/v1/bank-imports/{uploaded['id']}")).json()
+    assert details["lines"][0]["matched_payment_id"] == payment["id"]
+    assert all(line["matched_payment_id"] is None for line in details["lines"][1:])
+    assert (await owner_client.get(payments)).json()["total"] == 2
+    assert await _balances(owner_client) == before
+    for target in (competing, exact):
+        detail = await owner_client.get(f"/api/v1/invoices/{target['id']}")
+        assert detail.json()["amount_paid"] == "0.00"
+
+
+async def _record_receipt(owner_client: AsyncClient, invoice: dict, *, paid_on: str) -> dict:
+    response = await owner_client.post(
+        "/api/v1/payments",
+        json={
+            "direction": "in",
+            "invoice_id": invoice["id"],
+            "amount": "115.00",
+            "currency": "ZAR",
+            "paid_on": paid_on,
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def test_auto_match_skips_when_previewed_invoice_changes_to_payment(
+    owner_client: AsyncClient,
+) -> None:
+    invoice = await _invoice(owner_client, "Previewed invoice", "100.00")
+    second = await _invoice(owner_client, "Unchanged target", "200.00")
+    paid_invoice = await _invoice(owner_client, "Actual receipt", "100.00")
+    payment_number = "PAY-0001"
+    imported = await _upload(
+        owner_client,
+        "Date,Description,Reference,Amount\n"
+        f"2026-09-11,Receipt {invoice['invoice_number']},{payment_number},115.00\n"
+        f"2026-09-12,Receipt {second['invoice_number']},,230.00\n",
+    )
+    changed, unchanged = imported["lines"]
+    preview_url = "/api/v1/bank-imports/auto-match/preview"
+    confirm_url = "/api/v1/bank-imports/auto-match/confirm"
+    preview = (await owner_client.post(preview_url)).json()["matches"]
+    assert {item["document_id"] for item in preview} == {invoice["id"], second["id"]}
+    payment = await _record_receipt(owner_client, paid_invoice, paid_on="2026-09-01")
+    assert payment["payment_number"] == payment_number
+    updated = (await owner_client.post(preview_url)).json()["matches"]
+    assert next(item for item in updated if item["line_id"] == changed["id"])["kind"] == "payment"
+
+    payload = _confirm_payload(preview)
+    confirmed = await owner_client.post(confirm_url, json=payload)
+    assert confirmed.status_code == 200, confirmed.text
+    assert [item["line_id"] for item in confirmed.json()["applied"]] == [unchanged["id"]]
+    assert len(confirmed.json()["skipped"]) == 1
+    assert "target changed" in confirmed.json()["skipped"][0]
+
+    legacy = await owner_client.post(confirm_url, json={"line_ids": [changed["id"]]})
+    assert legacy.status_code == 200
+    assert legacy.json()["applied"] == []
+    assert "A previewed target is required" in legacy.json()["skipped"][0]
+    detail = await owner_client.get(f"/api/v1/bank-imports/{imported['id']}")
+    assert detail.json()["lines"][0]["matched_payment_id"] is None
+    recorded = (await owner_client.get("/api/v1/payments")).json()["items"]
+    assert len(recorded) == 2
+    assert not next(item for item in recorded if item["id"] == payment["id"])["is_reconciled"]
+
+
+@pytest.mark.parametrize("payment_count", [1, 2])
+async def test_exact_invoice_with_nearby_payments_requires_manual_review(
+    owner_client: AsyncClient, payment_count: int
+) -> None:
+    invoice = await _invoice(owner_client, "Exact invoice", "100.00")
+    imported = await _upload(
+        owner_client,
+        "Date,Description,Reference,Amount\n"
+        f"2026-09-11,Receipt {invoice['invoice_number']},,115.00\n",
+    )
+    preview_url = "/api/v1/bank-imports/auto-match/preview"
+    preview = (await owner_client.post(preview_url)).json()["matches"]
+    assert len(preview) == 1
+    for index in range(payment_count):
+        paid_invoice = await _invoice(owner_client, f"Possible receipt {index}", "100.00")
+        await _record_receipt(owner_client, paid_invoice, paid_on="2026-09-10")
+
+    assert (await owner_client.post(preview_url)).json()["matches"] == []
+    detail = await owner_client.get(f"/api/v1/bank-imports/{imported['id']}")
+    line = detail.json()["lines"][0]
+    assert line["document_suggestions"][0]["auto_match"] is False
+    assert line["needs_payment_review"] is True
+    assert bool(line["suggested_payment_id"]) == (payment_count == 1)
+    balances = await _balances(owner_client)
+    confirmed = await owner_client.post(
+        "/api/v1/bank-imports/auto-match/confirm", json=_confirm_payload(preview)
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["applied"] == []
+    assert "review the nearby payments" in confirmed.json()["skipped"][0]
+    assert (await owner_client.get("/api/v1/payments")).json()["total"] == payment_count
+    assert await _balances(owner_client) == balances
+
+
+def _confirm_payload(preview: list[dict]) -> dict:
+    return {
+        "line_ids": [item["line_id"] for item in preview],
+        "expected_targets": {
+            item["line_id"]: {"kind": item["kind"], "document_id": item["document_id"]}
+            for item in preview
+        },
+    }
 
 
 async def test_split_rolls_back_after_database_rejects_later_allocation(

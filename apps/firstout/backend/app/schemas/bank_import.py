@@ -39,6 +39,8 @@ class BankImportLineResponse(BaseModel):
     matched_journal_number: Optional[str] = None
     suggested_payment_id: Optional[uuid.UUID] = None
     suggested_payment_number: Optional[str] = None
+    suggested_payment_exact: bool = False
+    needs_payment_review: bool = False
     suggested_rule_id: Optional[uuid.UUID] = None
     suggested_rule_pattern: Optional[str] = None
     suggested_account_code: Optional[str] = None
@@ -145,13 +147,16 @@ class BankSplitRequest(BaseModel):
     allocations: list[BankSplitAllocation] = Field(min_length=2)
 
 
+AutoMatchKind = Literal["invoice", "bill", "payment"]
+
+
 class AutoMatchPreviewItem(BaseModel):
     import_id: uuid.UUID
     line_id: uuid.UUID
     transaction_date: datetime.date
     description: str
     amount_zar: Decimal
-    kind: Literal["invoice", "bill"]
+    kind: AutoMatchKind
     document_id: uuid.UUID
     document_number: str
     contact_name: str
@@ -163,8 +168,14 @@ class AutoMatchPreview(BaseModel):
     matches: list[AutoMatchPreviewItem]
 
 
+class AutoMatchExpectedTarget(BaseModel):
+    kind: AutoMatchKind
+    document_id: uuid.UUID
+
+
 class AutoMatchConfirmRequest(BaseModel):
     line_ids: list[uuid.UUID] = Field(min_length=1)
+    expected_targets: dict[uuid.UUID, AutoMatchExpectedTarget] = Field(default_factory=dict)
 
 
 class AutoMatchConfirmResult(BaseModel):

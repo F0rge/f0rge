@@ -5110,6 +5110,10 @@ export interface components {
         AutoMatchConfirmRequest: {
             /** Line Ids */
             line_ids: string[];
+            /** Expected Targets */
+            expected_targets?: {
+                [key: string]: components["schemas"]["AutoMatchExpectedTarget"];
+            };
         };
         /** AutoMatchConfirmResult */
         AutoMatchConfirmResult: {
@@ -5117,6 +5121,19 @@ export interface components {
             applied: components["schemas"]["AutoMatchPreviewItem"][];
             /** Skipped */
             skipped: string[];
+        };
+        /** AutoMatchExpectedTarget */
+        AutoMatchExpectedTarget: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "invoice" | "bill" | "payment";
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
         };
         /** AutoMatchPreview */
         AutoMatchPreview: {
@@ -5148,7 +5165,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "invoice" | "bill";
+            kind: "invoice" | "bill" | "payment";
             /**
              * Document Id
              * Format: uuid
@@ -5266,6 +5283,16 @@ export interface components {
             suggested_payment_id: string | null;
             /** Suggested Payment Number */
             suggested_payment_number: string | null;
+            /**
+             * Suggested Payment Exact
+             * @default false
+             */
+            suggested_payment_exact: boolean;
+            /**
+             * Needs Payment Review
+             * @default false
+             */
+            needs_payment_review: boolean;
             /** Suggested Rule Id */
             suggested_rule_id: string | null;
             /** Suggested Rule Pattern */

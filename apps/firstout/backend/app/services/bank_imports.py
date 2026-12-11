@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import uuid
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Optional
 
@@ -18,6 +19,7 @@ from app.models.account import Account
 from app.models.bank_import import BankImport, BankImportLine, BankImportLineAllocation
 from app.models.bank_rule import BankRule
 from app.models.bill import Bill, BillApprovalStatus
+from app.models.payment import Payment
 from app.models.tax_invoice import TaxInvoice
 from app.models.journal import JournalDocumentType, JournalStatus
 from app.schemas.bank_import import (
@@ -40,8 +42,14 @@ from app.schemas.bank_import import (
     BankUnmatchedCount,
 )
 from app.schemas.journal import JournalCreate, JournalLineCreate
-from app.schemas.payment import PaymentCreate, PaymentResponse
-from app.services.bank_match_rank import OpenDocument, rank_documents, unique_auto_match
+from app.schemas.payment import PaymentCreate
+from app.services.bank_match_rank import (
+    OpenDocument,
+    RankedMatch,
+    has_document_number,
+    rank_documents,
+    unique_auto_match,
+)
 from app.services.settlement import cents
 from app.services.bank_csv import parse_bank_csv
 from app.services.chart_of_accounts import CODE_BANK
@@ -51,6 +59,13 @@ from app.services.books_periods import assert_date_postable
 from app.services.payments import PaymentService
 from f0rge_core.exceptions import NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
+
+
+@dataclass(frozen=True)
+class PaymentSuggestion:
+    payment: Optional[Payment] = None
+    referenced: bool = False
+    has_nearby_payment: bool = False
 
 
 class BankImportService:
@@ -405,9 +420,12 @@ class BankImportService:
             matched_payment_number = line.matched_payment.payment_number
         matched_journal = line.matched_journal if line.matched_journal_id else None
 
-        suggested = await self._suggest_payment(line)
+        payment_suggestion = await self._suggest_payment(line)
+        suggested = payment_suggestion.payment
         rule = await self._suggest_rule(line, rules)
-        suggestions = await self._document_suggestions(line)
+        suggestions, needs_payment_review = await self._document_suggestions(
+            line, payment_suggestion
+        )
         return BankImportLineResponse(
             id=line.id,
             import_id=line.import_id,
@@ -421,6 +439,8 @@ class BankImportService:
             matched_journal_number=matched_journal.journal_number if matched_journal else None,
             suggested_payment_id=suggested.id if suggested else None,
             suggested_payment_number=suggested.payment_number if suggested else None,
+            suggested_payment_exact=suggested is not None and payment_suggestion.referenced,
+            needs_payment_review=needs_payment_review,
             suggested_rule_id=rule.id if rule else None,
             suggested_rule_pattern=rule.pattern if rule else None,
             suggested_account_code=rule.target_account.code if rule else None,
@@ -458,22 +478,45 @@ class BankImportService:
                 return rule
         return None
 
-    async def _suggest_payment(self, line: BankImportLine) -> Optional[PaymentResponse]:
+    async def _suggest_payment(self, line: BankImportLine) -> PaymentSuggestion:
         if self._is_matched(line):
-            return None
+            return PaymentSuggestion()
 
-        payments = await self.payment_crud.list_all()
-        for payment in payments:
-            if payment.is_reconciled or payment.voided_at is not None:
-                continue
-            expected = (
-                payment.amount_zar if payment.direction.value == "in" else -payment.amount_zar
-            )
-            if expected != line.amount_zar:
-                continue
-            if abs((payment.paid_on - line.transaction_date).days) <= 3:
-                return PaymentService._to_response(payment)
-        return None
+        payments = getattr(self, "_payment_cache", None)
+        if payments is None:
+            payments = await self.payment_crud.list_all()
+            self._payment_cache = payments
+        text = f"{line.description} {line.reference or ''}"
+        referenced = [
+            payment for payment in payments if has_document_number(text, payment.payment_number)
+        ]
+        if referenced:
+            # A voided, reconciled, ambiguous or wrong-amount reference needs manual
+            # review. Falling through to an invoice could book the cash again.
+            if (
+                len(referenced) == 1
+                and self._payment_fits(line, referenced[0])
+                and await self._posted_to_statement(line, referenced[0].id)
+            ):
+                return PaymentSuggestion(payment=referenced[0], referenced=True)
+            return PaymentSuggestion(referenced=True)
+        nearby = [
+            payment
+            for payment in payments
+            if self._payment_fits(line, payment)
+            and abs((payment.paid_on - line.transaction_date).days) <= 3
+        ]
+        return PaymentSuggestion(
+            payment=nearby[0] if len(nearby) == 1 else None,
+            has_nearby_payment=bool(nearby),
+        )
+
+    @staticmethod
+    def _payment_fits(line: BankImportLine, payment: Payment) -> bool:
+        expected = payment.amount_zar if payment.direction.value == "in" else -payment.amount_zar
+        return (
+            expected == line.amount_zar and not payment.is_reconciled and payment.voided_at is None
+        )
 
     @staticmethod
     def _is_matched(line: BankImportLine) -> bool:
@@ -544,17 +587,9 @@ class BankImportService:
         documents = await self.open_documents()
         matches: list[AutoMatchPreviewItem] = []
         for line in lines:
-            ranked = rank_documents(
-                amount_zar=line.amount_zar,
-                transaction_date=line.transaction_date,
-                description=line.description,
-                reference=line.reference,
-                documents=documents,
-            )
-            chosen = unique_auto_match(ranked)
-            if chosen is None:
-                continue
-            matches.append(self._preview_item(line, chosen))
+            chosen = self._auto_match_candidate(line, documents, await self._suggest_payment(line))
+            if chosen is not None:
+                matches.append(chosen)
         return AutoMatchPreview(matches=matches)
 
     async def auto_match_confirm(
@@ -562,50 +597,78 @@ class BankImportService:
         data: AutoMatchConfirmRequest,
         user_id: uuid.UUID,
     ) -> AutoMatchConfirmResult:
-        planned: list[tuple[BankImportLine, tuple[PaymentCreate, str], AutoMatchPreviewItem]] = []
+        planned: list[tuple[BankImportLine, AutoMatchPreviewItem]] = []
         selected_line_ids: set[uuid.UUID] = set()
+        selected_payment_ids: set[uuid.UUID] = set()
         skipped: list[str] = []
-        documents = await self.open_documents()
         async with unit_of_work(self.db):
             locked = {
                 line_id: await self.line_crud.get_by_id(line_id, for_update=True)
                 for line_id in sorted(set(data.line_ids))
+                if line_id in data.expected_targets
             }
+            documents = await self.open_documents() if locked else []
             for line_id in data.line_ids:
+                expected = data.expected_targets.get(line_id)
+                if expected is None:
+                    skipped.append(
+                        f"{line_id}: A previewed target is required. Refresh the preview."
+                    )
+                    continue
                 line = locked[line_id]
                 if line is None or self._is_matched(line) or line_id in selected_line_ids:
                     skipped.append(f"{line_id} is no longer unmatched")
                     continue
-                ranked = rank_documents(
-                    amount_zar=line.amount_zar,
-                    transaction_date=line.transaction_date,
-                    description=line.description,
-                    reference=line.reference,
-                    documents=documents,
-                )
-                chosen = unique_auto_match(ranked)
+                suggestion = await self._suggest_payment(line)
+                chosen = self._auto_match_candidate(line, documents, suggestion)
                 if chosen is None:
-                    skipped.append(f"{line_id} is not an exact reference match")
+                    if suggestion.has_nearby_payment:
+                        skipped.append(
+                            f"{line.description}: Match skipped. Manually review the nearby payments."
+                        )
+                    else:
+                        skipped.append(
+                            f"{line.description}: The previewed target is no longer eligible."
+                        )
                     continue
-                document = chosen.document
-                payment = await self._prepare_document_payment(
-                    line,
-                    invoice_id=document.document_id if document.kind == "invoice" else None,
-                    bill_id=document.document_id if document.kind == "bill" else None,
-                    amount=cents(abs(line.amount_zar)),
-                )
-                planned.append((line, payment, self._preview_item(line, chosen)))
+                if (chosen.kind, chosen.document_id) != (expected.kind, expected.document_id):
+                    skipped.append(
+                        f"{line.description}: The match target changed. Refresh the preview."
+                    )
+                    continue
+                if chosen.kind == "payment":
+                    if chosen.document_id in selected_payment_ids:
+                        skipped.append(f"{line_id} references a payment already selected")
+                        continue
+                    selected_payment_ids.add(chosen.document_id)
+                else:
+                    documents = [doc for doc in documents if doc.document_id != chosen.document_id]
+                planned.append((line, chosen))
                 selected_line_ids.add(line_id)
-                documents = [doc for doc in documents if doc.document_id != document.document_id]
             await self._lock_reconciliation_targets(
-                invoice_ids={item.document_id for _, _, item in planned if item.kind == "invoice"},
-                bill_ids={item.document_id for _, _, item in planned if item.kind == "bill"},
+                payment_ids=selected_payment_ids,
+                invoice_ids={
+                    target.document_id for _, target in planned if target.kind == "invoice"
+                },
+                bill_ids={target.document_id for _, target in planned if target.kind == "bill"},
             )
-            for _, payment, _ in planned:
-                await self.payments.validate_payment(payment[0])
-            for line, payment, _ in planned:
-                await self._stage_reconciliation(line, [payment], user_id)
-        return AutoMatchConfirmResult(applied=[item for _, _, item in planned], skipped=skipped)
+            payments: dict[uuid.UUID, tuple[PaymentCreate, str]] = {}
+            for line, chosen in planned:
+                if chosen.kind != "payment":
+                    payment_data, document_number = await self._prepare_document_payment(
+                        line,
+                        invoice_id=chosen.document_id if chosen.kind == "invoice" else None,
+                        bill_id=chosen.document_id if chosen.kind == "bill" else None,
+                        amount=cents(abs(line.amount_zar)),
+                    )
+                    await self.payments.validate_payment(payment_data)
+                    payments[line.id] = (payment_data, document_number)
+            for line, chosen in planned:
+                if chosen.kind == "payment":
+                    await self._match_payment(line, chosen.document_id)
+                else:
+                    await self._stage_reconciliation(line, [payments[line.id]], user_id)
+        return AutoMatchConfirmResult(applied=[item for _, item in planned], skipped=skipped)
 
     async def _lock_reconciliation_targets(
         self,
@@ -625,6 +688,31 @@ class BankImportService:
                     .with_for_update()
                     .execution_options(populate_existing=True)
                 )
+
+    def _auto_match_candidate(
+        self, line: BankImportLine, documents: list[OpenDocument], suggestion: PaymentSuggestion
+    ) -> Optional[AutoMatchPreviewItem]:
+        if suggestion.referenced:
+            payment = suggestion.payment
+            if payment is None:
+                return None
+            return AutoMatchPreviewItem(
+                import_id=line.import_id,
+                line_id=line.id,
+                transaction_date=line.transaction_date,
+                description=line.description,
+                amount_zar=line.amount_zar,
+                kind="payment",
+                document_id=payment.id,
+                document_number=payment.payment_number,
+                contact_name=PaymentService._to_response(payment).party_name or "",
+                confidence=100,
+                reason="exact payment number and amount",
+            )
+        if suggestion.has_nearby_payment:
+            return None
+        chosen = unique_auto_match(self._rank_documents(line, documents))
+        return self._preview_item(line, chosen) if chosen is not None else None
 
     async def _prepare_document_payment(
         self,
@@ -724,18 +812,17 @@ class BankImportService:
                 label = invoice.invoice_number if money_in else bill.bill_number
                 raise ValidationError(f"Split is more than the {remaining} still owing on {label}.")
 
-    async def _document_suggestions(self, line: BankImportLine) -> list[BankDocumentSuggestion]:
+    async def _document_suggestions(
+        self, line: BankImportLine, suggestion: PaymentSuggestion
+    ) -> tuple[list[BankDocumentSuggestion], bool]:
         if self._is_matched(line):
-            return []
-        ranked = rank_documents(
-            amount_zar=line.amount_zar,
-            transaction_date=line.transaction_date,
-            description=line.description,
-            reference=line.reference,
-            documents=await self.open_documents(),
-        )
+            return [], False
+        ranked = self._rank_documents(line, await self.open_documents())
         auto = unique_auto_match(ranked)
-        return [
+        needs_payment_review = auto is not None and suggestion.has_nearby_payment
+        if suggestion.referenced or needs_payment_review:
+            auto = None
+        suggestions = [
             BankDocumentSuggestion(
                 kind=item.document.kind,  # type: ignore[arg-type]
                 document_id=item.document.document_id,
@@ -749,6 +836,17 @@ class BankImportService:
             )
             for item in ranked
         ]
+        return suggestions, needs_payment_review
+
+    @staticmethod
+    def _rank_documents(line: BankImportLine, documents: list[OpenDocument]) -> list[RankedMatch]:
+        return rank_documents(
+            amount_zar=line.amount_zar,
+            transaction_date=line.transaction_date,
+            description=line.description,
+            reference=line.reference,
+            documents=documents,
+        )
 
     async def open_documents(self) -> list[OpenDocument]:
         cached = getattr(self, "_open_document_cache", None)
@@ -813,7 +911,7 @@ class BankImportService:
         return documents
 
     @staticmethod
-    def _preview_item(line: BankImportLine, chosen) -> AutoMatchPreviewItem:
+    def _preview_item(line: BankImportLine, chosen: RankedMatch) -> AutoMatchPreviewItem:
         return AutoMatchPreviewItem(
             import_id=line.import_id,
             line_id=line.id,
