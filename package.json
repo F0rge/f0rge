@@ -50,16 +50,16 @@
     "dompurify": "3.5.1"
   },
   "devDependencies": {
-    "@nx/eslint": "~24.1.0",
-    "@nx/eslint-plugin": "~24.1.0",
-    "@nx/next": "~24.1.0",
-    "@nx/playwright": "~24.1.0",
-    "@nx/vitest": "~24.1.0",
+    "@nx/eslint": "~24.1.1",
+    "@nx/eslint-plugin": "~24.1.1",
+    "@nx/next": "~24.1.1",
+    "@nx/playwright": "~24.1.1",
+    "@nx/vitest": "~24.1.1",
     "@nxlv/python": "~22.2.1",
     "@playwright/test": "^1.62.1",
     "@types/react": "^19",
     "@typescript/native": "npm:typescript@^7.0.2",
-    "nx": "~24.1.0",
+    "nx": "~24.1.1",
     "typescript": "^5"
   },
   "dependencies": {
