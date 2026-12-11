@@ -80,22 +80,20 @@ class BillService:
             total=total,
         )
 
-    async def list_all(self) -> list[BillListItem]:
-        """Live bills for the workspace; Cin7 imports stay in Searchable history."""
-        return [
-            self._to_list_item(bill) for bill in await self.crud.list_all(include_imported=False)
-        ]
+    async def list_by_ids(self, bill_ids: list[uuid.UUID]) -> list[BillListItem]:
+        return [self._to_list_item(bill) for bill in await self.crud.list_by_ids(bill_ids)]
 
     async def get(self, bill_id: uuid.UUID) -> BillResponse:
         return self._to_response(await self._load(bill_id))
 
-    async def get_list_item(self, bill_id: uuid.UUID) -> BillListItem:
-        return self._to_list_item(await self._load(bill_id))
-
     async def summary(self) -> BillSummary:
         today = shop_today()
         soon = today + datetime.timedelta(days=DUE_SOON_DAYS)
-        rows = [row for row in await self.list_all() if not row.is_archived]
+        rows = [
+            self._to_list_item(bill)
+            for bill in await self.crud.list_all(include_imported=False)
+            if bill.archived_at is None
+        ]
         owing = [row for row in rows if row.status in {"unpaid", "partially_paid", "overdue"}]
         overdue = [row for row in owing if row.status == "overdue"]
         due_soon = [

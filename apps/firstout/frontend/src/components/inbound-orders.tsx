@@ -25,7 +25,6 @@ import {
 } from "@/lib/api";
 import { formatExpectedCartons } from "@/lib/carton-helpers";
 import { formatQuantity } from "@/lib/quantity";
-import { referenceQueries } from "@/lib/queries";
 import { inboundStatusOptions } from "@/lib/warehouse";
 
 export function PoStatusTag({ status }: { status: PurchaseOrderStatus }) {
@@ -92,15 +91,13 @@ export function InboundOrderSummary({ order, receivedInto }: { order: WorkspaceI
 /** The order's lines (from GET /purchase-orders/{id}) and the cartons to expect. */
 export function InboundOrderLines({ id }: { id: string }) {
   const order = useQuery({ queryKey: ["purchase-orders", "detail", id], queryFn: () => getPurchaseOrder(id) });
-  // Archived SKUs too: their carton counts still apply to an order raised before archiving.
-  const skus = useQuery(referenceQueries.allSkus);
   if (order.isPending) return <SkeletonText paragraph lineCount={3} />;
   if (order.error) return <p className="cds--type-body-01">Could not load the lines: {order.error.message}</p>;
   const lines = order.data.lines;
   const context = { ids: lines.flatMap((line) => (line.sku_id ? [line.sku_id] : [])), label: order.data.po_number };
   return (
     <Stack gap={3}>
-      <p className="cds--type-body-01">{skus.data ? formatExpectedCartons(order.data, skus.data) : "Expected cartons: …"}</p>
+      <p className="cds--type-body-01">{formatExpectedCartons(order.data)}</p>
       <Table size="sm" aria-label={`${order.data.po_number} lines`}>
         <TableHead>
           <TableRow>

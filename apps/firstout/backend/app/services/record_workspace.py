@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Optional
 
 from pydantic import BaseModel
@@ -11,13 +13,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import datetime
 
+from app.crud.price_list import PriceListCRUD
 from app.crud.purchase_order import LocationStockCRUD
 from app.crud.reorder import below_reorder_min_sku_ids
 from app.crud.sku_stock_figures import held_by_sku_id, on_order_by_sku_id
 from app.exceptions import ForbiddenError
+from app.schemas.account import AccountResponse
+from app.schemas.role import RoleResponse
+from app.schemas.price_list import PriceListResponse
 from app.schemas.location import LocationResponse
 from app.schemas.record_workspace import (
     WorkspaceBlocked,
+    WorkspaceCatalogueRow,
     WorkspaceCounts,
     WorkspaceDeliveryRow,
     WorkspaceEligible,
@@ -25,19 +32,18 @@ from app.schemas.record_workspace import (
     WorkspacePickRow,
     WorkspacePreflight,
     WorkspacePreflightResponse,
+    WorkspacePriceListRow,
     WorkspaceQuery,
     WorkspaceQueryResponse,
     WorkspaceSkuRow,
     WorkspaceStockLocation,
     WorkspaceTransferRow,
 )
-from app.services.accounts import AccountService
 from app.services.bills import BillService
 from app.services.customers_crm import CustomersCrmService
 from app.services.customer_credit import CREDIT_OVERRIDE_KEYS
 from app.services.deliveries import DeliveriesService
 from app.services.invoices import InvoiceService
-from app.services.locations import LocationService
 from app.services.payments import PaymentService
 from app.services.permissions import PermissionService
 from app.services.picks import PickService
@@ -46,7 +52,15 @@ from app.services.proformas import ProformaService
 from app.services.purchase_orders import PurchaseOrderService
 from app.services.quotes import QuotesService
 from app.services.record_workspace_actions import blocked_reason, validate_patch
-from app.services.record_workspace_filters import archived, filter_rows, label, revision
+from app.services.record_workspace_filters import (
+    LABEL_FIELDS,
+    archived,
+    filter_rows,
+    label,
+    revision,
+    serialized_payload,
+)
+from app.services.record_workspace_index import light_rows
 from app.services.record_workspace_registry import DEFINITIONS
 from app.services.record_workspace_tokens import (
     issue_token,
@@ -55,7 +69,6 @@ from app.services.record_workspace_tokens import (
     signing_key,
 )
 from app.services.repeating_invoices import RepeatingInvoiceService
-from app.services.roles import RoleService
 from app.services.suppliers import SupplierService
 from app.services.users import UserService
 from app.services.skus import SkuService
@@ -63,6 +76,39 @@ from app.services.sku_archive import SkuArchiveService
 from app.services.stock_availability import StockAvailability
 from app.services.transfers import TransferService
 from f0rge_core.exceptions import NotFoundError, ValidationError
+
+
+SERVICES = {
+    "skus": SkuService,
+    "customers": CustomersCrmService,
+    "suppliers": SupplierService,
+    "proformas": ProformaService,
+    "price-lists": PriceListService,
+    "quotes": QuotesService,
+    "payments": PaymentService,
+    "bills": BillService,
+    "invoices": InvoiceService,
+    "repeating-invoices": RepeatingInvoiceService,
+    "transfers": TransferService,
+    "picks": PickService,
+    "deliveries": DeliveriesService,
+    "inbound-orders": PurchaseOrderService,
+    "users": UserService,
+}
+# These response models contain only columns and the same derived fields as the index.
+INDEX_RESPONSES = {
+    "accounts": AccountResponse,
+    "locations": LocationResponse,
+    "roles": RoleResponse,
+}
+
+# Warehouse rows: the list endpoint's own response plus the columns the workspace derives from it.
+DERIVED_ROWS = {
+    "transfers": WorkspaceTransferRow,
+    "picks": WorkspacePickRow,
+    "deliveries": WorkspaceDeliveryRow,
+    "inbound-orders": WorkspaceInboundOrderRow,
+}
 
 
 class RecordWorkspaceService:
@@ -81,98 +127,41 @@ class RecordWorkspaceService:
             raise ValidationError("This action is not supported for these records")
         return definition
 
-    async def rows(self, resource: str, actor: uuid.UUID) -> list[BaseModel]:
-        if resource == "skus":
-            return await SkuService(self.db).list(user_id=actor, lifecycle="all")
-        if resource == "customers":
-            service = CustomersCrmService(self.db)
-            return await service.list() + await service.list(archived=True)
-        if resource == "suppliers":
-            service = SupplierService(self.db)
-            return await service.list() + await service.list(archived=True)
-        if resource == "price-lists":
-            return await PriceListService(self.db).list(archived=None)
-        if resource == "proformas":
-            return await ProformaService(self.db).list(archived=None)
-        if resource == "quotes":
-            return await QuotesService(self.db).list_all()
-        if resource == "locations":
-            return [
-                LocationResponse.model_validate(row)
-                for row in await LocationService(self.db).list()
-            ]
-        if resource == "users":
-            return await UserService(self.db).list()
-        if resource == "roles":
-            return await RoleService(self.db).list()
-        if resource == "accounts":
-            return await AccountService(self.db).list()
-        if resource == "payments":
-            return await PaymentService(self.db).list_all()
-        if resource == "bills":
-            return await BillService(self.db).list_all()
-        if resource == "invoices":
-            return await InvoiceService(self.db).list_all()
-        # Warehouse rows reuse each list endpoint's service and mapping, so tenant scope and
-        # fields match GET /transfers, /picks, /deliveries and /purchase-orders exactly.
-        if resource == "transfers":
-            return [
-                WorkspaceTransferRow(**row.model_dump())
-                for row in await TransferService(self.db).list(actor)
-            ]
-        if resource == "picks":
-            return [
-                WorkspacePickRow(**row.model_dump()) for row in await PickService(self.db).list()
-            ]
-        if resource == "deliveries":
-            return [
-                WorkspaceDeliveryRow(**row.model_dump())
-                for row in await DeliveriesService(self.db).list_all()
-            ]
-        if resource == "inbound-orders":
-            return [
-                WorkspaceInboundOrderRow(**row.model_dump())
-                for row in await PurchaseOrderService(self.db).list_inbound()
-            ]
-        return await RepeatingInvoiceService(self.db).list()
+    async def load(
+        self, resource: str, ids: list[uuid.UUID], actor: uuid.UUID
+    ) -> dict[uuid.UUID, BaseModel]:
+        """Full responses by id, for reviewing and executing. Ids that are not records of this
+        resource in this business are left out."""
+        found = await light_rows(self.db, resource, ids=ids)
+        return await self._responses(resource, [row.id for row in found], actor)
 
-    async def row(
-        self, resource: str, record_id: uuid.UUID, actor: Optional[uuid.UUID] = None
-    ) -> BaseModel:
-        """Reload just the reviewed record, through its original response mapping."""
-        # ponytail: transfers, picks, deliveries and inbound-orders have no actions, so execute
-        # never reloads them; map them here with their first action.
-        if resource == "skus":
-            return await SkuService(self.db).get(record_id, actor)
-        if resource == "customers":
-            return await CustomersCrmService(self.db).get(record_id)
-        if resource == "suppliers":
-            return await SupplierService(self.db).get(record_id)
-        if resource == "price-lists":
-            return await PriceListService(self.db).get(record_id)
-        if resource == "proformas":
-            return await ProformaService(self.db).get(record_id)
-        if resource == "quotes":
-            return await QuotesService(self.db).get_item(record_id)
-        if resource == "repeating-invoices":
-            return await RepeatingInvoiceService(self.db).get(record_id)
-        if resource == "users":
-            return await UserService(self.db).get(record_id)
-        if resource == "accounts":
-            return await AccountService(self.db).get(record_id)
-        if resource == "bills":
-            return await BillService(self.db).get_list_item(record_id)
-        if resource == "invoices":
-            return await InvoiceService(self.db).get_list_item(record_id)
-        service = RoleService(self.db) if resource == "roles" else LocationService(self.db)
-        record = await service.crud.get_by_id(record_id)
+    async def _responses(
+        self, resource: str, ids: list[uuid.UUID], actor: uuid.UUID
+    ) -> dict[uuid.UUID, BaseModel]:
+        """The one mapping behind query, preflight and execute, so their revisions agree.
+        ``ids`` must come from ``light_rows``, which knows what the resource lists."""
+        if not ids:
+            return {}
+        if resource in INDEX_RESPONSES:
+            model = INDEX_RESPONSES[resource]
+            rows = [
+                model.model_validate(vars(row))
+                for row in await light_rows(self.db, resource, model.model_fields, ids)
+            ]
+        else:
+            # SKU and transfer responses hide costs from a viewer without stock.cost.view.
+            viewer = (actor,) if resource in {"skus", "transfers"} else ()
+            rows = await SERVICES[resource](self.db).list_by_ids(ids, *viewer)
+        if resource in DERIVED_ROWS:
+            rows = [DERIVED_ROWS[resource](**row.model_dump()) for row in rows]
+        return {row.id: row for row in rows}
+
+    async def row(self, resource: str, record_id: uuid.UUID, actor: uuid.UUID) -> BaseModel:
+        """Reload just the reviewed record."""
+        record = (await self.load(resource, [record_id], actor)).get(record_id)
         if record is None:
             raise NotFoundError("Record not found")
-        return (
-            service._to_response(record)
-            if resource == "roles"
-            else LocationResponse.model_validate(record)
-        )
+        return record
 
     async def query(
         self, resource: str, query: WorkspaceQuery, actor: uuid.UUID
@@ -187,54 +176,133 @@ class RecordWorkspaceService:
             and not await self.permissions.has_any(actor, CREDIT_OVERRIDE_KEYS)
         ):
             raise ForbiddenError("Credit fields require additional permission")
-        rows = await self.rows(resource, actor)
+        searched = (
+            {field for field, kind in definition.fields.items() if kind == "text"}
+            if query.q.strip()
+            else set()
+        )
+        index_fields = requested_fields | searched
+        if query.sort is None:
+            index_fields.update(LABEL_FIELDS)
+        rows = await light_rows(self.db, resource, index_fields)
         active = [row for row in rows if not archived(row, definition.archive_field)]
         past = [row for row in rows if archived(row, definition.archive_field)]
         candidates = (
             rows if query.lifecycle == "all" else past if query.lifecycle == "archived" else active
         )
+        catalogue = resource == "skus" and query.projection == "catalogue"
         stock_locations = None
-        derived: Optional[dict[str, dict]] = None
+        derived: dict[str, dict] = {}
         if resource == "skus":
-            stock_locations, derived = await self._sku_figures(candidates, requested_fields)
+            stock_locations, derived = await self._sku_figures(
+                candidates, requested_fields, catalogue
+            )
         matching = filter_rows(candidates, query, definition.fields, derived)
         page = matching[query.offset : query.offset + query.limit]
         token = None
         bulk_available = signing_key() is not None
-        if len(matching) <= 500 and bulk_available:
+        selectable = len(matching) <= 500 and bulk_available
+        # Full responses for the page, and for every match when a token freezes their revisions.
+        needed = matching if selectable else page
+        needed_ids = [row.id for row in needed]
+        if resource == "price-lists" and not query.include_items:
+            records, revisions = await self._price_summaries(needed_ids)
+        else:
+            records = await self._responses(resource, needed_ids, actor)
+            revisions = {str(record_id): revision(record) for record_id, record in records.items()}
+        if selectable:
             token = issue_token(
                 "selection",
                 resource,
                 actor,
-                {
-                    "ids": [str(row.id) for row in matching],
-                    "revisions": {str(row.id): revision(row) for row in matching},
-                },
+                {"ids": [str(row.id) for row in matching], "revisions": revisions},
             )
+        items = [records[row.id] for row in page]
         # Stock is a read projection. Bulk preflight/execute still compare original SKU revisions.
-        items = page
-        if resource == "skus":
-            items = await self._add_catalogue_stock(page, stock_locations, derived or {})
+        if catalogue:
+            # Hash the original viewer-specific responses above: even edits to fields hidden
+            # from the compact table must invalidate a selection made before the edit.
+            on_hand = derived.get("on_hand")
+            if on_hand is None:
+                on_hand = await LocationStockCRUD(self.db).catalogue_on_hand(
+                    [row.id for row in page]
+                )
+            items = [
+                WorkspaceCatalogueRow(
+                    id=sku.id,
+                    name=sku.name,
+                    our_ref=sku.our_ref,
+                    category=sku.category,
+                    subcategory=sku.subcategory,
+                    preferred_supplier_name=sku.preferred_supplier_name,
+                    is_kit=sku.is_kit,
+                    retail_inc_vat=sku.retail_inc_vat,
+                    photo_version=sku.photo_version,
+                    on_hand=on_hand.get(sku.id, Decimal(0)),
+                )
+                for sku in items
+            ]
+        elif resource == "skus":
+            items = await self._add_catalogue_stock(items, stock_locations, derived)
+        if resource == "price-lists" and query.include_items:
+            items = [
+                WorkspacePriceListRow(
+                    **row.model_dump(exclude={"items"}),
+                    item_count=len(row.items),
+                    items=row.items,
+                )
+                for row in items
+            ]
         return WorkspaceQueryResponse(
             items=items,
             total=len(matching),
             counts=WorkspaceCounts(active=len(active), archived=len(past)),
-            revisions={str(row.id): revision(row) for row in page},
+            revisions={key: revisions[key] for key in (str(item.id) for item in items)},
             selection_token=token,
             selection_ids=[row.id for row in matching] if token else [],
             selection_count=len(matching),
             bulk_available=bulk_available,
         )
 
+    async def _price_summaries(
+        self, ids: list[uuid.UUID]
+    ) -> tuple[dict[uuid.UUID, WorkspacePriceListRow], dict[str, str]]:
+        if not ids:
+            return {}, {}
+        headers = await light_rows(self.db, "price-lists", PriceListResponse.model_fields, ids)
+        by_id = {row.id: row for row in headers}
+        parts = []
+        for row in headers:
+            # Same sorted JSON and datetime representation as revision(PriceListResponse).
+            header = serialized_payload({**vars(row), "items": []})
+            before, after = header.split('"items":[]')
+            parts.append(
+                {
+                    "id": str(row.id),
+                    "prefix": before + '"items":[',
+                    "suffix": "]" + after,
+                }
+            )
+        records, revisions = {}, {}
+        for digest in await PriceListCRUD(self.db).workspace_price_digests(json.dumps(parts)):
+            row = by_id[digest.id]
+            records[row.id] = WorkspacePriceListRow(
+                **vars(row), items=[], item_count=digest.item_count
+            )
+            revisions[str(row.id)] = digest.revision
+        return records, revisions
+
     async def _sku_figures(
-        self, candidates: list[BaseModel], requested_fields: set[str]
+        self, candidates: list[SimpleNamespace], requested_fields: set[str], catalogue: bool
     ) -> tuple[Optional[dict], dict[str, dict]]:
         """Derived values for every candidate, fetched in bulk only when a filter or the sort
         needs them; the page fills the rest in ``_add_catalogue_stock``."""
         ids = [row.id for row in candidates]
-        derived = _sku_material_values(candidates)
+        derived: dict[str, dict] = {}
         stock_locations = None
-        if requested_fields & {"on_hand", "stocked_at"}:
+        if catalogue and "on_hand" in requested_fields and "stocked_at" not in requested_fields:
+            derived["on_hand"] = await LocationStockCRUD(self.db).catalogue_on_hand()
+        elif requested_fields & {"on_hand", "stocked_at"}:
             stock_locations = await LocationStockCRUD(self.db).on_hand_locations_by_sku_id()
             derived["on_hand"] = {
                 sku_id: sum((qty for _, _, qty in locations), Decimal(0))
@@ -326,7 +394,8 @@ class RecordWorkspaceService:
             )
         if len(str(patch)) > 16000:
             raise ValidationError("The bulk changes are too large")
-        records = {str(row.id): row for row in await self.rows(resource, actor)}
+        found = await self.load(resource, [uuid.UUID(value) for value in ids], actor)
+        records = {str(record_id): record for record_id, record in found.items()}
         eligible, blocked, expected, dependencies = [], [], {}, {}
         for record_id in ids:
             row = records.get(record_id)
@@ -402,20 +471,6 @@ class RecordWorkspaceService:
         if action in {"restore", "enable", "resume"} and not past:
             return "This record is already active"
         return await blocked_reason(self.db, resource, action, row, count, patch)
-
-
-def _sku_material_values(rows: list[BaseModel]) -> dict[str, dict]:
-    """Filter values read from the SKU's material summaries, for every row."""
-    main: dict = {}
-    family: dict = {}
-    every: dict = {}
-    for row in rows:
-        material = getattr(row, "main_material", None)
-        others = getattr(row, "other_materials", [])
-        main[row.id] = material.name if material is not None else None
-        family[row.id] = material.family if material is not None else None
-        every[row.id] = [item.name for item in ([material] if material else []) + others]
-    return {"main_material": main, "material_family": family, "material": every}
 
 
 async def _available(db: AsyncSession, sku_ids: list[uuid.UUID]) -> dict[uuid.UUID, Decimal]:

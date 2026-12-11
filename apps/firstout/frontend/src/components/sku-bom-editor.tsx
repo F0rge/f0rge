@@ -23,12 +23,13 @@ import {
   listSkuBom,
   replaceSkuBom,
   type Sku,
+  type SkuLabel,
   type SkuBomLineWrite,
 } from "@/lib/api";
 
 type SkuBomEditorProps = {
   sku: Sku | null;
-  skus: Sku[];
+  skus: SkuLabel[];
   open: boolean;
   canMutate: boolean;
   onClose: () => void;
@@ -41,7 +42,7 @@ type SkuBomEditorProps = {
   onDirtyChange?: (dirty: boolean) => void;
 };
 
-function skuItemToString(item: Sku | null): string {
+function skuItemToString(item: SkuLabel | null): string {
   if (!item) {
     return "";
   }
@@ -53,8 +54,8 @@ function shouldFilterSku({
   itemToString,
   inputValue,
 }: {
-  item: Sku;
-  itemToString?: (item: Sku | null) => string;
+  item: SkuLabel;
+  itemToString?: (item: SkuLabel | null) => string;
   inputValue: string | null;
 }): boolean {
   if (!inputValue) {
@@ -64,7 +65,7 @@ function shouldFilterSku({
   return haystack.includes(inputValue.toLowerCase());
 }
 
-function componentLabel(skus: Sku[], id: string): string {
+function componentLabel(skus: SkuLabel[], id: string): string {
   const sku = skus.find((entry) => entry.id === id);
   return sku ? `${sku.our_ref} — ${sku.name}` : id;
 }
@@ -93,7 +94,7 @@ export function SkuBomEditor({
 }: SkuBomEditorProps) {
   const [lines, setLines] = useState<(SkuBomLineWrite & { qty: number })[]>([]);
   const [loaded, setLoaded] = useState<(SkuBomLineWrite & { qty: number })[]>([]);
-  const [selectedSku, setSelectedSku] = useState<Sku | null>(null);
+  const [selectedSku, setSelectedSku] = useState<SkuLabel | null>(null);
   const [qty, setQty] = useState<number | "">(1);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -140,7 +141,7 @@ export function SkuBomEditor({
 
   const usedIds = useMemo(() => new Set(lines.map((line) => line.component_sku_id)), [lines]);
   const skuOptions = useMemo(
-    () => skus.filter((entry) => entry.id !== sku?.id && !entry.is_archived && !usedIds.has(entry.id)),
+    () => skus.filter((entry) => entry.id !== sku?.id && !usedIds.has(entry.id)),
     [skus, sku?.id, usedIds],
   );
   const qtyValid = isValidBomQty(qty);

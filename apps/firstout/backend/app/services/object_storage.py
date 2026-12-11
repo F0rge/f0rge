@@ -11,6 +11,7 @@ from functools import lru_cache
 
 import boto3
 from botocore.client import BaseClient
+from botocore.config import Config
 from f0rge_storage.object_storage import ObjectStorage, ObjectStorageConfig
 
 from app.config import settings
@@ -36,6 +37,13 @@ def _s3_client() -> BaseClient:
         region_name=settings.aws_region or "auto",
         aws_access_key_id=settings.aws_access_key_id,
         aws_secret_access_key=settings.aws_secret_access_key,
+        # As many as ``stored_image`` reads and writes at once; the default is 10.
+        config=Config(
+            max_pool_connections=16,
+            s3={"addressing_style": settings.aws_s3_url_style}
+            if settings.aws_s3_url_style
+            else None,
+        ),
     )
 
 

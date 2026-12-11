@@ -54,6 +54,21 @@ class CustomerDuplicateMatch(BaseModel):
     matched_fields: list[Literal["name", "email", "phone"]]
 
 
+class CustomerOption(BaseModel):
+    """What customer pickers show and price with. ``GET /customers/{id}`` has the balances."""
+
+    id: uuid.UUID
+    name: str
+    email: Optional[str]
+    phone: Optional[str]
+    is_archived: bool
+    customer_type: CustomerType
+    price_classification: PriceClassification
+    price_list_id: Optional[uuid.UUID]
+    payment_terms_days: Optional[int]
+    on_hold: bool
+
+
 class CustomerCrmResponse(BaseModel):
     id: uuid.UUID
     name: str

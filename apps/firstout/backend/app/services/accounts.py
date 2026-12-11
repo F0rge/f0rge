@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.account import AccountCRUD
 from app.models.account import Account, AccountType, default_tax_treatment
-from app.schemas.account import AccountCreate, AccountResponse, AccountUpdate
+from app.schemas.account import AccountCreate, AccountOption, AccountResponse, AccountUpdate
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
 
@@ -38,6 +38,9 @@ class AccountService:
         return [
             self._to_response(account, balances.get(account.id, Decimal(0))) for account in accounts
         ]
+
+    async def list_options(self) -> list[AccountOption]:
+        return [AccountOption(**row._mapping) for row in await self.crud.list_options()]
 
     async def get(self, account_id: uuid.UUID) -> AccountResponse:
         account = await self.crud.get_by_id(account_id)

@@ -19,7 +19,7 @@ import {
   formatPriceAmount,
   formatZarAmount,
   type AdjustmentLine,
-  type InventorySku,
+  type InventoryLevel,
 } from "@/lib/api";
 import { SkuLink } from "@/components/sku-link";
 import { formatQuantity, QUANTITY_STEP, quantityError } from "@/lib/quantity";
@@ -43,7 +43,7 @@ const LINE_HEADERS = [
 type AdjustmentLinesTableProps = {
   lines: AdjustmentLine[];
   locationId: string;
-  inventory: InventorySku[];
+  inventory: InventoryLevel[];
   canMutate: boolean;
   busy: boolean;
   drafts?: Record<string, LineDraft>;
@@ -53,7 +53,7 @@ type AdjustmentLinesTableProps = {
 };
 
 export function onHandAtLocation(
-  inventory: InventorySku[],
+  inventory: InventoryLevel[],
   skuId: string,
   locationId: string,
 ): number {
@@ -63,7 +63,7 @@ export function onHandAtLocation(
 }
 
 export function unitCostAtLocation(
-  inventory: InventorySku[],
+  inventory: InventoryLevel[],
   skuId: string,
   locationId: string,
 ): string | null {
@@ -82,7 +82,7 @@ export function parseCostAmount(value: string | null | undefined): number | null
 
 export function lineCurrentQty(
   line: AdjustmentLine,
-  inventory: InventorySku[],
+  inventory: InventoryLevel[],
   locationId: string,
 ): number {
   if (typeof line.current_qty === "number") {
@@ -100,7 +100,7 @@ export function lineNewQty(line: AdjustmentLine, currentQty: number, qtyDelta?: 
 
 export function lineEffectiveCost(
   line: AdjustmentLine,
-  inventory: InventorySku[],
+  inventory: InventoryLevel[],
   locationId: string,
   draftCost?: LineDraftValue,
 ): number | null {
@@ -116,7 +116,7 @@ export function lineEffectiveCost(
 
 export function draftFromLine(
   line: AdjustmentLine,
-  inventory: InventorySku[],
+  inventory: InventoryLevel[],
   locationId: string,
 ): LineDraft {
   const cost = lineEffectiveCost(line, inventory, locationId);

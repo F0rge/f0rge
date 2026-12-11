@@ -1565,6 +1565,58 @@
         }
       }
     },
+    "/api/v1/suppliers/options": {
+      "get": {
+        "tags": [
+          "suppliers"
+        ],
+        "summary": "List Supplier Options",
+        "operationId": "list_supplier_options_api_v1_suppliers_options_get",
+        "parameters": [
+          {
+            "name": "archived",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "false",
+                "true",
+                "all"
+              ],
+              "type": "string",
+              "default": "false",
+              "title": "Archived"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SupplierOption"
+                  },
+                  "title": "Response List Supplier Options Api V1 Suppliers Options Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/suppliers/archive-counts": {
       "get": {
         "tags": [
@@ -1812,6 +1864,41 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PriceListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/price-lists/options": {
+      "get": {
+        "tags": [
+          "price-lists"
+        ],
+        "summary": "List Price List Options",
+        "operationId": "list_price_list_options_api_v1_price_lists_options_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PriceListOption"
+                  },
+                  "type": "array",
+                  "title": "Response List Price List Options Api V1 Price Lists Options Get"
                 }
               }
             }
@@ -2185,6 +2272,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ProformaResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/proformas/options": {
+      "get": {
+        "tags": [
+          "proformas"
+        ],
+        "summary": "List Proforma Options",
+        "operationId": "list_proforma_options_api_v1_proformas_options_get",
+        "parameters": [
+          {
+            "name": "supplier_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Supplier Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProformaOption"
+                  },
+                  "title": "Response List Proforma Options Api V1 Proformas Options Get"
                 }
               }
             }
@@ -2679,6 +2820,144 @@
         }
       }
     },
+    "/api/v1/skus/labels": {
+      "get": {
+        "tags": [
+          "skus"
+        ],
+        "summary": "List Sku Labels",
+        "operationId": "list_sku_labels_api_v1_skus_labels_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 100,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SkuLabel"
+                  },
+                  "title": "Response List Sku Labels Api V1 Skus Labels Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/skus/options": {
+      "get": {
+        "tags": [
+          "skus"
+        ],
+        "summary": "List Sku Options",
+        "operationId": "list_sku_options_api_v1_skus_options_get",
+        "parameters": [
+          {
+            "name": "lifecycle",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "active",
+                "all"
+              ],
+              "type": "string",
+              "default": "active",
+              "title": "Lifecycle"
+            }
+          },
+          {
+            "name": "our_barcode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Our Barcode"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SkuOption"
+                  },
+                  "title": "Response List Sku Options Api V1 Skus Options Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/skus/unit-costs": {
       "get": {
         "tags": [
@@ -3129,6 +3408,46 @@
               "default": 1,
               "title": "Slot"
             }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "thumb",
+                    "card"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Longest edge: thumb 160 px, card 640 px. Omit for the original.",
+              "title": "Size"
+            },
+            "description": "Longest edge: thumb 160 px, card 640 px. Omit for the original."
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The SKU's photo_version. While current, the browser may keep the image.",
+              "title": "V"
+            },
+            "description": "The SKU's photo_version. While current, the browser may keep the image."
           }
         ],
         "responses": {
@@ -5443,6 +5762,60 @@
         }
       }
     },
+    "/api/v1/inventory/levels": {
+      "get": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "List Inventory Levels",
+        "operationId": "list_inventory_levels_api_v1_inventory_levels_get",
+        "parameters": [
+          {
+            "name": "sku_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sku Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InventoryLevel"
+                  },
+                  "title": "Response List Inventory Levels Api V1 Inventory Levels Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/reorder": {
       "get": {
         "tags": [
@@ -5954,6 +6327,37 @@
               ],
               "title": "Source Type"
             }
+          },
+          {
+            "name": "exclude_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PickStatus"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Exclude Status"
+            }
+          },
+          {
+            "name": "open_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Leave out cancelled and invoiced picks.",
+              "default": false,
+              "title": "Open Only"
+            },
+            "description": "Leave out cancelled and invoiced picks."
           }
         ],
         "responses": {
@@ -6318,16 +6722,64 @@
         ],
         "summary": "List Stocktakes",
         "operationId": "list_stocktakes_api_v1_stocktakes_get",
+        "parameters": [
+          {
+            "name": "include_lines",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "False leaves `lines` empty: a whole-shop count has thousands.",
+              "default": true,
+              "title": "Include Lines"
+            },
+            "description": "False leaves `lines` empty: a whole-shop count has thousands."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StocktakeStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 100,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/StocktakeResponse"
                   },
-                  "type": "array",
                   "title": "Response List Stocktakes Api V1 Stocktakes Get"
                 }
               }
@@ -6352,14 +6804,14 @@
         "summary": "Start Stocktake",
         "operationId": "start_stocktake_api_v1_stocktakes_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/StocktakeCreate"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "201": {
@@ -6637,16 +7089,30 @@
         ],
         "summary": "List Adjustments",
         "operationId": "list_adjustments_api_v1_adjustments_get",
+        "parameters": [
+          {
+            "name": "include_lines",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "False leaves `lines` empty.",
+              "default": true,
+              "title": "Include Lines"
+            },
+            "description": "False leaves `lines` empty."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/StockAdjustmentResponse"
                   },
-                  "type": "array",
                   "title": "Response List Adjustments Api V1 Adjustments Get"
                 }
               }
@@ -6671,14 +7137,14 @@
         "summary": "Create Adjustment",
         "operationId": "create_adjustment_api_v1_adjustments_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/StockAdjustmentCreate"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "201": {
@@ -7271,6 +7737,39 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "name": "line_sku_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Line Sku Id"
+            }
+          },
+          {
+            "name": "line_description",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Line Description"
             }
           },
           {
@@ -9786,6 +10285,41 @@
         }
       }
     },
+    "/api/v1/accounts/options": {
+      "get": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "List Account Options",
+        "operationId": "list_account_options_api_v1_accounts_options_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AccountOption"
+                  },
+                  "type": "array",
+                  "title": "Response List Account Options Api V1 Accounts Options Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/accounts/{account_id}": {
       "patch": {
         "tags": [
@@ -10046,6 +10580,58 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CustomerCrmResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/customers/options": {
+      "get": {
+        "tags": [
+          "customers"
+        ],
+        "summary": "List Customer Options",
+        "operationId": "list_customer_options_api_v1_customers_options_get",
+        "parameters": [
+          {
+            "name": "archived",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "false",
+                "true",
+                "all"
+              ],
+              "type": "string",
+              "default": "false",
+              "title": "Archived"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CustomerOption"
+                  },
+                  "title": "Response List Customer Options Api V1 Customers Options Get"
                 }
               }
             }
@@ -11591,6 +12177,27 @@
         "summary": "List Credit Notes",
         "operationId": "list_credit_notes_api_v1_credit_notes_get",
         "parameters": [
+          {
+            "name": "invoice_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "maxItems": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Invoice Id"
+            }
+          },
           {
             "name": "limit",
             "in": "query",
@@ -14670,6 +15277,25 @@
         ],
         "summary": "Sku Lead Times",
         "operationId": "sku_lead_times_api_v1_reports_sku_lead_times_get",
+        "parameters": [
+          {
+            "name": "sku_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sku Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -16921,6 +17547,44 @@
           "type"
         ],
         "title": "AccountCreate"
+      },
+      "AccountOption": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "$ref": "#/components/schemas/AccountType"
+          },
+          "is_bank": {
+            "type": "boolean",
+            "title": "Is Bank"
+          },
+          "is_archived": {
+            "type": "boolean",
+            "title": "Is Archived"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "type",
+          "is_bank",
+          "is_archived"
+        ],
+        "title": "AccountOption"
       },
       "AccountResponse": {
         "properties": {
@@ -21606,6 +22270,105 @@
         ],
         "title": "CustomerDuplicateMatch"
       },
+      "CustomerOption": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "is_archived": {
+            "type": "boolean",
+            "title": "Is Archived"
+          },
+          "customer_type": {
+            "type": "string",
+            "enum": [
+              "retail",
+              "trade"
+            ],
+            "title": "Customer Type"
+          },
+          "price_classification": {
+            "type": "string",
+            "enum": [
+              "Stockist",
+              "Wholesale",
+              "Decorator",
+              "Retail"
+            ],
+            "title": "Price Classification"
+          },
+          "price_list_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price List Id"
+          },
+          "payment_terms_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Terms Days"
+          },
+          "on_hold": {
+            "type": "boolean",
+            "title": "On Hold"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "email",
+          "phone",
+          "is_archived",
+          "customer_type",
+          "price_classification",
+          "price_list_id",
+          "payment_terms_days",
+          "on_hold"
+        ],
+        "title": "CustomerOption",
+        "description": "What customer pickers show and price with. ``GET /customers/{id}`` has the balances."
+      },
       "DefaultAllocation": {
         "properties": {
           "location_id": {
@@ -21808,6 +22571,10 @@
       },
       "DeliveryListItem": {
         "properties": {
+          "line_count": {
+            "type": "integer",
+            "title": "Line Count"
+          },
           "id": {
             "type": "string",
             "format": "uuid",
@@ -21986,6 +22753,7 @@
         },
         "type": "object",
         "required": [
+          "line_count",
           "id",
           "delivery_number",
           "source_type",
@@ -23813,6 +24581,84 @@
           "supplier_price_id"
         ],
         "title": "IntakeSkuResponse"
+      },
+      "InventoryLevel": {
+        "properties": {
+          "sku_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Sku Id"
+          },
+          "on_hand": {
+            "type": "number",
+            "title": "On Hand"
+          },
+          "unit_cost_zar": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Cost Zar"
+          },
+          "locations": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryLevelLocation"
+            },
+            "type": "array",
+            "title": "Locations"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sku_id",
+          "on_hand",
+          "unit_cost_zar",
+          "locations"
+        ],
+        "title": "InventoryLevel",
+        "description": "Where a SKU is on hand. Costs are null without stock.cost.view."
+      },
+      "InventoryLevelLocation": {
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Location Id"
+          },
+          "location_name": {
+            "type": "string",
+            "title": "Location Name"
+          },
+          "on_hand": {
+            "type": "number",
+            "title": "On Hand"
+          },
+          "unit_cost_zar": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Cost Zar"
+          }
+        },
+        "type": "object",
+        "required": [
+          "location_id",
+          "location_name",
+          "on_hand",
+          "unit_cost_zar"
+        ],
+        "title": "InventoryLevelLocation"
       },
       "InventorySkuResponse": {
         "properties": {
@@ -28574,6 +29420,17 @@
             "title": "Needs Sku",
             "default": false
           },
+          "carton_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Carton Count"
+          },
           "qty": {
             "type": "number",
             "title": "Qty"
@@ -28637,6 +29494,7 @@
           "description",
           "notes",
           "needs_sku",
+          "carton_count",
           "qty",
           "factory_unit_amount",
           "unit_cost_zar",
@@ -29160,6 +30018,31 @@
         ],
         "title": "PriceListItemUpsert"
       },
+      "PriceListOption": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "till_require_listed_price": {
+            "type": "boolean",
+            "title": "Till Require Listed Price"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "till_require_listed_price"
+        ],
+        "title": "PriceListOption",
+        "description": "An active list without its prices: enough to pick or name it."
+      },
       "PriceListResponse": {
         "properties": {
           "id": {
@@ -29359,6 +30242,42 @@
           "purchase_order"
         ],
         "title": "ProformaConfirmResponse"
+      },
+      "ProformaOption": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "supplier_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Supplier Id"
+          },
+          "invoice_number": {
+            "type": "string",
+            "title": "Invoice Number"
+          },
+          "invoice_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Invoice Date"
+          },
+          "is_archived": {
+            "type": "boolean",
+            "title": "Is Archived"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "supplier_id",
+          "invoice_number",
+          "invoice_date",
+          "is_archived"
+        ],
+        "title": "ProformaOption"
       },
       "ProformaResponse": {
         "properties": {
@@ -34540,6 +35459,30 @@
         ],
         "title": "SkuKitUse"
       },
+      "SkuLabel": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "our_ref": {
+            "type": "string",
+            "title": "Our Ref"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "our_ref",
+          "name"
+        ],
+        "title": "SkuLabel"
+      },
       "SkuLeadTimeLine": {
         "properties": {
           "sku_id": {
@@ -34784,6 +35727,195 @@
           "expected_on_basis"
         ],
         "title": "SkuNextArrival"
+      },
+      "SkuOption": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "our_ref": {
+            "type": "string",
+            "title": "Our Ref"
+          },
+          "our_barcode": {
+            "type": "string",
+            "title": "Our Barcode"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "fabric": {
+            "type": "string",
+            "title": "Fabric"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "supplier_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Ref"
+          },
+          "preferred_supplier_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferred Supplier Id"
+          },
+          "is_archived": {
+            "type": "boolean",
+            "title": "Is Archived"
+          },
+          "is_sellable": {
+            "type": "boolean",
+            "title": "Is Sellable"
+          },
+          "is_kit": {
+            "type": "boolean",
+            "title": "Is Kit"
+          },
+          "till_no_stock_required": {
+            "type": "boolean",
+            "title": "Till No Stock Required"
+          },
+          "exclude_from_commission": {
+            "type": "boolean",
+            "title": "Exclude From Commission"
+          },
+          "sell_multiple": {
+            "type": "integer",
+            "title": "Sell Multiple"
+          },
+          "min_sell_qty": {
+            "type": "integer",
+            "title": "Min Sell Qty"
+          },
+          "stockist_ex_vat": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stockist Ex Vat"
+          },
+          "wholesale_ex_vat": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wholesale Ex Vat"
+          },
+          "decorator_ex_vat": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decorator Ex Vat"
+          },
+          "retail_ex_vat": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retail Ex Vat"
+          },
+          "retail_inc_vat": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retail Inc Vat"
+          },
+          "has_photo": {
+            "type": "boolean",
+            "title": "Has Photo"
+          },
+          "photo_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "our_ref",
+          "our_barcode",
+          "name",
+          "fabric",
+          "category",
+          "supplier_ref",
+          "preferred_supplier_id",
+          "is_archived",
+          "is_sellable",
+          "is_kit",
+          "till_no_stock_required",
+          "exclude_from_commission",
+          "sell_multiple",
+          "min_sell_qty",
+          "stockist_ex_vat",
+          "wholesale_ex_vat",
+          "decorator_ex_vat",
+          "retail_ex_vat",
+          "retail_inc_vat",
+          "has_photo",
+          "photo_version"
+        ],
+        "title": "SkuOption",
+        "description": "What pickers, the till and barcode scans show or decide on. No costs."
       },
       "SkuOverviewResponse": {
         "properties": {
@@ -35465,6 +36597,17 @@
             "title": "Gallery Photo Count",
             "default": 0
           },
+          "photo_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Version"
+          },
           "stockist_ex_vat": {
             "anyOf": [
               {
@@ -35661,6 +36804,7 @@
           "swatch_hex",
           "photo_storage_key",
           "gallery_photo_count",
+          "photo_version",
           "stockist_ex_vat",
           "stockist_inc_vat",
           "wholesale_ex_vat",
@@ -35716,6 +36860,17 @@
             "title": "Has Photo",
             "default": false
           },
+          "photo_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Version"
+          },
           "retail_inc_vat": {
             "anyOf": [
               {
@@ -35757,6 +36912,7 @@
           "name",
           "category",
           "has_photo",
+          "photo_version",
           "retail_inc_vat",
           "available",
           "is_kit",
@@ -39579,6 +40735,35 @@
         ],
         "title": "SupplierMatchOut"
       },
+      "SupplierOption": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "default_currency": {
+            "type": "string",
+            "title": "Default Currency"
+          },
+          "is_archived": {
+            "type": "boolean",
+            "title": "Is Archived"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "default_currency",
+          "is_archived"
+        ],
+        "title": "SupplierOption"
+      },
       "SupplierPriceRow": {
         "properties": {
           "id": {
@@ -41766,6 +42951,101 @@
         ],
         "title": "WorkspaceBlocked"
       },
+      "WorkspaceCatalogueRow": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "our_ref": {
+            "type": "string",
+            "title": "Our Ref"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "subcategory": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subcategory"
+          },
+          "preferred_supplier_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferred Supplier Name"
+          },
+          "is_kit": {
+            "type": "boolean",
+            "title": "Is Kit"
+          },
+          "retail_inc_vat": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retail Inc Vat"
+          },
+          "on_hand": {
+            "type": "string",
+            "title": "On Hand"
+          },
+          "photo_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "our_ref",
+          "category",
+          "subcategory",
+          "preferred_supplier_name",
+          "is_kit",
+          "retail_inc_vat",
+          "on_hand",
+          "photo_version"
+        ],
+        "title": "WorkspaceCatalogueRow"
+      },
       "WorkspaceCounts": {
         "properties": {
           "active": {
@@ -41786,6 +43066,10 @@
       },
       "WorkspaceDeliveryRow": {
         "properties": {
+          "line_count": {
+            "type": "integer",
+            "title": "Line Count"
+          },
           "id": {
             "type": "string",
             "format": "uuid",
@@ -41981,6 +43265,7 @@
         },
         "type": "object",
         "required": [
+          "line_count",
           "id",
           "delivery_number",
           "source_type",
@@ -42665,6 +43950,63 @@
         ],
         "title": "WorkspacePreflightResponse"
       },
+      "WorkspacePriceListRow": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "is_archived": {
+            "type": "boolean",
+            "title": "Is Archived",
+            "default": false
+          },
+          "till_require_listed_price": {
+            "type": "boolean",
+            "title": "Till Require Listed Price",
+            "default": false
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PriceListItemResponse"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "item_count": {
+            "type": "integer",
+            "title": "Item Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "is_archived",
+          "till_require_listed_price",
+          "items",
+          "created_at",
+          "updated_at",
+          "item_count"
+        ],
+        "title": "WorkspacePriceListRow",
+        "description": "Price lists include their items by default. Summary queries return the count alone."
+      },
       "WorkspaceQuery": {
         "properties": {
           "q": {
@@ -42722,6 +44064,25 @@
             "minimum": 0.0,
             "title": "Offset",
             "default": 0
+          },
+          "projection": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "catalogue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projection",
+            "description": "For SKUs, opt into the staff catalogue's compact row."
+          },
+          "include_items": {
+            "type": "boolean",
+            "title": "Include Items",
+            "description": "For price lists, set to false to return an empty items array and the item count. GET /price-lists/{id} returns the prices.",
+            "default": true
           }
         },
         "additionalProperties": false,
@@ -42737,13 +44098,16 @@
                   "$ref": "#/components/schemas/WorkspaceSkuRow"
                 },
                 {
+                  "$ref": "#/components/schemas/WorkspaceCatalogueRow"
+                },
+                {
                   "$ref": "#/components/schemas/CustomerCrmResponse"
                 },
                 {
                   "$ref": "#/components/schemas/SupplierResponse"
                 },
                 {
-                  "$ref": "#/components/schemas/PriceListResponse"
+                  "$ref": "#/components/schemas/WorkspacePriceListRow"
                 },
                 {
                   "$ref": "#/components/schemas/LocationResponse"
@@ -43263,6 +44627,17 @@
             "title": "Gallery Photo Count",
             "default": 0
           },
+          "photo_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Version"
+          },
           "stockist_ex_vat": {
             "anyOf": [
               {
@@ -43486,6 +44861,7 @@
           "swatch_hex",
           "photo_storage_key",
           "gallery_photo_count",
+          "photo_version",
           "stockist_ex_vat",
           "stockist_inc_vat",
           "wholesale_ex_vat",

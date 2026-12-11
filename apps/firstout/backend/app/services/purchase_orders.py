@@ -123,10 +123,8 @@ class PurchaseOrderService:
             total=total,
         )
 
-    async def list_inbound(self) -> list[PurchaseOrderListItem]:
-        """On the water, landed or received, without imported history: the Receive page."""
-        orders = await self.crud.list_all(statuses=INBOUND_STATUSES, include_imported=False)
-        return [self._to_list_item(po) for po in orders]
+    async def list_by_ids(self, po_ids: list[uuid.UUID]) -> list[PurchaseOrderListItem]:
+        return [self._to_list_item(po) for po in await self.crud.list_by_ids(po_ids)]
 
     async def get(self, po_id: uuid.UUID) -> PurchaseOrderResponse:
         po = await self._get_po_or_404(po_id)
@@ -865,6 +863,7 @@ def _line_response(line: PoLine, source_row: Optional[dict[str, str]] = None) ->
         description=line.description,
         notes=line.notes,
         needs_sku=line.sku_id is None,
+        carton_count=None if sku is None else sku.carton_count,
         qty=line.qty,
         factory_unit_amount=line.factory_unit_amount,
         unit_cost_zar=line.unit_cost_zar,

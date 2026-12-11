@@ -1,11 +1,12 @@
 "use client";
 
 import { formatDate } from "@/lib/dates";
+import { currentForWrite } from "@/lib/query-client";
 import { LoadingRegion } from "@/components/page-loading";
 import { Button, InlineNotification, SkeletonText, Stack, Tag, Tile } from "@carbon/react";
 import { useParams, useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 
 import { CustomerPortalAccessPanel } from "@/components/customer-portal-access";
 import { CustomerCrmBadges } from "@/components/customer-crm-badges";
@@ -15,8 +16,6 @@ import { PartyArchiveAction } from "@/components/party-archive-actions";
 import {
   CustomerFormFields,
   RepriceDraftsModal,
-  customerWritePayload,
-  emptyCustomerForm,
   formFromCustomer,
 } from "@/components/customer-form-fields";
 import {
@@ -25,16 +24,16 @@ import {
   customerInvoicesHref,
   formatZarAmount,
   getCustomer,
-  listPriceLists,
   repriceCustomerDrafts,
   setCustomerArchived,
   updateCustomer,
   type CreateCustomerPayload,
   type CustomerCrm,
-  type PriceList,
+  type PriceListOption,
 } from "@/lib/api";
+import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
-import { queryKeys } from "@/lib/queries";
+import { queryKeys, referenceQueries } from "@/lib/queries";
 import { isCin7GeneratedPriceList } from "@/lib/price-lists";
 
 function DetailRow({ label, value }: { label: string; value: string }) {
@@ -46,7 +45,7 @@ function DetailRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function priceListLabel(customer: CustomerCrm, priceLists: PriceList[]): string {
+function priceListLabel(customer: CustomerCrm, priceLists: PriceListOption[]): string {
   if (!customer.price_list_id) {
     return "—";
   }
@@ -58,110 +57,99 @@ function priceListLabel(customer: CustomerCrm, priceLists: PriceList[]): string 
 
 export default function CustomerDetailPage() {
   const params = useParams<{ id: string }>();
+  return <CustomerDetail key={params.id} id={params.id} />;
+}
+
+function CustomerDetail({ id }: { id: string }) {
   const router = useRouter();
   const { user } = useAuth();
   const canMutate = canMutateCustomers(user);
   const canEditCredit = canManageCustomerCredit(user);
-  const [customer, setCustomer] = useState<CustomerCrm | null>(null);
-  const [priceLists, setPriceLists] = useState<PriceList[]>([]);
-  const [form, setForm] = useState<CreateCustomerPayload>(emptyCustomerForm);
-  const [loading, setLoading] = useState(true);
+  const client = useQueryClient();
+  const detailKey = [...queryKeys.customers, "detail", id];
+  const detail = useQuery({
+    queryKey: detailKey,
+    queryFn: () => getCustomer(id),
+    enabled: Boolean(user && id),
+  });
+  const customer = detail.data;
+  const current = currentForWrite(detail);
+  const priceLists = useQuery(referenceQueries.priceLists);
+  const { error, setError } = usePageError(detail.error ?? priceLists.error, "Failed to load customer.");
+  // Only the fields changed here, so a refresh never replaces what someone is typing.
+  const [edits, setEdits] = useState<Partial<CreateCustomerPayload>>({});
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [repriceOpen, setRepriceOpen] = useState(false);
+  // Only the update response carries these counts, so they are kept apart from the customer.
+  const [drafts, setDrafts] = useState({ quotes: 0, orders: 0 });
   const [repriceBusy, setRepriceBusy] = useState(false);
-  const requestId = useRef(0);
-  const client = useQueryClient();
 
-  const loadCustomer = useCallback(async () => {
-    const request = ++requestId.current;
-    setLoading(true);
-    setCustomer(null);
-    setPriceLists([]);
-    setError(null);
-    setSuccess(null);
-    setRepriceOpen(false);
-    setSaving(false);
-    setRepriceBusy(false);
-    try {
-      const [data, lists] = await Promise.all([getCustomer(params.id), listPriceLists()]);
-      if (request !== requestId.current) return;
-      setCustomer(data);
-      setPriceLists(lists);
-      setForm(formFromCustomer(data));
-    } catch (err) {
-      if (request !== requestId.current) return;
-      setError(err instanceof Error ? err.message : "Failed to load customer.");
-    } finally {
-      if (request === requestId.current) setLoading(false);
-    }
-  }, [params.id]);
-
-  useEffect(() => {
-    if (user && params.id) {
-      void loadCustomer();
-    }
-    return () => { requestId.current += 1; };
-  }, [user, params.id, loadCustomer]);
+  function saved(updated: CustomerCrm) {
+    client.setQueryData(detailKey, updated);
+    setEdits({});
+    // Also restarts a load still in flight from before this change, which would undo it.
+    void client.invalidateQueries({ queryKey: queryKeys.customers });
+  }
 
   async function handleSave() {
-    if (!customer || customer.id !== params.id || !canMutate) {
+    if (!customer || !current || !canMutate || customer.is_archived || !Object.keys(edits).length) {
       return;
     }
+    const form = { ...formFromCustomer(customer), ...edits };
     if (!form.name.trim()) {
       setError("Customer name is required.");
       return;
     }
     setSaving(true);
-    const request = requestId.current;
     setError(null);
     setSuccess(null);
     try {
       const previous = customer.price_classification;
-      const updated = await updateCustomer(customer.id, customerWritePayload(form, canEditCredit));
-      void client.invalidateQueries({ queryKey: queryKeys.customers });
-      if (request !== requestId.current) return;
-      setCustomer(updated);
-      setForm(formFromCustomer(updated));
-      const drafts = (updated.draft_quote_count ?? 0) + (updated.draft_sales_order_count ?? 0);
-      if (previous !== updated.price_classification && drafts > 0) {
+      const patch = { ...edits };
+      if ("payment_terms_days" in patch) patch.payment_terms_days ??= null;
+      if (!canEditCredit) {
+        delete patch.credit_limit;
+        delete patch.on_hold;
+        delete patch.on_hold_reason;
+      }
+      const updated = await updateCustomer(customer.id, patch);
+      saved(updated);
+      const counts = { quotes: updated.draft_quote_count ?? 0, orders: updated.draft_sales_order_count ?? 0 };
+      if (previous !== updated.price_classification && counts.quotes + counts.orders > 0) {
+        setDrafts(counts);
         setRepriceOpen(true);
         setSuccess("Classification saved. Confirm whether to reprice drafts.");
       } else {
         setSuccess("Customer updated.");
       }
     } catch (err) {
-      if (request !== requestId.current) return;
       setError(err instanceof Error ? err.message : "Failed to update customer.");
     } finally {
-      if (request === requestId.current) setSaving(false);
+      setSaving(false);
     }
   }
 
   async function confirmReprice() {
-    if (!customer || customer.id !== params.id) {
+    if (!customer || !current) {
       return;
     }
     setRepriceBusy(true);
-    const request = requestId.current;
     setError(null);
     try {
       const result = await repriceCustomerDrafts(customer.id);
-      if (request !== requestId.current) return;
       setRepriceOpen(false);
       setSuccess(
         `Repriced ${result.quotes} draft quotes and ${result.sales_orders} draft sales orders. Issued invoices were left unchanged.`,
       );
     } catch (err) {
-      if (request !== requestId.current) return;
       setError(err instanceof Error ? err.message : "Could not reprice drafts.");
     } finally {
-      if (request === requestId.current) setRepriceBusy(false);
+      setRepriceBusy(false);
     }
   }
 
-  if (loading || (customer !== null && customer.id !== params.id)) {
+  if (detail.isPending || priceLists.isPending) {
     return (
       <Stack gap={6} className="firstout-loading-motion">
         <div>
@@ -213,13 +201,11 @@ export default function CustomerDetailPage() {
               kind="customer"
               name={customer.name}
               archived={customer.is_archived}
-              disabled={loading || saving || repriceBusy}
+              disabled={saving || repriceBusy || !current}
               onConfirm={async () => {
-                const request = requestId.current;
+                if (!current) return;
                 const updated = await setCustomerArchived(customer.id, !customer.is_archived);
-                void client.invalidateQueries({ queryKey: queryKeys.customers });
-                if (request !== requestId.current) return;
-                setCustomer(updated);setForm(formFromCustomer(updated));
+                saved(updated);
                 setRepriceOpen(false);
                 setSuccess(updated.is_archived ? "Customer archived. Account details and history are preserved." : "Customer restored to the active list.");
               }}
@@ -291,7 +277,7 @@ export default function CustomerDetailPage() {
                   }
                 />
                 <DetailRow label="Last purchase" value={formatDate(customer.last_purchase_date)} />
-                <DetailRow label="Price list" value={priceListLabel(customer, priceLists)} />
+                <DetailRow label="Price list" value={priceListLabel(customer, priceLists.data ?? [])} />
                 <DetailRow label="Phone" value={customer.phone ?? "—"} />
                 <DetailRow label="Email" value={customer.email ?? "—"} />
                 <DetailRow label="VAT number" value={customer.vat_number ?? "—"} />
@@ -316,13 +302,20 @@ export default function CustomerDetailPage() {
                 <h2 className="cds--type-productive-heading-03">Edit profile</h2>
                 <CustomerFormFields
                   idPrefix="detail-customer"
-                  form={form}
-                  onChange={(patch) => setForm((current) => ({ ...current, ...patch }))}
+                  form={{ ...formFromCustomer(customer), ...edits }}
+                  onChange={(patch) => setEdits((current) => {
+                    const next = { ...current, ...patch };
+                    const original = formFromCustomer(customer);
+                    for (const field of Object.keys(patch) as (keyof CreateCustomerPayload)[]) {
+                      if (patch[field] === original[field]) delete next[field];
+                    }
+                    return next;
+                  })}
                   showCreditFields={canEditCredit}
                 />
                 <Button
                   kind="primary"
-                  disabled={saving || !form.name.trim()}
+                  disabled={saving || !current || !Object.keys(edits).length || !(edits.name ?? customer.name).trim()}
                   onClick={() => void handleSave()}
                 >
                   Save
@@ -344,9 +337,9 @@ export default function CustomerDetailPage() {
       )}
       <RepriceDraftsModal
         open={repriceOpen}
-        quotes={customer?.draft_quote_count ?? 0}
-        orders={customer?.draft_sales_order_count ?? 0}
-        busy={repriceBusy}
+        quotes={drafts.quotes}
+        orders={drafts.orders}
+        busy={repriceBusy || !current}
         onConfirm={() => void confirmReprice()}
         onCancel={() => {
           setRepriceOpen(false);

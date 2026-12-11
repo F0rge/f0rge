@@ -114,6 +114,7 @@ get_transfer
 home_home_summary
 invoice_summary
 journal_report
+list_account_options
 list_accounts
 list_adjustments
 list_audit_events
@@ -130,10 +131,12 @@ list_credit_notes
 list_customer_addresses
 list_customer_contacts
 list_customer_duplicates
+list_customer_options
 list_customers
 list_deliveries
 list_held_sales
 list_inventory
+list_inventory_levels
 list_invoices
 list_journals
 list_laybys
@@ -144,7 +147,9 @@ list_open_payment_documents
 list_payments
 list_periods
 list_picks
+list_price_list_options
 list_price_lists
+list_proforma_options
 list_proformas
 list_purchase_history
 list_purchase_orders
@@ -156,6 +161,8 @@ list_sales_history
 list_sales_orders
 list_sales_staff
 list_sales_staff_options
+list_sku_labels
+list_sku_options
 list_sku_supplier_prices
 list_sku_unit_costs
 list_skus
@@ -163,6 +170,7 @@ list_stock_by_bin
 list_stocktakes
 list_supplier_addresses
 list_supplier_contacts
+list_supplier_options
 list_supplier_prices
 list_suppliers
 list_till_reservations

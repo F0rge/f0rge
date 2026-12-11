@@ -1,5 +1,6 @@
 "use client";
 
+import { currentForWrite } from "@/lib/query-client";
 import { PageLoading } from "@/components/page-loading";
 import {
   Button,
@@ -83,7 +84,7 @@ export default function ReorderPage() {
   const client = useQueryClient();
   const reorderQuery = useQuery({ queryKey: ["reorder"], queryFn: listReorder, enabled: Boolean(user) });
   const rows = useMemo(() => reorderQuery.data ?? [], [reorderQuery.data]);
-  const loading = reorderQuery.isFetching;
+  const loading = reorderQuery.isPending;
   const { error, setError } = usePageError(reorderQuery.error, "Failed to load reorder list.");
 
   const rowById = useMemo(() => {
@@ -110,8 +111,10 @@ export default function ReorderPage() {
     return [{ row, supplierId, value, invalidText }];
   });
   const missingAmount = requiredAmounts.some(({ invalidText }) => Boolean(invalidText));
+  // A refresh can drop a selected SKU or change the supplier and required amount.
   const createDisabled =
-    !canRaise || selectedRows.length === 0 || missingSupplier || missingAmount || creating;
+    !canRaise || selectedRows.length === 0 || missingSupplier || missingAmount ||
+    creating || !currentForWrite(reorderQuery);
 
   const pagedRows = useMemo(() => {
     const start = (page - 1) * pageSize;
@@ -242,7 +245,7 @@ export default function ReorderPage() {
         />
       ) : null}
 
-      {canRaise && selectedIds.size > 0 && missingSupplier ? (
+      {canRaise && missingSupplier ? (
         <InlineNotification
           kind="warning"
           title="Preferred supplier required"

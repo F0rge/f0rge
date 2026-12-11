@@ -713,6 +713,105 @@ async def test_http_directory_media_trade_inverse_and_public_isolation(
             app.dependency_overrides[get_db] = previous
 
 
+async def test_photos_wait_for_storage_without_a_database_connection(tenant_database, monkeypatch):
+    """The runtime pool holds one connection, so a photo that kept it would block every request."""
+    import asyncio
+    import threading
+    from httpx import ASGITransport, AsyncClient
+    from app.database import get_db
+    from app.main import app
+    from app.models.membership import Membership
+    from app.models.sku import Sku
+    from app.models.user import User
+    from app.services import object_storage, stored_image
+    from tests.conftest import signed_clerk_token
+    from tests.test_sku_photos import dimensions, jpeg
+
+    _, runtime, maker, a, b = tenant_database
+    skus = {}
+    for team in (a, b):
+        async with organisation_session(maker, team) as session:
+            user = User(
+                team_id=team,
+                clerk_user_id=f"user-photo-{team.hex}",
+                email=f"photo-{team}@example.com",
+                password_hash="synthetic",
+                role="owner",
+            )
+            sku = Sku(
+                our_ref="PHOTO", our_barcode="PHOTO", name="Photo", design="plain", fabric="plain"
+            )
+            sku.photo_storage_key = object_storage.save_bytes("skus/photo.jpg", jpeg(400, 200))
+            session.add_all([user, sku])
+            await session.flush()
+            session.add(
+                Membership(
+                    user_id=user.id,
+                    team_id=team,
+                    role="owner",
+                    permission_source="legacy",
+                    is_legacy_home=True,
+                )
+            )
+            await session.commit()
+            skus[team] = sku.id
+
+    async def runtime_get_db():
+        async with organisation_session(maker) as session:
+            yield session
+
+    reading, release, saves = threading.Event(), threading.Event(), threading.Barrier(2, timeout=20)
+
+    def slow_read(key):
+        reading.set()
+        assert release.wait(20)
+        return object_storage.read_bytes(key)
+
+    save_copy = stored_image._save_copy
+
+    def simultaneous_save(path, data):
+        if "derived/" in path:
+            saves.wait()  # Both first requests have made the copy before either stores it.
+        return save_copy(path, data)
+
+    monkeypatch.setattr(stored_image, "read_bytes", slow_read)
+    monkeypatch.setattr(stored_image, "_save_copy", simultaneous_save)
+    previous = app.dependency_overrides.get(get_db)
+    app.dependency_overrides[get_db] = runtime_get_db
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            client.headers["Authorization"] = "Bearer " + signed_clerk_token(
+                f"user-photo-{a.hex}", org_id=f"org-proof-{a.hex}", org_slug=f"proof-{a.hex}"
+            )
+            own = f"/api/v1/skus/{skus[a]}/photo"
+            waiting = [asyncio.create_task(client.get(f"{own}?size=thumb")) for _ in range(2)]
+            waiting += [asyncio.create_task(client.get(own)) for _ in range(28)]
+            try:
+                assert await asyncio.to_thread(reading.wait, 20)
+                options = await asyncio.wait_for(client.get("/api/v1/sales-staff/options"), 10)
+                assert options.status_code == 200, options.text
+                assert not any(task.done() for task in waiting)
+                # The released connection carries no tenant to its next user.
+                async with runtime.connect() as conn:
+                    assert not await conn.scalar(
+                        sa.text("SELECT current_setting('app.tenant_id', true)")
+                    )
+            finally:
+                release.set()
+            photos = await asyncio.gather(*waiting)
+            assert {photo.status_code for photo in photos} == {200}
+            assert photos[0].content == photos[1].content
+            assert dimensions(photos[0].content) == (160, 80)
+            for query in ("", "?size=thumb", "?size=card"):
+                foreign = await client.get(f"/api/v1/skus/{skus[b]}/photo{query}")
+                assert foreign.status_code == 404, foreign.text
+    finally:
+        if previous is None:
+            app.dependency_overrides.pop(get_db, None)
+        else:
+            app.dependency_overrides[get_db] = previous
+
+
 async def test_default_location_cross_tenant_foreign_key(tenant_database):
     from app.models.location import Location
     from app.models.membership import Membership

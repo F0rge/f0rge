@@ -32,6 +32,7 @@ export interface WorkspaceActionDefinition {
 }
 export interface RecordWorkspaceAdapter<T extends { id: string }> {
   resource: WorkspaceResource;
+  projection?: WorkspaceQuery["projection"];
   title: string;
   singular: string;
   plural?: string;
@@ -49,6 +50,7 @@ export interface RecordWorkspaceAdapter<T extends { id: string }> {
   canEdit?: (item: T) => boolean;
 }
 export interface RecordWorkspaceContext {
+  current: boolean;
   reload: () => void;
   archived: boolean;
 }

@@ -363,8 +363,8 @@ class PaymentService:
         assert reloaded is not None
         return self._to_response(reloaded)
 
-    async def list_all(self) -> list[PaymentResponse]:
-        return [self._to_response(payment) for payment in await self.crud.list_all()]
+    async def list_by_ids(self, payment_ids: list[uuid.UUID]) -> list[PaymentResponse]:
+        return [self._to_response(payment) for payment in await self.crud.list_by_ids(payment_ids)]
 
     async def open_documents(self, direction: str) -> list[PaymentOpenDocument]:
         # Imported lazily: bank imports record their payments through this service.

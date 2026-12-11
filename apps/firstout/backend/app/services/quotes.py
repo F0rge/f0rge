@@ -88,12 +88,8 @@ class QuotesService:
         )
         return Page(items=await self._items(rows), total=total)
 
-    async def get_item(self, quote_id: uuid.UUID) -> QuoteListItem:
-        return (await self._items([await self._get_or_404(quote_id)]))[0]
-
-    async def list_all(self) -> list[QuoteListItem]:
-        """Every quote, for the record workspace."""
-        return await self._items(await self.crud.list_all())
+    async def list_by_ids(self, quote_ids: list[uuid.UUID]) -> list[QuoteListItem]:
+        return await self._items(await self.crud.list_by_ids(quote_ids))
 
     async def get(
         self,

@@ -66,21 +66,25 @@ class DeliveriesService:
         self,
         params: PageParams,
         status: Optional[DeliveryStatus] = None,
+        line_sku_id: Optional[uuid.UUID] = None,
+        line_description: Optional[str] = None,
     ) -> Page[DeliveryListItem]:
         rows, total = await self.crud.list_page(
             limit=params.limit,
             offset=params.offset,
             q=params.q,
             status=status,
+            line_sku_id=line_sku_id,
+            line_description=line_description,
         )
-        return Page(
-            items=[self._to_list_item(row) for row in rows],
-            total=total,
-        )
+        return Page(items=await self._list_items(rows), total=total)
 
-    async def list_all(self) -> list[DeliveryListItem]:
-        """Every delivery as a list item, for the record workspace."""
-        return [self._to_list_item(row) for row in await self.crud.list_all()]
+    async def list_by_ids(self, delivery_ids: list[uuid.UUID]) -> list[DeliveryListItem]:
+        return await self._list_items(await self.crud.list_by_ids(delivery_ids))
+
+    async def _list_items(self, rows: list[Delivery]) -> list[DeliveryListItem]:
+        counts = await self.crud.line_counts([row.id for row in rows])
+        return [self._to_list_item(row, counts.get(row.id, 0)) for row in rows]
 
     async def get(self, delivery_id: uuid.UUID) -> DeliveryResponse:
         return self._to_response(await self._get_or_404(delivery_id))
@@ -620,9 +624,10 @@ class DeliveriesService:
             so_number = delivery.sales_order.so_number
         return customer_name, invoice_number, layby_number, so_number
 
-    def _to_list_item(self, delivery: Delivery) -> DeliveryListItem:
+    def _to_list_item(self, delivery: Delivery, line_count: int) -> DeliveryListItem:
         customer_name, invoice_number, layby_number, so_number = self._source_fields(delivery)
         return DeliveryListItem(
+            line_count=line_count,
             id=delivery.id,
             delivery_number=delivery.delivery_number,
             source_type=delivery.source_type,

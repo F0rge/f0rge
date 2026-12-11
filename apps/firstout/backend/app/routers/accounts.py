@@ -9,7 +9,7 @@ from app.dependencies.auth import (
     get_current_user_id,
     require_books_mutate,
 )
-from app.schemas.account import AccountCreate, AccountResponse, AccountUpdate
+from app.schemas.account import AccountCreate, AccountOption, AccountResponse, AccountUpdate
 from app.services.accounts import AccountService
 
 accounts_router = APIRouter(prefix="/api/v1/accounts", tags=["accounts"])
@@ -21,6 +21,14 @@ async def list_accounts(
     service: AccountService = Depends(get_account_service),
 ):
     return await service.list()
+
+
+@accounts_router.get("/options", response_model=list[AccountOption])
+async def list_account_options(
+    _: uuid.UUID = Depends(get_current_user_id),
+    service: AccountService = Depends(get_account_service),
+):
+    return await service.list_options()
 
 
 @accounts_router.post("", response_model=AccountResponse, status_code=status.HTTP_201_CREATED)

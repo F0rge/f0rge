@@ -1,4 +1,7 @@
 import { apiFetch } from "./api";
+import type { components } from "./generated/api-schema";
+
+export type WorkspaceCatalogueRow = components["schemas"]["WorkspaceCatalogueRow"];
 
 export type WorkspaceResource =
   | "skus"
@@ -36,6 +39,8 @@ export interface WorkspaceFilter {
   value: WorkspaceValue;
 }
 export interface WorkspaceQuery {
+  include_items?: boolean;
+  projection?: "catalogue";
   q: string;
   lifecycle: "active" | "archived" | "all";
   match: "all" | "any";

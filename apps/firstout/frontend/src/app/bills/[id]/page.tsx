@@ -2,6 +2,8 @@
 
 import { formatCurrencyAmount } from "@/lib/money";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
+import Link from "next/link";
+import { currentForWrite, getCurrentQueryData } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
 import { LoadingField, LoadingRegion, LoadingTableRows } from "@/components/page-loading";
 import {
@@ -22,8 +24,9 @@ import {
   TextArea,
   TextInput,
 } from "@carbon/react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 
 import { BillPaymentModal } from "@/components/bill-payment-modal";
 import { BooksHistory } from "@/components/books-history";
@@ -41,8 +44,8 @@ import {
   uploadBillAttachment,
   type Bill,
   type BillAttachment,
-  type Payment,
 } from "@/lib/api";
+import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { formatSettlementAmount } from "@/lib/source-history";
 import { BILL_STATUS } from "@/lib/payment-status";
@@ -64,59 +67,71 @@ function dueNote(bill: Bill): string | null {
 
 export default function BillDetailPage() {
   const params = useParams<{ id: string }>();
+  return <BillDetail key={params.id} id={params.id} />;
+}
+
+function BillDetail({ id }: { id: string }) {
   const router = useRouter();
   const { user } = useAuth();
   const canMutate = canMutateBooks(user);
-  const [bill, setBill] = useState<Bill | null>(null);
-  const [payments, setPayments] = useState<Payment[]>([]);
-  const [loading, setLoading] = useState(true);
+  const client = useQueryClient();
+  const detailKey = ["bills", "detail", id];
+  const detail = useQuery({
+    queryKey: detailKey,
+    queryFn: async () => {
+      const bill = await getBill(id);
+      const payments = bill.is_archive ? [] : (await listPayments({ bill_id: bill.id, limit: 100 })).items;
+      return { bill, payments };
+    },
+    enabled: Boolean(user && id),
+  });
+  const current = currentForWrite(detail);
+  const { bill, payments = [] } = detail.data ?? {};
   const { confirm, confirmation } = useActionConfirmation();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError } = usePageError(detail.error, "Failed to load bill.");
   const [success, setSuccess] = useState<string | null>(null);
   const [paying, setPaying] = useState(false);
   const [removing, setRemoving] = useState<BillAttachment | null>(null);
-  const [dueDate, setDueDate] = useState("");
-  const [notes, setNotes] = useState("");
+  // null until edited, so a refresh never replaces what someone is typing.
+  const [dueDateDraft, setDueDate] = useState<string | null>(null);
+  const [notesDraft, setNotes] = useState<string | null>(null);
+  const dueDate = dueDateDraft ?? bill?.due_date ?? "";
+  const notes = notesDraft ?? bill?.notes ?? "";
 
-  const show = useCallback((data: Bill) => {
-    setBill(data);
-    setDueDate(data.due_date ?? "");
-    setNotes(data.notes ?? "");
-  }, []);
-
-  const loadBill = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await getBill(params.id);
-      setPayments(data.is_archive ? [] : (await listPayments({ bill_id: data.id, limit: 100 })).items);
-      show(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load bill.");
-    } finally {
-      setLoading(false);
+  // Also restarts a load still in flight from before a change, which would undo it.
+  const refresh = () => {
+    for (const key of ["bills", "bill-summary", "books-events"]) {
+      void client.invalidateQueries({ queryKey: [key] });
     }
-  }, [params.id, show]);
+  };
 
-  useEffect(() => {
-    if (user && params.id) {
-      void loadBill();
-    }
-  }, [user, params.id, loadBill]);
-
+  /** True when the action worked. */
   async function run(action: () => Promise<Bill>, message: string, failure?: string) {
+    if (!current) return false;
     setBusy(true);
     setError(null);
     try {
-      show(await action());
+      const saved = await action();
+      client.setQueryData<typeof detail.data>(detailKey, (current) => current && { ...current, bill: saved });
+      refresh();
       setSuccess(message);
+      return true;
     } catch (err) {
       if (!failure) throw err;
       setError(err instanceof Error ? err.message : failure);
+      return false;
     } finally {
       setBusy(false);
     }
+  }
+
+  async function runConfirmed(action: () => Promise<Bill>, message: string) {
+    const latest = getCurrentQueryData<typeof detail.data>(client, detailKey)?.bill;
+    if (!latest || latest.updated_at !== bill?.updated_at) {
+      throw new Error("The bill is no longer current. Wait for it to reload and review it before continuing.");
+    }
+    await run(action, message);
   }
 
   async function upload(files: File[]) {
@@ -136,7 +151,7 @@ export default function BillDetailPage() {
     }
   }
 
-  if (loading) {
+  if (detail.isPending) {
     return (
       <Stack gap={6}>
         <div style={{ alignSelf: "flex-start" }}>
@@ -215,12 +230,12 @@ export default function BillDetailPage() {
         <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem" }}>
           {editable && !approved ? (
             <Button
-              disabled={busy}
+              disabled={busy || !current}
               onClick={(event) => confirm(event.currentTarget, {
                 heading: "Approve bill?",
                 description: `Post ${bill.bill_number} to the ledger and make it available for payment.`,
                 primaryText: "Approve bill",
-                onSubmit: () => run(() => billAction(bill.id, "approve"), "Bill approved and posted. It's ready to pay."),
+                onSubmit: () => runConfirmed(() => billAction(bill.id, "approve"), "Bill approved and posted. It's ready to pay."),
               })}
             >
               Approve
@@ -229,7 +244,7 @@ export default function BillDetailPage() {
           {editable && bill.approval_status === "draft" ? (
             <Button
               kind="secondary"
-              disabled={busy}
+              disabled={busy || !current}
               onClick={() =>
                 void run(() => billAction(bill.id, "submit"), "Bill submitted for approval.", "Failed to submit bill.")
               }
@@ -238,16 +253,16 @@ export default function BillDetailPage() {
             </Button>
           ) : null}
           {payable ? (
-            <Button disabled={busy} onClick={() => { setError(null); setPaying(true); }}>
+            <Button disabled={busy || !current} onClick={() => { setError(null); setPaying(true); }}>
               Record payment
             </Button>
           ) : null}
-          <Button kind="tertiary" href={`/bills/new?from=${bill.id}`}>
+          <Button as={Link} kind="tertiary" href={`/bills/new?from=${bill.id}`}>
             Duplicate
           </Button>
           <Button
             kind="ghost"
-            disabled={busy}
+            disabled={busy || !current}
             onClick={(event) => {
               if (bill.is_archived) {
                 void run(() => billAction(bill.id, "restore"), "Bill restored.", "Failed to restore bill.");
@@ -257,7 +272,7 @@ export default function BillDetailPage() {
                 heading: "Archive bill?",
                 description: `Move ${bill.bill_number} to Archived. Any ledger entries already posted for this bill stay in the books.`,
                 primaryText: "Archive bill",
-                onSubmit: () => run(() => billAction(bill.id, "archive"), "Bill archived. Find it under Archived."),
+                onSubmit: () => runConfirmed(() => billAction(bill.id, "archive"), "Bill archived. Find it under Archived."),
               });
             }}
           >
@@ -342,14 +357,20 @@ export default function BillDetailPage() {
             <Button
               kind="secondary"
               size="sm"
-              disabled={busy || !detailsChanged || !dueDate || dueDate < bill.issue_date}
-              onClick={() =>
-                void run(
-                  () => updateBill(bill.id, { due_date: dueDate, notes: notes.trim() || null }),
+              disabled={busy || !current || !detailsChanged || !dueDate || dueDate < bill.issue_date}
+              onClick={async () => {
+                const saved = await run(
+                  () => updateBill(bill.id, {
+                    ...(dueDateDraft !== null ? { due_date: dueDate } : {}),
+                    ...(notesDraft !== null ? { notes: notes.trim() || null } : {}),
+                  }),
                   "Bill details saved.",
                   "Failed to save bill details.",
-                )
-              }
+                );
+                if (!saved) return;
+                setDueDate(null);
+                setNotes(null);
+              }}
             >
               Save details
             </Button>
@@ -386,7 +407,7 @@ export default function BillDetailPage() {
                       <Button
                         kind="danger--ghost"
                         size="sm"
-                        disabled={busy}
+                        disabled={busy || !current}
                         onClick={() => { setError(null); setRemoving(attachment); }}
                       >
                         Remove
@@ -404,7 +425,7 @@ export default function BillDetailPage() {
           accept={["application/pdf", ".pdf", "image/png", ".png", "image/jpeg", ".jpg", ".jpeg"]}
           labelText={busy ? "Uploading…" : "Add files: drag a PDF or image here, or click to choose"}
           multiple
-          disabled={busy}
+          disabled={busy || !current}
           onAddFiles={(_, { addedFiles }) => void upload(addedFiles.filter((file) => !file.invalidFileType))}
         />
       ) : null}
@@ -481,16 +502,17 @@ export default function BillDetailPage() {
         </Table>
       </TableContainer>
 
-      <BooksHistory key={bill.updated_at} documentType="bill" documentId={bill.id} />
+      <BooksHistory documentType="bill" documentId={bill.id} />
 
-      {paying ? (
+      {paying && payable ? (
         <BillPaymentModal
           bill={bill}
+          disabled={!current}
           onClose={() => setPaying(false)}
           onRecorded={(payment) => {
             setPaying(false);
             setSuccess(`Payment ${payment.payment_number} recorded. FX: ${formatFxGainLoss(payment.fx_gain_loss_zar)}.`);
-            void loadBill();
+            refresh();
           }}
         />
       ) : null}
@@ -504,7 +526,7 @@ export default function BillDetailPage() {
           modalHeading={`Remove ${removing.filename}?`}
           primaryButtonText="Remove"
           secondaryButtonText="Cancel"
-          primaryButtonDisabled={busy}
+          primaryButtonDisabled={busy || !current}
           onRequestClose={() => {
             if (!busy) setRemoving(null);
           }}

@@ -6,7 +6,7 @@ from collections.abc import Collection
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import Row, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import ColumnElement
 
@@ -60,6 +60,21 @@ class AccountCRUD(BaseCRUD):
         )
         return list((await self.db.scalars(statement)).all())
 
+    async def list_options(self) -> list[Row]:
+        stmt = (
+            select(
+                Account.id,
+                Account.code,
+                Account.name,
+                Account.type,
+                Account.is_bank,
+                Account.is_archived,
+            )
+            .where(Account.team_id == tenant_id_ctx.get())
+            .order_by(Account.code)
+        )
+        return list((await self.db.execute(stmt)).all())
+
     async def count(self) -> int:
         result = await self.db.execute(select(func.count()).select_from(Account))
         return int(result.scalar_one())
@@ -68,6 +83,7 @@ class AccountCRUD(BaseCRUD):
         self,
         account_id: Optional[uuid.UUID] = None,
         *,
+        account_ids: Optional[list[uuid.UUID]] = None,
         from_date: Optional[datetime.date] = None,
         as_of: Optional[datetime.date] = None,
     ) -> dict[uuid.UUID, Decimal]:
@@ -85,6 +101,8 @@ class AccountCRUD(BaseCRUD):
         )
         if account_id is not None:
             statement = statement.where(JournalLine.account_id == account_id)
+        if account_ids is not None:
+            statement = statement.where(JournalLine.account_id.in_(account_ids))
         if from_date is not None:
             statement = statement.where(JournalEntry.entry_date >= from_date)
         if as_of is not None:

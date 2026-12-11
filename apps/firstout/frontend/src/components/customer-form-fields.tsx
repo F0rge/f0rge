@@ -12,11 +12,10 @@ import { useQuery } from "@tanstack/react-query";
 
 import {
   PRICE_CLASSIFICATIONS,
-  apiFetch,
+  getPriceList,
   type CreateCustomerPayload,
   type CustomerCrm,
   type PriceClassification,
-  type PriceList,
 } from "@/lib/api";
 import { queryKeys, referenceQueries } from "@/lib/queries";
 import { isCin7GeneratedPriceList } from "@/lib/price-lists";
@@ -139,17 +138,19 @@ export function CustomerFormFields({
 }) {
   const lists = useQuery(referenceQueries.priceLists);
   // The assigned list may be archived and so missing from the list above.
+  const missingAssigned = Boolean(form.price_list_id && lists.data && !lists.data.some((list) => list.id === form.price_list_id));
   const assigned = useQuery({
     queryKey: [...queryKeys.priceLists, { id: form.price_list_id }],
-    queryFn: () => apiFetch<PriceList>(`/price-lists/${form.price_list_id}`).catch(() => null),
-    enabled: Boolean(form.price_list_id),
+    queryFn: () => getPriceList(form.price_list_id!).catch(() => null),
+    enabled: missingAssigned,
   });
-  const extra = assigned.data;
-  const priceLists = !lists.data || (form.price_list_id && assigned.isPending)
+  const active = lists.data?.map((entry) => ({ ...entry, is_archived: false }));
+  const extra = missingAssigned ? assigned.data : null;
+  const priceLists = !active || (missingAssigned && assigned.isPending)
     ? []
-    : extra && !lists.data.some((entry) => entry.id === extra.id)
-      ? [...lists.data, extra]
-      : lists.data;
+    : extra
+      ? [...active, extra]
+      : active;
 
   const creditLimitValue =
     form.credit_limit === "" || form.credit_limit == null

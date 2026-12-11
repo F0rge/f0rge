@@ -23,21 +23,24 @@ import {
   TrashCan,
   UserFollow,
 } from "@carbon/icons-react";
+import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 
 import { CustomerPicker } from "@/components/customer-picker";
 import { StaffImage } from "@/components/staff-image";
 import {
+  getCustomer,
   INVOICE_NOTE_MAX,
   formatPriceAmount,
   formatZarAmount,
   skuPhotoUrl,
   vatPercentLabel,
-  type CustomerCrm,
+  type SaleCustomer,
   type SalesStaffOption,
-  type Sku,
+  type SaleSku,
   type SalePricePreview,
 } from "@/lib/api";
+import { queryKeys } from "@/lib/queries";
 import { alignPreviewLines, blockedReason } from "@/lib/sale-preview";
 import {
   lineQuantityNotice,
@@ -54,13 +57,13 @@ export type CartMode = "till" | "quote" | "invoice";
 
 export type CartLine = {
   key: string;
-  sku: Sku;
+  sku: SaleSku;
   qty: number;
   discountPercent: number;
 };
 
 /** A search result; reserved SKUs stay listed but cannot be chosen. */
-type SkuOption = Sku & { disabled?: boolean; reason?: string };
+type SkuOption = SaleSku & { disabled?: boolean; reason?: string };
 
 const DOCUMENT: Record<CartMode, string> = { till: "invoice", quote: "quote", invoice: "invoice" };
 
@@ -74,7 +77,7 @@ export function clampDiscount(value: number): number {
   return value;
 }
 
-export function mergeCartBySku(current: CartLine[], sku: Sku, addQty: number): CartLine[] {
+export function mergeCartBySku(current: CartLine[], sku: SaleSku, addQty: number): CartLine[] {
   if (sku.is_archived) return current;
   const existing = current.find((line) => line.sku.id === sku.id);
   if (existing) {
@@ -85,11 +88,11 @@ export function mergeCartBySku(current: CartLine[], sku: Sku, addQty: number): C
   return [...current, { key: sku.id, sku, qty: addQty, discountPercent: 0 }];
 }
 
-function skuItemToString(item: Sku | null): string {
+function skuItemToString(item: SaleSku | null): string {
   return item ? `${item.our_ref} — ${item.name}` : "";
 }
 
-function filterSkuItem({ item, inputValue }: { item: Sku; inputValue: string | null }): boolean {
+function filterSkuItem({ item, inputValue }: { item: SaleSku; inputValue: string | null }): boolean {
   const query = (inputValue ?? "").trim().toLowerCase();
   if (!query) {
     return true;
@@ -101,8 +104,9 @@ function filterSkuItem({ item, inputValue }: { item: Sku; inputValue: string | n
   );
 }
 
-function SkuThumb({ sku }: { sku: Sku }) {
-  if (!sku.photo_storage_key) {
+function SkuThumb({ sku }: { sku: SaleSku }) {
+  const src = skuPhotoUrl(sku, "thumb");
+  if (!src) {
     return (
       <div className="firstout-till-thumb firstout-till-thumb--placeholder" aria-hidden>
         <ImageIcon size={20} />
@@ -110,7 +114,7 @@ function SkuThumb({ sku }: { sku: Sku }) {
     );
   }
   return (
-    <StaffImage className="firstout-till-thumb" src={skuPhotoUrl(sku.id)} alt="" width={48} height={48} />
+    <StaffImage className="firstout-till-thumb" src={src} alt="" width={48} height={48} />
   );
 }
 
@@ -119,9 +123,9 @@ export type CartEditorProps = {
   /** Heading of the cart panel. */
   title?: string;
   /** Products the finder offers; the caller decides what can be sold and priced here (`mayBePriced`). */
-  products: Sku[];
+  products: SaleSku[];
   cart: CartLine[];
-  onAdd: (sku: Sku, qty: number) => boolean;
+  onAdd: (sku: SaleSku, qty: number) => boolean;
   onUpdateLine: (key: string, patch: Partial<Pick<CartLine, "qty" | "discountPercent">>) => void;
   onRemoveLine: (key: string) => void;
   /** The finder's chosen product and quantity, kept by the caller so it can clear them. */
@@ -129,10 +133,10 @@ export type CartEditorProps = {
   onSkuIdChange: (id: string) => void;
   qty: number | "";
   onQtyChange: (qty: number | "") => void;
-  customers: CustomerCrm[];
+  customers: SaleCustomer[];
   customerId: string;
   onCustomerChange: (id: string) => void;
-  selectedCustomer: CustomerCrm | null;
+  selectedCustomer: SaleCustomer | null;
   /** Opens the new-customer form; the cart opens it in a new tab when absent. */
   onAddCustomer?: () => void;
   onBrowseCatalogue?: () => void;
@@ -154,16 +158,16 @@ export type CartEditorProps = {
   /** Adding from the product tiles, e.g. while the till basket loads. */
   addDisabled?: boolean;
   /** The finder quantity's upper bound for this product. */
-  qtyMax?: (sku: Sku) => number | undefined;
+  qtyMax?: (sku: SaleSku) => number | undefined;
   /** A cart line's quantity bound. */
-  lineQtyMax?: (sku: Sku) => number | undefined;
+  lineQtyMax?: (sku: SaleSku) => number | undefined;
   /** False when that quantity cannot be added (e.g. not enough floor stock). */
-  canAddQty?: (sku: Sku, qty: number) => boolean;
+  canAddQty?: (sku: SaleSku, qty: number) => boolean;
   /** Why a product cannot be chosen (reserved by another sale); listed but disabled. */
-  blockedReason?: (sku: Sku) => string | null;
+  blockedReason?: (sku: SaleSku) => string | null;
   /** The quiet stock line under a result or tile. */
-  stockState?: (sku: Sku) => string;
-  tileDisabled?: (sku: Sku) => boolean;
+  stockState?: (sku: SaleSku) => string;
+  tileDisabled?: (sku: SaleSku) => boolean;
   /** Staff-only note under a cart line's SKU (stock location). */
   lineNote?: (line: CartLine) => ReactNode;
   /** Above the product search (showroom and scanning at the till). */
@@ -198,6 +202,11 @@ export function CartEditor(props: CartEditorProps) {
   // The browser never prices (ADR 0001): every amount on a cart line or in the summary is the server's.
   const showInclusive = preview?.prices_include_vat ?? true;
   const basis = showInclusive ? "incl. VAT" : "excl. VAT";
+  const hold = useQuery({
+    queryKey: [...queryKeys.customers, "detail", selectedCustomer?.id],
+    queryFn: () => getCustomer(selectedCustomer!.id),
+    enabled: Boolean(selectedCustomer?.on_hold),
+  });
   const linePrices = alignPreviewLines(cart.map((line) => line.sku.id), preview);
   const money = (amount: string | number | undefined) =>
     amount === undefined ? (lineCount ? "—" : formatZarAmount("0.00")) : formatZarAmount(formatPriceAmount(Number(amount)));
@@ -208,7 +217,7 @@ export function CartEditor(props: CartEditorProps) {
     ? undefined
     : beforeDiscount - Number(showInclusive ? preview.total_inc_vat : preview.subtotal_ex_vat);
 
-  const blocked = (sku: Sku) => props.blockedReason?.(sku) ?? null;
+  const blocked = (sku: SaleSku) => props.blockedReason?.(sku) ?? null;
   const comboOptions: SkuOption[] = props.products.map((sku) => {
     const reason = blocked(sku);
     return reason ? { ...sku, disabled: true, reason } : sku;
@@ -340,6 +349,7 @@ export function CartEditor(props: CartEditorProps) {
               <div className={styles.productGrid}>
                 {visibleProducts.map((sku) => {
                   const reason = blocked(sku);
+                  const src = skuPhotoUrl(sku, "card");
                   return (
                     <ClickableTile
                       role="button"
@@ -353,8 +363,8 @@ export function CartEditor(props: CartEditorProps) {
                     >
                       <div className={styles.productCard}>
                         <div className={styles.productPhoto}>
-                          {sku.photo_storage_key ? (
-                            <StaffImage src={skuPhotoUrl(sku.id)} alt="" className={styles.productImage} />
+                          {src ? (
+                            <StaffImage src={src} alt="" className={styles.productImage} />
                           ) : (
                             <ImageIcon size={32} aria-hidden />
                           )}
@@ -507,7 +517,8 @@ export function CartEditor(props: CartEditorProps) {
                 kind="warning"
                 title="Customer is on hold"
                 subtitle={
-                  selectedCustomer.on_hold_reason ||
+                  hold.data?.on_hold_reason ||
+                  ("on_hold_reason" in selectedCustomer && selectedCustomer.on_hold_reason) ||
                   "This customer cannot be sold to until the hold is lifted."
                 }
                 hideCloseButton
@@ -537,7 +548,7 @@ export function CartEditor(props: CartEditorProps) {
                   return (
                     <div className={styles.cartLine} key={line.key}>
                       <div className={styles.cartProduct}>
-                        <SkuThumb sku={line.sku} />
+                        <SkuThumb sku={props.products.find((product) => product.id === line.sku.id) ?? line.sku} />
                         <div>
                           <h3 className="cds--type-heading-compact-01">{line.sku.name}</h3>
                           <SkuLink

@@ -1,7 +1,8 @@
 "use client";
 
 import { formatDateTime } from "@/lib/dates";
-import { LoadingRegion, PageLoading } from "@/components/page-loading";
+import { currentForWrite } from "@/lib/query-client";
+import { LoadingRegion, PageLoading, StaleRows } from "@/components/page-loading";
 import {
   Button,
   Checkbox,
@@ -125,9 +126,9 @@ export default function OrdersPage() {
   });
   const orders = useMemo(() => ordersQuery.data?.items ?? [], [ordersQuery.data]);
   const total = ordersQuery.data?.total ?? 0;
+  const handoffsCurrent = currentForWrite(handoffsQuery);
+  const ordersCurrent = currentForWrite(ordersQuery);
   const handoffs = handoffsQuery.data ?? [];
-  const loading = ordersQuery.isFetching;
-  const handoffsLoading = handoffsQuery.isFetching;
   const { error, setError } = usePageError(ordersQuery.error, "Failed to load orders");
   const loadOrders = async () => {
     setError(null);
@@ -167,7 +168,7 @@ export default function OrdersPage() {
   };
 
   const submitRefund = async () => {
-    if (!refundHandoff || !refundStatus) return;
+    if (!handoffsCurrent || !refundHandoff || !refundStatus) return;
     const handoffId = refundHandoff.id;
     const sequence = refundViewSequence.current;
     const isCurrentView = () => refundViewSequence.current === sequence && activeRefundHandoffId.current === handoffId;
@@ -284,7 +285,7 @@ export default function OrdersPage() {
                 lowContrast
               />
             ) : null}
-            {!handoffsQuery.error && handoffs.length === 0 && (handoffsLoading ? (
+            {!handoffsQuery.error && handoffs.length === 0 && (handoffsQuery.isPending ? (
               <LoadingRegion label="Loading Storefront handoffs…">
                 <SkeletonText paragraph lineCount={3} width="65%" />
               </LoadingRegion>
@@ -305,7 +306,7 @@ export default function OrdersPage() {
                   <Button
                     size="sm"
                     kind="secondary"
-                    disabled={retryingHandoffId === handoff.id}
+                    disabled={!handoffsCurrent || retryingHandoffId === handoff.id}
                     onClick={() => {
                       setRetryingHandoffId(handoff.id);
                       void retryStorefrontHandoff(handoff.id)
@@ -325,7 +326,7 @@ export default function OrdersPage() {
                   <Button
                     size="sm"
                     kind="secondary"
-                    disabled={collectingHandoffId === handoff.id}
+                    disabled={!handoffsCurrent || collectingHandoffId === handoff.id}
                     onClick={() => {
                       setCollectingHandoffId(handoff.id);
                       void updateStorefrontCollectionStatus(handoff.id, "ready_for_collection")
@@ -345,7 +346,7 @@ export default function OrdersPage() {
                   <Button
                     size="sm"
                     kind="secondary"
-                    disabled={collectingHandoffId === handoff.id}
+                    disabled={!handoffsCurrent || collectingHandoffId === handoff.id}
                     onClick={() => {
                       setCollectingHandoffId(handoff.id);
                       void updateStorefrontCollectionStatus(handoff.id, "collected")
@@ -362,7 +363,7 @@ export default function OrdersPage() {
                   </Button>
                 ) : null}
                 {canRefund && handoff.status === "imported" ? (
-                  <Button size="sm" kind="secondary" onClick={() => openRefund(handoff)}>
+                  <Button size="sm" kind="secondary" disabled={!handoffsCurrent} onClick={() => openRefund(handoff)}>
                     Refund
                   </Button>
                 ) : null}
@@ -371,12 +372,13 @@ export default function OrdersPage() {
           </Stack>
         </section>
       ) : null}
-      {loading && orders.length === 0 ? (
+      {ordersQuery.isPending ? (
         <PageLoading label="Loading orders…" columns={TABLE_HEADERS.map(({ header }) => header)} pagination />
       ) : <>
+      <StaleRows stale={ordersQuery.isPlaceholderData}>
       <DataTable rows={rows} headers={[...TABLE_HEADERS]}>
         {({ rows: tableRows, headers, getHeaderProps, getRowProps, getTableProps }) => (
-          <TableContainer aria-busy={loading}>
+          <TableContainer aria-busy={ordersQuery.isFetching}>
             <Table {...getTableProps()}>
               <TableHead>
                 <TableRow>
@@ -412,7 +414,7 @@ export default function OrdersPage() {
                           ) : cell.info.header === "actions" && order && canMutate ? (
                             <Stack gap={2} orientation="horizontal">
                               {order.status === "draft" ? (
-                                <Button size="sm" onClick={() => { setError(null); setConfirmRow(order); }}>
+                                <Button size="sm" disabled={!ordersCurrent} onClick={() => { setError(null); setConfirmRow(order); }}>
                                   Confirm
                                 </Button>
                               ) : null}
@@ -464,6 +466,7 @@ export default function OrdersPage() {
           </TableContainer>
         )}
       </DataTable>
+      </StaleRows>
       <Pagination
         page={page}
         pageSize={pageSize}
@@ -476,7 +479,7 @@ export default function OrdersPage() {
       />
       </>}
       <ConfirmOrderModal
-        order={confirmRow}
+        order={ordersCurrent ? orders.find((row) => row.id === confirmRow?.id && row.status === "draft") ?? null : null}
         onClose={() => setConfirmRow(null)}
         onConfirmed={async () => {
           setConfirmRow(null);
@@ -484,11 +487,11 @@ export default function OrdersPage() {
         }}
       />
       <Modal
-        open={Boolean(refundHandoff)}
+        open={Boolean(refundHandoff && handoffs.some((entry) => entry.id === refundHandoff.id))}
         modalHeading={`Storefront refund${refundHandoff ? ` · ${refundHandoff.external_order_id}` : ""}`}
         primaryButtonText={refundSaving ? "Submitting…" : "Request refund"}
         secondaryButtonText="Close"
-        primaryButtonDisabled={refundSaving || !refundFormValid}
+        primaryButtonDisabled={!handoffsCurrent || refundSaving || !refundFormValid}
         onRequestClose={closeRefund}
         onRequestSubmit={() => void submitRefund()}
       >

@@ -96,7 +96,7 @@ export function SelectedOrder({ id }: { id: string }) {
   const currencyError = supplierQuery.error
     ? supplierQuery.error.message || "Could not load the supplier currency."
     : null;
-  const loading = orderQuery.isFetching || supplierQuery.isFetching;
+  const loading = orderQuery.isPending || supplierQuery.isLoading;
   const { error, setError } = usePageError(orderQuery.error, "Could not load the purchase order.");
   const retry = () => {
     setError(null);

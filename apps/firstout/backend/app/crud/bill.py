@@ -36,6 +36,15 @@ class BillCRUD(BaseCRUD):
             stmt = stmt.where(Bill.is_archive.is_(False))
         return list((await self.db.execute(stmt)).scalars().all())
 
+    async def list_by_ids(self, bill_ids: list[uuid.UUID]) -> list[Bill]:
+        """Loaded for list items (no lines), like ``list_page``."""
+        result = await self.db.execute(
+            select(Bill)
+            .options(selectinload(Bill.supplier), selectinload(Bill.attachments))
+            .where(Bill.id.in_(bill_ids))
+        )
+        return list(result.scalars().all())
+
     async def list_page(
         self,
         *,

@@ -16,6 +16,7 @@ class SkuSearchHit(BaseModel):
     name: str
     category: Optional[str] = None
     has_photo: bool = False
+    photo_version: Optional[str] = None
     retail_inc_vat: Optional[Decimal] = None
     # Company availability (StockAvailability), never below zero.
     available: QuantityTotal = Decimal(0)

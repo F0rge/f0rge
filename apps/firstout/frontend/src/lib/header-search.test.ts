@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { moveHighlight, searchGroups, skuIds } from "./header-search";
 
 const hit = (id: string) => ({
-  id, our_ref: "R-" + id, our_barcode: "6", name: "Chair " + id, category: "Dining", has_photo: false,
+  id, our_ref: "R-" + id, our_barcode: "6", name: "Chair " + id, category: "Dining", has_photo: false, photo_version: null,
   retail_inc_vat: "10.00", available: 1, is_kit: false, sell_multiple: 1, min_sell_qty: 1,
 });
 

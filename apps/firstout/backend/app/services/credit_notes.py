@@ -49,11 +49,14 @@ class CreditNoteService:
         self.posting = LedgerPostingService(db)
         self.category_posting = CategoryPostingService(db)
 
-    async def list(self, params: PageParams) -> Page[CreditNoteResponse]:
+    async def list(
+        self, params: PageParams, *, invoice_ids: Optional[list[uuid.UUID]] = None
+    ) -> Page[CreditNoteResponse]:
         credit_notes, total = await self.crud.list_page(
             limit=params.limit,
             offset=params.offset,
             q=params.q,
+            invoice_ids=invoice_ids,
         )
         return Page(
             items=[self._to_response(cn) for cn in credit_notes],

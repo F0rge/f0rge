@@ -765,9 +765,8 @@ class ReportsService:
         orders = await self.po_crud.list_received_dated()
         return build_supplier_lead_times(orders)
 
-    async def sku_lead_times(self) -> SkuLeadTimesReport:
-        orders = await self.po_crud.list_received_dated()
-        return build_sku_lead_times(orders)
+    async def sku_lead_times(self, sku_id: Optional[uuid.UUID] = None) -> SkuLeadTimesReport:
+        return build_sku_lead_times(await self.po_crud.list_received_sku_lines(sku_id))
 
     async def _period_debit_credit(
         self,

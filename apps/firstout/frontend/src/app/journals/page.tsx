@@ -2,8 +2,9 @@
 
 import { formatZarCents } from "@/lib/money";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
+import { currentForWrite, getCurrentQueryData } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
-import { PageLoading } from "@/components/page-loading";
+import { PageLoading, StaleRows } from "@/components/page-loading";
 import {
   Button,
   DataTable,
@@ -147,17 +148,19 @@ export default function JournalsPage() {
   const [success, setSuccess] = useState<string | null>(null);
 
   const client = useQueryClient();
+  const journalsKey = ["journals", { page, pageSize }];
   const journalsQuery = useQuery({
-    queryKey: ["journals", { page, pageSize }],
+    queryKey: journalsKey,
     queryFn: () => listJournals({ limit: pageSize, offset: (page - 1) * pageSize }),
     enabled: Boolean(user),
     placeholderData: keepPreviousData,
   });
   const accountsQuery = useQuery({ queryKey: ["accounts"], queryFn: listAccounts, enabled: createOpen && canMutate });
   const journals = useMemo(() => journalsQuery.data?.items ?? [], [journalsQuery.data]);
+  const current = currentForWrite(journalsQuery);
   const total = journalsQuery.data?.total ?? 0;
   const accounts = useMemo(() => accountsQuery.data ?? [], [accountsQuery.data]);
-  const loading = journalsQuery.isPending || journalsQuery.isFetching;
+  const loading = journalsQuery.isPending;
   const loadFailure = journalsQuery.error
     ? { error: journalsQuery.error, fallback: "Failed to load journals." }
     : accountsQuery.error ? { error: accountsQuery.error, fallback: "Failed to load accounts." } : null;
@@ -267,6 +270,10 @@ export default function JournalsPage() {
   }
 
   async function handlePost(journalId: string) {
+    const latest = getCurrentQueryData<typeof journalsQuery.data>(client, journalsKey)?.items.find(({ id }) => id === journalId);
+    if (latest?.status !== "draft") {
+      throw new Error("The journal is no longer current. Wait for it to reload and review it before posting.");
+    }
     setActionId(journalId);
     setError(null);
     try {
@@ -318,7 +325,7 @@ export default function JournalsPage() {
   }
 
   async function handleVoid() {
-    if (!voidTarget) {
+    if (!current || !voidTarget || !journals.some((entry) => entry.id === voidTarget.id && entry.status === "posted")) {
       return;
     }
     setActionId(voidTarget.id);
@@ -427,6 +434,7 @@ export default function JournalsPage() {
         />
       ) : (
         <>
+        <StaleRows stale={journalsQuery.isPlaceholderData}>
         <DataTable rows={rows} headers={[...TABLE_HEADERS]}>
           {({ rows: tableRows, headers, getTableProps, getHeaderProps, getRowProps }) => (
             <TableContainer title="Journals" description="General ledger journal entries">
@@ -481,7 +489,7 @@ export default function JournalsPage() {
                                     <Button
                                       kind="ghost"
                                       size="sm"
-                                      disabled={busy}
+                                      disabled={!current || busy}
                                       onClick={(event) => {
                                         event.stopPropagation();
                                         confirm(event.currentTarget, {
@@ -501,7 +509,7 @@ export default function JournalsPage() {
                                     <Button
                                       kind="ghost"
                                       size="sm"
-                                      disabled={busy}
+                                      disabled={!current || busy}
                                       onClick={(event) => {
                                         event.stopPropagation();
                                         setError(null);
@@ -525,6 +533,7 @@ export default function JournalsPage() {
             </TableContainer>
           )}
         </DataTable>
+        </StaleRows>
         <Pagination
           page={page}
           pageSize={pageSize}
@@ -849,7 +858,7 @@ export default function JournalsPage() {
         primaryButtonText={actionId === voidTarget?.id ? "Voiding…" : "Void"}
         secondaryButtonText="Cancel"
         danger
-        primaryButtonDisabled={actionId !== null}
+        primaryButtonDisabled={!current || actionId !== null}
         onRequestClose={() => setVoidTarget(null)}
         onRequestSubmit={() => void handleVoid()}
       >

@@ -26,12 +26,10 @@ import {
   createIntakeSku,
   createSupplier,
   extractProforma,
-  listSuppliers,
   suggestIntakeSku,
   type IntakeCharge,
   type ProformaReview,
-  type Sku,
-  type Supplier,
+  type SkuLabel,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { CategoryPicker } from "@/components/catalogue-lists/category-picker";
@@ -52,7 +50,7 @@ type DraftLine = {
   flags: string[];
 };
 
-const NO_SKUS: Sku[] = [];
+const NO_SKUS: SkuLabel[] = [];
 
 type SkuDraft = {
   our_ref: string;
@@ -119,14 +117,14 @@ export default function ReadProformaPage() {
   const [hint, setHint] = useState("");
   const client = useQueryClient();
   // A failed load leaves the pickers empty, as before.
-  const catalogue = useQuery({ ...referenceQueries.skus, enabled: canMutate }).data ?? NO_SKUS;
-  const suppliers = useQuery({ queryKey: ["suppliers"], queryFn: () => listSuppliers(), enabled: canMutate }).data ?? [];
+  const catalogue = useQuery({ ...referenceQueries.skuLabels(), enabled: canMutate && Boolean(review) }).data ?? NO_SKUS;
+  const suppliers = useQuery({ ...referenceQueries.suppliers, enabled: canMutate && Boolean(review) }).data ?? [];
   const [skuOpen, setSkuOpen] = useState(false);
   const [skuLine, setSkuLine] = useState<number | null>(null);
   const [skuDraft, setSkuDraft] = useState<SkuDraft>(emptySku);
   const [skuErrors, setSkuErrors] = useState<Record<string, string>>({});
-  const categories = useCategories();
-  const materials = useMaterials();
+  const categories = useCategories("all", skuOpen);
+  const materials = useMaterials("all", skuOpen);
   const [skuSaving, setSkuSaving] = useState(false);
   const [submitForApproval, setSubmitForApproval] = useState(false);
   const documentCurrency = currency.trim().toUpperCase();
@@ -217,7 +215,8 @@ export default function ReadProformaPage() {
         vat_number: supplierVat.trim() || null,
         address: supplierAddress.trim() || null,
       });
-      client.setQueryData<Supplier[]>(["suppliers"], (current = []) => [...current, created]);
+      const { id, name, default_currency, is_archived } = created;
+      client.setQueryData(referenceQueries.suppliers.queryKey, (current = []) => [...current, { id, name, default_currency, is_archived }]);
       void client.invalidateQueries({ queryKey: ["suppliers"] });
       setSupplierId(created.id);
       setCreateNewSupplier(false);
@@ -300,7 +299,6 @@ export default function ReadProformaPage() {
         match_reason: `New SKU ${created.sku.our_ref}.`,
         confidence: 1,
       });
-      client.setQueryData<Sku[]>(queryKeys.skus, (current = []) => [...current, created.sku]);
       void client.invalidateQueries({ queryKey: queryKeys.skus });
       setSkuOpen(false);
     } catch (err) {

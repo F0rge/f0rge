@@ -29,8 +29,8 @@ export function BooksHistory({ documentType, documentId }: BooksHistoryProps) {
     queryKey: ["books-events", { documentType, documentId }],
     queryFn: () => listBooksEvents(documentType, documentId),
   });
-  const events: BooksEvent[] = (history.isError ? undefined : history.data) ?? [];
-  const loading = history.isPending || history.isFetching;
+  const events: BooksEvent[] = history.data ?? [];
+  const loading = history.isPending;
   const error = history.error ? history.error.message || "Failed to load history." : null;
 
   return (
@@ -46,7 +46,7 @@ export function BooksHistory({ documentType, documentId }: BooksHistoryProps) {
       ) : null}
       {loading ? (
         <p className="cds--type-body-01">Loading history…</p>
-      ) : events.length === 0 ? (
+      ) : error && !events.length ? null : events.length === 0 ? (
         <p className="cds--type-body-01">No history yet.</p>
       ) : (
         <Table>

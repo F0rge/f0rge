@@ -14,9 +14,11 @@ import { SkuSectionFrame, useSkuSection, type SkuSectionProps } from "./section"
 import styles from "../sku-panel.module.css";
 
 function KitRecipe({ skuId }: { skuId: string }) {
-  const bom = useQuery({ queryKey: ["sku-bom", skuId], queryFn: () => listSkuBom(skuId) });
+  const { layout, isOpen } = useSkuSection();
+  const enabled = layout === "full" || isOpen("kit");
+  const bom = useQuery({ enabled, queryKey: ["sku-bom", skuId], queryFn: () => listSkuBom(skuId) });
   // BOM lines carry ids only; the shared SKU reference list names them.
-  const skus = useQuery(referenceQueries.skus);
+  const skus = useQuery({ ...referenceQueries.skuLabels(), enabled });
   if (bom.isPending) return <SkeletonText paragraph lineCount={2} />;
   if (bom.error) return <InlineNotification kind="error" lowContrast hideCloseButton title="Recipe unavailable" subtitle={bom.error.message} />;
   const byId = new Map((skus.data ?? []).map((item) => [item.id, item]));
@@ -43,7 +45,7 @@ function KitRecipe({ skuId }: { skuId: string }) {
 function KitEdit({ overview }: { overview: SkuOverview }) {
   const { editing } = useSkuSection();
   const client = useQueryClient();
-  const skus = useQuery(referenceQueries.skus);
+  const skus = useQuery(referenceQueries.skuLabels());
   const control = useRef<{ save: () => Promise<void> } | null>(null);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);

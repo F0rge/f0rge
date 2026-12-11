@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import uuid
+from typing import Optional
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 
 from app.dependencies.auth import (
     get_current_user_id,
     get_stocktake_service,
     require_receive,
 )
+from app.models.stocktake import StocktakeStatus
 from app.schemas.stocktake import (
     StocktakeCreate,
     StocktakeLineCountUpdate,
@@ -23,10 +25,15 @@ stocktakes_router = APIRouter(prefix="/api/v1/stocktakes", tags=["stocktakes"])
 
 @stocktakes_router.get("", response_model=list[StocktakeResponse])
 async def list_stocktakes(
+    include_lines: bool = Query(
+        default=True, description="False leaves `lines` empty: a whole-shop count has thousands."
+    ),
+    status_filter: Optional[StocktakeStatus] = Query(default=None, alias="status"),
+    limit: Optional[int] = Query(default=None, ge=1, le=100),
     _: uuid.UUID = Depends(get_current_user_id),
     service: StocktakeService = Depends(get_stocktake_service),
 ):
-    return await service.list()
+    return await service.list(include_lines=include_lines, status=status_filter, limit=limit)
 
 
 @stocktakes_router.post("", response_model=StocktakeResponse, status_code=status.HTTP_201_CREATED)

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import uuid
+from typing import Optional
 
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, Header, UploadFile
 from fastapi.responses import Response
 
 from app.dependencies.auth import (
@@ -49,10 +50,11 @@ async def upload_logo(
 
 @settings_router.get("/logo")
 async def get_logo(
+    if_none_match: Optional[str] = Header(default=None, include_in_schema=False),
     user_id: uuid.UUID = Depends(get_current_user_id),
     service: SettingsService = Depends(get_settings_service),
 ):
-    return await service.serve_logo(user_id)
+    return await service.serve_logo(user_id, if_none_match=if_none_match)
 
 
 @settings_router.get("/document-template", response_model=DocumentTemplateResponse)

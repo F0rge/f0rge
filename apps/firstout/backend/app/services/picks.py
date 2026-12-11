@@ -170,22 +170,56 @@ class PickService:
             user_id,
         )
 
-    async def list(self, source_type: Optional[PickSourceType] = None) -> list[PickResponse]:
-        if source_type is None:
-            rows = await self.crud.list_all()
-        else:
-            rows = await self.crud.list_by_source_type(source_type)
+    async def list(
+        self,
+        source_type: Optional[PickSourceType] = None,
+        *,
+        open_only: bool = False,
+        exclude_status: Optional[list[PickStatus]] = None,
+    ) -> list[PickResponse]:
+        rows = await self.crud.list_all(
+            source_type, open_only=open_only, exclude_status=exclude_status
+        )
+        return await self._to_responses(rows, exclude_status=exclude_status)
+
+    async def list_by_ids(self, pick_ids: list[uuid.UUID]) -> list[PickResponse]:
+        return await self._to_responses(await self.crud.list_by_ids(pick_ids))
+
+    async def _to_responses(
+        self, rows: list[Pick], *, exclude_status: Optional[list[PickStatus]] = None
+    ) -> list[PickResponse]:
+        by_pick = await self._staging_transfers(
+            [row.id for row in rows if row.status == PickStatus.STAGED]
+        )
+        statuses = {row.id: self._reported_status(row, by_pick.get(row.id, [])) for row in rows}
+        if exclude_status:
+            rows = [row for row in rows if statuses[row.id] not in exclude_status]
+        if not rows:
+            return []
         # One stock read for every pick's SKUs, instead of several per pick and per line.
         snapshot = await self._stock_snapshot(
             list({line.sku_id for row in rows for line in row.lines})
         )
+        return [await self._to_response(row, snapshot, statuses[row.id]) for row in rows]
+
+    async def reported_staged_statuses(
+        self, pick_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, PickStatus]:
+        """Adjust staged list projections only for picks with linked transfers."""
+        by_pick = await self._staging_transfers(pick_ids)
+        return {
+            pick.id: self._reported_status(pick, by_pick[pick.id])
+            for pick in await self.crud.staging_by_ids(list(by_pick))
+        }
+
+    async def _staging_transfers(
+        self, pick_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, list[Transfer]]:
         by_pick: dict[uuid.UUID, list[Transfer]] = defaultdict(list)
-        for transfer in await self.transfer_crud.list_by_pick_ids(
-            [row.id for row in rows if row.status == PickStatus.STAGED]
-        ):
+        for transfer in await self.transfer_crud.list_by_pick_ids(pick_ids):
             assert transfer.pick_id is not None
             by_pick[transfer.pick_id].append(transfer)
-        return [await self._to_response(row, snapshot, by_pick[row.id]) for row in rows]
+        return by_pick
 
     async def get(self, pick_id: uuid.UUID) -> PickResponse:
         return await self._to_response(await self._get_or_404(pick_id))
@@ -470,6 +504,15 @@ class PickService:
             if transfer.status != TransferStatus.CANCELLED
         }
         return next(iter(destinations)) if len(destinations) == 1 else None
+
+    @classmethod
+    def _reported_status(cls, pick: Pick, transfers: list[Transfer]) -> PickStatus:
+        if pick.status == PickStatus.STAGED and transfers:
+            destination = cls._transfer_staging_location(pick, transfers)
+            coverage = staging_coverage(pick, destination, transfers) if destination else None
+            if coverage is None or not coverage.ready:
+                return PickStatus.PICKING
+        return pick.status
 
     async def stage_after_transfer_received(
         self,
@@ -919,7 +962,7 @@ class PickService:
         self,
         pick: Pick,
         snapshot: Optional["_StockSnapshot"] = None,
-        transfers: Optional[list[Transfer]] = None,
+        status: Optional[PickStatus] = None,
     ) -> PickResponse:
         from app.schemas.pick import PickLineResponse
 
@@ -941,15 +984,13 @@ class PickService:
                     ),
                 )
             )
-        status = pick.status
-        if status == PickStatus.STAGED:
-            if transfers is None:
-                transfers = await self.transfer_crud.list_by_pick_id(pick.id)
-            if transfers:
-                destination = self._transfer_staging_location(pick, transfers)
-                coverage = staging_coverage(pick, destination, transfers) if destination else None
-                if coverage is None or not coverage.ready:
-                    status = PickStatus.PICKING
+        if status is None:
+            transfers = (
+                await self.transfer_crud.list_by_pick_id(pick.id)
+                if pick.status == PickStatus.STAGED
+                else []
+            )
+            status = self._reported_status(pick, transfers)
         return PickResponse(
             id=pick.id,
             number=pick.number,

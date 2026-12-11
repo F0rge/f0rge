@@ -28,15 +28,20 @@ function labelValues(settings: AppSettings): LabelValues {
 export function LabelSettings({
   settings,
   canMutate,
+  current,
 }: {
   settings: AppSettings;
   canMutate: boolean;
+  current: boolean;
 }) {
-  const [saved, setSaved] = useState<LabelValues>(() => labelValues(settings));
+  const saved = labelValues(settings);
   const drafts = useSettingsDrafts();
   const client = useQueryClient();
-  const [values, setValues] = useState(() => labelValues({ ...settings, ...(canMutate ? drafts.get("labels")?.fields : {}) }));
-  const changed = changedSettingsFields(saved, values);
+  const [changed, setChanged] = useState<Partial<LabelValues>>(() => canMutate ? drafts.get("labels")?.fields ?? {} : {});
+  const values = { ...saved, ...changed };
+  function edit(patch: Partial<LabelValues>) {
+    setChanged((previous) => changedSettingsFields(saved, { ...previous, ...patch }));
+  }
   const dirty = Object.keys(changed).length > 0;
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -45,15 +50,15 @@ export function LabelSettings({
     drafts.set("labels", dirty && canMutate ? { fields: changed } : undefined);
   });
   async function save() {
+    if (!current || !canMutate || !dirty || saving) return;
     const submittedDraft = drafts.get("labels");
     setSaving(true);
     setMessage(null);
     try {
-      const updated = labelValues(await updateSettings(changed));
-      void client.invalidateQueries({ queryKey: queryKeys.settings });
+      const updated = await updateSettings(changed);
+      client.setQueryData(queryKeys.settings, updated);
       if (drafts.get("labels") === submittedDraft) drafts.set("labels");
-      setSaved(updated);
-      setValues(updated);
+      setChanged({});
       setError(false);
       setMessage("Label settings saved for your organisation.");
     } catch (err) {
@@ -79,7 +84,7 @@ export function LabelSettings({
             value={values[key]}
             disabled={!canMutate || saving}
             onChange={(_, { value }) =>
-              setValues((current) => ({ ...current, [key]: Number(value) }))
+              edit({ [key]: Number(value) })
             }
           />
         ))}
@@ -99,7 +104,7 @@ export function LabelSettings({
           checked={values[key]}
           disabled={!canMutate || saving}
           onChange={(_, { checked }) =>
-            setValues((current) => ({ ...current, [key]: checked }))
+            edit({ [key]: checked })
           }
         />
       ))}
@@ -115,8 +120,9 @@ export function LabelSettings({
         canMutate={canMutate}
         saving={saving}
         dirty={dirty}
+        saveDisabled={!current}
         onSave={() => void save()}
-        onDiscard={() => { drafts.set("labels"); setValues(saved); setMessage(null); }}
+        onDiscard={() => { drafts.set("labels"); setChanged({}); setMessage(null); }}
       />
     </Stack>
   );

@@ -43,7 +43,7 @@ const sku: Sku = {
   made_to_order_offer_id: null,
   reorder_min: null,
   last_landed_cost_zar: null,
-  photo_storage_key: null,
+  photo_version: null, photo_storage_key: null,
   stockist_ex_vat: null,
   stockist_inc_vat: null,
   wholesale_ex_vat: null,

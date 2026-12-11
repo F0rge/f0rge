@@ -2,10 +2,10 @@
 
 import { ComboBox } from "@carbon/react";
 
-import type { CustomerCrm } from "@/lib/api";
+import type { SaleCustomer } from "@/lib/api";
 import { CUSTOMER_SEARCH_PLACEHOLDER, customerMatchesQuery } from "@/lib/customer-search";
 
-export function customerItemLabel(item: CustomerCrm | null): string {
+export function customerItemLabel(item: SaleCustomer | null): string {
   return item ? item.name : "";
 }
 
@@ -19,7 +19,7 @@ export function CustomerPicker({
 }: {
   id: string;
   titleText?: string;
-  customers: CustomerCrm[];
+  customers: SaleCustomer[];
   selectedId: string;
   onChange: (customerId: string) => void;
   disabled?: boolean;

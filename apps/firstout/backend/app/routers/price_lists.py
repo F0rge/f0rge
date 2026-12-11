@@ -12,6 +12,7 @@ from app.dependencies.auth import (
 from app.schemas.price_list import (
     PriceListCreate,
     PriceListItemUpsert,
+    PriceListOption,
     PriceListResponse,
     PriceListUpdate,
 )
@@ -28,6 +29,14 @@ async def list_price_lists(
     service: PriceListService = Depends(get_price_list_service),
 ) -> list[PriceListResponse]:
     return await service.list(archived=archived)
+
+
+@price_lists_router.get("/options", response_model=list[PriceListOption])
+async def list_price_list_options(
+    _: uuid.UUID = Depends(get_current_user_id),
+    service: PriceListService = Depends(get_price_list_service),
+) -> list[PriceListOption]:
+    return await service.list_options()
 
 
 @price_lists_router.patch("/{price_list_id}/archive", response_model=PriceListResponse)

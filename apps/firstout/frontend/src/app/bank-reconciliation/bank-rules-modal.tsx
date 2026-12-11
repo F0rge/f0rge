@@ -21,11 +21,11 @@ import {
   createBankRule,
   deleteBankRule,
   listBankRules,
-  type Account,
+  type AccountOption,
   type BankRule,
 } from "@/lib/api";
 
-function accountLabel(account: Pick<Account, "code" | "name">): string {
+function accountLabel(account: Pick<AccountOption, "code" | "name">): string {
   return `${account.code} ${account.name}`;
 }
 
@@ -33,7 +33,7 @@ type BankRulesModalProps = {
   open: boolean;
   canMutate: boolean;
   bankAccountId: string;
-  accounts: Account[];
+  accounts: AccountOption[];
   onClose: () => void;
   onChanged: () => void;
 };

@@ -26,6 +26,14 @@ class RepeatingInvoiceCRUD(BaseCRUD):
             )
         ).scalar_one_or_none()
 
+    async def list_by_ids(self, schedule_ids: list[uuid.UUID]) -> list[RepeatingInvoice]:
+        result = await self.db.execute(
+            select(RepeatingInvoice)
+            .options(selectinload(RepeatingInvoice.lines), selectinload(RepeatingInvoice.customer))
+            .where(RepeatingInvoice.id.in_(schedule_ids))
+        )
+        return list(result.scalars().all())
+
     async def list_all(self) -> list[RepeatingInvoice]:
         result = await self.db.execute(
             select(RepeatingInvoice)

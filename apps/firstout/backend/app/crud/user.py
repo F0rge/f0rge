@@ -183,6 +183,12 @@ class UserCRUD(ScopedDirectoryCRUD):
     async def list_all(self) -> list[User]:
         return list((await self.db.scalars(self._query().order_by(User.email))).all())
 
+    async def members_by_ids(self, ids: list[uuid.UUID]):
+        statement = (
+            self._query().add_columns(Membership).where(User.id.in_(ids), User.role != "system")
+        )
+        return (await self.db.execute(statement)).tuples().all()
+
     async def list_till_with_null_default(self) -> list[User]:
         return list(
             (

@@ -48,9 +48,12 @@ class CreditNoteCRUD(BaseCRUD):
         limit: int,
         offset: int,
         q: Optional[str] = None,
+        invoice_ids: Optional[list[uuid.UUID]] = None,
     ) -> tuple[list[CreditNote], int]:
         invoice_alias = aliased(TaxInvoice)
         filters = []
+        if invoice_ids is not None:
+            filters.append(CreditNote.invoice_id.in_(invoice_ids))
         if q:
             pattern = f"%{q}%"
             filters.append(

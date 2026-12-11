@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Optional
 
 from fastapi import APIRouter, Depends, status
 
@@ -9,8 +10,8 @@ from app.dependencies.auth import (
     get_supplier_service,
     require_catalogue_mutate,
 )
-from app.schemas.supplier import SupplierCreate, SupplierResponse, SupplierUpdate
-from app.schemas.party_archive import PartyArchiveCounts, PartyArchiveUpdate
+from app.schemas.supplier import SupplierCreate, SupplierOption, SupplierResponse, SupplierUpdate
+from app.schemas.party_archive import PartyArchiveCounts, PartyArchiveUpdate, get_archive_filter
 from app.services.suppliers import SupplierService
 
 suppliers_router = APIRouter(prefix="/api/v1/suppliers", tags=["suppliers"])
@@ -23,6 +24,15 @@ async def list_suppliers(
     service: SupplierService = Depends(get_supplier_service),
 ):
     return await service.list(archived=archived)
+
+
+@suppliers_router.get("/options", response_model=list[SupplierOption])
+async def list_supplier_options(
+    archived: Optional[bool] = Depends(get_archive_filter),
+    _: uuid.UUID = Depends(get_current_user_id),
+    service: SupplierService = Depends(get_supplier_service),
+):
+    return await service.list_options(archived)
 
 
 @suppliers_router.get("/archive-counts", response_model=PartyArchiveCounts)

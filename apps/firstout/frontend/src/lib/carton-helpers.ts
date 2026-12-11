@@ -11,9 +11,7 @@ export function skuCartonCount(sku: Sku | undefined): number {
 
 export function expectedCartonsForPo(
   po: PurchaseOrder,
-  skus: Sku[],
 ): { cartons: number; sellableQty: number } {
-  const byId = new Map(skus.map((sku) => [sku.id, sku]));
   let cartons = 0;
   let sellableQty = 0;
   for (const line of po.lines) {
@@ -21,12 +19,12 @@ export function expectedCartonsForPo(
       continue;
     }
     sellableQty += line.qty;
-    cartons += line.qty * skuCartonCount(byId.get(line.sku_id));
+    cartons += line.qty * (line.carton_count ?? 1);
   }
   return { cartons, sellableQty };
 }
 
-export function formatExpectedCartons(po: PurchaseOrder, skus: Sku[]): string {
-  const { cartons, sellableQty } = expectedCartonsForPo(po, skus);
+export function formatExpectedCartons(po: PurchaseOrder): string {
+  const { cartons, sellableQty } = expectedCartonsForPo(po);
   return `Expected cartons: ${cartons} (sellable qty ${sellableQty})`;
 }

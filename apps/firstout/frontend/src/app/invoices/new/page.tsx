@@ -27,11 +27,11 @@ import {
   formatZarAmount,
   previewInvoicePrices,
   type CreateInvoiceLinePayload,
-  type CustomerCrm,
-  type PriceList,
+  type CustomerOption,
+  type PriceListOption,
   type PaymentMethod,
   type SalesStaffOption,
-  type Sku,
+  type SkuOption,
   type SalePricePreview,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -42,9 +42,9 @@ import { alignPreviewLines, anyLineBlocked, mayBePriced } from "@/lib/sale-previ
 import { addIsoDays, localIsoDate } from "@/lib/dates";
 
 type Loaded = {
-  skus: Sku[];
-  customers: CustomerCrm[];
-  priceLists: PriceList[];
+  skus: SkuOption[];
+  customers: CustomerOption[];
+  priceLists: PriceListOption[];
   termsDays: number;
 };
 
@@ -53,9 +53,10 @@ type FreeLine = { key: string; description: string; qty: number; unitExVat: stri
 
 export default function NewInvoicePage() {
   const { user } = useAuth();
-  const reference = useSaleReference();
-  const settings = useQuery(referenceQueries.settings);
-  const staff = useQuery(referenceQueries.salesStaffOptions);
+  const canCreate = canMutateBooks(user);
+  const reference = useSaleReference(canCreate);
+  const settings = useQuery({ ...referenceQueries.settings, enabled: canCreate });
+  const staff = useQuery({ ...referenceQueries.salesStaffOptions, enabled: canCreate });
   const loaded: Loaded | null = reference.data && settings.data
     ? { ...reference.data, termsDays: settings.data.payment_terms_days }
     : null;
@@ -75,8 +76,7 @@ export default function NewInvoicePage() {
       </Stack>
     );
   }
-  if (!loaded) return <PageLoading label="Loading invoice form…" />;
-  if (!canMutateBooks(user)) {
+  if (user && !canCreate) {
     return (
       <InlineNotification
         kind="warning"
@@ -87,6 +87,7 @@ export default function NewInvoicePage() {
       />
     );
   }
+  if (!loaded) return <PageLoading label="Loading invoice form…" />;
   return (
     <InvoiceForm
       loaded={loaded}

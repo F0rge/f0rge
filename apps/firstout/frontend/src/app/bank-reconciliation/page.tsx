@@ -31,7 +31,7 @@ import {
   canMutateBooks,
   formatZarAmount,
   getBankImport,
-  listAccounts,
+  listAccountOptions,
   listBankImports,
   listBankMatchCandidates,
   listUnmatchedCounts,
@@ -43,7 +43,7 @@ import {
   recodeLine,
   splitBankLine,
   uploadBankImport,
-  type Account,
+  type AccountOption,
   type BankImport,
   type AutoMatchPreviewItem,
   type BankDocumentSuggestion,
@@ -145,7 +145,7 @@ function ruleSuggestion(line: BankImportLine): string {
   return dest ? `${pattern} → ${dest}` : pattern;
 }
 
-function accountLabel(account: Pick<Account, "code" | "name">): string {
+function accountLabel(account: Pick<AccountOption, "code" | "name">): string {
   return `${account.code} ${account.name}`;
 }
 
@@ -213,7 +213,7 @@ function LineActions({
 export default function BankReconciliationPage() {
   const { user } = useAuth();
   const canMutate = canMutateBooks(user);
-  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accounts, setAccounts] = useState<AccountOption[]>([]);
   const [accountId, setAccountId] = useState("");
   const [unmatchedCounts, setUnmatchedCounts] = useState<BankUnmatchedCount[]>([]);
   const [unmatchedLines, setUnmatchedLines] = useState<BankImportLine[]>([]);
@@ -290,7 +290,7 @@ export default function BankReconciliationPage() {
     try {
       const [importList, accountList, counts] = await Promise.all([
         listBankImports(),
-        listAccounts(),
+        listAccountOptions(),
         listUnmatchedCounts(),
       ]);
       const banks = accountList
@@ -413,7 +413,7 @@ export default function BankReconciliationPage() {
   );
 
   async function resolveImportId(lineId: string): Promise<string | null> {
-    const cached = importIdByLineRef.current[lineId];
+    const cached = unmatchedById.get(lineId)?.import_id ?? importIdByLineRef.current[lineId];
     if (cached) {
       return cached;
     }

@@ -52,6 +52,12 @@ class TransferCRUD(BaseCRUD):
         result = await self.db.execute(stmt)
         return list(result.scalars().all())
 
+    async def list_by_ids(self, transfer_ids: list[uuid.UUID]) -> list[Transfer]:
+        result = await self.db.execute(
+            select(Transfer).options(*self._options()).where(Transfer.id.in_(transfer_ids))
+        )
+        return list(result.scalars().all())
+
     async def list_by_pick_id(
         self, pick_id: uuid.UUID, *, for_update: bool = False
     ) -> list[Transfer]:

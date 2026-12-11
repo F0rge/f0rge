@@ -698,6 +698,7 @@ async def test_till_staged_kit_uses_staging_quantity_and_cost(
 async def test_cancelled_split_transfer_requires_only_missing_stock_to_be_retried(
     owner_client: AsyncClient, async_db: AsyncSession, legacy_false_staged: bool
 ) -> None:
+    from tests.test_record_workspace import query
     from tests.test_sale_document_kit_stock import _document_pick, _open_sale
 
     warehouse = await _location_id_by_name(owner_client, "Kramerville")
@@ -786,8 +787,22 @@ async def test_cancelled_split_transfer_requires_only_missing_stock_to_be_retrie
         fallback = await owner_client.get(pick_url)
         assert fallback.status_code == 200, fallback.text
         assert fallback.json()["status"] == "picking"
-        listing = await owner_client.get("/api/v1/picks?source_type=layby")
-        assert next(row for row in listing.json() if row["id"] == pick["id"])["status"] == "picking"
+        active = await owner_client.get("/api/v1/picks?source_type=layby&exclude_status=staged")
+        assert active.status_code == 200, active.text
+        assert next(row for row in active.json() if row["id"] == pick["id"])["status"] == "picking"
+        excluded = await owner_client.get("/api/v1/picks?source_type=layby&exclude_status=picking")
+        assert excluded.status_code == 200, excluded.text
+        assert all(row["id"] != pick["id"] for row in excluded.json())
+        workspace = await query(
+            owner_client,
+            "picks",
+            q=pick["number"],
+            filters=[{"field": "status", "operator": "eq", "value": "picking"}],
+        )
+        assert workspace["counts"] == {"active": 1, "archived": 0}
+        assert len(workspace["items"]) == 1
+        assert workspace["items"][0]["id"] == pick["id"]
+        assert workspace["items"][0]["status"] == "picking"
 
     denied = await owner_client.post(f"{layby_url}/{sale_action}")
     assert denied.status_code == 409, denied.text

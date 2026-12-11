@@ -17,7 +17,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { InlineNotification } from "@carbon/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { AuthProvider } from "@/lib/auth";
+import { workspaceIdentity } from "@/lib/record-workspace";
+import { AuthProvider, useAuth } from "@/lib/auth";
 import { createQueryClient } from "@/lib/query-client";
 import { SettingsDraftsProvider } from "@/components/settings-drafts";
 import { organisationDestination } from "@/lib/organisations";
@@ -43,7 +44,11 @@ const appearance = {
 };
 // Created under the keyed AuthProvider, so a new session or organisation starts with an empty cache.
 function QueryProvider({ children }: { children: ReactNode }) {
-  const [client] = useState(createQueryClient);
+  const { user, refreshUser } = useAuth();
+  return <SessionQueries key={workspaceIdentity(user)} refreshUser={refreshUser}>{children}</SessionQueries>;
+}
+function SessionQueries({ children, refreshUser }: { children: ReactNode; refreshUser: () => Promise<void> }) {
+  const [client] = useState(() => createQueryClient(refreshUser));
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 function ClerkSession({ children }: { children: ReactNode }) {
@@ -59,7 +64,7 @@ function ClerkSession({ children }: { children: ReactNode }) {
   );
   useEffect(() => {
     if (!isLoaded) return;
-    setStaffTokenGetter(() => getToken({ skipCache: true }));
+    setStaffTokenGetter(getToken);
     return () => setStaffTokenGetter(null);
   }, [isLoaded, getToken]);
   if (!ready || !isLoaded)

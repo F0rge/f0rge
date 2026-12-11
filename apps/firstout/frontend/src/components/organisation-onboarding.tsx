@@ -1,5 +1,6 @@
 "use client";
 
+import { currentForWrite } from "@/lib/query-client";
 import { LoadingField, LoadingRegion, PageLoading } from "@/components/page-loading";
 
 import { useAuth as useClerkAuth, useClerk } from "@clerk/nextjs";
@@ -31,7 +32,7 @@ export function OrganisationOnboarding() {
   });
   const identity = signup.data?.identity ?? null;
   const status = signup.data?.status ?? null;
-  const loading = signup.isPending || signup.isFetching;
+  const loading = signup.isPending;
   const { error, setError } = usePageError(signup.error, "Unable to load your organisations.");
 
   async function openOrganisation(organisation: Organisation, settings = false) {
@@ -49,6 +50,7 @@ export function OrganisationOnboarding() {
   }
 
   async function create(body: CreateOrganisation) {
+    if (!currentForWrite(signup) || !status?.enabled) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -156,7 +158,7 @@ export function OrganisationOnboarding() {
                 <h2 className="cds--type-productive-heading-03">Set up a new business</h2>
                 <p className="cds--type-body-01 firstout-onboarding-description">Give your business its own workspace. You can add your team and finish the details later.</p>
               </Stack>
-              {status?.enabled ? <OrganisationForm submitting={submitting} onSubmit={create} /> : <InlineNotification kind="info" title="New organisation signup is unavailable" subtitle="You can still open an existing organisation. Please try again later to create one." hideCloseButton lowContrast />}
+              {status?.enabled ? <OrganisationForm submitting={submitting || !currentForWrite(signup)} onSubmit={create} /> : <InlineNotification kind="info" title="New organisation signup is unavailable" subtitle="You can still open an existing organisation. Please try again later to create one." hideCloseButton lowContrast />}
             </Stack></div>
           </TabPanel>
         </TabPanels>

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
+from itertools import groupby
 from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,7 +14,12 @@ from app.models.inventory import LocationStock
 from app.models.location_bin import BinStock
 from app.models.sku import Sku
 from app.permissions import STOCK_COST_VIEW
-from app.schemas.inventory import InventorySkuResponse, LocationStockResponse
+from app.schemas.inventory import (
+    InventoryLevel,
+    InventoryLevelLocation,
+    InventorySkuResponse,
+    LocationStockResponse,
+)
 from app.schemas.location_bin import BinOnHandResponse
 from app.services.packing_sheet import sku_level_unit_cost
 from app.services.permissions import PermissionService
@@ -92,6 +98,35 @@ class InventoryService:
                 )
             )
         return responses
+
+    async def list_levels(
+        self, user_id: uuid.UUID, sku_id: Optional[uuid.UUID] = None
+    ) -> list[InventoryLevel]:
+        hide_cost = await self._hide_cost(user_id)
+        levels: list[InventoryLevel] = []
+        for level_sku_id, group in groupby(
+            await self.location_stock_crud.list_levels(sku_id), key=lambda row: row.sku_id
+        ):
+            rows = list(group)
+            levels.append(
+                InventoryLevel(
+                    sku_id=level_sku_id,
+                    on_hand=sum(row.on_hand for row in rows),
+                    unit_cost_zar=None
+                    if hide_cost
+                    else sku_level_unit_cost([(row.on_hand, row.unit_cost_zar) for row in rows]),
+                    locations=[
+                        InventoryLevelLocation(
+                            location_id=row.location_id,
+                            location_name=row.location_name,
+                            on_hand=row.on_hand,
+                            unit_cost_zar=None if hide_cost else row.unit_cost_zar,
+                        )
+                        for row in rows
+                    ],
+                )
+            )
+        return levels
 
     async def unit_costs_by_sku_id(
         self,

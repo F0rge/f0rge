@@ -96,18 +96,18 @@ import {
   formatPriceAmount,
   formatZarAmount,
   isActiveLocation,
-  listInventory,
-  listSkus,
+  listInventoryLevels,
+  listSkuOptions,
   listTillReservations,
   parsePriceInput,
   previewTillPrices,
   settingsLogoUrl,
   updateTillBasket,
   vatPercentLabel,
-  type CustomerCrm,
+  type SaleCustomer,
   type HeldSale,
   type Location,
-  type Sku,
+  type SaleSku,
   type PickDocument,
   type Quote,
   type TillBasket,
@@ -200,7 +200,7 @@ const TENDER_OPTIONS: {
   { value: "deposit", label: "Layby Deposit", icon: Bookmark },
 ];
 
-type RestoredCart = { lines: CartLine[]; customer: CustomerCrm | null };
+type RestoredCart = { lines: CartLine[]; customer: SaleCustomer | null };
 
 const EMPTY_BASKET: BasketContents = { linked_pick_ids: {}, lines: [] };
 const NONE: never[] = [];
@@ -208,9 +208,9 @@ const PRICE_PREVIEW_KEY = ["till", "price-preview"] as const;
 
 async function hydrateCart(
   snapshot: TillCartSnapshot,
-  skus: Sku[],
+  skus: SaleSku[],
   picks: PickDocument[],
-  customers: CustomerCrm[],
+  customers: SaleCustomer[],
 ): Promise<RestoredCart> {
   const byId = await restoreTillCartSkus(snapshot, skus, picks, getSku);
   const lines = snapshot.lines.map((line) => {
@@ -250,7 +250,7 @@ function TillWorkspace() {
   const canDiscount = can(user, "till.discount");
   const canOverrideCredit = canManageCustomerCredit(user);
   const client = useQueryClient();
-  const loaded = Boolean(user);
+  const loaded = canSell;
   const tillData = useQueries({
     queries: [
       { ...referenceQueries.locations, enabled: loaded },
@@ -277,7 +277,7 @@ function TillWorkspace() {
     [allLocations],
   );
   const allSkus = skusQuery.data;
-  const skus = useMemo(() => (allSkus ?? NONE).filter((sku: Sku) => !sku.is_archived), [allSkus]);
+  const skus = useMemo(() => (allSkus ?? NONE).filter((sku: SaleSku) => !sku.is_archived), [allSkus]);
   const inventory = inventoryQuery.data ?? NONE;
   const customers = customersQuery.data ?? NONE;
   const companySettings = settingsQuery.data ?? null;
@@ -482,13 +482,13 @@ function TillWorkspace() {
     inCart: cartQtyBySku.get(id) ?? 0,
   });
   /** The one quiet stock line under a search result or tile. */
-  const stockState = (sku: Sku) =>
+  const stockState = (sku: SaleSku) =>
     sku.is_kit
       ? "Kit · parts checked at checkout"
       : sku.till_no_stock_required
         ? "No stock needed"
         : resultStockState(stockFor(sku.id), availabilityFor(sku.id));
-  const reservedReason = (sku: Sku) =>
+  const reservedReason = (sku: SaleSku) =>
     requiresTillFloorStock(sku) ? availabilityFor(sku.id).reason : null;
 
   const cartKits = useMemo(
@@ -507,7 +507,7 @@ function TillWorkspace() {
     }
     const kitIds = new Set(cartKitKey.split(","));
     let cancelled = false;
-    listPicks("till")
+    listPicks("till", { openOnly: true })
       .then((picks) => {
         if (!cancelled) {
           client.setQueryData(stockQueries.tillPicks.queryKey, picks);
@@ -648,7 +648,7 @@ function TillWorkspace() {
   }, [loading, focusScanField, heldLocked, view]);
 
   /** Other sales reserve this SKU's remaining stock: say why instead of adding it. */
-  const showReserved = useCallback((sku: Sku): boolean => {
+  const showReserved = useCallback((sku: SaleSku): boolean => {
     if (!requiresTillFloorStock(sku) || !availabilityFor(sku.id).reason) return false;
     setError(null);
     setBasketNotice({
@@ -760,7 +760,7 @@ function TillWorkspace() {
       return line.qty > 0 && (cartQtyBySku.get(line.sku.id) ?? 0) <= availabilityFor(line.sku.id).limit;
     });
 
-  function addKnownProduct(sku: Sku, quantity: number): boolean {
+  function addKnownProduct(sku: SaleSku, quantity: number): boolean {
     if (
       !cartReady ||
       !canSell ||
@@ -986,7 +986,7 @@ function TillWorkspace() {
 
   async function restoreHeldDestination(snapshot: TillCartSnapshot) {
     const [latestSkus, latestPicks, latestInventory] = await Promise.all([
-      listSkus(), listPicks("till"), listInventory(),
+      listSkuOptions(), listPicks("till", { openOnly: true }), listInventoryLevels(),
     ]);
     await hydrateCart(snapshot, latestSkus, latestPicks, []);
     return { latestSkus, latestPicks, latestInventory };
@@ -1019,9 +1019,9 @@ function TillWorkspace() {
         const next = destination ?? await restoreHeldDestination(operation.destination);
         const snapshot = cartSnapshot(result.basket);
         const restored = await hydrateCart(snapshot, next.latestSkus, next.latestPicks, []);
-        client.setQueryData(queryKeys.skus, next.latestSkus);
+        client.setQueryData(referenceQueries.skus.queryKey, next.latestSkus);
         client.setQueryData(stockQueries.tillPicks.queryKey, next.latestPicks);
-        client.setQueryData(queryKeys.inventory, next.latestInventory);
+        client.setQueryData(stockQueries.inventory.queryKey, next.latestInventory);
         saver.reset(result.basket);
         setBasketId(result.basket.id);
         setExpiresAt(result.basket.expires_at ?? null);

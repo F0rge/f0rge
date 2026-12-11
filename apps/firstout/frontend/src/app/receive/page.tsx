@@ -39,13 +39,13 @@ function ReceiveForm({ order, onReceived, onError }: {
       : defaultReceiveLocationId && locations.some((entry) => entry.id === defaultReceiveLocationId)
         ? defaultReceiveLocationId
         : "";
-  const { activeBins, defaultBinId } = useLocationBins(locationId);
+  const { activeBins, defaultBinId, current: binsCurrent } = useLocationBins(locationId);
   useEffect(() => {
     setBinId(defaultBinId);
   }, [locationId, defaultBinId]);
 
   async function receive() {
-    if (!locationId) return;
+    if (!locationId || (binId && !binsCurrent)) return;
     setSubmitting(true);
     onError(null);
     try {
@@ -83,7 +83,7 @@ function ReceiveForm({ order, onReceived, onError }: {
       </Select>
       <LocationBinFields idPrefix="receive" locationId={locationId} bins={activeBins} value={binId} onChange={setBinId} includeScan />
       <div>
-        <Button disabled={submitting || !locationId} onClick={() => void receive()}>
+        <Button disabled={submitting || !locationId || Boolean(binId && !binsCurrent)} onClick={() => void receive()}>
           {submitting ? "Receiving…" : "Receive"}
         </Button>
       </div>

@@ -80,26 +80,21 @@ class InvoiceService:
             total=total,
         )
 
-    async def list_all(self) -> list[InvoiceListItem]:
-        """Every invoice for the workspace, Cin7 imports and archived ones included."""
-        invoices = (
-            await self.db.execute(
-                select(TaxInvoice)
-                .options(selectinload(TaxInvoice.customer))
-                .order_by(TaxInvoice.invoice_number)
-            )
-        ).scalars()
-        names = await self._staff_names()
+    async def list_by_ids(self, invoice_ids: list[uuid.UUID]) -> list[InvoiceListItem]:
+        """Cin7 imports included, unlike ``list``."""
+        statement = (
+            select(TaxInvoice)
+            .options(selectinload(TaxInvoice.customer))
+            .where(TaxInvoice.id.in_(invoice_ids))
+        )
+        invoices = (await self.db.scalars(statement)).all()
+        names = await self._staff_names(
+            {invoice.sales_staff_id for invoice in invoices if invoice.sales_staff_id}
+        )
         return [self._to_list_item(invoice, names) for invoice in invoices]
 
-    async def get_list_item(self, invoice_id: uuid.UUID) -> InvoiceListItem:
-        invoice = await self.crud.get_by_id(invoice_id)
-        if invoice is None:
-            raise NotFoundError("Invoice not found")
-        return self._to_list_item(invoice, await self._staff_names())
-
     async def summary(self) -> InvoiceSummary:
-        # The statuses of _lifecycle_fields, in SQL. Archived invoices are still owed;
+        # The statuses of lifecycle_fields, in SQL. Archived invoices are still owed;
         # only Cin7 imports carry no balance.
         balance = func.round(TaxInvoice.balance, 2)
         today = shop_today()
@@ -400,8 +395,13 @@ class InvoiceService:
         ]
         return models, preview
 
-    async def _staff_names(self) -> dict[uuid.UUID, str]:
-        return dict((await self.db.execute(select(SalesStaff.id, SalesStaff.name))).tuples().all())
+    async def _staff_names(self, ids: Optional[set[uuid.UUID]] = None) -> dict[uuid.UUID, str]:
+        statement = select(SalesStaff.id, SalesStaff.name)
+        if ids is not None:
+            if not ids:
+                return {}
+            statement = statement.where(SalesStaff.id.in_(ids))
+        return dict((await self.db.execute(statement)).tuples().all())
 
     @staticmethod
     def _to_list_item(
@@ -416,13 +416,13 @@ class InvoiceService:
             issue_date=invoice.issue_date,
             due_date=invoice.due_date,
             subtotal_ex_vat=invoice.subtotal_ex_vat,
-            vat_amount=_response_money(invoice, invoice.vat_amount),
-            total_inc_vat=_response_money(invoice, invoice.total_inc_vat),
+            vat_amount=response_money(invoice, invoice.vat_amount),
+            total_inc_vat=response_money(invoice, invoice.total_inc_vat),
             amount_paid=invoice.amount_paid,
             amount_credited=invoice.amount_credited,
-            balance=_response_money(invoice, invoice.balance),
+            balance=response_money(invoice, invoice.balance),
             payment_status=_payment_status(invoice),
-            **_lifecycle_fields(invoice),
+            **lifecycle_fields(invoice),
             sales_staff_id=invoice.sales_staff_id,
             sales_staff_name=(staff_names or {}).get(invoice.sales_staff_id)
             if invoice.sales_staff_id
@@ -445,13 +445,13 @@ class InvoiceService:
             issue_date=invoice.issue_date,
             due_date=invoice.due_date,
             subtotal_ex_vat=invoice.subtotal_ex_vat,
-            vat_amount=_response_money(invoice, invoice.vat_amount),
-            total_inc_vat=_response_money(invoice, invoice.total_inc_vat),
+            vat_amount=response_money(invoice, invoice.vat_amount),
+            total_inc_vat=response_money(invoice, invoice.total_inc_vat),
             amount_paid=invoice.amount_paid,
             amount_credited=invoice.amount_credited,
-            balance=_response_money(invoice, invoice.balance),
+            balance=response_money(invoice, invoice.balance),
             payment_status=_payment_status(invoice),
-            **_lifecycle_fields(invoice),
+            **lifecycle_fields(invoice),
             note_printed=invoice.note_printed,
             note_internal=invoice.note_internal,
             sales_staff_id=invoice.sales_staff_id,
@@ -471,8 +471,8 @@ class InvoiceService:
                     unit_inc_vat=ex_to_inc(line.unit_ex_vat, invoice.vat_rate),
                     discount_percent=line.discount_percent,
                     ex_vat=line.ex_vat,
-                    inc_vat=_response_money(invoice, line.inc_vat),
-                    vat_amount=_response_money(invoice, line.vat_amount),
+                    inc_vat=response_money(invoice, line.inc_vat),
+                    vat_amount=response_money(invoice, line.vat_amount),
                     sort_order=line.sort_order,
                     sku_id=line.sku_id,
                     price_warning=line.price_warning,
@@ -518,7 +518,7 @@ def payment_status_sql():
     )
 
 
-def _lifecycle_fields(invoice: TaxInvoice) -> dict[str, object]:
+def lifecycle_fields(invoice: TaxInvoice) -> dict[str, object]:
     """Source, settlement status and staff archiving, shared by the list and detail."""
     if invoice.is_archive:
         status = "unknown"
@@ -541,7 +541,7 @@ def _lifecycle_fields(invoice: TaxInvoice) -> dict[str, object]:
     }
 
 
-def _response_money(invoice: TaxInvoice, value: Decimal) -> Decimal:
+def response_money(invoice: TaxInvoice, value: Decimal) -> Decimal:
     # Live operations keep their established cent-valued API contract. Historical
     # source VAT and gross amounts retain all four stored decimal places.
     return value if invoice.is_archive else value.quantize(CENT)

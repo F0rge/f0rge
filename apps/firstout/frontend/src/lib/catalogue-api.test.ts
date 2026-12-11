@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { listSkus, listSkusPage, listSkuUnitCosts, previewSkuPrice } from "./api";
+import { getSkuByBarcode, listCreditNotes, listInventoryLevels, listPicks, listSkuLabels, listSkus, listStocktakes, listSkusPage, listSkuUnitCosts, previewSkuPrice } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -42,6 +42,24 @@ it("keeps supplier, search and category scope aligned for pages, costs and expor
   expect(urls[2].searchParams.has("offset")).toBe(false);
 });
 
+it("requests a bounded SKU label search and the latest active count while preserving full list reads", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json([]));
+  vi.stubGlobal("fetch", fetch);
+
+  await listSkuLabels({ q: "10% & Oak", limit: 25 });
+  await listSkuLabels();
+  await listStocktakes({ status: "in_progress", limit: 1 });
+  await listStocktakes();
+
+  const urls = fetch.mock.calls.map(([url]) => new URL(String(url), "https://fixture.invalid"));
+  expect(urls.map((url) => url.pathname)).toEqual([
+    "/api/v1/skus/labels", "/api/v1/skus/labels", "/api/v1/stocktakes", "/api/v1/stocktakes",
+  ]);
+  expect(urls.map((url) => Object.fromEntries(url.searchParams))).toEqual([
+    { q: "10% & Oak", limit: "25" }, {}, { include_lines: "false", status: "in_progress", limit: "1" }, { include_lines: "false" },
+  ]);
+});
+
 it("sends an explicit cleared tier to the SKU invoice preview", async () => {
   const result = {
     source: "retail_fallback",
@@ -66,4 +84,32 @@ it("sends an explicit cleared tier to the SKU invoice preview", async () => {
     body: '{"classification":"Stockist","quantity":2,"price_changes":{"stockist_ex_vat":null}}',
     signal,
   }));
+});
+
+it("looks up the exact scanned code including archived SKUs and requests only its stock", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json([]));
+  vi.stubGlobal("fetch", fetch);
+
+  await expect(getSkuByBarcode("Fo+1 /A")).resolves.toBeNull();
+  await listInventoryLevels("sku-1");
+
+  const urls = fetch.mock.calls.map(([url]) => new URL(String(url), "https://fixture.invalid"));
+  expect(urls[0].pathname).toBe("/api/v1/skus/options");
+  expect(Object.fromEntries(urls[0].searchParams)).toEqual({ lifecycle: "all", our_barcode: "Fo+1 /A" });
+  expect(urls[1].pathname + urls[1].search).toBe("/api/v1/inventory/levels?sku_id=sku-1");
+});
+
+it("preserves repeated warehouse status exclusions and credit note invoice filters", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json([]));
+  vi.stubGlobal("fetch", fetch);
+
+  await listPicks("sales_order", { excludeStatus: ["cancelled", "staged"] });
+  await listCreditNotes({ invoiceIds: ["inv-1", "inv-2"], limit: 1 });
+
+  const [picks, credits] = fetch.mock.calls.map(([url]) => new URL(String(url), "https://fixture.invalid"));
+  expect(picks.searchParams.get("source_type")).toBe("sales_order");
+  expect(picks.searchParams.getAll("exclude_status")).toEqual(["cancelled", "staged"]);
+  expect(picks.searchParams.has("open_only")).toBe(false);
+  expect(credits.searchParams.getAll("invoice_id")).toEqual(["inv-1", "inv-2"]);
+  expect(credits.searchParams.get("limit")).toBe("1");
 });

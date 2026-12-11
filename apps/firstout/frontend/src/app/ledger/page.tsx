@@ -1,5 +1,6 @@
 "use client";
 
+import { currentForWrite } from "@/lib/query-client";
 import { PageLoading } from "@/components/page-loading";
 
 import {
@@ -32,12 +33,13 @@ import {
   createAccount,
   defaultTaxTreatment,
   formatZarAmount,
-  listAccounts,
+  listAccountOptions,
   listCategoryMaps,
   taxTreatmentLabel,
   updateAccount,
   upsertCategoryMap,
   type Account,
+  type AccountOption,
   type AccountType,
   type CategoryMap,
   type CreateAccountPayload,
@@ -86,11 +88,11 @@ const emptyMapForm: UpsertCategoryMapPayload = {
   count_var_code: "",
 };
 
-function accountOptionLabel(account: Account): string {
+function accountOptionLabel(account: AccountOption): string {
   return `${account.code} — ${account.name}`;
 }
 
-function accountsOfType(accounts: Account[], type: AccountType): Account[] {
+function accountsOfType(accounts: AccountOption[], type: AccountType): AccountOption[] {
   return accounts.filter((account) => account.type === type && !account.is_archived);
 }
 
@@ -117,6 +119,7 @@ function ChartOfAccountsContent() {
   const [editArchived, setEditArchived] = useState(false);
   const [editTax, setEditTax] = useState<TaxTreatment>("none");
   const [mapOpen, setMapOpen] = useState(false);
+  const [originalMap, setOriginalMap] = useState<CategoryMap | null>(null);
   const [mapMode, setMapMode] = useState<"add" | "edit">("add");
   const [mapForm, setMapForm] = useState<UpsertCategoryMapPayload>(emptyMapForm);
   const [saving, setSaving] = useState(false);
@@ -126,17 +129,17 @@ function ChartOfAccountsContent() {
   const ledgerQuery = useQuery({
     queryKey: ["ledger"],
     queryFn: async () => {
-      const [accounts, maps] = await Promise.all([listAccounts(), listCategoryMaps()]);
+      const [accounts, maps] = await Promise.all([listAccountOptions(), listCategoryMaps()]);
       return { accounts, maps };
     },
-    enabled: Boolean(user),
+    enabled: Boolean(user) && (categoryOpen || mapOpen),
   });
   const accounts = useMemo(() => ledgerQuery.data?.accounts ?? [], [ledgerQuery.data]);
   const maps = useMemo(() => ledgerQuery.data?.maps ?? [], [ledgerQuery.data]);
-  const managedCategories = useCategories("active");
+  const managedCategories = useCategories("active", mapOpen);
   // A new posting entry is for a managed category that has none yet.
   const mappableCategories = unmappedCategories(managedCategories.data?.categories ?? [], maps.map((map) => map.category));
-  const loading = ledgerQuery.isPending || ledgerQuery.isFetching;
+  const loading = ledgerQuery.isPending;
   const { error, setError } = usePageError(ledgerQuery.error, "Failed to load ledger.");
   // Category posting also shows on Settings → Categories (each category's sales account).
   const loadLedger = () => Promise.all([
@@ -228,6 +231,7 @@ function ChartOfAccountsContent() {
   function openAddMap() {
     setCategoryOpen(false);
     setError(null);
+    setOriginalMap(null);
     setMapMode("add");
     setMapForm(emptyMapForm);
     setMapOpen(true);
@@ -236,6 +240,7 @@ function ChartOfAccountsContent() {
   function openEditMap(entry: CategoryMap) {
     setCategoryOpen(false);
     setError(null);
+    setOriginalMap(entry);
     setMapMode("edit");
     setMapForm({
       category: entry.category,
@@ -247,7 +252,9 @@ function ChartOfAccountsContent() {
     setMapOpen(true);
   }
 
+  const mapChanged = originalMap ? !maps.includes(originalMap) : maps.some((entry) => entry.category === mapForm.category);
   const mapReady =
+    currentForWrite(ledgerQuery) && !mapChanged &&
     mapForm.category.trim().length > 0 &&
     mapForm.sales_code !== "" &&
     mapForm.cogs_code !== "" &&
@@ -255,6 +262,7 @@ function ChartOfAccountsContent() {
     mapForm.count_var_code !== "";
 
   async function handleSaveMap() {
+    if (!mapReady) return;
     setSaving(true);
     setError(null);
     try {
@@ -265,10 +273,10 @@ function ChartOfAccountsContent() {
         stock_adj_code: mapForm.stock_adj_code,
         count_var_code: mapForm.count_var_code,
       });
+      await loadLedger();
       setMapOpen(false);
       setCategoryOpen(true);
       setMapForm(emptyMapForm);
-      await loadLedger();
       setRefreshKey((value) => value + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save category map.");
@@ -354,7 +362,7 @@ function ChartOfAccountsContent() {
               </p>
             </div>
             {canMutate ? (
-              <Button kind="secondary" onClick={openAddMap}>
+              <Button kind="secondary" disabled={!currentForWrite(ledgerQuery)} onClick={openAddMap}>
                 Add category map
               </Button>
             ) : null}
@@ -408,7 +416,8 @@ function ChartOfAccountsContent() {
                               if (cell.info.header === "actions" && canMutate && entry) {
                                 return (
                                   <TableCell key={cell.id}>
-                                    <Button kind="ghost" size="sm" onClick={() => openEditMap(entry)}>
+                                    {/* The form starts from these codes and saves all four, so it waits for the current ones. */}
+                                    <Button kind="ghost" size="sm" disabled={!currentForWrite(ledgerQuery)} onClick={() => openEditMap(entry)}>
                                       Edit
                                     </Button>
                                   </TableCell>
@@ -561,6 +570,7 @@ function ChartOfAccountsContent() {
       >
         <Stack gap={5}>
           {error && <InlineNotification kind="error" title="Could not save" subtitle={error} hideCloseButton lowContrast />}
+          {mapChanged && currentForWrite(ledgerQuery) && <InlineNotification kind="warning" title="This category posting changed" subtitle="Close the form and reopen the current posting before saving." hideCloseButton lowContrast />}
           {mapMode === "edit" ? (
             <TextInput id="category-map-name" labelText="Category" value={mapForm.category} disabled required />
           ) : (

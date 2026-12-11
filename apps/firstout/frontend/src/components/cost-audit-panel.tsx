@@ -52,8 +52,8 @@ export function CostAuditPanel({ skuOptions = [], pinnedSkuId = null }: CostAudi
     queryFn: () => listCostAudit(activeSkuId),
     enabled: canView && Boolean(activeSkuId),
   });
-  const entries: UnitCostAuditEntry[] = (audit.isError ? undefined : audit.data) ?? [];
-  const loading = audit.isFetching;
+  const entries: UnitCostAuditEntry[] = audit.data ?? [];
+  const loading = audit.isLoading;
   const error = audit.error ? audit.error.message || "Failed to load cost audit" : null;
 
   if (!canView) {
@@ -102,7 +102,7 @@ export function CostAuditPanel({ skuOptions = [], pinnedSkuId = null }: CostAudi
         <InlineNotification kind="error" title="Cost audit" subtitle={error} hideCloseButton />
       ) : null}
       {loading ? <p className="cds--type-body-01">Loading cost history…</p> : null}
-      {!loading && activeSkuId && entries.length === 0 ? (
+      {!error && !loading && activeSkuId && entries.length === 0 ? (
         <InlineNotification
           kind="info"
           title="No audit rows"

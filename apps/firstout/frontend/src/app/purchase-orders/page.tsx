@@ -33,7 +33,7 @@ import {
 } from "@carbon/react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
-import { PageLoading } from "@/components/page-loading";
+import { PageLoading, StaleRows } from "@/components/page-loading";
 import { PurchaseOrderComposer } from "@/components/purchase-orders/composer";
 import {
   SelectedOrder,
@@ -178,7 +178,7 @@ function OrderOverview({
                   <card.icon size={20} />
                 </span>
               </div>
-              {error ? (
+              {error && !counts ? (
                 <p className="cds--type-heading-05">—</p>
               ) : card.value == null ? (
                 <SkeletonText heading width="40%" />
@@ -261,17 +261,17 @@ function PurchaseOrdersWorkspace({ canRaise }: { canRaise: boolean }) {
       }),
     placeholderData: keepPreviousData,
   });
-  const loading = ordersQuery.isFetching;
+  const loading = ordersQuery.isPending;
   const error = ordersQuery.error
     ? ordersQuery.error.message || "Could not load purchase orders."
     : null;
-  const orders: PurchaseOrderListItem[] = (!error && ordersQuery.data?.items) || [];
-  const total = error ? 0 : (ordersQuery.data?.total ?? null);
-  // Keep the chosen order while a page loads; afterwards fall back to the first row.
-  const selectedId =
-    loading || orders.some((order) => order.id === chosenId)
-      ? chosenId
-      : orders[0]?.id || null;
+  const orders: PurchaseOrderListItem[] = ordersQuery.data?.items ?? [];
+  const total = ordersQuery.data?.total ?? null;
+  // Keep the chosen order while the list loads, afterwards fall back to the first row. The
+  // fallback is stored, so a refresh that brings a new first row never swaps the open order.
+  const selectable = ordersQuery.isFetching || orders.some((order) => order.id === chosenId);
+  if (orders.length && (chosenId === null || !selectable)) setSelectedId(orders[0].id);
+  const selectedId = selectable ? chosenId : null;
   const refresh = () => void client.invalidateQueries({ queryKey: ["purchase-orders"] });
   function filter(next: StatusFilter) {
     setStatus(next);
@@ -431,6 +431,7 @@ function PurchaseOrdersWorkspace({ canRaise }: { canRaise: boolean }) {
                 <PageLoading label="Loading purchase order list…" columns={purchaseOrderColumns} size="lg" />
               </div>
             ) : orders.length ? (
+              <StaleRows stale={ordersQuery.isPlaceholderData}>
               <div className={styles.tableScroll}>
                 <Table aria-label="Purchase orders" size="lg">
                   <TableHead>
@@ -489,6 +490,7 @@ function PurchaseOrdersWorkspace({ canRaise }: { canRaise: boolean }) {
                   </TableBody>
                 </Table>
               </div>
+              </StaleRows>
             ) : (
               !error && (
                 <div className={`${styles.empty} ${styles.stack}`}>

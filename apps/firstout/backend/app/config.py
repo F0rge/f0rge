@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Optional
 from urllib.parse import urlsplit
 
 from pydantic import field_validator
@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     aws_secret_access_key: str = ""
     aws_endpoint_url_s3: str = ""
     aws_region: str = "auto"
+    aws_s3_url_style: Optional[Literal["auto", "path", "virtual"]] = None
     default_storage_user_id: str = "firstout"
     ops_commerce_token: str = ""
     ops_commerce_company_id: str = ""

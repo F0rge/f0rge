@@ -45,7 +45,7 @@ export function OverviewSection({ overview }: SkuSectionProps) {
   }
   return (
     <SkuSectionFrame id="overview" overview={overview} summary={sectionSummary("overview", overview)}>
-      {full && <SkuThumb sku={sku} className={styles.bigThumb} />}
+      {full && <SkuThumb sku={sku} size="card" className={styles.bigThumb} />}
       <Facts items={[
         ["Our ref", <code key="r">{sku.our_ref}</code>],
         ["Our barcode", <code key="b">{sku.our_barcode}</code>],

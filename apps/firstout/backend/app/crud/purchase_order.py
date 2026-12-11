@@ -2,16 +2,17 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
-from collections.abc import Collection
 from typing import Optional
 
-from sqlalchemy import func, or_, select, text, tuple_
+from sqlalchemy import Row, Select, any_, bindparam, func, or_, select, text, tuple_
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.models.inventory import LocationStock, SkuStock
 from app.models.location import Location
 from app.models.purchase_order import PoLine, PurchaseOrder, PurchaseOrderStatus
+from app.models.sku import Sku
 from app.models.supplier import Supplier
 from f0rge_db.crud import BaseCRUD
 from f0rge_db.organisation import current_tenant_id
@@ -37,22 +38,12 @@ class PurchaseOrderCRUD(BaseCRUD):
             stmt = stmt.with_for_update().execution_options(populate_existing=True)
         return (await self.db.execute(stmt)).scalar_one_or_none()
 
-    async def list_all(
-        self,
-        *,
-        statuses: Optional[Collection[PurchaseOrderStatus]] = None,
-        include_imported: bool = True,
-    ) -> list[PurchaseOrder]:
-        """Loaded for list items (supplier and lines), newest first like ``list_page``."""
-        stmt = select(PurchaseOrder).options(
-            selectinload(PurchaseOrder.supplier), selectinload(PurchaseOrder.lines)
-        )
-        if statuses is not None:
-            stmt = stmt.where(PurchaseOrder.status.in_(statuses))
-        if not include_imported:
-            stmt = stmt.where(PurchaseOrder.is_archive.is_(False))
+    async def list_by_ids(self, po_ids: list[uuid.UUID]) -> list[PurchaseOrder]:
+        """Loaded for list items (supplier and lines), like ``list_page``."""
         result = await self.db.execute(
-            stmt.order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.po_number.desc())
+            select(PurchaseOrder)
+            .options(selectinload(PurchaseOrder.supplier), selectinload(PurchaseOrder.lines))
+            .where(PurchaseOrder.id.in_(po_ids))
         )
         return list(result.scalars().all())
 
@@ -109,12 +100,36 @@ class PurchaseOrderCRUD(BaseCRUD):
         result = await self.db.execute(stmt)
         return list(result.scalars().unique().all()), total
 
+    async def list_received_sku_lines(self, sku_id: Optional[uuid.UUID] = None) -> list[Row]:
+        """Columns of every SKU line on the orders of ``list_received_dated``, same order."""
+        statement = (
+            select(
+                PoLine.sku_id,
+                Sku.our_ref,
+                Sku.name,
+                Sku.lead_time_days,
+                PurchaseOrder.ordered_at,
+                PurchaseOrder.on_water_at,
+                PurchaseOrder.received_at,
+            )
+            .join(PurchaseOrder, PurchaseOrder.id == PoLine.po_id)
+            .join(Sku, Sku.id == PoLine.sku_id)
+            .where(
+                PurchaseOrder.status == PurchaseOrderStatus.RECEIVED,
+                PurchaseOrder.ordered_at.isnot(None),
+                PurchaseOrder.received_at.isnot(None),
+            )
+            .order_by(PurchaseOrder.received_at, PurchaseOrder.po_number)
+        )
+        if sku_id is not None:
+            statement = statement.where(PoLine.sku_id == sku_id)
+        return list((await self.db.execute(statement)).all())
+
     async def list_received_dated(self) -> list[PurchaseOrder]:
         result = await self.db.execute(
             select(PurchaseOrder)
             .options(
                 selectinload(PurchaseOrder.supplier),
-                selectinload(PurchaseOrder.lines).selectinload(PoLine.sku),
             )
             .where(
                 PurchaseOrder.status == PurchaseOrderStatus.RECEIVED,
@@ -269,11 +284,26 @@ class LocationStockCRUD(BaseCRUD):
         )
         return list(result.unique().scalars().all())
 
-    async def on_hand_locations_by_sku_id(
-        self, sku_ids: Optional[list[uuid.UUID]] = None
-    ) -> dict[uuid.UUID, list[tuple[uuid.UUID, str, Decimal]]]:
-        if sku_ids == []:
-            return {}
+    async def list_levels(self, sku_id: Optional[uuid.UUID] = None) -> list[Row]:
+        """Columns of every row above zero, a SKU's rows together, locations in the code point
+        order ``InventoryService.list`` sorts them in."""
+        stmt = (
+            select(
+                LocationStock.sku_id,
+                LocationStock.location_id,
+                Location.name.label("location_name"),
+                LocationStock.on_hand,
+                LocationStock.unit_cost_zar,
+            )
+            .join(Location, Location.id == LocationStock.location_id)
+            .where(LocationStock.team_id == current_tenant_id(), LocationStock.on_hand > 0)
+            .order_by(LocationStock.sku_id, Location.name.collate("C"))
+        )
+        if sku_id is not None:
+            stmt = stmt.where(LocationStock.sku_id == sku_id)
+        return list((await self.db.execute(stmt)).all())
+
+    def _positive_location_stock(self, sku_ids: Optional[list[uuid.UUID]]) -> Select:
         team_id = current_tenant_id()
         statement = (
             select(LocationStock.sku_id, Location.id, Location.name, LocationStock.on_hand)
@@ -283,10 +313,28 @@ class LocationStockCRUD(BaseCRUD):
                 Location.team_id == team_id,
                 LocationStock.on_hand > 0,
             )
-            .order_by(Location.name, Location.id)
         )
         if sku_ids is not None:
             statement = statement.where(LocationStock.sku_id.in_(sku_ids))
+        return statement
+
+    async def catalogue_on_hand(
+        self, sku_ids: Optional[list[uuid.UUID]] = None
+    ) -> dict[uuid.UUID, Decimal]:
+        if sku_ids == []:
+            return {}
+        statement = self._positive_location_stock(sku_ids).with_only_columns(
+            LocationStock.sku_id, func.sum(LocationStock.on_hand)
+        )
+        rows = await self.db.execute(statement.group_by(LocationStock.sku_id))
+        return dict(rows.all())
+
+    async def on_hand_locations_by_sku_id(
+        self, sku_ids: Optional[list[uuid.UUID]] = None
+    ) -> dict[uuid.UUID, list[tuple[uuid.UUID, str, Decimal]]]:
+        if sku_ids == []:
+            return {}
+        statement = self._positive_location_stock(sku_ids).order_by(Location.name, Location.id)
         result = await self.db.execute(statement)
         grouped: dict[uuid.UUID, list[tuple[uuid.UUID, str, Decimal]]] = {}
         for sku_id, location_id, location_name, on_hand in result:
@@ -304,7 +352,8 @@ class LocationStockCRUD(BaseCRUD):
                 LocationStock.on_hand,
                 LocationStock.unit_cost_zar,
             ).where(
-                LocationStock.sku_id.in_(sku_ids),
+                LocationStock.sku_id
+                == any_(bindparam("sku_ids", sku_ids, type_=ARRAY(UUID(as_uuid=True)))),
                 LocationStock.on_hand > 0,
             )
         )

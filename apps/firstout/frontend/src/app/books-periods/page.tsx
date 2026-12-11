@@ -3,6 +3,7 @@
 
 import { calendarIsoDate, formatDate, localIsoDate } from "@/lib/dates";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
+import { currentForWrite, getCurrentQueryData } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import {
@@ -79,17 +80,22 @@ export default function BooksPeriodsPage() {
   const [reopenReason, setReopenReason] = useState("");
   const [reopening, setReopening] = useState(false);
   const client = useQueryClient();
+  const periodsKey = ["books-periods"];
   const periodsQuery = useQuery({
-    queryKey: ["books-periods"],
+    queryKey: periodsKey,
     queryFn: async () =>
       [...(await listBooksPeriods())].sort((a, b) => a.period_from.localeCompare(b.period_from)),
     enabled: Boolean(user),
   });
   const periods = useMemo(() => periodsQuery.data ?? [], [periodsQuery.data]);
-  const loading = periodsQuery.isPending || periodsQuery.isFetching;
+  const current = currentForWrite(periodsQuery);
+  const loading = periodsQuery.isPending;
   const { error, setError } = usePageError(periodsQuery.error, "Failed to load books periods.");
-  const setPeriods = (update: (current: BooksPeriod[]) => BooksPeriod[]) =>
+  const setPeriods = (update: (current: BooksPeriod[]) => BooksPeriod[]) => {
     client.setQueryData<BooksPeriod[]>(["books-periods"], (current = []) => update(current));
+    // Restarts a load still in flight from before this change, which would undo it.
+    void client.invalidateQueries({ queryKey: ["books-periods"] });
+  };
 
   const periodById = useMemo(
     () => Object.fromEntries(periods.map((period) => [period.id, period])),
@@ -135,8 +141,9 @@ export default function BooksPeriodsPage() {
   }
 
   async function handleLock(period: BooksPeriod) {
-    if (period.status === "locked") {
-      return;
+    const latest = getCurrentQueryData<BooksPeriod[]>(client, periodsKey)?.find(({ id }) => id === period.id);
+    if (!latest || latest.status !== "open" || latest.updated_at !== period.updated_at) {
+      throw new Error("The books period is no longer current. Wait for it to reload and review it before locking.");
     }
     setLockingId(period.id);
     setError(null);
@@ -151,7 +158,7 @@ export default function BooksPeriodsPage() {
   }
 
   async function handleReopen() {
-    if (!reopenPeriod || !reopenReason.trim()) {
+    if (!current || !reopenPeriod || !periods.some((p) => p.id === reopenPeriod.id && p.status === "locked") || !reopenReason.trim()) {
       return;
     }
     setReopening(true);
@@ -262,7 +269,7 @@ export default function BooksPeriodsPage() {
                                     <Button
                                       kind="primary"
                                       size="sm"
-                                      disabled={lockingId === period.id}
+                                      disabled={!current || lockingId === period.id}
                                       onClick={(event) => confirm(event.currentTarget, {
                                         heading: "Lock books period?",
                                         description: `Block posting to the ledger, purchase order receipts, and transfer dispatches and receipts dated ${period.period_from} to ${period.period_to}. An administrator can reopen the period.`,
@@ -276,6 +283,7 @@ export default function BooksPeriodsPage() {
                                   {canReopen && period.status === "locked" ? (
                                     <Button
                                       kind="danger--tertiary"
+                                      disabled={!current}
                                       size="sm"
                                       onClick={() => {
                                         setReopenReason("");
@@ -307,7 +315,7 @@ export default function BooksPeriodsPage() {
         modalHeading="Reopen period"
         primaryButtonText={reopening ? "Reopening…" : "Reopen"}
         secondaryButtonText="Cancel"
-        primaryButtonDisabled={reopening || !reopenReason.trim()}
+        primaryButtonDisabled={!current || reopening || !reopenReason.trim()}
         onRequestClose={() => setReopenPeriod(null)}
         onRequestSubmit={() => void handleReopen()}
       >

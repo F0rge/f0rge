@@ -251,6 +251,8 @@ async def test_median_10_20_100_via_reports(
     sku_line = next(row for row in sku_resp.json()["lines"] if row["sku_id"] == sku_id)
     assert sku_line["n"] == 3
     assert sku_line["median_days"] == 20
+    one = await owner_client.get("/api/v1/reports/sku-lead-times", params={"sku_id": sku_id})
+    assert one.json() == {"lines": [sku_line]}
 
 
 async def test_median_last_3_uses_newest_three(

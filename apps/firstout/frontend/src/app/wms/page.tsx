@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
+import { currentForWrite, getCurrentQueryData, isAccessDenied } from "@/lib/query-client";
 import { LoadingField, LoadingRegion } from "@/components/page-loading";
 import {
   Button,
@@ -13,7 +14,8 @@ import {
   Switch,
   TextInput,
 } from "@carbon/react";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { BinSelect, LocationBinFields } from "@/components/bin-select";
 import { WmsLocationBar } from "@/components/wms-location-bar";
@@ -32,15 +34,11 @@ import {
   createTransfer,
   dispatchTransfer,
   downloadTransferPdf,
-  getDelivery,
-  getSettings,
-  getStocktake,
+  getSkuByBarcode,
   getPurchaseOrder,
   isActiveLocation,
-  listInventory,
-  listLocations,
+  listInventoryLevels,
   listPurchaseOrders,
-  listSkus,
   listStocktakes,
   listTransfers,
   loadDelivery,
@@ -52,12 +50,9 @@ import {
   receivePurchaseOrder,
   receiveTransfer,
   startStocktake,
-  type Delivery,
-  type InventorySku,
+  type DeliveryListItem,
   type Location,
-  type PurchaseOrder,
   type PurchaseOrderListItem,
-  type Sku,
   type Stocktake,
   type StocktakeLine,
   type Transfer,
@@ -67,6 +62,9 @@ import type { PickDocument } from "@/lib/picks";
 import { optionalMovementBinId } from "@/lib/bin-helpers";
 import { formatExpectedCartons } from "@/lib/carton-helpers";
 import { useAuth } from "@/lib/auth";
+import { usePageError } from "@/hooks/use-page-error";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { queryKeys, referenceQueries } from "@/lib/queries";
 import { formatQuantity, isQuantity, QUANTITY_STEP, quantityError } from "@/lib/quantity";
 import {
   getWmsMobileViewportServerSnapshot,
@@ -87,13 +85,23 @@ const TAB_INDEX: Record<WmsTab, number> = {
 };
 
 const INDEX_TAB: WmsTab[] = ["receive", "count", "transfer", "pick", "pack", "deliver"];
+const stocktakeKey = ["stocktakes", "in-progress"] as const;
 
-function findSkuByBarcode(skus: Sku[], barcode: string): Sku | undefined {
-  const trimmed = barcode.trim();
-  if (!trimmed) {
-    return undefined;
-  }
-  return skus.find((sku) => sku.our_barcode === trimmed);
+function useScannedSku(barcode: string) {
+  const code = barcode.trim();
+  const settled = useDebouncedValue(code);
+  const queryKey = [...queryKeys.skus, "barcode", settled];
+  const lookup = useQuery({
+    queryKey,
+    queryFn: () => getSkuByBarcode(settled),
+    enabled: Boolean(settled) && settled === code,
+  });
+  return {
+    queryKey,
+    current: settled === code && currentForWrite(lookup),
+    sku: settled === code ? lookup.data : undefined,
+    error: settled === code ? lookup.error : null,
+  };
 }
 
 function parsePositiveInt(value: string): number | null {
@@ -158,71 +166,57 @@ const loadingFieldsByTab: Record<WmsTab, readonly string[]> = {
 
 function WmsMobileConsole() {
   const { user } = useAuth();
+  const signedIn = Boolean(user);
   const canRecv = canReceive(user);
   const canXfer = canTransfer(user);
   const canPick = canMutatePicks(user);
   const canDlv = canMutateDeliveries(user);
 
+  const client = useQueryClient();
   const [tab, setTab] = useState<WmsTab>("receive");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-
-  const [locations, setLocations] = useState<Location[]>([]);
-  const [orders, setOrders] = useState<PurchaseOrderListItem[]>([]);
-  const [skus, setSkus] = useState<Sku[]>([]);
-  const [inventory, setInventory] = useState<InventorySku[]>([]);
-  const [stocktake, setStocktake] = useState<Stocktake | null>(null);
-  const [teamReceiveDefaultId, setTeamReceiveDefaultId] = useState<string | null>(null);
-
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [locationData, orderData, skuData, inventoryData, stocktakeSummaries, settingsData] =
-        await Promise.all([
-          listLocations(),
-          listPurchaseOrders({ limit: 100 }),
-          listSkus({ lifecycle: "all" }),
-          listInventory(),
-          listStocktakes(),
-          getSettings(),
-        ]);
-      setLocations(locationData.filter(isActiveLocation));
-      setTeamReceiveDefaultId(settingsData.default_receive_location_id);
-      setOrders(orderData.items);
-      setSkus(skuData);
-      setInventory(inventoryData);
-      const activeSummary = stocktakeSummaries.find(
-        (entry) => entry.status === "in_progress",
-      );
-      if (activeSummary) {
-        setStocktake(await getStocktake(activeSummary.id));
-      } else {
-        setStocktake(null);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load warehouse data.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (user) {
-      void loadData();
-    }
-  }, [user, loadData]);
-
-  const landedOrders = useMemo(
-    () => orders.filter((entry) => !entry.is_archive && entry.status === "landed"),
-    [orders],
-  );
-
-  const inventoryBySku = useMemo(
-    () => new Map(inventory.map((entry) => [entry.sku_id, entry])),
-    [inventory],
-  );
+  const locationsQuery = useQuery({ ...referenceQueries.locations, enabled: signedIn });
+  const settings = useQuery({ ...referenceQueries.settings, enabled: signedIn });
+  const orders = useQuery({
+    queryKey: ["purchase-orders", "landed"],
+    queryFn: () => listPurchaseOrders({ status: "landed", limit: 100 }),
+    enabled: signedIn && tab === "receive" && canRecv,
+  });
+  const count = useQuery({
+    queryKey: stocktakeKey,
+    queryFn: async () => (await listStocktakes({ status: "in_progress", limit: 1 }))[0] ?? null,
+    enabled: signedIn && tab === "count" && canRecv,
+  });
+  const picks = useQuery({
+    queryKey: [...queryKeys.picks, "wms", "open-sales-orders"],
+    queryFn: () => listPicks("sales_order", { excludeStatus: ["cancelled", "staged"] }),
+    enabled: signedIn && tab === "pick",
+  });
+  const pack = useQuery({
+    queryKey: ["deliveries", "wms", "draft"],
+    queryFn: async () => (await listDeliveries({ status: "draft", limit: 50 })).items,
+    enabled: signedIn && tab === "pack",
+  });
+  const deliver = useQuery({
+    queryKey: ["deliveries", "wms", "packed-and-loaded"],
+    queryFn: async () => {
+      const [packed, loaded] = await Promise.all([
+        listDeliveries({ status: "packed", limit: 50 }),
+        listDeliveries({ status: "loaded", limit: 50 }),
+      ]);
+      return [...packed.items, ...loaded.items];
+    },
+    enabled: signedIn && tab === "deliver",
+  });
+  const required = [locationsQuery, settings, orders, count, picks, pack, deliver].filter((query) => query.isEnabled);
+  const current = signedIn && required.every(currentForWrite);
+  const denied = required.some((query) => isAccessDenied(query.error));
+  const retry = () => Promise.all(required.filter((query) => !currentForWrite(query)).map((query) => query.refetch()));
+  const loading = required.some((query) => query.isLoading);
+  const failure = required.find((query) => query.error)?.error ?? null;
+  const { error, setError } = usePageError(failure, "Failed to load warehouse data.");
+  const locations = useMemo(() => locationsQuery.data?.filter(isActiveLocation) ?? [], [locationsQuery.data]);
+  const landedOrders = orders.data?.items.filter((entry) => !entry.is_archive) ?? [];
 
   function clearFeedback() {
     setError(null);
@@ -231,12 +225,12 @@ function WmsMobileConsole() {
 
   const { floor, locationId, setLocationId } = useWmsFloorLocation(
     locations,
-    teamReceiveDefaultId,
+    settings.data?.default_receive_location_id,
   );
 
   return (
     <div className="firstout-wms">
-      {floor ? (
+      {floor && !denied ? (
         <WmsLocationBar floor={floor} locationId={locationId} onChange={setLocationId} />
       ) : null}
 
@@ -250,7 +244,7 @@ function WmsMobileConsole() {
             </p>
           </div>
 
-          {success ? (
+          {success && !denied ? (
             <InlineNotification
               kind="success"
               title="Done"
@@ -261,61 +255,64 @@ function WmsMobileConsole() {
           ) : null}
 
           {error ? (
-            <InlineNotification
-              kind="error"
-              title="Error"
-              subtitle={error}
-              onCloseButtonClick={() => setError(null)}
-              lowContrast
-            />
+            <>
+              <InlineNotification
+                kind="error"
+                title="Error"
+                subtitle={error}
+                onCloseButtonClick={() => setError(null)}
+                lowContrast
+              />
+              {!current && !loading && <Button kind="ghost" size="sm" onClick={() => void retry()}>Retry</Button>}
+            </>
           ) : null}
 
-          {loading ? (
-            <LoadingRegion label={`Loading warehouse ${tab}…`}>
-              <Stack gap={5}>
-                {loadingFieldsByTab[tab].map((field) => <LoadingField key={field} label={field} />)}
-                <LoadingField width="8rem" height="3rem" />
-              </Stack>
-            </LoadingRegion>
-          ) : tab === "receive" ? (
-            <ReceiveTab
-              canMutate={canRecv}
-              locationId={locationId}
-              landedOrders={landedOrders}
-              locations={locations}
-              skus={skus}
-              onError={setError}
-              onSuccess={setSuccess}
-              onReceived={loadData}
-            />
-          ) : tab === "count" ? (
-            <CountTab
-              canMutate={canRecv}
-              floorLocationId={locationId}
-              stocktake={stocktake}
-              onError={setError}
-              onSuccess={setSuccess}
-              onStocktakeChange={setStocktake}
-              onReload={loadData}
-            />
-          ) : tab === "transfer" ? (
-            <TransferTab
-              canMutate={canXfer}
-              floorLocationId={locationId}
-              locations={locations}
-              skus={skus}
-              inventoryBySku={inventoryBySku}
-              onError={setError}
-              onSuccess={setSuccess}
-              onTransferred={loadData}
-            />
-          ) : tab === "pick" ? (
-            <PickTab canMutate={canPick} skus={skus} onError={setError} onSuccess={setSuccess} />
-          ) : tab === "pack" ? (
-            <PackTab canMutate={canDlv} skus={skus} onError={setError} onSuccess={setSuccess} />
-          ) : (
-            <DeliverTab canMutate={canDlv} onError={setError} onSuccess={setSuccess} />
-          )}
+          <fieldset disabled={!current} aria-label="Warehouse actions" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+            {denied || !signedIn ? null : loading ? (
+              <LoadingRegion label={`Loading warehouse ${tab}…`}>
+                <Stack gap={5}>
+                  {loadingFieldsByTab[tab].map((field) => <LoadingField key={field} label={field} />)}
+                  <LoadingField width="8rem" height="3rem" />
+                </Stack>
+              </LoadingRegion>
+            ) : tab === "receive" ? (
+              <ReceiveTab
+                canMutate={canRecv}
+                locationId={locationId}
+                landedOrders={landedOrders}
+                locations={locations}
+                onError={setError}
+                onSuccess={setSuccess}
+                onReceived={async () => { await orders.refetch(); }}
+              />
+            ) : tab === "count" ? (
+              <CountTab
+                key={count.data?.id ?? "new"}
+                canMutate={canRecv}
+                floorLocationId={locationId}
+                stocktake={count.data ?? null}
+                onError={setError}
+                onSuccess={setSuccess}
+                onStocktakeChange={(value) => client.setQueryData(stocktakeKey, value)}
+                onReload={async () => { await count.refetch(); }}
+              />
+            ) : tab === "transfer" ? (
+              <TransferTab
+                canMutate={canXfer}
+                floorLocationId={locationId}
+                locations={locations}
+                onError={setError}
+                onSuccess={setSuccess}
+                onTransferred={() => client.invalidateQueries({ queryKey: queryKeys.inventory })}
+              />
+            ) : tab === "pick" ? (
+              <PickTab picks={picks.data ?? []} reload={picks.refetch} canMutate={current && canPick} onError={setError} onSuccess={setSuccess} />
+            ) : tab === "pack" ? (
+              <PackTab deliveries={pack.data ?? []} reload={pack.refetch} canMutate={current && canDlv} onError={setError} onSuccess={setSuccess} />
+            ) : (
+              <DeliverTab deliveries={deliver.data ?? []} reload={deliver.refetch} canMutate={current && canDlv} onError={setError} onSuccess={setSuccess} />
+            )}
+          </fieldset>
         </Stack>
       </div>
 
@@ -346,7 +343,6 @@ type ReceiveTabProps = {
   locationId: string;
   locations: Location[];
   landedOrders: PurchaseOrderListItem[];
-  skus: Sku[];
   onError: (message: string) => void;
   onSuccess: (message: string) => void;
   onReceived: () => Promise<void>;
@@ -357,7 +353,6 @@ function ReceiveTab({
   locationId,
   locations,
   landedOrders,
-  skus,
   onError,
   onSuccess,
   onReceived,
@@ -366,43 +361,24 @@ function ReceiveTab({
   const [binId, setBinId] = useState("");
   const [barcode, setBarcode] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [selectedPoDetail, setSelectedPoDetail] = useState<PurchaseOrder | null>(null);
-  const { activeBins, defaultBinId } = useLocationBins(locationId);
+  const order = useQuery({
+    queryKey: ["purchase-orders", "detail", poId],
+    queryFn: () => getPurchaseOrder(poId),
+    enabled: Boolean(poId),
+  });
+  const selectedPoDetail = order.data;
+  const { activeBins, defaultBinId, current: binsCurrent } = useLocationBins(locationId);
 
   useEffect(() => {
     setBinId(defaultBinId);
   }, [locationId, defaultBinId]);
 
-  useEffect(() => {
-    if (!poId) {
-      setSelectedPoDetail(null);
-      return;
-    }
-    let cancelled = false;
-    void getPurchaseOrder(poId)
-      .then((po) => {
-        if (!cancelled) {
-          setSelectedPoDetail(po);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setSelectedPoDetail(null);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [poId]);
-
   const selectedPoSummary = landedOrders.find((entry) => entry.id === poId);
-  const matchedSku = findSkuByBarcode(skus, barcode);
-  const poLine =
-    matchedSku && selectedPoDetail
-      ? selectedPoDetail.lines.find((line) => line.sku_id === matchedSku.id)
-      : undefined;
+  const poLine = selectedPoDetail?.lines.find((line) => line.our_barcode && line.our_barcode === barcode.trim());
+  const lookup = useScannedSku(poLine ? "" : barcode);
+  const matchedSku = poLine ?? lookup.sku;
 
-  const formValid = Boolean(selectedPoSummary && !selectedPoSummary.is_archive && locationId);
+  const formValid = currentForWrite(order) && selectedPoDetail?.status === "landed" && (!binId || binsCurrent) && Boolean(selectedPoSummary && !selectedPoSummary.is_archive && locationId);
 
   if (!canMutate) {
     return (
@@ -483,8 +459,9 @@ function ReceiveTab({
           />
         ))}
       </Select>
+      {order.error && <InlineNotification kind="error" title="Could not load purchase order" subtitle={order.error.message} hideCloseButton lowContrast />}
       {selectedPoDetail ? (
-        <p className="cds--type-body-01">{formatExpectedCartons(selectedPoDetail, skus)}</p>
+        <p className="cds--type-body-01">{formatExpectedCartons(selectedPoDetail)}</p>
       ) : null}
       {landedOrders.length === 0 ? (
         <InlineNotification
@@ -522,7 +499,8 @@ function ReceiveTab({
           lowContrast
         />
       ) : null}
-      {barcode.trim() && !matchedSku ? (
+      {lookup.error && <InlineNotification kind="error" title="Barcode lookup failed" subtitle={lookup.error.message} hideCloseButton lowContrast />}
+      {barcode.trim() && lookup.sku === null && !matchedSku ? (
         <InlineNotification
           kind="warning"
           title="Unknown barcode"
@@ -562,6 +540,7 @@ function CountTab({
   onStocktakeChange,
   onReload,
 }: CountTabProps) {
+  const client = useQueryClient();
   const { confirm, confirmation } = useActionConfirmation();
   const [starting, setStarting] = useState(false);
   const [barcode, setBarcode] = useState("");
@@ -651,12 +630,6 @@ function CountTab({
         counted_qty: numericCountQty,
       });
       setActiveLine(updated);
-      onStocktakeChange({
-        ...stocktake,
-        lines: stocktake.lines.map((entry) =>
-          entry.id === updated.id ? updated : entry,
-        ),
-      });
       onSuccess(`Counted ${updated.our_ref}: ${formatQuantity(numericCountQty)}`);
     } catch (err) {
       onError(err instanceof Error ? err.message : "Failed to save count.");
@@ -668,6 +641,9 @@ function CountTab({
   async function handleComplete() {
     if (!stocktake) {
       return;
+    }
+    if (getCurrentQueryData<Stocktake | null>(client, stocktakeKey)?.id !== stocktake.id) {
+      throw new Error("The stocktake has changed or is still refreshing. Check the stocktake and try again.");
     }
     setCompleting(true);
     onError("");
@@ -782,8 +758,6 @@ type TransferTabProps = {
   canMutate: boolean;
   floorLocationId: string;
   locations: Location[];
-  skus: Sku[];
-  inventoryBySku: Map<string, InventorySku>;
   onError: (message: string) => void;
   onSuccess: (message: string) => void;
   onTransferred: () => Promise<void>;
@@ -802,15 +776,13 @@ function TransferTab({
   canMutate,
   floorLocationId,
   locations,
-  skus,
-  inventoryBySku,
   onError,
   onSuccess,
   onTransferred,
 }: TransferTabProps) {
+  const client = useQueryClient();
   const { confirm, confirmation } = useActionConfirmation();
   const [barcode, setBarcode] = useState("");
-  const [skuId, setSkuId] = useState("");
   const [fromLocationId, setFromLocationId] = useState(floorLocationId);
   const [toLocationId, setToLocationId] = useState("");
   const [fromBinId, setFromBinId] = useState("");
@@ -819,16 +791,28 @@ function TransferTab({
   const [submitting, setSubmitting] = useState<"draft" | "dispatch" | null>(null);
   const [lastDraft, setLastDraft] = useState<Transfer | null>(null);
   const [inboundDestId, setInboundDestId] = useState(floorLocationId);
-  const [inbound, setInbound] = useState<Transfer[]>([]);
+  const inboundKey = ["transfers", "wms", "in-transit", inboundDestId];
+  const inboundQuery = useQuery({
+    queryKey: inboundKey,
+    queryFn: () => listTransfers({ status: "in_transit", to_location_id: inboundDestId }),
+    enabled: canMutate && Boolean(inboundDestId),
+  });
+  const inbound = inboundQuery.data ?? [];
   const [inboundBusyId, setInboundBusyId] = useState<string | null>(null);
-  const { activeBins: fromBins, defaultBinId: fromDefaultBinId } =
+  const { activeBins: fromBins, defaultBinId: fromDefaultBinId, current: fromBinsCurrent } =
     useLocationBins(fromLocationId);
-  const { activeBins: toBins, defaultBinId: toDefaultBinId } = useLocationBins(toLocationId);
+  const { activeBins: toBins, defaultBinId: toDefaultBinId, current: toBinsCurrent } = useLocationBins(toLocationId);
 
-  const matchedSku = findSkuByBarcode(skus, barcode);
-  const resolvedSkuId = skuId || matchedSku?.id || "";
-  const selectedSku = skus.find((entry) => entry.id === resolvedSkuId);
-  const skuInventory = resolvedSkuId ? inventoryBySku.get(resolvedSkuId) : undefined;
+  const lookup = useScannedSku(barcode);
+  const selectedSku = lookup.sku;
+  const resolvedSkuId = selectedSku?.id;
+  const levelsKey = [...queryKeys.inventory, "levels", resolvedSkuId];
+  const levels = useQuery({
+    queryKey: levelsKey,
+    queryFn: () => listInventoryLevels(resolvedSkuId!),
+    enabled: Boolean(resolvedSkuId),
+  });
+  const skuInventory = levels.data?.[0];
   const sourceOnHand =
     skuInventory?.locations.find((loc) => loc.location_id === fromLocationId)?.on_hand ?? 0;
 
@@ -838,17 +822,10 @@ function TransferTab({
   const numericQty = qty.trim() === "" ? "" : Number(qty);
   const qtyError = quantityError(numericQty);
   const formValid =
-    Boolean(fromLocationId && toLocationId && resolvedSkuId) &&
+    Boolean(fromLocationId && toLocationId && resolvedSkuId) && lookup.current && currentForWrite(levels) &&
+    (!fromBinId || fromBinsCurrent) && (!toBinId || toBinsCurrent) &&
     isQuantity(numericQty) &&
     numericQty <= sourceOnHand;
-
-  const loadInbound = useCallback(async (destId: string) => {
-    if (!destId) {
-      setInbound([]);
-      return;
-    }
-    setInbound(await listTransfers({ status: "in_transit", to_location_id: destId }));
-  }, []);
 
   useEffect(() => {
     if (floorLocationId) {
@@ -856,12 +833,6 @@ function TransferTab({
       setInboundDestId(floorLocationId);
     }
   }, [floorLocationId]);
-
-  useEffect(() => {
-    void loadInbound(inboundDestId).catch((err: unknown) => {
-      onError(err instanceof Error ? err.message : "Failed to load inbound transfers.");
-    });
-  }, [inboundDestId, loadInbound, onError]);
 
   if (!canMutate) {
     return (
@@ -875,16 +846,8 @@ function TransferTab({
     );
   }
 
-  function handleBarcodeChange(value: string) {
-    setBarcode(value);
-    const sku = findSkuByBarcode(skus, value);
-    if (sku) {
-      setSkuId(sku.id);
-    }
-  }
-
   function draftPayload() {
-    if (!formValid || !isQuantity(numericQty)) {
+    if (!formValid || !resolvedSkuId || !isQuantity(numericQty)) {
       return null;
     }
     return {
@@ -903,7 +866,6 @@ function TransferTab({
 
   function resetLine() {
     setBarcode("");
-    setSkuId("");
     setQty("1");
   }
 
@@ -950,6 +912,12 @@ function TransferTab({
         onError("");
         try {
           if (!draft && payload) {
+            if (
+              getCurrentQueryData(client, lookup.queryKey) !== selectedSku ||
+              getCurrentQueryData(client, levelsKey) !== levels.data
+            ) {
+              throw new Error("The source stock has changed or is still refreshing. Check the quantity and try again.");
+            }
             draft = await createTransfer(payload);
             setLastDraft(draft);
           }
@@ -962,7 +930,7 @@ function TransferTab({
           resetLine();
           try {
             await onTransferred();
-            await loadInbound(inboundDestId);
+            if (inboundDestId) await inboundQuery.refetch({ throwOnError: true });
           } catch (err) {
             onError(err instanceof Error ? err.message : "Could not refresh transfers.");
           }
@@ -974,14 +942,17 @@ function TransferTab({
   }
 
   async function handleInboundReceive(entry: Transfer) {
+    const currentEntry = getCurrentQueryData<Transfer[]>(client, inboundKey)?.find((item) => item.id === entry.id);
+    if (currentEntry !== entry) {
+      throw new Error("The transfer has changed or is still refreshing. Check the transfer and try again.");
+    }
     setInboundBusyId(entry.id);
     onError("");
     try {
       const received = await receiveTransfer(entry.id, fullQtyReceivePayload(entry));
       onSuccess(`${received.transfer_number} received. Destination stock updated.`);
       try {
-        await loadInbound(inboundDestId);
-        await onTransferred();
+        await Promise.all([inboundQuery.refetch({ throwOnError: true }), onTransferred()]);
       } catch (err) {
         onError(err instanceof Error ? err.message : "Could not refresh transfers.");
       }
@@ -1012,9 +983,10 @@ function TransferTab({
         placeholder="Scan or type our barcode"
         helperText="Scan the piece being moved, then set quantity and destination."
         value={barcode}
-        onChange={handleBarcodeChange}
+        onChange={setBarcode}
       />
-      {barcode.trim() && !matchedSku ? (
+      {(lookup.error || levels.error) && <InlineNotification kind="error" title="Stock lookup failed" subtitle={(lookup.error ?? levels.error)?.message} hideCloseButton lowContrast />}
+      {barcode.trim() && lookup.sku === null ? (
         <InlineNotification
           kind="warning"
           title="Unknown barcode"
@@ -1141,6 +1113,10 @@ function TransferTab({
           <SelectItem key={entry.id} value={entry.id} text={entry.name} />
         ))}
       </Select>
+      {inboundQuery.error && <>
+        <InlineNotification kind="error" title="Could not load inbound transfers" subtitle={inboundQuery.error.message} hideCloseButton lowContrast />
+        <Button kind="ghost" size="sm" onClick={() => void inboundQuery.refetch()}>Retry</Button>
+      </>}
       {inboundDestId && inbound.length === 0 ? (
         <p className="cds--type-body-01">No inbound transfers in transit to this location.</p>
       ) : null}
@@ -1158,7 +1134,7 @@ function TransferTab({
             <p className="cds--type-label-01 firstout-muted-text">{summary || "No lines"}</p>
             <Button
               size="sm"
-              disabled={busy}
+              disabled={busy || !currentForWrite(inboundQuery)}
               onClick={(event) => confirm(event.currentTarget, {
                 heading: `Receive ${entry.transfer_number}?`,
                 description: `Receive all dispatched quantities into ${entry.to_location_name} and close the transfer.`,
@@ -1185,6 +1161,7 @@ function TransferTab({
 }
 
 type FulfillmentTabProps = {
+  reload: () => Promise<unknown>;
   canMutate: boolean;
   onError: (message: string) => void;
   onSuccess: (message: string) => void;
@@ -1192,48 +1169,33 @@ type FulfillmentTabProps = {
 
 function PickTab({
   canMutate,
-  skus,
   onError,
   onSuccess,
-}: FulfillmentTabProps & { skus: Sku[] }) {
-  const [picks, setPicks] = useState<PickDocument[]>([]);
+  picks,
+  reload,
+}: FulfillmentTabProps & { picks: PickDocument[] }) {
   const [barcode, setBarcode] = useState("");
   const [submitting, setSubmitting] = useState(false);
-
-  const reload = useCallback(async () => {
-    setPicks(await listPicks("sales_order"));
-  }, []);
-
-  useEffect(() => {
-    void reload().catch((err) =>
-      onError(err instanceof Error ? err.message : "Failed to load picks."),
-    );
-  }, [onError, reload]);
-
-  const openPicks = picks.filter(
-    (entry) => entry.status !== "cancelled" && entry.status !== "staged",
-  );
 
   async function advancePick(code: string) {
     if (!canMutate) {
       onError("You cannot mutate picks.");
       return;
     }
-    const sku = findSkuByBarcode(skus, code);
-    if (!sku) {
-      onError("Unknown barcode.");
-      return;
-    }
-    const pick = openPicks.find(
-      (entry) =>
-        entry.sku_id === sku.id || entry.lines.some((line) => line.sku_id === sku.id),
-    );
-    if (!pick) {
-      onError("No open sales-order pick for that SKU.");
-      return;
-    }
     setSubmitting(true);
     try {
+      const sku = await getSkuByBarcode(code.trim());
+      if (!sku) {
+        onError("Unknown barcode.");
+        return;
+      }
+      const pick = picks.find((entry) =>
+        entry.sku_id === sku.id || entry.lines.some((line) => line.sku_id === sku.id),
+      );
+      if (!pick) {
+        onError("No open sales-order pick for that SKU.");
+        return;
+      }
       if (pick.status === "draft") {
         const confirmed = await confirmPick(pick.id, pick.needs_confirm);
         onSuccess(`Confirmed ${confirmed.pick_number}. Scan again to stage.`);
@@ -1262,10 +1224,10 @@ function PickTab({
         onSubmit={(code) => void advancePick(code)}
         disabled={!canMutate || submitting}
       />
-      {openPicks.length === 0 ? (
+      {picks.length === 0 ? (
         <p className="cds--type-body-01">No open sales-order picks.</p>
       ) : (
-        openPicks.map((pick) => (
+        picks.map((pick) => (
           <div key={pick.id} className="firstout-wms-line-card">
             <strong>{pick.pick_number}</strong>
             <p className="cds--type-body-01">
@@ -1281,45 +1243,36 @@ function PickTab({
 
 function PackTab({
   canMutate,
-  skus,
   onError,
   onSuccess,
-}: FulfillmentTabProps & { skus: Sku[] }) {
-  const [deliveries, setDeliveries] = useState<Delivery[]>([]);
+  deliveries,
+  reload,
+}: FulfillmentTabProps & { deliveries: DeliveryListItem[] }) {
   const [barcode, setBarcode] = useState("");
   const [cartonCount, setCartonCount] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const reload = useCallback(async () => {
-    const page = await listDeliveries({ status: "draft", limit: 50 });
-    const details = await Promise.all(page.items.map((item) => getDelivery(item.id)));
-    setDeliveries(details);
-  }, []);
-
-  useEffect(() => {
-    void reload().catch((err) =>
-      onError(err instanceof Error ? err.message : "Failed to load deliveries."),
-    );
-  }, [onError, reload]);
-
-  async function packFromScan(code: string) {
+  async function packFromScan(input: string) {
+    const code = input.trim();
+    if (!code) return;
     if (!canMutate) {
       onError("You cannot pack deliveries.");
       return;
     }
-    const sku = findSkuByBarcode(skus, code);
-    const match = sku
-      ? deliveries.find((entry) => entry.lines.some((line) => line.sku_id === sku.id))
-      : deliveries.find((entry) =>
-          entry.lines.some((line) => line.description.toLowerCase().includes(code.trim().toLowerCase())),
-        );
-    if (!match) {
-      onError("No draft delivery line for that scan.");
-      return;
-    }
-    const cartons = parsePositiveInt(cartonCount);
     setSubmitting(true);
     try {
+      const sku = await getSkuByBarcode(code);
+      const matches = await listDeliveries({
+        status: "draft", limit: 50,
+        ...(sku ? { line_sku_id: sku.id } : { line_description: code }),
+      });
+      const ids = new Set(matches.items.map((item) => item.id));
+      const match = deliveries.find((item) => ids.has(item.id));
+      if (!match) {
+        onError("No draft delivery line for that scan.");
+        return;
+      }
+      const cartons = parsePositiveInt(cartonCount);
       await packDelivery(match.id, cartons ?? undefined);
       onSuccess(`Packed ${match.delivery_number}.`);
       setBarcode("");
@@ -1354,7 +1307,7 @@ function PackTab({
           <div key={entry.id} className="firstout-wms-line-card">
             <strong>{entry.delivery_number}</strong>
             <p className="cds--type-body-01">
-              {entry.customer_name} · {entry.lines.length} lines
+              {entry.customer_name} · {entry.line_count} lines
             </p>
           </div>
         ))
@@ -1364,28 +1317,10 @@ function PackTab({
   );
 }
 
-function DeliverTab({ canMutate, onError, onSuccess }: FulfillmentTabProps) {
-  const [deliveries, setDeliveries] = useState<Delivery[]>([]);
+function DeliverTab({ canMutate, onError, onSuccess, deliveries, reload }: FulfillmentTabProps & { deliveries: DeliveryListItem[] }) {
   const [tracking, setTracking] = useState("");
   const [carrier, setCarrier] = useState("");
   const [submitting, setSubmitting] = useState<string | null>(null);
-
-  const reload = useCallback(async () => {
-    const [packed, loaded] = await Promise.all([
-      listDeliveries({ status: "packed", limit: 50 }),
-      listDeliveries({ status: "loaded", limit: 50 }),
-    ]);
-    const details = await Promise.all(
-      [...packed.items, ...loaded.items].map((item) => getDelivery(item.id)),
-    );
-    setDeliveries(details);
-  }, []);
-
-  useEffect(() => {
-    void reload().catch((err) =>
-      onError(err instanceof Error ? err.message : "Failed to load deliveries."),
-    );
-  }, [onError, reload]);
 
   async function handleLoad(id: string) {
     if (!canMutate) {
@@ -1458,7 +1393,7 @@ function DeliverTab({ canMutate, onError, onSuccess }: FulfillmentTabProps) {
             {entry.status === "packed" ? (
               <Button
                 size="sm"
-                disabled={submitting !== null}
+                disabled={!canMutate || submitting !== null}
                 onClick={() => void handleLoad(entry.id)}
               >
                 {submitting === entry.id ? "Loading…" : "Load"}
@@ -1466,7 +1401,7 @@ function DeliverTab({ canMutate, onError, onSuccess }: FulfillmentTabProps) {
             ) : (
               <Button
                 size="sm"
-                disabled={submitting !== null}
+                disabled={!canMutate || submitting !== null}
                 onClick={() => void handleComplete(entry.id)}
               >
                 {submitting === entry.id ? "Saving…" : "Mark delivered"}

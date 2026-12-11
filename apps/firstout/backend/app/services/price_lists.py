@@ -4,6 +4,7 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
+from sqlalchemy import Row
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,6 +15,7 @@ from app.schemas.price_list import (
     PriceListCreate,
     PriceListItemResponse,
     PriceListItemUpsert,
+    PriceListOption,
     PriceListResponse,
     PriceListUpdate,
 )
@@ -29,13 +31,13 @@ class PriceListService:
         self.sku_crud = SkuCRUD(db)
 
     async def list(self, archived: Optional[bool] = False) -> list[PriceListResponse]:
-        rows = [
-            row
-            for row in await self.crud.list_all()
-            if archived is None or row.is_archived == archived
-        ]
-        costs = await self._costs_for(rows)
-        return [self._to_response(row, costs) for row in rows]
+        return await self._to_responses(await self.crud.list_all(archived))
+
+    async def list_options(self) -> list[PriceListOption]:
+        return [PriceListOption(**row._mapping) for row in await self.crud.list_options()]
+
+    async def list_by_ids(self, ids: list[uuid.UUID]) -> list[PriceListResponse]:
+        return await self._to_responses(await self.crud.list_by_ids(ids))
 
     async def set_archived(self, price_list_id: uuid.UUID, is_archived: bool) -> PriceListResponse:
         row = await self.crud.get_by_id(price_list_id, for_update=True)
@@ -44,9 +46,7 @@ class PriceListService:
         return await self.get(price_list_id)
 
     async def get(self, price_list_id: uuid.UUID) -> PriceListResponse:
-        row = await self.crud.get_by_id(price_list_id)
-        costs = await self._costs_for([row])
-        return self._to_response(row, costs)
+        return (await self._to_responses([await self.crud.get_by_id(price_list_id)]))[0]
 
     async def create(self, data: PriceListCreate) -> PriceListResponse:
         existing = await self.crud.get_by_name(data.name)
@@ -122,23 +122,28 @@ class PriceListService:
             await self.db.delete(item)
         return await self.get(price_list_id)
 
-    async def _costs_for(self, rows: list[PriceList]) -> dict[uuid.UUID, Optional[Decimal]]:
-        sku_ids = [item.sku_id for row in rows for item in row.items]
-        return await average_costs_by_sku_id(self.db, sku_ids)
+    async def _to_responses(self, rows: list[PriceList]) -> list[PriceListResponse]:
+        if not rows:
+            return []
+        items = await self.crud.items_by_list_id([row.id for row in rows])
+        sku_ids = [item.sku_id for prices in items.values() for item in prices]
+        costs = await average_costs_by_sku_id(self.db, sku_ids)
+        return [self._to_response(row, items.get(row.id, []), costs) for row in rows]
 
     def _to_response(
         self,
         row: PriceList,
+        price_rows: list[Row],
         costs: dict[uuid.UUID, Optional[Decimal]],
     ) -> PriceListResponse:
         items = [
             PriceListItemResponse(
                 sku_id=item.sku_id,
-                our_ref=item.sku.our_ref,
+                our_ref=item.our_ref,
                 unit_ex_vat=item.unit_ex_vat,
                 below_average_cost=is_below_average_cost(item.unit_ex_vat, costs.get(item.sku_id)),
             )
-            for item in row.items
+            for item in price_rows
         ]
         return PriceListResponse(
             id=row.id,

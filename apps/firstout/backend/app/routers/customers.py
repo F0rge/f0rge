@@ -18,11 +18,12 @@ from app.schemas.customer_crm import (
     CustomerCrmResponse,
     CustomerCrmUpdate,
     CustomerDuplicateMatch,
+    CustomerOption,
     DraftRepriceResponse,
 )
 from app.schemas.customer_portal import PortalMeResponse, PortalUserCreate
 from app.schemas.customer_portal import PortalInvitationCreate
-from app.schemas.party_archive import PartyArchiveCounts, PartyArchiveUpdate
+from app.schemas.party_archive import PartyArchiveCounts, PartyArchiveUpdate, get_archive_filter
 from app.services.portal_identity import PortalIdentityService
 from app.dependencies.customer_portal import get_portal_identity_service
 from app.services.customer_portal import CustomerPortalService
@@ -45,6 +46,15 @@ async def list_customers(
     return await service.list(
         overdue=overdue, active_layby=active_layby, on_hold=on_hold, q=q, archived=archived
     )
+
+
+@customers_router.get("/options", response_model=list[CustomerOption])
+async def list_customer_options(
+    archived: Optional[bool] = Depends(get_archive_filter),
+    _: uuid.UUID = Depends(get_current_user_id),
+    service: CustomersCrmService = Depends(get_customers_crm_service),
+):
+    return await service.list_options(archived)
 
 
 @customers_router.get("/archive-counts", response_model=PartyArchiveCounts)

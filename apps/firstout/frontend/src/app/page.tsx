@@ -150,8 +150,8 @@ export default function HomePage() {
   const { user } = useAuth();
   const summaryQuery = useQuery({ queryKey: ["home-summary"], queryFn: getHomeSummary });
   const summary: HomeSummary | null = summaryQuery.data ?? null;
-  const loading = summaryQuery.isPending || summaryQuery.isFetching;
-  const error = !loading && summaryQuery.error
+  const loading = summaryQuery.isPending;
+  const error = !summaryQuery.isFetching && summaryQuery.error
     ? summaryQuery.error instanceof ApiError ? summaryQuery.error.message : "Failed to load home summary"
     : null;
   const canViewCost = canViewCostAudit(user);

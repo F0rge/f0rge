@@ -1,5 +1,6 @@
 "use client";
 
+import { currentForWrite } from "@/lib/query-client";
 import {
   Add,
   Archive,
@@ -105,6 +106,7 @@ function WorkspaceContent<T extends { id: string }>({
 }: RecordWorkspaceProps<T>) {
   const workspace = useWorkspace(adapter, refreshKey);
   const { query, result, items } = workspace;
+  const current = currentForWrite(result);
   const activeId = openRecord?.activeId;
   const active = openRecord
     ? items.find((item) => item.id === activeId)
@@ -149,7 +151,7 @@ function WorkspaceContent<T extends { id: string }>({
     items.length > 0 && items.every((item) => workspace.isChecked(item.id));
   const somePageChecked = items.some((item) => workspace.isChecked(item.id));
   const start = (action: WorkspaceActionDefinition, single = false) => {
-    if (result.isFetching) return;
+    if (!current) return;
     if (!bulkAvailable) {
       setNotice("Bulk actions unavailable. Contact your administrator.");
       return;
@@ -268,7 +270,7 @@ function WorkspaceContent<T extends { id: string }>({
                 <SkeletonText width="6rem" aria-hidden="true" />
               ) : (
                 <p role="status" aria-live="polite">
-                  {result.error ? "Records unavailable" : `${result.data?.total ?? 0} ${plural}${query.q || query.filters.length ? " match your filters" : ""}`}
+                  {!result.data ? "Records unavailable" : `${result.data.total} ${plural}${query.q || query.filters.length ? " match your filters" : ""}`}
                 </p>
               )}
             </div>
@@ -319,6 +321,7 @@ function WorkspaceContent<T extends { id: string }>({
                     kind="ghost"
                     size="sm"
                     renderIcon={Edit}
+                    disabled={!current}
                     onClick={() => start({ key: "edit", label: "Edit" })}
                   >
                     Edit
@@ -331,7 +334,7 @@ function WorkspaceContent<T extends { id: string }>({
                       key={action.key}
                       kind="ghost"
                       size="sm"
-                      disabled={result.isFetching}
+                      disabled={!current}
                       onClick={() => start(action)}
                     >
                       {action.label}
@@ -377,7 +380,7 @@ function WorkspaceContent<T extends { id: string }>({
                           id={`${adapter.resource}-select-page`}
                           labelText="Select records on this page"
                           hideLabel
-                          disabled={(!bulkAvailable && !renderSelectionActions) || result.isFetching}
+                          disabled={(!bulkAvailable && !renderSelectionActions) || !current}
                           checked={allPageChecked}
                           indeterminate={somePageChecked && !allPageChecked}
                           onChange={(_, { checked }) =>
@@ -467,7 +470,7 @@ function WorkspaceContent<T extends { id: string }>({
                             labelText={`Select ${adapter.getTitle(item)}`}
                             hideLabel
                             disabled={
-                              (!bulkAvailable && !renderSelectionActions) || result.isFetching || !workspace.canSelect(item.id)
+                              (!bulkAvailable && !renderSelectionActions) || !current || !workspace.canSelect(item.id)
                             }
                             checked={workspace.isChecked(item.id)}
                             onChange={(_, { checked }) =>
@@ -644,7 +647,7 @@ function WorkspaceContent<T extends { id: string }>({
                 </div>
               </div>
               <div className={styles.detailBody}>
-                {renderDetails?.(active, { reload: workspace.reload, archived })}
+                {renderDetails?.(active, { reload: workspace.reload, archived, current })}
               </div>
               <div className={styles.inspectorActions}>
                 {actions
@@ -654,7 +657,7 @@ function WorkspaceContent<T extends { id: string }>({
                       key={action.key}
                       kind={action.danger ? "danger--tertiary" : "tertiary"}
                       size="sm"
-                      disabled={!bulkAvailable || result.isFetching}
+                      disabled={!bulkAvailable || !current}
                       renderIcon={
                         action.key === "archive" ? Archive : undefined
                       }
@@ -668,6 +671,7 @@ function WorkspaceContent<T extends { id: string }>({
                     <Button
                       size="sm"
                       renderIcon={Edit}
+                      disabled={!current}
                       onClick={() => onEdit(active)}
                     >
                       Edit {adapter.singular}
@@ -701,16 +705,16 @@ function WorkspaceContent<T extends { id: string }>({
           modalLabel={adapter.getSubtitle?.(active)}
           onRequestClose={() => workspace.focus()}
         >
-          {renderDetails?.(active, { reload: workspace.reload, archived })}
+          {renderDetails?.(active, { reload: workspace.reload, archived, current })}
           <div className={styles.modalDetailActions}>
             {actions.filter((action) => action.key !== "edit" && (!adapter.canEdit || adapter.canEdit(active))).map((action) => (
               <Button key={action.key} size="sm" kind={action.danger ? "danger--tertiary" : "tertiary"}
-                disabled={!bulkAvailable || result.isFetching} onClick={() => start(action, true)}>
+                disabled={!bulkAvailable || !current} onClick={() => start(action, true)}>
                 {action.label}
               </Button>
             ))}
             {onEdit && (adapter.canEdit ? adapter.canEdit(active) : !archived) && (
-              <Button size="sm" renderIcon={Edit} onClick={() => { workspace.focus(); onEdit(active); }}>
+              <Button size="sm" renderIcon={Edit} disabled={!current} onClick={() => { workspace.focus(); onEdit(active); }}>
                 Edit {adapter.singular}
               </Button>
             )}
@@ -722,6 +726,7 @@ function WorkspaceContent<T extends { id: string }>({
           key={JSON.stringify(operation)}
           resource={adapter.resource}
           operation={operation}
+          disabled={!current}
           fields={adapter.bulkFields ?? []}
           onClose={() => setOperation(null)}
           onComplete={(message) => {

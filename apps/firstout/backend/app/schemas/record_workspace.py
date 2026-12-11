@@ -78,6 +78,19 @@ class WorkspaceStockLocation(BaseModel):
     on_hand: WorkspaceStockQuantity
 
 
+class WorkspaceCatalogueRow(BaseModel):
+    id: uuid.UUID
+    name: str
+    our_ref: str
+    category: Optional[str]
+    subcategory: Optional[str]
+    preferred_supplier_name: Optional[str]
+    is_kit: bool
+    retail_inc_vat: Optional[Decimal]
+    on_hand: WorkspaceStockQuantity
+    photo_version: Optional[str]
+
+
 class WorkspaceSkuRow(SkuResponse):
     on_hand: WorkspaceStockQuantity
     # Same definition as the SKU overview's stock.held (crud/sku_stock_figures.py).
@@ -89,6 +102,12 @@ class WorkspaceSkuRow(SkuResponse):
     # The reorder list's stock condition (crud/reorder.py), whatever do_not_reorder says.
     below_reorder_min: bool
     stock_locations: list[WorkspaceStockLocation]
+
+
+class WorkspacePriceListRow(PriceListResponse):
+    """Price lists include their items by default. Summary queries return the count alone."""
+
+    item_count: int
 
 
 # Warehouse rows: the list endpoints' own response models plus values derived from them, so a
@@ -110,6 +129,20 @@ class WorkspaceTransferRow(TransferResponse):
         return self.status.value in {"received", "cancelled"}
 
 
+def pick_item_label(
+    number: str, kit_ref: Optional[str], kit_name: Optional[str], lines: list[tuple[str, str]]
+) -> str:
+    """What a pick is for: its kit, or its first line (ref, name) and how many more."""
+    if kit_ref:
+        return f"{kit_ref} — {kit_name}"
+    if not lines:
+        return number
+    # A non-kit sales-order pick has one line; a till-invoice pick may have several.
+    ref, name = min(lines, key=lambda line: line[0])
+    more = f" +{len(lines) - 1} more" if len(lines) > 1 else ""
+    return f"{ref} — {name}{more}"
+
+
 class WorkspacePickRow(PickResponse):
     @computed_field
     @property
@@ -120,14 +153,12 @@ class WorkspacePickRow(PickResponse):
     @computed_field
     @property
     def item_label(self) -> str:
-        if self.kit_sku_our_ref:
-            return f"{self.kit_sku_our_ref} — {self.kit_sku_name}"
-        if not self.lines:
-            return self.number
-        # A non-kit sales-order pick has one line; a till-invoice pick may have several.
-        first = min(self.lines, key=lambda line: line.sku_our_ref)
-        more = f" +{len(self.lines) - 1} more" if len(self.lines) > 1 else ""
-        return f"{first.sku_our_ref} — {first.sku_name}{more}"
+        return pick_item_label(
+            self.number,
+            self.kit_sku_our_ref,
+            self.kit_sku_name,
+            [(line.sku_our_ref, line.sku_name) for line in self.lines],
+        )
 
 
 class WorkspaceDeliveryRow(DeliveryListItem):
@@ -155,9 +186,10 @@ class WorkspaceInboundOrderRow(PurchaseOrderListItem):
 
 WorkspaceRow = Union[
     WorkspaceSkuRow,
+    WorkspaceCatalogueRow,
     CustomerCrmResponse,
     SupplierResponse,
-    PriceListResponse,
+    WorkspacePriceListRow,
     LocationResponse,
     UserResponse,
     RoleResponse,
@@ -197,6 +229,16 @@ class WorkspaceQuery(BaseModel):
     sort: Optional[WorkspaceSort] = None
     limit: int = Field(default=25, ge=1, le=100)
     offset: int = Field(default=0, ge=0)
+    projection: Optional[Literal["catalogue"]] = Field(
+        default=None, description="For SKUs, opt into the staff catalogue's compact row."
+    )
+    # ponytail: True keeps a frontend that reads ``items`` from this row correct, at the old cost;
+    # drop the flag and the items once none is left.
+    include_items: bool = Field(
+        default=True,
+        description="For price lists, set to false to return an empty items array and the item count. "
+        "GET /price-lists/{id} returns the prices.",
+    )
 
 
 class WorkspaceCounts(BaseModel):

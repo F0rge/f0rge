@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+from typing import Literal, Optional
+
 from pydantic import BaseModel, ConfigDict, Field
+
+
+def get_archive_filter(archived: Literal["false", "true", "all"] = "false") -> Optional[bool]:
+    return None if archived == "all" else archived == "true"
 
 
 class PartyArchiveUpdate(BaseModel):

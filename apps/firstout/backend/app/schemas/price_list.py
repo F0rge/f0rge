@@ -25,6 +25,14 @@ class PriceListResponse(BaseModel):
     updated_at: datetime.datetime
 
 
+class PriceListOption(BaseModel):
+    """An active list without its prices: enough to pick or name it."""
+
+    id: uuid.UUID
+    name: str
+    till_require_listed_price: bool
+
+
 class PriceListCreate(BaseModel):
     name: str = Field(min_length=1)
     till_require_listed_price: bool = False

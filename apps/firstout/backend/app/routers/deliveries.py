@@ -29,10 +29,14 @@ deliveries_router = APIRouter(prefix="/api/v1/deliveries", tags=["deliveries"])
 async def list_deliveries(
     params: PageParams = Depends(get_page_params),
     status: Optional[DeliveryStatus] = None,
+    line_sku_id: Optional[uuid.UUID] = None,
+    line_description: Optional[str] = None,
     _: uuid.UUID = Depends(get_current_user_id),
     service: DeliveriesService = Depends(get_deliveries_service),
 ):
-    return await service.list(params, status=status)
+    return await service.list(
+        params, status=status, line_sku_id=line_sku_id, line_description=line_description
+    )
 
 
 @deliveries_router.post(
