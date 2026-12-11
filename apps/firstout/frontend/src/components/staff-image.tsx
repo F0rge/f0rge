@@ -2,7 +2,7 @@
 import { useEffect, useState, type ImgHTMLAttributes } from "react";
 import { staffFetch } from "@/lib/staff-fetch";
 
-/** Protected media uses the same fresh organisation token as JSON requests. */
+/** Protected media uses the same organisation token as JSON requests. */
 export function StaffImage({src, alt, ...props}: Omit<ImgHTMLAttributes<HTMLImageElement>, "src"> & {src: string}) {
   const [image, setImage] = useState<{source: string; url: string} | null>(null);
   useEffect(() => {

@@ -59,7 +59,7 @@ function ClerkSession({ children }: { children: ReactNode }) {
   );
   useEffect(() => {
     if (!isLoaded) return;
-    setStaffTokenGetter(() => getToken({ skipCache: true }));
+    setStaffTokenGetter(getToken);
     return () => setStaffTokenGetter(null);
   }, [isLoaded, getToken]);
   if (!ready || !isLoaded)
