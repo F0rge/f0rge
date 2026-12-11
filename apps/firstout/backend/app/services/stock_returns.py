@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
@@ -11,9 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.crud.credit_note import CreditNoteCRUD
 from app.crud.location import LocationCRUD
 from app.crud.purchase_order import LocationStockCRUD
+from app.crud.sku import SkuCRUD
+from app.crud.sku_bom_line import SkuBomLineCRUD
 from app.crud.stock_return import StockReturnCRUD
 from app.crud.tax_invoice import TaxInvoiceCRUD
 from app.models.journal import JournalDocumentType
+from app.models.pick import Pick, PickSourceType
 from app.models.stock_return import (
     StockReturn,
     StockReturnDisposition,
@@ -30,6 +34,7 @@ from app.schemas.stock_return import (
     StockReturnListItem,
     StockReturnResponse,
 )
+from app.services.archive_documents import assert_operational_document
 from app.services.category_posting import CategoryPostingService
 from app.services.chart_of_accounts import CODE_INVENTORY, LedgerPostingService
 from app.services.credit_notes import CreditNoteService
@@ -37,9 +42,17 @@ from app.services.stock_movements import StockCost, StockMovementService
 from app.services.stocktakes import StocktakeService
 from app.services.till_invoice_pick import TillInvoicePick
 from app.services.vat import CENT
-from app.services.archive_documents import assert_operational_document
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
+
+
+@dataclass(frozen=True)
+class RestockMovement:
+    sku_id: uuid.UUID
+    qty: Decimal
+    unit_cost_zar: Decimal
+    cogs_code: str
+    cogs_zar: Decimal
 
 
 class StockReturnsService:
@@ -93,9 +106,9 @@ class StockReturnsService:
 
         invoice_lines_by_id = {line.id: line for line in invoice.lines}
         self._validate_lines(data.lines, invoice_lines_by_id)
-        line_models = self._build_line_models(data.lines, invoice_lines_by_id)
+        line_models = await self._build_line_models(data.lines, invoice_lines_by_id)
         if data.disposition == StockReturnDisposition.RESTOCK:
-            self._restockable_lines(line_models, invoice_lines_by_id)
+            await self._restock_movements(line_models, invoice_lines_by_id, data.location_id)
 
         stock_return = StockReturn(
             return_number="",
@@ -139,9 +152,11 @@ class StockReturnsService:
             )
             invoice_lines_by_id = {line.id: line for line in invoice.lines}
             self._validate_lines(stock_return.lines, invoice_lines_by_id)
-            restock_lines: list[StockReturnLine] = []
+            movements: list[RestockMovement] = []
             if stock_return.disposition == StockReturnDisposition.RESTOCK:
-                restock_lines = self._restockable_lines(stock_return.lines, invoice_lines_by_id)
+                movements = await self._restock_movements(
+                    stock_return.lines, invoice_lines_by_id, stock_return.location_id
+                )
                 await self.stocktakes.assert_location_unlocked(stock_return.location_id)
             subtotal, vat_amount, total_inc, sales_splits = self._compute_credit_amounts(
                 stock_return.lines,
@@ -158,36 +173,21 @@ class StockReturnsService:
             stock_return.credit_note_id = credit_note.id
             stock_return.status = StockReturnStatus.COMPLETED
 
-            if restock_lines:
+            if movements:
                 total_cogs = Decimal(0)
                 cogs_parts: list[tuple[str, Decimal, Decimal]] = []
-                for line in restock_lines:
-                    invoice_line = invoice_lines_by_id[line.invoice_line_id]
-                    sku_id = invoice_line.sku_id
-                    assert sku_id is not None
-                    # Back on the shelf at the cost the sale booked; sales without one (older,
-                    # kits, part-picked lines) keep the old rule, the location's current average.
-                    unit_cost = invoice_line.unit_cost_zar
-                    if unit_cost is None:
-                        loc_stock = await self.location_stock_crud.get_by_sku_and_location(
-                            sku_id,
-                            stock_return.location_id,
-                        )
-                        unit_cost = loc_stock.unit_cost_zar if loc_stock is not None else None
-                    restocked = StockCost(Decimal(line.qty), unit_cost)
-                    line_cogs = restocked.total_zar
+                for movement in sorted(movements, key=lambda row: row.sku_id):
                     await self.stock_movements.apply_incoming_qty(
-                        sku_id=sku_id,
+                        sku_id=movement.sku_id,
                         location_id=stock_return.location_id,
-                        qty=line.qty,
-                        unit_cost_zar=unit_cost,
+                        qty=movement.qty,
+                        unit_cost_zar=movement.unit_cost_zar,
                         user_id=user_id,
                         source=UnitCostAuditSource.RETURN,
                         note=f"Return {stock_return.return_number} restock",
                     )
-                    total_cogs += line_cogs
-                    cogs_code = await self.category_posting.cogs_code_for_sku(line.sku)
-                    cogs_parts.append((cogs_code, Decimal(0), line_cogs))
+                    total_cogs += movement.cogs_zar
+                    cogs_parts.append((movement.cogs_code, Decimal(0), movement.cogs_zar))
 
                 if total_cogs > 0:
                     await self.posting.post(
@@ -255,15 +255,19 @@ class StockReturnsService:
             if line.qty > invoice_line.qty:
                 raise ValidationError("Return quantity exceeds invoice line quantity")
 
-    @staticmethod
-    def _build_line_models(
+    async def _build_line_models(
+        self,
         lines: list[StockReturnLineCreate],
         invoice_lines_by_id: dict[uuid.UUID, InvoiceLine],
     ) -> list[StockReturnLine]:
         models: list[StockReturnLine] = []
         for line in lines:
             invoice_line = invoice_lines_by_id[line.invoice_line_id]
-            sku_id = invoice_line.sku_id if invoice_line.sku_id is not None else line.sku_id
+            sku_id = invoice_line.sku_id
+            if sku_id is None and line.sku_id is not None:
+                if await SkuCRUD(self.db).get_by_id(line.sku_id) is None:
+                    raise NotFoundError("SKU not found")
+                sku_id = line.sku_id
 
             models.append(
                 StockReturnLine(
@@ -275,22 +279,110 @@ class StockReturnsService:
 
         return models
 
-    @staticmethod
-    def _restockable_lines(
+    async def _restock_movements(
+        self,
         lines: list[StockReturnLine],
         invoice_lines_by_id: dict[uuid.UUID, InvoiceLine],
-    ) -> list[StockReturnLine]:
-        restockable = []
+        location_id: uuid.UUID,
+    ) -> list[RestockMovement]:
+        movements: list[RestockMovement] = []
         for line in lines:
             invoice_line = invoice_lines_by_id[line.invoice_line_id]
             if invoice_line.till_no_stock_required:
                 continue
-            if invoice_line.sku_id is None:
+            sku_id = invoice_line.sku_id
+            if sku_id is None:
                 raise ValidationError("Restock is only available for till sales")
-            restockable.append(line)
-        if not restockable:
+            if invoice_line.kit_fulfillment is not None:
+                movements.extend(self._kit_restock_movements(invoice_line, line.qty))
+                continue
+            unit_cost = invoice_line.unit_cost_zar
+            if unit_cost is None:
+                unit_cost = await self._legacy_restock_cost(invoice_line, sku_id, location_id)
+            qty = Decimal(line.qty)
+            movements.append(
+                RestockMovement(
+                    sku_id,
+                    qty,
+                    unit_cost,
+                    await self.category_posting.cogs_code_for_sku(line.sku),
+                    StockCost(qty, unit_cost).total_zar,
+                )
+            )
+        if not movements:
             raise ValidationError("Non-stock till services cannot be restocked. Select Write off.")
-        return restockable
+        return movements
+
+    async def _legacy_restock_cost(
+        self, invoice_line: InvoiceLine, sku_id: uuid.UUID, location_id: uuid.UUID
+    ) -> Decimal:
+        # A current recipe can flag a likely historical kit, but cannot supply its components.
+        has_bom = await SkuBomLineCRUD(self.db).parent_ids_with_bom([sku_id])
+        kit_pick_id = await self.db.scalar(
+            select(Pick.id)
+            .where(
+                Pick.invoice_id == invoice_line.invoice_id,
+                Pick.source_type == PickSourceType.TILL,
+                Pick.kit_sku_id == sku_id,
+            )
+            .limit(1)
+        )
+        if has_bom or kit_pick_id is not None:
+            raise ValidationError(
+                "This kit's original stock movements are unavailable. Select Write off to credit it."
+            )
+
+        # Older and part-picked ordinary stock lines still use the destination's average cost.
+        loc_stock = await self.location_stock_crud.get_by_sku_and_location(sku_id, location_id)
+        if loc_stock is None or loc_stock.unit_cost_zar is None:
+            raise ValidationError(
+                "Original stock cost is unavailable for this line. Select Write off to credit it."
+            )
+        return loc_stock.unit_cost_zar
+
+    @staticmethod
+    def _kit_restock_movements(invoice_line: InvoiceLine, return_qty: int) -> list[RestockMovement]:
+        fulfillment = invoice_line.kit_fulfillment
+        assert fulfillment is not None
+        components = fulfillment["components"]
+        totals: dict[str, int] = {}
+        for component in components:
+            sku_id = component["sku_id"]
+            totals[sku_id] = totals.get(sku_id, 0) + component["qty"]
+
+        remaining: dict[str, int] = {}
+        for sku_id, sold_qty in totals.items():
+            qty, remainder = divmod(sold_qty * return_qty, invoice_line.qty)
+            if remainder:
+                raise ValidationError(
+                    "This kit quantity would return part of a component. "
+                    "Change the return quantity or select Write off."
+                )
+            remaining[sku_id] = qty
+
+        movements = []
+        for component in components:
+            sku_id = component["sku_id"]
+            sold_qty = component["qty"]
+            qty = min(remaining[sku_id], sold_qty)
+            if not qty:
+                continue
+            remaining[sku_id] -= qty
+            # The invoice permits one credit note. Take whole units in recorded withdrawal
+            # order, using the original cents for a whole lot and prorating a partial lot.
+            cogs = (Decimal(component["total_zar"]) * qty / sold_qty).quantize(
+                CENT, rounding=ROUND_HALF_UP
+            )
+            movements.append(
+                RestockMovement(
+                    uuid.UUID(sku_id),
+                    Decimal(qty),
+                    Decimal(component["unit_cost_zar"]),
+                    fulfillment["cogs_account_code"],
+                    cogs,
+                )
+            )
+        return movements
 
     @staticmethod
     def _compute_credit_amounts(
