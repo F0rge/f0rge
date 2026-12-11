@@ -21,8 +21,8 @@ Policy status `Accepted` means the decision was agreed. It does not mean the sof
 - **Category:** Delivery
 - **Decision:** Each Artifact is built once, in CI, and released by its commit tag; CD never builds. A Release contains all of an App's Artifacts from one commit. Artifacts are public unless a build needs a secret. A rollback puts each service back on the Artifact it ran before; it does not rebuild.
 - **Amendment (20 November 2026):** Leo requested release by commit tag instead of digest, and public Artifacts. This replaces digest pull-back, release manifests and provenance checks.
-- **Implementation:** For each affected App, the image job in `ci.yml` runs after the language jobs pass and builds every deployable Project, through the `image` Nx target (`.github/scripts/image.mjs`) (AMD64 for Railway, ARM64 for the Pi), starts each image, with a throwaway database when the Project needs one, and expects its health endpoint to answer. Pull requests build and check without pushing. `main` pushes `ghcr.io/f0rge/<nx project>:<commit sha>`.
-- **Gate and limit:** A commit tag can in principle be overwritten; only `main` CI pushes. The manual path fails unless the Artifact exists for every Project of the App at that commit.
+- **Implementation:** For each affected App, the image job in `ci.yml` runs alongside the language jobs and builds every deployable Project, through the `image` Nx target (`.github/scripts/image.mjs`) (AMD64 for Railway, ARM64 for the Pi), starts each image, with a throwaway database when the Project needs one, and expects its health endpoint to answer. Pull requests build and check without pushing. `main` pushes `ghcr.io/f0rge/<nx project>:<commit sha>`.
+- **Gate and limit:** A commit tag can in principle be overwritten; only `main` CI pushes. It pushes without waiting for the tests, so an Artifact can exist for a commit whose tests failed; the automatic Release needs `merge-gate`, the manual path does not check it. The manual path fails unless the Artifact exists for every Project of the App at that commit.
 - **Approved exception:** None.
 
 ## P-047

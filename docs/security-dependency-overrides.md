@@ -1,6 +1,7 @@
 # CI security dependency overrides
 
 The root production audit gate remains `npm audit --omit=dev --audit-level=high`.
+CI runs it on pull requests only.
 The October 2026 dependency refresh fixes four upstream advisories without
 changing Medusa 2.21.1 or application behavior. Next stayed at 16.3.8 in that
 refresh, moved to 16.4.3 in the 24 Oct audit repair and to 16.4.6 on 20 Nov

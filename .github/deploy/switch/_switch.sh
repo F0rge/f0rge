@@ -82,7 +82,7 @@ stage_images() {
   note "Recent CI runs on main (red until every App is switched, so the run's colour says nothing here):"
   gh run list --repo "$REPO" --workflow ci.yml --branch main --limit 10 \
     --json headSha,displayTitle -q '.[] | "      \(.headSha)  \(.displayTitle)"' || true
-  step "Pick a commit whose job \"image-push ($APP)\" succeeded; open the run to check."
+  step "Pick a commit whose jobs \"image-push ($APP)\" and \"merge-gate\" succeeded; open the run to check."
   note "CI builds an App's images only for commits that affect it. The Release refuses a commit without them."
   ask COMMIT "Full commit sha to release:"
   [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { warn "That is not a full 40-character sha. Start again."; exit 1; }

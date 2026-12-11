@@ -2,7 +2,7 @@
 
 A reviewed merge to `main` with CI passing releases every App the change affects ([P-006](../../docs/adr/governance.md#p-006)). Terms (Project, App, Host, Artifact, Release): [glossary](../CONTEXT.md).
 
-[`ci.yml`](../workflows/ci.yml) builds and health-checks one Artifact per deployable Project and, on `main`, pushes it as `ghcr.io/f0rge/<nx project>:<commit sha>`. On `main` the language tests are skipped when every new commit's tree already passed `merge-gate`, usually in its pull request; the images are always built. Its last job calls [`cd.yml`](../workflows/cd.yml), which runs one job per affected App in the GitHub environment named after the App. That job runs `deploy.mjs`.
+[`ci.yml`](../workflows/ci.yml) builds and health-checks one Artifact per deployable Project and, on `main`, pushes it as `ghcr.io/f0rge/<nx project>:<commit sha>`. On `main` the language tests are skipped when every new commit's tree already passed `merge-gate`, usually in its pull request; the images are always built, alongside the tests. Its last job calls [`cd.yml`](../workflows/cd.yml), which runs one job per affected App in the GitHub environment named after the App. That job runs `deploy.mjs`.
 
 ## The two programs
 
@@ -48,7 +48,7 @@ The block also carries what CI needs to build and check the Artifact: `check.por
 gh workflow run cd.yml -f app=<app> -f commit=<sha>
 ```
 
-Use it for a first Release, a redeploy or a rollback. `<app>` is `firstout`, `marrow`, `daskasas` or `envmon`. `<sha>` is a full commit that CI built on `main`; the run fails if any of the App's Artifacts is missing at that commit. The App's GitHub environment holds its tokens and shows its deploy history.
+Use it for a first Release, a redeploy or a rollback. `<app>` is `firstout`, `marrow`, `daskasas` or `envmon`. `<sha>` is a full commit that CI built on `main`; the run fails if any of the App's Artifacts is missing at that commit. Check that the commit's `merge-gate` passed: the run does not. The App's GitHub environment holds its tokens and shows its deploy history.
 
 Rolling back by hand across a migration runs the older image's migrations against the newer schema. If that fails, the Release fails and each service is put back on the image it ran before.
 
@@ -68,6 +68,9 @@ Switch Environment Monitor first, followed by the DasKasas storefront, Marrow an
 - No backup check before migrations.
 - A migration that is not backward compatible can make the automatic rollback fail.
 - A commit tag can in principle be overwritten; only `main` CI pushes.
+- `main` pushes an Artifact without waiting for the tests, so one can exist for a commit whose tests failed. The automatic Release never uses it (it needs `merge-gate`); a Release by hand could.
 - On the Pi a bad Release causes downtime until the rollback completes.
 - A tree that passed `merge-gate` in its pull request is not tested again on `main`, so a flaky or environment-only failure, or a Python advisory published in between, is not caught there.
+- `npm audit` runs on pull requests only, so a high npm advisory published after the last pull request run stays unnoticed until the next pull request's CI.
+- Dependabot opens no npm version updates; those bumps are made by hand. It opens npm security updates only while "Dependabot security updates" is on in the repository settings.
 - A marker can be uploaded by any run of this repository; it only skips tests, not review, the image check or the Release health check.
