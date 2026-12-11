@@ -41224,25 +41224,25 @@
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Standard Rated Supplies Ex Vat",
-            "description": "Field 1 \u2014 standard rated supplies (excl VAT)"
+            "description": "Net invoiced sales (excl. VAT)"
           },
           "output_tax": {
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Output Tax",
-            "description": "Field 2 \u2014 output tax at 15%"
+            "description": "Output VAT on net invoiced sales"
           },
           "input_tax": {
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Input Tax",
-            "description": "Field 3 \u2014 input tax"
+            "description": "Input VAT in this worksheet"
           },
           "net_vat_payable": {
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Net Vat Payable",
-            "description": "Field 4 \u2014 net VAT payable (output \u2212 input)"
+            "description": "Worksheet VAT balance (output VAT less input VAT)"
           },
           "invoice_count": {
             "type": "integer",
@@ -41255,7 +41255,7 @@
           "disclaimer": {
             "type": "string",
             "title": "Disclaimer",
-            "default": "Draft for manual entry into SARS eFiling only. This application does not file VAT returns or contact SARS."
+            "default": "Reconcile these totals before completing your return in SARS eFiling."
           }
         },
         "type": "object",

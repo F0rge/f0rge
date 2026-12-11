@@ -13373,22 +13373,22 @@ export interface components {
             vendor_vat_number: string;
             /**
              * Standard Rated Supplies Ex Vat
-             * @description Field 1 — standard rated supplies (excl VAT)
+             * @description Net invoiced sales (excl. VAT)
              */
             standard_rated_supplies_ex_vat: string;
             /**
              * Output Tax
-             * @description Field 2 — output tax at 15%
+             * @description Output VAT on net invoiced sales
              */
             output_tax: string;
             /**
              * Input Tax
-             * @description Field 3 — input tax
+             * @description Input VAT in this worksheet
              */
             input_tax: string;
             /**
              * Net Vat Payable
-             * @description Field 4 — net VAT payable (output − input)
+             * @description Worksheet VAT balance (output VAT less input VAT)
              */
             net_vat_payable: string;
             /** Invoice Count */
@@ -13397,7 +13397,7 @@ export interface components {
             credit_note_count: number;
             /**
              * Disclaimer
-             * @default Draft for manual entry into SARS eFiling only. This application does not file VAT returns or contact SARS.
+             * @default Reconcile these totals before completing your return in SARS eFiling.
              */
             disclaimer: string;
         };

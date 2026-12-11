@@ -209,20 +209,20 @@ class BalanceSheetReport(BaseModel):
     total_liabilities_zar: Decimal
 
 
+VAT201_WORKSHEET_GUIDANCE = "Reconcile these totals before completing your return in SARS eFiling."
+
+
 class Vat201Draft(BaseModel):
     period_from: datetime.date
     period_to: datetime.date
     vendor_name: str = "Firstout"
     vendor_vat_number: str = "4123456789"
-    standard_rated_supplies_ex_vat: Decimal = Field(
-        description="Field 1 — standard rated supplies (excl VAT)"
+    standard_rated_supplies_ex_vat: Decimal = Field(description="Net invoiced sales (excl. VAT)")
+    output_tax: Decimal = Field(description="Output VAT on net invoiced sales")
+    input_tax: Decimal = Field(description="Input VAT in this worksheet")
+    net_vat_payable: Decimal = Field(
+        description="Worksheet VAT balance (output VAT less input VAT)"
     )
-    output_tax: Decimal = Field(description="Field 2 — output tax at 15%")
-    input_tax: Decimal = Field(description="Field 3 — input tax")
-    net_vat_payable: Decimal = Field(description="Field 4 — net VAT payable (output − input)")
     invoice_count: int
     credit_note_count: int
-    disclaimer: str = (
-        "Draft for manual entry into SARS eFiling only. "
-        "This application does not file VAT returns or contact SARS."
-    )
+    disclaimer: str = VAT201_WORKSHEET_GUIDANCE

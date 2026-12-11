@@ -29,7 +29,6 @@ import {
   createVat201Period,
   downloadVat201PeriodCsv,
   downloadVat201PeriodPdf,
-  formatZarAmount,
   getVat201Period,
   listVat201Periods,
   lockVat201Period,
@@ -46,6 +45,13 @@ const TABLE_HEADERS = [
   { key: "period_from", header: "From" },
   { key: "period_to", header: "To" },
   { key: "status", header: "Status" },
+] as const;
+
+const WORKSHEET_ROWS = [
+  { key: "standard_rated_supplies_ex_vat", label: "Net invoiced sales (excl. VAT)" },
+  { key: "output_tax", label: "Output VAT on net invoiced sales" },
+  { key: "input_tax", label: "Input VAT in this worksheet" },
+  { key: "net_vat_payable", label: "Worksheet VAT balance" },
 ] as const;
 
 type PeriodRow = {
@@ -89,7 +95,7 @@ function statusTagType(status: Vat201PeriodStatus): "blue" | "red" | "gray" {
   return "blue";
 }
 
-function DraftFields({ draft }: { draft: Vat201Draft }) {
+function DraftWorksheet({ draft }: { draft: Vat201Draft }) {
   return (
     <Stack gap={6}>
       <Stack gap={4} orientation="horizontal">
@@ -101,66 +107,29 @@ function DraftFields({ draft }: { draft: Vat201Draft }) {
           readOnly
         />
       </Stack>
-      <TableContainer
-        title="VAT201 fields"
-        description="Copy into eFiling — Field numbers match common VAT201 layout"
-      >
+      <TableContainer title="VAT201 worksheet">
         <Table>
           <TableHead>
             <TableRow>
-              <TableHeader>Field</TableHeader>
               <TableHeader>Description</TableHeader>
               <TableHeader>Amount (ZAR)</TableHeader>
             </TableRow>
           </TableHead>
           <TableBody>
-            <TableRow>
-              <TableCell>1</TableCell>
-              <TableCell>Standard rated supplies (excl VAT)</TableCell>
-              <TableCell>
-                <TextInput
-                  id="field-1"
-                  labelText=""
-                  hideLabel
-                  value={draft.standard_rated_supplies_ex_vat}
-                  readOnly
-                />
-              </TableCell>
-            </TableRow>
-            <TableRow>
-              <TableCell>2</TableCell>
-              <TableCell>Output tax</TableCell>
-              <TableCell>
-                <TextInput id="field-2" labelText="" hideLabel value={draft.output_tax} readOnly />
-              </TableCell>
-            </TableRow>
-            <TableRow>
-              <TableCell>3</TableCell>
-              <TableCell>Input tax</TableCell>
-              <TableCell>
-                <TextInput id="field-3" labelText="" hideLabel value={draft.input_tax} readOnly />
-              </TableCell>
-            </TableRow>
-            <TableRow>
-              <TableCell>4</TableCell>
-              <TableCell>Net VAT payable</TableCell>
-              <TableCell>
-                <TextInput
-                  id="field-4"
-                  labelText=""
-                  hideLabel
-                  value={draft.net_vat_payable}
-                  readOnly
-                />
-              </TableCell>
-            </TableRow>
+            {WORKSHEET_ROWS.map(({ key, label }) => (
+              <TableRow key={key}>
+                <TableCell>{label}</TableCell>
+                <TableCell>
+                  <TextInput id={key} labelText={label} hideLabel value={draft[key]} readOnly />
+                </TableCell>
+              </TableRow>
+            ))}
           </TableBody>
         </Table>
       </TableContainer>
       <p className="cds--type-body-01">
         Period: {draft.period_from} to {draft.period_to} — {draft.invoice_count} invoice(s),{" "}
-        {draft.credit_note_count} credit note(s). Net payable:{" "}
-        {formatZarAmount(draft.net_vat_payable)}
+        {draft.credit_note_count} credit note(s).
       </p>
     </Stack>
   );
@@ -312,8 +281,7 @@ export default function Vat201Page() {
       <div>
         <h1 className="cds--type-productive-heading-04">VAT201</h1>
         <p className="cds--type-body-01">
-          Bi-monthly periods for manual entry into SARS eFiling. This app never files VAT or
-          contacts SARS.
+          Review VAT totals by bi-monthly period.
         </p>
       </div>
 
@@ -321,8 +289,8 @@ export default function Vat201Page() {
 
       <InlineNotification
         kind="warning"
-        title="Draft only"
-        subtitle="Copy these values into eFiling manually. No submission to SARS occurs from this application."
+        title="Worksheet only"
+        subtitle="Reconcile these totals before completing your return in SARS eFiling."
         hideCloseButton
         lowContrast
       />
@@ -422,7 +390,7 @@ export default function Vat201Page() {
 
       {selected ? (
         <Stack gap={6}>
-          <DraftFields draft={selected.draft} />
+          <DraftWorksheet draft={selected.draft} />
           <Stack gap={4} orientation="horizontal">
             <Button kind="secondary" onClick={() => void handleDownloadCsv()}>
               Download CSV
