@@ -30911,6 +30911,16 @@
             "type": "array",
             "minItems": 1,
             "title": "Sku Ids"
+          },
+          "factory_unit_amounts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ReorderFactoryUnitAmount"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "type": "object",
+            "title": "Factory Unit Amounts"
           }
         },
         "type": "object",
@@ -30934,6 +30944,34 @@
           "purchase_orders"
         ],
         "title": "ReorderDraftPoResponse"
+      },
+      "ReorderFactoryUnitAmount": {
+        "properties": {
+          "supplier_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Supplier Id"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,14}|(?=[\\d.]{1,19}0*$)\\d{0,14}\\.\\d{0,4}0*$)"
+              }
+            ],
+            "title": "Amount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "supplier_id",
+          "amount"
+        ],
+        "title": "ReorderFactoryUnitAmount"
       },
       "ReorderItemResponse": {
         "properties": {
@@ -31026,6 +31064,10 @@
             ],
             "title": "Preferred Supplier Name"
           },
+          "requires_factory_unit_amount": {
+            "type": "boolean",
+            "title": "Requires Factory Unit Amount"
+          },
           "last_landed_cost_zar": {
             "anyOf": [
               {
@@ -31054,6 +31096,7 @@
           "pack_multiple",
           "preferred_supplier_id",
           "preferred_supplier_name",
+          "requires_factory_unit_amount",
           "last_landed_cost_zar"
         ],
         "title": "ReorderItemResponse"

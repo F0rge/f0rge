@@ -15,6 +15,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  TextInput,
 } from "@carbon/react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -29,6 +30,7 @@ import {
   type PurchaseOrderListItem,
   type ReorderRow,
 } from "@/lib/api";
+import { factoryPrecisionError, isPositiveDecimal } from "@/components/purchase-orders/composer-state";
 import { usePageError } from "@/hooks/use-page-error";
 import { SkuLink } from "@/components/sku-link";
 import { useAuth } from "@/lib/auth";
@@ -72,6 +74,9 @@ export default function ReorderPage() {
   const [success, setSuccess] = useState<string | null>(null);
   const [createdPos, setCreatedPos] = useState<PurchaseOrderListItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [enteredAmounts, setEnteredAmounts] = useState<
+    Record<string, { supplier_id: string; amount: string }>
+  >({});
   const [creating, setCreating] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -93,6 +98,20 @@ export default function ReorderPage() {
 
   const selectedRows = rows.filter((entry) => selectedIds.has(entry.sku_id));
   const missingSupplier = selectedRows.some((entry) => !entry.preferred_supplier_id);
+  const requiredAmounts = selectedRows.flatMap((row) => {
+    const supplierId = row.preferred_supplier_id;
+    if (!row.requires_factory_unit_amount || !supplierId) return [];
+
+    const price = enteredAmounts[row.sku_id];
+    const value = price?.supplier_id === supplierId ? price.amount : "";
+    const invalidText = isPositiveDecimal(value)
+      ? factoryPrecisionError(value)
+      : "Enter a factory unit amount greater than zero.";
+    return [{ row, supplierId, value, invalidText }];
+  });
+  const missingAmount = requiredAmounts.some(({ invalidText }) => Boolean(invalidText));
+  const createDisabled =
+    !canRaise || selectedRows.length === 0 || missingSupplier || missingAmount || creating;
 
   const pagedRows = useMemo(() => {
     const start = (page - 1) * pageSize;
@@ -138,7 +157,7 @@ export default function ReorderPage() {
   }
 
   async function handleCreateDraftPo() {
-    if (!canRaise || selectedIds.size === 0 || missingSupplier) {
+    if (createDisabled) {
       return;
     }
     setCreating(true);
@@ -146,15 +165,23 @@ export default function ReorderPage() {
     setSuccess(null);
     setCreatedPos([]);
     try {
-      const result = await createReorderDraftPo([...selectedIds]);
+      const amounts = Object.fromEntries(
+        requiredAmounts.map(({ row, supplierId, value }) => [
+          row.sku_id,
+          { supplier_id: supplierId, amount: value.trim() },
+        ]),
+      );
+      const result = await createReorderDraftPo(selectedRows.map(({ sku_id }) => sku_id), amounts);
       const poNumbers = result.purchase_orders.map((entry) => entry.po_number).join(", ");
       setSuccess(`Created draft PO${result.purchase_orders.length === 1 ? "" : "s"}: ${poNumbers}`);
       setCreatedPos(result.purchase_orders);
       setSelectedIds(new Set());
+      setEnteredAmounts({});
       await client.invalidateQueries({ queryKey: ["reorder"] });
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message);
+        await client.invalidateQueries({ queryKey: ["reorder"] });
       } else {
         setError(err instanceof Error ? err.message : "Failed to create draft purchase orders.");
       }
@@ -162,9 +189,6 @@ export default function ReorderPage() {
       setCreating(false);
     }
   }
-
-  const createDisabled =
-    !canRaise || selectedIds.size === 0 || missingSupplier || creating;
 
   const tableHeaders = canRaise
     ? TABLE_HEADERS
@@ -226,6 +250,33 @@ export default function ReorderPage() {
           hideCloseButton
           lowContrast
         />
+      ) : null}
+
+      {canRaise && requiredAmounts.length > 0 ? (
+        <Stack gap={4}>
+          <h2 className="cds--type-productive-heading-02">Factory unit amounts required</h2>
+          <p>Enter the cost per unit in the supplier’s currency before creating these orders.</p>
+          {requiredAmounts.map(({ row, supplierId, value, invalidText }) => (
+            <TextInput
+              key={row.sku_id}
+              id={`reorder-factory-unit-amount-${row.sku_id}`}
+              labelText={`Factory unit amount for ${row.our_ref} (${row.preferred_supplier_name ?? "preferred supplier"})`}
+              inputMode="decimal"
+              required
+              value={value}
+              disabled={creating}
+              invalid={value.trim() !== "" && Boolean(invalidText)}
+              invalidText={invalidText}
+              onChange={(event) => {
+                const amount = event.target.value;
+                setEnteredAmounts((previous) => ({
+                  ...previous,
+                  [row.sku_id]: { supplier_id: supplierId, amount },
+                }));
+              }}
+            />
+          ))}
+        </Stack>
       ) : null}
 
       {loading ? (

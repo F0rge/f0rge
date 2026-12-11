@@ -320,7 +320,13 @@ async def test_reorder_draft_po_fills_supplier_code(
 
     resp = await owner_client.post(
         "/api/v1/reorder/draft-po",
-        json={"sku_ids": [with_price["id"], fallback["id"]]},
+        json={
+            "sku_ids": [with_price["id"], fallback["id"]],
+            "factory_unit_amounts": {
+                sku["id"]: {"supplier_id": supplier, "amount": "50"}
+                for sku in (with_price, fallback)
+            },
+        },
     )
     assert resp.status_code == 201, resp.text
     orders = resp.json()["purchase_orders"]

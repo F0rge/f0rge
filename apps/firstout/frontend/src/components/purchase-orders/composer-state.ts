@@ -66,7 +66,7 @@ export function prefilledOrderDraft(
 export function isPositiveDecimal(value: string): boolean {
   return /^\d+(?:\.\d+)?$/.test(value.trim()) && /[1-9]/.test(value);
 }
-function factoryPrecisionError(value: string): string | undefined {
+export function factoryPrecisionError(value: string): string | undefined {
   const [whole, fraction = ""] = value.trim().split(".");
   if (fraction.length > 4)
     return "Use at most 4 decimal places for a factory amount.";

@@ -3258,6 +3258,7 @@ export function isInvoiceFullyPaid(invoice: InvoiceListItem): boolean {
 }
 
 export type ReorderRow = Schema["ReorderItemResponse"];
+export type ReorderFactoryUnitAmount = Schema["ReorderFactoryUnitAmount"];
 
 export type CreateReorderDraftPoResponse = Omit<Schema["ReorderDraftPoResponse"], "purchase_orders"> & {
   purchase_orders: PurchaseOrderListItem[];
@@ -3267,10 +3268,13 @@ export function listReorder(): Promise<ReorderRow[]> {
   return apiFetch<ReorderRow[]>("/reorder");
 }
 
-export function createReorderDraftPo(skuIds: string[]): Promise<CreateReorderDraftPoResponse> {
+export function createReorderDraftPo(
+  skuIds: string[],
+  factoryUnitAmounts: Record<string, ReorderFactoryUnitAmount>,
+): Promise<CreateReorderDraftPoResponse> {
   return apiFetch<CreateReorderDraftPoResponse>("/reorder/draft-po", {
     method: "POST",
-    body: JSON.stringify({ sku_ids: skuIds }),
+    body: JSON.stringify({ sku_ids: skuIds, factory_unit_amounts: factoryUnitAmounts }),
   });
 }
 

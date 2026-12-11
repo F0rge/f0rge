@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
-from typing import Optional
+from typing import Annotated, Optional
 
 from pydantic import BaseModel, Field
 
@@ -31,11 +31,18 @@ class ReorderItemResponse(BaseModel):
     pack_multiple: Optional[int] = None
     preferred_supplier_id: Optional[uuid.UUID] = None
     preferred_supplier_name: Optional[str] = None
+    requires_factory_unit_amount: bool
     last_landed_cost_zar: Optional[Decimal] = None
+
+
+class ReorderFactoryUnitAmount(BaseModel):
+    supplier_id: uuid.UUID
+    amount: Annotated[Decimal, Field(gt=0, max_digits=18, decimal_places=4)]
 
 
 class ReorderDraftPoCreate(BaseModel):
     sku_ids: list[uuid.UUID] = Field(min_length=1)
+    factory_unit_amounts: dict[uuid.UUID, ReorderFactoryUnitAmount] = Field(default_factory=dict)
 
 
 class ReorderDraftPoResponse(BaseModel):

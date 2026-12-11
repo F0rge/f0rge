@@ -44,28 +44,38 @@ class ReorderService:
                     "Recommended reorder quantity is fractional. Create a purchase order with an explicit whole quantity."
                 )
 
-        factory_amounts = (
-            await self.purchase_order_service.crud.latest_factory_unit_amounts_by_sku_ids(
-                list(data.sku_ids)
-            )
-        )
+        history = await self._latest_factory_amounts(rows)
 
-        by_supplier: dict[uuid.UUID, list[ReorderRow]] = defaultdict(list)
+        if data.factory_unit_amounts.keys() - set(data.sku_ids):
+            raise ValidationError("Factory unit amounts must belong to selected SKUs")
+
+        by_supplier: dict[uuid.UUID, list[PoLineCreate]] = defaultdict(list)
+        missing_amount_refs = []
         for sku_id in data.sku_ids:
             row = by_sku_id[sku_id]
-            assert row.preferred_supplier_id is not None
-            by_supplier[row.preferred_supplier_id].append(row)
+            supplier_id = row.preferred_supplier_id
+            assert supplier_id is not None
+            entered = data.factory_unit_amounts.get(sku_id)
+            if entered is not None and entered.supplier_id != supplier_id:
+                raise ValidationError(
+                    f"The preferred supplier for {row.our_ref} changed. Refresh the reorder "
+                    "list and enter the factory unit amount for the current supplier."
+                )
+            amount = entered.amount if entered else history.get((sku_id, supplier_id))
+            if amount is None:
+                missing_amount_refs.append(row.our_ref)
+                continue
+            by_supplier[supplier_id].append(
+                PoLineCreate(sku_id=sku_id, qty=row.suggested_qty, factory_unit_amount=amount)
+            )
+
+        if missing_amount_refs:
+            raise ValidationError(
+                f"Enter a factory unit amount for: {', '.join(missing_amount_refs)}"
+            )
 
         purchase_orders = []
-        for supplier_id, supplier_rows in by_supplier.items():
-            lines = [
-                PoLineCreate(
-                    sku_id=row.sku_id,
-                    qty=row.suggested_qty,
-                    factory_unit_amount=factory_amounts.get(row.sku_id, Decimal("1")),
-                )
-                for row in supplier_rows
-            ]
+        for supplier_id, lines in by_supplier.items():
             po = await self.purchase_order_service.create(
                 PurchaseOrderCreate(
                     supplier_id=supplier_id,
@@ -78,6 +88,19 @@ class ReorderService:
 
         return ReorderDraftPoResponse(purchase_orders=purchase_orders)
 
+    async def _latest_factory_amounts(
+        self, rows: list[ReorderRow]
+    ) -> dict[tuple[uuid.UUID, uuid.UUID], Decimal]:
+        return (
+            await self.purchase_order_service.crud.latest_factory_unit_amounts_by_sku_and_supplier(
+                [
+                    (row.sku_id, row.preferred_supplier_id)
+                    for row in rows
+                    if row.preferred_supplier_id is not None
+                ]
+            )
+        )
+
     async def _to_responses(self, rows: list[ReorderRow]) -> list[ReorderItemResponse]:
         if not rows:
             return []
@@ -88,6 +111,7 @@ class ReorderService:
         ]
         landed_costs = await self.unit_cost_audit_crud.latest_landed_costs_by_sku_ids(sku_ids)
         supplier_names = await self.supplier_crud.names_by_ids(supplier_ids)
+        factory_amounts = await self._latest_factory_amounts(rows)
 
         return [
             ReorderItemResponse(
@@ -107,6 +131,10 @@ class ReorderService:
                     supplier_names.get(row.preferred_supplier_id)
                     if row.preferred_supplier_id is not None
                     else None
+                ),
+                requires_factory_unit_amount=(
+                    row.preferred_supplier_id is not None
+                    and (row.sku_id, row.preferred_supplier_id) not in factory_amounts
                 ),
                 last_landed_cost_zar=landed_costs.get(row.sku_id),
             )

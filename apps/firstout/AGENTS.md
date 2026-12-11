@@ -326,9 +326,9 @@ SKU fields (`SkuCreate`, `SkuUpdate`, `SkuResponse`): nullable `reorder_min` (â‰
 
 Endpoints (authenticated staff):
 
-- **Reorder:** `GET /reorder`, `POST /reorder/draft-po` body `{ sku_ids: [uuid, ...] }` (min 1).
+- **Reorder:** `GET /reorder`, `POST /reorder/draft-po` body `{ sku_ids: [uuid, ...], factory_unit_amounts?: { [sku_id]: { supplier_id, amount } } }`. Select at least one SKU.
 
-`POST /reorder/draft-po` groups by `preferred_supplier_id`, one `PurchaseOrderService.create` per supplier (`proforma_id=null`, status `open`). Line `qty` = `suggested_qty`; `factory_unit_amount` = the SKU's latest `factory_unit_amount` on a non-archived purchase order line (by PO `created_at`), else `1`. Each SKU must be on the reorder list (a `do_not_reorder` SKU is not; 400 `"SKU is not on the reorder list"`), have a preferred supplier, and have a whole `suggested_qty`.
+`POST /reorder/draft-po` groups by `preferred_supplier_id` and uses `PurchaseOrderService.create` for each supplier, with `proforma_id=null` and the normal PO approval rules. Line quantity is `suggested_qty`. An explicit factory unit amount must be positive, use the preferred supplier's currency and match its supplier ID. When omitted, Firstout reuses the latest factory amount for the SKU from an open, on-water, landed or received non-archived PO for that supplier. An amount of 1 without a linked proforma needs fresh confirmation because older reorders wrote it as a fallback. `GET /reorder` flags rows requiring an amount using `requires_factory_unit_amount`. The POST returns 400 for missing amounts before creating any PO. Each selected SKU must be on the reorder list, have a preferred supplier and have a whole `suggested_qty`.
 
 | Action | Permission |
 |--------|------------|

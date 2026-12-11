@@ -9989,11 +9989,25 @@ export interface components {
         ReorderDraftPoCreate: {
             /** Sku Ids */
             sku_ids: string[];
+            /** Factory Unit Amounts */
+            factory_unit_amounts?: {
+                [key: string]: components["schemas"]["ReorderFactoryUnitAmount"];
+            };
         };
         /** ReorderDraftPoResponse */
         ReorderDraftPoResponse: {
             /** Purchase Orders */
             purchase_orders: components["schemas"]["PurchaseOrderResponse"][];
+        };
+        /** ReorderFactoryUnitAmount */
+        ReorderFactoryUnitAmount: {
+            /**
+             * Supplier Id
+             * Format: uuid
+             */
+            supplier_id: string;
+            /** Amount */
+            amount: number | string;
         };
         /** ReorderItemResponse */
         ReorderItemResponse: {
@@ -10026,6 +10040,8 @@ export interface components {
             preferred_supplier_id: string | null;
             /** Preferred Supplier Name */
             preferred_supplier_name: string | null;
+            /** Requires Factory Unit Amount */
+            requires_factory_unit_amount: boolean;
             /** Last Landed Cost Zar */
             last_landed_cost_zar: string | null;
         };
