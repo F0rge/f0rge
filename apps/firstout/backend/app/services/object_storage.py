@@ -38,7 +38,12 @@ def _s3_client() -> BaseClient:
         aws_access_key_id=settings.aws_access_key_id,
         aws_secret_access_key=settings.aws_secret_access_key,
         # As many as ``stored_image`` reads and writes at once; the default is 10.
-        config=Config(max_pool_connections=16),
+        config=Config(
+            max_pool_connections=16,
+            s3={"addressing_style": settings.aws_s3_url_style}
+            if settings.aws_s3_url_style
+            else None,
+        ),
     )
 
 
