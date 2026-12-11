@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Build one deployable Project's image for its Host's architecture, start it and
-// expect its health endpoint to answer. IMAGE_PUSH=true also pushes it.
+// expect its health endpoint to answer. IMAGE_PUSH=true also pushes it and its layer cache.
 //
 //   node .github/scripts/image.mjs <project root>        (Nx target: `image`)
 //
@@ -25,6 +25,19 @@ import { pathToFileURL } from 'node:url';
 export const words = (command = '') => (command.match(/(?:[^\s'"]+|'[^']*'|"[^"]*")+/g) ?? [])
   .map((word) => word.replace(/'([^']*)'|"([^"]*)"/g, '$1$2'));
 
+// Builds reuse the layers of main's last build, kept beside the images as `<project>:buildcache`.
+// Only a build that pushes (main) writes it: a pull request must not feed a later build or release.
+// Engines on the classic image store (the arm64 runner's Docker 28) cannot export it and fail if
+// asked to, so they build cold; they join once the runner's engine uses the containerd store.
+// mode=max also keeps the stages that are not in the image, where `npm ci` runs.
+export const cacheFlags = (name, { containerd, push }) => {
+  const ref = `type=registry,ref=ghcr.io/f0rge/${name}:buildcache`;
+  return {
+    read: containerd ? ['--cache-from', ref] : [],
+    write: containerd && push ? ['--cache-to', `${ref},mode=max,compression=zstd,ignore-error=true`] : [],
+  };
+};
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const root = process.argv[2]?.replace(/\/+$/, '');
   if (!root) throw new Error('Usage: image.mjs <project root>');
@@ -39,15 +52,26 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const image = `ghcr.io/f0rge/${name}:${commit}`;
   const platform = process.env.IMAGE_PLATFORM ?? `linux/${host === 'pi' ? 'arm64' : 'amd64'}`;
 
-  // ponytail: no layer cache between runs, every build is cold. Add a registry cache if build time hurts.
-  docker(
-    'build', '--platform', platform, '--file', `${root}/Dockerfile`, '--tag', image,
+  const push = process.env.IMAGE_PUSH === 'true';
+  const containerd = quiet('info', '--format', '{{json .DriverStatus}}').includes('io.containerd.snapshotter');
+  const cache = cacheFlags(name, { containerd, push });
+  const buildImage = (...flags) => docker(
+    'build', ...flags, '--platform', platform, '--file', `${root}/Dockerfile`, '--tag', image,
     // The source label links the GHCR package to this repository.
     '--label', 'org.opencontainers.image.source=https://github.com/F0rge/f0rge',
     '--build-arg', `SOURCE_COMMIT=${commit}`,
     ...Object.entries(build.args ?? {}).flatMap(([key, value]) => ['--build-arg', `${key}=${value}`]),
     build.context ?? '.',
   );
+  // Docker ignores a cache it cannot find, but fails the build when a cached layer cannot be fetched.
+  // ponytail: any failure retries cold, so a genuinely broken build fails twice.
+  try {
+    buildImage(...cache.read, ...cache.write);
+  } catch (error) {
+    if (!cache.read.length) throw error;
+    console.warn(`${name}: build with the layer cache failed, building again without it`);
+    buildImage('--no-cache', ...cache.write);
+  }
 
   const id = `check-${name}-${process.pid}`;
   const env = Object.entries(check.env ?? {}).flatMap(([key, value]) => ['--env', `${key}=${value}`]);
@@ -107,5 +131,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     for (const container of started) docker('rm', '--force', '--volumes', container);
     docker('network', 'rm', id);
   }
-  if (process.env.IMAGE_PUSH === 'true') docker('push', image);
+  if (push) docker('push', image);
 }
