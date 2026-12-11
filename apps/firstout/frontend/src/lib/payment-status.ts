@@ -1,5 +1,5 @@
 import type { BillStatus, InvoiceListItem } from "./api";
-import { formatZarAmount } from "./money";
+import { formatCurrencyAmount, formatZarAmount, normalizeMoneyInput } from "./money";
 
 export type SettlementStatus = InvoiceListItem["payment_status"];
 
@@ -50,15 +50,12 @@ export function invoiceStatusTag(invoice: {
   return { label: settlementStatusLabel(status), type: settlementTagType(status) };
 }
 
-function moneyToCents(value: string): number | null {
-  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
+function moneyToCents(value: string): bigint | null {
+  const match = /^([+-]?)(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
   if (!match) {
     return null;
   }
-  const whole = Number(match[2]);
-  const frac = (match[3] ?? "").padEnd(2, "0");
-  const cents = whole * 100 + Number(frac);
-  return match[1] ? -cents : cents;
+  return BigInt(match[1] + match[2] + (match[3] ?? "").padEnd(2, "0"));
 }
 
 /**
@@ -67,12 +64,10 @@ function moneyToCents(value: string): number | null {
  */
 export function invoiceBalance(balance: string): { label: "Balance owing" | "In credit"; amount: string } {
   const value = balance.trim();
-  const inCredit = value.startsWith("-") && Number(value) !== 0;
-  // A zero of either sign ("-0.00") owes nothing; drop the sign so it never reads "R -0.00".
-  const unsigned = value.startsWith("-") ? value.slice(1) : value;
+  const inCredit = /^-\d+(?:\.\d+)?$/.test(value) && /[1-9]/.test(value);
   return {
     label: inCredit ? "In credit" : "Balance owing",
-    amount: formatZarAmount(inCredit || Number(value) === 0 ? unsigned : value),
+    amount: formatZarAmount(inCredit ? value.slice(1) : value),
   };
 }
 
@@ -80,18 +75,6 @@ export function invoiceBalance(balance: string): { label: "Balance owing" | "In 
 export function formatInvoiceBalance(balance: string): string {
   const { label, amount } = invoiceBalance(balance);
   return label === "In credit" ? `In credit ${amount}` : amount;
-}
-
-function formatCents(cents: number, currency: string): string {
-  const negative = cents < 0;
-  const abs = Math.abs(cents);
-  const whole = Math.floor(abs / 100).toLocaleString("en-US");
-  const frac = String(abs % 100).padStart(2, "0");
-  const shown = `${negative ? "-" : ""}${whole}.${frac}`;
-  if (currency.toUpperCase() === "ZAR") {
-    return `R ${shown}`;
-  }
-  return `${currency.toUpperCase()} ${shown}`;
 }
 
 export function partialPaymentError(input: {
@@ -108,7 +91,8 @@ export function partialPaymentError(input: {
   if (trimmed.startsWith("-")) {
     return "Payment amount must be more than zero.";
   }
-  const amount = moneyToCents(trimmed);
+  const normalized = normalizeMoneyInput(trimmed);
+  const amount = normalized === null ? null : moneyToCents(normalized);
   if (amount === null) {
     return "Payment amount must be in cents.";
   }
@@ -123,7 +107,7 @@ export function partialPaymentError(input: {
     return `${input.documentNumber} has nothing left to pay.`;
   }
   if (amount > balance) {
-    return `Payment is more than the ${formatCents(balance, currency)} still owing on ${input.documentNumber}.`;
+    return `Payment is more than the ${formatCurrencyAmount(input.balance, currency)} still owing on ${input.documentNumber}.`;
   }
   return null;
 }

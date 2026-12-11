@@ -1,6 +1,54 @@
 import { describe, expect, it } from "vitest";
 
-import { exVatToIncVat, incVatToExVat, roundHalfUp, vatPercentLabel } from "./money";
+import {
+  exVatToIncVat,
+  formatCurrencyAmount,
+  formatFxGainLoss,
+  formatZarAmount,
+  formatZarCents,
+  incVatToExVat,
+  normalizeMoneyInput,
+  roundHalfUp,
+  roundDecimalToCents,
+  vatPercentLabel,
+} from "./money";
+
+describe("currency display", () => {
+  it("uses spaces and a decimal point, with the applicable currency", () => {
+    expect(formatZarAmount("1234567.50")).toBe("R 1 234 567.50");
+    expect(formatCurrencyAmount("-1234567.50", "USD")).toBe("USD -1 234 567.50");
+    expect(formatZarAmount("0")).toBe("R 0.00");
+    expect(formatZarAmount("-0.0000")).toBe("R 0.00");
+    expect(formatZarAmount(null)).toBe("—");
+    expect(formatZarAmount("")).toBe("—");
+    expect(formatZarAmount("invalid")).toBe("—");
+  });
+
+  it("retains significant precision and rounds to cents only when requested", () => {
+    expect(formatZarAmount("999999999999.9999")).toBe("R 999 999 999 999.9999");
+    expect(formatZarCents("999999999999.9950")).toBe("R 1 000 000 000 000.00");
+    expect(formatZarCents("999999999999.9949")).toBe("R 999 999 999 999.99");
+    expect(formatFxGainLoss("-1234567.505")).toBe("Loss R 1 234 567.51");
+  });
+});
+
+describe("money entry", () => {
+  it("normalizes pasted or comma-decimal amounts without losing digits", () => {
+    expect(normalizeMoneyInput("1 234 567,50")).toBe("1234567.50");
+    expect(normalizeMoneyInput("1,234,567.50")).toBe("1234567.50");
+    expect(normalizeMoneyInput("1\u00a0234.50")).toBe("1234.50");
+    expect(normalizeMoneyInput("0,50")).toBe("0.50");
+    expect(normalizeMoneyInput(".50")).toBe("0.50");
+    expect(roundDecimalToCents("999999999999.9949")).toBe("999999999999.99");
+  });
+
+  it("rejects ambiguous comma-only amounts and malformed grouping", () => {
+    expect(normalizeMoneyInput("1,234")).toBeNull();
+    expect(normalizeMoneyInput("1,23,4")).toBeNull();
+    expect(normalizeMoneyInput("12 34.50")).toBeNull();
+    expect(normalizeMoneyInput("1.234,50")).toBeNull();
+  });
+});
 
 // ADR 0003: the browser converts at the rate it is given, never a built-in 15%.
 describe("VAT conversions", () => {

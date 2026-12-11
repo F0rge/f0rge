@@ -1,5 +1,6 @@
 "use client";
 
+import { formatCurrencyAmount, normalizeMoneyInput } from "@/lib/money";
 import { InlineNotification, Modal, Stack, TextInput } from "@carbon/react";
 import { useState } from "react";
 
@@ -49,7 +50,7 @@ export function BillPaymentModal({
         await createPayment({
           direction: "out",
           bill_id: bill.id,
-          amount: amount.trim(),
+          amount: normalizeMoneyInput(amount) ?? amount.trim(),
           currency: bill.currency,
           fx_to_zar: foreign ? fx.trim() : undefined,
           paid_on: paidOn,
@@ -82,8 +83,9 @@ export function BillPaymentModal({
         ) : null}
         <TextInput
           id="bill-payment-amount"
+          inputMode="decimal"
           labelText={`Amount (${bill.currency})`}
-          helperText={`Any amount up to the ${bill.currency} ${bill.balance_foreign} still owing. A smaller amount leaves the bill partially paid.`}
+          helperText={`Any amount up to the ${formatCurrencyAmount(bill.balance_foreign, bill.currency)} still owing. A smaller amount leaves the bill partially paid.`}
           value={amount}
           onChange={(event) => setAmount(event.target.value)}
         />

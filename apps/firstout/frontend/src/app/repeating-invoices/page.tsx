@@ -1,5 +1,6 @@
 "use client";
 
+import { formatZarCents } from "@/lib/money";
 import { ErrorNotice } from "@/components/error-notice";
 import {
   Button,
@@ -16,7 +17,6 @@ import { CustomerPicker } from "@/components/customer-picker";
 import {
   canMutateBooks,
   createRepeatingInvoice,
-  formatPriceAmount,
   formatZarAmount,
   listCustomers,
   apiFetch,
@@ -255,7 +255,7 @@ function RepeatingInvoicesContent() {
             <RecordDetail label="Day of month">{item.day_of_month}</RecordDetail>
             <RecordDetail label="Next invoice">{item.next_date}</RecordDetail>
           </RecordDetails>
-          <div><h3 className="cds--type-heading-compact-01">Invoice lines</h3><ul>{item.lines.map((line) => <li key={line.id}>{line.description} × {line.qty} · R {formatPriceAmount(Number(line.unit_ex_vat))} ex VAT</li>)}</ul></div>
+          <div><h3 className="cds--type-heading-compact-01">Invoice lines</h3><ul>{item.lines.map((line) => <li key={line.id}>{line.description} × {line.qty} · {formatZarCents(line.unit_ex_vat)} ex VAT</li>)}</ul></div>
           {archivedCustomerIds.has(item.customer_id) ? <Button kind="ghost" href={`/customers/${item.customer_id}`}>Open archived customer</Button> :
             canMutate && item.is_active ? <Button kind="tertiary" disabled={runningId !== null} onClick={() => { setError(null); setRunTarget(item); }}>Run now</Button> : null}
         </Stack>}

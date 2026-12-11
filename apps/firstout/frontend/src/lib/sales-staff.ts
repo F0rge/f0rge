@@ -1,5 +1,5 @@
 import type { CommissionReport, CommissionRow } from "./api";
-import { formatPriceAmount, formatZarAmount } from "./api";
+export { formatZarCents as zar } from "./money";
 
 const LAST_COLLEAGUE_KEY = "firstout.till.salesColleague";
 
@@ -25,10 +25,6 @@ export function commissionBase(
   lines: { excluded: boolean; exVat: string | number | undefined }[],
 ): number {
   return lines.reduce((sum, line) => (line.excluded ? sum : sum + Number(line.exVat ?? 0)), 0);
-}
-
-export function zar(value: string | number): string {
-  return formatZarAmount(formatPriceAmount(Number(value)));
 }
 
 /** YYYY-MM for this month and the eleven before it, newest first. */

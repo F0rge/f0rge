@@ -1,4 +1,4 @@
-import { formatZarAmount } from "@/lib/api";
+import { formatCurrencyAmount, formatZarAmount } from "./money";
 
 type SourceAmountStatus = {
   source_amounts_known: boolean;
@@ -10,16 +10,9 @@ export function formatArchiveCurrency(
   value: string | null | undefined,
   currency = "ZAR",
 ): string {
-  if (value === null || value === undefined) return "—";
-  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(value.trim());
-  if (!match) return "—";
-  // Keep all Numeric(16,4) digits as text; converting a 12-digit whole part to
-  // Number can lose the last fraction before it reaches the display formatter.
-  const whole = match[2].replace(/^0+(?=\d)/, "");
-  const fraction = (match[3] ?? "").replace(/0+$/, "");
-  if (fraction.length > 4) return "—";
-  const negative = match[1] === "-" && (whole !== "0" || /[1-9]/.test(fraction));
-  return `${currency === "ZAR" ? "R" : currency} ${negative ? "-" : ""}${whole}.${fraction.padEnd(2, "0")}`;
+  // Archive amounts come from Numeric(16,4).
+  if (value && /\.\d{4}\d*[1-9]/.test(value)) return "—";
+  return formatCurrencyAmount(value, currency);
 }
 
 /** Imported placeholders must never be presented as known money or a guessed currency. */

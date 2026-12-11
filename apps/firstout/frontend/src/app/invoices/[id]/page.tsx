@@ -1,5 +1,6 @@
 "use client";
 
+import { normalizeMoneyInput } from "@/lib/money";
 import { ErrorNotice } from "@/components/error-notice";
 import { LoadingField, LoadingRegion, LoadingTableRows } from "@/components/page-loading";
 import { StaffImage } from "@/components/staff-image";
@@ -186,7 +187,7 @@ export default function InvoiceDetailPage() {
       const payment = await createPayment({
         direction: "in",
         invoice_id: invoice.id,
-        amount: paymentAmount.trim(),
+        amount: normalizeMoneyInput(paymentAmount) ?? paymentAmount.trim(),
         currency: "ZAR",
         paid_on: paymentDate,
         tender: paymentMethod,
@@ -685,6 +686,7 @@ export default function InvoiceDetailPage() {
         <Stack gap={5}>
           <TextInput
             id="payment-amount"
+            inputMode="decimal"
             labelText="Amount (ZAR)"
             helperText={`Any amount up to the ${formatZarAmount(invoice.balance)} still owing. A smaller amount leaves the invoice partially paid.`}
             value={paymentAmount}

@@ -1,5 +1,6 @@
 "use client";
 
+import { formatCurrencyAmount } from "@/lib/money";
 import { ErrorNotice } from "@/components/error-notice";
 import {
   landingBillColumns,
@@ -912,7 +913,7 @@ export default function PurchaseOrderDetailPage() {
                 <TableRow key={`${bill.kind}-${index}`}>
                   <TableCell>{bill.kind}</TableCell>
                   <TableCell>{bill.invoice_number}</TableCell>
-                  <TableCell>{bill.amount}</TableCell>
+                  <TableCell>{formatCurrencyAmount(bill.amount, bill.currency)}</TableCell>
                   <TableCell>{bill.currency}</TableCell>
                 </TableRow>
               ))}

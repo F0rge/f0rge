@@ -14,8 +14,8 @@ describe("source history amounts", () => {
     expect(formatArchiveCurrency("0")).toBe("R 0.00");
     expect(formatArchiveCurrency("15.0015", "USD")).toBe("USD 15.0015");
     expect(formatArchiveCurrency(null)).toBe("—");
-    expect(formatArchiveCurrency("999999999999.9999")).toBe("R 999999999999.9999");
-    expect(formatArchiveCurrency("-123456789012.0001")).toBe("R -123456789012.0001");
+    expect(formatArchiveCurrency("999999999999.9999")).toBe("R 999 999 999 999.9999");
+    expect(formatArchiveCurrency("-123456789012.0001")).toBe("R -123 456 789 012.0001");
   });
 
   it("never shows an unknown source amount as a real zero payment or balance", () => {

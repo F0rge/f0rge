@@ -1,5 +1,6 @@
 "use client";
 
+import { formatZarCents } from "@/lib/money";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import {
@@ -770,8 +771,8 @@ export default function JournalsPage() {
           </div>
           <div>
             <p className="cds--type-productive-heading-02">Totals</p>
-            <p className="cds--type-body-01">Debit: R {formatPriceAmount(totals.debit)}</p>
-            <p className="cds--type-body-01">Credit: R {formatPriceAmount(totals.credit)}</p>
+            <p className="cds--type-body-01">Debit: {formatZarCents(totals.debit)}</p>
+            <p className="cds--type-body-01">Credit: {formatZarCents(totals.credit)}</p>
             {!balanced && lines.length >= 2 ? (
               <p className="cds--type-body-01 cds--text-error">
                 Debit and credit totals must match.

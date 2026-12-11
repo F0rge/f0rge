@@ -89,7 +89,7 @@ def bill_settlement_status(
 def format_money(amount: Decimal, currency: str) -> str:
     formatted = f"{cents(amount):,.2f}"
     if currency.upper() == "ZAR":
-        return f"R {formatted}"
+        return "R " + formatted.replace(",", " ")
     return f"{currency.upper()} {formatted}"
 
 

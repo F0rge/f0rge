@@ -21,10 +21,11 @@ import {
   TextInput,
 } from "@carbon/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ClipboardEvent } from "react";
 
 import {
   can,
+  formatZarAmount,
   canMutateBooks,
   createVat201Period,
   downloadVat201PeriodCsv,
@@ -95,6 +96,19 @@ function statusTagType(status: Vat201PeriodStatus): "blue" | "red" | "gray" {
   return "blue";
 }
 
+/** Copy the full field as a plain decimal without display formatting. */
+function draftAmount(value: string) {
+  return {
+    value: formatZarAmount(value),
+    onCopy(event: ClipboardEvent<HTMLInputElement>) {
+      const field = event.currentTarget;
+      if (field.selectionStart !== 0 || field.selectionEnd !== field.value.length) return;
+      event.clipboardData.setData("text/plain", value);
+      event.preventDefault();
+    },
+  };
+}
+
 function DraftWorksheet({ draft }: { draft: Vat201Draft }) {
   return (
     <Stack gap={6}>
@@ -120,7 +134,7 @@ function DraftWorksheet({ draft }: { draft: Vat201Draft }) {
               <TableRow key={key}>
                 <TableCell>{label}</TableCell>
                 <TableCell>
-                  <TextInput id={key} labelText={label} hideLabel value={draft[key]} readOnly />
+                  <TextInput id={key} labelText={label} hideLabel {...draftAmount(draft[key])} readOnly />
                 </TableCell>
               </TableRow>
             ))}

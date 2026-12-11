@@ -1,5 +1,6 @@
 "use client";
 
+import { formatCurrencyAmount } from "@/lib/money";
 import { ErrorNotice } from "@/components/error-notice";
 import { LoadingField, LoadingRegion, LoadingTableRows } from "@/components/page-loading";
 import {
@@ -287,14 +288,14 @@ export default function BillDetailPage() {
 
       <div className="firstout-bill-summary">
         <p className="cds--type-body-01">
-          Total: {bill.currency} {bill.amount_foreign}
+          Total: {formatCurrencyAmount(bill.amount_foreign, bill.currency)}
         </p>
         <p className="cds--type-body-01">FX to ZAR: {bill.fx_rate_known ? bill.fx_to_zar : "Not provided in source"}</p>
         <p className="cds--type-body-01">Total ZAR: {bill.fx_rate_known ? formatZarAmount(bill.amount_zar) : "Not provided in source"}</p>
         <p className="cds--type-body-01">Paid ZAR: {formatSettlementAmount(bill.amount_paid_zar, imported)}</p>
         <p className="cds--type-body-01">
           Balance owing:{" "}
-          {formatSettlementAmount(bill.balance_foreign, imported, (value) => `${bill.currency} ${value}`)}
+          {formatSettlementAmount(bill.balance_foreign, imported, (value) => formatCurrencyAmount(value, bill.currency))}
           {bill.currency !== "ZAR" && !imported ? ` · ${formatZarAmount(bill.balance_zar)}` : ""}
         </p>
         <p className="cds--type-body-01">Issue date: {bill.issue_date}</p>
@@ -424,7 +425,7 @@ export default function BillDetailPage() {
                     <TableCell>{payment.payment_number}</TableCell>
                     <TableCell>{payment.paid_on}</TableCell>
                     <TableCell>
-                      {payment.currency} {payment.amount}
+                      {formatCurrencyAmount(payment.amount, payment.currency)}
                     </TableCell>
                     <TableCell>{formatZarAmount(payment.amount_zar)}</TableCell>
                     <TableCell>{formatFxGainLoss(payment.fx_gain_loss_zar)}</TableCell>
@@ -456,11 +457,11 @@ export default function BillDetailPage() {
                 <TableCell>{line.qty}</TableCell>
                 {!imported ? (
                   <TableCell>
-                    {bill.currency} {line.unit_amount}
+                    {formatCurrencyAmount(line.unit_amount, bill.currency)}
                   </TableCell>
                 ) : null}
                 <TableCell>
-                  {bill.currency} {line.amount_foreign}
+                  {formatCurrencyAmount(line.amount_foreign, bill.currency)}
                 </TableCell>
               </TableRow>
             ))}

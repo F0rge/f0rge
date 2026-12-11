@@ -1,5 +1,6 @@
 "use client";
 
+import { formatCurrencyAmount } from "@/lib/money";
 import { Button, InlineNotification, Stack, Tag } from "@carbon/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -63,7 +64,7 @@ function billsAdapter(suppliers: readonly Supplier[]) {
         label: "Amount",
         numeric: true,
         sortable: true,
-        render: (item) => `${item.currency} ${item.amount_foreign}`,
+        render: (item) => formatCurrencyAmount(item.amount_foreign, item.currency),
       },
       { key: "amount_zar", label: "ZAR", numeric: true, sortable: true, render: (item) => formatZarAmount(item.amount_zar) },
       {
@@ -226,11 +227,11 @@ function BillsContent() {
               <RecordDetail label="Issue date">{item.issue_date}</RecordDetail>
               <RecordDetail label="Due date">{item.due_date}</RecordDetail>
               <RecordDetail label="Amount">
-                {item.currency} {item.amount_foreign}
+                {formatCurrencyAmount(item.amount_foreign, item.currency)}
                 {item.currency !== "ZAR" ? ` (${formatZarAmount(item.amount_zar)} at ${item.fx_to_zar})` : ""}
               </RecordDetail>
               <RecordDetail label="Balance owing">
-                {item.currency !== "ZAR" ? `${item.currency} ${item.balance_foreign} · ` : ""}
+                {item.currency !== "ZAR" ? `${formatCurrencyAmount(item.balance_foreign, item.currency)} · ` : ""}
                 {formatZarAmount(item.balance_zar)}
               </RecordDetail>
               <RecordDetail label="Status"><BillStatusTag bill={item} /></RecordDetail>

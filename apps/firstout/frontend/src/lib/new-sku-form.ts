@@ -8,7 +8,7 @@ import {
   type UpdateSkuPricePayload,
 } from "@/lib/api";
 import { isValidCartonCount } from "@/lib/carton-helpers";
-import { incVatToExVat } from "@/lib/money";
+import { formatZarAmount, incVatToExVat } from "@/lib/money";
 
 /**
  * Native dialog + Carbon's exact-match check. `image/*` alone is not enough:
@@ -226,7 +226,7 @@ export async function saveNewSku(
       : incVatToExVat(gross, vatRate);
     // VAT is at most 100%, so even without the rate this gross amount cannot fit.
     if (gross >= 2 * EX_VAT_LIMIT || (net !== undefined && net >= EX_VAT_LIMIT)) {
-      priceErrors[field] = "The price excl. VAT must be less than R 10,000,000,000.";
+      priceErrors[field] = `The price excl. VAT must be less than ${formatZarAmount(EX_VAT_LIMIT)}.`;
       continue;
     }
     changes[field] = formatted;
