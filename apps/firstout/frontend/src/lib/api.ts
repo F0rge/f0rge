@@ -3001,10 +3001,10 @@ export type CreateCustomerPayload = {
 
 export type UpdateCustomerPayload = {
   name?: string;
-  email?: string;
-  phone?: string;
-  vat_number?: string;
-  billing_address?: string;
+  email?: string | null;
+  phone?: string | null;
+  vat_number?: string | null;
+  billing_address?: string | null;
   customer_type?: CustomerType;
   price_classification?: PriceClassification;
   price_tier?: string;
@@ -3081,27 +3081,28 @@ export function getCustomer(id: string): Promise<CustomerCrm> {
 
 /** POST /customers ignores the credit fields (CustomerCrmCreate has none); only PATCH applies them. */
 function buildCustomerPayload(
-  payload: CreateCustomerPayload | UpdateCustomerPayload,
+  payload: UpdateCustomerPayload,
+  method: "POST" | "PATCH",
 ): Schema["CustomerCrmUpdate"] {
   const body: Schema["CustomerCrmUpdate"] = {};
   if ("name" in payload && payload.name !== undefined) {
     body.name = payload.name.trim();
   }
-  const email = payload.email?.trim();
-  if (email) {
-    body.email = email;
-  }
-  const phone = payload.phone?.trim();
-  if (phone) {
-    body.phone = phone;
-  }
-  const vat = payload.vat_number?.trim();
-  if (vat) {
-    body.vat_number = vat;
-  }
-  const billing = payload.billing_address?.trim();
-  if (billing) {
-    body.billing_address = billing;
+  for (const field of [
+    "email",
+    "phone",
+    "vat_number",
+    "billing_address",
+    "credit_limit",
+    "on_hold_reason",
+  ] as const) {
+    const value = payload[field];
+    if (value !== undefined) {
+      const trimmed = value?.trim();
+      if (trimmed || method === "PATCH") {
+        body[field] = trimmed || null;
+      }
+    }
   }
   if (payload.customer_type) {
     body.customer_type = payload.customer_type;
@@ -3113,16 +3114,8 @@ function buildCustomerPayload(
   if (tier) {
     body.price_tier = tier;
   }
-  if (payload.credit_limit !== undefined) {
-    const limit = payload.credit_limit?.trim();
-    body.credit_limit = limit || null;
-  }
   if (payload.on_hold !== undefined) {
     body.on_hold = payload.on_hold;
-  }
-  const holdReason = payload.on_hold_reason?.trim();
-  if (holdReason) {
-    body.on_hold_reason = holdReason;
   }
   if ("payment_terms_days" in payload && payload.payment_terms_days !== undefined) {
     body.payment_terms_days = payload.payment_terms_days;
@@ -3137,7 +3130,7 @@ function buildCustomerPayload(
 export function createCustomer(payload: CreateCustomerPayload): Promise<CustomerCrm> {
   return apiFetch<CustomerCrm>("/customers", {
     method: "POST",
-    body: JSON.stringify(buildCustomerPayload(payload)),
+    body: JSON.stringify(buildCustomerPayload(payload, "POST")),
   });
 }
 
@@ -3147,7 +3140,7 @@ export function updateCustomer(
 ): Promise<CustomerCrm> {
   return apiFetch<CustomerCrm>(`/customers/${id}`, {
     method: "PATCH",
-    body: JSON.stringify(buildCustomerPayload(payload)),
+    body: JSON.stringify(buildCustomerPayload(payload, "PATCH")),
   });
 }
 
