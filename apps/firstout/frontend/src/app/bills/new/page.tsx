@@ -1,5 +1,7 @@
 "use client";
 
+import { currentForWrite } from "@/lib/query-client";
+import Link from "next/link";
 import {
   Button,
   FileUploaderDropContainer,
@@ -12,6 +14,7 @@ import {
   TextArea,
   TextInput,
 } from "@carbon/react";
+import { useQuery } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
@@ -23,8 +26,8 @@ import {
   listSuppliers,
   uploadBillAttachment,
   type BillApprovalStatus,
-  type Supplier,
 } from "@/lib/api";
+import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { localIsoDate } from "@/lib/dates";
 
@@ -50,7 +53,8 @@ function NewBill() {
   const duplicateOf = useSearchParams().get("from");
   const { user } = useAuth();
   const canMutate = canMutateBooks(user);
-  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const suppliersQuery = useQuery({ queryKey: ["suppliers"], queryFn: () => listSuppliers(), enabled: Boolean(user) });
+  const suppliers = suppliersQuery.data ?? [];
   const [supplierId, setSupplierId] = useState("");
   const [supplierRef, setSupplierRef] = useState("");
   const [issueDate, setIssueDate] = useState(localIsoDate());
@@ -62,17 +66,16 @@ function NewBill() {
   const [lines, setLines] = useState<LineForm[]>([emptyLine()]);
   const [files, setFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError } = usePageError(suppliersQuery.error, "Failed to load suppliers.");
   const [savedId, setSavedId] = useState<string | null>(null);
 
+  // Fills the form once, so it stays a plain load: a cached copy that refreshed would overwrite edits.
   useEffect(() => {
-    if (!user) return;
+    if (!user || !duplicateOf) return;
     let cancelled = false;
-    Promise.all([listSuppliers(), duplicateOf ? getBill(duplicateOf) : Promise.resolve(null)])
-      .then(([supplierList, source]) => {
+    getBill(duplicateOf)
+      .then((source) => {
         if (cancelled) return;
-        setSuppliers(supplierList);
-        if (!source) return;
         // A duplicate copies the supplier and lines; the reference and dates are new.
         setSupplierId(source.supplier_id);
         setCurrency(source.currency);
@@ -87,12 +90,12 @@ function NewBill() {
         );
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load suppliers.");
+        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load the bill to copy.");
       });
     return () => {
       cancelled = true;
     };
-  }, [user, duplicateOf]);
+  }, [user, duplicateOf, setError]);
 
   const foreign = currency.trim().toUpperCase() !== "ZAR";
   const linesValid = lines.every(
@@ -100,7 +103,7 @@ function NewBill() {
   );
   const dueValid = !dueDate || dueDate >= issueDate;
   const formValid =
-    !!supplierId && !!supplierRef.trim() && !!issueDate && dueValid && linesValid && (!foreign || Number(fxToZar) > 0);
+    currentForWrite(suppliersQuery) && !!supplierId && !!supplierRef.trim() && !!issueDate && dueValid && linesValid && (!foreign || Number(fxToZar) > 0);
 
   function chooseSupplier(id: string) {
     setSupplierId(id);
@@ -184,7 +187,7 @@ function NewBill() {
 
       <Stack gap={5}>
         <p className="cds--type-productive-heading-02">Supplier and dates</p>
-        <Select id="bill-supplier" labelText="Supplier" value={supplierId} onChange={(event) => chooseSupplier(event.target.value)}>
+        <Select disabled={!currentForWrite(suppliersQuery)} id="bill-supplier" labelText="Supplier" value={supplierId} onChange={(event) => chooseSupplier(event.target.value)}>
           <SelectItem value="" text="Select a supplier" />
           {suppliers.map((supplier) => (
             <SelectItem key={supplier.id} value={supplier.id} text={supplier.name} />
@@ -310,10 +313,10 @@ function NewBill() {
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", justifyContent: "flex-end" }}>
         {savedId ? (
-          <Button href={`/bills/${savedId}`}>Open bill</Button>
+          <Button as={Link} href={`/bills/${savedId}`}>Open bill</Button>
         ) : (
           <>
-            <Button kind="ghost" href="/bills">
+            <Button as={Link} kind="ghost" href="/bills">
               Cancel
             </Button>
             <Button kind="secondary" disabled={saving || !formValid} onClick={() => void save("draft")}>

@@ -134,7 +134,7 @@ function BillsContent() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [paying, setPaying] = useState<BillListItem | null>(null);
+  const [payingId, setPayingId] = useState<string | null>(null);
   const client = useQueryClient();
   const summaryQuery = useQuery({ queryKey: ["bill-summary"], queryFn: getBillSummary, enabled: Boolean(user) });
   const suppliersQuery = useQuery({
@@ -150,7 +150,7 @@ function BillsContent() {
   });
   const suppliers = useMemo(() => suppliersQuery.data ?? [], [suppliersQuery.data]);
   const loadFailure = summaryQuery.error ?? suppliersQuery.error;
-  const summary: BillSummary | null | undefined = loadFailure ? null : summaryQuery.data;
+  const summary: BillSummary | null | undefined = summaryQuery.data ?? (loadFailure ? null : undefined);
   const { error, setError } = usePageError(loadFailure, "Failed to load bill totals.");
   const adapter = useMemo(() => billsAdapter(suppliers), [suppliers]);
 
@@ -218,7 +218,7 @@ function BillsContent() {
             }
           />
         }
-        renderDetails={(item, { archived }) => (
+        renderDetails={(item, { archived, current }) => (
           <Stack gap={5}>
             <RecordDetails>
               <RecordDetail label="Supplier">{item.supplier_name}</RecordDetail>
@@ -237,25 +237,36 @@ function BillsContent() {
               <RecordDetail label="Attachments">{item.attachment_count || null}</RecordDetail>
             </RecordDetails>
             <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
-              <Button kind="tertiary" size="sm" href={`/bills/${item.id}`}>
+              <Button as={Link} kind="tertiary" size="sm" href={`/bills/${item.id}`}>
                 Open
               </Button>
               {canMutate && !archived && item.approval_status !== "approved" ? (
-                <Button kind="primary" size="sm" disabled={busy} onClick={() => void approve(item)}>
+                <Button kind="primary" size="sm" disabled={!current || busy} onClick={() => void approve(item)}>
                   Approve
                 </Button>
               ) : null}
               {canMutate && payable(item) ? (
-                <Button kind="primary" size="sm" onClick={() => setPaying(item)}>
+                <Button kind="primary" size="sm" disabled={!current} onClick={() => setPayingId(item.id)}>
                   Record payment
                 </Button>
               ) : null}
               {canMutate ? (
-                <Button kind="ghost" size="sm" href={`/bills/new?from=${item.id}`}>
+                <Button as={Link} kind="ghost" size="sm" href={`/bills/new?from=${item.id}`}>
                   Duplicate
                 </Button>
               ) : null}
             </div>
+            {payingId === item.id && payable(item) ? (
+              <BillPaymentModal
+                bill={item}
+                disabled={!current}
+                onClose={() => setPayingId(null)}
+                onRecorded={(payment) => {
+                  setPayingId(null);
+                  changed(`Payment ${payment.payment_number} recorded against ${item.bill_number}.`);
+                }}
+              />
+            ) : null}
           </Stack>
         )}
       >
@@ -263,17 +274,6 @@ function BillsContent() {
           Bills imported from Cin7 are in the <Link className="cds--link" href="/history">Archive</Link>.
         </p>
       </RecordWorkspace>
-
-      {paying ? (
-        <BillPaymentModal
-          bill={paying}
-          onClose={() => setPaying(null)}
-          onRecorded={(payment) => {
-            setPaying(null);
-            changed(`Payment ${payment.payment_number} recorded against ${paying.bill_number}.`);
-          }}
-        />
-      ) : null}
     </Stack>
   );
 }

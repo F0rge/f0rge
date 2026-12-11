@@ -22,7 +22,8 @@ import {
   TableRow,
   TextInput,
 } from "@carbon/react";
-import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Suspense, useState, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { CriticalityReport } from "@/components/criticality-report";
@@ -53,18 +54,13 @@ import {
   getTrialBalance,
   type AgedReport,
   type AgedStockReport,
-  type BalanceSheetReport,
   type CashSummaryReport,
   type JournalReport,
-  type ProfitLossReport,
   type SalesBySkuReport,
-  type SalesVatReport,
-  type SkuCriticalityReport,
-  type SkuLeadTimesReport,
   type StockValuationReport,
-  type SupplierLeadTimesReport,
   type TrialBalanceReport,
 } from "@/lib/api";
+import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { localIsoDate } from "@/lib/dates";
 import { formatInvoiceBalance, invoiceBalance } from "@/lib/payment-status";
@@ -141,27 +137,33 @@ const CASH_SUMMARY_HEADERS = [
 /**
  * A report date filter. Carbon writes a typed, pasted or picked date into the input itself, so
  * DatePickerInput's onChange misses it: dates come from DatePicker's onChange. An emptied field
- * still reports "" through the input, which falls back to the default date.
+ * still reports "" through the input, which falls back to the default date. The "" is applied
+ * first: Carbon redraws the input only when `value` changes.
  */
-function ReportDatePicker({ id, labelText, value, onChange }: {
+function ReportDatePicker({ id, labelText, value, fallback, onChange }: {
   id: string;
   labelText: string;
   value: string;
+  fallback: string;
   onChange: (value: string) => void;
 }) {
+  const change = (next: string) => {
+    onChange(next);
+    if (!next) setTimeout(() => onChange(fallback));
+  };
   return (
     <DatePicker
       datePickerType="single"
       dateFormat="Y-m-d"
       value={value}
-      onChange={([date]) => onChange(date ? localIsoDate(date) : "")}
+      onChange={([date]) => change(date ? localIsoDate(date) : "")}
     >
       <DatePickerInput
         id={id}
         labelText={labelText}
         placeholder="YYYY-MM-DD"
         onChange={(event) => {
-          if (!event.target.value) onChange("");
+          if (!event.target.value) change("");
         }}
       />
     </DatePicker>
@@ -213,103 +215,68 @@ function ReportsScreen() {
   const [fromDate, setFromDate] = useState(monthStartIso());
   const [toDate, setToDate] = useState(localIsoDate());
   const [journalSource, setJournalSource] = useState("");
-  const journalSourceRef = useRef(journalSource);
-  journalSourceRef.current = journalSource;
-  const [agedAr, setAgedAr] = useState<AgedReport | null>(null);
-  const [agedAp, setAgedAp] = useState<AgedReport | null>(null);
-  const [profitLoss, setProfitLoss] = useState<ProfitLossReport | null>(null);
-  const [balanceSheet, setBalanceSheet] = useState<BalanceSheetReport | null>(null);
-  const [trialBalance, setTrialBalance] = useState<TrialBalanceReport | null>(null);
-  const [journalsReport, setJournalsReport] = useState<JournalReport | null>(null);
-  const [cashSummary, setCashSummary] = useState<CashSummaryReport | null>(null);
-  const [stockValuation, setStockValuation] = useState<StockValuationReport | null>(null);
-  const [agedStock, setAgedStock] = useState<AgedStockReport | null>(null);
-  const [salesBySku, setSalesBySku] = useState<SalesBySkuReport | null>(null);
-  const [salesVat, setSalesVat] = useState<SalesVatReport | null>(null);
-  const [supplierLeadTimes, setSupplierLeadTimes] = useState<SupplierLeadTimesReport | null>(null);
-  const [skuLeadTimes, setSkuLeadTimes] = useState<SkuLeadTimesReport | null>(null);
-  const [skuCriticality, setSkuCriticality] = useState<SkuCriticalityReport | null>(null);
-  const [leadTimesError, setLeadTimesError] = useState<string | null>(null);
-  const [criticalityError, setCriticalityError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [appliedSource, setAppliedSource] = useState("");
+  const onDate = asOf || localIsoDate();
+  const from = fromDate || monthStartIso();
+  const to = toDate || localIsoDate();
 
-  const loadReports = useCallback(async () => {
-    const effectiveAsOf = asOf.trim() || localIsoDate();
-    const effectiveFrom = fromDate.trim() || monthStartIso();
-    const effectiveTo = toDate.trim() || localIsoDate();
-
-    if (!asOf.trim()) setAsOf(effectiveAsOf);
-    if (!fromDate.trim()) setFromDate(effectiveFrom);
-    if (!toDate.trim()) setToDate(effectiveTo);
-
-    setLoading(true);
-    setError(null);
-    setLeadTimesError(null);
-    setCriticalityError(null);
-    // Only the visible section's reports are fetched, so a failing books report never shows on Stock.
-    const shows = reportsView(section).shows;
-    const fetchIf = <T,>(id: ReportTabId, load: () => Promise<T>): Promise<T | null> => (shows(id) ? load() : Promise.resolve(null));
-    try {
-      const [ar, ap, pl, bs, tb, journals, cash, valuation, aged, salesSku, salesVatReport] =
+  const reportsQuery = useQuery({
+    queryKey: ["reports", "section", section, { onDate, from, to, source: appliedSource }],
+    queryFn: async () => {
+      // Only the visible section's reports are fetched, so a failing books report never shows on Stock.
+      const fetchIf = <T,>(id: ReportTabId, load: () => Promise<T>): Promise<T | null> => (view.shows(id) ? load() : Promise.resolve(null));
+      const [agedAr, agedAp, profitLoss, balanceSheet, trialBalance, journalsReport, cashSummary, stockValuation, agedStock, salesBySku, salesVat] =
         await Promise.all([
-          fetchIf("aged-ar", () => getAgedAr(effectiveAsOf)),
-          fetchIf("aged-ap", () => getAgedAp(effectiveAsOf)),
-          fetchIf("profit-loss", () => getProfitLoss(effectiveFrom, effectiveTo)),
-          fetchIf("balance-sheet", () => getBalanceSheet(effectiveAsOf)),
-          fetchIf("trial-balance", () => getTrialBalance(effectiveAsOf)),
-          fetchIf("journals", () => getJournalsReport(effectiveFrom, effectiveTo, journalSourceRef.current)),
-          fetchIf("cash-summary", () => getCashSummary(effectiveFrom, effectiveTo)),
+          fetchIf("aged-ar", () => getAgedAr(onDate)),
+          fetchIf("aged-ap", () => getAgedAp(onDate)),
+          fetchIf("profit-loss", () => getProfitLoss(from, to)),
+          fetchIf("balance-sheet", () => getBalanceSheet(onDate)),
+          fetchIf("trial-balance", () => getTrialBalance(onDate)),
+          fetchIf("journals", () => getJournalsReport(from, to, appliedSource)),
+          fetchIf("cash-summary", () => getCashSummary(from, to)),
           fetchIf("stock-valuation", () => getStockValuation()),
           fetchIf("aged-stock", () => getAgedStock()),
-          fetchIf("sales-by-sku", () => getSalesBySku(effectiveFrom, effectiveTo)),
-          fetchIf("sales-vat", () => getSalesVat(effectiveFrom, effectiveTo)),
+          fetchIf("sales-by-sku", () => getSalesBySku(from, to)),
+          fetchIf("sales-vat", () => getSalesVat(from, to)),
         ]);
-      setAgedAr(ar);
-      setAgedAp(ap);
-      setProfitLoss(pl);
-      setBalanceSheet(bs);
-      setTrialBalance(tb);
-      setJournalsReport(journals);
-      setCashSummary(cash);
-      setStockValuation(valuation);
-      setAgedStock(aged);
-      setSalesBySku(salesSku);
-      setSalesVat(salesVatReport);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load reports.");
-    }
+      return { agedAr, agedAp, profitLoss, balanceSheet, trialBalance, journalsReport, cashSummary, stockValuation, agedStock, salesBySku, salesVat };
+    },
+    enabled: Boolean(user),
+    placeholderData: keepPreviousData,
+  });
+  const {
+    agedAr, agedAp, profitLoss, balanceSheet, trialBalance, journalsReport, cashSummary, stockValuation, agedStock, salesBySku, salesVat,
+  } = reportsQuery.data ?? {};
+  const { error, setError } = usePageError(reportsQuery.error, "Failed to load reports.");
 
-    if (shows("lead-times")) {
-      try {
-        const [supplierLead, skuLead] = await Promise.all([
-          getSupplierLeadTimes(),
-          getSkuLeadTimes(),
-        ]);
-        setSupplierLeadTimes(supplierLead);
-        setSkuLeadTimes(skuLead);
-      } catch (err) {
-        setSupplierLeadTimes({ rows: [] });
-        setSkuLeadTimes({ rows: [] });
-        setLeadTimesError(err instanceof Error ? err.message : "Failed to load lead times.");
-      }
-    }
+  const leadTimesQuery = useQuery({
+    queryKey: ["reports", "lead-times"],
+    queryFn: async () => {
+      const [suppliers, skus] = await Promise.all([getSupplierLeadTimes(), getSkuLeadTimes()]);
+      return { suppliers: suppliers.rows, skus: skus.rows };
+    },
+    enabled: Boolean(user) && view.shows("lead-times"),
+  });
+  const leadTimesError = leadTimesQuery.error ? leadTimesQuery.error.message || "Failed to load lead times." : null;
+  const leadTimes = leadTimesQuery.data ?? (leadTimesError ? { suppliers: [], skus: [] } : null);
 
-    try {
-      if (shows("criticality")) setSkuCriticality(await getSkuCriticality(effectiveFrom, effectiveTo));
-    } catch (err) {
-      setSkuCriticality(null);
-      setCriticalityError(err instanceof Error ? err.message : "Failed to load criticality.");
-    } finally {
-      setLoading(false);
-    }
-  }, [asOf, fromDate, toDate, section]);
+  const criticalityQuery = useQuery({
+    queryKey: ["reports", "criticality", { from, to }],
+    queryFn: () => getSkuCriticality(from, to),
+    enabled: Boolean(user) && view.shows("criticality"),
+    placeholderData: keepPreviousData,
+  });
+  const skuCriticality = criticalityQuery.data;
+  const criticalityError = criticalityQuery.error ? criticalityQuery.error.message || "Failed to load criticality." : null;
 
-  useEffect(() => {
-    if (user) {
-      void loadReports();
-    }
-  }, [user, loadReports]);
+  const loading = reportsQuery.isFetching || leadTimesQuery.isFetching || criticalityQuery.isFetching;
+  function refresh() {
+    setError(null);
+    if (journalSource !== appliedSource) setAppliedSource(journalSource);
+    else void reportsQuery.refetch();
+    if (view.shows("lead-times")) void leadTimesQuery.refetch();
+    if (view.shows("criticality")) void criticalityQuery.refetch();
+  }
 
   // Receivables can be negative (a customer in credit after a credit note); show those as credit.
   function agedRows(report: AgedReport | null, formatBalance: (amount: string) => string = formatZarAmount) {
@@ -972,10 +939,10 @@ function ReportsScreen() {
     ),
     "lead-times": (
       <>
-        {supplierLeadTimes && skuLeadTimes ? (
+        {leadTimes ? (
           <LeadTimesReport
-            suppliers={supplierLeadTimes.rows}
-            skus={skuLeadTimes.rows}
+            suppliers={leadTimes.suppliers}
+            skus={leadTimes.skus}
             error={leadTimesError}
             onCsvError={setError}
           />
@@ -1077,15 +1044,15 @@ function ReportsScreen() {
 
       <Stack gap={4} orientation="horizontal">
         {view.asOfLabel && (
-          <ReportDatePicker id="as-of" labelText={view.asOfLabel} value={asOf} onChange={setAsOf} />
+          <ReportDatePicker id="as-of" labelText={view.asOfLabel} value={asOf} fallback={localIsoDate()} onChange={setAsOf} />
         )}
         {view.rangeLabels && (
           <>
-            <ReportDatePicker id="from-date" labelText={view.rangeLabels.from} value={fromDate} onChange={setFromDate} />
-            <ReportDatePicker id="to-date" labelText={view.rangeLabels.to} value={toDate} onChange={setToDate} />
+            <ReportDatePicker id="from-date" labelText={view.rangeLabels.from} value={fromDate} fallback={monthStartIso()} onChange={setFromDate} />
+            <ReportDatePicker id="to-date" labelText={view.rangeLabels.to} value={toDate} fallback={localIsoDate()} onChange={setToDate} />
           </>
         )}
-        <Button kind="primary" disabled={loading} onClick={() => void loadReports()}>
+        <Button kind="primary" disabled={loading} onClick={refresh}>
           {loading ? "Loading…" : "Refresh"}
         </Button>
       </Stack>

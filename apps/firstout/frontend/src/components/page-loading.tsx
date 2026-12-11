@@ -29,6 +29,14 @@ export function LoadingRegion({
   );
 }
 
+/**
+ * The previous page or filter's rows while the next ones load (`isPlaceholderData`):
+ * still readable, but not clickable, so nobody acts on a row that is about to change.
+ */
+export function StaleRows({ stale, children }: { stale: boolean; children: ReactNode }) {
+  return <div inert={stale} aria-busy={stale} style={stale ? { opacity: 0.5 } : undefined}>{children}</div>;
+}
+
 type TableLoadingProps = {
   columns: readonly string[] | number;
   rows?: number;

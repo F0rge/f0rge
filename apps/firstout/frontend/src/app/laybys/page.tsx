@@ -1,7 +1,7 @@
 "use client";
 
 import { ErrorNotice } from "@/components/error-notice";
-import { PageLoading } from "@/components/page-loading";
+import { PageLoading, StaleRows } from "@/components/page-loading";
 import { Printer } from "@carbon/icons-react";
 import {
   Button,
@@ -315,12 +315,13 @@ function LaybysPageContent() {
       }
       return { items, total: data.total };
     },
-    enabled: Boolean(user),
+    enabled: Boolean(user && (!customerFilter || customerSearchQ || searchQuery.trim())),
     placeholderData: keepPreviousData,
   });
-  const laybys = useMemo(() => laybysQuery.data?.items ?? [], [laybysQuery.data]);
+  const laybys = useMemo(() => customerFilter && !customerSearchQ && !searchQuery.trim() ? [] : laybysQuery.data?.items ?? [], [customerFilter, customerSearchQ, searchQuery, laybysQuery.data]);
   const total = laybysQuery.data?.total ?? 0;
-  const loading = laybysQuery.isPending || laybysQuery.isFetching;
+  // Without the customer's name the list is everyone's, so `?customer=` waits for it.
+  const loading = (laybysQuery.isPending && !customerFilterQuery.isError) || customerFilterQuery.isLoading;
 
   const formDataEnabled = createOpen && canMutate;
   const customersQuery = useQuery({ ...referenceQueries.customers, enabled: formDataEnabled });
@@ -338,7 +339,7 @@ function LaybysPageContent() {
   );
 
   const loadFailure =
-    laybysQuery.error ?? customersQuery.error ?? locationsQuery.error ?? skusQuery.error ?? priceListsQuery.error;
+    customerFilterQuery.error ?? laybysQuery.error ?? customersQuery.error ?? locationsQuery.error ?? skusQuery.error ?? priceListsQuery.error;
   const { error, setError } = usePageError(loadFailure, laybysQuery.error ? "Failed to load laybys." : "Failed to load layby form data.");
   const loadLaybys = () => client.invalidateQueries({ queryKey: ["laybys"] });
 
@@ -682,6 +683,7 @@ function LaybysPageContent() {
             />
           ) : (
             <>
+            <StaleRows stale={laybysQuery.isPlaceholderData}>
             <DataTable rows={rows} headers={[...TABLE_HEADERS]}>
               {({ rows: tableRows, headers, getTableProps, getHeaderProps, getRowProps }) => (
                 <TableContainer title="Laybys" description="Open laybys and payment progress">
@@ -756,6 +758,7 @@ function LaybysPageContent() {
                 </TableContainer>
               )}
             </DataTable>
+            </StaleRows>
             <Pagination
               page={page}
               pageSize={pageSize}

@@ -3,12 +3,11 @@
 import { Select, SelectItem, Stack, Tag } from "@carbon/react";
 import { SkuLink } from "@/components/sku-link";
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useState } from "react";
+import { useState } from "react";
 
 import { RecordsTable, type RecordsColumn } from "@/components/records/records-table";
 import {
   listStockByBin,
-  type ListParams,
   type StockByBinRow,
 } from "@/lib/api";
 import { referenceQueries } from "@/lib/queries";
@@ -30,11 +29,6 @@ export default function StockByBinPage() {
   const locations = useQuery(referenceQueries.locations).data ?? [];
   const [locationId, setLocationId] = useState("");
 
-  const load = useCallback(
-    (params: ListParams) => listStockByBin(params, { location_id: locationId || undefined }),
-    [locationId],
-  );
-
   return (
     <Stack gap={6}>
       <h1 className="cds--type-productive-heading-04">Stock by bin</h1>
@@ -53,7 +47,8 @@ export default function StockByBinPage() {
         key={locationId}
         title="On hand by bin"
         columns={COLUMNS}
-        load={load}
+        queryKey={["stock-by-bin", { locationId }]}
+        load={(params) => listStockByBin(params, { location_id: locationId || undefined })}
         rowId={(row) => `${row.bin_id}-${row.sku_id}`}
         searchPlaceholder="Search SKU or product"
       />

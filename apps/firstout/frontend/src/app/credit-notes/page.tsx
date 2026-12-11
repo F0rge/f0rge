@@ -1,7 +1,8 @@
 "use client";
 
+import { currentForWrite } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
-import { PageLoading } from "@/components/page-loading";
+import { PageLoading, StaleRows } from "@/components/page-loading";
 import { ServerSearchComboBox } from "@/components/server-search-combo-box";
 import {
   Button,
@@ -94,7 +95,7 @@ export default function CreditNotesPage() {
   });
   const creditNotes = useMemo(() => creditNotesQuery.data?.items ?? [], [creditNotesQuery.data]);
   const total = creditNotesQuery.data?.total ?? 0;
-  const loading = creditNotesQuery.isPending || creditNotesQuery.isFetching;
+  const loading = creditNotesQuery.isPending;
 
   const optionsQuery = useQuery({
     queryKey: ["credit-notes", "invoice-options", debouncedInvoiceQuery],
@@ -126,7 +127,7 @@ export default function CreditNotesPage() {
     [invoiceOptions, creditedInvoiceIds],
   );
 
-  const formValid = Boolean(invoiceId);
+  const formValid = currentForWrite(optionsQuery) && availableInvoices.some((invoice) => invoice.id === invoiceId);
 
   function resetCreateForm() {
     setError(null);
@@ -225,6 +226,7 @@ export default function CreditNotesPage() {
         />
       ) : (
         <>
+          <StaleRows stale={creditNotesQuery.isPlaceholderData}>
           <DataTable rows={rows} headers={[...TABLE_HEADERS]}>
             {({ rows: tableRows, headers, getTableProps, getHeaderProps, getRowProps }) => (
               <TableContainer title="Credit notes" description="All Firstout credit notes">
@@ -299,6 +301,7 @@ export default function CreditNotesPage() {
               </TableContainer>
             )}
           </DataTable>
+          </StaleRows>
           <Pagination
             page={page}
             pageSize={pageSize}

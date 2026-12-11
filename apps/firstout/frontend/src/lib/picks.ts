@@ -260,7 +260,8 @@ export function normalizePick(value: unknown): PickDocument {
     invoice_id: pickNullable(row, ["invoice_id", "invoiceId"]),
     layby_id: pickNullable(row, ["layby_id", "laybyId"]),
     needs_confirm: pickBool(row, ["needs_confirm", "needs_confirmation"], false),
-    qty_short: pickBool(row, ["qty_short", "short"], false),
+    qty_short: pickBool(row, ["qty_short", "short"], lines.some((line) =>
+      line.allocations.reduce((total, entry) => total + entry.qty, 0) < line.qty_needed)),
     staging_location_id: pickNullable(row, ["staging_location_id", "stagingLocationId"]),
     collect_from_showroom: pickBool(row, ["collectFromShowroom", "collect_from_showroom"], false),
     lines,
@@ -330,7 +331,7 @@ export function normalizePickSettings(value: unknown): {
   };
 }
 
-export function qtyMapFromAllocations(lines: PickLine[]): PickQtyMap {
+export function qtyMapFromAllocations(lines: UpdatePickPayload["lines"]): PickQtyMap {
   const next: PickQtyMap = {};
   for (const line of lines) {
     next[line.sku_id] = {};

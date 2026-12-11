@@ -1,5 +1,6 @@
 "use client";
 
+import { isAccessDenied } from "@/lib/query-client";
 import { PageLoading } from "@/components/page-loading";
 import {
   Button,
@@ -15,6 +16,7 @@ import {
   TableHeader,
   TableRow,
 } from "@carbon/react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -23,7 +25,6 @@ import {
   canReceive,
   getStocktake,
   isActiveLocation,
-  listLocations,
   listStocktakes,
   startStocktake,
   type Location,
@@ -32,6 +33,7 @@ import {
   type StocktakeSummary,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { referenceQueries } from "@/lib/queries";
 import { useCategories } from "@/components/catalogue-lists/hooks";
 
 import { StocktakeSession } from "./stocktake-session";
@@ -44,8 +46,10 @@ function formatDateTime(iso: string | null): string {
 }
 
 export default function StocktakesPage() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
+  const signedIn = Boolean(user);
   const canMutate = canReceive(user);
+  const client = useQueryClient();
   const [stocktakes, setStocktakes] = useState<StocktakeSummary[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
   const [active, setActive] = useState<Stocktake | null>(null);
@@ -55,36 +59,45 @@ export default function StocktakesPage() {
   const categoryTree = useCategories("active");
   const categories = categoryTree.data?.categories ?? [];
   const [loading, setLoading] = useState(true);
+  const [current, setCurrent] = useState(false);
+  const loadSequence = useRef(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const sessionDismissedRef = useRef(false);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const sequence = ++loadSequence.current;
+    setCurrent(false);
     setError(null);
     try {
-      const [summaryData, locationData] = await Promise.all([listStocktakes(), listLocations()]);
+      const [summaryData, locationData] = await Promise.all([listStocktakes(), client.fetchQuery(referenceQueries.locations)]);
+      const summary = summaryData.find((entry) => entry.status === "in_progress");
+      const next = summary && !sessionDismissedRef.current ? await getStocktake(summary.id) : null;
+      if (sequence !== loadSequence.current) return;
       setStocktakes(summaryData);
       setLocations(locationData.filter(isActiveLocation));
-      const activeSummary = summaryData.find((entry) => entry.status === "in_progress");
-      if (activeSummary && !sessionDismissedRef.current) {
-        setActive(await getStocktake(activeSummary.id));
-      } else if (!activeSummary) {
-        setActive(null);
-        sessionDismissedRef.current = false;
-      }
+      setActive(sessionDismissedRef.current ? null : next);
+      if (!summary) sessionDismissedRef.current = false;
+      setCurrent(true);
     } catch (err) {
+      if (sequence !== loadSequence.current) return;
+      if (isAccessDenied(err)) {
+        setStocktakes([]);
+        setLocations([]);
+        setActive(null);
+        void refreshUser();
+      }
       setError(err instanceof Error ? err.message : "Failed to load stocktakes.");
     } finally {
-      setLoading(false);
+      if (sequence === loadSequence.current) setLoading(false);
     }
-  }, []);
+  }, [client, refreshUser]);
 
   useEffect(() => {
-    if (user) {
+    if (signedIn) {
       void load();
     }
-  }, [user, load]);
+  }, [signedIn, load]);
 
   const inProgress = stocktakes.filter((entry) => entry.status === "in_progress");
   const history = stocktakes
@@ -93,7 +106,7 @@ export default function StocktakesPage() {
     .sort((a, b) => b.started_at.localeCompare(a.started_at));
 
   async function handleStart() {
-    if (!canMutate || !locationId) {
+    if (!current || !canMutate || !locationId) {
       return;
     }
     setSubmitting(true);
@@ -136,7 +149,9 @@ export default function StocktakesPage() {
           subtitle={error}
           onCloseButtonClick={() => setError(null)}
           lowContrast
-        />
+        >
+          {!current && !loading && <Button kind="ghost" size="sm" onClick={() => void load()}>Retry</Button>}
+        </InlineNotification>
       ) : null}
 
       {loading ? (
@@ -161,7 +176,7 @@ export default function StocktakesPage() {
         <StocktakeSession
           key={active.id}
           stocktake={active}
-          canMutate={canMutate}
+          canMutate={canMutate && current}
           onLinePatched={handleLinePatched}
           onFinished={load}
           onPause={() => {
@@ -241,7 +256,7 @@ export default function StocktakesPage() {
                 ))}
               </Select>
               <Button
-                disabled={submitting || !locationId}
+                disabled={!current || submitting || !locationId}
                 onClick={() => void handleStart()}
               >
                 {submitting ? "Starting…" : "Start stocktake"}

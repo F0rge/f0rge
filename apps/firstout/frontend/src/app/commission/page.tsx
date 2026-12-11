@@ -1,5 +1,6 @@
 "use client";
 
+import { currentForWrite } from "@/lib/query-client";
 import { Download } from "@carbon/icons-react";
 import {
   Button, DataTableSkeleton, InlineNotification, Modal, Select, SelectItem, Stack,
@@ -26,7 +27,9 @@ function CommissionScreen({ canAssign }: { canAssign: boolean }) {
   // Keyed by month so a month change shows loading until its own report arrives.
   const reportQuery = useQuery({ queryKey: ["commission", month], queryFn: () => getCommissionReport(month) });
   const [openKey, setOpenKey] = useState<string | null>(null);
-  const colleagues = useQuery({ ...referenceQueries.salesStaffOptions, enabled: canAssign }).data ?? [];
+  const colleaguesQuery = useQuery({ ...referenceQueries.salesStaffOptions, enabled: canAssign });
+  const colleagues = colleaguesQuery.data ?? [];
+  const assignmentReady = canAssign && currentForWrite(reportQuery) && currentForWrite(colleaguesQuery);
   const [notice, setNotice] = useState("");
   const [assignError, setAssignError] = useState("");
 
@@ -40,6 +43,7 @@ function CommissionScreen({ canAssign }: { canAssign: boolean }) {
   const unattributed = report?.unattributed;
 
   async function assign(invoiceId: string, invoiceNumber: string, staffId: string) {
+    if (!assignmentReady) return;
     setAssignError("");
     try {
       await updateInvoiceSalesStaff(invoiceId, staffId);
@@ -72,12 +76,13 @@ function CommissionScreen({ canAssign }: { canAssign: boolean }) {
         </Select>
       </div>
       {notice && <InlineNotification lowContrast kind="success" title={notice} onCloseButtonClick={() => setNotice("")} />}
-      {error ? (
+      {error && (
         <Stack gap={3}>
           <InlineNotification lowContrast kind="error" title="Commission report unavailable" subtitle={error} hideCloseButton />
           <div><Button kind="tertiary" size="sm" onClick={() => reload()}>Retry</Button></div>
         </Stack>
-      ) : !report ? (
+      )}
+      {!report ? !error && (
         <DataTableSkeleton aria-label="Loading commission" columnCount={8} rowCount={3} showHeader={false} showToolbar={false} />
       ) : (
         <>
@@ -206,6 +211,7 @@ function CommissionScreen({ canAssign }: { canAssign: boolean }) {
                             {credit ? null : (
                               <Select
                                 id={`assign-${doc.id}`}
+                                disabled={!assignmentReady}
                                 labelText={`Assign ${doc.number} to`}
                                 hideLabel
                                 size="sm"

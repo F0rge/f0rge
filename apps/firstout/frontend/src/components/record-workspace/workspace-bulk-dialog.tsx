@@ -37,12 +37,14 @@ export interface WorkspaceOperation {
 }
 export function WorkspaceBulkDialog({
   resource,
+  disabled = false,
   operation,
   fields,
   onClose,
   onComplete,
 }: {
   resource: WorkspaceResource;
+  disabled?: boolean;
   operation: WorkspaceOperation;
   fields: readonly WorkspaceField[];
   onClose: () => void;
@@ -76,6 +78,7 @@ export function WorkspaceBulkDialog({
       onClose();
       return;
     }
+    if (disabled) return;
     setError(null);
     setBusy(true);
     try {
@@ -131,7 +134,7 @@ export function WorkspaceBulkDialog({
       secondaryButtonText={result ? undefined : "Cancel"}
       danger={destructive && !result}
       primaryButtonDisabled={
-        busy ||
+        busy || (disabled && !result) ||
         (!!preview &&
           !result &&
           (preview.eligible_count === 0 ||

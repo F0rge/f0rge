@@ -1,5 +1,6 @@
 "use client";
 
+import { currentForWrite } from "@/lib/query-client";
 import { PageLoading } from "@/components/page-loading";
 import {
   Button,
@@ -78,7 +79,7 @@ export default function ReorderPage() {
   const client = useQueryClient();
   const reorderQuery = useQuery({ queryKey: ["reorder"], queryFn: listReorder, enabled: Boolean(user) });
   const rows = useMemo(() => reorderQuery.data ?? [], [reorderQuery.data]);
-  const loading = reorderQuery.isFetching;
+  const loading = reorderQuery.isPending;
   const { error, setError } = usePageError(reorderQuery.error, "Failed to load reorder list.");
 
   const rowById = useMemo(() => {
@@ -138,7 +139,7 @@ export default function ReorderPage() {
   }
 
   async function handleCreateDraftPo() {
-    if (!canRaise || selectedIds.size === 0 || missingSupplier) {
+    if (createDisabled) {
       return;
     }
     setCreating(true);
@@ -146,7 +147,7 @@ export default function ReorderPage() {
     setSuccess(null);
     setCreatedPos([]);
     try {
-      const result = await createReorderDraftPo([...selectedIds]);
+      const result = await createReorderDraftPo(selectedRows.map((entry) => entry.sku_id));
       const poNumbers = result.purchase_orders.map((entry) => entry.po_number).join(", ");
       setSuccess(`Created draft PO${result.purchase_orders.length === 1 ? "" : "s"}: ${poNumbers}`);
       setCreatedPos(result.purchase_orders);
@@ -163,8 +164,9 @@ export default function ReorderPage() {
     }
   }
 
+  // Orders only what the current list still suggests: a refresh can drop a selected SKU.
   const createDisabled =
-    !canRaise || selectedIds.size === 0 || missingSupplier || creating;
+    !canRaise || selectedRows.length === 0 || missingSupplier || creating || !currentForWrite(reorderQuery);
 
   const tableHeaders = canRaise
     ? TABLE_HEADERS
@@ -218,7 +220,7 @@ export default function ReorderPage() {
         />
       ) : null}
 
-      {canRaise && selectedIds.size > 0 && missingSupplier ? (
+      {canRaise && missingSupplier ? (
         <InlineNotification
           kind="warning"
           title="Preferred supplier required"

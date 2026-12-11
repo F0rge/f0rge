@@ -1,5 +1,6 @@
 "use client";
 
+import { isAccessDenied } from "@/lib/query-client";
 import { PageLoading } from "@/components/page-loading";
 import {
   Button,
@@ -16,8 +17,9 @@ import {
   TableRow,
   TextInput,
 } from "@carbon/react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import {
   ADJUSTMENT_REASON_LABELS,
@@ -30,8 +32,6 @@ import {
   isActiveLocation,
   listAdjustments,
   listInventory,
-  listLocations,
-  listSkus,
   type Adjustment,
   type AdjustmentLine,
   type AdjustmentReason,
@@ -41,6 +41,7 @@ import {
   type Sku,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { referenceQueries } from "@/lib/queries";
 import { PREFILL_SKU_PARAM } from "@/lib/sku-panel";
 
 import { AdjustmentDraft } from "./adjustment-draft";
@@ -74,10 +75,12 @@ export default function AdjustmentsPage() {
 }
 
 function AdjustmentsContent() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
+  const signedIn = Boolean(user);
   // `/adjustments?prefill_sku=<id>` (Adjust stock on a SKU): that SKU is ready on the draft's first line.
   const prefillSkuId = useSearchParams().get(PREFILL_SKU_PARAM);
   const canMutate = canReceive(user);
+  const client = useQueryClient();
   const [summaries, setSummaries] = useState<AdjustmentSummary[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
   const [skus, setSkus] = useState<Sku[]>([]);
@@ -88,42 +91,54 @@ function AdjustmentsContent() {
   const [reason, setReason] = useState<AdjustmentReason | "">("");
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(true);
+  const [current, setCurrent] = useState(false);
+  const loadSequence = useRef(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const sequence = ++loadSequence.current;
+    setCurrent(false);
     setError(null);
     try {
       const [summaryData, locationData, skuData, inventoryData] = await Promise.all([
         listAdjustments(),
-        listLocations(),
-        listSkus({ lifecycle: "all" }),
+        client.fetchQuery(referenceQueries.locations),
+        client.fetchQuery(referenceQueries.allSkus),
         listInventory(),
       ]);
+      const draft = summaryData.find((entry) => entry.status === "draft");
+      const next = draft ? withLines(await getAdjustment(draft.id)) : null;
+      if (sequence !== loadSequence.current) return;
       setSummaries(summaryData);
       setLocations(locationData.filter(isActiveLocation));
       setSkus(skuData);
       setInventory(inventoryData);
-      const draftSummary = summaryData.find((entry) => entry.status === "draft");
-      if (draftSummary) {
-        setActive(withLines(await getAdjustment(draftSummary.id)));
-        setViewing(null);
-      } else {
-        setActive(null);
-      }
+      setActive(next);
+      if (next) setViewing(null);
+      setCurrent(true);
     } catch (err) {
+      if (sequence !== loadSequence.current) return;
+      if (isAccessDenied(err)) {
+        setSummaries([]);
+        setLocations([]);
+        setSkus([]);
+        setInventory([]);
+        setActive(null);
+        setViewing(null);
+        void refreshUser();
+      }
       setError(err instanceof Error ? err.message : "Failed to load adjustments.");
     } finally {
-      setLoading(false);
+      if (sequence === loadSequence.current) setLoading(false);
     }
-  }, []);
+  }, [client, refreshUser]);
 
   useEffect(() => {
-    if (user) {
+    if (signedIn) {
       void load();
     }
-  }, [user, load]);
+  }, [signedIn, load]);
 
   const prefillSku = prefillSkuId ? skus.find((sku) => sku.id === prefillSkuId) ?? null : null;
 
@@ -133,7 +148,7 @@ function AdjustmentsContent() {
     .sort((a, b) => (historyDate(b) ?? "").localeCompare(historyDate(a) ?? ""));
 
   async function handleStart() {
-    if (!canMutate || !locationId || !reason) {
+    if (!current || !canMutate || !locationId || !reason) {
       return;
     }
     setSubmitting(true);
@@ -186,7 +201,9 @@ function AdjustmentsContent() {
           subtitle={error}
           onCloseButtonClick={() => setError(null)}
           lowContrast
-        />
+        >
+          {!current && !loading && <Button kind="ghost" size="sm" onClick={() => void load()}>Retry</Button>}
+        </InlineNotification>
       ) : null}
 
       <InlineNotification
@@ -222,7 +239,7 @@ function AdjustmentsContent() {
           locationName={locationLabel(active, locations)}
           skus={skus}
           inventory={inventory}
-          canMutate={canMutate}
+          canMutate={canMutate && current}
           onLinesChanged={handleLinesChanged}
           onFinished={load}
           onError={setError}
@@ -296,7 +313,7 @@ function AdjustmentsContent() {
                 onChange={(event) => setNotes(event.target.value)}
               />
               <Button
-                disabled={submitting || !locationId || !reason}
+                disabled={!current || submitting || !locationId || !reason}
                 onClick={() => void handleStart()}
               >
                 {submitting ? "Starting…" : "Start draft"}

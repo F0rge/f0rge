@@ -1,5 +1,6 @@
 "use client";
 
+import { currentForWrite } from "@/lib/query-client";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Add, TrashCan } from "@carbon/icons-react";
@@ -106,18 +107,19 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
       };
     },
   });
+  const current = currentForWrite(choicesQuery);
   const choices = choicesQuery.data ?? null;
-  // Apply the prefilled SKU once, as soon as the choices it needs have loaded.
+  // Apply the prefilled SKU once, from choices loaded by this open: an earlier copy may miss
+  // a new SKU or hold its previous preferred supplier.
   const [prefill, setPrefill] = useState<"pending" | "applied" | "missing">(prefillSkuId ? "pending" : "applied");
-  if (prefill === "pending" && choices) {
+  if (prefill === "pending" && choices && current) {
     const sku = choices.skus.find((item) => item.id === prefillSkuId);
     setPrefill(sku ? "applied" : "missing");
     if (sku) setDraft(prefilledOrderDraft(sku, choices.suppliers));
   }
-  // Every open shows its own load, as when choices were fetched per session.
-  const loading = choicesQuery.isFetching;
+  const loading = choicesQuery.isPending || (prefill === "pending" && choicesQuery.fetchStatus !== "idle");
   const loadError =
-    choicesQuery.error && !loading
+    choicesQuery.error && !choicesQuery.isFetching
       ? choicesQuery.error.message || "Could not load suppliers and products."
       : null;
   const [serverError, setServerError] = useState<string | null>(null);
@@ -242,7 +244,7 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
       onClose();
       return;
     }
-    if (!choices || loading || loadError) return;
+    if (!choices || !current) return;
     const nextErrors = validateOrderDraft(draft, choices, step > 0);
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) {
@@ -299,7 +301,7 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
         discard ? "Keep editing" : step > 0 ? "Back" : "Cancel"
       }
       primaryButtonDisabled={
-        saving || (!discard && (loading || !!loadError || !choices))
+        saving || (!discard && (!current || !choices))
       }
       danger={discard}
       onRequestClose={requestClose}
@@ -360,7 +362,7 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
               <InlineNotification
                 lowContrast
                 kind="error"
-                title="Order form unavailable"
+                title={choices ? "Suppliers and products may be out of date" : "Order form unavailable"}
                 subtitle={loadError}
                 hideCloseButton
               />
@@ -418,9 +420,8 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
               </div>
             </LoadingRegion>
           ) : (
-            choices &&
-            !loadError && (
-              <fieldset disabled={saving} className={styles.form}>
+            choices && (
+              <fieldset disabled={saving || !current} className={styles.form}>
                 {step === 0 && (
                   <div className={styles.stack}>
                     <p className="cds--type-body-01">

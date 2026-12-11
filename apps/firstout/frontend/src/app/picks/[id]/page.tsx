@@ -11,7 +11,12 @@ import {
   Tag,
 } from "@carbon/react";
 import { useParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryKeys, referenceQueries } from "@/lib/queries";
+import { pickDefaultsQuery, pickDetailQuery } from "@/lib/pick-queries";
+import { workspaceIdentity } from "@/lib/record-workspace";
+import { currentForWrite, isAccessDenied } from "@/lib/query-client";
 import { SkuLink } from "@/components/sku-link";
 
 import { PickMatrix } from "@/components/pick-matrix";
@@ -22,12 +27,8 @@ import {
   completePick,
   confirmPick,
   downloadPickPdf,
-  getPick,
   isActiveLocation,
-  listLocations,
-  previewPick,
   updatePick,
-  type Location,
   type PickDocument,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -41,121 +42,85 @@ import {
   isConfirmSplitRequiredMessage,
   isPickEditable,
   onHandFromLines,
-  onHandFromPreview,
   pickStatusTagType,
   qtyMapFromAllocations,
-  qtyMapFromPreview,
   type PickQtyMap,
 } from "@/lib/picks";
 
 export default function PickDetailPage() {
   const params = useParams<{ id: string }>();
+  return <PickDetail key={params.id} id={params.id} />;
+}
+
+function PickDetail({ id }: { id: string }) {
   const router = useRouter();
   const { user } = useAuth();
+  const client = useQueryClient();
   const canMutate = canMutatePicks(user);
-  const [pick, setPick] = useState<PickDocument | null>(null);
-  const [locations, setLocations] = useState<Location[]>([]);
-  const [qty, setQty] = useState<PickQtyMap>({});
-  const [onHand, setOnHand] = useState<Record<string, Record<string, number>>>({});
-  const [needsConfirm, setNeedsConfirm] = useState(false);
-  const [qtyShort, setQtyShort] = useState(false);
+  const detailOptions = pickDetailQuery(id);
+  const detail = useQuery({ ...detailOptions, enabled: !!user });
+  const locations = useQuery({ ...referenceQueries.locations, enabled: !!user });
+  const pick = detail.data;
+  const lines = pick?.lines ?? [];
+  const hasSavedAllocations = lines.some((line) => line.allocations.some((entry) => entry.qty > 0));
+  const wantsDefaults = !!pick?.kit_sku_id && canMutate && isPickEditable(pick.status) &&
+    lines.length > 0 && !hasSavedAllocations;
+  const defaults = useQuery({ ...pickDefaultsQuery(id), enabled: wantsDefaults });
+  const reads = wantsDefaults ? [detail, locations, defaults] : [detail, locations];
+  const failed = reads.filter((query) => query.isError);
+  const denied = failed.some((query) => isAccessDenied(query.error));
+  const readError = failed[0]?.error;
+
+  const [edits, setEdits] = useState<PickQtyMap>({});
+  const [stagingEdit, setStagingEdit] = useState<string>();
+  const [collectEdit, setCollectEdit] = useState<boolean>();
   const [ackSplit, setAckSplit] = useState(false);
   const [confirmSplitRequired, setConfirmSplitRequired] = useState(false);
-  const [stagingLocationId, setStagingLocationId] = useState("");
-  const [collectFromShowroom, setCollectFromShowroom] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const activeLocations = useMemo(() => locations.filter(isActiveLocation), [locations]);
+  const activeLocations = (locations.data ?? []).filter(isActiveLocation);
+  const stagingLocationId = stagingEdit ?? (pick?.staging_location_id || firstWarehouseId(activeLocations));
+  const collectFromShowroom = collectEdit ?? pick?.collect_from_showroom ?? false;
+  const qty = qtyMapFromAllocations(wantsDefaults && defaults.data ? defaults.data.lines : lines);
+  for (const [skuId, amounts] of Object.entries(edits)) {
+    qty[skuId] = { ...qty[skuId], ...amounts };
+  }
+  const onHand = onHandFromLines(lines);
+  const needsConfirm = pick?.needs_confirm;
+  const qtyShort = pick?.qty_short;
 
-  const applyPick = useCallback((next: PickDocument, suggested?: PickQtyMap) => {
-    setPick(next);
-    setNeedsConfirm(next.needs_confirm);
-    setQtyShort(next.qty_short);
-    setCollectFromShowroom(next.collect_from_showroom);
-    const fromDoc = qtyMapFromAllocations(next.lines);
-    const hasAllocations = next.lines.some((line) =>
-      line.allocations.some((allocation) => allocation.qty > 0),
-    );
-    setQty(hasAllocations || !suggested ? fromDoc : suggested);
-    const fromDocOnHand = onHandFromLines(next.lines);
-    if (Object.keys(fromDocOnHand).length > 0) {
-      setOnHand((current) => ({ ...fromDocOnHand, ...current }));
-    }
-    if (next.staging_location_id) {
-      setStagingLocationId(next.staging_location_id);
-    }
-  }, []);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [loaded, locationData] = await Promise.all([getPick(params.id), listLocations()]);
-      const active = locationData.filter(isActiveLocation);
-      setLocations(active);
-      let doc = loaded;
-      let suggested: PickQtyMap | undefined;
-      try {
-        const preview = await previewPick({ sku_id: doc.sku_id, qty: doc.qty });
-        setOnHand(onHandFromPreview(preview));
-        setNeedsConfirm(doc.needs_confirm || preview.needs_confirm);
-        setQtyShort(doc.qty_short || preview.qty_short);
-        suggested = qtyMapFromPreview(preview);
-        if (doc.lines.length === 0 && preview.lines.length > 0) {
-          doc = {
-            ...doc,
-            lines: preview.lines.map((line) => ({
-              sku_id: line.sku_id,
-              sku_our_ref: line.sku_our_ref,
-              sku_name: line.sku_name,
-              qty_needed: line.qty_needed,
-              allocations: line.locations.map((location) => ({
-                location_id: location.location_id,
-                location_name: location.location_name,
-                on_hand: location.on_hand,
-                qty: location.suggested_qty,
-              })),
-            })),
-          };
-        }
-      } catch {
-        setOnHand({});
-      }
-      applyPick(doc, suggested);
-      setStagingLocationId((current) => current || doc.staging_location_id || firstWarehouseId(active));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load pick.");
-    } finally {
-      setLoading(false);
-    }
-  }, [applyPick, params.id]);
-
-  useEffect(() => {
-    if (user && params.id) {
-      void load();
-    }
-  }, [user, params.id, load]);
-
-  const readOnly = !canMutate || !pick || !isPickEditable(pick.status);
+  const current = !!user && !denied && currentForWrite(detail);
+  const allocationCurrent = current && currentForWrite(locations) && (!wantsDefaults || currentForWrite(defaults));
+  const readOnly = !canMutate || !pick || !isPickEditable(pick.status) || busy;
 
   function handleQtyChange(skuId: string, locationId: string, amount: number) {
-    setQty((current) => ({
-      ...current,
-      [skuId]: { ...current[skuId], [locationId]: amount },
+    setEdits((previous) => ({
+      ...previous,
+      [skuId]: { ...previous[skuId], [locationId]: amount },
     }));
   }
 
+  function applyPick(updated: PickDocument) {
+    client.setQueryData(detailOptions.queryKey, updated);
+    setEdits({});
+    setAckSplit(false);
+    setConfirmSplitRequired(false);
+    setCollectEdit(undefined);
+    setStagingEdit(undefined);
+    void client.invalidateQueries({ queryKey: queryKeys.picks });
+    void client.invalidateQueries({ queryKey: ["record-workspace", workspaceIdentity(user), "picks"] });
+  }
+
   async function handleSave() {
-    if (!pick || readOnly) {
+    if (!pick || readOnly || !allocationCurrent) {
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const updated = await updatePick(pick.id, allocationsPayload(pick.lines, qty));
+      const updated = await updatePick(pick.id, allocationsPayload(lines, qty));
       applyPick(updated);
       setNotice("Allocations saved.");
     } catch (err) {
@@ -166,7 +131,7 @@ export default function PickDetailPage() {
   }
 
   async function handleConfirm() {
-    if (!pick || !canMutate || !canConfirmPick(pick.status)) {
+    if (!pick || !canMutate || !allocationCurrent || !canConfirmPick(pick.status)) {
       return;
     }
     const requireAck = needsConfirm || confirmSplitRequired;
@@ -179,12 +144,10 @@ export default function PickDetailPage() {
     try {
       const updated = await confirmPick(pick.id, requireAck && ackSplit ? true : undefined);
       applyPick(updated);
-      setConfirmSplitRequired(false);
       setNotice(`${updated.pick_number || "Pick"} confirmed.`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && isConfirmSplitRequiredMessage(err.message)) {
         setConfirmSplitRequired(true);
-        setNeedsConfirm(true);
         setError(err.message);
       } else {
         setError(err instanceof ApiError ? err.message : "Failed to confirm pick.");
@@ -195,7 +158,7 @@ export default function PickDetailPage() {
   }
 
   async function handleComplete() {
-    if (!pick || !canMutate || !canCompletePick(pick.status)) {
+    if (!pick || !canMutate || !current || !currentForWrite(locations) || !canCompletePick(pick.status)) {
       return;
     }
     setBusy(true);
@@ -215,7 +178,7 @@ export default function PickDetailPage() {
   }
 
   async function handleCancel() {
-    if (!pick || !canMutate || !canCancelPick(pick.status)) {
+    if (!pick || !canMutate || !current || !canCancelPick(pick.status)) {
       return;
     }
     setBusy(true);
@@ -248,6 +211,16 @@ export default function PickDetailPage() {
 
   const showSplitBanner = needsConfirm || confirmSplitRequired;
 
+  const readFailure = readError ? (
+    <Stack gap={3}>
+      <InlineNotification kind="error" title="Could not load pick data" subtitle={readError.message} hideCloseButton lowContrast />
+      <Button kind="secondary" onClick={() => failed.forEach((query) => { void query.refetch(); })}>
+        Try again
+      </Button>
+    </Stack>
+  ) : null;
+  if (!user || denied) return readFailure;
+
   return (
     <Stack gap={6}>
       <div className="firstout-page-header">
@@ -272,6 +245,7 @@ export default function PickDetailPage() {
         ) : null}
       </div>
 
+      {readFailure}
       {error ? (
         <InlineNotification
           kind="error"
@@ -309,19 +283,19 @@ export default function PickDetailPage() {
         />
       ) : null}
 
-      {loading ? (
+      {detail.isPending ? (
         <PageLoading
           label="Loading pick allocations…"
           columns={["Component", "Needed", ...activeLocations.map((location) => location.name), "Picked"]}
           size="sm"
         />
       ) : !pick ? (
-        <p className="cds--type-body-01">Pick not found.</p>
+        null
       ) : (
         <Stack gap={6}>
           <PickMatrix
             locations={activeLocations}
-            lines={pick.lines}
+            lines={lines}
             onHand={onHand}
             qty={qty}
             onQtyChange={handleQtyChange}
@@ -329,7 +303,7 @@ export default function PickDetailPage() {
           />
 
           {canMutate && isPickEditable(pick.status) ? (
-            <Button kind="secondary" disabled={busy} onClick={() => void handleSave()}>
+            <Button kind="secondary" disabled={busy || !allocationCurrent} onClick={() => void handleSave()}>
               Save allocations
             </Button>
           ) : null}
@@ -346,7 +320,7 @@ export default function PickDetailPage() {
               ) : null}
               <Button
                 kind="primary"
-                disabled={busy || (showSplitBanner && !ackSplit)}
+                disabled={busy || !allocationCurrent || (showSplitBanner && !ackSplit)}
                 onClick={() => void handleConfirm()}
               >
                 Confirm pick
@@ -360,7 +334,7 @@ export default function PickDetailPage() {
                 Print slip
               </Button>
               {canMutate && canCancelPick(pick.status) ? (
-                <Button kind="danger--tertiary" disabled={busy} onClick={() => void handleCancel()}>
+                <Button kind="danger--tertiary" disabled={busy || !current} onClick={() => void handleCancel()}>
                   Cancel
                 </Button>
               ) : null}
@@ -372,7 +346,7 @@ export default function PickDetailPage() {
                   labelText="Staging location"
                   helperText="Defaults to the first warehouse location."
                   value={stagingLocationId}
-                  onChange={(event) => setStagingLocationId(event.target.value)}
+                  onChange={(event) => setStagingEdit(event.target.value)}
                 >
                   <SelectItem value="" text="Select location" />
                   {activeLocations.map((location) => (
@@ -383,9 +357,9 @@ export default function PickDetailPage() {
                   id="pick-collect-showroom"
                   labelText="Collect from showroom"
                   checked={collectFromShowroom}
-                  onChange={() => setCollectFromShowroom((current) => !current)}
+                  onChange={() => setCollectEdit(!collectFromShowroom)}
                 />
-                <Button kind="primary" disabled={busy} onClick={() => void handleComplete()}>
+                <Button kind="primary" disabled={busy || !current || !currentForWrite(locations)} onClick={() => void handleComplete()}>
                   Complete
                 </Button>
               </Stack>

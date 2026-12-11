@@ -1,5 +1,6 @@
 "use client";
 
+import { currentForWrite } from "@/lib/query-client";
 import { Button, ComboBox, InlineNotification, Modal, NumberInput, Select, SelectItem, Stack, TextArea } from "@carbon/react";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -52,10 +53,12 @@ export function NewTransferModal({ open, onClose, onCreated, onError }: {
   const onHand = (skuId: string) => onHandAt(inventory, skuId, fromLocationId);
   // Only what the source holds can leave it.
   const skuOptions = fromLocationId ? (skusQuery.data ?? []).filter((sku) => onHand(sku.id) > 0) : [];
-  const { activeBins: fromBins, defaultBinId: fromDefaultBinId } = useLocationBins(fromLocationId);
-  const { activeBins: toBins, defaultBinId: toDefaultBinId } = useLocationBins(toLocationId);
+  const { activeBins: fromBins, defaultBinId: fromDefaultBinId, current: fromBinsCurrent } = useLocationBins(fromLocationId);
+  const { activeBins: toBins, defaultBinId: toDefaultBinId, current: toBinsCurrent } = useLocationBins(toLocationId);
   const loadError = locationsQuery.error ?? skusQuery.error ?? inventoryQuery.error;
-  const valid = transferDraftValid({ from: fromLocationId, to: toLocationId, lines }, onHand);
+  const valid = currentForWrite(inventoryQuery) &&
+    lines.every((line) => (!line.fromBinId || fromBinsCurrent) && (!line.toBinId || toBinsCurrent)) &&
+    transferDraftValid({ from: fromLocationId, to: toLocationId, lines }, onHand);
 
   function updateLine(key: string, patch: Partial<TransferDraftLine>) {
     setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));

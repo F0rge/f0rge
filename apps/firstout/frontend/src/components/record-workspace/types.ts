@@ -49,6 +49,7 @@ export interface RecordWorkspaceAdapter<T extends { id: string }> {
   canEdit?: (item: T) => boolean;
 }
 export interface RecordWorkspaceContext {
+  current: boolean;
   reload: () => void;
   archived: boolean;
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { currentForWrite } from "@/lib/query-client";
 import {
   Button,
   InlineNotification,
@@ -138,7 +139,7 @@ function PaymentsContent() {
   const client = useQueryClient();
   const [refreshKey, setRefreshKey] = useState(0);
   const summaryQuery = useQuery({ queryKey: ["payments", "summary"], queryFn: getPaymentSummary, enabled: Boolean(user) });
-  const summary: PaymentSummary | null | undefined = summaryQuery.isError ? null : summaryQuery.data;
+  const summary: PaymentSummary | null | undefined = summaryQuery.data ?? (summaryQuery.isError ? null : undefined);
   const { error, setError } = usePageError(summaryQuery.error, "Failed to load payment totals.");
   const [notice, setNotice] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
@@ -232,7 +233,7 @@ function PaymentsContent() {
                   Download receipt
                 </Button>
                 {href ? (
-                  <Button kind="ghost" size="sm" href={href}>
+                  <Button as={Link} kind="ghost" size="sm" href={href}>
                     Open {item.invoice_id ? "invoice" : "bill"}
                   </Button>
                 ) : null}
@@ -316,7 +317,7 @@ function RecordPaymentModal({
   }
 
   async function submit() {
-    if (!selected) return;
+    if (!selected || !currentForWrite(documentsQuery)) return;
     const invalid = partialPaymentError({
       amount,
       balance: selected.outstanding_foreign,
@@ -368,7 +369,7 @@ function RecordPaymentModal({
       modalHeading="Record payment"
       primaryButtonText={saving ? "Recording…" : "Record payment"}
       secondaryButtonText="Cancel"
-      primaryButtonDisabled={saving || !selected || !amount.trim() || !paidOn}
+      primaryButtonDisabled={!currentForWrite(documentsQuery) || saving || !selected || !amount.trim() || !paidOn}
       onRequestClose={() => {
         if (!saving) onClose();
       }}
@@ -390,7 +391,7 @@ function RecordPaymentModal({
           id="payment-document"
           labelText={direction === "in" ? "Invoice" : "Bill"}
           value={documentId}
-          disabled={documents === null}
+          disabled={!currentForWrite(documentsQuery) || documents === null}
           helperText={documents?.length ? `Only ${noun}s with a balance owing are listed.` : undefined}
           invalid={documents !== null && documents.length === 0}
           invalidText={`There are no ${noun}s with a balance owing.`}

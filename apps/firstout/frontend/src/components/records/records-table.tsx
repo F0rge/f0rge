@@ -13,9 +13,10 @@ import {
   TableHeader,
   TableRow,
 } from "@carbon/react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { keepPreviousData, useQuery, type QueryKey } from "@tanstack/react-query";
+import { useEffect, useState, type ReactNode } from "react";
 
-import { PageLoading } from "@/components/page-loading";
+import { PageLoading, StaleRows } from "@/components/page-loading";
 import { ApiError, PAGE_SIZES, type ListParams, type Page } from "@/lib/api";
 
 export type RecordsColumn<T> = {
@@ -28,6 +29,8 @@ type Props<T> = {
   title: string;
   description?: string;
   columns: RecordsColumn<T>[];
+  /** Names the list `load` reads. Key the component by its filters, so page and search start over. */
+  queryKey: QueryKey;
   load: (params: ListParams) => Promise<Page<T>>;
   rowId: (row: T, index: number) => string;
   searchPlaceholder?: string;
@@ -41,21 +44,17 @@ export function RecordsTable<T>({
   title,
   description,
   columns,
+  queryKey,
   load,
   rowId,
   searchPlaceholder = "Search",
   emptyText = "Nothing to show.",
   hideWhenMissing = false,
 }: Props<T>) {
-  const [rows, setRows] = useState<T[]>([]);
-  const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[1]);
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -65,31 +64,15 @@ export function RecordsTable<T>({
     return () => clearTimeout(timer);
   }, [query]);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await load({
-        limit: pageSize,
-        offset: (page - 1) * pageSize,
-        q: debounced || undefined,
-      });
-      setRows(data.items);
-      setTotal(data.total);
-    } catch (err) {
-      if (hideWhenMissing && err instanceof ApiError && err.status === 404) {
-        setUnavailable(true);
-        return;
-      }
-      setError(err instanceof Error ? err.message : "Failed to load.");
-    } finally {
-      setLoading(false);
-    }
-  }, [load, page, pageSize, debounced, hideWhenMissing]);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+  const records = useQuery({
+    queryKey: [...queryKey, { page, pageSize, q: debounced }],
+    queryFn: () => load({ limit: pageSize, offset: (page - 1) * pageSize, q: debounced || undefined }),
+    placeholderData: keepPreviousData,
+  });
+  const rows = records.data?.items ?? [];
+  const total = records.data?.total ?? 0;
+  const unavailable = hideWhenMissing && records.error instanceof ApiError && records.error.status === 404;
+  const error = records.error ? records.error.message || "Failed to load." : null;
 
   if (unavailable) {
     return null;
@@ -107,7 +90,7 @@ export function RecordsTable<T>({
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
-      {loading && rows.length === 0 ? (
+      {records.isPending ? (
         <PageLoading
           label={`Loading ${title.toLowerCase()}…`}
           title={title}
@@ -117,7 +100,8 @@ export function RecordsTable<T>({
           size="sm"
         />
       ) : <>
-      <TableContainer title={title} description={description} aria-busy={loading}>
+      <StaleRows stale={records.isPlaceholderData}>
+      <TableContainer title={title} description={description} aria-busy={records.isFetching}>
         <Table size="sm">
           <TableHead>
             <TableRow>
@@ -143,6 +127,7 @@ export function RecordsTable<T>({
           </TableBody>
         </Table>
       </TableContainer>
+      </StaleRows>
       <Pagination
         page={page}
         pageSize={pageSize}

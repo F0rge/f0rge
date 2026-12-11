@@ -1,5 +1,6 @@
 "use client";
 
+import { currentForWrite } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
 import {
   landingBillColumns,
@@ -27,8 +28,8 @@ import {
   TextInput,
 } from "@carbon/react";
 import { useParams, useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 
 import {
   ApiError,
@@ -50,8 +51,8 @@ import {
   updatePurchaseOrderLines,
   type PurchaseOrder,
   type Sku,
-  type Supplier,
 } from "@/lib/api";
+import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { CategoryPicker } from "@/components/catalogue-lists/category-picker";
 import { useCategories, useMaterials } from "@/components/catalogue-lists/hooks";
@@ -160,6 +161,10 @@ const blankSkuDraft = (): SkuDraft => ({
 
 export default function PurchaseOrderDetailPage() {
   const params = useParams<{ id: string }>();
+  return <PurchaseOrderDetail key={params.id} id={params.id} />;
+}
+
+function PurchaseOrderDetail({ id }: { id: string }) {
   const router = useRouter();
   const { user } = useAuth();
   const canRaise = canRaisePo(user);
@@ -167,7 +172,27 @@ export default function PurchaseOrderDetailPage() {
   const canApprovePo = can(user, "users.manage");
   const canEditLines = canMutateCatalogue(user) || canApprovePo;
   const client = useQueryClient();
-  const [order, setOrder] = useState<PurchaseOrder | null>(null);
+  // Same keys as the order beside the list, so opening it shows at once.
+  const detailKey = ["purchase-orders", "detail", id];
+  const detail = useQuery({
+    queryKey: detailKey,
+    queryFn: () => getPurchaseOrder(id),
+    enabled: Boolean(user && id),
+  });
+  const current = currentForWrite(detail);
+  const order = detail.data;
+  const setOrder = (updated: PurchaseOrder) => {
+    const saved = client.setQueryData<PurchaseOrder>(detailKey, updated);
+    if (saved) seedDrafts(saved);
+    // Also restarts a load still in flight from before this change, which would undo it.
+    void client.invalidateQueries({ queryKey: ["purchase-orders"] });
+  };
+  const supplierQuery = useQuery({
+    queryKey: ["suppliers", "detail", order?.supplier_id],
+    queryFn: () => getSupplier(order!.supplier_id),
+    enabled: Boolean(order),
+  });
+  const supplier = supplierQuery.data;
   const [skus, setSkus] = useState<Sku[]>([]);
   const [draftLines, setDraftLines] = useState<DraftLine[]>([]);
   const [supplierRef, setSupplierRef] = useState("");
@@ -178,9 +203,7 @@ export default function PurchaseOrderDetailPage() {
   const [skuFieldErrors, setSkuFieldErrors] = useState<Record<string, string>>({});
   const categoryTree = useCategories();
   const materialList = useMaterials();
-  const [supplier, setSupplier] = useState<Supplier | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError } = usePageError(detail.error ?? supplierQuery.error, "Failed to load purchase order.");
   const [actionLoading, setActionLoading] = useState(false);
   const [landOpen, setLandOpen] = useState(false);
   const [fxToZar, setFxToZar] = useState("");
@@ -188,34 +211,20 @@ export default function PurchaseOrderDetailPage() {
   const [freightBill, setFreightBill] = useState<BillForm>(emptyBill("USD"));
   const [clearanceBill, setClearanceBill] = useState<BillForm>(emptyBill("ZAR"));
 
-  const loadOrder = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await getPurchaseOrder(params.id);
-      setOrder(data);
-      setDraftLines(draftsFromOrder(data));
-      setSupplierRef(data.supplier_ref ?? "");
-      setHeaderNotes(data.notes ?? "");
-      const matched = await getSupplier(data.supplier_id);
-      setSupplier(matched);
-      if (matched) {
-        setFactoryBill((current) => ({ ...current, currency: matched.default_currency }));
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load purchase order.");
-    } finally {
-      setLoading(false);
-    }
-  }, [params.id]);
+  function seedDrafts(source: PurchaseOrder) {
+    setSource(source);
+    setDraftLines(draftsFromOrder(source));
+    setSupplierRef(source.supplier_ref ?? "");
+    setHeaderNotes(source.notes ?? "");
+  }
+  const [source, setSource] = useState<PurchaseOrder | null>(null);
+  if (order && current && !source) seedDrafts(order);
+  // A refresh can change an unedited line. Preserve the draft, but replacing all lines
+  // must start from the revised order. TanStack shares unchanged line arrays.
+  const draftCurrent = current && source?.lines === order?.lines &&
+    source?.supplier_ref === order?.supplier_ref && source?.notes === order?.notes;
 
-  useEffect(() => {
-    if (user && params.id) {
-      void loadOrder();
-    }
-  }, [user, params.id, loadOrder]);
-
-  const editingPending = Boolean(order && !order.is_archive && order.status === "pending_approval" && canEditLines);
+  const editingPending = Boolean(current && order && !order.is_archive && order.status === "pending_approval" && canEditLines);
 
   useEffect(() => {
     if (!editingPending || !order) return;
@@ -233,7 +242,7 @@ export default function PurchaseOrderDetailPage() {
       if (!cancelled) setError(reason instanceof Error ? reason.message : "Couldn't load SKU choices. Reload this page to try again.");
     });
     return () => { cancelled = true; };
-  }, [editingPending, order]);
+  }, [editingPending, order, setError]);
 
   async function handleDownload() {
     if (!order || order.is_archive) {
@@ -277,7 +286,7 @@ export default function PurchaseOrderDetailPage() {
   }
 
   async function handleApprove() {
-    if (!order || order.is_archive) {
+    if (!current || !order || order.is_archive) {
       return;
     }
     setActionLoading(true);
@@ -293,7 +302,7 @@ export default function PurchaseOrderDetailPage() {
   }
 
   async function handleReject() {
-    if (!order || order.is_archive) {
+    if (!current || !order || order.is_archive) {
       return;
     }
     setActionLoading(true);
@@ -309,7 +318,7 @@ export default function PurchaseOrderDetailPage() {
   }
 
   async function handleMarkOnWater() {
-    if (!order || order.is_archive) {
+    if (!current || !order || order.is_archive) {
       return;
     }
     setActionLoading(true);
@@ -325,7 +334,7 @@ export default function PurchaseOrderDetailPage() {
   }
 
   function openLandModal() {
-    if (!order || order.is_archive) return;
+    if (!current || !order || order.is_archive) return;
     setFxToZar("");
     setFactoryBill(emptyBill(supplier?.default_currency ?? "USD"));
     setFreightBill(emptyBill("USD"));
@@ -338,10 +347,10 @@ export default function PurchaseOrderDetailPage() {
     return Boolean(bill.invoice_number.trim() && bill.amount.trim() && bill.currency.trim() && bill.file);
   }
 
-  const landValid = fxToZar.trim() && billValid(factoryBill) && billValid(freightBill) && billValid(clearanceBill);
+  const landValid = currentForWrite(supplierQuery) && fxToZar.trim() && billValid(factoryBill) && billValid(freightBill) && billValid(clearanceBill);
 
   async function handleLand() {
-    if (!order || order.is_archive || !landValid) {
+    if (!current || !order || order.is_archive || !landValid) {
       return;
     }
     setActionLoading(true);
@@ -369,13 +378,6 @@ export default function PurchaseOrderDetailPage() {
     } finally {
       setActionLoading(false);
     }
-  }
-
-  function applyOrder(updated: PurchaseOrder) {
-    setOrder(updated);
-    setDraftLines(draftsFromOrder(updated));
-    setSupplierRef(updated.supplier_ref ?? "");
-    setHeaderNotes(updated.notes ?? "");
   }
 
   function updateDraft(key: string, patch: Partial<DraftLine>) {
@@ -414,7 +416,7 @@ export default function PurchaseOrderDetailPage() {
   );
 
   async function handleSaveLines() {
-    if (!order || order.is_archive || !draftsValid) {
+    if (!draftCurrent || !order || order.status !== "pending_approval" || order.is_archive || !draftsValid) {
       return;
     }
     setActionLoading(true);
@@ -433,7 +435,7 @@ export default function PurchaseOrderDetailPage() {
           factory_unit_amount: line.factory_unit_amount.trim(),
         })),
       });
-      applyOrder(updated);
+      setOrder(updated);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save the lines.");
     } finally {
@@ -461,7 +463,7 @@ export default function PurchaseOrderDetailPage() {
     skuDraft.design.trim();
 
   async function handleCreateSku() {
-    if (!order || order.is_archive || !skuLineKey || !skuDraftValid) {
+    if (!draftCurrent || !order || order.status !== "pending_approval" || order.is_archive || !skuLineKey || !skuDraftValid) {
       return;
     }
     const line = draftLines.find((entry) => entry.key === skuLineKey);
@@ -484,7 +486,7 @@ export default function PurchaseOrderDetailPage() {
         main_material_id: skuDraft.main_material_id || null,
         other_material_ids: skuDraft.other_material_ids,
       });
-      applyOrder(updated);
+      setOrder(updated);
       setSkuOpen(false);
       void client.invalidateQueries({ queryKey: queryKeys.skus });
     } catch (err) {
@@ -555,7 +557,7 @@ export default function PurchaseOrderDetailPage() {
     );
   }
 
-  if (loading) {
+  if (detail.isPending || supplierQuery.isLoading) {
     return <PurchaseOrderDetailLoading />;
   }
 
@@ -575,7 +577,7 @@ export default function PurchaseOrderDetailPage() {
           lowContrast
         />
         <div>
-          <Button kind="tertiary" size="sm" onClick={() => void loadOrder()}>
+          <Button kind="tertiary" size="sm" onClick={() => void detail.refetch()}>
             Retry
           </Button>
         </div>
@@ -585,7 +587,6 @@ export default function PurchaseOrderDetailPage() {
 
   const poWorkflowOpen =
     !order.is_archive && order.status !== "pending_approval" && order.status !== "rejected";
-  const editing = !order.is_archive && order.status === "pending_approval" && canEditLines;
   const missingSkus = order.needs_sku_count;
 
   return (
@@ -648,14 +649,14 @@ export default function PurchaseOrderDetailPage() {
       {!order.is_archive && order.status === "pending_approval" && canApprovePo ? (
         <Stack gap={4} orientation="horizontal">
           <Button
-            disabled={actionLoading || missingSkus > 0}
+            disabled={!current || actionLoading || missingSkus > 0}
             onClick={() => void handleApprove()}
           >
             Approve
           </Button>
           <Button
             kind="danger--tertiary"
-            disabled={actionLoading}
+            disabled={!current || actionLoading}
             onClick={() => void handleReject()}
           >
             Reject
@@ -674,19 +675,19 @@ export default function PurchaseOrderDetailPage() {
               Download packing sheet
             </Button>
             {canRaise && order.status === "open" ? (
-              <Button disabled={actionLoading} onClick={() => void handleMarkOnWater()}>
+              <Button disabled={!current || actionLoading} onClick={() => void handleMarkOnWater()}>
                 Mark on water
               </Button>
             ) : null}
             {canRaise && order.status === "on_water" ? (
-              <Button disabled={actionLoading} onClick={openLandModal}>
+              <Button disabled={!current || !currentForWrite(supplierQuery) || actionLoading} onClick={openLandModal}>
                 Land costs
               </Button>
             ) : null}
             {canRecv && order.status === "landed" ? (
               <Button
                 kind="primary"
-                disabled={actionLoading}
+                disabled={!current || actionLoading}
                 onClick={() => router.push(`/receive?po=${order.id}`)}
               >
                 Receive
@@ -699,8 +700,13 @@ export default function PurchaseOrderDetailPage() {
         </>
       ) : null}
 
-      {editing ? (
+      {editingPending ? (
         <Stack gap={5}>
+          {!draftCurrent && (
+            <InlineNotification kind="warning" title="This purchase order changed" subtitle="Reload the current lines before saving your edits." hideCloseButton lowContrast>
+              <Button kind="ghost" size="sm" onClick={() => seedDrafts(order)}>Reload lines</Button>
+            </InlineNotification>
+          )}
           <TextInput
             id="po-edit-supplier-ref"
             labelText="Supplier reference"
@@ -822,7 +828,7 @@ export default function PurchaseOrderDetailPage() {
                           <Button
                             kind="tertiary"
                             size="sm"
-                            disabled={actionLoading}
+                            disabled={!current || actionLoading}
                             onClick={() => openSkuModal(line)}
                           >
                             Create SKU
@@ -847,7 +853,7 @@ export default function PurchaseOrderDetailPage() {
             <Button kind="ghost" onClick={addDraftLine}>
               Add line
             </Button>
-            <Button disabled={actionLoading || !draftsValid} onClick={() => void handleSaveLines()}>
+            <Button disabled={!draftCurrent || actionLoading || !draftsValid} onClick={() => void handleSaveLines()}>
               {actionLoading ? "Saving…" : "Save lines"}
             </Button>
           </Stack>
@@ -926,7 +932,7 @@ export default function PurchaseOrderDetailPage() {
         modalHeading="Create a SKU"
         primaryButtonText={actionLoading ? "Saving…" : "Create SKU"}
         secondaryButtonText="Cancel"
-        primaryButtonDisabled={actionLoading || !skuDraftValid}
+        primaryButtonDisabled={!draftCurrent || actionLoading || !skuDraftValid}
         onRequestClose={() => setSkuOpen(false)}
         onRequestSubmit={() => void handleCreateSku()}
       >
@@ -996,7 +1002,7 @@ export default function PurchaseOrderDetailPage() {
         modalHeading="Land costs"
         primaryButtonText={actionLoading ? "Landing…" : "Land"}
         secondaryButtonText="Cancel"
-        primaryButtonDisabled={actionLoading || !landValid}
+        primaryButtonDisabled={!current || actionLoading || !landValid}
         onRequestClose={() => setLandOpen(false)}
         onRequestSubmit={() => void handleLand()}
         size="lg"
