@@ -1251,7 +1251,7 @@ export function getStocktake(id: string): Promise<Stocktake> {
 export function patchStocktakeLine(
   stocktakeId: string,
   lineId: string,
-  payload: { counted_qty: number },
+  payload: Schema["StocktakeLineCountUpdate"],
 ): Promise<StocktakeLine> {
   return apiFetch<StocktakeLine>(`/stocktakes/${stocktakeId}/lines/${lineId}`, {
     method: "PATCH",

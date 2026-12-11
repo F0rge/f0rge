@@ -12033,7 +12033,7 @@ export interface components {
         /** StocktakeLineCountUpdate */
         StocktakeLineCountUpdate: {
             /** Counted Qty */
-            counted_qty: number | string;
+            counted_qty: number | string | null;
         };
         /** StocktakeLineResponse */
         StocktakeLineResponse: {

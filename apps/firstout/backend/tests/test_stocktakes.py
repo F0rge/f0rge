@@ -118,6 +118,49 @@ async def test_complete_adjusts_on_hand_and_releases_lock(owner_client: AsyncCli
     assert second.json()["status"] == "in_progress"
 
 
+async def test_complete_skips_cleared_count_and_applies_zero(owner_client: AsyncClient) -> None:
+    location_id = await _kramerville_id(owner_client)
+    cleared_sku = await _create_sku_with_opening(owner_client, "CLEAR", location_id, qty=5)
+    zero_sku = await _create_sku_with_opening(owner_client, "ZERO", location_id, qty=4)
+
+    started = await owner_client.post("/api/v1/stocktakes", json={"location_id": location_id})
+    assert started.status_code == 201
+    path = f"/api/v1/stocktakes/{started.json()['id']}"
+    cleared_line = _line_for_sku(started.json(), cleared_sku["id"])
+    zero_line = _line_for_sku(started.json(), zero_sku["id"])
+    cleared_path = f"{path}/lines/{cleared_line['id']}"
+
+    counted = await owner_client.patch(cleared_path, json={"counted_qty": 2})
+    assert counted.status_code == 200
+    assert counted.json()["counted_qty"] == 2
+    for invalid in ({}, {"counted_qty": -1}):
+        response = await owner_client.patch(cleared_path, json=invalid)
+        assert response.status_code == 422
+
+    cleared = await owner_client.patch(cleared_path, json={"counted_qty": None})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["counted_qty"] is None
+    assert cleared.json()["variance"] is None
+
+    reloaded = await owner_client.get(path)
+    assert reloaded.status_code == 200
+    assert _line_for_sku(reloaded.json(), cleared_sku["id"])["counted_qty"] is None
+
+    zero = await owner_client.patch(f"{path}/lines/{zero_line['id']}", json={"counted_qty": 0})
+    assert zero.status_code == 200
+    assert zero.json()["counted_qty"] == 0
+    completed = await owner_client.post(f"{path}/complete")
+    assert completed.status_code == 200
+    assert completed.json()["status"] == "completed"
+    assert await _location_on_hand(owner_client, cleared_sku["id"], location_id) == 5
+    zero_stock = await owner_client.get(f"/api/v1/skus/{zero_sku['id']}/overview")
+    assert zero_stock.status_code == 200
+    assert zero_stock.json()["stock"]["on_hand"] == 0
+
+    closed = await owner_client.patch(f"{path}/lines/{zero_line['id']}", json={"counted_qty": None})
+    assert closed.status_code == 409
+
+
 async def test_second_start_while_in_progress_returns_409(owner_client: AsyncClient) -> None:
     location_id = await _kramerville_id(owner_client)
     await _create_sku_with_opening(owner_client, "LOCK", location_id, qty=2)

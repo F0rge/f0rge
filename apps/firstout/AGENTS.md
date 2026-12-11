@@ -175,7 +175,7 @@ Migration: `031_two_step_transfers`.
 
 Endpoints (all under `/api/v1`, authenticated staff):
 
-- **Stocktakes:** `GET/POST /stocktakes`, `GET /stocktakes/{id}`, `PATCH /stocktakes/{id}/lines/{line_id}` (`{counted_qty}` ≥ 0), `POST /stocktakes/{id}/lookup` (`{barcode}` exact `our_barcode`), `POST /stocktakes/{id}/complete`, `POST /stocktakes/{id}/cancel`. No pause endpoint.
+- **Stocktakes:** `GET/POST /stocktakes`, `GET /stocktakes/{id}`, `PATCH /stocktakes/{id}/lines/{line_id}` (`counted_qty` is required; send a nonnegative quantity to count or `null` to clear), `POST /stocktakes/{id}/lookup` (`{barcode}` exact `our_barcode`), `POST /stocktakes/{id}/complete`, `POST /stocktakes/{id}/cancel`. No pause endpoint.
 
 Start snapshots SKUs at that location (`expected_qty` = on-hand or 0). Optional `category` is a case-insensitive exact match on `skus.category` and limits the sheet to that category (for example Sofas). `skus.category` always holds the name of the SKU's top-level managed category ([V2-S8](#v2-s8-sku-category-sub-category-materials-and-colour)); the start form lists active top-level categories with their SKU counts and sends the name. Omit it, or send a blank, to count every SKU. A category with no SKUs returns 409 `"No SKUs in that category"` and does not lock the location. Status `in_progress`. 409 `"Location is locked for stocktake"` if that location already has an in-progress stocktake, including when the open count is only one category. The lock is still the whole location.
 

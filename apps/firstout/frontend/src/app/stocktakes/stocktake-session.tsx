@@ -41,6 +41,13 @@ function draftsFromLines(lines: StocktakeLine[]): Record<string, DraftQty> {
   return next;
 }
 
+function validateDraft(line: StocktakeLine, draft: DraftQty) {
+  const error = draft === "" ? null : quantityError(draft, "nonnegative");
+  if (error) {
+    throw new Error(`${line.our_ref}: ${error}`);
+  }
+}
+
 export function StocktakeSession({
   stocktake,
   canMutate,
@@ -55,16 +62,16 @@ export function StocktakeSession({
     draftsFromLines(stocktake.lines),
   );
   const draftsRef = useRef(drafts);
+  const savedDrafts = useRef<Partial<Record<string, DraftQty>>>({ ...drafts });
+  const pendingSaves = useRef(new Map<string, Promise<void>>());
   const [highlightedLineId, setHighlightedLineId] = useState<string | null>(null);
   const [lookingUp, setLookingUp] = useState(false);
   const [busy, setBusy] = useState(false);
 
   function setDraftValue(lineId: string, value: DraftQty) {
-    setDrafts((current) => {
-      const next = { ...current, [lineId]: value };
-      draftsRef.current = next;
-      return next;
-    });
+    const next = { ...draftsRef.current, [lineId]: value };
+    draftsRef.current = next;
+    setDrafts(next);
   }
 
   function focusCounted(lineId: string) {
@@ -77,48 +84,65 @@ export function StocktakeSession({
     }
   }
 
-  async function saveLine(lineId: string) {
-    if (!canMutate) {
-      return;
+  function saveDraft(line: StocktakeLine, draft: DraftQty): Promise<void> {
+    async function save() {
+      if (draft === savedDrafts.current[line.id]) {
+        return;
+      }
+      let updated: StocktakeLine;
+      try {
+        updated = await patchStocktakeLine(stocktake.id, line.id, {
+          counted_qty: draft === "" ? null : draft,
+        });
+      } catch (err) {
+        // The request may have reached the server even when the response was lost.
+        delete savedDrafts.current[line.id];
+        throw err;
+      }
+      savedDrafts.current[line.id] = updated.counted_qty ?? "";
+      onLinePatched(updated);
     }
+
+    // A blur may already be saving this line when it is cleared or completed.
+    const previous = pendingSaves.current.get(line.id);
+    const pending = (previous ? previous.then(save, save) : save()).finally(() => {
+      if (pendingSaves.current.get(line.id) === pending) {
+        pendingSaves.current.delete(line.id);
+      }
+    });
+    pendingSaves.current.set(line.id, pending);
+    return pending;
+  }
+
+  async function saveLine(lineId: string) {
     const line = stocktake.lines.find((entry) => entry.id === lineId);
-    const draft = draftsRef.current[lineId];
-    if (!line || draft === "" || draft === line.counted_qty) {
+    if (!line || !canMutate || busy) {
       return;
     }
     try {
-      const error = quantityError(draft, "nonnegative");
-      if (error) {
-        throw new Error(`${line.our_ref}: ${error}`);
-      }
-      const updated = await patchStocktakeLine(stocktake.id, lineId, { counted_qty: draft });
-      onLinePatched(updated);
+      const draft = draftsRef.current[lineId];
+      validateDraft(line, draft);
+      await saveDraft(line, draft);
     } catch (err) {
       onError(err instanceof Error ? err.message : "Failed to save counted quantity.");
     }
   }
 
   async function flushDrafts() {
-    for (const line of stocktake.lines) {
-      const draft = draftsRef.current[line.id];
-      if (draft !== "") {
-        const error = quantityError(draft, "nonnegative");
-        if (error) {
-          throw new Error(`${line.our_ref}: ${error}`);
-        }
-      }
+    const draftsToSave = stocktake.lines.map((line) => ({
+      line,
+      draft: draftsRef.current[line.id],
+    }));
+    for (const { line, draft } of draftsToSave) {
+      validateDraft(line, draft);
     }
-    const pending = stocktake.lines.filter((line) => {
-      const draft = draftsRef.current[line.id];
-      return draft !== "" && draft !== line.counted_qty;
-    });
-    await Promise.all(
-      pending.map((line) =>
-        patchStocktakeLine(stocktake.id, line.id, {
-          counted_qty: draftsRef.current[line.id] as number,
-        }),
-      ),
+    const saves = await Promise.allSettled(
+      draftsToSave.map(({ line, draft }) => saveDraft(line, draft)),
     );
+    const failed = saves.find((save) => save.status === "rejected");
+    if (failed) {
+      throw failed.reason;
+    }
   }
 
   const visibleLines = useMemo(() => {
@@ -127,13 +151,11 @@ export function StocktakeSession({
         return line.counted_qty === null;
       }
       if (lineFilter === "variance") {
-        const draft = drafts[line.id];
-        const counted = draft === "" ? line.counted_qty : draft;
-        return typeof counted === "number" && counted !== line.expected_qty;
+        return line.counted_qty !== null && line.counted_qty !== line.expected_qty;
       }
       return true;
     });
-  }, [drafts, lineFilter, stocktake.lines]);
+  }, [lineFilter, stocktake.lines]);
 
   async function handleLookup() {
     const trimmed = barcode.trim();
@@ -156,17 +178,21 @@ export function StocktakeSession({
     }
   }
 
-  async function handleComplete() {
+  async function handleFinish(action: "complete" | "pause") {
     if (!canMutate) {
       return;
     }
     setBusy(true);
     try {
       await flushDrafts();
-      await completeStocktake(stocktake.id);
-      await onFinished();
+      if (action === "pause") {
+        onPause();
+      } else {
+        await completeStocktake(stocktake.id);
+        await onFinished();
+      }
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to complete stocktake.");
+      onError(err instanceof Error ? err.message : `Failed to ${action} stocktake.`);
     } finally {
       setBusy(false);
     }
@@ -206,10 +232,10 @@ export function StocktakeSession({
             <Button kind="danger" disabled={busy} onClick={() => void handleCancel()}>
               Cancel stocktake
             </Button>
-            <Button kind="secondary" disabled={busy} onClick={onPause}>
+            <Button kind="secondary" disabled={busy} onClick={() => void handleFinish("pause")}>
               Pause
             </Button>
-            <Button disabled={busy} renderIcon={Checkmark} onClick={() => void handleComplete()}>
+            <Button disabled={busy} renderIcon={Checkmark} onClick={() => void handleFinish("complete")}>
               Complete & Adjust
             </Button>
           </div>
