@@ -193,6 +193,23 @@ async def test_supplemental_photos_keep_studio_and_selection_and_use_distinct_op
         _bundle((listed, "LISTED", views)), apply=True, scope="catalogue"
     )
     assert selected.status_code == 200, selected.text
+    # The importer accepts the same filenames when reviewed image bytes change.
+    sku_url = f"/api/v1/skus/{listed}"
+
+    async def current_thumb():
+        version = (await owner_client.get(sku_url)).json()["photo_version"]
+        response = await owner_client.get(f"{sku_url}/photo?size=thumb&v={version}")
+        assert response.status_code == 200
+        return version, response.headers["etag"], response.content
+
+    before = await current_thumb()
+    views = (_jpeg(21), views[1], views[2])
+    replaced = await import_photos(
+        _bundle((listed, "LISTED", views)), apply=True, scope="catalogue"
+    )
+    assert replaced.status_code == 200, replaced.text
+    after = await current_thumb()
+    assert all(previous != current for previous, current in zip(before, after, strict=True))
     private_primary = (await staff_photo(private, 1)).content
 
     second_detail = _jpeg(195)

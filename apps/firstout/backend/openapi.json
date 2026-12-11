@@ -3129,6 +3129,46 @@
               "default": 1,
               "title": "Slot"
             }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "thumb",
+                    "card"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Longest edge: thumb 160 px, card 640 px. Omit for the original.",
+              "title": "Size"
+            },
+            "description": "Longest edge: thumb 160 px, card 640 px. Omit for the original."
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The SKU's photo_version. While current, the browser may keep the image.",
+              "title": "V"
+            },
+            "description": "The SKU's photo_version. While current, the browser may keep the image."
           }
         ],
         "responses": {
@@ -35236,6 +35276,17 @@
             "title": "Gallery Photo Count",
             "default": 0
           },
+          "photo_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Version"
+          },
           "stockist_ex_vat": {
             "anyOf": [
               {
@@ -35432,6 +35483,7 @@
           "swatch_hex",
           "photo_storage_key",
           "gallery_photo_count",
+          "photo_version",
           "stockist_ex_vat",
           "stockist_inc_vat",
           "wholesale_ex_vat",
@@ -35487,6 +35539,17 @@
             "title": "Has Photo",
             "default": false
           },
+          "photo_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Version"
+          },
           "retail_inc_vat": {
             "anyOf": [
               {
@@ -35528,6 +35591,7 @@
           "name",
           "category",
           "has_photo",
+          "photo_version",
           "retail_inc_vat",
           "available",
           "is_kit",
@@ -43030,6 +43094,17 @@
             "title": "Gallery Photo Count",
             "default": 0
           },
+          "photo_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Version"
+          },
           "stockist_ex_vat": {
             "anyOf": [
               {
@@ -43253,6 +43328,7 @@
           "swatch_hex",
           "photo_storage_key",
           "gallery_photo_count",
+          "photo_version",
           "stockist_ex_vat",
           "stockist_inc_vat",
           "wholesale_ex_vat",

@@ -262,6 +262,8 @@ class SkuResponse(SkuDetails):
     swatch_hex: Optional[str] = None
     photo_storage_key: Optional[str]
     gallery_photo_count: int = 0
+    # Null without a photo. Send as `v` on /skus/{id}/photo so the browser can keep the image.
+    photo_version: Optional[str] = None
     stockist_ex_vat: Optional[Decimal] = None
     stockist_inc_vat: Optional[Decimal] = None
     wholesale_ex_vat: Optional[Decimal] = None

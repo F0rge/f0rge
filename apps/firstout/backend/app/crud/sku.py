@@ -3,12 +3,22 @@ from __future__ import annotations
 import uuid
 from typing import Optional
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import Row, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.sku import Sku
 from f0rge_db.organisation import tenant_id_ctx
 from f0rge_db.crud import BaseCRUD
+
+
+# What ``services.skus.photo_version`` reads, for queries that select columns.
+SKU_PHOTO_KEY_COLUMNS = (
+    Sku.photo_storage_key,
+    Sku.gallery_photo_keys,
+    Sku.setting_photo_storage_key,
+    Sku.detail_photo_storage_key,
+    Sku.second_detail_photo_storage_key,
+)
 
 
 def escape_like(value: str) -> str:
@@ -25,6 +35,15 @@ class SkuCRUD(BaseCRUD):
                 select(Sku).where(Sku.id == sku_id, Sku.team_id == tenant_id_ctx.get())
             )
         ).scalar_one_or_none()
+
+    async def photo_keys(self, sku_id: uuid.UUID) -> Optional[Row]:
+        return (
+            await self.db.execute(
+                select(*SKU_PHOTO_KEY_COLUMNS).where(
+                    Sku.id == sku_id, Sku.team_id == tenant_id_ctx.get()
+                )
+            )
+        ).one_or_none()
 
     async def list_all(
         self,

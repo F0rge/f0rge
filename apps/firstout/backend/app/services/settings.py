@@ -37,6 +37,7 @@ from app.services.object_storage import (
     read_bytes,
     save_bytes,
 )
+from app.services.stored_image import serve_stored_image
 from app.services.vat import vat_percent
 from f0rge_core.exceptions import NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
@@ -179,18 +180,17 @@ class SettingsService:
 
         return await self._to_response(settings)
 
-    async def serve_logo(self, user_id: uuid.UUID) -> Response:
+    async def serve_logo(
+        self, user_id: uuid.UUID, *, if_none_match: Optional[str] = None
+    ) -> Response:
         user = await self._get_user(user_id)
-        settings = await self.crud.get_or_create_for_team((tenant_id_ctx.get() or user.team_id))
-        if not settings.logo_storage_key:
-            raise NotFoundError("Logo not found")
-
-        storage_key = settings.logo_storage_key
-        try:
-            data = await asyncio.to_thread(read_bytes, storage_key)
-        except FileNotFoundError as exc:
-            raise NotFoundError("Logo not found") from exc
-        return Response(content=data, media_type="image/jpeg")
+        settings = await self.crud.get_by_team_id(tenant_id_ctx.get() or user.team_id)
+        return await serve_stored_image(
+            self.db,
+            settings.logo_storage_key if settings is not None else None,
+            "Logo not found",
+            if_none_match=if_none_match,
+        )
 
     async def load_logo_bytes(self, settings: TeamSettings) -> Optional[bytes]:
         if not settings.logo_storage_key:

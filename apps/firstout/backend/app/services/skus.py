@@ -11,7 +11,7 @@ from typing import Optional, Union
 from fastapi import UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import Response
-from sqlalchemy import delete, select
+from sqlalchemy import Row, delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -62,10 +62,8 @@ from app.services.vat import (
     retail_inc_to_ex,
     validate_non_negative_price,
 )
-from app.services.object_storage import (
-    read_bytes,
-    save_bytes,
-)
+from app.services.object_storage import save_bytes
+from app.services.stored_image import ImageSize, keys_digest, serve_stored_image
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
 from f0rge_db.organisation import tenant_id_ctx
@@ -502,19 +500,25 @@ class SkuService:
         assert reloaded is not None
         return (await self._to_responses([reloaded], user_id))[0]
 
-    async def serve_photo(self, sku_id: uuid.UUID, *, slot: int = 1) -> Response:
-        sku = await self.crud.get_by_id(sku_id)
-        if sku is None:
-            raise NotFoundError("SKU photo not found")
-
-        keys = _staff_photo_storage_keys(sku)
-        if not 1 <= slot <= len(keys):
-            raise NotFoundError("SKU photo not found")
-        try:
-            data = await asyncio.to_thread(read_bytes, keys[slot - 1])
-        except FileNotFoundError as exc:
-            raise NotFoundError("SKU photo not found") from exc
-        return Response(content=data, media_type="image/jpeg")
+    async def serve_photo(
+        self,
+        sku_id: uuid.UUID,
+        *,
+        slot: int = 1,
+        size: Optional[ImageSize] = None,
+        version: Optional[str] = None,
+        if_none_match: Optional[str] = None,
+    ) -> Response:
+        photo = await self.crud.photo_keys(sku_id)
+        keys = _staff_photo_storage_keys(photo) if photo is not None else ()
+        return await serve_stored_image(
+            self.db,
+            keys[slot - 1] if 1 <= slot <= len(keys) else None,
+            "SKU photo not found",
+            size=size,
+            immutable=photo is not None and version == photo_version(photo),
+            if_none_match=if_none_match,
+        )
 
     async def _to_responses(
         self, skus: list[Sku], user_id: Optional[uuid.UUID] = None
@@ -663,6 +667,7 @@ class SkuService:
                 or sku.second_detail_photo_storage_key
                 else 0
             ),
+            photo_version=photo_version(sku),
             **{field: getattr(sku, field) for field in SKU_DETAIL_FIELDS},
             stockist_ex_vat=sku.stockist_ex_vat,
             stockist_inc_vat=inc_vat_or_none(sku.stockist_ex_vat, vat_rate),
@@ -939,7 +944,17 @@ class _CatalogueLists:
         )
 
 
-def _staff_photo_storage_keys(sku: Sku) -> tuple[str, ...]:
+def photo_version(sku: Union[Sku, Row]) -> Optional[str]:
+    """Changes whenever any staff photo of the SKU does; None without one.
+
+    Takes a SKU or a row that selected ``SKU_PHOTO_KEY_COLUMNS``. Short because the SKU lists
+    send one per row: it only has to differ from the same SKU's earlier versions.
+    """
+    keys = _staff_photo_storage_keys(sku)
+    return keys_digest(*keys)[:16] if keys else None
+
+
+def _staff_photo_storage_keys(sku: Union[Sku, Row]) -> tuple[str, ...]:
     studio = sku.gallery_photo_keys or [sku.photo_storage_key]
     return tuple(
         key

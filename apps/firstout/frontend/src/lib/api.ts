@@ -767,8 +767,19 @@ export function deleteSku(id: string): Promise<void> {
   return apiFetch<void>(`/skus/${id}`, { method: "DELETE" });
 }
 
-export function skuPhotoUrl(id: string, slot?: number): string {
-  return `/api/v1/skus/${id}/photo${slot ? `?slot=${slot}` : ""}`;
+export type SkuPhoto = Pick<Sku, "id"> &
+  Partial<Pick<Sku, "photo_version" | "photo_storage_key" | "gallery_photo_count">> & { has_photo?: boolean };
+
+export function skuPhotoUrl(sku: SkuPhoto, size: "thumb" | "card", slot?: number): string | undefined {
+  // Older list responses lack a version. Their size-specific URLs must revalidate.
+  const present = sku.photo_version === undefined
+    ? sku.has_photo || sku.photo_storage_key || sku.gallery_photo_count
+    : sku.photo_version;
+  if (!present) return undefined;
+  const query = new URLSearchParams({ size });
+  if (slot !== undefined) query.set("slot", String(slot));
+  if (sku.photo_version) query.set("v", sku.photo_version);
+  return `/api/v1/skus/${sku.id}/photo?${query}`;
 }
 
 export type CuratedCatalogueResult = Schema["CuratedCatalogueResult"];

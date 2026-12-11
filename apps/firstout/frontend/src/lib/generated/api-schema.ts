@@ -11378,6 +11378,8 @@ export interface components {
              * @default 0
              */
             gallery_photo_count: number;
+            /** Photo Version */
+            photo_version: string | null;
             /** Stockist Ex Vat */
             stockist_ex_vat: string | null;
             /** Stockist Inc Vat */
@@ -11454,6 +11456,8 @@ export interface components {
              * @default false
              */
             has_photo: boolean;
+            /** Photo Version */
+            photo_version: string | null;
             /** Retail Inc Vat */
             retail_inc_vat: string | null;
             /**
@@ -13974,6 +13978,8 @@ export interface components {
              * @default 0
              */
             gallery_photo_count: number;
+            /** Photo Version */
+            photo_version: string | null;
             /** Stockist Ex Vat */
             stockist_ex_vat: string | null;
             /** Stockist Inc Vat */
@@ -16232,6 +16238,10 @@ export interface operations {
         parameters: {
             query?: {
                 slot?: number;
+                /** @description Longest edge: thumb 160 px, card 640 px. Omit for the original. */
+                size?: ("thumb" | "card") | null;
+                /** @description The SKU's photo_version. While current, the browser may keep the image. */
+                v?: string | null;
             };
             header?: never;
             path: {

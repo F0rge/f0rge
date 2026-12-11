@@ -232,7 +232,7 @@ export function HeaderSearch({ className, administrationUser }: HeaderSearchProp
                         {option.kind === "sku" ? (
                           <>
                             <SkuThumb
-                              sku={{ id: option.hit.id, swatch_hex: null, photo_storage_key: null, gallery_photo_count: option.hit.has_photo ? 1 : 0 }}
+                              sku={option.hit}
                               className="firstout-header-search__thumb"
                             />
                             <span className="firstout-header-search__text">

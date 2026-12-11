@@ -4,7 +4,7 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Literal, Optional, Union
 
-from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, Query, Request, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile as ParsedUploadFile
@@ -45,6 +45,7 @@ from app.services.sku_bom import SkuBomService
 from app.services.curated_catalogue import CuratedCatalogueService
 from app.services.curated_catalogue_archive import MAX_ARCHIVE_BYTES
 from app.services.skus import SkuService
+from app.services.stored_image import ImageSize
 from f0rge_core.exceptions import ValidationError
 
 skus_router = APIRouter(prefix="/api/v1/skus", tags=["skus"])
@@ -218,10 +219,20 @@ async def upload_sku_photo(
 async def get_sku_photo(
     sku_id: uuid.UUID,
     slot: int = Query(default=1, ge=1, le=SKU_SECOND_DETAIL_PHOTO_SLOT),
+    size: Optional[ImageSize] = Query(
+        default=None, description="Longest edge: thumb 160 px, card 640 px. Omit for the original."
+    ),
+    v: Optional[str] = Query(
+        default=None,
+        description="The SKU's photo_version. While current, the browser may keep the image.",
+    ),
+    if_none_match: Optional[str] = Header(default=None, include_in_schema=False),
     _: uuid.UUID = Depends(get_current_user_id),
     service: SkuService = Depends(get_sku_service),
 ) -> Response:
-    return await service.serve_photo(sku_id, slot=slot)
+    return await service.serve_photo(
+        sku_id, slot=slot, size=size, version=v, if_none_match=if_none_match
+    )
 
 
 @skus_router.get("/{sku_id}/bom", response_model=list[SkuBomLineResponse])

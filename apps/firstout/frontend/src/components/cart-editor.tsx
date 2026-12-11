@@ -102,7 +102,8 @@ function filterSkuItem({ item, inputValue }: { item: Sku; inputValue: string | n
 }
 
 function SkuThumb({ sku }: { sku: Sku }) {
-  if (!sku.photo_storage_key) {
+  const src = skuPhotoUrl(sku, "thumb");
+  if (!src) {
     return (
       <div className="firstout-till-thumb firstout-till-thumb--placeholder" aria-hidden>
         <ImageIcon size={20} />
@@ -110,7 +111,7 @@ function SkuThumb({ sku }: { sku: Sku }) {
     );
   }
   return (
-    <StaffImage className="firstout-till-thumb" src={skuPhotoUrl(sku.id)} alt="" width={48} height={48} />
+    <StaffImage className="firstout-till-thumb" src={src} alt="" width={48} height={48} />
   );
 }
 
@@ -340,6 +341,7 @@ export function CartEditor(props: CartEditorProps) {
               <div className={styles.productGrid}>
                 {visibleProducts.map((sku) => {
                   const reason = blocked(sku);
+                  const src = skuPhotoUrl(sku, "card");
                   return (
                     <ClickableTile
                       role="button"
@@ -353,8 +355,8 @@ export function CartEditor(props: CartEditorProps) {
                     >
                       <div className={styles.productCard}>
                         <div className={styles.productPhoto}>
-                          {sku.photo_storage_key ? (
-                            <StaffImage src={skuPhotoUrl(sku.id)} alt="" className={styles.productImage} />
+                          {src ? (
+                            <StaffImage src={src} alt="" className={styles.productImage} />
                           ) : (
                             <ImageIcon size={32} aria-hidden />
                           )}
@@ -537,7 +539,7 @@ export function CartEditor(props: CartEditorProps) {
                   return (
                     <div className={styles.cartLine} key={line.key}>
                       <div className={styles.cartProduct}>
-                        <SkuThumb sku={line.sku} />
+                        <SkuThumb sku={props.products.find((product) => product.id === line.sku.id) ?? line.sku} />
                         <div>
                           <h3 className="cds--type-heading-compact-01">{line.sku.name}</h3>
                           <SkuLink

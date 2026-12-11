@@ -1,25 +1,47 @@
 "use client";
-import { useEffect, useState, type ImgHTMLAttributes } from "react";
+
+import { useCallback, type ImgHTMLAttributes } from "react";
+import { queryOptions, useQuery } from "@tanstack/react-query";
+import { ApiError } from "@/lib/api";
 import { staffFetch } from "@/lib/staff-fetch";
 
-/** Protected media uses the same organisation token as JSON requests. */
-export function StaffImage({src, alt, ...props}: Omit<ImgHTMLAttributes<HTMLImageElement>, "src"> & {src: string}) {
-  const [image, setImage] = useState<{source: string; url: string} | null>(null);
-  useEffect(() => {
-    let active = true;
-    let objectUrl: string | undefined;
-    const controller = new AbortController();
-    void staffFetch(src, {signal: controller.signal}).then(async response => {
-      if (!response.ok) throw new Error("Image unavailable");
-      const blob = await response.blob();
-      if (!active) return;
-      objectUrl = URL.createObjectURL(blob);
-      setImage({source: src, url: objectUrl});
-    }).catch(() => { /* Unavailable protected images stay hidden. */ });
-    return () => { active = false; controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [src]);
-  if (image?.source !== src) return null;
-  // Blob URLs are authenticated locally and cannot use the Next image optimizer.
+type ImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, "src">;
+
+export function staffImageQuery(src: string) {
+  return queryOptions({
+    queryKey: ["staff-image", src],
+    queryFn: async ({ signal }) => {
+      const response = await staffFetch(src, { signal });
+      if (!response.ok) throw new ApiError(response.status, "Image unavailable");
+      return {
+        blob: await response.blob(),
+        immutable: response.headers.get("Cache-Control")?.split(",").some(
+          (directive) => directive.trim() === "immutable",
+        ),
+      };
+    },
+    staleTime: (query) => query.state.data?.immutable ? Infinity : 0,
+    retry: false,
+  });
+}
+
+function ProtectedImage({ src, alt, ...props }: ImageProps & { src: string }) {
+  const image = useQuery(staffImageQuery(src));
+  const revalidating = !image.data?.immutable && image.fetchStatus !== "idle";
+  const blob = image.isError || revalidating ? undefined : image.data?.blob;
+  const attach = useCallback((element: HTMLImageElement | null) => {
+    if (!element || !blob) return;
+    const url = URL.createObjectURL(blob);
+    element.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [blob]);
+
+  if (!blob) return null;
+  // Authenticated blob URLs cannot use the Next image optimizer.
   // eslint-disable-next-line @next/next/no-img-element
-  return <img {...props} src={image.url} alt={alt ?? ""} />;
+  return <img {...props} ref={attach} alt={alt ?? ""} />;
+}
+
+export function StaffImage({ src, ...props }: ImageProps & { src?: string }) {
+  return src ? <ProtectedImage src={src} {...props} /> : null;
 }
