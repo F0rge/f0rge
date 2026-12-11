@@ -1,6 +1,7 @@
 "use client";
 
 import { formatCurrencyAmount } from "@/lib/money";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { ErrorNotice } from "@/components/error-notice";
 import {
   landingBillColumns,
@@ -182,6 +183,7 @@ export default function PurchaseOrderDetailPage() {
   const [supplier, setSupplier] = useState<Supplier | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const { confirm, confirmation } = useActionConfirmation();
   const [actionLoading, setActionLoading] = useState(false);
   const [landOpen, setLandOpen] = useState(false);
   const [fxToZar, setFxToZar] = useState("");
@@ -299,8 +301,6 @@ export default function PurchaseOrderDetailPage() {
     try {
       const updated = await rejectPurchaseOrder(order.id);
       setOrder(updated);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reject purchase order.");
     } finally {
       setActionLoading(false);
     }
@@ -597,6 +597,7 @@ export default function PurchaseOrderDetailPage() {
 
   return (
     <Stack gap={6}>
+      {confirmation}
       <div>
         <Button kind="ghost" size="sm" onClick={() => router.push("/purchase-orders")}>
           ← Back to purchase orders
@@ -663,7 +664,14 @@ export default function PurchaseOrderDetailPage() {
           <Button
             kind="danger--tertiary"
             disabled={actionLoading}
-            onClick={() => void handleReject()}
+            onClick={(event) => confirm(event.currentTarget, {
+              heading: "Reject purchase order?",
+              description: `${order.po_number} will be marked Rejected and can no longer be approved.`,
+              primaryText: "Reject purchase order",
+              danger: true,
+              secondaryText: "Keep order",
+              onSubmit: handleReject,
+            })}
           >
             Reject
           </Button>

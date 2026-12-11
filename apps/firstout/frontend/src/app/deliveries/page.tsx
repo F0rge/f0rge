@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDate, formatDateTime } from "@/lib/dates";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { Button, InlineNotification, SkeletonText, Stack, Tag } from "@carbon/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -85,6 +86,7 @@ function DeliveriesContent() {
   const [formKey, setFormKey] = useState(0);
   const [success, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { confirm, confirmation } = useActionConfirmation();
   const [busy, setBusy] = useState(false);
   const openCreate = useCallback(() => setCreateOpen(true), []);
 
@@ -98,7 +100,7 @@ function DeliveriesContent() {
    * Run one step on a delivery. It stays selected (in the closed view once delivered or
    * cancelled) and its actions stay disabled until the new status is on screen.
    */
-  async function run(id: string, closes: boolean, work: () => Promise<string>, failure: string) {
+  async function run(id: string, closes: boolean, work: () => Promise<string>, failure?: string) {
     setBusy(true);
     setError(null);
     setSuccess(null);
@@ -110,6 +112,7 @@ function DeliveriesContent() {
       setSuccess(message);
     } catch (err) {
       setDeliveryToRebook(conflictCode(err) === "delivery_rebooking_required" ? id : null);
+      if (!failure) throw err;
       setError(err instanceof Error ? err.message : failure);
     } finally {
       setBusy(false);
@@ -158,6 +161,7 @@ function DeliveriesContent() {
 
   return (
     <Stack gap={6}>
+      {confirmation}
       {success ? (
         <InlineNotification kind="success" title="Done" subtitle={success} onCloseButtonClick={() => setSuccess(null)} lowContrast />
       ) : null}
@@ -210,10 +214,19 @@ function DeliveriesContent() {
                   </Button>
                 ) : null}
                 {allowed.cancel || canRebook ? (
-                  <Button size="sm" kind="danger--ghost" disabled={busy} onClick={() => void run(item.id, true, async () => {
-                    await cancelDelivery(item.id);
-                    return `${number} cancelled.`;
-                  }, "Failed to cancel delivery.")}>
+                  <Button size="sm" kind="danger--ghost" disabled={busy} onClick={(event) => confirm(event.currentTarget, {
+                    heading: `Cancel ${number}?`,
+                    description: canRebook
+                      ? "Check that the goods are still at the warehouse. Cancel this delivery, then create it at the kit’s staging location."
+                      : "Close this draft delivery. It will no longer be available to pack or load.",
+                    primaryText: "Cancel delivery",
+                    secondaryText: "Keep delivery",
+                    danger: true,
+                    onSubmit: () => run(item.id, true, async () => {
+                      await cancelDelivery(item.id);
+                      return `${number} cancelled.`;
+                    }),
+                  })}>
                     Cancel delivery
                   </Button>
                 ) : null}

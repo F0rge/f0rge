@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDateTime } from "@/lib/dates";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import {
   Button,
   InlineNotification,
@@ -100,6 +101,7 @@ function TransfersContent() {
   const [createOpen, setCreateOpen] = useState(false);
   const [success, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { confirm, confirmation } = useActionConfirmation();
   const [busy, setBusy] = useState(false);
 
   // Refetch in place (no skeleton), stock figures included.
@@ -125,6 +127,7 @@ function TransfersContent() {
       }
       setSuccess(message);
     } catch (err) {
+      if (moved) throw err;
       setError(err instanceof Error ? err.message : "Transfer action failed.");
     } finally {
       setBusy(false);
@@ -170,6 +173,7 @@ function TransfersContent() {
 
   return (
     <Stack gap={6}>
+      {confirmation}
       {!canXfer && !canRecvXfer ? (
         <InlineNotification
           kind="info"
@@ -215,19 +219,29 @@ function TransfersContent() {
               <TransferLines transfer={item} />
               <Stack gap={3} orientation="horizontal">
                 {allowed.dispatch ? (
-                  <Button size="sm" disabled={busy} onClick={() => void run(async () => {
-                    const dispatched = await dispatchTransfer(item.id);
-                    return `${dispatched.transfer_number} dispatched. Source stock decreased. Destination stock updates only after receive.`;
-                  }, { id: item.id, closes: false })}>
+                  <Button size="sm" disabled={busy} onClick={(event) => confirm(event.currentTarget, {
+                    heading: `Dispatch ${item.transfer_number}?`,
+                    description: `Remove the dispatched quantities from ${item.from_location_name}. Stock will be added to ${item.to_location_name} on receipt.`,
+                    primaryText: "Dispatch transfer",
+                    onSubmit: () => run(async () => {
+                        const dispatched = await dispatchTransfer(item.id);
+                        return `${dispatched.transfer_number} dispatched. Source stock decreased. Destination stock updates only after receive.`;
+                      }, { id: item.id, closes: false }),
+                  })}>
                     Dispatch
                   </Button>
                 ) : null}
                 {allowed.receive ? (
-                  <Button size="sm" disabled={busy} onClick={() => void run(async () => {
-                    const received = await receiveTransfer(item.id, fullQtyReceivePayload(item));
-                    const who = received.received_display_name ? ` Received by ${received.received_display_name}.` : "";
-                    return `${received.transfer_number} received. Destination stock updated.${who}`;
-                  }, { id: item.id, closes: true })}>
+                  <Button size="sm" disabled={busy} onClick={(event) => confirm(event.currentTarget, {
+                    heading: `Receive ${item.transfer_number}?`,
+                    description: `Receive all dispatched quantities into ${item.to_location_name} and close the transfer.`,
+                    primaryText: "Receive transfer",
+                    onSubmit: () => run(async () => {
+                        const received = await receiveTransfer(item.id, fullQtyReceivePayload(item));
+                        const who = received.received_display_name ? ` Received by ${received.received_display_name}.` : "";
+                        return `${received.transfer_number} received. Destination stock updated.${who}`;
+                      }, { id: item.id, closes: true }),
+                  })}>
                     Receive
                   </Button>
                 ) : null}
@@ -240,10 +254,19 @@ function TransfersContent() {
                   </Button>
                 ) : null}
                 {allowed.cancel ? (
-                  <Button kind="danger--ghost" size="sm" disabled={busy} onClick={() => void run(async () => {
-                    const cancelled = await cancelTransfer(item.id);
-                    return `${cancelled.transfer_number} cancelled.`;
-                  }, { id: item.id, closes: true })}>
+                  <Button kind="danger--ghost" size="sm" disabled={busy} onClick={(event) => confirm(event.currentTarget, {
+                    heading: `Cancel ${item.transfer_number}?`,
+                    description: item.status === "in_transit"
+                        ? `Return the dispatched stock to ${item.from_location_name} and close the transfer.`
+                        : "Close this draft transfer without moving stock.",
+                    primaryText: "Cancel transfer",
+                    danger: true,
+                    secondaryText: "Keep transfer",
+                    onSubmit: () => run(async () => {
+                        const cancelled = await cancelTransfer(item.id);
+                        return `${cancelled.transfer_number} cancelled.`;
+                      }, { id: item.id, closes: true }),
+                  })}>
                     Cancel transfer
                   </Button>
                 ) : null}

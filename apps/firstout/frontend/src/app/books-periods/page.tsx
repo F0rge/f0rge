@@ -2,6 +2,7 @@
 "use client";
 
 import { calendarIsoDate, formatDate, localIsoDate } from "@/lib/dates";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import {
@@ -72,6 +73,7 @@ export default function BooksPeriodsPage() {
   const [fromDate, setFromDate] = useState(() => defaultMonthRange().from);
   const [toDate, setToDate] = useState(() => defaultMonthRange().to);
   const [saving, setSaving] = useState(false);
+  const { confirm, confirmation } = useActionConfirmation();
   const [lockingId, setLockingId] = useState<string | null>(null);
   const [reopenPeriod, setReopenPeriod] = useState<BooksPeriod | null>(null);
   const [reopenReason, setReopenReason] = useState("");
@@ -143,8 +145,6 @@ export default function BooksPeriodsPage() {
       setPeriods((current) =>
         current.map((entry) => (entry.id === locked.id ? locked : entry)),
       );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to lock books period.");
     } finally {
       setLockingId(null);
     }
@@ -172,11 +172,12 @@ export default function BooksPeriodsPage() {
 
   return (
     <Stack gap={6}>
+      {confirmation}
       <div>
         <h1 className="cds--type-productive-heading-04">Books periods</h1>
         <p className="cds--type-body-01">
           Lock accounting periods to block GL posting (invoices, bills, payments, journals, till
-          sales, layby complete). Stock receive and transfers are not locked.
+          sales, layby complete). Purchase order receipts and transfer dispatches and receipts are also blocked.
         </p>
       </div>
 
@@ -262,7 +263,12 @@ export default function BooksPeriodsPage() {
                                       kind="primary"
                                       size="sm"
                                       disabled={lockingId === period.id}
-                                      onClick={() => void handleLock(period)}
+                                      onClick={(event) => confirm(event.currentTarget, {
+                                        heading: "Lock books period?",
+                                        description: `Block posting to the ledger, purchase order receipts, and transfer dispatches and receipts dated ${period.period_from} to ${period.period_to}. An administrator can reopen the period.`,
+                                        primaryText: "Lock period",
+                                        onSubmit: () => handleLock(period),
+                                      })}
                                     >
                                       {lockingId === period.id ? "Locking…" : "Lock"}
                                     </Button>

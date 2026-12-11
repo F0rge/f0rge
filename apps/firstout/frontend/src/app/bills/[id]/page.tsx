@@ -1,6 +1,7 @@
 "use client";
 
 import { formatCurrencyAmount } from "@/lib/money";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { ErrorNotice } from "@/components/error-notice";
 import { LoadingField, LoadingRegion, LoadingTableRows } from "@/components/page-loading";
 import {
@@ -69,6 +70,7 @@ export default function BillDetailPage() {
   const [bill, setBill] = useState<Bill | null>(null);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [loading, setLoading] = useState(true);
+  const { confirm, confirmation } = useActionConfirmation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -103,13 +105,14 @@ export default function BillDetailPage() {
     }
   }, [user, params.id, loadBill]);
 
-  async function run(action: () => Promise<Bill>, message: string, failure: string) {
+  async function run(action: () => Promise<Bill>, message: string, failure?: string) {
     setBusy(true);
     setError(null);
     try {
       show(await action());
       setSuccess(message);
     } catch (err) {
+      if (!failure) throw err;
       setError(err instanceof Error ? err.message : failure);
     } finally {
       setBusy(false);
@@ -192,6 +195,7 @@ export default function BillDetailPage() {
 
   return (
     <Stack gap={6}>
+      {confirmation}
       <div>
         <Button kind="ghost" size="sm" onClick={() => router.push("/bills")}>
           ← Back to bills
@@ -212,9 +216,12 @@ export default function BillDetailPage() {
           {editable && !approved ? (
             <Button
               disabled={busy}
-              onClick={() =>
-                void run(() => billAction(bill.id, "approve"), "Bill approved and posted. It's ready to pay.", "Failed to approve bill.")
-              }
+              onClick={(event) => confirm(event.currentTarget, {
+                heading: "Approve bill?",
+                description: `Post ${bill.bill_number} to the ledger and make it available for payment.`,
+                primaryText: "Approve bill",
+                onSubmit: () => run(() => billAction(bill.id, "approve"), "Bill approved and posted. It's ready to pay."),
+              })}
             >
               Approve
             </Button>
@@ -241,13 +248,18 @@ export default function BillDetailPage() {
           <Button
             kind="ghost"
             disabled={busy}
-            onClick={() =>
-              void run(
-                () => billAction(bill.id, bill.is_archived ? "restore" : "archive"),
-                bill.is_archived ? "Bill restored." : "Bill archived. Find it under Archived.",
-                "Failed to update bill.",
-              )
-            }
+            onClick={(event) => {
+              if (bill.is_archived) {
+                void run(() => billAction(bill.id, "restore"), "Bill restored.", "Failed to restore bill.");
+                return;
+              }
+              confirm(event.currentTarget, {
+                heading: "Archive bill?",
+                description: `Move ${bill.bill_number} to Archived. Any ledger entries already posted for this bill stay in the books.`,
+                primaryText: "Archive bill",
+                onSubmit: () => run(() => billAction(bill.id, "archive"), "Bill archived. Find it under Archived."),
+              });
+            }}
           >
             {bill.is_archived ? "Restore" : "Archive"}
           </Button>

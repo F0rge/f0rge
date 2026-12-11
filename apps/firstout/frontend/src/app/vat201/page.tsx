@@ -1,6 +1,7 @@
 "use client";
 
 import { calendarIsoDate, formatDate, localIsoDate } from "@/lib/dates";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import {
@@ -150,6 +151,7 @@ export default function Vat201Page() {
   const [toDate, setToDate] = useState(() => defaultBimonthly().to);
   const [detailLoading, setDetailLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const { confirm, confirmation } = useActionConfirmation();
   const [locking, setLocking] = useState(false);
   const [lockBooks, setLockBooks] = useState(false);
   const [reopenOpen, setReopenOpen] = useState(false);
@@ -230,8 +232,6 @@ export default function Vat201Page() {
       setPeriods((current) =>
         current.map((period) => (period.id === locked.id ? { ...period, ...locked } : period)),
       );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to lock VAT201 period.");
     } finally {
       setLocking(false);
     }
@@ -284,6 +284,7 @@ export default function Vat201Page() {
 
   return (
     <Stack gap={6}>
+      {confirmation}
       <div>
         <h1 className="cds--type-productive-heading-04">VAT201</h1>
         <p className="cds--type-body-01">
@@ -412,7 +413,12 @@ export default function Vat201Page() {
                   checked={lockBooks}
                   onChange={(_, { checked }) => setLockBooks(checked)}
                 />
-                <Button kind="primary" disabled={locking} onClick={() => void handleLock()}>
+                <Button kind="primary" disabled={locking} onClick={(event) => confirm(event.currentTarget, {
+                  heading: "Lock VAT201 period?",
+                  description: `Save the VAT201 figures for ${selected.period_from} to ${selected.period_to} as a locked snapshot.${lockBooks ? " This also locks the matching books period." : ""}`,
+                  primaryText: "Lock period",
+                  onSubmit: handleLock,
+                })}>
                   {locking ? "Locking…" : "Lock"}
                 </Button>
               </>

@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDate } from "@/lib/dates";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import {
@@ -162,7 +163,7 @@ function LineActions({
   canMutate: boolean;
   matchingDocument: boolean;
   onMatch: () => void;
-  onMatchDocument: () => void;
+  onMatchDocument: (launcher: HTMLElement) => void;
   onSplit: () => void;
   onApply: () => void;
   onRecode: () => void;
@@ -181,7 +182,7 @@ function LineActions({
         </Button>
       ) : null}
       {unmatched && suggestion ? (
-        <Button kind="primary" size="sm" disabled={matchingDocument} onClick={onMatchDocument}>
+        <Button kind="primary" size="sm" disabled={matchingDocument} onClick={(event) => onMatchDocument(event.currentTarget)}>
           {matchingDocument ? "Matching…" : `Match to ${suggestion.document_number}`}
         </Button>
       ) : null}
@@ -233,6 +234,7 @@ export default function BankReconciliationPage() {
     () => new Set(),
   );
   const matchingDocumentsRef = useRef(new Set<string>());
+  const { confirm, confirmation } = useActionConfirmation();
   const [rulesOpen, setRulesOpen] = useState(false);
   const [applyImportId, setApplyImportId] = useState<string | null>(null);
   const [applyLine, setApplyLine] = useState<BankImportLine | null>(null);
@@ -472,35 +474,39 @@ export default function BankReconciliationPage() {
     setSplitLineRow(line);
   }
 
-  async function handleMatchDocument(line: BankImportLine) {
-    const inFlight = matchingDocumentsRef.current;
-    if (inFlight.has(line.id)) {
-      return;
-    }
+  function confirmMatchDocument(launcher: HTMLElement, line: BankImportLine) {
     const suggestion = exactDocumentSuggestion(line);
-    if (!suggestion) {
-      setError("That suggestion is no longer available.");
-      return;
-    }
+    if (!suggestion) return;
+    confirm(launcher, {
+      heading: `Match to ${suggestion.document_number}?`,
+      description: `Record a payment of ${formatZarAmount(line.amount_zar.replace(/^-/, ""))} against ${suggestion.document_number} for ${suggestion.contact_name} and reconcile this bank line.`,
+      primaryText: "Record payment and match",
+      onSubmit: () => handleMatchDocument(line, suggestion),
+    });
+  }
+
+  async function handleMatchDocument(line: BankImportLine, suggestion: BankDocumentSuggestion) {
+    const inFlight = matchingDocumentsRef.current;
+    if (inFlight.has(line.id)) return;
     inFlight.add(line.id);
     setMatchingDocumentIds(new Set(inFlight));
-    setError(null);
-    setSuccess(null);
     try {
       const importId = line.import_id ?? (await resolveImportId(line.id));
-      if (!importId) {
-        setError("That suggestion is no longer available.");
-        return;
-      }
+      if (!importId) throw new Error("That suggestion is no longer available.");
+
+      setError(null);
+      setSuccess(null);
       const target =
         suggestion.kind === "invoice"
           ? { invoice_id: suggestion.document_id }
           : { bill_id: suggestion.document_id };
       await matchBankDocument(importId, line.id, target);
       setSuccess(`Matched to ${suggestion.document_number}.`);
-      await refreshAfterMutation(importId);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Match failed.");
+      try {
+        await refreshAfterMutation(importId);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not refresh bank reconciliation.");
+      }
     } finally {
       inFlight.delete(line.id);
       setMatchingDocumentIds(new Set(inFlight));
@@ -715,6 +721,7 @@ export default function BankReconciliationPage() {
 
   return (
     <Stack gap={6}>
+      {confirmation}
       <div>
         <h1 className="cds--type-productive-heading-04">Bank reconciliation</h1>
         <p className="cds--type-body-01">
@@ -868,7 +875,7 @@ export default function BankReconciliationPage() {
                                     canMutate={canMutate}
                                     matchingDocument={matchingDocumentIds.has(line.id)}
                                     onMatch={() => openMatchModal(line)}
-                                    onMatchDocument={() => void handleMatchDocument(line)}
+                                    onMatchDocument={(launcher) => confirmMatchDocument(launcher, line)}
                                     onSplit={() => openSplitModal(line)}
                                     onApply={() => void openApplyModal(line)}
                                     onRecode={() => void openRecodeModal(line)}
@@ -956,7 +963,7 @@ export default function BankReconciliationPage() {
                                         canMutate={canMutate}
                                         matchingDocument={matchingDocumentIds.has(line.id)}
                                         onMatch={() => openMatchModal(line)}
-                                        onMatchDocument={() => void handleMatchDocument(line)}
+                                        onMatchDocument={(launcher) => confirmMatchDocument(launcher, line)}
                                         onSplit={() => openSplitModal(line)}
                                         onApply={() => void openApplyModal(line)}
                                         onRecode={() => void openRecodeModal(line)}

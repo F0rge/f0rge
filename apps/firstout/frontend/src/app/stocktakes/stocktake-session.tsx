@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDateTime } from "@/lib/dates";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { Button, InlineNotification, Select, SelectItem, Stack, TextInput } from "@carbon/react";
 import { Checkmark } from "@carbon/icons-react";
 import Link from "next/link";
@@ -53,6 +54,7 @@ export function StocktakeSession({
   onPause,
   onError,
 }: StocktakeSessionProps) {
+  const { confirm, confirmation } = useActionConfirmation();
   const [barcode, setBarcode] = useState("");
   const [lineFilter, setLineFilter] = useState<LineFilter>("all");
   const [drafts, setDrafts] = useState<Record<string, DraftQty>>(() =>
@@ -189,6 +191,7 @@ export function StocktakeSession({
         await onFinished();
       }
     } catch (err) {
+      if (action === "complete") throw err;
       onError(err instanceof Error ? err.message : `Failed to ${action} stocktake.`);
     } finally {
       setBusy(false);
@@ -203,8 +206,6 @@ export function StocktakeSession({
     try {
       await cancelStocktake(stocktake.id);
       await onFinished();
-    } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to cancel stocktake.");
     } finally {
       setBusy(false);
     }
@@ -212,6 +213,7 @@ export function StocktakeSession({
 
   return (
     <Stack gap={6}>
+      {confirmation}
       <p className="cds--type-body-01">
         <Link href="/catalogue">Catalogue</Link>
         {" / "}
@@ -226,13 +228,25 @@ export function StocktakeSession({
         </div>
         {canMutate ? (
           <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
-            <Button kind="danger" disabled={busy} onClick={() => void handleCancel()}>
+            <Button kind="danger" disabled={busy} onClick={(event) => confirm(event.currentTarget, {
+              heading: "Cancel stocktake?",
+              description: `Finish the count at ${stocktake.location_name} and unlock the location without adjusting stock.`,
+              primaryText: "Cancel stocktake",
+              danger: true,
+              secondaryText: "Keep stocktake",
+              onSubmit: handleCancel,
+            })}>
               Cancel stocktake
             </Button>
             <Button kind="secondary" disabled={busy} onClick={() => void handleFinish("pause")}>
               Pause
             </Button>
-            <Button disabled={busy} renderIcon={Checkmark} onClick={() => void handleFinish("complete")}>
+            <Button disabled={busy} renderIcon={Checkmark} onClick={(event) => confirm(event.currentTarget, {
+              heading: "Complete stocktake?",
+              description: `Post the counted differences to inventory at ${stocktake.location_name} and unlock the location.`,
+              primaryText: "Complete & Adjust",
+              onSubmit: () => handleFinish("complete"),
+            })}>
               Complete & Adjust
             </Button>
           </div>

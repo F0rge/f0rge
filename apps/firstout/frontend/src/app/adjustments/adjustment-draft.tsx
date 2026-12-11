@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDateTime } from "@/lib/dates";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { Button, ComboBox, NumberInput, Stack } from "@carbon/react";
 import { Checkmark } from "@carbon/icons-react";
 import { useMemo, useRef, useState } from "react";
@@ -118,6 +119,7 @@ export function AdjustmentDraft({
   const [qtyDelta, setQtyDelta] = useState<number | "">("");
   const [unitCost, setUnitCost] = useState<number | "">("");
   const [adding, setAdding] = useState(false);
+  const { confirm, confirmation } = useActionConfirmation();
   const [busy, setBusy] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, LineDraft>>(() =>
     draftsFromLines(adjustment.lines, inventory, adjustment.location_id),
@@ -288,8 +290,6 @@ export function AdjustmentDraft({
       await flushDrafts();
       await completeAdjustment(adjustment.id);
       await onFinished();
-    } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to complete adjustment.");
     } finally {
       setBusy(false);
     }
@@ -303,8 +303,6 @@ export function AdjustmentDraft({
     try {
       await cancelAdjustment(adjustment.id);
       await onFinished();
-    } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to cancel adjustment.");
     } finally {
       setBusy(false);
     }
@@ -312,6 +310,7 @@ export function AdjustmentDraft({
 
   return (
     <Stack gap={6}>
+      {confirmation}
       <div className="firstout-page-header">
         <div>
           <h1 className="cds--type-productive-heading-04">Stock Adjustment</h1>
@@ -322,13 +321,25 @@ export function AdjustmentDraft({
         </div>
         {canMutate ? (
           <div style={{ display: "flex", gap: "0.75rem" }}>
-            <Button kind="danger" disabled={busy || adding} onClick={() => void handleCancel()}>
+            <Button kind="danger" disabled={busy || adding} onClick={(event) => confirm(event.currentTarget, {
+              heading: "Cancel adjustment?",
+              description: `Close this draft adjustment for ${locationName} without changing inventory.`,
+              primaryText: "Cancel adjustment",
+              danger: true,
+              secondaryText: "Keep adjustment",
+              onSubmit: handleCancel,
+            })}>
               Cancel
             </Button>
             <Button
               disabled={busy || adding || adjustment.lines.length === 0}
               renderIcon={Checkmark}
-              onClick={() => void handleComplete()}
+              onClick={(event) => confirm(event.currentTarget, {
+                heading: "Complete adjustment?",
+                description: `Post the quantity and cost adjustments to inventory at ${locationName}.`,
+                primaryText: "Complete adjustment",
+                onSubmit: handleComplete,
+              })}
             >
               Complete Adjustment
             </Button>

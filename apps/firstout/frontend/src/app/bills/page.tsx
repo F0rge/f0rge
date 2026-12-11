@@ -2,6 +2,7 @@
 
 import { formatCurrencyAmount } from "@/lib/money";
 import { formatDate } from "@/lib/dates";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { Button, InlineNotification, Stack, Tag } from "@carbon/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -135,6 +136,7 @@ function BillsContent() {
   const canMutate = canMutateBooks(user);
   const [refreshKey, setRefreshKey] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  const { confirm, confirmation } = useActionConfirmation();
   const [busy, setBusy] = useState(false);
   const [paying, setPaying] = useState<BillListItem | null>(null);
   const client = useQueryClient();
@@ -168,8 +170,6 @@ function BillsContent() {
     try {
       await billAction(bill.id, "approve");
       changed(`${bill.bill_number} approved and posted. It's ready to pay.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to approve bill.");
     } finally {
       setBusy(false);
     }
@@ -177,6 +177,7 @@ function BillsContent() {
 
   return (
     <Stack gap={6}>
+      {confirmation}
       {error ? (
         <InlineNotification kind="error" title="Error" subtitle={error} onCloseButtonClick={() => setError(null)} lowContrast />
       ) : null}
@@ -243,7 +244,12 @@ function BillsContent() {
                 Open
               </Button>
               {canMutate && !archived && item.approval_status !== "approved" ? (
-                <Button kind="primary" size="sm" disabled={busy} onClick={() => void approve(item)}>
+                <Button kind="primary" size="sm" disabled={busy} onClick={(event) => confirm(event.currentTarget, {
+                  heading: "Approve bill?",
+                  description: `Post ${item.bill_number} to the ledger and make it available for payment.`,
+                  primaryText: "Approve bill",
+                  onSubmit: () => approve(item),
+                })}>
                   Approve
                 </Button>
               ) : null}

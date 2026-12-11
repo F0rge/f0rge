@@ -1,6 +1,7 @@
 "use client";
 
 import { formatZarCents } from "@/lib/money";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import {
@@ -128,6 +129,7 @@ export default function JournalsPage() {
   const canMutate = canMutateBooks(user);
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const { confirm, confirmation } = useActionConfirmation();
   const [actionId, setActionId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -270,8 +272,6 @@ export default function JournalsPage() {
     try {
       await postJournal(journalId);
       await loadJournals();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to post journal.");
     } finally {
       setActionId(null);
     }
@@ -366,6 +366,7 @@ export default function JournalsPage() {
 
   return (
     <Stack gap={6}>
+      {confirmation}
       <div className="firstout-page-header">
         <div>
           <h1 className="cds--type-productive-heading-04">Journals</h1>
@@ -483,7 +484,12 @@ export default function JournalsPage() {
                                       disabled={busy}
                                       onClick={(event) => {
                                         event.stopPropagation();
-                                        void handlePost(entry.id);
+                                        confirm(event.currentTarget, {
+                                          heading: "Post journal?",
+                                          description: `Post ${entry.journal_number ?? "this journal"} to the ledger. A posted manual journal requires a reversal to undo it.`,
+                                          primaryText: "Post journal",
+                                          onSubmit: () => handlePost(entry.id),
+                                        });
                                       }}
                                     >
                                       {busy ? "Posting…" : "Post"}

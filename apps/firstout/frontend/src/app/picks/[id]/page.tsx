@@ -1,5 +1,6 @@
 "use client";
 
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { PageLoading } from "@/components/page-loading";
 import {
   Button,
@@ -64,6 +65,7 @@ export default function PickDetailPage() {
   const [stagingLocationId, setStagingLocationId] = useState("");
   const [collectFromShowroom, setCollectFromShowroom] = useState(false);
   const [loading, setLoading] = useState(true);
+  const { confirm, confirmation } = useActionConfirmation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -225,8 +227,6 @@ export default function PickDetailPage() {
       const updated = await cancelPick(pick.id);
       applyPick(updated);
       setNotice(`${updated.pick_number || "Pick"} cancelled.`);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to cancel pick.");
     } finally {
       setBusy(false);
     }
@@ -253,6 +253,7 @@ export default function PickDetailPage() {
 
   return (
     <Stack gap={6}>
+      {confirmation}
       <div className="firstout-page-header">
         <div>
           <Button kind="ghost" size="sm" onClick={() => router.push("/picks")}>
@@ -363,7 +364,14 @@ export default function PickDetailPage() {
                 Print slip
               </Button>
               {canMutate && canCancelPick(pick.status) ? (
-                <Button kind="danger--tertiary" disabled={busy} onClick={() => void handleCancel()}>
+                <Button kind="danger--tertiary" disabled={busy} onClick={(event) => confirm(event.currentTarget, {
+                  heading: "Cancel pick?",
+                  description: `${pick.pick_number || "This pick"} will close and can no longer be completed.`,
+                  primaryText: "Cancel pick",
+                  danger: true,
+                  secondaryText: "Keep pick",
+                  onSubmit: handleCancel,
+                })}>
                   Cancel
                 </Button>
               ) : null}

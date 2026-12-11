@@ -1,5 +1,6 @@
 "use client";
 
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { LoadingField, LoadingRegion } from "@/components/page-loading";
 import {
   Button,
@@ -561,6 +562,7 @@ function CountTab({
   onStocktakeChange,
   onReload,
 }: CountTabProps) {
+  const { confirm, confirmation } = useActionConfirmation();
   const [starting, setStarting] = useState(false);
   const [barcode, setBarcode] = useState("");
   const [activeLine, setActiveLine] = useState<StocktakeLine | null>(null);
@@ -675,8 +677,6 @@ function CountTab({
       setActiveLine(null);
       onSuccess(`Stocktake at ${stocktake.location_name} completed.`);
       await onReload();
-    } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to complete stocktake.");
     } finally {
       setCompleting(false);
     }
@@ -705,6 +705,7 @@ function CountTab({
 
   return (
     <Stack gap={5}>
+      {confirmation}
       <div>
         <h2 className="cds--type-productive-heading-03">{stocktake.location_name}</h2>
         <p className="cds--type-body-01">In-progress stocktake — scan to count that SKU.</p>
@@ -760,7 +761,16 @@ function CountTab({
           </Button>
         </div>
       ) : null}
-      <Button size="lg" disabled={completing} onClick={() => void handleComplete()}>
+      <Button
+        size="lg"
+        disabled={completing}
+        onClick={(event) => confirm(event.currentTarget, {
+          heading: "Complete stocktake?",
+          description: `Post the counted differences to inventory at ${stocktake.location_name} and unlock the location.`,
+          primaryText: "Complete & Adjust",
+          onSubmit: handleComplete,
+        })}
+      >
         {completing ? "Completing…" : "Complete stocktake"}
       </Button>
       <Link href="/stocktakes">Full stocktakes table</Link>
@@ -798,6 +808,7 @@ function TransferTab({
   onSuccess,
   onTransferred,
 }: TransferTabProps) {
+  const { confirm, confirmation } = useActionConfirmation();
   const [barcode, setBarcode] = useState("");
   const [skuId, setSkuId] = useState("");
   const [fromLocationId, setFromLocationId] = useState(floorLocationId);
@@ -922,36 +933,44 @@ function TransferTab({
     }
   }
 
-  async function handleDispatch() {
-    setSubmitting("dispatch");
-    onError("");
-    try {
-      let draft = lastDraft;
-      if (!draft) {
-        const payload = draftPayload();
-        if (!payload) {
+  function confirmDispatch(launcher: HTMLElement) {
+    let draft = lastDraft;
+    const payload = draftPayload();
+    if (!draft && !payload) return;
+
+    const source = draft?.from_location_name ?? locations.find((loc) => loc.id === fromLocationId)?.name;
+    const destination = draft?.to_location_name ?? locations.find((loc) => loc.id === toLocationId)?.name;
+    const heading = draft ? `Dispatch ${draft.transfer_number}?` : "Create and dispatch transfer?";
+    confirm(launcher, {
+      heading,
+      description: `Remove the dispatched quantities from ${source ?? "the source location"}. Stock will be added to ${destination ?? "the destination"} on receipt.`,
+      primaryText: "Dispatch transfer",
+      onSubmit: async () => {
+        setSubmitting("dispatch");
+        onError("");
+        try {
+          if (!draft && payload) {
+            draft = await createTransfer(payload);
+            setLastDraft(draft);
+          }
+          if (!draft) return;
+          const dispatched = await dispatchTransfer(draft.id);
+          setLastDraft(null);
+          onSuccess(
+            `${dispatched.transfer_number} dispatched. Source stock decreased. Destination stock updates only after receive.`,
+          );
+          resetLine();
+          try {
+            await onTransferred();
+            await loadInbound(inboundDestId);
+          } catch (err) {
+            onError(err instanceof Error ? err.message : "Could not refresh transfers.");
+          }
+        } finally {
           setSubmitting(null);
-          return;
         }
-        draft = await createTransfer(payload);
-      }
-      const dispatched = await dispatchTransfer(draft.id);
-      setLastDraft(null);
-      onSuccess(
-        `${dispatched.transfer_number} dispatched. Source stock decreased. Destination stock updates only after receive.`,
-      );
-      resetLine();
-      await onTransferred();
-      await loadInbound(inboundDestId);
-    } catch (err) {
-      if (err instanceof ApiError && (err.status === 409 || err.status === 400)) {
-        onError(err.message);
-      } else {
-        onError(err instanceof Error ? err.message : "Failed to dispatch transfer.");
-      }
-    } finally {
-      setSubmitting(null);
-    }
+      },
+    });
   }
 
   async function handleInboundReceive(entry: Transfer) {
@@ -960,13 +979,11 @@ function TransferTab({
     try {
       const received = await receiveTransfer(entry.id, fullQtyReceivePayload(entry));
       onSuccess(`${received.transfer_number} received. Destination stock updated.`);
-      await loadInbound(inboundDestId);
-      await onTransferred();
-    } catch (err) {
-      if (err instanceof ApiError && (err.status === 409 || err.status === 400 || err.status === 403)) {
-        onError(err.message);
-      } else {
-        onError(err instanceof Error ? err.message : "Failed to receive transfer.");
+      try {
+        await loadInbound(inboundDestId);
+        await onTransferred();
+      } catch (err) {
+        onError(err instanceof Error ? err.message : "Could not refresh transfers.");
       }
     } finally {
       setInboundBusyId(null);
@@ -988,6 +1005,7 @@ function TransferTab({
 
   return (
     <Stack gap={5}>
+      {confirmation}
       <WmsScanField
         id="wms-transfer-barcode"
         labelText="Scan piece"
@@ -1103,7 +1121,7 @@ function TransferTab({
         kind="secondary"
         size="lg"
         disabled={submitting !== null || (!lastDraft && !formValid)}
-        onClick={() => void handleDispatch()}
+        onClick={(event) => confirmDispatch(event.currentTarget)}
       >
         {submitting === "dispatch" ? "Dispatching…" : "Dispatch"}
       </Button>
@@ -1138,7 +1156,16 @@ function TransferTab({
               {entry.to_location_name}
             </p>
             <p className="cds--type-label-01 firstout-muted-text">{summary || "No lines"}</p>
-            <Button size="sm" disabled={busy} onClick={() => void handleInboundReceive(entry)}>
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={(event) => confirm(event.currentTarget, {
+                heading: `Receive ${entry.transfer_number}?`,
+                description: `Receive all dispatched quantities into ${entry.to_location_name} and close the transfer.`,
+                primaryText: "Receive transfer",
+                onSubmit: () => handleInboundReceive(entry),
+              })}
+            >
               {busy ? "Receiving…" : "Receive"}
             </Button>{" "}
             <Button
