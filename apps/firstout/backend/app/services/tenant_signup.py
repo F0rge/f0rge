@@ -7,11 +7,10 @@ import json
 import uuid
 from typing import Optional
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.crud.role import RoleCRUD
 from app.crud.user import TeamCRUD
 from app.exceptions import ForbiddenError
 from app.models.catalogue_list import DEFAULT_MATERIALS, Material, SkuCategory
@@ -334,7 +333,7 @@ class TenantSignupService:
             team = await self.db.scalar(
                 select(Team).where(Team.clerk_org_id == org_id, Team.status == "active")
             )
-            marker = remote.get("public_metadata", {}).get("firstout_invitation_id")
+            marker = (remote.get("public_metadata") or {}).get("firstout_invitation_id")
             if team is None or not marker:
                 continue
             try:
@@ -347,16 +346,24 @@ class TenantSignupService:
                     invite = await scoped.scalar(
                         select(TenantInvitation)
                         .where(
-                            TenantInvitation.id == invitation_id,
+                            or_(
+                                TenantInvitation.id == invitation_id,
+                                TenantInvitation.reissued_from_id == invitation_id,
+                            ),
                             TenantInvitation.team_id == team.id,
+                            TenantInvitation.email == email,
+                            TenantInvitation.status == "pending",
                         )
                         .with_for_update()
+                        .execution_options(populate_existing=True)
                     )
-                    if (
-                        invite is None
-                        or invite.email != email
-                        or invite.status not in {"pending", "accepted"}
+                    if invite is None:
+                        continue
+                    permission_service = PermissionService(scoped)
+                    if not await permission_service.invitation_approval_is_current(
+                        invite.invited_by_user_id, invite.role, invite.approved_keys
                     ):
+                        invite.status = "revoked"
                         continue
                     user = await scoped.scalar(select(User).where(User.clerk_user_id == subject))
                     if user is None:
@@ -383,11 +390,6 @@ class TenantSignupService:
                         )
                     )
                     if existing is None:
-                        role = await scoped.scalar(
-                            select(Role.id).where(Role.team_id == team.id, Role.slug == invite.role)
-                        )
-                        if role is None:
-                            continue
                         scoped.add(
                             Membership(
                                 team_id=team.id,
@@ -398,6 +400,9 @@ class TenantSignupService:
                                 is_legacy_home=False,
                             )
                         )
+                    await scoped.execute(
+                        text("SET LOCAL firstout.invitation_approval_writer = '1'")
+                    )
                     invite.status = "accepted"
 
 
@@ -440,7 +445,9 @@ class OrganisationService:
         team = await self.db.get(Team, identity.team_id)
         return await self._staff_capacity(team)
 
-    async def _staff_capacity(self, team: Team) -> StaffCapacity:
+    async def _staff_capacity(
+        self, team: Team, provider_members: Optional[list[dict]] = None
+    ) -> StaffCapacity:
         active = await self.db.scalar(
             select(func.count())
             .select_from(Membership)
@@ -455,11 +462,16 @@ class OrganisationService:
         pending = await self.db.scalar(
             select(func.count())
             .select_from(TenantInvitation)
-            .where(TenantInvitation.team_id == team.id, TenantInvitation.status == "pending")
+            .where(
+                TenantInvitation.team_id == team.id,
+                TenantInvitation.status == "pending",
+                TenantInvitation.reissued_from_id.is_(None),
+            )
         )
-        provider_members = (
-            await self.provider.members(team.clerk_org_id) if team.clerk_org_id else []
-        )
+        if provider_members is None:
+            provider_members = (
+                await self.provider.members(team.clerk_org_id) if team.clerk_org_id else []
+            )
         return StaffCapacity(
             active_count=active or 0,
             member_count=max(active or 0, len(provider_members)),
@@ -491,9 +503,8 @@ class OrganisationService:
         email = str(data.email).lower()
         async with unit_of_work(self.db):
             await TeamCRUD(self.db).lock_current()
-            actor_role = await PermissionService(self.db).require_staff_manager_role(
-                identity.user_id
-            )
+            permissions = PermissionService(self.db)
+            actor_role = await permissions.require_staff_manager_role(identity.user_id)
             team = await self.db.get(Team, identity.team_id)
             user = await self.db.get(User, identity.user_id)
             if not team.clerk_org_id or not user.clerk_user_id:
@@ -505,7 +516,7 @@ class OrganisationService:
             )
             if role is None:
                 raise ValidationError("Select an existing Firstout role")
-            await self._require_invitation_role(actor_role, role.slug)
+            approved_keys = await permissions.require_invitation_role(actor_role, role.slug)
             if await self.db.scalar(
                 select(User.id)
                 .join(Membership, Membership.user_id == User.id)
@@ -520,52 +531,116 @@ class OrganisationService:
                     TenantInvitation.status == "pending",
                 )
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
+            if invite is not None and not await permissions.invitation_approval_is_current(
+                invite.invited_by_user_id, invite.role, invite.approved_keys
+            ):
+                invite.status = "revoked"
+                await self.db.flush()
+                invite = None
             if invite is not None and invite.role != data.role:
                 raise ConflictError("An invitation for this email already has a different role")
             if invite is None:
-                capacity = await self._staff_capacity(team)
-                if capacity.member_count + capacity.pending_count >= capacity.max_members:
-                    raise ValidationError(
-                        f"This organisation supports {capacity.max_members} staff, including its owner"
-                    )
+                provider_members = await self.provider.members(team.clerk_org_id)
+                withdrawn = await self._revoked_invitation_ids(team, email)
+                reissued_from_id = self._accepted_invitation_marker(provider_members, withdrawn)
+                if reissued_from_id is None:
+                    capacity = await self._staff_capacity(team, provider_members)
+                    if capacity.member_count + capacity.pending_count >= capacity.max_members:
+                        raise ValidationError(
+                            f"This organisation supports {capacity.max_members} staff, including its owner"
+                        )
                 invite = TenantInvitation(
                     team_id=team.id,
                     email=email,
                     role=data.role,
                     status="pending",
                     invited_by_user_id=user.id,
+                    approved_keys=approved_keys,
+                    reissued_from_id=reissued_from_id,
                 )
                 self.db.add(invite)
                 await self.db.flush()
         # The local approval survives an upstream success followed by a lost response.
         async with unit_of_work(self.db):
+            await TeamCRUD(self.db).lock_current()
             invite = await self.db.scalar(
                 select(TenantInvitation)
                 .where(TenantInvitation.id == invite.id, TenantInvitation.team_id == team.id)
                 .with_for_update()
                 .execution_options(populate_existing=True)
             )
+            if invite is not None and invite.status == "accepted":
+                return invitation_response(invite)
             if invite is None or invite.status != "pending":
                 raise ConflictError("This invitation is no longer pending")
-            if not invite.clerk_invitation_id:
-                remote = await self.provider.invite(
-                    team.clerk_org_id,
-                    email=email,
-                    inviter=user.clerk_user_id,
-                    invitation_id=str(invite.id),
-                )
-                invite.clerk_invitation_id = remote["id"]
+            if not await permissions.invitation_approval_is_current(
+                invite.invited_by_user_id, invite.role, invite.approved_keys
+            ):
+                invite.status = "revoked"
+            elif not invite.clerk_invitation_id and invite.reissued_from_id is None:
+                withdrawn = await self._revoked_invitation_ids(team, email)
+                if withdrawn:
+                    members = await self.provider.members(team.clerk_org_id)
+                    invite.reissued_from_id = self._accepted_invitation_marker(members, withdrawn)
+                if invite.reissued_from_id is None:
+                    await self._clear_revoked_provider_invitations(
+                        team, withdrawn, user.clerk_user_id
+                    )
+                    remote = await self.provider.invite(
+                        team.clerk_org_id,
+                        email=email,
+                        inviter=user.clerk_user_id,
+                        invitation_id=str(invite.id),
+                    )
+                    invite.clerk_invitation_id = remote["id"]
+        if invite.status == "revoked":
+            raise ConflictError("This invitation needs fresh approval")
         return invitation_response(invite)
+
+    async def _revoked_invitation_ids(self, team: Team, email: str) -> dict[str, uuid.UUID]:
+        return {
+            str(invitation_id): invitation_id
+            for invitation_id in await self.db.scalars(
+                select(TenantInvitation.id).where(
+                    TenantInvitation.team_id == team.id,
+                    TenantInvitation.email == email,
+                    TenantInvitation.status == "revoked",
+                )
+            )
+        }
+
+    @staticmethod
+    def _accepted_invitation_marker(
+        members: list[dict], revoked: dict[str, uuid.UUID]
+    ) -> Optional[uuid.UUID]:
+        markers = {
+            revoked[marker]
+            for member in members
+            if isinstance(
+                marker := (member.get("public_metadata") or {}).get("firstout_invitation_id"),
+                str,
+            )
+            and marker in revoked
+        }
+        if len(markers) > 1:
+            raise ConflictError("Multiple Clerk memberships match this invitation history")
+        return next(iter(markers), None)
+
+    async def _clear_revoked_provider_invitations(
+        self, team: Team, revoked: dict[str, uuid.UUID], requester: str
+    ) -> None:
+        if revoked:
+            for remote in await self.provider.invitations(team.clerk_org_id):
+                if remote.get("public_metadata", {}).get("firstout_invitation_id") in revoked:
+                    await self.provider.revoke_invitation(
+                        team.clerk_org_id, remote["id"], requester
+                    )
 
     async def _require_manage(self, user_id: uuid.UUID) -> None:
         if not await PermissionService(self.db).has_permission(user_id, USERS_MANAGE):
             raise ForbiddenError("Staff management permission is required")
-
-    async def _require_invitation_role(self, actor_role: str, invite_role: str) -> None:
-        owner_slugs = await RoleCRUD(self.db).list_owner_slugs()
-        if invite_role in owner_slugs and actor_role not in owner_slugs:
-            raise ForbiddenError("Only an owner can manage another owner's invitation")
 
     async def revoke(self, invitation_id: uuid.UUID) -> None:
         identity = self._identity()
@@ -585,7 +660,7 @@ class OrganisationService:
             )
             if invite is None:
                 raise NotFoundError("Invitation not found")
-            await self._require_invitation_role(actor_role, invite.role)
+            await PermissionService(self.db).require_invitation_role(actor_role, invite.role)
             if invite.status == "accepted":
                 raise ConflictError("This invitation has already been accepted")
             if invite.status == "revoked":
@@ -596,7 +671,7 @@ class OrganisationService:
                 await self.provider.revoke_invitation(
                     team.clerk_org_id, invite.clerk_invitation_id, user.clerk_user_id
                 )
-            else:
+            elif invite.reissued_from_id is None:
                 # A lost create response may still have created the external invite.
                 for remote in await self.provider.invitations(team.clerk_org_id):
                     if remote.get("public_metadata", {}).get("firstout_invitation_id") == str(
@@ -614,5 +689,6 @@ def invitation_response(invite: TenantInvitation) -> dict:
         "email": invite.email,
         "role": invite.role,
         "status": invite.status,
-        "delivery_confirmed": bool(invite.clerk_invitation_id) or invite.status == "accepted",
+        "delivery_confirmed": bool(invite.clerk_invitation_id or invite.reissued_from_id)
+        or invite.status == "accepted",
     }

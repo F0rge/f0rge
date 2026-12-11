@@ -6,7 +6,7 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import ForeignKey, Index, String, text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -32,6 +32,8 @@ class TenantInvitation(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     email: Mapped[str] = mapped_column(String(320), nullable=False)
     role: Mapped[str] = mapped_column(String(32), nullable=False)
     clerk_invitation_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    approved_keys: Mapped[Optional[list[str]]] = mapped_column(ARRAY(String(64)), nullable=True)
+    reissued_from_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
     invited_by_user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False

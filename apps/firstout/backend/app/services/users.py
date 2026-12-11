@@ -78,8 +78,9 @@ class UserService:
         # Serialize role and access changes, then recheck the actor's current authority.
         await self.team_crud.lock_current()
         actor = staff_identity_ctx.get()
+        permissions = PermissionService(self.db)
         actor_role = (
-            await PermissionService(self.db).require_staff_manager_role(actor.user_id)
+            await permissions.require_staff_manager_role(actor.user_id)
             if actor is not None
             else None
         )
@@ -96,18 +97,25 @@ class UserService:
             raise NotFoundError("User not found")
         current_role = role_slug(user.role) if member.is_legacy_home else member.role
         await self._check_access_edit(user_id, current_role, data, actor_role)
+        new_slug = role_slug(data.role) if data.role is not None else None
+        if new_slug is not None:
+            await self._require_known_role(new_slug)
+        if actor_role is not None:
+            if new_slug is not None and new_slug != current_role:
+                await permissions.require_delegable_role(actor_role, new_slug)
+            elif data.is_disabled is False and member.is_disabled:
+                await permissions.require_delegable_role(actor_role, current_role)
         if not member.is_legacy_home:
             if "display_name" in data.model_fields_set and not self._is_actor(user.id):
                 raise ValidationError("This display name is managed by the staff member")
             if data.display_name is not None:
                 user.display_name = data.display_name
-            if data.role is not None:
-                await self._require_known_role(data.role)
+            if new_slug is not None:
                 if await self._is_owner_user(member.role) and not await self._is_owner_user(
-                    data.role
+                    new_slug
                 ):
                     await self._reject_last_owner()
-                member.role = data.role
+                member.role = new_slug
             if data.is_disabled is not None:
                 if data.is_disabled and await self._is_owner_user(member.role):
                     await self._reject_last_owner()
@@ -122,9 +130,7 @@ class UserService:
 
         if data.display_name is not None:
             user.display_name = data.display_name
-        if data.role is not None:
-            await self._require_known_role(data.role)
-            new_slug = role_slug(data.role)
+        if new_slug is not None:
             if await self._is_owner_user(role_slug(user.role)) and not await self._is_owner_user(
                 new_slug
             ):
@@ -172,7 +178,7 @@ class UserService:
             )
 
     async def _require_known_role(self, slug: str) -> None:
-        role = await self.role_crud.get_by_slug(role_slug(slug))
+        role = await self.role_crud.get_by_slug(slug)
         if role is None:
             raise ValidationError("Unknown role")
 

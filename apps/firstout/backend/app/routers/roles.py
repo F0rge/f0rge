@@ -22,26 +22,26 @@ async def list_roles(
 @roles_router.post("", response_model=RoleResponse, status_code=status.HTTP_201_CREATED)
 async def create_role(
     body: RoleCreate,
-    _: uuid.UUID = Depends(require_owner),
+    actor_id: uuid.UUID = Depends(require_owner),
     service: RoleService = Depends(get_role_service),
 ):
-    return await service.create(body)
+    return await service.create(body, actor_id)
 
 
 @roles_router.patch("/{role_id}", response_model=RoleResponse)
 async def update_role(
     role_id: uuid.UUID,
     body: RoleUpdate,
-    _: uuid.UUID = Depends(require_owner),
+    actor_id: uuid.UUID = Depends(require_owner),
     service: RoleService = Depends(get_role_service),
 ):
-    return await service.update(role_id, body)
+    return await service.update(role_id, body, actor_id)
 
 
 @roles_router.delete("/{role_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_role(
     role_id: uuid.UUID,
-    _: uuid.UUID = Depends(require_owner),
+    actor_id: uuid.UUID = Depends(require_owner),
     service: RoleService = Depends(get_role_service),
 ):
-    return await service.delete(role_id)
+    return await service.delete(role_id, actor_id)

@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as, create_test_staff
-
+import pytest
 from httpx import AsyncClient
 
 from app.config import settings
@@ -18,7 +17,10 @@ from app.permissions import (
     SLUG_OWNER,
     SLUG_WAREHOUSE,
     TILL_SELL,
+    USERS_MANAGE,
 )
+from f0rge_db.crud import unit_of_work
+from tests.conftest import OWNER_EMAIL, authenticate_as, create_test_staff
 from tests.test_purchase_orders import (
     _create_till,
     _location_id_by_name,
@@ -223,6 +225,89 @@ async def test_cannot_delete_system_buyer_role(owner_client: AsyncClient) -> Non
     buyer = next(role for role in roles.json() if role["slug"] == "buyer")
     resp = await owner_client.delete(f"/api/v1/roles/{buyer['id']}")
     assert resp.status_code == 409
+
+
+@pytest.mark.parametrize("operation", ["create", "update", "own name", "own permissions"])
+async def test_custom_role_editor_delegation_policy(owner_client, async_db, operation: str):
+    roles_path = "/api/v1/roles"
+    manager = await owner_client.post(
+        roles_path, json={"name": "Quote manager", "permissions": [USERS_MANAGE, SALES_QUOTES]}
+    )
+    target = await owner_client.post(
+        roles_path, json={"name": "Quote assistant", "permissions": []}
+    )
+    assert manager.status_code == target.status_code == 201
+    manager, target = manager.json(), target.json()
+    target_path = f"{roles_path}/{target['id']}"
+    own_path = f"{roles_path}/{manager['id']}"
+    await create_test_staff(owner_client, email="quote-manager@example.com", role=manager["slug"])
+    assert (await authenticate_as(owner_client, "quote-manager@example.com")).status_code == 200
+    async with unit_of_work(async_db):
+        pass
+
+    if operation == "create":
+        denied = await owner_client.post(
+            roles_path, json={"name": "Order assistant", "permissions": [SALES_ORDERS]}
+        )
+    elif operation == "update":
+        denied = await owner_client.patch(
+            target_path, json={"name": "Order assistant", "permissions": [SALES_ORDERS]}
+        )
+    elif operation == "own name":
+        denied = await owner_client.patch(own_path, json={"name": "Updated manager"})
+    else:
+        denied = await owner_client.patch(own_path, json={"permissions": [USERS_MANAGE]})
+    assert denied.status_code == 403
+    response = await owner_client.get(roles_path)
+    assert response.status_code == 200
+    roles = {row["id"]: row for row in response.json()}
+    assert roles[manager["id"]] == manager
+    assert roles[target["id"]] == target
+    assert all(row["name"] != "Order assistant" for row in roles.values())
+
+    allowed = await owner_client.post(
+        roles_path, json={"name": "Quote reviewer", "permissions": [SALES_QUOTES]}
+    )
+    assert allowed.status_code == 201
+    assert allowed.json()["permissions"] == [SALES_QUOTES]
+    allowed = await owner_client.patch(target_path, json={"permissions": [SALES_QUOTES]})
+    assert allowed.status_code == 200
+    assert allowed.json()["permissions"] == [SALES_QUOTES]
+
+    assert (await authenticate_as(owner_client, OWNER_EMAIL)).status_code == 200
+    owner_edit = await owner_client.patch(own_path, json={"permissions": [SALES_ORDERS]})
+    assert owner_edit.status_code == 200
+    assert owner_edit.json()["permissions"] == [SALES_ORDERS]
+
+
+async def test_custom_role_changes_respect_the_existing_permission_ceiling(owner_client, async_db):
+    roles_path = "/api/v1/roles"
+    for name, keys in {
+        "Quote manager": [USERS_MANAGE, SALES_QUOTES],
+        "Order assistant": [SALES_ORDERS],
+        "Quote assistant": [SALES_QUOTES],
+    }.items():
+        assert (
+            await owner_client.post(roles_path, json={"name": name, "permissions": keys})
+        ).status_code == 201
+    await create_test_staff(owner_client, email="quote-manager@example.com", role="quote-manager")
+    assert (await authenticate_as(owner_client, "quote-manager@example.com")).status_code == 200
+    async with unit_of_work(async_db):
+        pass
+    roles = {row["slug"]: row for row in (await owner_client.get(roles_path)).json()}
+    orders_path = f"{roles_path}/{roles['order-assistant']['id']}"
+    quotes_path = f"{roles_path}/{roles['quote-assistant']['id']}"
+    assert (await owner_client.patch(orders_path, json={"name": "Order clerk"})).status_code == 403
+    assert (await owner_client.patch(orders_path, json={"permissions": []})).status_code == 403
+    assert (await owner_client.delete(orders_path)).status_code == 403
+    assert (await owner_client.patch(quotes_path, json={"name": "Quote clerk"})).status_code == 200
+    assert (await owner_client.delete(quotes_path)).status_code == 204
+    retained = {row["slug"]: row for row in (await owner_client.get(roles_path)).json()}
+    assert retained["order-assistant"] == roles["order-assistant"]
+    assert "quote-assistant" not in retained
+
+    assert (await authenticate_as(owner_client, OWNER_EMAIL)).status_code == 200
+    assert (await owner_client.delete(orders_path)).status_code == 204
 
 
 async def test_cannot_delete_assigned_custom_role(

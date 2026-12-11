@@ -39,11 +39,18 @@ export function adminError(reason: unknown, fallback: string): string {
   return reason instanceof Error ? reason.message : fallback;
 }
 
+export function invitationNotice(invitation: OrganisationInvitation): string {
+  return invitation.status === "accepted"
+    ? `Invitation accepted by ${invitation.email}.`
+    : `Invitation approved for ${invitation.email}.`;
+}
+
 export function staffInvitationFor(
   invitations: readonly OrganisationInvitation[],
   email: string,
+  status: "pending" | "revoked" = "pending",
 ) {
   return invitations.find((item) =>
-    item.status === "pending" && item.email.toLowerCase() === email.trim().toLowerCase()
+    item.status === status && item.email.toLowerCase() === email.trim().toLowerCase()
   );
 }

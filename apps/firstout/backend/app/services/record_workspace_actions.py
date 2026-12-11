@@ -183,4 +183,4 @@ async def apply_action(
     elif resource == "users":
         await UserService(db).update(record_id, UserUpdate(is_disabled=action == "disable"))
     else:
-        await RoleService(db).delete(record_id)
+        await RoleService(db).delete(record_id, actor)
