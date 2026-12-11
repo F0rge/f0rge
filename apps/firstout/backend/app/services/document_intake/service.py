@@ -62,7 +62,7 @@ from app.services.sku_archive import SkuArchiveService
 from app.services.sku_classification import category_by_name
 from app.services.skus import SkuService
 from app.schemas.supplier import SupplierCreate
-from app.services.suppliers import SupplierService, normalize_vat_number
+from app.services.suppliers import SupplierService, normalize_vat_number, require_proforma_currency
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
 
@@ -201,7 +201,8 @@ class DocumentIntakeService:
                 raise ValidationError(f"Restore SKU {sku.our_ref} before creating a purchase order")
         unmatched = any(line.sku_id is None for line in kept)
 
-        supplier_id = await self._resolve_supplier(data)
+        document_currency = SupplierService.normalize_currency(data.currency)
+        supplier_id = await self._resolve_supplier(data, document_currency)
         if await self._proforma_exists(supplier_id, data.document_number):
             raise ConflictError(
                 "A proforma with this invoice number already exists for this supplier"
@@ -220,7 +221,7 @@ class DocumentIntakeService:
             supplier_id=supplier_id,
             invoice_number=data.document_number.strip(),
             invoice_date=data.document_date,
-            currency=SupplierService.normalize_currency(data.currency),
+            currency=document_currency,
             pdf_storage_key=storage_key,
         )
         try:
@@ -321,16 +322,19 @@ class DocumentIntakeService:
         sku = await self.skus.get(created.id, user_id)
         return IntakeSkuResponse(sku=sku, supplier_price_id=price_id)
 
-    async def _resolve_supplier(self, data: ProformaConfirmIn) -> uuid.UUID:
+    async def _resolve_supplier(self, data: ProformaConfirmIn, document_currency: str) -> uuid.UUID:
         if data.supplier_id is not None:
             supplier = await self.supplier_crud.get_by_id(data.supplier_id)
             if supplier is None:
                 raise NotFoundError("Supplier not found")
             assert_supplier_active(supplier)
+            require_proforma_currency(document_currency, supplier.default_currency)
             return data.supplier_id
         if data.create_supplier is None:
             raise ValidationError("Choose a supplier or create a new one.")
-        created = await self.suppliers.create(_supplier_create(data.create_supplier, data.currency))
+        new_supplier = _supplier_create(data.create_supplier, document_currency)
+        require_proforma_currency(document_currency, new_supplier.default_currency)
+        created = await self.suppliers.create(new_supplier)
         return created.id
 
     async def _write_snapshot_and_prices(

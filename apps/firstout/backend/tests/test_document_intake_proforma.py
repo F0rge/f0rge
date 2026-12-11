@@ -438,6 +438,76 @@ async def test_guided_sku_hint_and_confirm_creates_open_po(
     assert duplicate.status_code == 409
 
 
+@pytest.mark.parametrize("create_supplier", [False, True], ids=["existing", "new"])
+async def test_confirm_rejects_supplier_currency_mismatch(
+    owner_client: AsyncClient, create_supplier: bool
+) -> None:
+    if create_supplier:
+        supplier_selection = {
+            "create_supplier": {"name": "New Import Supplier", "default_currency": "USD"}
+        }
+    else:
+        supplier = await owner_client.post(
+            "/api/v1/suppliers", json={"name": "Import Supplier", "default_currency": "USD"}
+        )
+        assert supplier.status_code == 201, supplier.text
+        supplier_selection = {"supplier_id": supplier.json()["id"]}
+
+    record_paths = ("/api/v1/suppliers", "/api/v1/proformas", "/api/v1/purchase-orders")
+    before = [(await owner_client.get(path)).json() for path in record_paths]
+    payload = {
+        **supplier_selection,
+        "document_number": "PF-EUR",
+        "document_date": "2026-04-01",
+        "currency": "EUR",
+        "lines": [{"description": "Side table", "qty": 1, "unit_price": "500.00"}],
+    }
+
+    response = await owner_client.post(
+        "/api/v1/document-intake/proformas/confirm",
+        data={"payload": json.dumps(payload)},
+        files={"file": ("sample_proforma.pdf", PROFORMA_PDF, "application/pdf")},
+    )
+
+    assert response.status_code == 400, response.text
+    assert (
+        response.json()["detail"] == "Proforma currency EUR does not match supplier currency USD."
+    )
+    assert [(await owner_client.get(path)).json() for path in record_paths] == before
+
+
+async def test_manual_order_rejects_mismatched_stored_proforma(owner_client: AsyncClient) -> None:
+    supplier = await owner_client.post(
+        "/api/v1/suppliers", json={"name": "Manual imports", "default_currency": "USD"}
+    )
+    assert supplier.status_code == 201, supplier.text
+    supplier_id = supplier.json()["id"]
+    proforma = await owner_client.post(
+        "/api/v1/proformas",
+        data={
+            "supplier_id": supplier_id,
+            "invoice_number": "PF-EUR-STORED",
+            "invoice_date": "2026-04-01",
+            "currency": "EUR",
+        },
+        files={"file": ("sample.pdf", PROFORMA_PDF, "application/pdf")},
+    )
+    assert proforma.status_code == 201, proforma.text
+    response = await owner_client.post(
+        "/api/v1/purchase-orders",
+        json={
+            "supplier_id": supplier_id,
+            "proforma_id": proforma.json()["id"],
+            "submit_for_approval": True,
+            "lines": [{"description": "Side table", "qty": 1, "factory_unit_amount": "500"}],
+        },
+    )
+    assert response.status_code == 400, response.text
+    assert (
+        response.json()["detail"] == "Proforma currency EUR does not match supplier currency USD."
+    )
+
+
 async def test_confirm_can_create_a_new_supplier(
     owner_client: AsyncClient,
 ) -> None:

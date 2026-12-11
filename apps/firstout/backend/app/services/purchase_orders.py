@@ -61,7 +61,7 @@ from app.services.packing_sheet import (
 )
 from app.services.purchase_order_pdf import PurchaseOrderPdfLine, build_purchase_order_pdf
 from app.services.settings import SettingsService
-from app.services.suppliers import SupplierService
+from app.services.suppliers import SupplierService, require_proforma_currency
 from app.permissions import USERS_MANAGE
 from app.services.permissions import PermissionService
 from app.services.sku_archive import SkuArchiveService
@@ -152,6 +152,7 @@ class PurchaseOrderService:
                 )
             if proforma.supplier_id != data.supplier_id:
                 raise ValidationError("Proforma must belong to the same supplier")
+            require_proforma_currency(proforma.currency, supplier.default_currency)
 
         await self._validate_line_writes(data.lines)
         resolved_codes = [

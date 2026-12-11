@@ -95,6 +95,15 @@ class SupplierService:
         return (value or "").strip().upper() or "USD"
 
 
+def require_proforma_currency(document_currency: str, supplier_currency: Optional[str]) -> None:
+    document_currency = SupplierService.normalize_currency(document_currency)
+    supplier_currency = SupplierService.normalize_currency(supplier_currency)
+    if document_currency != supplier_currency:
+        raise ValidationError(
+            f"Proforma currency {document_currency} does not match supplier currency {supplier_currency}."
+        )
+
+
 def normalize_vat_number(value: Optional[str]) -> Optional[str]:
     """Strip spaces and dashes so '498 765 4321' matches '4987654321'."""
     if value is None:
