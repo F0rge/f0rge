@@ -52,6 +52,19 @@ _test_signing_key = rsa.generate_private_key(public_exponent=65537, key_size=204
 TEST_CLERK_ISSUER = "https://synthetic.clerk.accounts.dev"
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """Each xdist worker starts its own container; a named database would be shared."""
+    launching_workers = config.getoption("dist", default="no") != "no" and bool(
+        config.getoption("tx", default=())
+    )
+    if launching_workers or hasattr(config, "workerinput"):
+        for name in ("FIRSTOUT_TEST_DATABASE_URL", "FIRSTOUT_RLS_TEST_DATABASE_URL"):
+            if os.environ.get(name):
+                raise pytest.UsageError(
+                    f"{name} names one database for every worker. Run with -n 0."
+                )
+
+
 def legacy_staff_token(user_id, ttl_hours=1, *, token_version=0):
     """Retired format, generated only to prove that requests reject it."""
     now = int(time.time())
