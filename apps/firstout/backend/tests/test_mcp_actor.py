@@ -204,7 +204,7 @@ async def test_exposed_keys_are_the_keys_each_dependency_enforces(async_client):
     [
         (dependencies.require_transfer, "POST", "/api/v1/transfers"),
         (dependencies.require_books_mutate, "POST", "/api/v1/accounts"),
-        (dependencies.require_customers_patch, "PATCH", f"/api/v1/customers/{uuid.uuid4()}"),
+        (dependencies.require_customers_patch, "PATCH", f"/api/v1/customers/{uuid.UUID(int=1)}"),
     ],
 )
 async def test_signed_in_requests_are_forbidden_exactly_without_an_exposed_key(

@@ -23,7 +23,7 @@
       "executor": "nx:run-commands",
       "options": {
         "cwd": "apps/firstout/backend",
-        "command": "uv run pytest -ra"
+        "command": "uv run pytest -ra -n 4 --dist loadfile"
       }
     },
     "lock": {
