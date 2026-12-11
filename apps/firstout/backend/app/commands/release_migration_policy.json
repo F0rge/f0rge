@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_revision": "089_merge_record_workspaces",
-  "target_revision": "121_invoice_amount_credited",
+  "target_revision": "122_invoice_kit_fulfillment",
   "revisions": {
     "001_stub": {
       "sha256": "7483762ff30abeded02a2990580a74d21fba5f27f1707d410dd33da803858925",
@@ -489,6 +489,10 @@
     },
     "121_invoice_amount_credited": {
       "sha256": "46e44eac577927220dfda9f3fe36644967fcf0487663af5cc6b4e3b7a70fa65b",
+      "automatic": true
+    },
+    "122_invoice_kit_fulfillment": {
+      "sha256": "add408ec60087cd61dcad3b0954242199496cef4f9d41d53d624fee2984dda68",
       "automatic": true
     }
   }

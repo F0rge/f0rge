@@ -29,6 +29,18 @@ class DocumentLlmUnconfiguredError(DomainError):
         super().__init__("document_llm_unconfigured")
 
 
+class DeliveryStagingConflict(ConflictError):
+    """The pick may advance while its delivery waits for staging."""
+
+
+class DeliveryRebookingRequired(DeliveryStagingConflict):
+    """The delivery record must be replaced before dispatch can continue."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.payload = {"code": "delivery_rebooking_required", "message": detail}
+
+
 class TillPriceConflictError(ConflictError):
     """The prices on the till need to be reviewed before the sale can continue."""
 

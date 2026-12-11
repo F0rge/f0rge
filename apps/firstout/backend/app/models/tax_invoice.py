@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime
 import uuid
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, TypedDict
 
 from sqlalchemy import (
     Boolean,
@@ -151,6 +151,20 @@ class TaxInvoice(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     )
 
 
+class KitComponentWithdrawal(TypedDict):
+    sku_id: str
+    location_id: str
+    qty: int
+    unit_cost_zar: str
+    total_zar: str
+
+
+class KitFulfillment(TypedDict):
+    pick_id: Optional[str]
+    cogs_account_code: str
+    components: list[KitComponentWithdrawal]
+
+
 class InvoiceLine(TenantOwnedMixin, UUIDPkMixin, Base):
     __tablename__ = "invoice_lines"
 
@@ -178,6 +192,10 @@ class InvoiceLine(TenantOwnedMixin, UUIDPkMixin, Base):
     # Unit cost of goods the sale booked for this line, so a return restocks at that cost.
     # None when no single cost applies (kits, part-picked lines, books invoices, older sales).
     unit_cost_zar: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
+    # Historical withdrawals for a virtual kit. NULL when no provenance was recorded.
+    kit_fulfillment: Mapped[Optional[KitFulfillment]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     # Snapshot from the till sale. Later catalogue changes do not determine restock eligibility.
     till_no_stock_required: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")

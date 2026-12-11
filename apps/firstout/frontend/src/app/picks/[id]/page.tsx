@@ -206,7 +206,8 @@ export default function PickDetailPage() {
         collect_from_showroom: collectFromShowroom,
       });
       applyPick(updated);
-      setNotice(`${updated.pick_number || "Pick"} completed.`);
+      const number = updated.pick_number || "Pick";
+      setNotice(updated.status === "staged" ? `${number} staged.` : `${number} is awaiting transfer receipt.`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to complete pick.");
     } finally {
@@ -246,7 +247,9 @@ export default function PickDetailPage() {
     }
   }
 
-  const showSplitBanner = needsConfirm || confirmSplitRequired;
+  const showSplitBanner = pick?.status === "draft" && (needsConfirm || confirmSplitRequired);
+  const retryingStaging = pick?.status === "picking";
+  const fixedStagingLocation = retryingStaging && Boolean(pick?.staging_location_id);
 
   return (
     <Stack gap={6}>
@@ -370,7 +373,12 @@ export default function PickDetailPage() {
                 <Select
                   id="pick-staging"
                   labelText="Staging location"
-                  helperText="Defaults to the first warehouse location."
+                  helperText={
+                    fixedStagingLocation
+                      ? "Retry sends missing stock to the original staging location."
+                      : "Defaults to the first warehouse location."
+                  }
+                  disabled={fixedStagingLocation}
                   value={stagingLocationId}
                   onChange={(event) => setStagingLocationId(event.target.value)}
                 >
@@ -379,14 +387,16 @@ export default function PickDetailPage() {
                     <SelectItem key={location.id} value={location.id} text={location.name} />
                   ))}
                 </Select>
-                <Checkbox
-                  id="pick-collect-showroom"
-                  labelText="Collect from showroom"
-                  checked={collectFromShowroom}
-                  onChange={() => setCollectFromShowroom((current) => !current)}
-                />
+                {!retryingStaging ? (
+                  <Checkbox
+                    id="pick-collect-showroom"
+                    labelText="Collect from showroom"
+                    checked={collectFromShowroom}
+                    onChange={() => setCollectFromShowroom((current) => !current)}
+                  />
+                ) : null}
                 <Button kind="primary" disabled={busy} onClick={() => void handleComplete()}>
-                  Complete
+                  {retryingStaging ? "Retry staging" : "Complete"}
                 </Button>
               </Stack>
             ) : null}

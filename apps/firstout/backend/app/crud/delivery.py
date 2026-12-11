@@ -10,7 +10,9 @@ from sqlalchemy.orm import aliased, selectinload
 from app.models.customer import Customer
 from app.models.delivery import Delivery, DeliveryLine, DeliveryStatus
 from app.models.layby import Layby
-from app.models.sales_order import SalesOrder
+from app.models.ops_commerce_order import OpsCommerceOrder
+from app.models.pick import Pick, PickLine, PickSourceType, PickStatus
+from app.models.sales_order import SalesOrder, SalesOrderLine
 from app.models.tax_invoice import TaxInvoice
 from f0rge_db.crud import BaseCRUD
 
@@ -28,12 +30,92 @@ class DeliveryCRUD(BaseCRUD):
             selectinload(Delivery.lines).selectinload(DeliveryLine.sku),
         )
 
-    async def get_by_id(self, delivery_id: uuid.UUID) -> Optional[Delivery]:
-        return (
-            await self.db.execute(
-                select(Delivery).options(*self._options()).where(Delivery.id == delivery_id)
+    async def get_by_id(
+        self, delivery_id: uuid.UUID, *, for_update: bool = False
+    ) -> Optional[Delivery]:
+        statement = select(Delivery).where(Delivery.id == delivery_id)
+        if for_update:
+            # Eagerly reloading source relationships with populate_existing would
+            # expire their lines after the service has locked and loaded them.
+            statement = (
+                statement.options(selectinload(Delivery.lines))
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
-        ).scalar_one_or_none()
+        else:
+            statement = statement.options(*self._options())
+        return (await self.db.execute(statement)).scalar_one_or_none()
+
+    async def lock_storefront_handoff(self, sales_order_id: uuid.UUID) -> None:
+        await self.db.execute(
+            select(OpsCommerceOrder.id)
+            .where(OpsCommerceOrder.sales_order_id == sales_order_id)
+            .order_by(OpsCommerceOrder.id)
+            .with_for_update()
+        )
+
+    async def lock_invoice_origins(self, invoice_id: uuid.UUID) -> None:
+        for model in (Layby, SalesOrder):
+            await self.db.execute(
+                select(model.id)
+                .where(model.invoice_id == invoice_id)
+                .order_by(model.id)
+                .with_for_update()
+            )
+
+    async def lock_kit_picks(
+        self,
+        *,
+        sku_ids: set[uuid.UUID],
+        invoice_id: Optional[uuid.UUID] = None,
+        layby_id: Optional[uuid.UUID] = None,
+        sales_order_id: Optional[uuid.UUID] = None,
+    ) -> list[Pick]:
+        if not sku_ids:
+            return []
+        origins = []
+        if layby_id is not None:
+            origins.append(
+                (Pick.source_type == PickSourceType.LAYBY) & (Pick.source_id == layby_id)
+            )
+        order_ids = (
+            select(SalesOrder.id).where(SalesOrder.invoice_id == invoice_id)
+            if invoice_id is not None
+            else select(SalesOrder.id).where(SalesOrder.id == sales_order_id)
+        )
+        if sales_order_id is not None:
+            origins.append(
+                (Pick.source_type == PickSourceType.SALES_ORDER)
+                & (Pick.source_id == sales_order_id)
+            )
+        if invoice_id is not None:
+            origins.extend(
+                (
+                    Pick.invoice_id == invoice_id,
+                    (Pick.source_type == PickSourceType.INVOICE) & (Pick.source_id == invoice_id),
+                    (Pick.source_type == PickSourceType.LAYBY)
+                    & Pick.source_id.in_(select(Layby.id).where(Layby.invoice_id == invoice_id)),
+                    (Pick.source_type == PickSourceType.SALES_ORDER)
+                    & Pick.source_id.in_(order_ids),
+                )
+            )
+        if sales_order_id is not None or invoice_id is not None:
+            order_line = select(SalesOrderLine.id).where(
+                SalesOrderLine.sales_order_id.in_(order_ids)
+                if invoice_id is not None and sales_order_id is None
+                else SalesOrderLine.sales_order_id == sales_order_id
+            )
+            origins.append(Pick.sales_order_line_id.in_(order_line))
+
+        rows = await self.db.scalars(
+            select(Pick)
+            .options(selectinload(Pick.lines).selectinload(PickLine.allocations))
+            .where(or_(*origins), Pick.kit_sku_id.in_(sku_ids), Pick.status != PickStatus.CANCELLED)
+            .order_by(Pick.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return list(rows.all())
 
     def _list_options(self) -> tuple:
         """What a list item reads: the source document's number and customer, and the location."""

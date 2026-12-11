@@ -19,6 +19,7 @@ import {
   cancelDelivery,
   canMutateDeliveries,
   completeDelivery,
+  conflictCode,
   getDelivery,
   loadDelivery,
   packDelivery,
@@ -81,6 +82,7 @@ function DeliveriesContent() {
   const viewingClosed = params.get("lifecycle") === "archived";
   const locations = useQuery(referenceQueries.locations).data ?? [];
   const [createOpen, setCreateOpen] = useState(false);
+  const [deliveryToRebook, setDeliveryToRebook] = useState<string | null>(null);
   const [formKey, setFormKey] = useState(0);
   const [success, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -103,10 +105,12 @@ function DeliveriesContent() {
     setSuccess(null);
     try {
       const message = await work();
+      setDeliveryToRebook(null);
       router.replace(`${pathname}?${recordSearch(new URLSearchParams(params.toString()), id, DEFAULT_SORT, closes)}`, { scroll: false });
       await refresh();
       setSuccess(message);
     } catch (err) {
+      setDeliveryToRebook(conflictCode(err) === "delivery_rebooking_required" ? id : null);
       setError(err instanceof Error ? err.message : failure);
     } finally {
       setBusy(false);
@@ -165,6 +169,7 @@ function DeliveriesContent() {
         createLabel="New delivery"
         renderDetails={(item) => {
           const allowed = deliveryActions(item.status, canMutate);
+          const canRebook = canMutate && deliveryToRebook === item.id && (item.status === "packed" || item.status === "loaded");
           const number = item.delivery_number;
           return (
             <Stack gap={5}>
@@ -205,7 +210,7 @@ function DeliveriesContent() {
                     Mark delivered
                   </Button>
                 ) : null}
-                {allowed.cancel ? (
+                {allowed.cancel || canRebook ? (
                   <Button size="sm" kind="danger--ghost" disabled={busy} onClick={() => void run(item.id, true, async () => {
                     await cancelDelivery(item.id);
                     return `${number} cancelled.`;

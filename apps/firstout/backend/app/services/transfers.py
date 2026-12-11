@@ -107,7 +107,7 @@ class TransferService:
         if pick_id is not None:
             from app.crud.pick import PickCRUD
 
-            pick = await PickCRUD(self.db).get_by_id(pick_id)
+            pick = await PickCRUD(self.db).get_by_id(pick_id, for_update=True)
             if pick is None:
                 raise NotFoundError("Pick not found")
 

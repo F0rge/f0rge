@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import datetime
 import uuid
-from typing import Optional
+from collections import Counter
+from typing import Optional, Union
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.delivery import DeliveryCRUD
@@ -13,15 +15,20 @@ from app.crud.sales_order import SalesOrderCRUD
 from app.crud.sku import SkuCRUD
 from app.crud.stock_return import StockReturnCRUD
 from app.crud.tax_invoice import TaxInvoiceCRUD
+from app.crud.transfer import TransferCRUD
+from app.exceptions import DeliveryRebookingRequired, DeliveryStagingConflict
 from app.models.delivery import (
     Delivery,
     DeliveryLine,
     DeliverySourceType,
     DeliveryStatus,
 )
-from app.models.layby import LaybyStatus
-from app.models.sales_order import SalesOrderStatus
+from app.models.layby import Layby, LaybyLine, LaybyStatus
+from app.models.pick import Pick, PickSourceType, PickStatus
+from app.models.sales_order import SalesOrder, SalesOrderLine, SalesOrderStatus
+from app.models.location import Location
 from app.models.tax_invoice import InvoiceLine, TaxInvoice
+from app.models.transfer import Transfer
 from app.schemas.delivery import (
     DeliveryComplete,
     DeliveryCreate,
@@ -32,10 +39,16 @@ from app.schemas.delivery import (
     DeliveryTrackingUpdate,
 )
 from app.schemas.page import Page, PageParams
+from app.services.pick_staging import staging_coverage
 from app.services.storefront_fulfillment import StorefrontFulfillmentService
 from app.services.settlement import assert_invoice_fulfillable
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
+
+
+DeliverySource = Union[TaxInvoice, Layby, SalesOrder]
+SourceLine = Union[InvoiceLine, LaybyLine, SalesOrderLine]
+SkuQuantities = Counter[Optional[uuid.UUID]]
 
 
 class DeliveriesService:
@@ -71,58 +84,246 @@ class DeliveriesService:
     async def get(self, delivery_id: uuid.UUID) -> DeliveryResponse:
         return self._to_response(await self._get_or_404(delivery_id))
 
-    async def create(
+    async def create(self, data: DeliveryCreate, user_id: uuid.UUID) -> DeliveryResponse:
+        async with unit_of_work(self.db):
+            delivery = await self._prepare_delivery(data, user_id)
+            await self._save_delivery(delivery)
+        return self._to_response(await self._get_or_404(delivery.id))
+
+    async def create_from_pick(
+        self, data: DeliveryCreate, user_id: uuid.UUID, lines_override: list[DeliveryLine]
+    ) -> None:
+        async with unit_of_work(self.db):
+            try:
+                delivery = await self._prepare_delivery(data, user_id, lines_override)
+            except DeliveryStagingConflict:
+                # The pick transition succeeded. A later receipt can create its delivery.
+                return
+            await self._save_delivery(delivery)
+
+    async def _save_delivery(self, delivery: Delivery) -> None:
+        delivery.delivery_number = await self.crud.get_next_delivery_number()
+        await self.crud.add_and_flush(delivery)
+
+    async def _prepare_delivery(
         self,
         data: DeliveryCreate,
         user_id: uuid.UUID,
         lines_override: Optional[list[DeliveryLine]] = None,
-    ) -> DeliveryResponse:
+    ) -> Delivery:
         location = await self.location_crud.get_by_id(data.location_id)
         if location is None:
             raise NotFoundError("Location not found")
         if location.is_archived:
             raise ConflictError("Cannot deliver from archived location")
 
-        if data.source_type == DeliverySourceType.INVOICE:
-            assert data.invoice_id is not None
-            delivery = await self._create_from_invoice(
-                data,
-                user_id,
-                lines_override,
-                delivery_number="",
-            )
-        elif data.source_type == DeliverySourceType.LAYBY:
-            assert data.layby_id is not None
-            delivery = await self._create_from_layby(
-                data,
-                user_id,
-                lines_override,
-                delivery_number="",
-            )
+        source = await self._lock_source(data)
+        picks = await self._assert_kit_staging(data, source)
+        if picks and lines_override is not None:
+            source_lines = await self._source_quantities(source)
+            expected = await self._full_pick_quantities(source, source_lines, picks)
+            if expected is None or self._delivery_quantities(lines_override) != expected:
+                lines_override = None
+
+        if isinstance(source, TaxInvoice):
+            return await self._create_from_invoice(data, user_id, lines_override, invoice=source)
+        if isinstance(source, Layby):
+            return await self._create_from_layby(data, user_id, lines_override, layby=source)
+        return await self._create_from_sales_order(data, user_id, lines_override, order=source)
+
+    async def _lock_source(self, data: Union[Delivery, DeliveryCreate]) -> DeliverySource:
+        if data.invoice_id is not None:
+            await self.crud.lock_invoice_origins(data.invoice_id)
+            invoice = await self.invoice_crud.get_by_id(data.invoice_id, for_update=True)
+            if invoice is None:
+                raise NotFoundError("Invoice not found")
+            return invoice
+
+        source: Optional[Union[Layby, SalesOrder]]
+        if data.layby_id is not None:
+            source = await self.layby_crud.get_by_id(data.layby_id, for_update=True)
+            if source is None:
+                raise NotFoundError("Layby not found")
         else:
             assert data.sales_order_id is not None
-            delivery = await self._create_from_sales_order(
-                data,
-                user_id,
-                lines_override,
-                delivery_number="",
+            source = await self.sales_order_crud.get_by_id(data.sales_order_id, for_update=True)
+            if source is None:
+                raise NotFoundError("Sales order not found")
+        if source.invoice_id is not None:
+            await self.db.execute(
+                select(TaxInvoice.id).where(TaxInvoice.id == source.invoice_id).with_for_update()
             )
+        return source
 
-        async with unit_of_work(self.db):
-            delivery.delivery_number = await self.crud.get_next_delivery_number()
-            await self.crud.add_and_flush(delivery)
+    async def _assert_kit_staging(
+        self, data: Union[Delivery, DeliveryCreate], source: DeliverySource
+    ) -> list[Pick]:
+        if isinstance(source, TaxInvoice):
+            returned = await StockReturnCRUD(self.db).returned_qty_by_invoice_line(source.id)
+            sku_ids = {
+                line.sku_id
+                for line in source.lines
+                if line.sku_id is not None and line.qty > returned.get(line.id, 0)
+            }
+            invoice_id = source.id
+        else:
+            sku_ids = {line.sku_id for line in source.lines if line.sku_id is not None}
+            invoice_id = source.invoice_id
+        picks = await self.crud.lock_kit_picks(
+            sku_ids=sku_ids,
+            invoice_id=invoice_id,
+            layby_id=data.layby_id,
+            sales_order_id=data.sales_order_id,
+        )
+        by_pick: dict[uuid.UUID, list[Transfer]] = {pick.id: [] for pick in picks}
+        for transfer in await TransferCRUD(self.db).list_by_pick_ids(list(by_pick)):
+            assert transfer.pick_id is not None
+            by_pick[transfer.pick_id].append(transfer)
+        for pick in picks:
+            destination = pick.staging_location_id
+            coverage = (
+                staging_coverage(pick, destination, by_pick[pick.id])
+                if destination is not None and pick.status == PickStatus.STAGED
+                else None
+            )
+            if coverage is None or not coverage.ready:
+                raise DeliveryStagingConflict(
+                    f"Finish staging pick {pick.number} before continuing this delivery. "
+                    "Retry staging if a transfer was cancelled."
+                )
+        if len({pick.staging_location_id for pick in picks}) > 1:
+            raise DeliveryStagingConflict(
+                "Kit picks are staged at different locations. "
+                "Reconcile their staging locations before continuing this delivery."
+            )
+        for pick in picks:
+            if pick.staging_location_id != data.location_id:
+                location = await self.db.get(Location, pick.staging_location_id)
+                staging_name = (
+                    location.name if location is not None else "the pick staging location"
+                )
+                raise DeliveryRebookingRequired(
+                    f"Pick {pick.number} is staged at {staging_name}. "
+                    "Use that staging location. Cancel and recreate a delivery recorded elsewhere."
+                )
+        return picks
 
-        return self._to_response(await self._get_or_404(delivery.id))
+    async def _source_quantities(self, source: DeliverySource) -> list[tuple[SourceLine, int]]:
+        if isinstance(source, TaxInvoice):
+            return list(await self.deliverable_invoice_lines(source))
+        return [(line, line.qty) for line in source.lines]
+
+    async def _full_pick_quantities(
+        self, source: DeliverySource, lines: list[tuple[SourceLine, int]], picks: list[Pick]
+    ) -> Optional[SkuQuantities]:
+        """Only substitute components when one pick represents every outstanding source line."""
+        if len(picks) != 1 or not lines:
+            return None
+        pick = picks[0]
+        if (
+            any(line.sku_id != pick.kit_sku_id for line, _ in lines)
+            or sum(qty for _, qty in lines) != pick.kit_qty
+        ):
+            return None
+
+        if isinstance(source, SalesOrder):
+            if len(lines) != 1 or pick.sales_order_line_id != lines[0][0].id:
+                return None
+        elif isinstance(source, Layby):
+            if pick.source_type != PickSourceType.LAYBY or pick.source_id != source.id:
+                return None
+
+        invoice = source if isinstance(source, TaxInvoice) else None
+        if not isinstance(source, TaxInvoice) and source.invoice_id is not None:
+            invoice = await self.invoice_crud.get_by_id(source.invoice_id)
+            if invoice is None:
+                return None
+        if invoice is not None:
+            if pick.invoice_id != invoice.id:
+                return None
+            sold_lines = [
+                line
+                for line in invoice.lines
+                if line.kit_fulfillment is not None
+                and line.kit_fulfillment["pick_id"] == str(pick.id)
+            ]
+            if sold_lines:
+                if isinstance(source, TaxInvoice) and (
+                    {line.id for line, _ in lines} != {line.id for line in sold_lines}
+                ):
+                    return None
+                if sum(line.qty for line in sold_lines) != pick.kit_qty or any(
+                    line.sku_id != pick.kit_sku_id for line in sold_lines
+                ):
+                    return None
+                sold: SkuQuantities = Counter()
+                for line in sold_lines:
+                    assert line.kit_fulfillment is not None
+                    for part in line.kit_fulfillment["components"]:
+                        sold[uuid.UUID(part["sku_id"])] += part["qty"]
+                return sold
+            if isinstance(source, TaxInvoice) and (
+                pick.source_type != PickSourceType.INVOICE
+                or pick.source_id != source.id
+                or any(line.kit_fulfillment is not None for line in invoice.lines)
+            ):
+                return None
+
+        required: SkuQuantities = Counter()
+        for line in pick.lines:
+            required[line.sku_id] += line.qty_needed
+        return required
+
+    @staticmethod
+    def _delivery_quantities(lines: list[DeliveryLine]) -> SkuQuantities:
+        quantities: SkuQuantities = Counter()
+        for line in lines:
+            quantities[line.sku_id] += line.qty
+        return quantities
+
+    async def _assert_dispatch_coverage(self, delivery: Delivery, source: DeliverySource) -> None:
+        picks = await self._assert_kit_staging(delivery, source)
+        if not picks:
+            return
+        lines = await self._source_quantities(source)
+        expected: SkuQuantities = Counter()
+        for line, qty in lines:
+            expected[line.sku_id] += qty
+        actual = self._delivery_quantities(delivery.lines)
+        if actual == expected or actual == await self._full_pick_quantities(source, lines, picks):
+            return
+        # Older order deliveries could contain just one line's picked components.
+        # A later return can also reduce invoice quantities, which does not establish
+        # that a correctly loaded shipment was partial when it left the warehouse.
+        if isinstance(source, SalesOrder) and len(lines) > 1:
+            for pick in picks:
+                matched = [
+                    (line, qty) for line, qty in lines if line.id == pick.sales_order_line_id
+                ]
+                if matched and actual == await self._full_pick_quantities(source, matched, [pick]):
+                    raise DeliveryRebookingRequired(
+                        "Delivery quantities cover only one picked order line. Recreate it before dispatch."
+                    )
+        raise ConflictError("Delivery quantities differ from the outstanding source document.")
+
+    async def _lock_for_transition(self, delivery_id: uuid.UUID) -> tuple[Delivery, DeliverySource]:
+        delivery = await self._get_or_404(delivery_id)
+        if delivery.sales_order_id is not None:
+            # Storefront workers lock the handoff before the sales order.
+            await self.crud.lock_storefront_handoff(delivery.sales_order_id)
+        source = await self._lock_source(delivery)
+        return await self._get_or_404(delivery_id, for_update=True), source
 
     async def pack(
         self,
         delivery_id: uuid.UUID,
         body: Optional[DeliveryPack] = None,
     ) -> DeliveryResponse:
-        delivery = await self._get_or_404(delivery_id)
-        if delivery.status != DeliveryStatus.DRAFT:
-            raise ConflictError("Delivery is not a draft")
         async with unit_of_work(self.db):
+            delivery, source = await self._lock_for_transition(delivery_id)
+            if delivery.status != DeliveryStatus.DRAFT:
+                raise ConflictError("Delivery is not a draft")
+            await self._assert_dispatch_coverage(delivery, source)
             delivery.status = DeliveryStatus.PACKED
             if body is not None and body.carton_count is not None:
                 delivery.carton_count = body.carton_count
@@ -133,10 +334,11 @@ class DeliveriesService:
         return self._to_response(await self._get_or_404(delivery_id))
 
     async def load(self, delivery_id: uuid.UUID) -> DeliveryResponse:
-        delivery = await self._get_or_404(delivery_id)
-        if delivery.status != DeliveryStatus.PACKED:
-            raise ConflictError("Delivery is not packed")
         async with unit_of_work(self.db):
+            delivery, source = await self._lock_for_transition(delivery_id)
+            if delivery.status != DeliveryStatus.PACKED:
+                raise ConflictError("Delivery is not packed")
+            await self._assert_dispatch_coverage(delivery, source)
             delivery.status = DeliveryStatus.LOADED
             delivery.loaded_at = datetime.datetime.utcnow()
             if delivery.sales_order_id is not None:
@@ -165,11 +367,12 @@ class DeliveriesService:
         delivery_id: uuid.UUID,
         body: DeliveryComplete,
     ) -> DeliveryResponse:
-        delivery = await self._get_or_404(delivery_id)
-        if delivery.status not in (DeliveryStatus.PACKED, DeliveryStatus.LOADED):
-            raise ConflictError("Delivery is not packed")
-        delivery_date = body.delivery_date or datetime.date.today()
         async with unit_of_work(self.db):
+            delivery, source = await self._lock_for_transition(delivery_id)
+            if delivery.status not in (DeliveryStatus.PACKED, DeliveryStatus.LOADED):
+                raise ConflictError("Delivery is not packed")
+            delivery_date = body.delivery_date or datetime.date.today()
+            await self._assert_dispatch_coverage(delivery, source)
             delivery.status = DeliveryStatus.DELIVERED
             delivery.delivery_date = delivery_date
             if body.tracking_number is not None:
@@ -183,10 +386,19 @@ class DeliveriesService:
         return self._to_response(await self._get_or_404(delivery_id))
 
     async def cancel(self, delivery_id: uuid.UUID) -> DeliveryResponse:
-        delivery = await self._get_or_404(delivery_id)
-        if delivery.status != DeliveryStatus.DRAFT:
-            raise ConflictError("Delivery is not a draft")
         async with unit_of_work(self.db):
+            delivery, source = await self._lock_for_transition(delivery_id)
+            if delivery.status in (DeliveryStatus.PACKED, DeliveryStatus.LOADED):
+                try:
+                    await self._assert_dispatch_coverage(delivery, source)
+                except DeliveryRebookingRequired:
+                    # Replace the shipment record without emitting a Storefront
+                    # order cancellation or claiming that goods were delivered.
+                    pass
+                else:
+                    raise ConflictError("Delivery is not a draft")
+            elif delivery.status != DeliveryStatus.DRAFT:
+                raise ConflictError("Delivery is not a draft")
             delivery.status = DeliveryStatus.CANCELLED
         return self._to_response(await self._get_or_404(delivery_id))
 
@@ -196,11 +408,8 @@ class DeliveriesService:
         user_id: uuid.UUID,
         lines_override: Optional[list[DeliveryLine]] = None,
         *,
-        delivery_number: str,
+        invoice: TaxInvoice,
     ) -> Delivery:
-        invoice = await self.invoice_crud.get_by_id(data.invoice_id)
-        if invoice is None:
-            raise NotFoundError("Invoice not found")
         from app.services.archive_documents import assert_operational_document
 
         assert_operational_document(invoice)
@@ -208,7 +417,7 @@ class DeliveriesService:
 
         existing = await self.crud.get_active_by_invoice_id(invoice.id)
         if existing is not None:
-            raise ConflictError("Delivery already exists for this invoice")
+            raise DeliveryStagingConflict("Delivery already exists for this invoice")
 
         deliverable = await self.deliverable_invoice_lines(invoice)
         sku_ids = [line.sku_id for line, _qty in deliverable if line.sku_id is not None]
@@ -220,7 +429,7 @@ class DeliveriesService:
         )
 
         return Delivery(
-            delivery_number=delivery_number,
+            delivery_number="",
             source_type=DeliverySourceType.INVOICE,
             invoice_id=invoice.id,
             layby_id=None,
@@ -256,23 +465,20 @@ class DeliveriesService:
         user_id: uuid.UUID,
         lines_override: Optional[list[DeliveryLine]] = None,
         *,
-        delivery_number: str,
+        layby: Layby,
     ) -> Delivery:
-        layby = await self.layby_crud.get_by_id(data.layby_id)
-        if layby is None:
-            raise NotFoundError("Layby not found")
         if layby.status == LaybyStatus.CANCELLED:
             raise ConflictError("Layby is cancelled")
 
         existing = await self.crud.get_active_by_layby_id(layby.id)
         if existing is not None:
-            raise ConflictError("Delivery already exists for this layby")
+            raise DeliveryStagingConflict("Delivery already exists for this layby")
 
         lines = (
             lines_override if lines_override is not None else self._lines_from_layby(layby.lines)
         )
         return Delivery(
-            delivery_number=delivery_number,
+            delivery_number="",
             source_type=DeliverySourceType.LAYBY,
             invoice_id=None,
             layby_id=layby.id,
@@ -290,11 +496,8 @@ class DeliveriesService:
         user_id: uuid.UUID,
         lines_override: Optional[list[DeliveryLine]] = None,
         *,
-        delivery_number: str,
+        order: SalesOrder,
     ) -> Delivery:
-        order = await self.sales_order_crud.get_by_id(data.sales_order_id)
-        if order is None:
-            raise NotFoundError("Sales order not found")
         from app.services.archive_documents import assert_operational_document
 
         assert_operational_document(order)
@@ -303,7 +506,7 @@ class DeliveriesService:
 
         existing = await self.crud.get_active_by_sales_order_id(order.id)
         if existing is not None:
-            raise ConflictError("Delivery already exists for this sales order")
+            raise DeliveryStagingConflict("Delivery already exists for this sales order")
 
         lines = (
             lines_override
@@ -311,7 +514,7 @@ class DeliveriesService:
             else self._lines_from_sales_order(order.lines)
         )
         return Delivery(
-            delivery_number=delivery_number,
+            delivery_number="",
             source_type=DeliverySourceType.SALES_ORDER,
             invoice_id=None,
             layby_id=None,
@@ -389,8 +592,8 @@ class DeliveriesService:
             return sku.name if sku.name else sku.our_ref
         return line.description
 
-    async def _get_or_404(self, delivery_id: uuid.UUID) -> Delivery:
-        delivery = await self.crud.get_by_id(delivery_id)
+    async def _get_or_404(self, delivery_id: uuid.UUID, *, for_update: bool = False) -> Delivery:
+        delivery = await self.crud.get_by_id(delivery_id, for_update=for_update)
         if delivery is None:
             raise NotFoundError("Delivery not found")
         return delivery

@@ -52,11 +52,25 @@ class TransferCRUD(BaseCRUD):
         result = await self.db.execute(stmt)
         return list(result.scalars().all())
 
-    async def list_by_pick_id(self, pick_id: uuid.UUID) -> list[Transfer]:
-        result = await self.db.execute(
-            select(Transfer).options(*self._options()).where(Transfer.pick_id == pick_id)
+    async def list_by_pick_id(
+        self, pick_id: uuid.UUID, *, for_update: bool = False
+    ) -> list[Transfer]:
+        return await self.list_by_pick_ids([pick_id], for_update=for_update)
+
+    async def list_by_pick_ids(
+        self, pick_ids: list[uuid.UUID], *, for_update: bool = False
+    ) -> list[Transfer]:
+        if not pick_ids:
+            return []
+        statement = (
+            select(Transfer)
+            .options(selectinload(Transfer.lines))
+            .where(Transfer.pick_id.in_(pick_ids))
+            .execution_options(populate_existing=True)
         )
-        return list(result.scalars().all())
+        if for_update:
+            statement = statement.order_by(Transfer.id).with_for_update()
+        return list((await self.db.scalars(statement)).all())
 
     async def get_next_transfer_number(self) -> str:
         from app.services.document_numbering import DocumentNumberingService

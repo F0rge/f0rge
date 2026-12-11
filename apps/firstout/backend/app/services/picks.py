@@ -4,9 +4,11 @@ from f0rge_db.organisation import tenant_id_ctx
 
 import uuid
 from collections import defaultdict
+from decimal import Decimal
 from typing import Optional
 
 from fastapi.responses import Response
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.customer import CustomerCRUD
@@ -29,8 +31,9 @@ from app.models.inventory import LocationStock
 from app.models.location import Location, LocationType
 from app.models.pick import Pick, PickAllocation, PickLine, PickSourceType, PickStatus
 from app.models.sales_order import SalesOrderStatus
+from app.models.tax_invoice import InvoiceLine
 from app.models.sku_bom_line import SkuBomLine
-from app.models.transfer import TransferStatus
+from app.models.transfer import Transfer, TransferStatus
 from app.schemas.delivery import DeliveryCreate
 from app.schemas.pick import (
     PickComplete,
@@ -58,6 +61,7 @@ from app.services.pick_allocator import (
     first_warehouse_id,
 )
 from app.services.pick_sheet import build_pick_sheet_pdf
+from app.services.pick_staging import staging_coverage
 from app.services.settings import SettingsService, parse_pick_priority
 from app.services.settlement import assert_invoice_fulfillable
 from app.services.till_invoice_pick import TillInvoicePick, is_invoice_reserved
@@ -175,7 +179,13 @@ class PickService:
         snapshot = await self._stock_snapshot(
             list({line.sku_id for row in rows for line in row.lines})
         )
-        return [await self._to_response(row, snapshot) for row in rows]
+        by_pick: dict[uuid.UUID, list[Transfer]] = defaultdict(list)
+        for transfer in await self.transfer_crud.list_by_pick_ids(
+            [row.id for row in rows if row.status == PickStatus.STAGED]
+        ):
+            assert transfer.pick_id is not None
+            by_pick[transfer.pick_id].append(transfer)
+        return [await self._to_response(row, snapshot, by_pick[row.id]) for row in rows]
 
     async def get(self, pick_id: uuid.UUID) -> PickResponse:
         return await self._to_response(await self._get_or_404(pick_id))
@@ -210,7 +220,7 @@ class PickService:
         )
 
     async def update(self, pick_id: uuid.UUID, data: PickUpdate) -> PickResponse:
-        pick = await self._get_or_404(pick_id)
+        pick = await self._get_or_404(pick_id, for_update=True)
         if pick.status != PickStatus.DRAFT:
             raise ConflictError("Pick is not a draft")
 
@@ -283,25 +293,46 @@ class PickService:
         data: PickComplete,
         user_id: uuid.UUID,
     ) -> PickResponse:
-        pick = await self._get_or_404(pick_id)
-        if pick.status not in (PickStatus.CONFIRMED, PickStatus.PICKING):
+        pick = await self._get_or_404(pick_id, for_update=True)
+        existing = await self.transfer_crud.list_by_pick_id(pick.id, for_update=True)
+        if pick.status not in (PickStatus.CONFIRMED, PickStatus.PICKING) and not (
+            pick.status == PickStatus.STAGED and existing
+        ):
             raise ConflictError("Pick is not confirmed")
-        existing = await self.transfer_crud.list_by_pick_id(pick.id)
-        if existing:
-            raise ConflictError("Pick already has transfers")
 
         alloc_locations = {item.location_id for line in pick.lines for item in line.allocations}
         if not alloc_locations:
             raise ValidationError("Pick has no allocations")
 
-        skip_transfers = False
-        staging_id = data.staging_location_id
-        if data.collect_from_showroom and len(alloc_locations) == 1:
-            only_id = next(iter(alloc_locations))
-            only = await self._active_location(only_id)
-            if only.type == LocationType.SHOWROOM:
-                staging_id = only.id
+        sold_locations = await self._sold_kit_locations(pick)
+        if existing:
+            if sold_locations is not None or is_invoice_reserved(pick):
+                raise ConflictError("Stock for this pick has already been sold")
+            staging_id = self._transfer_staging_location(pick, existing)
+            if staging_id is not None and data.staging_location_id not in (None, staging_id):
+                raise ConflictError("Retry staging at the pick's original staging location")
+            staging_id = staging_id or data.staging_location_id
+            skip_transfers = False
+        else:
+            if sold_locations is not None:
+                if len(sold_locations) != 1:
+                    raise ConflictError(
+                        "This kit was sold from multiple locations and has no single staging location"
+                    )
+                sold_location = next(iter(sold_locations))
+                if data.staging_location_id not in (None, sold_location):
+                    raise ConflictError("Use the location where this kit was sold")
+                staging_id = sold_location
                 skip_transfers = True
+            else:
+                skip_transfers = False
+                staging_id = data.staging_location_id
+                if data.collect_from_showroom and len(alloc_locations) == 1:
+                    only_id = next(iter(alloc_locations))
+                    only = await self._active_location(only_id)
+                    if only.type == LocationType.SHOWROOM:
+                        staging_id = only.id
+                        skip_transfers = True
 
         if staging_id is None:
             staging_id = await self._default_staging(user_id)
@@ -309,49 +340,67 @@ class PickService:
             raise ValidationError("No warehouse staging location")
         await self._active_location(staging_id)
 
-        if alloc_locations == {staging_id}:
-            skip_transfers = True
-        if (
-            pick.source_type == PickSourceType.SALES_ORDER and pick.kit_sku_id is None
-        ) or is_invoice_reserved(pick):
-            skip_transfers = True
+        coverage = None
+        if not existing:
+            skip_transfers = skip_transfers or (
+                (pick.source_type == PickSourceType.SALES_ORDER and pick.kit_sku_id is None)
+                or is_invoice_reserved(pick)
+            )
+        if not skip_transfers:
+            coverage = staging_coverage(pick, staging_id, existing)
+            if coverage is None:
+                raise ConflictError("Pick transfers do not match its staging allocations")
+            if pick.status == PickStatus.STAGED and coverage.ready:
+                raise ConflictError("Pick is already staged")
 
-        if skip_transfers:
+        if skip_transfers or (coverage is not None and coverage.ready):
             async with unit_of_work(self.db):
                 pick.status = PickStatus.STAGED
                 pick.staging_location_id = staging_id
             await self.ensure_delivery(pick.id, user_id)
             return await self.get(pick_id)
 
-        grouped: dict[uuid.UUID, dict[uuid.UUID, int]] = defaultdict(lambda: defaultdict(int))
-        for line in pick.lines:
-            for item in line.allocations:
-                if item.location_id == staging_id:
-                    continue
-                grouped[item.location_id][line.sku_id] += item.qty
-        for from_id, qty_by_sku in grouped.items():
-            created = await self.transfers.create(
-                TransferCreate(
-                    from_location_id=from_id,
-                    to_location_id=staging_id,
-                    pick_id=pick.id,
-                    lines=[
-                        TransferLineCreate(sku_id=sku_id, qty=qty)
-                        for sku_id, qty in qty_by_sku.items()
-                    ],
-                ),
-                user_id,
-            )
-            await self.transfers.dispatch(created.id, user_id)
-
+        assert coverage is not None
+        if not coverage.missing:
+            raise ConflictError("Receive the pending staging transfers first")
+        grouped: dict[uuid.UUID, dict[uuid.UUID, Decimal]] = defaultdict(dict)
+        for (from_id, sku_id), qty in coverage.missing.items():
+            grouped[from_id][sku_id] = qty
         async with unit_of_work(self.db):
+            for from_id, qty_by_sku in sorted(grouped.items()):
+                created = await self.transfers.stage_draft(
+                    TransferCreate(
+                        from_location_id=from_id,
+                        to_location_id=staging_id,
+                        pick_id=pick.id,
+                        lines=[
+                            TransferLineCreate(sku_id=sku_id, qty=qty)
+                            for sku_id, qty in qty_by_sku.items()
+                        ],
+                    ),
+                    user_id,
+                )
+                await self.transfers.stage_dispatch(created.id, user_id)
             pick.status = PickStatus.PICKING
             pick.staging_location_id = staging_id
         return await self.get(pick_id)
 
+    async def _sold_kit_locations(self, pick: Pick) -> Optional[set[uuid.UUID]]:
+        if pick.source_type != PickSourceType.TILL or pick.invoice_id is None:
+            return None
+        snapshot = await self.db.scalar(
+            select(InvoiceLine.kit_fulfillment).where(
+                InvoiceLine.invoice_id == pick.invoice_id,
+                InvoiceLine.kit_fulfillment["pick_id"].astext == str(pick.id),
+            )
+        )
+        if snapshot is None:
+            return None
+        return {uuid.UUID(component["location_id"]) for component in snapshot["components"]}
+
     async def cancel(self, pick_id: uuid.UUID) -> PickResponse:
         await SkuArchiveService(self.db).lock_skus([])
-        pick = await self._get_or_404(pick_id)
+        pick = await self._get_or_404(pick_id, for_update=True)
         if pick.invoice_id is not None:
             raise ConflictError("An invoiced pick cannot be cancelled")
         if pick.status not in (PickStatus.DRAFT, PickStatus.CONFIRMED):
@@ -390,25 +439,35 @@ class PickService:
         )
         return Response(content=pdf_bytes, media_type="application/pdf")
 
+    @staticmethod
+    def _transfer_staging_location(pick: Pick, transfers: list[Transfer]) -> Optional[uuid.UUID]:
+        if pick.staging_location_id is not None:
+            return pick.staging_location_id
+        destinations = {
+            transfer.to_location_id
+            for transfer in transfers
+            if transfer.status != TransferStatus.CANCELLED
+        }
+        return next(iter(destinations)) if len(destinations) == 1 else None
+
     async def stage_after_transfer_received(
         self,
         pick_id: uuid.UUID,
         user_id: uuid.UUID,
     ) -> None:
-        pick = await self.crud.get_by_id(pick_id)
-        if pick is None or pick.status in (PickStatus.STAGED, PickStatus.CANCELLED):
-            return
-        transfers = await self.transfer_crud.list_by_pick_id(pick_id)
-        active = [row for row in transfers if row.status != TransferStatus.CANCELLED]
-        if not active or any(row.status != TransferStatus.RECEIVED for row in active):
-            return
-        staging_id = pick.staging_location_id
-        if staging_id is None and active:
-            staging_id = active[0].to_location_id
         async with unit_of_work(self.db):
+            pick = await self.crud.get_by_id(pick_id, for_update=True)
+            if pick is None or pick.status not in (PickStatus.CONFIRMED, PickStatus.PICKING):
+                return
+            transfers = await self.transfer_crud.list_by_pick_id(pick_id)
+            destination = self._transfer_staging_location(pick, transfers)
+            if destination is None:
+                return
+            coverage = staging_coverage(pick, destination, transfers)
+            if coverage is None or not coverage.ready:
+                return
             pick.status = PickStatus.STAGED
-            if staging_id is not None:
-                pick.staging_location_id = staging_id
+            pick.staging_location_id = destination
         await self.ensure_delivery(pick_id, user_id)
 
     async def ensure_delivery(self, pick_id: uuid.UUID, user_id: uuid.UUID) -> None:
@@ -418,6 +477,11 @@ class PickService:
         location_id = pick.staging_location_id
         if location_id is None:
             return
+        transfers = await self.transfer_crud.list_by_pick_id(pick.id)
+        if transfers:
+            coverage = staging_coverage(pick, location_id, transfers)
+            if coverage is None or not coverage.ready:
+                return
         if pick.invoice_id is not None:
             existing = await self.delivery_crud.get_active_by_invoice_id(pick.invoice_id)
             if existing is not None:
@@ -453,7 +517,7 @@ class PickService:
             )
             for index, line in enumerate(pick.lines)
         ]
-        await self.deliveries.create(
+        await self.deliveries.create_from_pick(
             DeliveryCreate(
                 source_type=source_type,
                 invoice_id=invoice_id,
@@ -496,7 +560,7 @@ class PickService:
         )
 
     async def _origin_from_invoice(self, invoice_id: uuid.UUID) -> "_PickOrigin":
-        invoice = await self.invoice_crud.get_by_id(invoice_id)
+        invoice = await self.invoice_crud.get_by_id(invoice_id, for_update=True)
         if invoice is None:
             raise NotFoundError("Invoice not found")
         from app.services.archive_documents import assert_operational_document
@@ -518,7 +582,7 @@ class PickService:
         )
 
     async def _origin_from_layby(self, layby_id: uuid.UUID) -> "_PickOrigin":
-        layby = await self.layby_crud.get_by_id(layby_id)
+        layby = await self.layby_crud.get_by_id(layby_id, for_update=True)
         if layby is None:
             raise NotFoundError("Layby not found")
         if layby.status not in (LaybyStatus.OPEN, LaybyStatus.READY):
@@ -569,7 +633,9 @@ class PickService:
         line = await self.sales_order_crud.get_line_by_id(line_id)
         if line is None:
             raise NotFoundError("Sales order line not found")
-        order = line.sales_order
+        order = await self.sales_order_crud.get_by_id(line.sales_order_id, for_update=True)
+        if order is None:
+            raise NotFoundError("Sales order not found")
         from app.services.archive_documents import assert_operational_document
 
         assert_operational_document(order)
@@ -775,14 +841,17 @@ class PickService:
             )
         return lines
 
-    async def _get_or_404(self, pick_id: uuid.UUID) -> Pick:
-        pick = await self.crud.get_by_id(pick_id)
+    async def _get_or_404(self, pick_id: uuid.UUID, *, for_update: bool = False) -> Pick:
+        pick = await self.crud.get_by_id(pick_id, for_update=for_update)
         if pick is None:
             raise NotFoundError("Pick not found")
         return pick
 
     async def _to_response(
-        self, pick: Pick, snapshot: Optional["_StockSnapshot"] = None
+        self,
+        pick: Pick,
+        snapshot: Optional["_StockSnapshot"] = None,
+        transfers: Optional[list[Transfer]] = None,
     ) -> PickResponse:
         from app.schemas.pick import PickLineResponse
 
@@ -804,6 +873,15 @@ class PickService:
                     ),
                 )
             )
+        status = pick.status
+        if status == PickStatus.STAGED:
+            if transfers is None:
+                transfers = await self.transfer_crud.list_by_pick_id(pick.id)
+            if transfers:
+                destination = self._transfer_staging_location(pick, transfers)
+                coverage = staging_coverage(pick, destination, transfers) if destination else None
+                if coverage is None or not coverage.ready:
+                    status = PickStatus.PICKING
         return PickResponse(
             id=pick.id,
             number=pick.number,
@@ -814,7 +892,7 @@ class PickService:
             kit_sku_name=pick.kit_sku.name if pick.kit_sku is not None else None,
             kit_qty=pick.kit_qty,
             sales_order_line_id=pick.sales_order_line_id,
-            status=pick.status,
+            status=status,
             staging_location_id=pick.staging_location_id,
             customer_id=pick.customer_id,
             customer_name=pick.customer.name if pick.customer is not None else None,

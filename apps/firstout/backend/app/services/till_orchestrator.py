@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import datetime
 import uuid
-from decimal import ROUND_HALF_UP, Decimal
+from dataclasses import dataclass
+from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.customer import CustomerCRUD
+from app.crud.location import LocationCRUD
 from app.services.sales_staff import SalesStaffService
 from app.services.party_archive import assert_customer_active
 from app.services.sellability import assert_sku_sellable
@@ -20,6 +22,7 @@ from app.crud.purchase_order import LocationStockCRUD
 from app.crud.sku import SkuCRUD
 from app.crud.sku_bom_line import SkuBomLineCRUD
 from app.crud.tax_invoice import TaxInvoiceCRUD
+from app.crud.transfer import TransferCRUD
 from app.crud.user import TeamCRUD
 from app.models.pick import Pick, PickSourceType, PickStatus
 from app.models.books_event import BooksDocumentType, BooksEventAction
@@ -29,7 +32,8 @@ from app.models.payment import Payment, PaymentDirection
 from app.models.quote import QuoteStatus
 from app.models.customer import Customer
 from app.models.sku import Sku
-from app.models.tax_invoice import InvoiceLine
+from app.models.tax_invoice import InvoiceLine, KitComponentWithdrawal
+from app.models.transfer import TransferStatus
 from app.models.unit_cost_audit import UnitCostAuditSource
 from app.schemas.invoice import InvoiceLineResponse
 from app.schemas.sale_line_pricing import SaleLinePrice, SalePricePreview
@@ -69,6 +73,23 @@ from app.services.suspect_price import annotate_line_warnings
 from app.services.vat import CENT, ex_to_inc
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
+
+
+@dataclass(frozen=True)
+class StockWithdrawal:
+    sku_id: uuid.UUID
+    location_id: uuid.UUID
+    qty: int
+    sku_ref: str
+
+
+@dataclass(frozen=True)
+class TillStockLine:
+    index: int
+    sku: Sku
+    withdrawals: list[StockWithdrawal]
+    is_kit: bool
+    pick: Optional[Pick]
 
 
 class TillOrchestrator:
@@ -183,8 +204,6 @@ class TillOrchestrator:
             raise NotFoundError("Team not found")
 
         await StocktakeService(self.db).assert_location_unlocked(data.location_id)
-        from app.crud.location import LocationCRUD
-
         location = await LocationCRUD(self.db).get_by_id(data.location_id)
         if location is None:
             raise NotFoundError("Location not found")
@@ -235,9 +254,7 @@ class TillOrchestrator:
             raise ValidationError("Due date cannot be before the issue date")
 
         line_inputs: list[tuple[Sku, SaleLinePrice]] = []
-        # Lines that book cost of goods: (line index, SKU, cost a pick already moved,
-        # stock this sale takes off the showroom shelf as (sku_id, qty, our_ref)).
-        costed: list[tuple[int, Sku, Decimal, list[tuple[uuid.UUID, int, str]]]] = []
+        stock_lines: list[TillStockLine] = []
         non_stock_service_sku_ids: set[uuid.UUID] = set()
         reserved: dict[uuid.UUID, int] = {}
         remainders: dict[uuid.UUID, int] = {}
@@ -256,44 +273,53 @@ class TillOrchestrator:
             raise TillPriceConflictError(
                 "Prices changed. Review the new total before completing the sale."
             )
-        for sku, line in zip(skus, preview.lines, strict=True):
-            existing_pick = None
-            if sku.is_sellable is False:
-                assert_sku_sellable(sku)
-            if sku.is_archived:
-                existing_pick = await self._existing_archived_pick(
+        # Plan explicit picks first so an ordinary basket line cannot claim their units
+        # at the showroom, regardless of its position on the invoice.
+        picked_lines: dict[int, tuple[Pick, list[StockWithdrawal]]] = {}
+        for index, (sku, line) in enumerate(zip(skus, preview.lines, strict=True)):
+            if sku.is_archived and sku.is_sellable is not False:
+                pick = await self._existing_archived_pick(
                     candidate_pick_ids, sku, line.qty, customer.id, used_pick_ids
                 )
             else:
                 assert_sku_sellable(sku)
-            bom_lines = await self.bom_crud.list_by_parent(sku.id)
-            if sku.till_no_stock_required and existing_pick is None and not bom_lines:
-                non_stock_service_sku_ids.add(sku.id)
-                line_inputs.append((sku, line))
+                pick = await self._matching_kit_pick(
+                    candidate_pick_ids, sku.id, line.qty, used_pick_ids
+                )
+            if pick is None:
                 continue
-            line_cogs = Decimal(0)
-            decrements: list[tuple[uuid.UUID, int, str]] = []
-            if existing_pick is not None:
-                line_cogs = await self._pick_cogs(existing_pick, data.location_id)
-                picks_to_link.append(existing_pick)
-            elif bom_lines:
-                line_cogs, pick, block = await self._kit_line_cogs(
+            withdrawals = await self._pick_withdrawals(pick)
+            picked_lines[index] = (pick, withdrawals)
+            picks_to_link.append(pick)
+            for item in withdrawals:
+                if item.location_id == data.location_id:
+                    reserved[item.sku_id] = reserved.get(item.sku_id, 0) + item.qty
+
+        for index, (sku, line) in enumerate(zip(skus, preview.lines, strict=True)):
+            picked = picked_lines.get(index)
+            pick = None
+            if picked is not None:
+                pick, withdrawals = picked
+                is_kit = True
+            elif bom_lines := await self.bom_crud.list_by_parent(sku.id):
+                is_kit = True
+                withdrawals, block = await self._showroom_kit_plan(
                     sku=sku,
                     line_qty=line.qty,
                     bom_lines=bom_lines,
                     location_id=data.location_id,
                     location_name=location.name,
-                    pick_ids=candidate_pick_ids,
-                    used_pick_ids=used_pick_ids,
                     reserved=reserved,
-                    stock_decrements=decrements,
                 )
                 if block is not None:
                     kit_blocks.append(block)
                     continue
-                if pick is not None:
-                    picks_to_link.append(pick)
+            elif sku.till_no_stock_required:
+                non_stock_service_sku_ids.add(sku.id)
+                line_inputs.append((sku, line))
+                continue
             else:
+                is_kit = False
                 location_stock = await self.location_stock_crud.get_by_sku_and_location(
                     line.sku_id,
                     data.location_id,
@@ -307,19 +333,16 @@ class TillOrchestrator:
                         raise ConflictError(
                             f"Insufficient on-hand quantity for {sku.our_ref} at this location"
                         )
-                    # Sold from the basket: this showroom gives what it has, the rest is
-                    # reserved for the invoice and picked from elsewhere.
+                    # The showroom gives what it has. The rest is picked against the invoice.
                     here = min(line.qty, whole_available_quantity(max(available, 0)))
                     remainders[sku.id] = remainders.get(sku.id, 0) + line.qty - here
-                if here > 0:
-                    reserved[sku.id] = reserved.get(sku.id, 0) + here
-                    decrements.append((sku.id, here, sku.our_ref))
-                else:
-                    # Nothing here: the line books no cost of sales until its pick is confirmed.
+                if here == 0:
                     line_inputs.append((sku, line))
                     continue
+                reserved[sku.id] = reserved.get(sku.id, 0) + here
+                withdrawals = [StockWithdrawal(sku.id, data.location_id, here, sku.our_ref)]
 
-            costed.append((len(line_inputs), sku, line_cogs, decrements))
+            stock_lines.append(TillStockLine(len(line_inputs), sku, withdrawals, is_kit, pick))
             line_inputs.append((sku, line))
 
         if kit_blocks:
@@ -399,36 +422,48 @@ class TillOrchestrator:
                     entry_date=sale_date,
                 )
 
-            # Stock leaves in the same order as before (row-lock order); cost of goods is what
-            # each movement consumed, read from its locked row.
+            # COGS and its invoice snapshot come from the same locked stock rows.
             total_cogs = Decimal(0)
             cogs_parts: list[tuple[str, Decimal, Decimal]] = []
-            for index, sku, line_cogs, decrements in costed:
-                for sku_id, qty, our_ref in decrements:
+            for plan in stock_lines:
+                invoice_line = invoice_line_models[plan.index]
+                line_cogs = Decimal(0)
+                components: list[KitComponentWithdrawal] = []
+                for item in plan.withdrawals:
                     taken = await self.stock_movements.apply_outgoing_qty(
-                        sku_id=sku_id,
-                        location_id=data.location_id,
-                        qty=Decimal(qty),
+                        sku_id=item.sku_id,
+                        location_id=item.location_id,
+                        qty=Decimal(item.qty),
                         user_id=user_id,
                         source=UnitCostAuditSource.TILL,
                         note=f"Till sale {invoice_number}",
-                        # ponytail: the till audit row is deferred one release, so the image a
-                        # failed release rolls back to already reads "till" before anything
-                        # writes it (an unknown enum value 500s Home and cost audit). The
-                        # follow-up release flips this to True.
+                        # Keep the existing rollout guard for the till audit enum.
                         record_audit=False,
                     )
                     if taken.unit_cost_zar is None:
-                        raise ConflictError(f"No unit cost for {our_ref} at this location")
+                        raise ConflictError(f"No unit cost for {item.sku_ref} at this location")
                     line_cogs += taken.total_zar
-                    invoice_line = invoice_line_models[index]
-                    if sku_id == invoice_line.sku_id and qty == invoice_line.qty:
-                        # The whole line left this shelf: a return restocks it at this cost.
+                    if plan.is_kit:
+                        components.append(
+                            KitComponentWithdrawal(
+                                sku_id=str(item.sku_id),
+                                location_id=str(item.location_id),
+                                qty=item.qty,
+                                unit_cost_zar=str(taken.unit_cost_zar),
+                                total_zar=str(taken.total_zar),
+                            )
+                        )
+                    elif item.qty == invoice_line.qty:
                         invoice_line.unit_cost_zar = taken.unit_cost_zar
+                account_code = await self.category_posting.cogs_code_for_sku(plan.sku)
+                if plan.is_kit:
+                    invoice_line.kit_fulfillment = {
+                        "pick_id": str(plan.pick.id) if plan.pick is not None else None,
+                        "cogs_account_code": account_code,
+                        "components": components,
+                    }
                 total_cogs += line_cogs
-                cogs_parts.append(
-                    (await self.category_posting.cogs_code_for_sku(sku), line_cogs, Decimal(0))
-                )
+                cogs_parts.append((account_code, line_cogs, Decimal(0)))
 
             if total_cogs > 0:
                 await self.posting.post(
@@ -585,9 +620,10 @@ class TillOrchestrator:
         for pick_id in pick_ids:
             if pick_id in used_pick_ids:
                 continue
-            pick = await self.pick_crud.get_by_id(pick_id)
+            pick = await self.pick_crud.get_by_id(pick_id, for_update=True)
             if (
                 pick is None
+                or pick.source_type != PickSourceType.TILL
                 or pick.status not in (PickStatus.CONFIRMED, PickStatus.PICKING, PickStatus.STAGED)
                 or pick.kit_sku_id != sku_id
                 or pick.kit_qty != line_qty
@@ -626,21 +662,16 @@ class TillOrchestrator:
                 return REASON_MISSING_PARTS
         return REASON_SPLIT_PICK
 
-    async def _kit_line_cogs(
+    async def _showroom_kit_plan(
         self,
-        sku,
+        sku: Sku,
         line_qty: int,
         bom_lines,
         location_id: uuid.UUID,
         location_name: str,
-        pick_ids: list[uuid.UUID],
-        used_pick_ids: set[uuid.UUID],
         reserved: dict[uuid.UUID, int],
-        stock_decrements: list[tuple[uuid.UUID, int, str]],
-    ) -> tuple[Decimal, Optional[Pick], Optional[dict]]:
-        """Plan a kit line: its components leave the showroom (costed when they move, so the
-        cost returned is 0), or a matching pick already moved them (cost returned), or a block."""
-        showroom_ok = True
+    ) -> tuple[list[StockWithdrawal], Optional[dict]]:
+        withdrawals = []
         for bom in bom_lines:
             need = whole_component_qty(bom.qty, line_qty)
             loc_stock = await self.location_stock_crud.get_by_sku_and_location(
@@ -650,27 +681,9 @@ class TillOrchestrator:
             available = (loc_stock.on_hand if loc_stock is not None else 0) - reserved.get(
                 bom.component_sku_id, 0
             )
-            if loc_stock is None or available < need:
-                showroom_ok = False
-                break
-
-        if showroom_ok:
-            for bom in bom_lines:
-                need = whole_component_qty(bom.qty, line_qty)
-                component = await self.sku_crud.get_by_id(bom.component_sku_id)
-                if component is None:
-                    raise NotFoundError("SKU not found")
-                reserved[bom.component_sku_id] = reserved.get(bom.component_sku_id, 0) + need
-                stock_decrements.append((bom.component_sku_id, need, component.our_ref))
-            return Decimal(0), None, None
-
-        pick = await self._matching_kit_pick(pick_ids, sku.id, line_qty, used_pick_ids)
-        if pick is None:
-            reason = await self._kit_block_reason(bom_lines, line_qty, reserved)
-            return (
-                Decimal(0),
-                None,
-                {
+            if available < need:
+                reason = await self._kit_block_reason(bom_lines, line_qty, reserved)
+                return [], {
                     "sku_id": str(sku.id),
                     "sku_code": sku.our_ref,
                     "sku_name": sku.name,
@@ -679,33 +692,58 @@ class TillOrchestrator:
                     "location_name": location_name,
                     "reason": reason,
                     "message": kit_pick_message(sku.name, sku.our_ref, location_name, reason),
-                },
-            )
-
-        return await self._pick_cogs(pick, location_id), pick, None
-
-    async def _pick_cogs(self, pick: Pick, location_id: uuid.UUID) -> Decimal:
-        line_cogs = Decimal(0)
-        for pick_line in pick.lines:
-            component = await self.sku_crud.get_by_id(pick_line.sku_id)
+                }
+            component = await self.sku_crud.get_by_id(bom.component_sku_id)
             if component is None:
                 raise NotFoundError("SKU not found")
-            for alloc in pick_line.allocations:
-                loc_stock = await self.location_stock_crud.get_by_sku_and_location(
-                    pick_line.sku_id,
-                    alloc.location_id,
+            withdrawals.append(StockWithdrawal(component.id, location_id, need, component.our_ref))
+
+        for item in withdrawals:
+            reserved[item.sku_id] = reserved.get(item.sku_id, 0) + item.qty
+        return withdrawals, None
+
+    async def _pick_withdrawals(self, pick: Pick) -> list[StockWithdrawal]:
+        if pick.status != PickStatus.STAGED:
+            transfers = await TransferCRUD(self.db).list_by_pick_id(pick.id)
+            if pick.status == PickStatus.PICKING or any(
+                transfer.status != TransferStatus.CANCELLED for transfer in transfers
+            ):
+                raise ConflictError(
+                    f"Receive the staging transfers for pick {pick.number} before selling it"
                 )
-                cost = loc_stock.unit_cost_zar if loc_stock is not None else None
-                if cost is None:
-                    showroom = await self.location_stock_crud.get_by_sku_and_location(
-                        pick_line.sku_id,
-                        location_id,
-                    )
-                    cost = showroom.unit_cost_zar if showroom is not None else None
-                if cost is None:
-                    raise ConflictError(f"No unit cost for {component.our_ref}")
-                line_cogs += (cost * alloc.qty).quantize(CENT, rounding=ROUND_HALF_UP)
-        return line_cogs
+        staging_id = pick.staging_location_id
+        if pick.status == PickStatus.STAGED and staging_id is None:
+            raise ConflictError(f"Pick {pick.number} has no staging location")
+
+        withdrawals = []
+        for line in pick.lines:
+            if sum(item.qty for item in line.allocations) != line.qty_needed:
+                raise ConflictError(f"Pick {pick.number} requires a full allocation")
+            if pick.status == PickStatus.STAGED:
+                assert staging_id is not None
+                withdrawals.append(
+                    StockWithdrawal(line.sku_id, staging_id, line.qty_needed, line.sku.our_ref)
+                )
+            else:
+                withdrawals.extend(
+                    StockWithdrawal(line.sku_id, item.location_id, item.qty, line.sku.our_ref)
+                    for item in line.allocations
+                )
+        if not withdrawals:
+            raise ConflictError(f"Pick {pick.number} has no allocations")
+
+        source_locations = {item.location_id for item in withdrawals}
+        if len(source_locations) > 1:
+            raise ConflictError(f"Stage split pick {pick.number} at one location before selling it")
+
+        stocktakes = StocktakeService(self.db)
+        locations = LocationCRUD(self.db)
+        for location_id in sorted(source_locations):
+            await stocktakes.assert_location_unlocked(location_id)
+            location = await locations.get_by_id(location_id)
+            if location is None or location.is_archived:
+                raise ConflictError(f"Pick {pick.number} uses an archived location")
+        return withdrawals
 
     async def _get_walk_in_customer(self) -> Customer:
         walk_in = (

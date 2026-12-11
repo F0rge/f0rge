@@ -20,6 +20,7 @@ from app.database import async_session_maker, tenant_session  # noqa: F401 — f
 from app.models.team import Team
 from app.exceptions import (
     CustomerCreditBlockedError,
+    DeliveryRebookingRequired,
     DocumentLlmUnconfiguredError,
     RecordWorkspaceUnconfiguredError,
     McpTokensUnconfiguredError,
@@ -210,6 +211,7 @@ async def _conflict_handler(_: Request, exc: Exception) -> JSONResponse:
         exc,
         (
             CustomerCreditBlockedError,
+            DeliveryRebookingRequired,
             HeldResumeTargetChangedError,
             KitRequiresPickError,
             TillBasketConflictError,
