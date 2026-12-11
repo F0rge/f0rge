@@ -355,6 +355,10 @@ class PurchaseOrderService:
         freight_cur = SupplierService.normalize_currency(freight_currency)
         clearance_cur = SupplierService.normalize_currency(clearance_currency)
 
+        foreign_currencies = {factory_cur, freight_cur, clearance_cur} - {"ZAR"}
+        if len(foreign_currencies) > 1:
+            raise ValidationError("One exchange rate can only convert one foreign currency.")
+
         factory_zar = convert_bill_to_zar(factory_amount, factory_cur, fx_to_zar)
         freight_zar = convert_bill_to_zar(freight_amount, freight_cur, fx_to_zar)
         clearance_zar = convert_bill_to_zar(clearance_amount, clearance_cur, fx_to_zar)

@@ -76,7 +76,7 @@ type BillForm = {
   file: File | null;
 };
 
-const emptyBill = (currency = "USD"): BillForm => ({
+const emptyBill = (currency: string): BillForm => ({
   invoice_number: "",
   amount: "",
   currency,
@@ -200,9 +200,6 @@ export default function PurchaseOrderDetailPage() {
       setHeaderNotes(data.notes ?? "");
       const matched = await getSupplier(data.supplier_id);
       setSupplier(matched);
-      if (matched) {
-        setFactoryBill((current) => ({ ...current, currency: matched.default_currency }));
-      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load purchase order.");
     } finally {
@@ -327,9 +324,10 @@ export default function PurchaseOrderDetailPage() {
 
   function openLandModal() {
     if (!order || order.is_archive) return;
+    const supplierCurrency = supplier?.default_currency ?? "USD";
     setFxToZar("");
-    setFactoryBill(emptyBill(supplier?.default_currency ?? "USD"));
-    setFreightBill(emptyBill("USD"));
+    setFactoryBill(emptyBill(supplierCurrency));
+    setFreightBill(emptyBill(supplierCurrency));
     setClearanceBill(emptyBill("ZAR"));
     setError(null);
     setLandOpen(true);
@@ -339,7 +337,15 @@ export default function PurchaseOrderDetailPage() {
     return Boolean(bill.invoice_number.trim() && bill.amount.trim() && bill.currency.trim() && bill.file);
   }
 
-  const landValid = fxToZar.trim() && billValid(factoryBill) && billValid(freightBill) && billValid(clearanceBill);
+  const foreignCurrencies = new Set(
+    [factoryBill, freightBill, clearanceBill]
+      .map((bill) => bill.currency.trim().toUpperCase())
+      .filter((currency) => currency && currency !== "ZAR"),
+  );
+  const mixedForeignCurrencies = foreignCurrencies.size > 1;
+  const landValid =
+    !mixedForeignCurrencies && fxToZar.trim() &&
+    billValid(factoryBill) && billValid(freightBill) && billValid(clearanceBill);
 
   async function handleLand() {
     if (!order || order.is_archive || !landValid) {
@@ -1003,6 +1009,15 @@ export default function PurchaseOrderDetailPage() {
         size="lg"
       >
         <Stack gap={6}>
+          {mixedForeignCurrencies ? (
+            <InlineNotification
+              kind="error"
+              title="One exchange rate can only convert one foreign currency."
+              subtitle="Check the currencies on the bills before landing."
+              hideCloseButton
+              lowContrast
+            />
+          ) : null}
           <TextInput
             id="land-fx"
             labelText="FX to ZAR"

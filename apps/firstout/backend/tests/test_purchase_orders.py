@@ -342,6 +342,58 @@ async def test_land_allocation_math(owner_client: AsyncClient) -> None:
     assert Decimal(lines[sku2["id"]]["unit_cost_zar"]) == Decimal("3500.0000")
 
 
+async def test_land_rejects_mixed_foreign_currencies_and_allows_corrected_retry(
+    owner_client: AsyncClient,
+) -> None:
+    supplier = await owner_client.post(
+        "/api/v1/suppliers", json={"name": "Euro Supplier", "default_currency": "EUR"}
+    )
+    assert supplier.status_code == 201
+    sku = await _create_sku(owner_client, "EURO-R", "EURO-B", "Euro Chair", "ED", "EF")
+    po = await owner_client.post(
+        "/api/v1/purchase-orders",
+        json={
+            "supplier_id": supplier.json()["id"],
+            "lines": [{"sku_id": sku["id"], "qty": 2, "factory_unit_amount": "100.00"}],
+        },
+    )
+    assert po.status_code == 201
+    po_url = f"/api/v1/purchase-orders/{po.json()['id']}"
+    assert (await owner_client.post(f"{po_url}/on-water")).status_code == 200
+
+    data = {
+        "fx_to_zar": "20.00",
+        "factory_invoice_number": "EUR-FAC",
+        "factory_amount": "200.00",
+        "freight_invoice_number": "EUR-FRE",
+        "freight_amount": "50.00",
+        "freight_currency": " usd ",
+        "clearance_invoice_number": "ZAR-CLR",
+        "clearance_amount": "300.00",
+        "clearance_currency": "ZAR",
+    }
+    files = {
+        "factory_file": ("f.pdf", MINIMAL_PDF, "application/pdf"),
+        "freight_file": ("fr.pdf", MINIMAL_PDF, "application/pdf"),
+        "clearance_file": ("c.pdf", MINIMAL_PDF, "application/pdf"),
+    }
+    rejected = await owner_client.post(f"{po_url}/land", data=data, files=files)
+    assert rejected.status_code == 400
+    assert rejected.json()["detail"] == "One exchange rate can only convert one foreign currency."
+    current = (await owner_client.get(po_url)).json()
+    assert current["status"] == "on_water"
+    assert current["bills"] == []
+    assert current["lines"][0]["unit_cost_zar"] is None
+
+    corrected = await owner_client.post(
+        f"{po_url}/land", data={**data, "freight_currency": " eur "}, files=files
+    )
+    assert corrected.status_code == 200
+    landed = corrected.json()
+    assert landed["status"] == "landed"
+    assert Decimal(landed["lines"][0]["unit_cost_zar"]) == Decimal("2650.0000")
+
+
 async def test_receive_before_land_returns_409(owner_client: AsyncClient) -> None:
     supplier_id = await _create_supplier(owner_client, "Early Recv Supplier")
     sku = await _create_sku(owner_client, "EARLY-R", "EARLY-B", "Early", "ED", "EF")
