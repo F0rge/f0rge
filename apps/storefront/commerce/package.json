@@ -21,7 +21,7 @@
     "test": "jest --passWithNoTests --runInBand"
   },
   "dependencies": {
-    "@clerk/backend": "^3.33.1",
+    "@clerk/backend": "^3.36.2",
     "@medusajs/admin-sdk": "2.23.2",
     "@medusajs/admin-shared": "2.23.2",
     "@medusajs/caching": "2.23.2",
