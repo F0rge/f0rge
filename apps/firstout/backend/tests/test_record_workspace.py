@@ -628,7 +628,6 @@ async def test_archive_lock_serializes_new_references_and_refreshes_cached_recor
         record_id, supplier_id = record.id, supplier.id
     model = PriceList if resource == "price-lists" else Proforma
     service_type = PriceListService if resource == "price-lists" else ProformaService
-    application_name = "workspace-reference-" + uuid.uuid4().hex
     try:
         async with maker() as archiver, maker() as linker:
             # This session has already seen an active record. A lock must refresh it.
@@ -637,11 +636,9 @@ async def test_archive_lock_serializes_new_references_and_refreshes_cached_recor
             row = await service_type(archiver).crud.get_by_id(record_id, for_update=True)
             row.is_archived = True
             await archiver.flush()
+            archiver_pid = await archiver.scalar(select(func.pg_backend_pid()))
 
             async def link_record():
-                await linker.execute(
-                    select(func.set_config("application_name", application_name, True))
-                )
                 if resource == "price-lists":
                     return await CustomersCrmService(linker).create(
                         CustomerCrmCreate(name=uuid.uuid4().hex, price_list_id=record_id)
@@ -658,18 +655,22 @@ async def test_archive_lock_serializes_new_references_and_refreshes_cached_recor
             task = asyncio.create_task(link_record())
 
             async def await_database_lock():
-                while not task.done():
-                    # PostgreSQL keeps its activity snapshot until the transaction ends.
-                    async with maker() as observer:
+                # The purchase order service may commit settings before requesting the lock.
+                # Identify the blocker, whose transaction stays open throughout the check.
+                async with maker() as observer:
+                    while not task.done():
                         waiting = await observer.scalar(
                             text(
-                                "SELECT count(*) FROM pg_stat_activity WHERE application_name = :name AND wait_event_type = 'Lock'"
+                                """SELECT EXISTS (
+                                    SELECT 1 FROM pg_locks
+                                    WHERE NOT granted AND :pid = ANY(pg_blocking_pids(pid))
+                                )"""
                             ),
-                            {"name": application_name},
+                            {"pid": archiver_pid},
                         )
-                    if waiting:
-                        return
-                    await asyncio.sleep(0.01)
+                        if waiting:
+                            return
+                        await asyncio.sleep(0.01)
                 raise AssertionError("Reference validation did not wait for the archive lock")
 
             try:
