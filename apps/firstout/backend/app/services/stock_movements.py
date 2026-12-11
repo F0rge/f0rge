@@ -54,38 +54,51 @@ class StockMovementService:
         loc_stock: Optional[LocationStock],
     ) -> LocationStock:
         incoming = qty_delta > 0
-        loc_bin = await self.bins.resolve_for_movement(
-            location_id,
-            bin_id,
-            incoming=incoming,
-        )
+        if not incoming and bin_id is None:
+            await self._take_from_location_bins(sku_id, location_id, -qty_delta)
+        else:
+            loc_bin = await self.bins.resolve_for_movement(
+                location_id,
+                bin_id,
+                incoming=incoming,
+            )
+            bin_stock = await self.bin_stock_crud.get_by_sku_and_bin(sku_id, loc_bin.id)
+            if bin_stock is None:
+                if not incoming:
+                    raise ConflictError("Insufficient on-hand quantity")
+                bin_stock = BinStock(sku_id=sku_id, bin_id=loc_bin.id, on_hand=0)
+                self.bin_stock_crud.add(bin_stock)
+
+            new_bin_qty = exact_quantity(bin_stock.on_hand + qty_delta)
+            if new_bin_qty < 0:
+                raise ConflictError("Insufficient on-hand quantity")
+            bin_stock.on_hand = new_bin_qty
 
         if loc_stock is None:
-            if not incoming:
-                raise ConflictError("Insufficient on-hand quantity")
-            loc_stock = LocationStock(
-                sku_id=sku_id,
-                location_id=location_id,
-                on_hand=0,
-            )
-            await self.location_stock_crud.add_and_flush(loc_stock)
-
-        bin_stock = await self.bin_stock_crud.get_by_sku_and_bin(sku_id, loc_bin.id)
-        if bin_stock is None:
-            if not incoming:
-                raise ConflictError("Insufficient on-hand quantity")
-            bin_stock = BinStock(sku_id=sku_id, bin_id=loc_bin.id, on_hand=0)
-            await self.bin_stock_crud.add_and_flush(bin_stock)
-
-        new_bin_qty = exact_quantity(bin_stock.on_hand + qty_delta)
-        if new_bin_qty < 0:
-            raise ConflictError("Insufficient on-hand quantity")
-        bin_stock.on_hand = new_bin_qty
+            loc_stock = LocationStock(sku_id=sku_id, location_id=location_id, on_hand=0)
+            self.location_stock_crud.add(loc_stock)
         await self.bin_stock_crud.flush()
         loc_stock.on_hand = exact_quantity(
             await self.bin_stock_crud.sum_on_hand_for_sku_location(sku_id, location_id)
         )
         return loc_stock
+
+    async def _take_from_location_bins(
+        self, sku_id: uuid.UUID, location_id: uuid.UUID, qty: Decimal
+    ) -> None:
+        # The caller locks this SKU and location before reading its bins. Stock
+        # in archived bins still belongs to the location's on-hand balance.
+        bins = await self.bin_stock_crud.list_for_outgoing(sku_id, location_id)
+        if sum(row.on_hand for row in bins) < qty:
+            raise ConflictError("Insufficient on-hand quantity")
+
+        remaining = qty
+        for row in bins:
+            taken = min(row.on_hand, remaining)
+            row.on_hand -= taken
+            remaining -= taken
+            if remaining == 0:
+                break
 
     async def apply_incoming_qty(
         self,

@@ -129,6 +129,29 @@ class BinStockCRUD(BaseCRUD):
         )
         return Decimal(result.scalar_one())
 
+    async def list_for_outgoing(self, sku_id: uuid.UUID, location_id: uuid.UUID) -> list[BinStock]:
+        team_id = tenant_id_ctx.get()
+        result = await self.db.scalars(
+            select(BinStock)
+            .join(
+                LocationBin,
+                (LocationBin.id == BinStock.bin_id) & (LocationBin.team_id == BinStock.team_id),
+            )
+            .where(
+                BinStock.team_id == team_id,
+                BinStock.sku_id == sku_id,
+                BinStock.on_hand > 0,
+                LocationBin.location_id == location_id,
+            )
+            .order_by(
+                (LocationBin.is_default & ~LocationBin.is_archived).desc(),
+                LocationBin.code,
+                LocationBin.id,
+            )
+            .execution_options(populate_existing=True)
+        )
+        return list(result.all())
+
     async def list_nonzero_for_skus(self, sku_ids: list[uuid.UUID]) -> list[BinStock]:
         if not sku_ids:
             return []
