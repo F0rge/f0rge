@@ -123,12 +123,12 @@ export function StocktakeSession({
 
   const visibleLines = useMemo(() => {
     return stocktake.lines.filter((line) => {
-      const draft = drafts[line.id];
-      const counted = draft === "" ? line.counted_qty : draft;
       if (lineFilter === "uncounted") {
-        return counted === null;
+        return line.counted_qty === null;
       }
       if (lineFilter === "variance") {
+        const draft = drafts[line.id];
+        const counted = draft === "" ? line.counted_qty : draft;
         return typeof counted === "number" && counted !== line.expected_qty;
       }
       return true;
