@@ -22,15 +22,15 @@
     -webkit-font-smoothing: antialiased;
   }
   a,
-  button:where(:not(.cds--btn)),
-  select {
+  button:where(:not(.cds--btn, .demoHome *)),
+  select:where(:not(.demoHome *)) {
     font: inherit;
     color: inherit;
     cursor: pointer;
     text-decoration: none;
   }
-  button:where(:not(.cds--btn)),
-  select {
+  button:where(:not(.cds--btn, .demoHome *)),
+  select:where(:not(.demoHome *)) {
     appearance: none;
     display: inline-flex;
     align-items: center;
@@ -44,7 +44,7 @@
     color: var(--ink);
   }
   a,
-  button:where(:not(.cds--btn)),
+  button:where(:not(.cds--btn, .demoHome *)),
   summary {
     transition:
       background 0.22s,
@@ -59,7 +59,7 @@
     outline: 3px solid #478bff;
     outline-offset: 3px;
   }
-  svg {
+  svg:where(:not(.demoHome *)) {
     display: block;
     flex-shrink: 0;
   }
@@ -68,14 +68,14 @@
     max-width: 100%;
   }
   h1,
-  h2,
-  h3,
-  p {
+  h2:where(:not(.demoHome *)),
+  h3:where(:not(.demoHome *)),
+  p:where(:not(.demoHome *)) {
     margin: 0;
   }
   h1,
-  h2,
-  h3 {
+  h2:where(:not(.demoHome *)),
+  h3:where(:not(.demoHome *)) {
     text-wrap: balance;
   }
   h1 {
@@ -84,13 +84,13 @@
     letter-spacing: -0.06em;
     font-weight: 600;
   }
-  h2 {
+  h2:where(:not(.demoHome *)) {
     font-size: clamp(40px, 4.3vw, 64px);
     line-height: 1.04;
     font-weight: 600;
     letter-spacing: -0.055em;
   }
-  h3 {
+  h3:where(:not(.demoHome *)) {
     font-size: 29px;
     font-weight: 600;
     letter-spacing: -0.045em;
@@ -100,7 +100,7 @@
     color: var(--ac);
     font-style: normal;
   }
-  p {
+  p:where(:not(.demoHome *)) {
     font-size: clamp(17px, 1.37vw, 20px);
     line-height: 1.5;
     letter-spacing: -0.012em;
@@ -190,29 +190,6 @@
     gap: 10px;
     color: var(--ac);
     margin-bottom: 20px;
-  }
-  .select {
-    position: relative;
-    flex-shrink: 0;
-  }
-  .select svg {
-    position: absolute;
-    right: 11px;
-    pointer-events: none;
-  }
-  .select select {
-    height: 38px;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    padding: 0 40px 0 12px;
-    font-size: 14px;
-    font-weight: 500;
-  }
-  .select:hover select {
-    border-color: var(--ac);
-  }
-  .select select option {
-    padding: 10px;
   }
   .section {
     display: grid;
@@ -333,10 +310,6 @@
     min-height: 468px;
   }
 
-  .metrics {
-    display: grid;
-    gap: 14px;
-  }
   .mainNav > .wrap,
   .account,
   .mainNav nav,
@@ -347,7 +320,6 @@
   .back,
   .kicker,
   .end,
-  .select,
   .chrome {
     display: flex;
     align-items: center;
@@ -362,9 +334,6 @@
     isolation: isolate;
     overflow: hidden;
     margin: auto;
-  }
-  #demo .metrics {
-    display: grid;
   }
   @media (max-width: 1050px) {
     .wrap {
