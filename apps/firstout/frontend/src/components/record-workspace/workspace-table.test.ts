@@ -100,6 +100,16 @@ describe("createWorkspaceTable with rows from the page", () => {
     expect(html).not.toContain("Reset filters");
   });
 
+  it("uses the page's empty wording without rendering it after a failed load", () => {
+    const empty = { title: "No statement imported yet", description: "Upload a CSV." };
+    expect(text(render(LinesTable, { ...props, rows: [], empty }))).toContain(empty.title);
+    const failed = text(render(LinesTable, { ...props, rows: [], empty, error: new Error("Offline") }));
+    expect(failed).toContain("Offline");
+    expect(failed).toContain("Retry");
+    expect(failed).not.toContain(empty.title);
+    expect(failed).not.toContain("Nothing ordered");
+  });
+
   it("shows skeleton rows while loading and Retry after a failure", () => {
     const loading = render(LinesTable, { ...props, rows: undefined, loading: true });
     expect(loading).toContain("Loading lines…");

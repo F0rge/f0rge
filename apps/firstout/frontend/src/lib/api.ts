@@ -2009,14 +2009,14 @@ export function listUnmatchedCounts(): Promise<BankUnmatchedCount[]> {
   return apiFetch<BankUnmatchedCount[]>("/bank-imports/unmatched-counts");
 }
 
-export function listUnmatchedLines(accountId?: string): Promise<BankImportLine[]> {
+export function listUnmatchedLines(accountId?: string, signal?: AbortSignal): Promise<BankImportLine[]> {
   const params = new URLSearchParams();
   const id = accountId?.trim();
   if (id) {
     params.set("account_id", id);
   }
   const qs = params.toString();
-  return apiFetch<BankImportLine[]>(`/bank-imports/unmatched-lines${qs ? `?${qs}` : ""}`);
+  return apiFetch<BankImportLine[]>(`/bank-imports/unmatched-lines${qs ? `?${qs}` : ""}`, { signal });
 }
 
 export function listBankMatchCandidates(

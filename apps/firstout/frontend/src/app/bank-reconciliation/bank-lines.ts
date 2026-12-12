@@ -4,6 +4,19 @@ export function isLineMatched(line: BankImportLine): boolean {
   return Boolean(line.matched_payment_id || line.matched_journal_id);
 }
 
+export function unmatchedQueueStatus(
+  hasImports: boolean, hasExcludedLines: boolean, error: Error | null,
+) {
+  if (error) return { error };
+  if (!hasImports) {
+    return { empty: { title: "No statement imported yet", description: "Upload a bank CSV to start reconciliation." } };
+  }
+  if (hasExcludedLines) {
+    return { empty: { title: "No unmatched lines", description: "Excluded lines are still visible in their imports." } };
+  }
+  return { empty: { title: "All lines matched", description: "No unmatched lines for this account." } };
+}
+
 export const STATUS_KINDS = [
   { value: "matched", label: "Matched" },
   { value: "suggested", label: "Suggested" },

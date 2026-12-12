@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import type { BankImportLine } from "@/lib/api";
-import { bankLineValue, lineStatusKind } from "./bank-lines";
+import { bankLineValue, lineStatusKind, unmatchedQueueStatus } from "./bank-lines";
 
 const line = (patch: Partial<BankImportLine>) => ({
   id: "l", import_id: "i", transaction_date: "2026-12-01", description: "Deposit", reference: null, amount_zar: "100.00",
@@ -30,4 +30,19 @@ it("keeps excluded lines visible under their own status filter", () => {
   const excluded = line({ excluded_at: "2026-12-01T10:00:00Z" });
   expect(lineStatusKind(excluded)).toBe("excluded");
   expect(bankLineValue(excluded, "status_text")).toBe("Excluded");
+});
+
+it("reports a failed queue request without claiming reconciliation is complete", () => {
+  const error = new Error("Could not load bank lines.");
+  expect(unmatchedQueueStatus(true, false, error)).toEqual({ error });
+  expect(unmatchedQueueStatus(false, false, error)).toEqual({ error });
+});
+
+it("distinguishes accounts awaiting a statement from fully matched accounts", () => {
+  expect(unmatchedQueueStatus(false, false, null).empty?.title).toBe("No statement imported yet");
+  expect(unmatchedQueueStatus(true, false, null).empty?.title).toBe("All lines matched");
+});
+
+it("does not describe excluded lines as matched", () => {
+  expect(unmatchedQueueStatus(true, true, null).empty?.title).toBe("No unmatched lines");
 });

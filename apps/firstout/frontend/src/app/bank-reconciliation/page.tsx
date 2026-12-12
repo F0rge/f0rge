@@ -61,6 +61,7 @@ import {
   lineStatus,
   lineSuggestion,
   STATUS_KINDS,
+  unmatchedQueueStatus,
 } from "./bank-lines";
 import { BankRulesModal } from "./bank-rules-modal";
 import { EMPTY_CLOSING, StatementBalance, StatementClosingFields } from "./bank-statement";
@@ -201,7 +202,6 @@ const UnmatchedTable = createWorkspaceTable<BankImportLine, LineActionsContext>(
   getRowId: (line) => line.id,
   getRowLabel: (line) => line.description,
   searchPlaceholder: "Search description, reference or suggestion",
-  empty: { title: "All lines matched", description: "No unmatched lines for this account." },
   getValue: bankLineValue,
   fields: [...LINE_FIELDS, { key: "suggestion", label: "Suggestion", type: "text" }],
   columns: [
@@ -210,6 +210,8 @@ const UnmatchedTable = createWorkspaceTable<BankImportLine, LineActionsContext>(
     { key: "actions", label: "", render: renderLineActions },
   ],
 });
+
+const EMPTY_LINES: BankImportLine[] = [];
 
 const ImportLinesTable = createWorkspaceTable<BankImportLine, LineActionsContext>({
   id: "lines",
@@ -245,7 +247,9 @@ export default function BankReconciliationPage() {
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
   const [accountId, setAccountId] = useState("");
   const [unmatchedCounts, setUnmatchedCounts] = useState<BankUnmatchedCount[]>([]);
-  const [unmatchedLines, setUnmatchedLines] = useState<BankImportLine[]>([]);
+  const [queue, setQueue] = useState<{ accountId: string; lines: BankImportLine[]; error: Error | null } | null>(null);
+  const [queueRetry, setQueueRetry] = useState(0);
+  const [listError, setListError] = useState<Error | null>(null);
   const [imports, setImports] = useState<BankImportSummary[]>([]);
   const [selectedImport, setSelectedImport] = useState<BankImport | null>(null);
   const [loading, setLoading] = useState(true);
@@ -307,6 +311,11 @@ export default function BankReconciliationPage() {
     [accounts, accountId],
   );
 
+  const accountQueue = queue?.accountId === accountId ? queue : null;
+  const unmatchedLines = accountQueue?.lines ?? EMPTY_LINES;
+  const queueError = listError ?? accountQueue?.error ?? null;
+  const queueLoading = !queueError && (loading || (Boolean(accountId) && !accountQueue));
+
   const unmatchedById = useMemo(
     () => new Map(unmatchedLines.map((line) => [line.id, line])),
     [unmatchedLines],
@@ -320,7 +329,7 @@ export default function BankReconciliationPage() {
 
   const loadLists = useCallback(async () => {
     setLoading(true);
-    setError(null);
+    setListError(null);
     try {
       const [importList, accountList, counts] = await Promise.all([
         listBankImports(),
@@ -340,7 +349,7 @@ export default function BankReconciliationPage() {
         return banks[0]?.id ?? "";
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load bank imports.");
+      setListError(err instanceof Error ? err : new Error("Failed to load bank imports."));
     } finally {
       setLoading(false);
     }
@@ -358,7 +367,6 @@ export default function BankReconciliationPage() {
 
   useEffect(() => {
     if (!user || !accountId) {
-      setUnmatchedLines([]);
       setSelectedImport(null);
       return;
     }
@@ -366,11 +374,6 @@ export default function BankReconciliationPage() {
     setLoading(true);
     void (async () => {
       try {
-        const unmatched = await listUnmatchedLines(accountId);
-        if (cancelled) {
-          return;
-        }
-        setUnmatchedLines(unmatched);
         const filtered = imports.filter((entry) => entry.account_id === accountId);
         if (filtered.length === 0) {
           setSelectedImport(null);
@@ -389,7 +392,7 @@ export default function BankReconciliationPage() {
         setSelectedImport(detail);
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load unmatched lines.");
+          setError(err instanceof Error ? err.message : "Failed to load import.");
         }
       } finally {
         if (!cancelled) {
@@ -401,6 +404,24 @@ export default function BankReconciliationPage() {
       cancelled = true;
     };
   }, [user, accountId, imports, rememberImportLines]);
+
+  useEffect(() => {
+    if (!user || !accountId) return;
+    const controller = new AbortController();
+    void listUnmatchedLines(accountId, controller.signal)
+      .then((lines) => {
+        if (!controller.signal.aborted) setQueue({ accountId, lines, error: null });
+      })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) {
+          setQueue({
+            accountId, lines: EMPTY_LINES,
+            error: err instanceof Error ? err : new Error("Failed to load unmatched lines."),
+          });
+        }
+      });
+    return () => controller.abort();
+  }, [user, accountId, imports, queueRetry]);
 
   useEffect(() => {
     if (!user || !accountId) return;
@@ -447,12 +468,10 @@ export default function BankReconciliationPage() {
 
   const refreshAfterMutation = useCallback(
     async (importId: string | null) => {
-      const [unmatched, counts, importList] = await Promise.all([
-        accountId ? listUnmatchedLines(accountId) : Promise.resolve([]),
+      const [counts, importList] = await Promise.all([
         listUnmatchedCounts(),
         listBankImports(),
       ]);
-      setUnmatchedLines(unmatched);
       setUnmatchedCounts(counts);
       setImports(importList);
       if (importId) {
@@ -461,7 +480,7 @@ export default function BankReconciliationPage() {
         setSelectedImport(detail);
       }
     },
-    [accountId, rememberImportLines],
+    [rememberImportLines],
   );
 
   async function resolveImportId(lineId: string): Promise<string | null> {
@@ -887,16 +906,28 @@ export default function BankReconciliationPage() {
       ) : null}
 
       <UnmatchedTable
-        // The whole page reloads on an account switch; a mutation refreshes the rows in place.
-        rows={loading ? undefined : unmatchedLines}
-        loading={loading}
+        {...unmatchedQueueStatus(
+          filteredImports.length > 0,
+          filteredImports.some((entry) => (entry.excluded_count ?? 0) > 0),
+          queueError,
+        )}
+        rows={queueLoading || queueError ? undefined : unmatchedLines}
+        loading={queueLoading}
+        onRetry={() => {
+          if (listError) {
+            void loadLists();
+          } else {
+            setQueue(null);
+            setQueueRetry((value) => value + 1);
+          }
+        }}
         context={lineActions}
         headerActions={
           canMutate ? (
             <Button
               kind="tertiary"
               size="sm"
-              disabled={loading || autoMatching || unmatchedLines.length === 0}
+              disabled={queueLoading || Boolean(queueError) || autoMatching || unmatchedLines.length === 0}
               onClick={() => void handlePreviewAutoMatch()}
             >
               {autoMatching ? "Checking…" : "Auto-match exact references"}
