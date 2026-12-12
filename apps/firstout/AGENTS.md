@@ -695,7 +695,9 @@ V1 routes (stock, till, books, reports, VAT201, etc.) remain live. V2-S7 home hu
 
 Nav hrefs are not always the API prefix. When debugging network tabs:
 
-**List pagination:** Books and operations list GETs return `{ items: T[], total: number }` with optional query params `limit` (default 50, max 100), `offset` (default 0), and `q` (search). Some lists also accept `status` (purchase orders, laybys, deliveries, returns). Detail GET `/{id}` still returns full documents with nested lines. Frontend table pages use Carbon `Pagination` (10/25/50) driven by API `total`, not client-side array length.
+**List pagination:** Books and operations list GETs return `{ items: T[], total: number }` with optional query params `limit` (default 50, max 100), `offset` (default 0), and `q` (search). Some lists also accept `status` (purchase orders, laybys, deliveries, returns). Detail GET `/{id}` still returns full documents with nested lines. Frontend data tables page through `createWorkspaceTable` instead: 25 rows by default, sizes 10/25/50/100, from a server source (`POST /record-workspaces/{resource}/query`, which filters, sorts and counts on the API) or a browser source (rows the page already loaded, queried by `applyWorkspaceQuery`). Each table's query sits in the URL under its own prefix (`?orders.page=`).
+
+**New data tables** use `createWorkspaceTable` (`frontend/src/components/record-workspace/`); which tables qualify and which source to pick: [ADR 0008](docs/adr/0008-data-tables-come-from-one-factory.md); how to declare one or add a server resource: [`docs/focused-explorer.md`](docs/focused-explorer.md#data-tables).
 
 | UI route | API prefix (`/api/v1`) |
 |----------|------------------------|
@@ -709,21 +711,21 @@ Nav hrefs are not always the API prefix. When debugging network tabs:
 | `/settings/materials` | `/materials` |
 | `/price-lists` | `/price-lists` |
 | `/ledger` | `/accounts`, `/category-maps` |
-| `/journals` | `/journals`, `/journal-imports`, `/books-events` |
+| `/journals` | `/record-workspaces/journals/query`, `/journals`, `/journal-imports`, `/books-events` |
 | `/invoices` | `/invoices`, `/books-events` |
 | `/repeating-invoices` | `/repeating-invoices` |
 | `/bills` | `/bills`, `/books-events` |
 | `/payments` | `/payments`, `/books-events` |
 | `/bank-reconciliation` | `/bank-imports`, `/bank-rules` |
 | `/proformas` | `/proformas` |
-| `/credit-notes` | `/credit-notes` |
+| `/credit-notes` | `/record-workspaces/credit-notes/query`, `/credit-notes` |
 | `/till` | `/till` |
 | `/transfers` | `/record-workspaces/transfers/query`, `/transfers` (create, dispatch, receive, cancel, PDF) |
 | `/picks` | `/record-workspaces/picks/query`, `/picks` (create, preview) |
 | `/receive` | `/record-workspaces/inbound-orders/query` (opens on Status = Landed; `?po=<id>` selects that order), `/purchase-orders/{id}`, `/receive` |
 | `/transit` | `/record-workspaces/inbound-orders/query`, `/purchase-orders/{id}` |
 | `/quotes` | `/quotes` |
-| `/orders` | `/orders` |
+| `/orders` | `/record-workspaces/sales-orders/query`, `/orders` |
 | `/orders/[id]` | `/orders/{id}` |
 | `/trade/login`, `/trade/catalogue` | `/portal` |
 | `/wms` | `/receive`, `/stocktakes`, `/transfers`, `/picks`, `/deliveries` |
@@ -732,8 +734,12 @@ Nav hrefs are not always the API prefix. When debugging network tabs:
 | `/stocktakes` | `/stocktakes` |
 | `/adjustments` | `/adjustments` |
 | `/import` | `/imports` |
-| `/returns` | `/returns` |
-| `/laybys` | `/laybys` |
+| `/returns` | `/record-workspaces/returns/query`, `/returns` |
+| `/laybys` | `/record-workspaces/laybys/query`, `/laybys` |
+| `/purchase-orders` | `/record-workspaces/purchase-orders/query`, `/purchase-orders` (status counts, detail) |
+| `/audit` | `/record-workspaces/audit-events/query` |
+| `/stock-by-bin` | `/record-workspaces/stock-by-bin/query` |
+| `/history` (Archive) | `/record-workspaces/sales-history/query`, `/record-workspaces/purchase-history/query`, `/record-workspaces/supplier-prices/query` |
 | `/customers` | `/customers` |
 | `/deliveries` | `/record-workspaces/deliveries/query`, `/deliveries` |
 | `/reorder` | `/reorder` |
