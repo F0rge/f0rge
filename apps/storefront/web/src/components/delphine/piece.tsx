@@ -2,7 +2,7 @@ import { Button } from "@f0rge/ui";
 import { ArrowDown, Play, Plus, ZoomIn } from "lucide-react";
 import { light, Lighting } from "./lighting";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type PointerEvent, type Ref } from "react";
-import { width, type ScrubFrames } from "./scrub";
+import { perPack, width, type ScrubFrames } from "./scrub";
 import styles from "./flow.module.css";
 
 export type PieceHandle = {
@@ -12,6 +12,20 @@ export type PieceHandle = {
 
 function phaseAt(value: number) {
   return value === 0 || value === 1 ? value : value < .5 ? .25 : .75;
+}
+
+function snapshot(canvas: HTMLCanvasElement, source: HTMLVideoElement | HTMLImageElement) {
+  const ctx = canvas.getContext("2d", { alpha: false });
+  if (!ctx) return;
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  delete canvas.dataset.frame;
+  canvas.hidden = false;
+}
+
+// A video that is seeking may still show an earlier pose.
+function hold(canvas: HTMLCanvasElement, video: HTMLVideoElement, photo?: HTMLImageElement) {
+  if (!video.paused && !video.seeking && video.readyState >= 2) snapshot(canvas, video);
+  else if (canvas.hidden && photo?.complete && photo.naturalWidth) snapshot(canvas, photo);
 }
 
 type Props = {
@@ -30,7 +44,7 @@ export function Piece({ ref, frames, index, joined, neighbour, active, reduced, 
   const { name, sections, media, height, sheets } = frames.product;
   // Each silent film plays to the joined pose and back, with both endpoint
   // frames included. Only the Assemble / Separate buttons seek through it.
-  const joinTime = sheets * 12 / 60;
+  const joinTime = sheets * perPack / 60;
   const returnTime = joinTime + 1 / 60;
   const part = sections[index];
   const base = media + "/" + part.id;
@@ -50,41 +64,37 @@ export function Piece({ ref, frames, index, joined, neighbour, active, reduced, 
   const animate = active && !reduced && !failed;
 
   const attempt = useRef(0);
+  const playback = useRef<"idle" | "starting" | "playing">("idle");
   const missing = useRef(false);
 
-  // Once an exact HD endpoint is ready it can replace the last drawn tile.
+  // Once an exact HD endpoint is ready it can replace the last drawn pose.
   // Never unveil a previous src or an incomplete image during a handoff.
   const reveal = useCallback(() => {
     const value = pose.current;
     const image = photo.current;
-    if ((!missing.current && value !== 0 && value !== 1) || !image?.complete || !image.naturalWidth) return;
+    if (playback.current === "starting" || (!missing.current && value !== 0 && value !== 1) || !image?.complete || !image.naturalWidth) return;
     if (!image.currentSrc.endsWith(base + (value >= .5 ? "-joined.webp" : ".webp"))) return;
     frames.cancel();
     surface.current!.hidden = true;
     light(backdrop.current!, image, image.naturalWidth, image.naturalHeight);
+    return true;
   }, [base, frames]);
 
-  const paint = useCallback((image: ImageBitmap | null, frame: number, second?: ImageBitmap) => {
+  const paint = useCallback((image: ImageBitmap | null, frame: number) => {
     const canvas = surface.current;
     const ctx = canvas?.getContext("2d", { alpha: false });
     if (!canvas || !ctx || !backdrop.current) return;
+    // A single missing pack should never flick back to the endpoint between
+    // valid poses. Keep the last frame from this section until another arrives.
+    if (!image && !canvas.hidden && canvas.dataset.frame !== undefined &&
+        pose.current !== 0 && pose.current !== 1) return;
     missing.current = !image;
     if (!image) return reveal();
     if (!canvas.hidden && Number(canvas.dataset.frame) === frame) return;
-    const put = (sheet: ImageBitmap, n: number) => {
-      const x = n % 4 * width;
-      const y = Math.floor(n % 12 / 4) * height;
-      ctx.drawImage(sheet, x, y, width, height, 0, 0, width, height);
-    };
-    const n = Math.floor(frame);
-    put(image, n);
-    // Blend consecutive real poses for small wheel steps on fast displays.
-    if (second && frame > n) {
-      ctx.globalAlpha = frame - n;
-      put(second, n + 1);
-      ctx.globalAlpha = 1;
-    }
-    light(backdrop.current, canvas, width, height);
+    // Each frame is already at canvas resolution. Cross-fading would double
+    // outlines and seams on parts that move between adjacent poses.
+    ctx.drawImage(image, 0, 0);
+    light(backdrop.current, image, width, height);
     canvas.dataset.frame = String(frame);
     canvas.hidden = false;
   }, [height, reveal]);
@@ -92,18 +102,23 @@ export function Piece({ ref, frames, index, joined, neighbour, active, reduced, 
   const draw = useCallback((value: number, near: number) => {
     if (!active || reduced) return;
     missing.current = false;
-    frames.request(index, value, near, paint);
+    const opening = frames.request(index, value, near, paint);
     if (value === 0 || value === 1) reveal();
+    return opening;
   }, [active, reduced, frames, index, paint, reveal]);
 
   const scrub = useCallback((value: number, near: number) => {
     const video = film.current;
     attempt.current++;
-    if (video && !video.paused) video.pause();
+    if (playback.current !== "idle") setMoving(false);
+    playback.current = "idle";
+    if (video && !video.paused) {
+      hold(surface.current!, video);
+      video.pause();
+    }
     const previous = pose.current;
     pose.current = value;
     if (phaseAt(previous) !== phaseAt(value)) {
-      setMoving(false);
       setPhase(phaseAt(value));
     }
     draw(value, near);
@@ -114,50 +129,91 @@ export function Piece({ ref, frames, index, joined, neighbour, active, reduced, 
     if (!active || reduced) return;
     const canvas = surface.current!;
     const image = photo.current!;
+    const video = film.current;
     if (frames.restore(canvas)) light(backdrop.current!, canvas, width, height);
-    return () => frames.remember(canvas, image);
+    return () => {
+      if (video) hold(canvas, video);
+      frames.remember(canvas, image);
+    };
   }, [active, reduced, frames, height]);
   useLayoutEffect(() => {
-    draw(joined, neighbour);
+    const clip = film.current;
+    // Some browsers download the entire file even with preload="metadata".
+    // Let the first scroll frames load before warming up the button.
+    void draw(joined, neighbour)?.then(() => {
+      if (clip && film.current === clip) clip.preload = "metadata";
+    });
     return () => frames.cancel();
   }, [joined, neighbour, draw, frames]);
+
+  const showStill = useCallback(() => {
+    const video = film.current;
+    const played = playback.current === "playing";
+    playback.current = "idle";
+    setMoving(false);
+    if (reveal() || !surface.current || !backdrop.current) return;
+    // The target photo may be slow or missing. Capture the finished film
+    // before hiding it, or use its exact scrub pose if playback was denied.
+    if (played && video && video.readyState >= 2 && !video.seeking) {
+      snapshot(surface.current, video);
+      light(backdrop.current, surface.current, width, height);
+    } else {
+      draw(pose.current, index);
+    }
+  }, [draw, height, index, reveal]);
 
   useEffect(() => {
     const video = film.current;
     if (!animate || !video || !moving || !assembled) return;
     let frame = 0;
     function stopAtJoin() {
-      if (!video) return;
-      if (film.current !== video || video.paused || video.currentTime >= joinTime) {
+      if (!video || film.current !== video || playback.current !== "playing") return;
+      if (video.paused || video.currentTime >= joinTime) {
+        showStill();
         video.pause();
-        setMoving(false);
       } else {
         frame = requestAnimationFrame(stopAtJoin);
       }
     }
     frame = requestAnimationFrame(stopAtJoin);
     return () => cancelAnimationFrame(frame);
-  }, [animate, moving, assembled, joinTime]);
+  }, [animate, moving, assembled, joinTime, showStill]);
+
+  function showClip() {
+    const video = film.current;
+    if (playback.current !== "starting" || !video || video.paused || video.seeking || video.readyState < 2) return;
+    playback.current = "playing";
+    setMoving(true);
+  }
+
+  function stopped() {
+    if (film.current?.paused && playback.current !== "idle") showStill();
+  }
 
   function move(close: boolean) {
     const video = film.current;
     const id = ++attempt.current;
     frames.cancel();
-    surface.current!.hidden = true;
-    const start = pose.current;
+    const start = video && !video.paused
+      ? Math.max(0, Math.min(1, video.currentTime / joinTime, 1 + (returnTime - video.currentTime) / joinTime))
+      : pose.current;
     pose.current = close ? 1 : 0;
     setPhase(pose.current);
-    // Before the clip can play, go straight to the requested still. Delayed
-    // metadata must never undo a selection or start playback unexpectedly.
-    if (!video || video.readyState < 2) {
-      video?.pause();
-      setMoving(false);
-      return;
+    // Metadata alone is enough to seek. If even that hasn't arrived, go
+    // straight to the still and never start playback on a delayed load.
+    if (!video || video.readyState < 1) {
+      if (video) {
+        video.pause();
+        video.preload = "metadata";
+      }
+      return showStill();
     }
+    hold(surface.current!, video, photo.current!);
+    playback.current = "starting";
+    setMoving(false);
     video.currentTime = close ? start * joinTime : returnTime + (1 - start) * joinTime;
-    setMoving(true);
     video.play().catch(() => {
-      if (attempt.current === id) setMoving(false);
+      if (attempt.current === id) showStill();
     });
   }
 
@@ -190,11 +246,13 @@ export function Piece({ ref, frames, index, joined, neighbour, active, reduced, 
           <Lighting film={film} showVideo={showVideo} still={still} backdrop={backdrop} scrub={surface} photo={photo} onReady={reveal}
             alt={part.title + (assembled ? ", assembled" : ", exploded view")} />
           <canvas ref={surface} hidden aria-hidden className={styles.scrub} width={width} height={height} />
-          {animate && <video ref={film} src={base + ".mp4"} muted playsInline preload="auto" aria-hidden="true"
+          {animate && <video ref={film} src={base + ".mp4"} muted playsInline preload="none" aria-hidden="true"
             className={showVideo ? styles.visible : styles.hidden}
-            onEnded={() => setMoving(false)}
-            onPause={() => setMoving(false)}
-            onError={() => { setFailed(true); setMoving(false); }} />}
+            onPlaying={showClip}
+            onSeeked={showClip}
+            onEnded={stopped}
+            onPause={stopped}
+            onError={() => { setFailed(true); if (playback.current !== "idle") showStill(); }} />}
           {!moving && phase === 0 && part.details.map(({ x, y, name }, i) => (
             <Button className={styles.pin} key={name} style={{ left: x + "%", top: y + "%" }}
               aria-pressed={detail === i} aria-label={"Show " + name} onClick={() => select(i)}>

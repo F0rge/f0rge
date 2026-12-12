@@ -20,13 +20,13 @@ type Study = {
 export const products: Record<FlowId, Study> = {
   delphine: {
     name: "Delphine", kind: "sofa", media, sections,
-    sheets: 6, height: 548, mobileScale: 1,
+    sheets: 6, height: 1990, mobileScale: 1,
     notice: "Illustration of the design. Sections are shown separately for clarity.",
     finaleTitle: "Delphine", finaleBody: "",
   },
   scarlett: {
     name: "Scarlett", kind: "sofa", media: "/scarlett-flow",
-    sheets: 5, height: 528, mobileScale: 1,
+    sheets: 5, height: 1920, mobileScale: 1,
     notice: "Milan 104 · Sections shown apart to illustrate the design.",
     finaleTitle: "Scarlett in full",
     finaleBody: "Across 450 cm, the angled seat meets the straight centre and the chaise reaches forward on the right.",
@@ -77,7 +77,7 @@ export const products: Record<FlowId, Study> = {
   },
   kidman: {
     name: "Kidman", kind: "sofa", media: "/kidman-flow",
-    sheets: 5, height: 528, mobileScale: 1,
+    sheets: 5, height: 1920, mobileScale: 1,
     notice: "Sand fabric · Solo 111 · Sections shown apart to illustrate the design.",
     finaleTitle: "The complete Kidman",
     finaleBody: "Two rows come together around the corner. The Kidman spans 450 cm across, shown here in Sand fabric.",
@@ -126,7 +126,7 @@ export const products: Record<FlowId, Study> = {
   },
   simone: {
     name: "Simone", kind: "bed", media: "/simone-flow",
-    sheets: 5, height: 528, mobileScale: 1.3,
+    sheets: 5, height: 1920, mobileScale: 1.3,
     notice: "Graphite Grey · Illustrative sections. Bedding and cushions shown for styling.",
     finaleTitle: "Simone in Graphite Grey",
     finaleBody: "The headboard extends beyond both sides of the bed. The low footboard leaves the stepped stitching in view.",
