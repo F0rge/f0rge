@@ -34,7 +34,7 @@ const pick = normalizePick({
 });
 const settings: AppSettings = {
   legal_name: "Synthetic retailer", home_currency: "ZAR", address: "", vat_number: "", vat_rate: "0.15",
-  vat_percent: "15", trading_name: null, cipc_number: null, bank_name: null, bank_account: null,
+  financial_year_start_month: 3, vat_percent: "15", trading_name: null, cipc_number: null, bank_name: null, bank_account: null,
   bank_branch_code: null, payment_terms_days: 30, default_receive_location_id: null, default_till_location_id: null,
   max_till_discount_percent: null, po_approval_threshold_zar: null, session_ttl_hours: 8, till_hold_hours: 3,
   label_width_mm: 100, label_height_mm: 60, label_show_name: true, label_show_reference: true,

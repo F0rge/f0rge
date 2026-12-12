@@ -1,3 +1,4 @@
+import { booksHref } from "./books-period";
 import { NAV_GROUPS } from "./nav";
 import { reportsView } from "./reports-sections";
 
@@ -26,6 +27,7 @@ const newLabels: Record<string, string> = {
  */
 export function breadcrumbsForPath(pathname: string, search: string | URLSearchParams = ""): AppCrumb[] {
   const path = pathname.replace(/\/+$/, "") || "/";
+  if (path === "/ledger/journals/new") return [{label:"Books"}, {label:"Ledger", href:booksHref("/ledger",new URLSearchParams(search))}, {label:"New journal"}];
   if (path === "/reports") {
     const view = reportsView(new URLSearchParams(search).get("section"));
     return view.sectionLabel ? [{ label: "Reports" }, { label: view.sectionLabel }] : [];

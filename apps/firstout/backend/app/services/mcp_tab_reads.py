@@ -257,15 +257,16 @@ TAB_READ_ACTIONS = (
     ),
     Action(
         "report_cash_summary",
-        "Books / Reports",
+        "Books / Statements",
         "Report cash in, cash out and net cash for one bank account and date range.",
         CashReport,
         (),
         _cash_report,
+        related_tabs=("Books / Overview",),
     ),
     Action(
         "vat201_periods_list",
-        "Books / VAT201",
+        "Books / VAT and periods",
         "List VAT201 periods and their lock status.",
         PageArguments,
         (),
@@ -273,7 +274,7 @@ TAB_READ_ACTIONS = (
     ),
     Action(
         "books_periods_list",
-        "Books / Books periods",
+        "Books / VAT and periods",
         "List accounting periods and their lock status.",
         PageArguments,
         (),

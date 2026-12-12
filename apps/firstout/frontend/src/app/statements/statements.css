@@ -1,0 +1,39 @@
+.book-statements .cds--tab-content {
+  padding: 0;
+  background: transparent;
+}
+.book-statements .cds--tab--list {
+  width: max-content;
+  max-width: 100%;
+}
+.book-statements .cds--tabs__nav-link {
+  white-space: nowrap;
+  max-width: none;
+}
+.book-change {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.book-change small {
+  min-width: 3.75rem;
+  color: var(--cds-text-secondary);
+}
+.book-bar {
+  height: 0.35rem;
+  width: 6rem;
+  background: var(--cds-layer-accent-01);
+}
+.book-bar i {
+  display: block;
+  height: 100%;
+  background: #8a3ffc;
+}
+.book-sheet small {
+  display: block;
+  color: var(--cds-text-secondary);
+  font-size: 0.75rem;
+}
+.book-sheet .book-sheet {
+  margin: 1rem 0;
+}

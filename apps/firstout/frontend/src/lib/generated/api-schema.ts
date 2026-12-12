@@ -3756,6 +3756,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/books-periods/lock-through": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lock Books Through */
+        post: operations["lock_books_through_api_v1_books_periods_lock_through_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/books-periods/{period_id}": {
         parameters: {
             query?: never;
@@ -4541,6 +4558,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/reports/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Books Ledger
+         * @description Period balances, cash flows, profit and twelve month history. Use the same range query for comparisons.
+         */
+        get: operations["books_ledger_api_v1_reports_ledger_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/pre-lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Books Pre Lock */
+        get: operations["books_pre_lock_api_v1_reports_pre_lock_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/vat-sources/{period_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Vat Period Sources
+         * @description Live invoice and credit note detail, and recorded VAT period events.
+         */
+        get: operations["vat_period_sources_api_v1_reports_vat_sources__period_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/vat201/periods": {
         parameters: {
             query?: never;
@@ -5232,6 +5306,16 @@ export interface components {
         };
         /** AgedLine */
         AgedLine: {
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /**
+             * Contact Id
+             * Format: uuid
+             */
+            contact_id: string;
             /** Document Number */
             document_number: string;
             /** Contact Name */
@@ -6230,6 +6314,26 @@ export interface components {
              */
             created_at: string;
         };
+        /** BooksLedger */
+        BooksLedger: {
+            /** Accounts */
+            accounts: components["schemas"]["LedgerAccount"][];
+            profit: components["schemas"]["BooksProfit"];
+            /** Months */
+            months: components["schemas"]["BooksMonth"][];
+        };
+        /** BooksMonth */
+        BooksMonth: {
+            /**
+             * Month
+             * Format: date
+             */
+            month: string;
+            /** Sales */
+            sales: string;
+            /** Net Profit */
+            net_profit: string | null;
+        };
         /** BooksPeriodCreate */
         BooksPeriodCreate: {
             /**
@@ -6288,6 +6392,21 @@ export interface components {
          * @enum {string}
          */
         BooksPeriodStatus: "open" | "locked";
+        /** BooksProfit */
+        BooksProfit: {
+            /** Income */
+            income: components["schemas"]["ProfitLossLine"][];
+            /** Sales */
+            sales: string;
+            /** Cost Of Sales */
+            cost_of_sales: components["schemas"]["ProfitLossLine"][] | null;
+            /** Operating Expenses */
+            operating_expenses: components["schemas"]["ProfitLossLine"][] | null;
+            /** Gross Profit */
+            gross_profit: string | null;
+            /** Net Profit */
+            net_profit: string | null;
+        };
         /** CashSummaryAccount */
         CashSummaryAccount: {
             /** Code */
@@ -8681,6 +8800,52 @@ export interface components {
          * @enum {string}
          */
         LaybyStatus: "open" | "ready" | "completed" | "cancelled";
+        /** LedgerAccount */
+        LedgerAccount: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            type: components["schemas"]["AccountType"];
+            /** Is Bank */
+            is_bank: boolean;
+            /** Is Archived */
+            is_archived: boolean;
+            /** Is System */
+            is_system: boolean;
+            tax_treatment: components["schemas"]["TaxTreatment"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Opening */
+            opening: string | null;
+            /** Movement */
+            movement: string | null;
+            /** Closing */
+            closing: string | null;
+            /** Debit */
+            debit: string | null;
+            /** Credit */
+            credit: string | null;
+            /** Active */
+            active: boolean;
+            /** Month Ends */
+            month_ends: string[];
+            /** Clearing Since */
+            clearing_since: string | null;
+        };
         /** LocationBinResponse */
         LocationBinResponse: {
             /**
@@ -9762,6 +9927,15 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** PreLockSummary */
+        PreLockSummary: {
+            /** Late Count */
+            late_count: number;
+            /** Late Journals */
+            late_journals: string[];
+            /** Banks */
+            banks: components["schemas"]["ReconciliationProgress"][];
+        };
         /** PriceListCreate */
         PriceListCreate: {
             /** Name */
@@ -10508,6 +10682,19 @@ export interface components {
             /** Bin Id */
             bin_id?: string | null;
         };
+        /** ReconciliationProgress */
+        ReconciliationProgress: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /** Last Imported */
+            last_imported: string | null;
+            /** First Unmatched */
+            first_unmatched: string | null;
+            /** Matched Through */
+            matched_through: string | null;
+        };
         /** ReorderDraftPoCreate */
         ReorderDraftPoCreate: {
             /** Sku Ids */
@@ -11212,6 +11399,8 @@ export interface components {
         };
         /** SettingsResponse */
         SettingsResponse: {
+            /** Financial Year Start Month */
+            financial_year_start_month: number;
             /** Vat Rate */
             vat_rate: string;
             /** Vat Percent */
@@ -11296,6 +11485,8 @@ export interface components {
         };
         /** SettingsUpdate */
         SettingsUpdate: {
+            /** Financial Year Start Month */
+            financial_year_start_month?: number | null;
             /** Label Width Mm */
             label_width_mm?: number | null;
             /** Label Height Mm */
@@ -14093,6 +14284,11 @@ export interface components {
             updated_at: string;
             draft: components["schemas"]["Vat201Draft"];
         };
+        /**
+         * Vat201PeriodEventAction
+         * @enum {string}
+         */
+        Vat201PeriodEventAction: "lock" | "reopen";
         /** Vat201PeriodLock */
         Vat201PeriodLock: {
             /**
@@ -14146,6 +14342,54 @@ export interface components {
          * @enum {string}
          */
         Vat201PeriodStatus: "draft" | "due" | "locked";
+        /** VatDocument */
+        VatDocument: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string;
+            /** Credit */
+            credit: boolean;
+            /** Party */
+            party: string;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Amount Ex */
+            amount_ex: string;
+            /** Vat */
+            vat: string;
+        };
+        /** VatHistoryItem */
+        VatHistoryItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            action: components["schemas"]["Vat201PeriodEventAction"];
+            /** Actor */
+            actor: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Reason */
+            reason: string | null;
+        };
+        /** VatSources */
+        VatSources: {
+            /** Documents */
+            documents: components["schemas"]["VatDocument"][];
+            /** Events */
+            events: components["schemas"]["VatHistoryItem"][];
+        };
         /** WorkspaceBlocked */
         WorkspaceBlocked: {
             /**
@@ -23726,6 +23970,39 @@ export interface operations {
             };
         };
     };
+    lock_books_through_api_v1_books_periods_lock_through_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BooksPeriodCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BooksPeriodResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_books_period_api_v1_books_periods__period_id__get: {
         parameters: {
             query?: never;
@@ -25271,6 +25548,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    books_ledger_api_v1_reports_ledger_get: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BooksLedger"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    books_pre_lock_api_v1_reports_pre_lock_get: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreLockSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    vat_period_sources_api_v1_reports_vat_sources__period_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                period_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VatSources"];
                 };
             };
             /** @description Validation Error */

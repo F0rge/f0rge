@@ -6,7 +6,11 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database import get_db
+from app.services.books_reports import BooksReports
+from app.schemas.books import BooksLedger, PreLockSummary, VatSources
 from app.shop_dates import shop_today
 from app.dependencies.auth import (
     get_current_user_id,
@@ -396,3 +400,38 @@ async def cash_summary_csv(
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def get_books_reports(db: AsyncSession = Depends(get_db)) -> BooksReports:
+    return BooksReports(db)
+
+
+@reports_router.get("/ledger")
+async def books_ledger(
+    start: datetime.date = Query(alias="from"),
+    end: datetime.date = Query(alias="to"),
+    viewer: uuid.UUID = Depends(get_current_user_id),
+    reports: BooksReports = Depends(get_books_reports),
+) -> BooksLedger:
+    """Period balances, cash flows, profit and twelve month history. Use the same range query for comparisons."""
+    return await reports.ledger(start, end, viewer)
+
+
+@reports_router.get("/pre-lock")
+async def books_pre_lock(
+    start: datetime.date = Query(alias="from"),
+    end: datetime.date = Query(alias="to"),
+    viewer: uuid.UUID = Depends(get_current_user_id),
+    reports: BooksReports = Depends(get_books_reports),
+) -> PreLockSummary:
+    return await reports.pre_lock(start, end, viewer)
+
+
+@reports_router.get("/vat-sources/{period_id}")
+async def vat_period_sources(
+    period_id: uuid.UUID,
+    _: uuid.UUID = Depends(get_current_user_id),
+    reports: BooksReports = Depends(get_books_reports),
+) -> VatSources:
+    """Live invoice and credit note detail, and recorded VAT period events."""
+    return await reports.vat_sources(period_id)

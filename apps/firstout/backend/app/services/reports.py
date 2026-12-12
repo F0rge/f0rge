@@ -15,7 +15,7 @@ from app.crud.account import AccountCRUD
 from app.crud.purchase_order import PurchaseOrderCRUD
 from app.crud.team_settings import TeamSettingsCRUD
 from app.crud.user import TeamCRUD
-from app.models.account import AccountType
+from app.models.account import Account, AccountType
 from app.models.bill import Bill, BillApprovalStatus
 from app.models.credit_note import CreditNote
 from app.models.customer import Customer
@@ -150,6 +150,8 @@ class ReportsService:
             bucket_totals[bucket] += balance
             lines.append(
                 AgedLine(
+                    document_id=invoice.id,
+                    contact_id=invoice.customer_id,
                     document_number=invoice.invoice_number,
                     contact_name=customer_name,
                     issue_date=invoice.issue_date,
@@ -194,6 +196,8 @@ class ReportsService:
             bucket_totals[bucket] += balance
             lines.append(
                 AgedLine(
+                    document_id=bill.id,
+                    contact_id=bill.supplier_id,
                     document_number=bill.bill_number,
                     contact_name=supplier_name,
                     issue_date=bill.issue_date,
@@ -218,6 +222,15 @@ class ReportsService:
         balances = await self.account_crud.get_balances(from_date=from_date, as_of=to_date)
         accounts = await self.account_crud.list_all()
 
+        return self.project_profit_loss(accounts, balances, from_date, to_date)
+
+    @staticmethod
+    def project_profit_loss(
+        accounts: list[Account],
+        balances: dict[uuid.UUID, Decimal],
+        from_date: datetime.date,
+        to_date: datetime.date,
+    ) -> ProfitLossReport:
         income_lines: list[ProfitLossLine] = []
         expense_lines: list[ProfitLossLine] = []
         total_income = Decimal(0)

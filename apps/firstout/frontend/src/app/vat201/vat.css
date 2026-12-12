@@ -1,0 +1,64 @@
+.period-timeline {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(5.3rem, 1fr));
+  min-width: 65rem;
+  gap: 0.25rem;
+  padding-bottom: 0.5rem;
+}
+.period-timeline button {
+  font: inherit;
+  text-align: left;
+  background: var(--cds-layer-01);
+  color: inherit;
+  border: 0;
+  border-bottom: 2px solid var(--cds-border-strong-01);
+  padding: 0.7rem 0.45rem;
+  cursor: pointer;
+}
+.period-timeline button.open {
+  border-color: var(--cds-support-success);
+}
+.period-timeline button[aria-pressed="true"] {
+  background: var(--cds-layer-selected-01);
+  box-shadow: inset 0 0 0 2px var(--cds-link-primary);
+}
+.period-timeline button:hover {
+  background: var(--cds-layer-hover-01);
+}
+.period-timeline strong {
+  font-weight: 600;
+}
+.period-timeline span {
+  font-size: 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: 0.35rem;
+}
+.period-timeline .vat-bracket {
+  background: white;
+  border: 1px solid var(--cds-border-strong-01);
+  border-top: 0;
+  text-align: center;
+  padding: 0.5rem;
+}
+.period-timeline .vat-bracket span {
+  justify-content: center;
+}
+.vat-worksheet input {
+  text-align: right;
+  background: transparent;
+  padding: 0.35rem;
+  min-width: 0;
+}
+.vat-worksheet td {
+  padding: 0;
+}
+.vat-worksheet .cds--form-item {
+  min-width: 0;
+}
+.book-card summary {
+  cursor: pointer;
+  padding-block: 0.5rem;
+  font-weight: 600;
+}

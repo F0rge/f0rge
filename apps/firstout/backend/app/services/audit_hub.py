@@ -99,7 +99,7 @@ class AuditHubService:
                 ),
                 (
                     (event.action_name == "journals_create_draft") & document_id.is_not(None),
-                    func.concat("/journals?record=", document_id),
+                    func.concat("/ledger?record=", document_id),
                 ),
             )
             action_label = case(

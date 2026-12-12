@@ -16,6 +16,8 @@ archive_proforma
 archive_supplier
 balance_sheet
 bill_summary
+books_ledger
+books_pre_lock
 cancel_adjustment
 cancel_delivery
 cancel_layby
@@ -181,6 +183,7 @@ list_unmatched_counts
 list_unmatched_lines
 load_delivery
 lock_books_period
+lock_books_through
 lock_period
 lookup_stocktake_line
 mark_on_water
@@ -251,5 +254,6 @@ update_supplier
 upsert_category_map
 upsert_price_list_item
 vat201_draft
+vat_period_sources
 void_journal
 void_payment

@@ -21,12 +21,16 @@ export interface SearchGroup {
   options: { option: SearchOption; index: number }[];
 }
 
-/** Groups in display order (Administration destinations, only passed on Admin pages, then SKUs), each option carrying its index in the flat list. */
-export function searchGroups(results: SearchResponse | undefined, admin: readonly AdminHit[]): { groups: SearchGroup[]; options: SearchOption[] } {
+/** Groups in display order (Administration, Books and matching business records), each option carrying its index in the flat list. */
+export function searchGroups(results: SearchResponse | undefined, admin: readonly AdminHit[], books: readonly AdminHit[] = []): { groups: SearchGroup[]; options: SearchOption[] } {
   const raw: { label: string; options: SearchOption[] }[] = [
     {
       label: "Administration",
       options: admin.map((hit) => ({ kind: "link", key: "admin:" + hit.href, href: hit.href, label: hit.label, meta: hit.description })),
+    },
+    {
+      label: "Books",
+      options: books.map((hit) => ({ kind: "link", key: "books:" + hit.href, href: hit.href, label: hit.label, meta: hit.description })),
     },
     {
       label: "SKUs",

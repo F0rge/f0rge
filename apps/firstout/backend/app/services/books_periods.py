@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import calendar
 import datetime
 import uuid
 
+from sqlalchemy import select
+from f0rge_db.organisation import tenant_id_ctx
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -67,6 +70,63 @@ class BooksPeriodService:
             period.locked_at = locked_at
             period.locked_by_user_id = user_id
         return self._to_response(period)
+
+    async def lock_through(
+        self, data: BooksPeriodCreate, user_id: uuid.UUID
+    ) -> list[BooksPeriodResponse]:
+        """Close a confirmed range atomically, retaining any existing period boundaries."""
+        start, end = data.period_from, data.period_to
+        self._validate_range(start, end)
+        if (
+            start.day != 1
+            or end.day != calendar.monthrange(end.year, end.month)[1]
+            or (end - start).days > 365
+        ):
+            raise ValidationError("Choose up to twelve complete months")
+        now = datetime.datetime.utcnow()
+        locked = []
+        try:
+            async with unit_of_work(self.db):
+                existing = await self.db.scalars(
+                    select(BooksPeriod)
+                    .where(
+                        BooksPeriod.team_id == tenant_id_ctx.get(),
+                        BooksPeriod.period_from <= end,
+                        BooksPeriod.period_to >= start,
+                    )
+                    .order_by(BooksPeriod.period_from)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                periods = list(existing)
+                if any(p.period_from < start or p.period_to > end for p in periods):
+                    raise ConflictError(
+                        "An existing books period crosses the selected dates. Choose a range that includes the whole period."
+                    )
+                cursor = start
+                while cursor <= end:
+                    if periods and periods[0].period_from == cursor:
+                        period = periods.pop(0)
+                    else:
+                        stop = cursor.replace(day=calendar.monthrange(cursor.year, cursor.month)[1])
+                        if periods:
+                            stop = min(stop, periods[0].period_from - datetime.timedelta(days=1))
+                        if stop < cursor:
+                            raise ConflictError("Books periods overlap")
+                        period = BooksPeriod(period_from=cursor, period_to=stop)
+                        self.db.add(period)
+                    if period.status != BooksPeriodStatus.LOCKED:
+                        period.status = BooksPeriodStatus.LOCKED
+                        period.locked_at = now
+                        period.locked_by_user_id = user_id
+                    locked.append(period)
+                    if period.period_to == end:
+                        break
+                    cursor = period.period_to + datetime.timedelta(days=1)
+                await self.db.flush()
+        except IntegrityError as exc:
+            raise ConflictError("Books period overlaps an existing period") from exc
+        return [self._to_response(p) for p in locked]
 
     async def reopen(
         self, period_id: uuid.UUID, user_id: uuid.UUID, data: BooksPeriodReopen

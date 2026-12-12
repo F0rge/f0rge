@@ -2,7 +2,8 @@
 
 import { Search, SkeletonText, Tag, Theme } from "@carbon/react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { booksHref } from "@/lib/books-period";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
@@ -106,7 +107,15 @@ export function HeaderSearch({ className, administrationUser }: HeaderSearchProp
   const searchError = current && search.error ? search.error.message || "Search failed." : undefined;
   const panelOpen = open && !!term;
 
-  const { groups, options } = searchGroups(results, searchAdminDestinations(term, administrationUser));
+  const params = useSearchParams();
+  const books = [
+    {href:"/books",label:"Books overview",description:"Sales and balances"},
+    {href:"/ledger",label:"Ledger",description:"Journals and chart of accounts"},
+    {href:"/statements",label:"Statements",description:"Books reports, profit and loss, balance sheet, trial balance, aged AR and AP, cash"},
+    {href:"/vat201",label:"VAT and periods",description:"VAT201 and books periods"},
+  ].filter(hit => term.length >= 2 && (hit.label+" "+hit.description).toLowerCase().includes(term.toLowerCase()))
+    .map(hit => ({...hit, href:booksHref(hit.href,params)}));
+  const { groups, options } = searchGroups(results, searchAdminDestinations(term, administrationUser), books);
   const index = options.length ? Math.min(Math.max(highlight, 0), options.length - 1) : -1;
   const active: SearchOption | undefined = options[index];
 

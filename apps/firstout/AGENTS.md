@@ -587,8 +587,10 @@ Endpoints (all under `/api/v1`, authenticated staff):
 - **Bills:** `GET/POST /bills`, `GET /bills/{id}`, `POST/GET /bills/{id}/attachment` — foreign factory bills: no SA VAT; Dr Inventory, Cr AP. FX user-entered (`fx_to_zar` when currency ≠ ZAR). Attachment GET streams bytes via `serve_stored_pdf` (same-origin; no S3 302).
 - **Payments:** `GET/POST /payments`, `GET /payments/{id}/pdf` — `direction: in` (invoice, ZAR) or `out` (bill, foreign FX). Response includes `fx_gain_loss_zar` (positive = gain, negative = loss). An `in` payment or bank-import allocation is refused once the invoice's `balance` is ≤ 0: a fully credited invoice names its credit note, any other says "Invoice is already fully paid".
 - **Journals:** `GET/POST /journals`, `GET /journals/{id}`, `POST /journals/{id}/post`, `POST /journals/{id}/void` — drafts excluded from CoA/P&L; void posts a reversing journal and keeps the original. Mutate: `books.mutate`.
-- **Journal CSV (SimplePay):** `POST /journal-imports/preview` and `/commit` (multipart `file`); source `import:simplepay`; same-month 409. UI on `/journals`.
+- **Journal CSV (SimplePay):** `POST /journal-imports/preview` and `/commit` (multipart `file`); source `import:simplepay`; same-month 409. UI on `/ledger` under Import payroll CSV.
 - **Books history:** append-only `GET /books-events?document_type=&document_id=` (`invoice` | `bill` | `payment` | `journal`). Journal post + void = two rows on the original id. No PATCH/DELETE.
+- **Books screens.** The date range and comparison travel in the URL. The team setting `financial_year_start_month` defaults to 3 (March). `GET /reports/ledger?from=&to=` gives account movements and balances, the monthly series and profit and loss. It applies the journal visibility scope and omits stock cost and profit figures without `stock.cost.view`. The screens also withhold the full balance sheet and trial balance in that case. Existing aggregate API access stays unchanged.
+- **Period checks.** `GET /reports/pre-lock?from=&to=` shows late postings and how far imported bank lines are matched. `GET /reports/vat-sources/{period_id}` returns live documents and VAT events. Locked VAT snapshots preserve totals only. `POST /books-periods/lock-through` (`books.mutate`) locks up to twelve complete months atomically and refuses a range that cuts across an existing period.
 - **Books periods (wave 2):** `GET/POST /api/v1/books-periods`, `GET /{id}`, `POST /{id}/lock` (`books.mutate`), `POST /{id}/reopen` (`users.manage` + reason). Independent of VAT201 — no snapshot sync. VAT201 lock may opt in (`lock_books: true`) to lock a matching books period in the same transaction; reopening VAT201 does not unlock books. Locked period covering a date blocks GL posting (invoice, bill, payment, journal, credit note, till sale, layby complete) and stock movement posting (PO receive, transfer dispatch, transfer receive) with 409 `"Books period is locked for this date"`. Does **not** lock PO land, stocktake, or adjustments. `users.manage` is not a bypass.
 - **Audit hub (wave 2):** `GET /api/v1/audit/events?limit=&offset=` merges books + optional cost rows (newest first). Cost rows only when caller has `stock.cost.view` (omitted silently otherwise). **Skips VAT201 events** in v1. Per-document `GET /books-events` unchanged.
 
@@ -686,7 +688,7 @@ Superdesign canvas (try-first; record credits failure in PR if CLI blocks): [Fir
 - **UI:** IBM Carbon only — never `@f0rge/ui`, Tailwind, shadcn, or Mantine in this app.
 - **Chrome:** Carbon UIShell; content `g10`; SideNav dark via `Theme g100`; main offset `.firstout-main` **16rem expanded / 3rem collapsed** (`data-nav-expanded`).
 - **Stub pages:** none remaining (Deliveries and Reorder shipped in V2-S11 / V2-S12).
-- **Sidebar:** Home and Till (links), then the groups Sell, Products, Buy, Warehouse, Stock, Books and Reports, then Admin (one link into the Administration shell). Which groups and pages each person sees is decided from their permission keys, never the role name, by one typed table, `NAV_GROUPS` in `frontend/src/lib/nav.ts`: each page has a rule (`everyone`; `actions`, keys that let them work there; `lookup`, keys for which looking things up there is part of the job). A `lookup` match on a page that also has `actions` shows a quiet "view" tag; a group with no visible pages disappears. **Presentation only:** it changes no permission check, and every page stays reachable by URL, header search and in-page links. A new workspace page must be added to `NAV_GROUPS` (breadcrumbs and the expanded group derive from it). Reports has three entries, `/reports?section=sales|stock|books`; each shows only that section's tabs (no or an unknown `section` shows all thirteen; the selected tab is kept in `?tab=`).
+- **Sidebar:** Home and Till (links), then the groups Sell, Products, Buy, Warehouse, Stock, Books and Reports, then Admin (one link into the Administration shell). Which groups and pages each person sees is decided from their permission keys, never the role name, by one typed table, `NAV_GROUPS` in `frontend/src/lib/nav.ts`: each page has a rule (`everyone`; `actions`, keys that let them work there; `lookup`, keys for which looking things up there is part of the job). A `lookup` match on a page that also has `actions` shows a quiet "view" tag; a group with no visible pages disappears. **Presentation only:** it changes no permission check, and every page stays reachable by URL, header search and in-page links. A new workspace page must be added to `NAV_GROUPS` (breadcrumbs and the expanded group derive from it). Reports keeps Sales and Stock under `/reports?section=sales|stock`. Books reports live under `/statements?tab=`. Old Books report links, `/journals` and `/books-periods` redirect with their queries intact.
 - **Administration shell:** Organisation, Settings and its tabs, people and roles, Locations (`/locations`), Settings → Location defaults (`/settings?tab=locations`, the tab formerly called "Locations"), Categories, Materials, MCP tokens, Activity (Audit log; was "Activity & data"), Data (Import at `/import`, Archive at `/history`), My profile. Its navigation shows a page when the existing `canOpenAdminDestination` gate allows it **and** the page's own rule matches; header search still uses only the gate. The sidebar's Admin link opens the first page that person sees from a fixed order (Organisation, Team members, Settings directory, Locations, Categories, Audit log, Archive, Import), else My profile. To add an Administration page: an entry with its rule in `ADMIN_DESTINATIONS` (or `SETTINGS_SECTIONS` for a Settings tab) and a place in `ADMIN_NAV_GROUPS`, both in `frontend/src/lib/admin-navigation.ts`, and its icon in the `icons` map in `frontend/src/components/administration.tsx`. A path listed in `ADMIN_DESTINATIONS` renders inside the Administration shell (`isAdminPath`).
 
 V1 routes (stock, till, books, reports, VAT201, etc.) remain live. V2-S7 home hub KPIs and needs-attention / recent-movements tables ship on `/` via `GET /home`.
@@ -710,8 +712,10 @@ Nav hrefs are not always the API prefix. When debugging network tabs:
 | `/settings/categories` | `/categories` (unmapped rows link to `/ledger?posting=1`) |
 | `/settings/materials` | `/materials` |
 | `/price-lists` | `/price-lists` |
-| `/ledger` | `/accounts`, `/category-maps` |
-| `/journals` | `/record-workspaces/journals/query`, `/journals`, `/journal-imports`, `/books-events` |
+| `/books` | `/reports/ledger`, `/reports/pre-lock`, aged reports, `/category-maps` |
+| `/ledger` | `/reports/ledger`, `/accounts`, `/category-maps`, `/record-workspaces/journals/query`, `/journals`, `/journal-imports`, `/books-events` |
+| `/ledger/journals/new` | `/accounts/options`, `/journals`, `/books-periods`, `/settings` |
+| `/statements` | Books reports under `/reports`, including `/reports/ledger` |
 | `/invoices` | `/invoices`, `/books-events` |
 | `/repeating-invoices` | `/repeating-invoices` |
 | `/bills` | `/bills`, `/books-events` |
@@ -729,8 +733,8 @@ Nav hrefs are not always the API prefix. When debugging network tabs:
 | `/orders/[id]` | `/orders/{id}` |
 | `/trade/login`, `/trade/catalogue` | `/portal` |
 | `/wms` | `/receive`, `/stocktakes`, `/transfers`, `/picks`, `/deliveries` |
-| `/reports`, `/reports?section=sales\|stock\|books` | `/reports` (a section shows only its tabs) |
-| `/vat201` | `/vat201/periods` (range preview still `GET /reports/vat201`) |
+| `/reports`, `/reports?section=sales\|stock` | `/reports` (a section shows only its tabs) |
+| `/vat201` | `/vat201/periods`, `/books-periods`, `/reports/vat-sources/{period_id}`, `/reports/pre-lock` |
 | `/stocktakes` | `/stocktakes` |
 | `/adjustments` | `/adjustments` |
 | `/import` | `/imports` |

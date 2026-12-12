@@ -7,7 +7,10 @@ import { SupplierLeadTimesTable } from "@/components/lead-times-report";
 import type { AgedReport, JournalReport, StockValuationLine, SupplierLeadTimeRow } from "@/lib/api";
 import { localIsoDate } from "@/lib/dates";
 import { createQueryClient } from "@/lib/query-client";
-import ReportsPage from "./page";
+import StatementsPage from "../statements/page";
+import {booksPeriod} from "@/lib/books-period";
+import {workspaceIdentity} from "@/lib/record-workspace";
+import type {AuthUser} from "@/lib/api";
 import { JournalsReportTable, StockValuationTable, journalReportRows } from "./report-tables";
 
 const url = vi.hoisted(() => ({ search: "" }));
@@ -15,7 +18,7 @@ const user = vi.hoisted(() => ({
   id: "u", role: "owner", display_name: "Owner", team: { id: "t", name: "Team" }, permissions: [],
 }));
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/reports",
+  usePathname: () => "/statements",
   useRouter: () => ({ push() {}, replace() {} }),
   useSearchParams: () => new URLSearchParams(url.search),
 }));
@@ -106,8 +109,25 @@ describe("report tables", () => {
   });
 });
 
-describe("reports page", () => {
+describe("statements page", () => {
   beforeEach(() => { url.search = "section=books&tab=aged-ar&aged-ar.size=10"; });
+
+  it("renders sales alone when stock costs are withheld", () => {
+    url.search = "tab=profit-loss&compare=none";
+    const client = createQueryClient();
+    const range = booksPeriod(new URLSearchParams(url.search),localIsoDate(),3,[]).range;
+    client.setQueryData(["books-ledger", workspaceIdentity(user as unknown as AuthUser), range], {
+      profit: {
+        sales:"495.00", income:[{code:"4010",name:"Chairs",amount_zar:"495.00"}],
+        gross_profit:null, net_profit:null, cost_of_sales:null, operating_expenses:null,
+      },
+    });
+    const output=text(render(StatementsPage,{},client));
+    expect(output).toContain("4010 Chairs");
+    expect(output).not.toMatch(/gross profit|net profit|margin|cost of sales|stock at cost/i);
+    url.search="tab=trial-balance";
+    expect(text(render(StatementsPage,{},client))).toContain("Stock cost access required");
+  });
 
   it("shows the report's total above the paged table and only the open report", () => {
     const report: AgedReport = {
@@ -115,14 +135,14 @@ describe("reports page", () => {
       total_zar: "1500.00",
       buckets: [],
       lines: Array.from({ length: 12 }, (_, index) => ({
-        document_number: `INV-${String(index).padStart(2, "0")}`, contact_name: index % 2 ? "Ada" : "Grace",
+        document_id:String(index),contact_id:String(index%2),document_number: `INV-${String(index).padStart(2, "0")}`, contact_name: index % 2 ? "Ada" : "Grace",
         issue_date: "2026-10-01", balance_zar: "125.00", days_outstanding: index, bucket: index > 5 ? "1-30" : "current",
       })),
     };
     const client = createQueryClient();
     client.setQueryDefaults(["reports"], { staleTime: Infinity });
-    client.setQueryData(["reports", "aged-ar", { onDate: localIsoDate() }, null], { agedAr: report });
-    const html = render(ReportsPage, {}, client);
+    client.setQueryData(["reports", "aged-ar", { onDate: localIsoDate() }, workspaceIdentity(user as unknown as AuthUser)], report);
+    const html = render(StatementsPage, {}, client);
     expect(text(html)).toContain("Total outstanding: R 1 500.00");
     expect(html).toMatch(/aria-live="polite">12 invoices/);
     // Oldest first, one page of ten.

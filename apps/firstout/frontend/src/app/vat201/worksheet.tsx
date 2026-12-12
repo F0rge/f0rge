@@ -1,0 +1,257 @@
+import { Fragment, useState, type ClipboardEvent } from "react";
+import { Button, Checkbox, InlineNotification, Tag, TextInput } from "@carbon/react";
+import { ChevronRight, ChevronDown } from "@carbon/icons-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
+import { currentForWrite, getCurrentQueryData } from "@/lib/query-client";
+import { useAuth } from "@/lib/auth";
+import {
+  can,
+  canMutateBooks,
+  apiFetch,
+  downloadVat201PeriodCsv,
+  downloadVat201PeriodPdf,
+  getVat201Period,
+  lockVat201Period,
+  formatZarAmount,
+  type Vat201Period,
+} from "@/lib/api";
+import { monthLabel, rangeLabel } from "@/lib/books-period";
+import { formatDate } from "@/lib/dates";
+import { formatZarCents } from "@/lib/money";
+import type { Sources, Period } from "../books/period-bar";
+import { Reopen, usePeriodChange } from "./controls";
+import { CreditNotesTable } from "../credit-notes/table";
+import { History } from "./history";
+const WORKSHEET_ROWS = [
+  { key: "standard_rated_supplies_ex_vat", label: "Net invoiced sales (excl. VAT)" },
+  { key: "output_tax", label: "Output VAT on net invoiced sales" },
+  { key: "input_tax", label: "Input VAT in this worksheet" },
+  { key: "net_vat_payable", label: "Worksheet VAT balance" },
+] as const;
+/** Copy the full field as a plain decimal without display formatting. */
+function draftAmount(value: string) {
+  return {
+    value: formatZarAmount(value),
+    onCopy(event: ClipboardEvent<HTMLInputElement>) {
+      const field = event.currentTarget;
+      if (field.selectionStart !== 0 || field.selectionEnd !== field.value.length) return;
+      event.clipboardData.setData("text/plain", value);
+      event.preventDefault();
+    },
+  };
+}
+function Documents({ documents, locked }: { documents: Sources["documents"]; locked: boolean }) {
+  return (
+    <div className="book-stack">
+      {locked && (
+        <p>
+          These are the live documents for these dates. The locked worksheet stores totals only. Documents may
+          have changed since locking.
+        </p>
+      )}
+      {documents.length === 0 ? (
+        <p>No documents for these dates.</p>
+      ) : (
+        documents.map((d) => (
+          <div key={d.id} className="book-between">
+            <a
+              href={
+                d.credit
+                  ? "/credit-notes?" + CreditNotesTable.search("", { q: d.number })
+                  : "/invoices/" + d.id
+              }
+            >
+              {d.number} · {d.party} · {formatDate(d.date)}
+            </a>
+            <span>
+              {formatZarCents(d.amount_ex)} excl. VAT · VAT {formatZarCents(d.vat)}
+            </span>
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
+export function Worksheet({ p, period }: { p: Period; period: Vat201Period }) {
+  const { user } = useAuth();
+  const client = useQueryClient();
+  const { confirm, confirmation } = useActionConfirmation();
+  const changed = usePeriodChange();
+  const [includeBooks, setIncludeBooks] = useState(false),
+    [expanded, setExpanded] = useState(""),
+    [notice, setNotice] = useState("");
+  const { id } = period;
+  const details = useQuery({
+    queryKey: ["vat201-detail", p.identity, id],
+    queryFn: () => getVat201Period(id),
+  });
+  const sources = useQuery({
+    queryKey: ["vat-sources", p.identity, id],
+    queryFn: () => apiFetch<Sources>("/reports/vat-sources/" + id),
+  });
+  const current = details.data;
+  if (!current) return <p>{details.error?.message ?? "Loading worksheet…"}</p>;
+  const { draft } = current,
+    locked = current.status === "locked";
+  const range = { from: current.period_from, to: current.period_to };
+  const months = monthLabel(range.from) + " and " + monthLabel(range.to);
+  async function doAction(action: () => Promise<void>, message = "") {
+    setNotice("");
+    try {
+      await action();
+      setNotice(message);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "Could not complete the action.");
+    }
+  }
+  return (
+    <section className="book-card book-stack">
+      {confirmation}
+      <h2>
+        VAT201 worksheet · {rangeLabel(range)}{" "}
+        <Tag type={locked ? "gray" : current.status === "due" ? "red" : "blue"}>
+          {locked ? "Locked" : current.status === "due" ? "Due" : "Draft"}
+        </Tag>
+      </h2>
+      <InlineNotification
+        kind="warning"
+        lowContrast
+        title="Worksheet only"
+        subtitle="Reconcile these totals before completing your return in SARS eFiling."
+        hideCloseButton
+      />
+      <div className="book-between">
+        <span>
+          {draft.vendor_name} · VAT number {draft.vendor_vat_number}
+        </span>
+        <span>
+          {draft.invoice_count} invoices · {draft.credit_note_count} credit notes
+        </span>
+      </div>
+      <table className="book-sheet vat-worksheet">
+        <thead>
+          <tr>
+            <th>Description</th>
+            <th>Amount (ZAR)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {WORKSHEET_ROWS.map(({ key, label }) => (
+            <Fragment key={key}>
+              <tr className={key === "net_vat_payable" ? "book-total" : ""}>
+                <th>
+                  <button
+                    className="book-toggle"
+                    aria-expanded={expanded === key}
+                    onClick={() => setExpanded(expanded === key ? "" : key)}
+                  >
+                    {expanded === key ? <ChevronDown /> : <ChevronRight />}
+                    {label}
+                  </button>
+                </th>
+                <td>
+                  <TextInput id={key} labelText={label} hideLabel {...draftAmount(draft[key])} readOnly />
+                </td>
+              </tr>
+              {expanded === key && (
+                <tr>
+                  <td colSpan={2}>
+                    {key === "input_tax" ? (
+                      "This worksheet does not include purchases."
+                    ) : sources.data ? (
+                      <Documents documents={sources.data.documents} locked={locked} />
+                    ) : (
+                      (sources.error?.message ?? "Loading documents…")
+                    )}
+                  </td>
+                </tr>
+              )}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+      <div className="book-row">
+        <Button
+          size="sm"
+          kind="tertiary"
+          onClick={() =>
+            void doAction(
+              () =>
+                navigator.clipboard.writeText(
+                  WORKSHEET_ROWS.map((r) => r.label + "\t" + draft[r.key]).join("\n"),
+                ),
+              "Figures copied",
+            )
+          }
+        >
+          Copy figures
+        </Button>
+        <Button size="sm" kind="secondary" onClick={() => void doAction(() => downloadVat201PeriodCsv(id))}>
+          Download CSV
+        </Button>
+        <Button size="sm" kind="secondary" onClick={() => void doAction(() => downloadVat201PeriodPdf(id))}>
+          Download PDF
+        </Button>
+      </div>
+      {notice && <p role="status">{notice}</p>}
+      {locked
+        ? can(user, "users.manage") && (
+            <div>
+              <Reopen period={period} current={p.vatCurrent && currentForWrite(details)} range={range} vat />
+            </div>
+          )
+        : canMutateBooks(user) && (
+            <>
+              <Checkbox
+                id="lock-books"
+                labelText={"Also lock books for " + months}
+                checked={includeBooks}
+                onChange={(_, data) => setIncludeBooks(data.checked)}
+              />
+              <div>
+                <Button
+                  disabled={
+                    !p.vatCurrent || !currentForWrite(details) || period.updated_at !== current.updated_at
+                  }
+                  onClick={(e) =>
+                    confirm(e.currentTarget, {
+                      heading: "Lock VAT201 period?",
+                      description:
+                        "Save the VAT201 figures for " +
+                        rangeLabel(range) +
+                        " as a locked snapshot. " +
+                        (includeBooks ? "This also locks the matching books period. " : "") +
+                        "Only an administrator can reopen it.",
+                      primaryText: "Lock period",
+                      onSubmit: async () => {
+                        const latest = getCurrentQueryData<Vat201Period[]>(client, ["vat201-periods"])?.find(
+                          (v) => v.id === id,
+                        );
+                        if (
+                          !latest ||
+                          latest.status !== current.status ||
+                          latest.updated_at !== current.updated_at
+                        )
+                          throw new Error(
+                            "The VAT201 period is no longer current. Wait for it to reload and review it before locking.",
+                          );
+                        await lockVat201Period(id, { lock_books: includeBooks });
+                        await changed();
+                      },
+                    })
+                  }
+                >
+                  Lock VAT period
+                </Button>
+              </div>
+            </>
+          )}
+      {sources.data ? (
+        <History events={sources.data.events} />
+      ) : (
+        sources.error && <p role="alert">{sources.error.message}</p>
+      )}
+    </section>
+  );
+}

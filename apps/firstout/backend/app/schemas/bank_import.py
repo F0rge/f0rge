@@ -189,6 +189,8 @@ class AgedBucket(BaseModel):
 
 
 class AgedLine(BaseModel):
+    document_id: uuid.UUID
+    contact_id: uuid.UUID
     document_number: str
     contact_name: str
     issue_date: datetime.date

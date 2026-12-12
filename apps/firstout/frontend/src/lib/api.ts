@@ -2512,6 +2512,7 @@ export function getSettings(): Promise<AppSettings> {
 
 
 export function updateSettings(payload: Partial<import("./label-settings").LabelSettings> & {
+  financial_year_start_month?: number;
   vat_rate?: string;
   home_currency?: string;
   always_prefer_warehouse?: boolean;

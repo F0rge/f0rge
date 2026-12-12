@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_revision": "089_merge_record_workspaces",
-  "target_revision": "126_staff_tabs",
+  "target_revision": "127_financial_year",
   "revisions": {
     "001_stub": {
       "sha256": "7483762ff30abeded02a2990580a74d21fba5f27f1707d410dd33da803858925",
@@ -509,6 +509,10 @@
     },
     "126_staff_tabs": {
       "sha256": "594d6ad67345837c682871b339251987c34a1ee65a9ed3640a5483415fba88ff",
+      "automatic": true
+    },
+    "127_financial_year": {
+      "sha256": "8fdbcd7d7d079c9694b0d4c80eed5a072836843dba75edf1335bdafc3f5a6b7b",
       "automatic": true
     }
   }
