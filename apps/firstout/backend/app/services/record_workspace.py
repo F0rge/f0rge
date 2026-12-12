@@ -204,7 +204,11 @@ class RecordWorkspaceService:
             and not await self.permissions.has_any(actor, CREDIT_OVERRIDE_KEYS)
         ):
             raise ForbiddenError("Credit fields require additional permission")
-        searched = searched_fields(definition.fields) if query.q.strip() else set()
+        searched = (
+            searched_fields(definition.fields, definition.searched_ids)
+            if query.q.strip()
+            else set()
+        )
         index_fields = requested_fields | searched
         if query.sort is None:
             index_fields.update(LABEL_FIELDS)
@@ -227,7 +231,12 @@ class RecordWorkspaceService:
                 candidates, requested_fields, catalogue
             )
         matching = filter_rows(
-            candidates, query, definition.fields, derived, ordered=report is not None
+            candidates,
+            query,
+            definition.fields,
+            derived,
+            ordered=report is not None,
+            searched_ids=definition.searched_ids,
         )
         page = matching[query.offset : query.offset + query.limit]
         token = None

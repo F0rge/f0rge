@@ -175,14 +175,16 @@ def matches(value, condition: WorkspaceFilter, fields: dict[str, str]) -> bool:
     return left <= right
 
 
-def searched_fields(fields: dict[str, str]) -> set[str]:
+def searched_fields(fields: dict[str, str], searched_ids: frozenset[str] = frozenset()) -> set[str]:
     """The free-text search reads text fields, but not ids (``id`` or ``*_id``): a fragment of a
     hidden UUID is not a match. Ids stay filterable and sortable. The browser engine keeps the
-    same rule."""
+    same rule. ``searched_ids`` names the ids a resource shows and searches on purpose (the
+    audit log's record and operation ids, which its list endpoint also searched)."""
     return {
         field
         for field, kind in fields.items()
-        if kind == "text" and field != "id" and not field.endswith("_id")
+        if kind == "text"
+        and (field in searched_ids or (field != "id" and not field.endswith("_id")))
     }
 
 
@@ -193,12 +195,13 @@ def filter_rows(
     derived_values: Optional[dict[str, dict[uuid.UUID, Decimal]]] = None,
     *,
     ordered: bool = False,
+    searched_ids: frozenset[str] = frozenset(),
 ) -> list[WorkspaceRecord]:
     """Matching rows, sorted. ``ordered`` rows arrive in their list endpoint's order: rows that
     tie on the sort keep it (both directions), and without a sort it is the order. Other rows
     tie-break by id, so pages stay stable."""
     validate_filters(query, fields)
-    searched = searched_fields(fields)
+    searched = searched_fields(fields, searched_ids)
 
     def get_value(row: WorkspaceRecord, field: str):
         if derived_values is not None and field in derived_values:

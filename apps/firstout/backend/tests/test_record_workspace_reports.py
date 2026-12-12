@@ -658,7 +658,7 @@ async def test_search_does_not_read_hidden_ids(
     """A piece of a UUID in an ``id``/``*_id`` column is no match; ids stay filterable."""
     probed = 0
     for resource, definition in DEFINITIONS.items():
-        searched = searched_fields(definition.fields)
+        searched = searched_fields(definition.fields, definition.searched_ids)
         hidden = [
             f for f, kind in definition.fields.items() if kind == "text" and f not in searched
         ]
@@ -682,3 +682,16 @@ async def test_search_does_not_read_hidden_ids(
             filtered = await query(owner_client, resource, lifecycle="all", filters=[condition])
             assert filtered["total"] > 0, (resource, field)
     assert probed >= 20
+
+
+async def test_audit_search_still_finds_a_record_id(
+    owner_client: AsyncClient, reports: dict[str, uuid.UUID]
+) -> None:
+    """The audit log searches by record ID on purpose, as its list endpoint does."""
+    rows = (await query(owner_client, "audit-events", limit=100))["items"]
+    record_id = next(row["record_id"] for row in rows if row.get("record_id"))
+    page = await query(owner_client, "audit-events", q=record_id, limit=100)
+    assert page["total"] > 0
+    assert all(
+        record_id in (row.get("record_id") or "") + (row.get("href") or "") for row in page["items"]
+    )

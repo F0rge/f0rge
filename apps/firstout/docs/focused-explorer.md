@@ -230,7 +230,8 @@ during the first load).
 
 **Search.** Free-text search covers the text and enum fields except ids: a
 field named `id` or ending in `_id` stays filterable and sortable but is never
-searched, on the API and in the browser alike. On report resources, rows that
+searched, on the API and in the browser alike. A resource can name ids it
+searches on purpose (`searched_ids`; the audit log's record and operation ids). On report resources, rows that
 tie on the sort keep the endpoint's own order.
 
 **URL.** A table's query keys sit under its prefix, the `id` unless

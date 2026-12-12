@@ -55,6 +55,8 @@ class WorkspaceDefinition:
     permission: str
     archive_field: str = "is_archived"
     read_permission: str = ""
+    # Id fields the free-text search still reads (see searched_fields).
+    searched_ids: frozenset[str] = frozenset()
 
 
 COMMON = {"created_at": "date", "updated_at": "date"}
@@ -544,6 +546,8 @@ DEFINITIONS = {
         frozenset(),
         USERS_MANAGE,
         archive_field="",
+        # The audit page searches by record ID, as GET /audit/events?q= always has.
+        searched_ids=frozenset({"record_id", "operation_id"}),
     ),
     "stock-by-bin": WorkspaceDefinition(
         BinStock,
