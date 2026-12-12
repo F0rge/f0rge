@@ -66,5 +66,8 @@ class JournalResponse(BaseModel):
     credit_total_zar: Decimal
     lines: list[JournalLineResponse]
     created_at: datetime.datetime
+    # Set on the reversing entry a void posted: the journal it reverses.
+    reverses_id: Optional[uuid.UUID] = None
+    reverses_number: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)

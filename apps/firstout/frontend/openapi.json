@@ -27924,6 +27924,29 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "reverses_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reverses Id"
+          },
+          "reverses_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reverses Number"
           }
         },
         "type": "object",
@@ -27940,7 +27963,9 @@
           "debit_total_zar",
           "credit_total_zar",
           "lines",
-          "created_at"
+          "created_at",
+          "reverses_id",
+          "reverses_number"
         ],
         "title": "JournalResponse"
       },

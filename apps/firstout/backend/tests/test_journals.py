@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from tests.conftest import authenticate_as, create_test_staff
 from tests.test_purchase_orders import _relogin_owner
 
@@ -238,3 +240,30 @@ async def test_journals_with_stock_cost_need_cost_access_to_post_or_void(
     voided = await owner_client.post(f"/api/v1/journals/{stock_posted}/void")
     assert (posted.status_code, posted.json()["status"]) == (200, "posted")
     assert (voided.status_code, voided.json()["status"]) == (200, "voided")
+
+
+async def test_reversal_of_a_voided_journal_cannot_be_voided(owner_client: AsyncClient) -> None:
+    """Voiding the reversal would put the voided journal's money back while it reads Voided."""
+    accounts = await _account_ids(owner_client)
+    original = (await owner_client.post("/api/v1/journals", json=_manual_body(accounts))).json()
+    voided = await owner_client.post(f"/api/v1/journals/{original['id']}/void")
+    assert voided.status_code == 200, voided.text
+    reversal_id = voided.json()["voided_by_id"]
+    reversal = (await owner_client.get(f"/api/v1/journals/{reversal_id}")).json()
+    assert (reversal["reverses_id"], reversal["reverses_number"]) == (
+        original["id"],
+        original["journal_number"],
+    )
+
+    again = await owner_client.post(f"/api/v1/journals/{reversal_id}/void")
+    assert again.status_code == 400
+    assert again.json()["detail"] == (
+        f"{reversal['journal_number']} reverses {original['journal_number']} and cannot be "
+        f"reversed. To bring {original['journal_number']} back, copy it to a new journal."
+    )
+    balances = await _account_balances(owner_client)
+    assert Decimal(balances["5000"]) == 0
+    assert (await owner_client.get(f"/api/v1/journals/{reversal_id}")).json()["status"] == "posted"
+    assert (await owner_client.get(f"/api/v1/journals/{original['id']}")).json()[
+        "reverses_id"
+    ] is None

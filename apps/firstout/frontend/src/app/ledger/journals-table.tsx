@@ -162,7 +162,10 @@ const JournalsTable = createWorkspaceTable<JournalListItem, JournalsContext>({
               {actionId === entry.id ? "Posting…" : "Post"}
             </Button>
           ) : null}
-          {canMutate && entry.status === "posted" && entry.document_type === "manual" ? (
+          {canMutate &&
+          entry.status === "posted" &&
+          entry.document_type === "manual" &&
+          entry.source !== "void" ? (
             <Button
               kind="ghost"
               size="sm"

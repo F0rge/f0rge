@@ -124,6 +124,15 @@ function Entry({
       </div>
       <p>{e.memo}</p>
       <p>Source · {e.source ?? e.document_type.replaceAll("_", " ")}</p>
+      {e.reverses_id && (
+        <p>
+          Reverses{" "}
+          <a href={p.href("/ledger?view=journals&record=" + e.reverses_id)}>
+            {e.reverses_number ?? "the voided journal"}
+          </a>
+          . A reversal cannot itself be reversed; to bring that journal back, copy it to a new journal.
+        </p>
+      )}
       {e.status !== "draft" && (
         <p>
           {event
@@ -179,7 +188,7 @@ function Entry({
       {manual && canMutateBooks(user) && (
         <div className="book-row">
           {e.status === "draft" && <Button onClick={(ev) => post(e, ev.currentTarget)}>Post journal</Button>}
-          {e.status === "posted" && (
+          {e.status === "posted" && !e.reverses_id && (
             <Button kind="danger--tertiary" onClick={() => reverse(e)}>
               Reverse…
             </Button>

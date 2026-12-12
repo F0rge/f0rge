@@ -8848,6 +8848,10 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Reverses Id */
+            reverses_id: string | null;
+            /** Reverses Number */
+            reverses_number: string | null;
         };
         /**
          * JournalStatus

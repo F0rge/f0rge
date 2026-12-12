@@ -85,7 +85,7 @@ class JournalService:
 
     async def get(self, journal_id: uuid.UUID, viewer_id: uuid.UUID) -> JournalResponse:
         await self._require_visible(journal_id, viewer_id)
-        return self._to_response(await self._get_or_404(journal_id))
+        return await self.get_response(journal_id)
 
     async def _require_visible(self, journal_id: uuid.UUID, viewer_id: uuid.UUID) -> None:
         """404 for a journal this viewer may not read, before any route loads or changes it."""
@@ -107,7 +107,7 @@ class JournalService:
         amounts = await self.validate_create(data)
         async with unit_of_work(self.db):
             entry = await self.stage_create(data, user_id, amounts)
-        return self._to_response(await self._get_or_404(entry.id))
+        return await self.get_response(entry.id)
 
     async def validate_create(
         self, data: JournalCreate
@@ -175,7 +175,7 @@ class JournalService:
                 BooksEventAction.POSTED,
                 actor_user_id=user_id,
             )
-        return self._to_response(await self._get_or_404(entry.id))
+        return await self.get_response(entry.id)
 
     async def _require_postable_accounts(self, account_ids: Collection[uuid.UUID]) -> None:
         accounts = await self.account_crud.lock_posting_accounts_by_id(account_ids)
@@ -191,6 +191,13 @@ class JournalService:
             raise ValidationError("Only manual journals can be voided")
         if entry.status != JournalStatus.POSTED:
             raise ValidationError("Only posted journals can be voided")
+        original = await self._reversed_by(entry.id)
+        if original is not None:
+            # Voiding a reversal would put the original's money back while it reads Voided.
+            raise ValidationError(
+                f"{entry.journal_number} reverses {original.journal_number} and cannot be "
+                f"reversed. To bring {original.journal_number} back, copy it to a new journal."
+            )
 
         await assert_date_postable(self.db, entry.entry_date)
 
@@ -203,7 +210,7 @@ class JournalService:
                 actor_user_id=user_id,
             )
 
-        return self._to_response(await self._get_or_404(entry.id))
+        return await self.get_response(entry.id)
 
     async def stage_reversal(
         self,
@@ -249,7 +256,17 @@ class JournalService:
         return reversing
 
     async def get_response(self, journal_id: uuid.UUID) -> JournalResponse:
-        return self._to_response(await self._get_or_404(journal_id))
+        entry = await self._get_or_404(journal_id)
+        return self._to_response(entry, await self._reversed_by(entry.id))
+
+    async def _reversed_by(self, reversal_id: uuid.UUID) -> Optional[JournalEntry]:
+        """The journal this entry reverses, when it is a void's reversing entry."""
+        return await self.db.scalar(
+            select(JournalEntry).where(
+                JournalEntry.voided_by_id == reversal_id,
+                JournalEntry.team_id == tenant_id_ctx.get(),
+            )
+        )
 
     async def _get_or_404(self, journal_id: uuid.UUID, *, for_update: bool = False) -> JournalEntry:
         entry = await self.crud.get_entry_by_id(journal_id, for_update=for_update)
@@ -299,7 +316,9 @@ class JournalService:
         )
 
     @staticmethod
-    def _to_response(entry: JournalEntry) -> JournalResponse:
+    def _to_response(
+        entry: JournalEntry, reverses: Optional[JournalEntry] = None
+    ) -> JournalResponse:
         line_responses = [
             JournalLineResponse(
                 id=line.id,
@@ -327,4 +346,6 @@ class JournalService:
             credit_total_zar=credit_total,
             lines=line_responses,
             created_at=entry.created_at,
+            reverses_id=reverses.id if reverses else None,
+            reverses_number=reverses.journal_number if reverses else None,
         )
