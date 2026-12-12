@@ -304,3 +304,51 @@ async def test_recode_refuses_control_accounts(owner_client: AsyncClient) -> Non
     assert refused.json()["detail"].startswith("1200 Accounts receivable is a control account")
     journal = (await owner_client.get(f"/api/v1/journals/{journal_id}")).json()
     assert {line["account_code"] for line in journal["lines"]} == {"1100", "5000"}
+
+
+async def test_recode_records_who_and_which_accounts(owner_client: AsyncClient) -> None:
+    """BR9: a recode edits the posted journal in place, so it leaves a history entry."""
+    accounts = await _accounts_by_code(owner_client)
+    rule = await _create_telephone_rule(owner_client, accounts)
+    body = (
+        await owner_client.post(
+            "/api/v1/bank-imports",
+            files={"file": ("tel.csv", TELEPHONE_CSV.encode(), "text/csv")},
+        )
+    ).json()
+    endpoint = f"/api/v1/bank-imports/{body['id']}/lines/{body['lines'][0]['id']}"
+    journal_id = (
+        await owner_client.post(f"{endpoint}/apply-rule", json={"rule_id": rule["id"]})
+    ).json()["matched_journal_id"]
+    journal_number = (await owner_client.get(f"/api/v1/journals/{journal_id}")).json()[
+        "journal_number"
+    ]
+
+    recoded = await owner_client.post(
+        f"{endpoint}/recode", json={"account_id": accounts["5010"]["id"]}
+    )
+    assert recoded.status_code == 200, recoded.text
+
+    note = (
+        f"Recoded bank line TELKOM TELEPHONE 082 (R -450.00) on {journal_number} "
+        "from 5000 Cost of goods sold to 5010 COGS – Seating."
+    )
+    for document_type, document_id in (("journal", journal_id), ("bank_import", body["id"])):
+        events = (
+            await owner_client.get(
+                "/api/v1/books-events",
+                params={"document_type": document_type, "document_id": document_id},
+            )
+        ).json()
+        recode = [event for event in events if event["action"] == "updated"]
+        assert [event["note"] for event in recode] == [note]
+        assert recode[0]["actor_email"] is not None
+    history = (await owner_client.get("/api/v1/audit/events", params={"source": "books"})).json()[
+        "items"
+    ]
+    assert note in {item["summary"] for item in history}
+
+    same = await owner_client.post(
+        f"{endpoint}/recode", json={"account_id": accounts["5010"]["id"]}
+    )
+    assert same.status_code == 400

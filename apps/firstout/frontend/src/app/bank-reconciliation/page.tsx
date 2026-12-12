@@ -1087,7 +1087,7 @@ export default function BankReconciliationPage() {
         <Select
           id="recode-account-select"
           labelText="Target account"
-          helperText="Changes the non-bank side of the matched journal."
+          helperText="Changes the non-bank side of the matched journal. The change is recorded in Books history."
           value={recodeAccountId}
           onChange={(event) => setRecodeAccountId(event.target.value)}
         >

@@ -224,7 +224,7 @@ async def recode_bank_line(
     import_id: uuid.UUID,
     line_id: uuid.UUID,
     body: BankRecodeRequest,
-    _: uuid.UUID = Depends(require_books_mutate),
+    user_id: uuid.UUID = Depends(require_books_mutate),
     service: BankImportService = Depends(get_bank_import_service),
 ):
-    return await service.recode(import_id, line_id, body)
+    return await service.recode(import_id, line_id, body, user_id)

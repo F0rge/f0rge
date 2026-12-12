@@ -320,6 +320,7 @@ class BankImportService:
         import_id: uuid.UUID,
         line_id: uuid.UUID,
         data: BankRecodeRequest,
+        user_id: uuid.UUID,
     ) -> BankImportLineResponse:
         bank_import = await self._require_import(import_id)
         line = self._require_line(bank_import, line_id)
@@ -359,8 +360,31 @@ class BankImportService:
             raise ValidationError("Target account cannot be the bank account")
         require_bank_coding_account(target)
 
+        source = accounts[counterparties[0].account_id]
+        if source.id == target.id:
+            raise ValidationError(f"The line is already coded to {source.code} {source.name}.")
+        # ponytail: the posted line is edited in place (the journal keeps its number and its
+        # bank match); the books events below are the record of what it was before.
+        note = (
+            f"Recoded bank line {line.description[:120]} "
+            f"({format_money(line.amount_zar, 'ZAR')}) "
+            f"on {journal.journal_number} from {source.code} {source.name} "
+            f"to {target.code} {target.name}."
+        )
+        events = BooksEventService(self.db)
         async with unit_of_work(self.db):
             counterparties[0].account_id = target.id
+            for document_type, document_id in (
+                (BooksDocumentType.JOURNAL, journal.id),
+                (BooksDocumentType.BANK_IMPORT, bank_import.id),
+            ):
+                await events.record(
+                    document_type,
+                    document_id,
+                    BooksEventAction.UPDATED,
+                    actor_user_id=user_id,
+                    note=note,
+                )
 
         reloaded = await self.line_crud.get_by_id(line_id)
         assert reloaded is not None
