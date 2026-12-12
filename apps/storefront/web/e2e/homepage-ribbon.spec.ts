@@ -49,10 +49,35 @@ for (const width of [390, 1440]) {
       const href = await gallery(page).getByRole("link", { name, exact: true }).getAttribute("href");
       await expect(current).toHaveAttribute("href", href!);
     }
+    await expect(film(page)).toHaveAttribute("data-slide", "false");
     expect([...sources]).toEqual([width === 390 ? "/films/afterlight-mobile.mp4" : "/films/afterlight.mp4"]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }
+
+test("desktop keyboard skips the covered chapter and keeps focus visible after a jump", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await button(page, "Pause film").click();
+  await film(page).getByRole("link", { name: "Hamilton Dining Table" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(button(page, "Show Zoe Dining Chair, 02")).toBeFocused();
+  await button(page, "Show Parks Console Table, 05").press("Enter");
+  await expect(film(page).getByRole("link", { name: "Parks Console Table" })).toBeFocused();
+  await expect(film(page)).toHaveAttribute("data-slide", "false");
+});
+
+test("phone keeps chapter numbers selectable if room photos fail", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route(url => decodeURIComponent(url.href).includes("/static/homepage-rooms-"),
+    route => route.fulfill({ status: 404 }));
+  await page.goto("/");
+  const chapter = button(page, "Show Parks Console Table, 05");
+  await expect(chapter.getByText("05")).toBeVisible();
+  await chapter.click();
+  await expect(chapter).toHaveAttribute("aria-pressed", "true");
+  await expect(chapter).toHaveJSProperty("tabIndex", 0);
+});
 
 test("phone chapter selection opens the exact finish and full view preserves time, sound and focus", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 690 });

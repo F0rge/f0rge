@@ -25,7 +25,8 @@
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(0deg, #0c0805d9, transparent 46%);
+  /* Cover even the two-line phone caption when a bright reflection passes. */
+  background: linear-gradient(0deg, #0c0805d9, #0c0805ac 86px, transparent max(145px, 44%));
   pointer-events: none;
 }
 
@@ -45,6 +46,7 @@
 
 .panel img { object-fit: cover; }
 .panel::after, .panel span { display: none; }
+.panel img[hidden] + span { display: block; }
 
 @media (max-width: 720px) {
   .panel[aria-pressed="true"] { outline: 2px solid var(--focus); outline-offset: 1px; }
@@ -155,7 +157,7 @@
   .ribbon .panel { flex: 1 1 0; height: 100%; border-radius: 6px; }
   .panel[aria-pressed="true"] { flex-grow: 6.5; pointer-events: none; }
   .panel img { opacity: .83; }
-  .panel::after { display: block; background: linear-gradient(0deg, #0b0602ac, transparent 41%); }
+  .panel::after { display: block; background: linear-gradient(0deg, #0b0602be, #0b06029e 44px, transparent 41%); }
   .panel span { display: block; position: absolute; z-index: 1; bottom: 25px; font-size: 13px; }
   .screen {
     position: absolute;
@@ -181,7 +183,9 @@
 }
 
 @media (min-width: 721px) and (prefers-reduced-motion: no-preference) {
-  .ribbon { --slide: .55s cubic-bezier(.22, .74, .24, 1); }
+  .ribbon { --slide: 0s; }
+  /* Cut on a loop or a long jump so the film never sweeps over unrelated pieces. */
+  .ribbon[data-slide="true"] { --slide: .55s cubic-bezier(.22, .74, .24, 1); }
   .ribbon .panel { transition: flex-grow var(--slide); }
   .screen { transition: left var(--slide); }
   .panel img { transition: transform var(--slide); }

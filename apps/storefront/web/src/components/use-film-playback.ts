@@ -20,7 +20,10 @@ export function useFilmPlayback({ src, mobileSrc, active, full, shotAt }: Playba
   const [visible, setVisible] = useState(false);
   const [paused, setPaused] = useState<boolean | null>(null);
   const [muted, setMuted] = useState(true);
-  const [shot, setShot] = useState(0);
+  const [{ shot, previous }, setPosition] = useState({ shot: 0, previous: 0 });
+  const setShot = useCallback((next: number) => {
+    setPosition(current => next === current.shot ? current : { shot: next, previous: current.shot });
+  }, []);
 
   useEffect(() => {
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -85,7 +88,7 @@ export function useFilmPlayback({ src, mobileSrc, active, full, shotAt }: Playba
     }
     let frame = player.requestVideoFrameCallback(paint);
     return () => player.cancelVideoFrameCallback(frame);
-  }, [active, visible, paused, load, shotAt]);
+  }, [active, visible, paused, load, shotAt, setShot]);
 
   useEffect(() => {
     const player = video.current!;
@@ -94,7 +97,7 @@ export function useFilmPlayback({ src, mobileSrc, active, full, shotAt }: Playba
     const update = () => setShot(shotAt(player.currentTime));
     player.addEventListener("seeked", update);
     return () => player.removeEventListener("seeked", update);
-  }, [shotAt]);
+  }, [shotAt, setShot]);
 
   function seek(seconds: number) {
     // A paused viewer may choose a chapter before the first media request.
@@ -114,5 +117,5 @@ export function useFilmPlayback({ src, mobileSrc, active, full, shotAt }: Playba
     if (!player.muted) setPaused(false);
   }
 
-  return { band, video, shot, muted, setMuted, paused, sound, seek, toggle: () => setPaused(!paused) };
+  return { band, video, shot, previous, muted, setMuted, paused, sound, seek, toggle: () => setPaused(!paused) };
 }
