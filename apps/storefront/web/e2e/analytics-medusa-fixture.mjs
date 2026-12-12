@@ -92,6 +92,13 @@ function roomPieces() {
   })
   return [
     roomPiece('delphine', 'Delphine Sofa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', [['P20254PC6', 'Grey leather', 20000]]),
+    ...process.env.STOREFRONT_TEST_FLOW === 'true' ? [
+      roomPiece('scarlett', 'Scarlett Sofa', 'c8d4e8d0-fbab-41fc-aea3-f2532ab4a7e3', [['P20301PC3', 'Milan 104', 49990]]),
+      roomPiece('kidman', 'Kidman Corner Sofa', 'group-d61c4b39-c9bc-5bbb-8997-f66d71f8dbb5',
+        [['P20307PC3', 'Sand', 47990], ['P20302PC3', 'Taupe', 47990]]),
+      roomPiece('simone', 'Simone King Bed', 'group-51632a5c-8dfc-55d5-9d12-b1e05f4ac5ee',
+        [['P62687PC4', 'Graphite Grey', 29600], ['P62686PC4', 'Antique Gold', 29600]]),
+    ] : [],
     ...includeFilms ? [
       roomPiece('hamilton', 'Hamilton Dining Table', '455a6170-43a3-4808-b3d2-1681d70a3782', [['P62698PC2', 'Marble', 29980]]),
       roomPiece('parks', 'Parks Console Table', '853f5295-1d16-4e50-b9af-96116c9e89dd', [['P62683PC2', 'Marble', 8990]]),

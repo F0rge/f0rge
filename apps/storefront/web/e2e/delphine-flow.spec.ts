@@ -184,3 +184,109 @@ test("returning to the product mid-assembly releases the clip and permits a fres
   await expect(button(flow, "Show Bolster")).toBeVisible();
   await expect(clip).toHaveCSS("opacity", "0");
 });
+
+test.describe("phone scrubbing", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("scrolling and reversing draw intermediate poses without seeking through a movie", async ({ page }) => {
+    const sheets: string[] = [];
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (/\/delphine-flow\/.*-\d\.webp$/.test(path)) sheets.push(path);
+    });
+    await visitSofa(page);
+    expect(sheets).toEqual([]);
+    await button(page, "Inside Delphine").tap();
+    const flow = tour(page);
+    await button(flow, "01 Chaise").tap();
+    const video = flow.locator("video");
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1);
+    await video.evaluate((v) => v.addEventListener("seeking", () => v.setAttribute("data-sought", "true")));
+    const frame = flow.locator("canvas[data-frame]");
+    const scrubTo = async (position: number) => flow.evaluate((region, pos) => {
+      const panel = region.firstElementChild as HTMLElement;
+      const start = region.getBoundingClientRect().top - parseFloat(getComputedStyle(panel).top);
+      window.scrollBy({ top: start + panel.offsetHeight * pos, behavior: "instant" });
+    }, position);
+    await scrubTo(.33);
+    await expect(frame).toBeVisible();
+    await button(flow, "01 Chaise").tap();
+    await expect(button(flow, "Show Bolster")).toBeVisible();
+    await expect(frame).toBeHidden();
+    await scrubTo(.33);
+    await expect(frame).toBeVisible();
+    await expect.poll(async () => Number(await frame.getAttribute("data-frame"))).toBeGreaterThan(40);
+    await scrubTo(.18);
+    await expect.poll(async () => Number(await frame.getAttribute("data-frame"))).toBeLessThan(12);
+    await expect(video).not.toHaveAttribute("data-sought", "true");
+    expect(sheets.every((url) => url.includes("/chaise-"))).toBe(true);
+    await scrubTo(.7);
+    await expect(button(flow, "02 Long seat")).toHaveAttribute("aria-pressed", "true");
+    await expect(frame).toBeVisible();
+    await scrubTo(0);
+    await expect(button(flow, "Show Bolster")).toBeVisible();
+  });
+
+  test("the preloaded pose covers a delayed HD image at the chapter seam", async ({ page }) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/delphine-flow/long-seat-joined.webp", async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await visitSofa(page);
+    await button(page, "Inside Delphine").tap();
+    const flow = tour(page);
+    const frame = flow.locator("canvas[data-frame]");
+    try {
+      await flow.evaluate((region) => {
+        const panel = region.firstElementChild as HTMLElement;
+        const start = region.getBoundingClientRect().top - parseFloat(getComputedStyle(panel).top);
+        window.scrollBy({ top: start + panel.offsetHeight * .51, behavior: "instant" });
+      });
+      await expect(button(flow, "02 Long seat")).toHaveAttribute("aria-pressed", "true");
+      await expect(frame).toHaveAttribute("data-frame", "71");
+      await expect(frame).toBeVisible();
+    } finally {
+      release();
+    }
+    await expect(frame).toBeHidden();
+    await expect(flow.getByRole("img", { name: "The long seat, assembled" })).toBeVisible();
+  });
+
+  test("a direct jump keeps artwork visible while both the still and frame sheets are pending", async ({ page }) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(/delphine-flow\/corner.*\.webp$/, async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await visitSofa(page);
+    await button(page, "Inside Delphine").tap();
+    const flow = tour(page);
+    await flow.getByRole("img", { name: "The chaise, exploded view" }).evaluate((img: HTMLImageElement) => img.decode());
+    const canvas = flow.locator("canvas[width='528']");
+    try {
+      await button(flow, "03 Corner").tap();
+      await expect(button(flow, "03 Corner")).toHaveAttribute("aria-pressed", "true");
+      await expect(canvas).toBeVisible();
+    } finally {
+      release();
+    }
+    await expect(canvas).toBeHidden();
+  });
+
+  test("unavailable frame sheets leave a readable still and working navigation", async ({ page }) => {
+    await page.route(/chaise-[0-5]\.webp$/, (route) => route.abort());
+    await visitSofa(page);
+    await button(page, "Inside Delphine").tap();
+    const flow = tour(page);
+    await page.evaluate(() => window.scrollBy({ top: innerHeight * .33, behavior: "instant" }));
+    const still = flow.getByRole("img", { name: "The chaise, assembled" });
+    await expect(still).toBeInViewport();
+    await still.evaluate((img: HTMLImageElement) => img.decode());
+    await expect(flow.locator("canvas[data-frame]")).toBeHidden();
+    await button(flow, "02 Long seat").tap();
+    await expect(button(flow, "02 Long seat")).toHaveAttribute("aria-pressed", "true");
+  });
+});

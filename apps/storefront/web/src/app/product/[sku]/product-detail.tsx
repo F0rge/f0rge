@@ -9,6 +9,7 @@ import dynamic from "next/dynamic";
 import Image from "next/image";
 import { ArrowDown } from "lucide-react";
 import { RoomGallery, type RoomLauncher } from "@/components/room/room-gallery";
+import { productFlow } from "@/components/delphine/eligibility";
 import { productFilm } from "@/components/product-films";
 import filmStyles from "@/components/product-film.module.css";
 import { PieceImage } from "@/components/piece-image";
@@ -27,7 +28,7 @@ import { DimensionsFit } from "./dimensions-fit";
 import { StockAlert } from "./stock-alert";
 import { VariantSelector } from "./variant-selector";
 
-const DelphineFlow = dynamic(() => import("@/components/delphine/flow").then((module) => module.DelphineFlow));
+const ProductFlow = dynamic(() => import("@/components/delphine/flow").then((module) => module.DelphineFlow));
 
 const assurances = [
   { title: "Delivery", description: "Selected areas in Johannesburg and Pretoria" },
@@ -48,7 +49,7 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured, room
   const gallery = selectedImages(product, variant);
   const entry = variant && room?.entries[variant.id];
   const roomLauncher = useRef<RoomLauncher>(null);
-  const delphine = entry?.id === "delphine";
+  const flow = productFlow(variant?.sku);
   const film = productFilm(variant?.sku, gallery);
   const [activeAngle, setActiveAngle] = useState(entry && gallery.length >= 4 ? 3 : 0);
   const [requested, setRequested] = useState(1);
@@ -140,28 +141,32 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured, room
     finally { setAdding(false); }
   }
 
+  const invitation = flow && image && (
+    <Button
+      variant="outline"
+      aria-label={"Inside " + flow.name}
+      className="mt-3 h-auto w-full justify-start gap-3 rounded-xl bg-[var(--glass-solid)] p-2 text-left whitespace-normal"
+      onClick={() => {
+        const tour = document.getElementById("inside-" + flow.id);
+        tour?.focus({ preventScroll: true });
+        tour?.scrollIntoView({ block: "start", behavior: "instant" });
+      }}
+    >
+      <Image unoptimized src={"/" + flow.id + "-flow/preview.webp"} width={60} height={60} alt="" className="size-14 rounded-lg" />
+      <span><span className="block text-base font-semibold">Inside {flow.name}</span>
+        <span className="block text-sm leading-tight font-normal text-muted-foreground">{flow.id === "delphine" ? "Explore all six sections" : "Explore all three sections"}</span></span>
+      <ArrowDown className="mr-2 ml-auto size-5" aria-hidden />
+    </Button>
+  );
+
   return <article aria-labelledby="product-title" className={cn("relative mx-auto w-full max-w-7xl p-6", (entry || film) && "max-lg:p-4", film && "max-[370px]:p-3")}>
     <div ref={attentionRef} className="product-attention-region" aria-hidden="true" />
     <div className={cn("grid grid-cols-1 gap-12 lg:grid-cols-2", (entry || film) && "gap-5 lg:gap-12", film && filmStyles.layout)}>
       {image && (entry || film) ? <RoomGallery key={variant?.id} ref={roomLauncher} room={room && entry ? { entry, listings: room.listings } : undefined}
         film={film} title={product.title} images={gallery} index={imagePosition - 1} select={selectPhoto}>
-        {delphine && <Button
-          variant="outline"
-          aria-label="Inside Delphine"
-          className="mt-3 h-auto w-full justify-start gap-3 rounded-xl bg-[var(--glass-solid)] p-2 text-left"
-          onClick={() => {
-            const tour = document.getElementById("inside-delphine");
-            tour?.focus({ preventScroll: true });
-            tour?.scrollIntoView({ block: "start", behavior: "instant" });
-          }}
-        >
-          <Image unoptimized src="/delphine-flow/preview.webp" width={60} height={60} alt="" className="size-14 rounded-lg" />
-          <span><span className="block text-base font-semibold">Inside Delphine</span>
-            <span className="text-sm font-normal text-muted-foreground">Explore all six sections</span></span>
-          <ArrowDown className="mr-2 ml-auto size-5" aria-hidden />
-        </Button>}
+        {invitation}
       </RoomGallery> :
-      <div className="min-w-0 space-y-4">
+      <div id="product-photos" tabIndex={flow ? -1 : undefined} className="min-w-0 space-y-4 scroll-mt-20">
         <div data-main-image className="relative aspect-square overflow-hidden rounded-xl bg-muted">
           {image
             ? <img key={image} src={image} alt={`${product.title}${variant?.title && variant.title !== "Default" ? `, ${variant.title}` : ""}, view ${imagePosition} of ${gallery.length}`} width={800} height={800} fetchPriority="high" className="size-full object-contain" />
@@ -171,6 +176,7 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured, room
         {gallery.length > 1 && <div role="group" aria-label="Product images" className="grid grid-cols-4 gap-4">{gallery.map((url, index) => <Button key={url} type="button" variant="ghost" aria-label={`Show image ${index + 1} of ${gallery.length}`} aria-pressed={url === image} onClick={() => selectPhoto(index)} className={cn("aspect-square h-auto overflow-hidden rounded-xl border-2 border-transparent bg-muted p-0", url === image && "border-primary")}>
           <img src={url} alt="" width={160} height={160} loading="lazy" fetchPriority="low" decoding="async" className="size-full object-contain" />
         </Button>)}</div>}
+        {invitation}
       </div>}
 
       <div className={cn("min-w-0 space-y-8 self-start lg:sticky lg:top-20", (entry || film) && "max-lg:space-y-5")}>
@@ -231,10 +237,10 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured, room
         </div>
       </div>
     </div>
-    {delphine && image && <DelphineFlow
+    {flow && image && <ProductFlow key={flow.id} flowId={flow.id}
       title={product.title}
       price={formatPrice(variant)}
-      onRoom={(button) => roomLauncher.current?.open(button)}
+      onRoom={entry?.id === "delphine" ? (button) => roomLauncher.current?.open(button) : undefined}
       purchase={canAdd && <Button type="button" className="h-10 px-4" disabled={adding} onClick={addSelected}>
         {adding ? "Adding…" : chosenQuantity === 1 ? "Add to bag" : `Add ${chosenQuantity} to bag`}
       </Button>}
