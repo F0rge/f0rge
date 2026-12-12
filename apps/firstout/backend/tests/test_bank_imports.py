@@ -140,6 +140,15 @@ async def test_match_marks_payment_reconciled(owner_client: AsyncClient) -> None
     assert matched["is_reconciled"] is True
     assert matched["reconciled_at"] is not None
 
+    # A matched payment cannot be voided under the line: unmatch first (BR3).
+    void = await owner_client.post(
+        f"/api/v1/payments/{payment['id']}/void", json={"reason": "wrong customer"}
+    )
+    assert void.status_code == 400
+    assert void.json()["detail"] == "A reconciled payment cannot be voided"
+    still = (await owner_client.get(f"/api/v1/bank-imports/{import_id}")).json()
+    assert still["lines"][0]["matched_payment_id"] == payment["id"]
+
 
 async def test_books_can_upload_bank_csv(
     async_client: AsyncClient,

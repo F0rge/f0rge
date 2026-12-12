@@ -5,12 +5,13 @@ from collections.abc import Collection
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
-from sqlalchemy import ColumnElement, and_, exists, not_, select
+from sqlalchemy import ColumnElement, and_, exists, not_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.account import AccountCRUD
 from app.crud.journal import JournalCRUD
 from app.models.account import Account
+from app.models.bank_import import BankImportLine
 from app.models.books_event import BooksDocumentType, BooksEventAction
 from app.models.journal import (
     JournalDocumentType,
@@ -297,6 +298,16 @@ class JournalService:
             )
         entry.status = JournalStatus.VOIDED
         entry.voided_by_id = reversing.id
+        # A bank line matched to this journal is no longer explained by it: back to the queue.
+        await self.db.execute(
+            update(BankImportLine)
+            .where(
+                BankImportLine.matched_journal_id == entry.id,
+                BankImportLine.team_id == tenant_id_ctx.get(),
+            )
+            .values(matched_journal_id=None)
+            .execution_options(synchronize_session="fetch")
+        )
         return reversing
 
     async def get_response(self, journal_id: uuid.UUID) -> JournalResponse:
