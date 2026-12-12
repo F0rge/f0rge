@@ -110,29 +110,35 @@ class BankImportService:
         account_id: Optional[uuid.UUID] = None,
     ) -> BankImportResponse:
         parsed_lines = parse_bank_csv(content)
-        account = await self._resolve_bank_account(account_id)
-        bank_import = BankImport(
-            filename=filename,
-            line_count=len(parsed_lines),
-            account_id=account.id,
-        )
-
         async with unit_of_work(self.db):
+            account = await self._resolve_bank_account(account_id, for_update=True)
+            imported = await self.crud.imported_line_counts(
+                account.id, {line["transaction_date"] for line in parsed_lines}
+            )
+            new_lines = []
+            for line in parsed_lines:
+                date, amount = line["transaction_date"], cents(line["amount_zar"])
+                key = (date, amount, line["description"], line["reference"])
+                if imported[key] > 0:
+                    imported[key] -= 1
+                else:
+                    new_lines.append(line)
+            if not new_lines:
+                raise ValidationError("This statement is already imported.")
+
+            bank_import = BankImport(
+                filename=filename, line_count=len(new_lines), account_id=account.id
+            )
             await self.crud.add_and_flush(bank_import)
-            for line_data in parsed_lines:
-                line = BankImportLine(
-                    import_id=bank_import.id,
-                    transaction_date=line_data["transaction_date"],  # type: ignore[arg-type]
-                    description=line_data["description"],  # type: ignore[arg-type]
-                    reference=line_data["reference"],  # type: ignore[arg-type]
-                    amount_zar=line_data["amount_zar"],  # type: ignore[arg-type]
-                )
-                self.db.add(line)
-            await self.crud.commit_refresh(bank_import)
+            self.db.add_all(
+                [BankImportLine(import_id=bank_import.id, **line) for line in new_lines]
+            )
 
         reloaded = await self.crud.get_by_id(bank_import.id)
         assert reloaded is not None
-        return await self._to_response(reloaded)
+        response = await self._to_response(reloaded)
+        response.skipped_duplicate_count = len(parsed_lines) - len(new_lines)
+        return response
 
     async def match_line(
         self,
@@ -338,15 +344,18 @@ class BankImportService:
         if payment_id is None:
             line.matched_journal_id = journal_id
 
-    async def _resolve_bank_account(self, account_id: Optional[uuid.UUID]) -> Account:
+    async def _resolve_bank_account(
+        self, account_id: Optional[uuid.UUID], *, for_update: bool = False
+    ) -> Account:
         if account_id is None:
-            account = await self.account_crud.get_by_code(CODE_BANK)
-            if account is None:
+            default_account = await self.account_crud.get_by_code(CODE_BANK)
+            if default_account is None:
                 raise NotFoundError("Account 1100 not found")
-        else:
-            account = await self.account_crud.get_by_id(account_id)
-            if account is None:
-                raise NotFoundError("Account not found")
+            account_id = default_account.id
+        # A concurrent upload to the same account must see these committed lines.
+        account = await self.account_crud.get_by_id(account_id, for_update=for_update)
+        if account is None:
+            raise NotFoundError("Account not found")
         if not account.is_bank:
             raise ValidationError("Account is not a bank reconciliation target")
         return account

@@ -61,6 +61,7 @@ class BankImportResponse(BaseModel):
     lines: list[BankImportLineResponse]
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    skipped_duplicate_count: int = 0
 
     model_config = ConfigDict(from_attributes=True)
 

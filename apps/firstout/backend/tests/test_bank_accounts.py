@@ -229,13 +229,13 @@ async def test_manual_match_consumes_only_the_eligible_transfer_side(
     assert journal.status_code == 201
     journal_id = journal.json()["id"]
 
-    async def upload(bank_code: str, amount: str) -> str:
+    async def upload(bank_code: str, amount: str, description: str = "Transfer") -> str:
         result = await owner_client.post(
             "/api/v1/bank-imports",
             files={
                 "file": (
                     "transfer.csv",
-                    f"Date,Description,Amount\n2026-09-05,Transfer,{amount}",
+                    f"Date,Description,Amount\n2026-09-05,{description},{amount}",
                     "text/csv",
                 )
             },
@@ -254,7 +254,7 @@ async def test_manual_match_consumes_only_the_eligible_transfer_side(
 
     debit_side = await upload("1100", "-250.00")
     other_side = await upload("1110", "250.00")
-    duplicate = await upload("1100", "-250.00")
+    duplicate = await upload("1100", "-250.00", "Another transfer")
     assert (await owner_client.post(f"{debit_side}/match", json=match)).status_code == 200
     assert (await owner_client.get(f"{duplicate}/match-candidates")).json()["journals"] == []
     assert (await owner_client.post(f"{duplicate}/match", json=match)).status_code == 400

@@ -19218,6 +19218,11 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "skipped_duplicate_count": {
+            "type": "integer",
+            "title": "Skipped Duplicate Count",
+            "default": 0
           }
         },
         "type": "object",
@@ -19230,7 +19235,8 @@
           "account_name",
           "lines",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "skipped_duplicate_count"
         ],
         "title": "BankImportResponse"
       },

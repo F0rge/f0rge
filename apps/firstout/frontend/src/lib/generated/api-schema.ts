@@ -5687,6 +5687,11 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /**
+             * Skipped Duplicate Count
+             * @default 0
+             */
+            skipped_duplicate_count: number;
         };
         /** BankImportSummary */
         BankImportSummary: {

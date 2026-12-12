@@ -6,7 +6,7 @@ import datetime
 import uuid
 from decimal import Decimal
 
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -514,3 +514,51 @@ async def test_csv_import_reads_decimal_comma_and_reports_invalid_row(
     )
     assert response.status_code == 201
     assert response.json()["lines"][0]["amount_zar"] == "1000.50"
+
+
+async def _upload_transactions(owner_client: AsyncClient, *lines: str) -> Response:
+    csv = "\n".join(("Date,Description,Reference,Amount", *lines))
+    return await owner_client.post(
+        "/api/v1/bank-imports",
+        files={"file": ("bank.csv", csv.encode(), "text/csv")},
+    )
+
+
+async def test_cannot_import_same_statement_twice(owner_client: AsyncClient) -> None:
+    line = "2026-09-04,Deposit,REF3,500.00"
+    assert (await _upload_transactions(owner_client, line)).status_code == 201
+    repeat = await _upload_transactions(owner_client, line)
+    assert repeat.status_code == 400
+    assert repeat.json()["detail"] == "This statement is already imported."
+    assert len((await owner_client.get("/api/v1/bank-imports/unmatched-lines")).json()) == 1
+
+
+async def test_overlapping_statement_skips_only_equal_lines(owner_client: AsyncClient) -> None:
+    first = await _upload_transactions(
+        owner_client, "2026-09-04,Deposit,,500.00", "2026-09-04,Deposit,REF3,500.00"
+    )
+    assert first.status_code == 201
+    overlap = await _upload_transactions(
+        owner_client,
+        "2026-09-04,Deposit,,500",
+        "2026-09-04,Deposit,REF3,500",
+        "2026-09-04,Deposit,REF4,500.00",
+        "2026-09-04,Deposit,REF3,500.01",
+        "2026-09-04,Transfer,REF3,500.00",
+        "2026-09-05,Deposit,REF3,500.00",
+    )
+    assert overlap.status_code == 201
+    assert overlap.json()["skipped_duplicate_count"] == 2
+    assert overlap.json()["line_count"] == 4
+
+
+async def test_duplicate_rows_in_one_file_preserve_multiplicity(owner_client: AsyncClient) -> None:
+    line = "2026-09-04,Card purchase,REF3,-500.00"
+    first = await _upload_transactions(owner_client, line, line)
+    assert first.status_code == 201
+    assert len(first.json()["lines"]) == 2
+    assert (await _upload_transactions(owner_client, line, line)).status_code == 400
+    third = await _upload_transactions(owner_client, line, line, line)
+    assert third.status_code == 201
+    assert third.json()["skipped_duplicate_count"] == 2
+    assert len(third.json()["lines"]) == 1

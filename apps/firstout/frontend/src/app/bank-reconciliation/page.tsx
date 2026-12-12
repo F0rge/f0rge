@@ -438,8 +438,11 @@ export default function BankReconciliationPage() {
     try {
       const result = await uploadBankImport(files[0], accountId);
       rememberImportLines(result);
+      const skipped = result.skipped_duplicate_count ?? 0;
       setSuccess(
-        `Imported ${result.line_count} lines from ${result.filename} into ${result.account_code} ${result.account_name}`,
+        `Imported ${result.line_count} lines from ${result.filename} into ${result.account_code} ${result.account_name}.` +
+          (skipped === 1 ? " 1 line was already imported and was skipped." :
+            skipped > 1 ? ` ${skipped} lines were already imported and were skipped.` : ""),
       );
       setFiles([]);
       setSelectedImport(result);

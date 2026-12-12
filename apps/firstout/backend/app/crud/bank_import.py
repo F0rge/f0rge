@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import datetime
 import uuid
+from collections import Counter
 from collections.abc import Sequence
 from decimal import Decimal
 from typing import Optional
@@ -24,10 +26,40 @@ _MATCHED_JOURNAL_NUMBER = (
     .lazyload(JournalEntry.lines)
 )
 
+BankLineKey = tuple[datetime.date, Decimal, str, str | None]
+
 
 class BankImportCRUD(BaseCRUD):
     def __init__(self, db: AsyncSession) -> None:
         super().__init__(db)
+
+    async def imported_line_counts(
+        self, account_id: uuid.UUID, dates: set[datetime.date]
+    ) -> Counter[BankLineKey]:
+        team_id = current_tenant_id()
+        key_columns = (
+            BankImportLine.transaction_date,
+            BankImportLine.amount_zar,
+            BankImportLine.description,
+            BankImportLine.reference,
+        )
+        result = await self.db.execute(
+            select(*key_columns, func.count())
+            .join(BankImport, BankImport.id == BankImportLine.import_id)
+            .where(
+                BankImport.account_id == account_id,
+                BankImport.team_id == team_id,
+                BankImportLine.team_id == team_id,
+                BankImportLine.transaction_date.in_(dates),
+            )
+            .group_by(*key_columns)
+        )
+        return Counter(
+            {
+                (date, amount, description, ref): count
+                for date, amount, description, ref, count in result
+            }
+        )
 
     async def get_by_id(self, import_id: uuid.UUID) -> Optional[BankImport]:
         return (

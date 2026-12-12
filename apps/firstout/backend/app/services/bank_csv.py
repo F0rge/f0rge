@@ -5,7 +5,7 @@ import datetime
 import io
 import re
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, TypedDict
 
 from f0rge_core.exceptions import ValidationError
 
@@ -25,6 +25,13 @@ _DOT_AMOUNT = re.compile(rf"(?:[0-9]+|{_SPACE_GROUPS}|[0-9]{{1,3}}(?:,[0-9]{{3}}
 _COMMA_AMOUNT = re.compile(
     rf"(?:[0-9]+|{_SPACE_GROUPS}|[0-9]{{1,3}}(?:\.[0-9]{{3}})+),[0-9]{{1,2}}"
 )
+
+
+class BankCsvLine(TypedDict):
+    transaction_date: datetime.date
+    description: str
+    reference: str | None
+    amount_zar: Decimal
 
 
 def _normalize_header(header: str) -> str:
@@ -68,7 +75,7 @@ def _parse_amount(value: str, row_num: int | None = None) -> Decimal:
     raise ValidationError(f"Invalid amount: {value}")
 
 
-def parse_bank_csv(content: bytes) -> list[dict[str, object]]:
+def parse_bank_csv(content: bytes) -> list[BankCsvLine]:
     """Parse SA bank CSV into line dicts with transaction_date, description, reference, amount_zar."""
     text = content.decode("utf-8-sig")
     reader = csv.reader(io.StringIO(text))
@@ -93,7 +100,7 @@ def parse_bank_csv(content: bytes) -> list[dict[str, object]]:
             "CSV must include either a signed Amount column or Debit and Credit columns"
         )
 
-    lines: list[dict[str, object]] = []
+    lines: list[BankCsvLine] = []
     for row_num, row in enumerate(rows[1:], start=2):
         if not row or all(not cell.strip() for cell in row):
             continue
