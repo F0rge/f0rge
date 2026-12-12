@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import type { BankImportLine } from "@/lib/api";
-import { bankLineValue, lineStatusKind, unmatchedQueueStatus } from "./bank-lines";
+import { bankCodingAccounts, bankLineValue, lineStatusKind, unmatchedQueueStatus } from "./bank-lines";
 
 const line = (patch: Partial<BankImportLine>) => ({
   id: "l", import_id: "i", transaction_date: "2026-12-01", description: "Deposit", reference: null, amount_zar: "100.00",
@@ -45,4 +45,20 @@ it("distinguishes accounts awaiting a statement from fully matched accounts", ()
 
 it("does not describe excluded lines as matched", () => {
   expect(unmatchedQueueStatus(true, true, null).empty?.title).toBe("No unmatched lines");
+});
+
+it("never offers a control account for bank coding and says why a rule stopped", () => {
+  const accounts = [
+    { id: "bank", code: "1100" }, { id: "ar", code: "1200" }, { id: "ap", code: "2100" },
+    { id: "vat", code: "2200" }, { id: "fee", code: "6200" }, { id: "old", code: "6300", is_archived: true },
+  ];
+  expect(bankCodingAccounts(accounts, "bank").map((account) => account.code)).toEqual(["6200"]);
+  const stopped = line({
+    suggested_rule_id: "r", suggested_rule_pattern: "SUPPLIER X", suggested_account_code: "2100",
+    suggested_account_name: "Accounts payable",
+    suggested_rule_blocked: "2100 Accounts payable is a control account. Use Match to settle an invoice or bill.",
+  });
+  expect(bankLineValue(stopped, "suggestion")).toBe(
+    "SUPPLIER X → 2100 Accounts payable · Rule stopped: 2100 Accounts payable is a control account. Use Match to settle an invoice or bill.",
+  );
 });

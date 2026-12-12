@@ -19747,6 +19747,17 @@
             ],
             "title": "Suggested Account Name"
           },
+          "suggested_rule_blocked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Rule Blocked"
+          },
           "document_suggestions": {
             "items": {
               "$ref": "#/components/schemas/BankDocumentSuggestion"
@@ -19783,6 +19794,7 @@
           "suggested_rule_pattern",
           "suggested_account_code",
           "suggested_account_name",
+          "suggested_rule_blocked",
           "document_suggestions",
           "allocations"
         ],

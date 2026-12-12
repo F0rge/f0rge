@@ -5820,6 +5820,8 @@ export interface components {
             suggested_account_code: string | null;
             /** Suggested Account Name */
             suggested_account_name: string | null;
+            /** Suggested Rule Blocked */
+            suggested_rule_blocked: string | null;
             /** Document Suggestions */
             document_suggestions: components["schemas"]["BankDocumentSuggestion"][];
             /** Allocations */

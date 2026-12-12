@@ -55,6 +55,7 @@ import {
 import { useAuth } from "@/lib/auth";
 
 import {
+  bankCodingAccounts,
   bankLineValue,
   exactDocumentSuggestion,
   isLineMatched,
@@ -116,7 +117,7 @@ function LineActions({
           Split
         </Button>
       ) : null}
-      {unmatched && line.suggested_rule_id ? (
+      {unmatched && line.suggested_rule_id && !line.suggested_rule_blocked ? (
         <Button kind="tertiary" size="sm" onClick={onApply}>
           Apply rule
         </Button>
@@ -304,10 +305,7 @@ export default function BankReconciliationPage() {
   );
 
   const recodeAccounts = useMemo(
-    () =>
-      accounts
-        .filter((account) => !account.is_archived && account.id !== accountId)
-        .sort((left, right) => left.code.localeCompare(right.code)),
+    () => bankCodingAccounts(accounts, accountId),
     [accounts, accountId],
   );
 

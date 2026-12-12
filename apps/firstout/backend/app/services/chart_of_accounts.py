@@ -35,6 +35,26 @@ CODE_SALES = "4000"
 CODE_COGS = "5000"
 CODE_FX = "6100"
 
+# Invoices, bills and VAT returns own these balances. Bank coding never posts to them.
+CONTROL_ACCOUNT_CODES = frozenset({CODE_AR, CODE_AP, CODE_VAT})
+
+
+def control_account_reason(account: Account) -> Optional[str]:
+    if account.code not in CONTROL_ACCOUNT_CODES:
+        return None
+    return (
+        f"{account.code} {account.name} is a control account. "
+        "Use Match to settle an invoice or bill."
+    )
+
+
+def require_bank_coding_account(account: Account) -> None:
+    """The one check for bank rules, recode and journals posted from a bank line."""
+    reason = control_account_reason(account)
+    if reason is not None:
+        raise ValidationError(reason)
+
+
 CHART_OF_ACCOUNTS: tuple[tuple[str, str, AccountType], ...] = (
     (CODE_BANK, "Bank", AccountType.ASSET),
     (CODE_STOREFRONT_CLEARING, "Storefront gateway clearing", AccountType.ASSET),

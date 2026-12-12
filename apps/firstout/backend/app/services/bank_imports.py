@@ -57,7 +57,11 @@ from app.services.bank_match_rank import (
 )
 from app.services.settlement import cents, format_money
 from app.services.bank_csv import parse_bank_csv
-from app.services.chart_of_accounts import CODE_BANK
+from app.services.chart_of_accounts import (
+    CODE_BANK,
+    control_account_reason,
+    require_bank_coding_account,
+)
 from app.services.accounts import require_postable_account
 from app.services.journals import JournalService, journals_visible_to
 from app.services.books_periods import assert_date_postable
@@ -270,6 +274,8 @@ class BankImportService:
                 raise ValidationError("Bank rule is not active")
             if rule.bank_account_id != bank_import.account_id:
                 raise ValidationError("Bank rule does not belong to this bank account")
+            # A rule saved before control accounts were refused stops posting.
+            require_bank_coding_account(rule.target_account)
             if line.amount_zar == 0:
                 raise ValidationError("Bank line amount cannot be zero")
 
@@ -351,6 +357,7 @@ class BankImportService:
         require_postable_account(accounts[counterparties[0].account_id])
         if target.id == bank_import.account_id:
             raise ValidationError("Target account cannot be the bank account")
+        require_bank_coding_account(target)
 
         async with unit_of_work(self.db):
             counterparties[0].account_id = target.id
@@ -564,6 +571,7 @@ class BankImportService:
             suggested_rule_pattern=rule.pattern if rule else None,
             suggested_account_code=rule.target_account.code if rule else None,
             suggested_account_name=rule.target_account.name if rule else None,
+            suggested_rule_blocked=control_account_reason(rule.target_account) if rule else None,
             document_suggestions=suggestions,
             allocations=[
                 BankLineAllocationResponse(

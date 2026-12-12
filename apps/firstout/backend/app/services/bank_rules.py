@@ -10,6 +10,7 @@ from app.crud.account import AccountCRUD
 from app.crud.bank_rule import BankRuleCRUD
 from app.models.account import Account
 from app.models.bank_rule import BankRule
+from app.services.chart_of_accounts import require_bank_coding_account
 from app.schemas.bank_rule import BankRuleCreate, BankRuleResponse, BankRuleUpdate
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
@@ -84,6 +85,7 @@ class BankRuleService:
             raise NotFoundError("Account not found")
         if account.id == bank_account_id:
             raise ValidationError("Target account cannot be the bank account")
+        require_bank_coding_account(account)
         return account
 
     async def _require_unique_pattern(

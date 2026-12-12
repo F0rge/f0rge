@@ -46,6 +46,7 @@ class BankImportLineResponse(BaseModel):
     suggested_rule_pattern: Optional[str] = None
     suggested_account_code: Optional[str] = None
     suggested_account_name: Optional[str] = None
+    suggested_rule_blocked: Optional[str] = None
     document_suggestions: list[BankDocumentSuggestion] = Field(default_factory=list)
     allocations: list[BankLineAllocationResponse] = Field(default_factory=list)
 

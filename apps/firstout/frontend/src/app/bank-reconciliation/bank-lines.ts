@@ -1,5 +1,18 @@
 import type { BankDocumentSuggestion, BankImportLine } from "@/lib/api";
 
+/** Receivables, payables and VAT: invoices, bills and returns own them, so bank coding never
+ * posts to them (the server refuses them too). */
+export const CONTROL_ACCOUNT_CODES: ReadonlySet<string> = new Set(["1200", "2100", "2200"]);
+
+/** Accounts a bank line may be coded to: open, not this bank account, not a control account. */
+export function bankCodingAccounts<T extends { id: string; code: string; is_archived?: boolean | null }>(
+  accounts: readonly T[], bankAccountId: string,
+): T[] {
+  return accounts
+    .filter((account) => !account.is_archived && account.id !== bankAccountId && !CONTROL_ACCOUNT_CODES.has(account.code))
+    .sort((left, right) => left.code.localeCompare(right.code));
+}
+
 export function isLineMatched(line: BankImportLine): boolean {
   return Boolean(line.matched_payment_id || line.matched_journal_id);
 }
@@ -96,7 +109,8 @@ function ruleSuggestion(line: BankImportLine): string {
     .filter(Boolean)
     .join(" ");
   const pattern = line.suggested_rule_pattern ?? "rule";
-  return dest ? `${pattern} → ${dest}` : pattern;
+  const rule = dest ? `${pattern} → ${dest}` : pattern;
+  return line.suggested_rule_blocked ? `${rule} · Rule stopped: ${line.suggested_rule_blocked}` : rule;
 }
 
 /** Reads the derived Suggestion and Status fields for search, filters and sorting. */
