@@ -45,6 +45,7 @@ import navStyles from "@/components/workspace-nav.module.css";
 import { WorkspaceLoader } from "@/components/workspace-loader";
 import loadingStyles from "@/components/auth-loading.module.css";
 import { HeaderSearch } from "@/components/header-search";
+import { StaffIdleGuard } from "@/components/staff-idle-guard";
 import { SkuPanelProvider } from "@/components/sku-panel/provider";
 import { SkuPanel } from "@/components/sku-panel/sku-panel";
 import {
@@ -141,7 +142,7 @@ export function AppShell({ children }: AppShellProps) {
     router.push("/clerk-login");
   }
 
-  return (
+  const shell = (
     <SkuPanelProvider>
     <div
       className="firstout-shell"
@@ -274,6 +275,8 @@ export function AppShell({ children }: AppShellProps) {
     </div>
     </SkuPanelProvider>
   );
+
+  return user ? <StaffIdleGuard>{shell}</StaffIdleGuard> : shell;
 }
 
 /** The workspace sidebar: groups this person can use, the current page's group open on load. */
