@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { Button } from "@f0rge/ui";
 import { SHOP_CATEGORIES } from "@/lib/shop-categories";
+import { HomepageRibbon } from "./homepage-ribbon";
 import styles from "./homepage-hero.module.css";
 
 type Photography = "room" | "studio";
@@ -137,6 +138,7 @@ function FeaturedGallery({ pieces }: { pieces: FeaturedPiece[] }) {
 export function HomepageHero({ pieces }: { pieces: FeaturedPiece[] }) {
   return <section aria-labelledby="hero-title" className={styles.hero}>
     <HeroIntro />
+    <HomepageRibbon pieces={pieces} />
     {pieces.length > 0 && <FeaturedGallery pieces={pieces} />}
   </section>;
 }
