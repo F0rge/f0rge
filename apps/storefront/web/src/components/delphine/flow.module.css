@@ -3,7 +3,7 @@
   --step: clamp(480px, 100svh - var(--offset), 1060px);
   --paper: #fffcf6;
   position: relative;
-  height: calc(var(--step) * 8);
+  height: calc(var(--step) * var(--steps));
   outline: none;
   scroll-margin-top: env(safe-area-inset-top, 0px);
 }
@@ -26,7 +26,8 @@
   gap: 12px;
   border-top: 1px solid var(--border);
 }
-.dock button:first-child { padding-left: 0; font-size: 17px; font-weight: 600; letter-spacing: -.035em; }
+.dock button:first-child span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dock button:first-child { min-width: 0; flex-shrink: 1; padding-left: 0; font-size: 17px; font-weight: 600; letter-spacing: -.035em; }
 .dock button:nth-child(2) { border-left: 1px solid var(--border); border-radius: 0; color: var(--glass-dim); }
 .dock strong { margin-left: auto; font-size: 16px; }
 .card {
@@ -38,8 +39,8 @@
   background: #211914;
 }
 .note { font-size: 12px; line-height: 1.3; color: #65625e; text-align: center; padding: 8px 0; }
-.scene, .finale { position: relative; overflow: hidden; color: var(--paper); animation: reveal .32s ease-out; }
-@keyframes reveal { from { opacity: .35; } }
+.scene, .finale { position: relative; overflow: hidden; color: var(--paper); animation: reveal .18s ease-out; }
+@keyframes reveal { from { opacity: .82; } }
 .stage {
   position: absolute;
   inset: 0;
@@ -73,11 +74,13 @@
   max-width: none;
   pointer-events: none;
 }
-.art > img {
+.art > img, .scrub {
   mask-image: linear-gradient(90deg, transparent, black 5%, black 97%, transparent),
     linear-gradient(0deg, transparent, black 3%, black 97%, transparent);
   mask-composite: intersect;
 }
+.art:has(.scrub:not([hidden])) > img { opacity: 0; }
+.scrub { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .art video, .gate video { display: block; position: absolute; inset: 0; height: 100%; width: 100%; }
 .visible { opacity: 1; }
 .hidden { opacity: 0; }
@@ -129,8 +132,8 @@
 .details button[aria-pressed=true]::before { background: var(--gold); }
 .details button[aria-pressed=true], .details button:hover { background: none; color: var(--gold); }
 .copy p { margin-top: 18px; font-size: clamp(15px, 1.2vw, 18px); line-height: 1.48; min-height: 4.5em; color: #eee5de; }
-.actions { position: absolute; left: 5.5%; bottom: 4%; gap: 20px; z-index: 1; }
-.actions button { color: var(--gold); padding: 0; height: 44px; }
+.actions { pointer-events: none; position: absolute; left: 5.5%; bottom: 4%; gap: 20px; z-index: 1; }
+.actions button { pointer-events: auto; color: var(--gold); padding: 0; height: 44px; }
 .actions button:hover { color: white; background: transparent; }
 .actions button:first-child svg { width: 28px; height: 28px; padding: 7px; border-radius: 50%; border: 1px solid; }
 .index {
@@ -168,7 +171,10 @@
   transition: transform .24s;
 }
 .index button[aria-pressed=true]::after { transform: scaleX(1); }
-.finale {
+.film {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
   container-type: size;
   background: linear-gradient(#1b1512, #4a3128 30%, #bf9f8c 48%, #b99886 74%, #82685c);
 }
@@ -186,12 +192,14 @@
   mask-composite: intersect;
 }
 .endTitle {
+  pointer-events: none;
   position: absolute;
   inset: 0;
   padding: 3.5% 4%;
   background: linear-gradient(150deg, #1d1009ab, transparent 33%), linear-gradient(0deg, #241813bf, transparent 19%);
 }
 .endTitle h2 { margin-top: 12px; }
+.endTitle p { display: none; }
 .transport { position: absolute; inset: auto 4% 3.5%; gap: 14px; font-size: 14px; }
 .transport button:first-child { background: #221a1759; border: 1px solid #fffa; color: white; }
 .transport input { width: min(24%, 245px); height: 44px; cursor: pointer; accent-color: white; }
@@ -202,6 +210,25 @@
 .pane { height: 100%; overflow: auto; overscroll-behavior: contain; }
 .pane img { width: 100%; height: 100%; object-fit: contain; }
 .pane[data-zoomed=true] img { width: max(175%, 1200px); height: auto; max-width: none; }
+
+/* Shorter tours use square motion plates and include a fourth detail. */
+.tour[data-compact] .art { aspect-ratio: 1; width: min(61cqw, 94cqh); }
+.tour[data-compact] .scene { container-type: size; }
+.tour[data-compact] .copy { width: 33%; inset-block: 4% 12%; }
+.tour[data-compact] .copy h2 {
+  width: 100%;
+  margin: clamp(8px, 2.8cqh, 25px) 0;
+  font-size: clamp(29px, min(4.5cqw, 7.6cqh), 62px);
+  text-wrap: balance;
+}
+.tour[data-compact] .details button { height: clamp(34px, 6.6cqh, 58px); }
+.tour[data-compact] .copy p { margin-top: clamp(8px, 2.2cqh, 21px); line-height: 1.38; min-height: 0; }
+.tour[data-compact] .index button[aria-pressed=true] { background: #f7f6f4; }
+.tour[data-compact] .gate { width: min(100cqw, 172cqh); }
+.tour[data-compact] .endTitle { padding: 3% 4%; }
+.tour[data-compact] .endTitle h2 { font-size: clamp(28px, min(4.6vw, 5.5svh), 56px); }
+.film .transport { z-index: 1; }
+.film .transport input { min-width: 0; }
 
 @media (max-width: 899px), (max-aspect-ratio: 4/5) {
   .tour { margin-inline: -4px; }
@@ -236,6 +263,43 @@
   .index span { font-size: inherit; }
   .index button:not([aria-pressed=true], :last-child) b, .index button[aria-pressed=true] span, .index button:last-child span { display: none; }
   .note { font-size: 11px; padding: 5px; }
+  .tour[data-compact] .art { left: 50%; width: min(103cqw, 91cqh); top: 48%; }
+  .tour[data-compact] .finale { display: grid; grid-template-rows: minmax(0, 1fr) auto; background: var(--primary); }
+  .tour[data-compact] .film { position: relative; }
+  .tour[data-compact] .gate { width: min(calc(100cqw * var(--finale-scale)), 148cqh); top: 48%; }
+  .tour[data-compact] .copy, .tour[data-compact] .endTitle {
+    position: static;
+    background: var(--primary);
+    width: auto;
+    min-height: 0;
+    padding: 14px 5% 13px;
+  }
+  .tour[data-compact] .copy h2, .tour[data-compact] .endTitle h2 {
+    font-size: clamp(22px, 6.6vw, 34px);
+    line-height: 1.06;
+    margin: 8px 0 6px;
+    text-wrap: pretty;
+  }
+  .tour[data-compact] .details { column-gap: 12px; }
+  .tour[data-compact] .details button { height: 28px; font-size: clamp(12px, 3.35vw, 15px); }
+  .tour[data-compact] .copy p, .tour[data-compact] .endTitle p {
+    display: block;
+    font-size: 14px;
+    line-height: 1.32;
+    min-height: 4em;
+    margin-top: 7px;
+    color: #eee5de;
+  }
+  .tour[data-compact] .index button {
+    flex: 1;
+    min-width: 0;
+    line-height: 1.12;
+    white-space: normal;
+    padding: 0 1px;
+    font-size: clamp(11px, 3.3vw, 14px);
+  }
+  .tour[data-compact] .index button b { display: block; }
+  .tour[data-compact] .index button span { display: none; }
   .gate { width: min(108cqw, 182cqh); }
   .endTitle { padding: 7% 5%; }
   .transport { gap: 8px; font-size: 12px; }
@@ -245,14 +309,25 @@
 
 @media (max-height: 680px) and (min-width: 900px) {
   .copy h2 { font-size: 34px; margin: 8px 0; }
+  .tour[data-compact] .copy { width: 37%; }
+  .tour[data-compact] .details { display: grid; grid-template-columns: repeat(2, 1fr); }
+  .tour[data-compact] .details button { font-size: 14px; height: 32px; border: 0; }
   .copy p { font-size: 14px; margin-top: 9px; }
   .details button { height: 36px; }
   .actions { bottom: 2%; }
 }
 
-@media (max-height: 570px) and (max-width: 599px) {
-  .tour { height: auto; }
-  .frame { position: relative; top: 0; height: 650px; }
+@media (max-height: 680px) and (max-width: 899px) {
+  .frame { grid-template-rows: 46px minmax(0, 1fr) auto; }
+  .card { grid-template-rows: minmax(0, 1fr) 44px; }
+  .tour .copy, .tour[data-compact] .copy, .tour[data-compact] .endTitle { min-height: 0; padding: 9px 4%; }
+  .tour .copy h2, .tour[data-compact] .copy h2, .tour[data-compact] .endTitle h2 { font-size: 22px; margin-block: 5px; }
+  .tour .details, .tour[data-compact] .details { column-gap: 9px; }
+  .tour .details button, .tour[data-compact] .details button { height: 25px; font-size: 12px; }
+  .tour .copy p, .tour[data-compact] .copy p, .tour[data-compact] .endTitle p { font-size: 13px; margin-top: 5px; }
+  .actions { bottom: 8px; }
+  .tour .art, .tour[data-compact] .art { top: 46%; width: min(100cqw, 88cqh); }
+  .note { font-size: 10px; padding-block: 4px; }
 }
 
 @media (max-width: 365px) {
@@ -263,11 +338,16 @@
   .index button[aria-pressed=true], .index button:last-child { padding: 0 5px; }
 }
 
+@media (max-width: 365px) and (max-height: 680px) {
+  .tour[data-compact] .actions { left: 8px; }
+  .tour[data-compact] .actions button:first-child { height: 34px; padding-inline: 8px; font-size: 12px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tour *, .tour *::after { transition: none; animation: none; }
 }
 
-@media (max-height: 570px) and (min-width: 600px) {
+@media (max-height: 570px) and (min-width: 540px) {
   .tour { --step: max(256px, 100svh - var(--offset)); }
   .frame { grid-template-rows: 42px minmax(0, 1fr) 0; }
   .note { overflow: hidden; padding: 0; }
@@ -276,19 +356,23 @@
   .scene { display: block; }
   .stage { position: absolute; }
   .stage::after { display: block; }
-  .art { left: 70%; }
-  .copy { position: absolute; inset: 0 auto 34px 3%; padding: 0; width: 42%; min-height: 0; }
-  .copy h2 { font-size: clamp(20px, 6svh, 29px); margin: 3px 0; }
+  .tour .art, .tour[data-compact] .art { left: 71%; top: 50%; width: min(47cqw, 90cqh); }
+  .tour .copy, .tour[data-compact] .copy { position: absolute; inset: 0 auto 34px 3%; padding: 0; width: 42%; min-height: 0; background: none; }
+  .tour .copy h2, .tour[data-compact] .copy h2 { font-size: clamp(20px, 6svh, 29px); margin: 3px 0; }
   .caption { font-size: 11px; }
   .details { display: flex; flex-wrap: wrap; column-gap: 9px; }
-  .details button { width: auto; font-size: 12px; height: 26px; border: 0; gap: 4px; }
-  .copy p { font-size: 12px; margin-top: 5px; line-height: 1.3; min-height: 0; }
+  .tour .details button, .tour[data-compact] .details button { width: auto; font-size: 12px; height: 25px; border: 0; gap: 4px; }
+  .tour .copy p, .tour[data-compact] .copy p { font-size: 12px; margin-top: 5px; line-height: 1.3; min-height: 0; }
   .actions { left: 3%; right: auto; bottom: 4px; gap: 14px; }
   .actions button { font-size: 12px; height: 30px; }
   .actions button:first-child svg { width: 13px; height: 13px; border: none; padding: 0; }
   .tour .pin { width: 24px; height: 24px; }
-  .endTitle { padding: 2% 3%; }
-  .endTitle h2 { font-size: 25px; margin-top: 3px; }
+  .tour[data-compact] .finale { display: block; }
+  .tour[data-compact] .film { position: absolute; }
+  .tour[data-compact] .gate { width: min(100cqw, 148cqh); }
+  .endTitle, .tour[data-compact] .endTitle { position: absolute; background: linear-gradient(150deg, #1d1009ab, transparent 40%); padding: 2% 3%; }
+  .endTitle h2, .tour[data-compact] .endTitle h2 { font-size: 24px; margin-top: 3px; }
+  .tour[data-compact] .endTitle p { display: none; }
   .transport { inset: auto 2% 2%; }
   .transport .room { font-size: 12px; height: 32px; padding: 0 9px; }
   .transport button:first-child { width: 34px; height: 34px; }

@@ -85,12 +85,10 @@ export const sections = [
   },
 ];
 
-export const chapters = [...sections.map((section) => section.name), "Finale"];
-
 // One viewport per stop. Leave a small plateau around each exploded view so
 // a shopper can stop scrolling and select a detail without pixel-perfect aim.
-export function chapterAt(position: number) {
-  const offset = Math.max(0, Math.min(sections.length, position));
+export function chapterAt(position: number, finalIndex: number) {
+  const offset = Math.max(0, Math.min(finalIndex, position));
   const index = Math.round(offset);
   const t = Math.max(0, Math.min(1, (Math.abs(offset - index) - 0.1) / 0.38));
   return { index, joined: t * t * (3 - 2 * t) };

@@ -1,20 +1,24 @@
 import { Button } from "@f0rge/ui";
-import { Box, Pause, Play, RotateCcw, ZoomIn } from "lucide-react";
+import { Box, Images, Pause, Play, RotateCcw, ZoomIn } from "lucide-react";
 import { Lighting } from "./lighting";
 import { useEffect, useRef, useState } from "react";
-import { media } from "./sections";
+import type { Tour } from "./scrub";
 import styles from "./flow.module.css";
 
 type Props = {
+  product: Tour;
+  onPhotos: () => void;
   reduced: boolean;
   active: boolean;
-  onRoom: (button: HTMLButtonElement) => void;
+  onRoom?: (button: HTMLButtonElement) => void;
   enlarge: (src: string) => void;
 };
 
-const complete = media + "/finale.webp";
-
-export function Finale({ active, reduced, onRoom, enlarge }: Props) {
+export function Finale({ product, active, reduced, onRoom, onPhotos, enlarge }: Props) {
+  const { name, sections, kind, media, finaleTitle, finaleBody } = product;
+  const complete = media + "/finale.webp";
+  const count = sections.length + 1;
+  const label = kind === "bed" ? "Bed" : "Sofa";
   const film = useRef<HTMLVideoElement>(null);
   const progress = useRef<HTMLInputElement>(null);
   const [failed, setFailed] = useState(false);
@@ -69,42 +73,48 @@ export function Finale({ active, reduced, onRoom, enlarge }: Props) {
   const showComplete = failed || finished || !active;
   return (
     <div className={styles.finale}>
-      <div className={styles.gate}>
-        <Lighting still={showComplete ? complete : media + "/opening.webp"}
-          alt={showComplete ? "The complete Delphine sofa" : ""} />
-        <video ref={film} className={showComplete ? styles.hidden : styles.visible} playsInline muted src={media + "/finale.mp4"} preload={requested ? "auto" : "none"}
-          aria-label="All six sections come together" poster={media + "/opening.webp"}
-          onPlay={() => { setRequested(true); setFinished(false); setPlaying(true); }}
-          onPause={() => setPlaying(false)}
-          onError={() => { setFailed(true); setPlaying(false); }}
-          onEnded={() => { setFinished(true); if (progress.current) progress.current.value = "1000"; }} />
+      <div className={styles.film}>
+        <div className={styles.gate}>
+          <Lighting still={showComplete ? complete : media + "/opening.webp"}
+            alt={showComplete ? `The complete ${name} ${kind}` : ""} />
+          <video ref={film} className={showComplete ? styles.hidden : styles.visible} playsInline muted src={media + "/finale.mp4"} preload={requested ? "auto" : "none"}
+            aria-label={sections.length === 6 ? "All six sections come together" : "All three sections come together"} poster={media + "/opening.webp"}
+            onPlay={() => { setRequested(true); setFinished(false); setPlaying(true); }}
+            onPause={() => setPlaying(false)}
+            onError={() => { setFailed(true); setPlaying(false); }}
+            onEnded={() => { setFinished(true); if (progress.current) progress.current.value = "1000"; }} />
+        </div>
+        <Button className={styles.zoom} aria-label={`Enlarge the complete ${kind}`} aria-haspopup="dialog"
+          onClick={() => { stop(); enlarge(complete); }}><ZoomIn aria-hidden /></Button>
+        <div className={styles.transport}>
+          {failed ? <span role="status">Animation unavailable</span> : <>
+            <Button variant="ghost" aria-label={(finished ? "Replay" : playing ? "Pause" : "Play") + " assembly"} onClick={toggle}>
+              {finished ? <RotateCcw aria-hidden /> : playing ? <Pause aria-hidden /> : <Play aria-hidden />}
+            </Button>
+            <input ref={progress} type="range" min={0} max={1000} defaultValue={reduced ? 1000 : 0}
+              aria-label={label + " assembly progress"} disabled={!requested}
+              onChange={(event) => {
+                const video = film.current!;
+                stop();
+                if (!video.duration) return;
+                const fraction = event.currentTarget.valueAsNumber / 1000;
+                video.currentTime = video.duration * fraction;
+                setFinished(fraction === 1);
+              }} />
+          </>}
+          {onRoom ? <Button aria-haspopup="dialog" className={styles.room}
+            onClick={(event) => { stop(); onRoom(event.currentTarget); }}>
+            <Box aria-hidden />View in room
+          </Button> :
+            <Button className={styles.room} onClick={() => { stop(); onPhotos(); }}>
+              <Images aria-hidden />View photos
+            </Button>}
+        </div>
       </div>
       <div className={styles.endTitle}>
-        <div className={styles.caption}><span>07 / 07</span>Inside Delphine</div>
-        <h2>Delphine</h2>
-      </div>
-      <Button className={styles.zoom} aria-label="Enlarge the complete sofa" aria-haspopup="dialog"
-        onClick={() => { stop(); enlarge(complete); }}><ZoomIn aria-hidden /></Button>
-      <div className={styles.transport}>
-        {failed ? <span role="status">Animation unavailable</span> : <>
-          <Button variant="ghost" aria-label={(finished ? "Replay" : playing ? "Pause" : "Play") + " assembly"} onClick={toggle}>
-            {finished ? <RotateCcw aria-hidden /> : playing ? <Pause aria-hidden /> : <Play aria-hidden />}
-          </Button>
-          <input ref={progress} type="range" min={0} max={1000} defaultValue={reduced ? 1000 : 0}
-            aria-label="Sofa assembly progress" disabled={!requested}
-            onChange={(event) => {
-              const video = film.current!;
-              stop();
-              if (!video.duration) return;
-              const fraction = event.currentTarget.valueAsNumber / 1000;
-              video.currentTime = video.duration * fraction;
-              setFinished(fraction === 1);
-            }} />
-        </>}
-        <Button aria-haspopup="dialog" className={styles.room}
-          onClick={(event) => { stop(); onRoom(event.currentTarget); }}>
-          <Box aria-hidden />View in room
-        </Button>
+        <div className={styles.caption}><span>0{count} / 0{count}</span>Inside {name}</div>
+        <h2 aria-live="polite">{finaleTitle}</h2>
+        {finaleBody && <p>{finaleBody}</p>}
       </div>
     </div>
   );
