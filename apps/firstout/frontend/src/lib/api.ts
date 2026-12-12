@@ -2078,7 +2078,10 @@ export function matchBankLine(
 export function matchBankDocument(
   importId: string,
   lineId: string,
-  target: ({ invoice_id: string } | { bill_id: string }) & { difference_account_id?: string },
+  target: ({ invoice_id: string } | { bill_id: string }) & {
+    difference_account_id?: string;
+    foreign_amount?: string;
+  },
 ): Promise<BankImportLine> {
   return apiFetch<BankImportLine>(`/bank-imports/${importId}/lines/${lineId}/match-document`, {
     method: "POST",

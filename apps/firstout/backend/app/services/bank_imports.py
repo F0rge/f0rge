@@ -60,6 +60,7 @@ from app.services.settlement import cents, format_money
 from app.services.bank_csv import parse_bank_csv
 from app.services.chart_of_accounts import (
     CODE_BANK,
+    CODE_FX,
     control_account_reason,
     require_bank_coding_account,
 )
@@ -67,7 +68,6 @@ from app.services.accounts import require_postable_account
 from app.services.journals import JournalService, journals_visible_to
 from app.services.books_periods import assert_date_postable
 from app.services.books_events import BooksEventService
-from app.services.packing_sheet import convert_bill_to_zar
 from app.services.payments import PaymentService
 from f0rge_core.exceptions import NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
@@ -818,8 +818,16 @@ class BankImportService:
                     bank_import, data.difference_account_id
                 )
                 amount = await self._outstanding_zar(data.invoice_id, data.bill_id)
+            if data.foreign_amount is not None and data.difference_account_id is not None:
+                raise ValidationError(
+                    "A foreign bill settles at the statement's rate, without a difference."
+                )
             payment = await self._prepare_document_payment(
-                line, invoice_id=data.invoice_id, bill_id=data.bill_id, amount=amount
+                line,
+                invoice_id=data.invoice_id,
+                bill_id=data.bill_id,
+                amount=amount,
+                foreign_amount=data.foreign_amount,
             )
             await self._stage_reconciliation(line, [payment], user_id)
             if difference_account is not None and amount != bank_abs:
@@ -1076,6 +1084,7 @@ class BankImportService:
         invoice_id: Optional[uuid.UUID],
         bill_id: Optional[uuid.UUID],
         amount: Decimal,
+        foreign_amount: Optional[Decimal] = None,
     ) -> tuple[PaymentCreate, str]:
         if invoice_id is not None:
             if line.amount_zar <= 0:
@@ -1095,32 +1104,35 @@ class BankImportService:
             )
         if bill_id is None:
             raise ValidationError("Choose an invoice or a bill.")
+        if foreign_amount is not None and invoice_id is not None:
+            raise ValidationError("A foreign amount only applies to a foreign bill.")
         if line.amount_zar >= 0:
             raise ValidationError("A supplier bill can only match money out.")
         bill = await self.db.get(Bill, bill_id)
         if bill is None:
             raise NotFoundError("Bill not found")
-        pay_amount = amount
+        pay_amount, fx_to_zar = amount, bill.fx_to_zar
         if bill.currency.upper() != "ZAR":
-            remaining_zar = cents(bill.amount_zar - bill.amount_paid_zar)
-            if amount != remaining_zar:
-                raise ValidationError(
-                    "A foreign bill can only be matched when the bank line equals the rand still owing."
-                )
-            pay_amount = cents(bill.amount_foreign - bill.amount_paid_foreign)
-            cash_zar = cents(convert_bill_to_zar(pay_amount, bill.currency, bill.fx_to_zar))
-            if cash_zar != amount:
-                raise ValidationError(
-                    f"The foreign payment would post {format_money(cash_zar, 'ZAR')}, "
-                    "which does not match the statement amount."
-                )
+            # The statement says what the foreign amount cost in rand: book the payment at
+            # that rate, so the rate difference goes to 6100 as for a payment recorded by
+            # hand. _stage_reconciliation posts any rounding cent the same way.
+            pay_amount = cents(
+                foreign_amount
+                if foreign_amount is not None
+                else bill.amount_foreign - bill.amount_paid_foreign
+            )
+            if pay_amount <= 0:
+                raise ValidationError("Bill is already fully paid")
+            fx_to_zar = (amount / pay_amount).quantize(Decimal("0.000001"))
+        elif foreign_amount is not None:
+            raise ValidationError("A foreign amount only applies to a foreign bill.")
         return (
             PaymentCreate(
                 direction="out",
                 bill_id=bill.id,
                 amount=pay_amount,
                 currency=bill.currency,
-                fx_to_zar=bill.fx_to_zar,
+                fx_to_zar=fx_to_zar,
                 paid_on=line.transaction_date,
             ),
             bill.bill_number,
@@ -1139,6 +1151,9 @@ class BankImportService:
         )
         if bank_account_code is None:
             raise NotFoundError("Bank import account not found")
+        bank_account_id = await self.db.scalar(
+            select(BankImport.account_id).where(BankImport.id == line.import_id)
+        )
         now = datetime.datetime.utcnow()
         for index, (data, number) in enumerate(payments):
             payment = await self.payments.stage_payment(
@@ -1146,6 +1161,17 @@ class BankImportService:
             )
             if index == 0:
                 line.matched_payment = payment
+            bank_abs = cents(abs(line.amount_zar))
+            if len(payments) == 1 and payment.currency != "ZAR" and payment.amount_zar != bank_abs:
+                # The rate is kept to 6 places; the last cent of the bank amount is FX too.
+                payment.fx_gain_loss_zar = cents(
+                    payment.fx_gain_loss_zar + payment.amount_zar - bank_abs
+                )
+                payment.amount_zar = bank_abs
+                fx = await self.account_crud.get_by_code(CODE_FX)
+                if fx is None:
+                    raise NotFoundError(f"Account {CODE_FX} not found")
+                await self._post_bank_difference(payment, bank_account_id, bank_abs, fx)
             payment.is_reconciled = True
             payment.reconciled_at = now
             line.allocations.append(

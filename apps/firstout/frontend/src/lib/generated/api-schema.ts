@@ -6024,6 +6024,8 @@ export interface components {
             bill_id?: string | null;
             /** Difference Account Id */
             difference_account_id?: string | null;
+            /** Foreign Amount */
+            foreign_amount?: number | string | null;
         };
         /** BankRecodeRequest */
         BankRecodeRequest: {

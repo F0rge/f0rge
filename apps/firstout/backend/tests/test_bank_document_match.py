@@ -298,8 +298,10 @@ async def test_match_bill_credits_the_statement_account(owner_client: AsyncClien
 @pytest.mark.parametrize("auto_match", [False, True], ids=["manual", "auto"])
 @pytest.mark.parametrize(
     ("bill_rate", "statement_amount", "expected_status"),
-    [("18.35", "1833.16", 400), ("18.30", "1828.17", 200)],
-    ids=["cash-mismatch", "cash-exact"],
+    # BR8: the statement amount is what the foreign remainder cost, so a final match settles
+    # at the statement's rate even when the bill's own rate rounds to another cent.
+    [("18.35", "1833.16", 200), ("18.30", "1828.17", 200)],
+    ids=["rate-rounds-differently", "cash-exact"],
 )
 async def test_final_foreign_bill_match_requires_actual_statement_cents(
     owner_client: AsyncClient,

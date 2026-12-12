@@ -172,6 +172,29 @@ export function splitLeftToAllocate(line: Pick<BankImportLine, "amount_zar">, am
   return fromCents(Math.abs(toCents(line.amount_zar)) - typed);
 }
 
+/** A foreign bill matched to a rand bank line: the rates and the FX gain (positive) or loss.
+ * The server books it the same way; a part-payment's rand cleared is proportional (estimate). */
+export function foreignMatchQuote(
+  line: Pick<BankImportLine, "amount_zar">,
+  document: Pick<BankDocumentSuggestion, "outstanding_zar" | "outstanding_foreign" | "fx_to_zar">,
+  foreignAmount: string,
+): { billRate: string; statementRate: string; gainLoss: string; partial: boolean } | null {
+  const amount = toCents(foreignAmount);
+  const owingForeign = toCents(document.outstanding_foreign ?? "0");
+  if (!(amount > 0) || amount > owingForeign) return null;
+  const bank = Math.abs(toCents(line.amount_zar));
+  const partial = amount !== owingForeign;
+  const cleared = partial
+    ? Math.round((toCents(document.outstanding_zar) * amount) / owingForeign)
+    : toCents(document.outstanding_zar);
+  return {
+    billRate: Number(document.fx_to_zar ?? 0).toFixed(4),
+    statementRate: (bank / amount).toFixed(4),
+    gainLoss: fromCents(cleared - bank),
+    partial,
+  };
+}
+
 /** Split pays several documents from one line: offered when a suggested document owes less
  * than the line and there is more than one to choose from. */
 export function offersSplit(line: Pick<BankImportLine, "amount_zar" | "document_suggestions">): boolean {

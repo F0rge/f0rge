@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 
 import type { BankImportLine } from "@/lib/api";
 import {
-  bankCodingAccounts, bankLineValue, documentMatchPlan, lineStatusKind, offersSplit, splitLeftToAllocate, unmatchDescription,
+  bankCodingAccounts, bankLineValue, documentMatchPlan, foreignMatchQuote, offersSplit, lineStatusKind, splitLeftToAllocate, unmatchDescription,
   unmatchedQueueStatus,
 } from "./bank-lines";
 
@@ -87,6 +87,18 @@ it("plans a document match when the amounts differ", () => {
   expect(documentMatchPlan(line({ amount_zar: "-1005.00" }), doc("1000.00"))).toEqual({ kind: "over", difference: "5.00" });
   expect(documentMatchPlan(line({ amount_zar: "-1850.00" }), doc("1800.00", "USD"))).toEqual({ kind: "foreign" });
   expect(splitLeftToAllocate(line({ amount_zar: "1725.00" }), ["1150.00", "", "100.10"])).toBe("474.90");
+});
+
+it("quotes the rates and the exchange gain or loss of a foreign bill", () => {
+  const bill = { outstanding_zar: "1800.00", outstanding_foreign: "100.00", fx_to_zar: "18.000000" };
+  expect(foreignMatchQuote(line({ amount_zar: "-1850.00" }), bill, "100.00")).toEqual({
+    billRate: "18.0000", statementRate: "18.5000", gainLoss: "-50.00", partial: false,
+  });
+  expect(foreignMatchQuote(line({ amount_zar: "-1750.00" }), bill, "100.00")?.gainLoss).toBe("50.00");
+  expect(foreignMatchQuote(line({ amount_zar: "-740.00" }), bill, "40.00")).toEqual({
+    billRate: "18.0000", statementRate: "18.5000", gainLoss: "-20.00", partial: true,
+  });
+  expect(foreignMatchQuote(line({ amount_zar: "-740.00" }), bill, "100.01")).toBeNull();
 });
 
 it("offers Split only when the line is more than a suggested document owes", () => {

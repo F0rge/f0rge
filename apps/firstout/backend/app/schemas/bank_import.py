@@ -159,6 +159,8 @@ class BankMatchDocumentRequest(BaseModel):
     bill_id: Optional[uuid.UUID] = None
     # Settle the document in full and post the bank line's difference here (a bank fee).
     difference_account_id: Optional[uuid.UUID] = None
+    # A foreign bill: the part of the foreign amount this line pays (default: all still owing).
+    foreign_amount: Optional[Decimal] = Field(default=None, gt=0, max_digits=14, decimal_places=2)
 
     @model_validator(mode="after")
     def exactly_one_document(self) -> BankMatchDocumentRequest:

@@ -25,6 +25,7 @@ import {
   applyRule,
   canMutateBooks,
   deleteBankImport,
+  formatFxGainLoss,
   formatZarAmount,
   getBankImport,
   getBankStatementBalance,
@@ -63,6 +64,7 @@ import {
   documentMatchPlan,
   exactDocumentSuggestion,
   offersSplit,
+  foreignMatchQuote,
   isLineMatched,
   lineStatus,
   lineSuggestion,
@@ -301,6 +303,7 @@ export default function BankReconciliationPage() {
   const [matchDocumentId, setMatchDocumentId] = useState("");
   const [settleInFull, setSettleInFull] = useState(false);
   const [differenceAccountId, setDifferenceAccountId] = useState("");
+  const [foreignAmount, setForeignAmount] = useState("");
   const [journalLine, setJournalLine] = useState<BankImportLine | null>(null);
   const [journalAccountId, setJournalAccountId] = useState("");
   const [journalMemo, setJournalMemo] = useState("");
@@ -490,6 +493,9 @@ export default function BankReconciliationPage() {
         const top = matchLine.document_suggestions?.[0];
         if (!suggestion && top && candidates.documents?.some((document) => document.document_id === top.document_id)) {
           setMatchDocumentId(top.document_id);
+          setForeignAmount(
+            candidates.documents?.find((document) => document.document_id === top.document_id)?.outstanding_foreign ?? "",
+          );
         }
       })
       .catch((err: unknown) => {
@@ -769,9 +775,11 @@ export default function BankReconciliationPage() {
         const target = matchDocument.kind === "invoice"
           ? { invoice_id: matchDocument.document_id }
           : { bill_id: matchDocument.document_id };
-        await matchBankDocument(matchLine.import_id, matchLine.id, needsDifferenceAccount
-          ? { ...target, difference_account_id: differenceAccountId }
-          : target);
+        await matchBankDocument(matchLine.import_id, matchLine.id, {
+          ...target,
+          ...(needsDifferenceAccount ? { difference_account_id: differenceAccountId } : {}),
+          ...(fxQuote?.partial ? { foreign_amount: foreignAmount.trim() } : {}),
+        });
         setSuccess(`Matched to ${matchDocument.document_number}.`);
       } else {
         await matchBankLine(
@@ -799,6 +807,7 @@ export default function BankReconciliationPage() {
     setMatchDocumentId("");
     setSettleInFull(false);
     setDifferenceAccountId("");
+    setForeignAmount("");
     setMatchLine(line);
   }
 
@@ -900,9 +909,13 @@ export default function BankReconciliationPage() {
   const matchDocument = matchCandidates?.documents?.find((document) => document.document_id === matchDocumentId) ?? null;
   const matchPlan = matchLine && matchDocument ? documentMatchPlan(matchLine, matchDocument) : null;
   const needsDifferenceAccount = matchPlan?.kind === "over" || (matchPlan?.kind === "part" && settleInFull);
+  const fxQuote = matchLine && matchDocument && matchPlan?.kind === "foreign"
+    ? foreignMatchQuote(matchLine, matchDocument, foreignAmount)
+    : null;
   const canMatch =
     [matchPaymentId, matchJournalId, matchDocumentId].filter(Boolean).length === 1 &&
-    (!needsDifferenceAccount || Boolean(differenceAccountId));
+    (!needsDifferenceAccount || Boolean(differenceAccountId)) &&
+    (matchPlan?.kind !== "foreign" || fxQuote !== null);
 
   const lineActions: LineActionsContext = {
     canMutate,
@@ -1319,6 +1332,9 @@ export default function BankReconciliationPage() {
                 setMatchDocumentId(value);
                 setSettleInFull(false);
                 setDifferenceAccountId("");
+                setForeignAmount(
+                  matchCandidates.documents?.find((document) => document.document_id === value)?.outstanding_foreign ?? "",
+                );
                 if (value) {
                   setMatchPaymentId("");
                   setMatchJournalId("");
@@ -1359,7 +1375,29 @@ export default function BankReconciliationPage() {
                     The bank line is {formatZarAmount(matchPlan.difference)} more than {matchDocument.document_number} owes.
                     Post the difference to an account, or use Split to pay several documents.
                   </p>
-                ) : null}
+                ) : (
+                  <>
+                    <TextInput
+                      id="foreign-amount"
+                      labelText={`${matchDocument.currency} this line pays`}
+                      helperText={`${matchDocument.currency} ${matchDocument.outstanding_foreign ?? ""} still owing. Lower it for a part-payment.`}
+                      value={foreignAmount}
+                      invalid={fxQuote === null}
+                      invalidText={`Enter an amount above 0 and at most ${matchDocument.outstanding_foreign ?? ""}.`}
+                      onChange={(event) => setForeignAmount(event.target.value)}
+                    />
+                    {fxQuote ? (
+                      <dl className="cds--type-body-01">
+                        <dt className="cds--label">Bill rate</dt>
+                        <dd>R {fxQuote.billRate} per {matchDocument.currency}</dd>
+                        <dt className="cds--label">Rate on the statement</dt>
+                        <dd>R {fxQuote.statementRate} per {matchDocument.currency}</dd>
+                        <dt className="cds--label">Exchange {fxQuote.partial ? "gain or loss (estimate)" : "gain or loss"}</dt>
+                        <dd>{formatFxGainLoss(fxQuote.gainLoss)}, posted to 6100 Foreign exchange</dd>
+                      </dl>
+                    ) : null}
+                  </>
+                )}
                 {needsDifferenceAccount ? (
                   <Select
                     id="difference-account-select"
