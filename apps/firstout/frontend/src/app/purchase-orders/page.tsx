@@ -9,6 +9,7 @@ import {
   Delivery,
   Document,
   Purchase,
+  WarningAltFilled,
 } from "@carbon/icons-react";
 import {
   Button,
@@ -73,7 +74,7 @@ const purchaseOrderColumns = [
   "Supplier",
   "Status",
   "Lines",
-  "Ordered / created",
+  "Ordered",
 ];
 
 type Counts = Record<
@@ -433,7 +434,7 @@ function PurchaseOrdersWorkspace({ canRaise }: { canRaise: boolean }) {
             ) : orders.length ? (
               <StaleRows stale={ordersQuery.isPlaceholderData}>
               <div className={styles.tableScroll}>
-                <Table aria-label="Purchase orders" size="lg">
+                <Table aria-label="Purchase orders" size="lg" className={styles.orderTable}>
                   <TableHead>
                     <TableRow>
                       {purchaseOrderColumns.map((label) => (
@@ -451,38 +452,46 @@ function PurchaseOrdersWorkspace({ canRaise }: { canRaise: boolean }) {
                         onClick={() => setSelectedId(order.id)}
                       >
                         <TableCell>
-                          <Button
-                            kind="ghost"
-                            size="sm"
+                          <button
+                            type="button"
+                            className={styles.poLink}
                             aria-label={`Select purchase order ${order.po_number}`}
                             aria-pressed={selectedId === order.id}
                             onClick={() => setSelectedId(order.id)}
                           >
                             {order.po_number}
-                          </Button>
-                          {order.supplier_ref && (
-                            <p className="cds--type-label-01">
-                              {order.supplier_ref}
-                            </p>
+                          </button>
+                          {(order.is_archive || order.supplier_ref) && (
+                            <span className={`cds--type-label-01 ${styles.meta}`}>
+                              {order.is_archive && (
+                                <>
+                                  Imported
+                                  <span className="firstout-sr-only"> history</span>
+                                </>
+                              )}
+                              {order.is_archive && order.supplier_ref && " · "}
+                              {order.supplier_ref && `Ref ${order.supplier_ref}`}
+                            </span>
                           )}
                         </TableCell>
-                        <TableCell>{order.supplier_name}</TableCell>
+                        <TableCell className={styles.truncate} title={order.supplier_name}>
+                          {order.supplier_name}
+                        </TableCell>
                         <TableCell>
-                          <Tag type={statusPresentation(order.status).tag}>
+                          <Tag size="sm" type={statusPresentation(order.status).tag} className={styles.statusTag}>
                             {PO_STATUS_LABELS[order.status]}
                           </Tag>
-                          {order.is_archive ? (
-                            <Tag type="gray">Imported history</Tag>
-                          ) : order.needs_sku_count > 0 ? (
-                            <Tag type="warm-gray">
+                          {!order.is_archive && order.needs_sku_count > 0 && (
+                            <span className={`cds--type-label-01 ${styles.meta} ${styles.warning}`}>
+                              <WarningAltFilled size={12} aria-hidden="true" />
                               {order.needs_sku_count} need SKUs
-                            </Tag>
-                          ) : null}
+                            </span>
+                          )}
                         </TableCell>
                         <TableCell className={styles.numeric}>
                           {order.line_count}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className={styles.nowrap}>
                           {formatDate(order.ordered_at || order.created_at)}
                         </TableCell>
                       </TableRow>

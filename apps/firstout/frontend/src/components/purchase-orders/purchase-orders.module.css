@@ -43,6 +43,63 @@
   text-align: right;
   white-space: nowrap;
 }
+.nowrap {
+  white-space: nowrap;
+}
+.orderTable td {
+  height: 3.5rem;
+}
+/* Carbon's td/th text-align: start outranks .numeric alone. */
+.orderTable .numeric {
+  text-align: end;
+}
+/* Supplier takes the leftover width and ends in "…" (max-width: 0 lets the column shrink).
+   Rows never wrap, so a table narrower than its columns scrolls inside .tableScroll. */
+.orderTable .truncate {
+  width: 100%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Line the tag up with the warning line under it. */
+.orderTable .statusTag {
+  margin-inline: 0;
+}
+.poLink {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cds-link-primary);
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+  white-space: nowrap;
+}
+.poLink:hover {
+  text-decoration: underline;
+}
+.poLink:focus-visible {
+  outline: 2px solid var(--cds-focus);
+  outline-offset: 2px;
+}
+.meta {
+  display: block;
+  margin-block-start: 0.125rem;
+  color: var(--cds-text-secondary);
+  white-space: nowrap;
+}
+/* Carbon yellow 70: Carbon has no warning text token, and yellow 60 drops below 4.5:1 on the selected row. */
+.warning {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02, 0.25rem);
+  color: #684e00;
+}
+.warning > svg {
+  flex-shrink: 0;
+  fill: currentColor;
+}
 .note {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
