@@ -2931,8 +2931,8 @@ export interface paths {
         };
         /**
          * Account Ledger
-         * @description Postings on one account in date order with opening, running and closing balances.
-         *     Repeat `source` to keep only those document types.
+         * @description Every posting on one account in the period, in posting order, with opening,
+         *     running and closing balances.
          */
         get: operations["account_ledger_api_v1_accounts__account_id__ledger_get"];
         put?: never;
@@ -5416,8 +5416,8 @@ export interface components {
         };
         /**
          * AccountLedger
-         * @description Debit-minus-credit amounts. The running balance counts every posting in the
-         *     period, so it does not change with the search or source filter.
+         * @description Debit-minus-credit amounts. Items are every posting in the period in posting
+         *     order; balance_zar is the account's balance after each one.
          */
         AccountLedger: {
             /**
@@ -5445,8 +5445,6 @@ export interface components {
             closing_zar: string;
             /** Items */
             items: components["schemas"]["AccountLedgerRow"][];
-            /** Total */
-            total: number;
         };
         /** AccountLedgerRow */
         AccountLedgerRow: {
@@ -22754,10 +22752,6 @@ export interface operations {
             query: {
                 from: string;
                 to: string;
-                source?: components["schemas"]["JournalDocumentType"][] | null;
-                limit?: number;
-                offset?: number;
-                q?: string | null;
             };
             header?: never;
             path: {

@@ -10492,7 +10492,7 @@
           "accounts"
         ],
         "summary": "Account Ledger",
-        "description": "Postings on one account in date order with opening, running and closing balances.\nRepeat `source` to keep only those document types.",
+        "description": "Every posting on one account in the period, in posting order, with opening,\nrunning and closing balances.",
         "operationId": "account_ledger_api_v1_accounts__account_id__ledger_get",
         "parameters": [
           {
@@ -10523,64 +10523,6 @@
               "type": "string",
               "format": "date",
               "title": "To"
-            }
-          },
-          {
-            "name": "source",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/JournalDocumentType"
-                  }
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Source"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 100,
-              "minimum": 1,
-              "default": 50,
-              "title": "Limit"
-            }
-          },
-          {
-            "name": "offset",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0,
-              "title": "Offset"
-            }
-          },
-          {
-            "name": "q",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Q"
             }
           }
         ],
@@ -18873,10 +18815,6 @@
             },
             "type": "array",
             "title": "Items"
-          },
-          "total": {
-            "type": "integer",
-            "title": "Total"
           }
         },
         "type": "object",
@@ -18888,11 +18826,10 @@
           "debit_zar",
           "credit_zar",
           "closing_zar",
-          "items",
-          "total"
+          "items"
         ],
         "title": "AccountLedger",
-        "description": "Debit-minus-credit amounts. The running balance counts every posting in the\nperiod, so it does not change with the search or source filter."
+        "description": "Debit-minus-credit amounts. Items are every posting in the period in posting\norder; balance_zar is the account's balance after each one."
       },
       "AccountLedgerRow": {
         "properties": {

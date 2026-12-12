@@ -7,7 +7,7 @@ import uuid
 from collections import defaultdict
 from decimal import Decimal
 
-from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy import null as sa_null
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -202,14 +202,11 @@ class BooksReports:
         start: datetime.date,
         end: datetime.date,
         viewer: uuid.UUID,
-        *,
-        q: str | None = None,
-        sources: list[JournalDocumentType] | None = None,
-        limit: int = 50,
-        offset: int = 0,
     ) -> AccountLedger:
-        """Postings on one account with a running balance. Drafts are left out; voided
-        entries and their reversals both count, as they do in every balance."""
+        """Every posting on one account in the period, in posting order, each with the
+        account's balance after it. Drafts are left out; voided entries and their
+        reversals both count, as they do in every balance. Search, filters and paging
+        happen in the browser (ADR 0008, rows source)."""
         check_report_date_range(start, end)
         team = tenant_id_ctx.get()
         account = await self.db.scalar(
@@ -338,26 +335,8 @@ class BooksReports:
             .where(*base, date >= start)
             .subquery()
         )
-        filters = []
-        if q:
-            pattern = f"%{q}%"
-            filters.append(
-                or_(
-                    rows.c.journal_number.ilike(pattern),
-                    rows.c.document_number.ilike(pattern),
-                    rows.c.party.ilike(pattern),
-                    rows.c.memo.ilike(pattern),
-                )
-            )
-        if sources is not None:
-            filters.append(rows.c.document_type.in_(sources))
-        total = await self.db.scalar(select(func.count()).select_from(rows).where(*filters)) or 0
         page = await self.db.execute(
-            select(rows)
-            .where(*filters)
-            .order_by(*(rows.c[f"o{i}"] for i in range(len(order))))
-            .limit(limit)
-            .offset(offset)
+            select(rows).order_by(*(rows.c[f"o{i}"] for i in range(len(order))))
         )
         return AccountLedger(
             account_id=account.id,
@@ -367,7 +346,6 @@ class BooksReports:
             debit_zar=debit,
             credit_zar=credit,
             closing_zar=opening + debit - credit,
-            total=total,
             items=[
                 AccountLedgerRow(
                     line_id=r.line_id,

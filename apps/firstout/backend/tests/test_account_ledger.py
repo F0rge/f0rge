@@ -48,7 +48,7 @@ def _ledger(client: AsyncClient, account_id: str, **params):
     return client.get(f"/api/v1/accounts/{account_id}/ledger", params={**SEPT, **params})
 
 
-async def test_account_ledger_runs_balance_across_pages_and_matches_balances(
+async def test_account_ledger_running_balance_is_right_for_every_row(
     owner_client: AsyncClient, async_db: AsyncSession
 ) -> None:
     ids = await _account_ids(owner_client)
@@ -61,37 +61,37 @@ async def test_account_ledger_runs_balance_across_pages_and_matches_balances(
     voided = await owner_client.post(f"/api/v1/journals/{rent['id']}/void")
     assert voided.status_code == 200
 
-    first = (await _ledger(owner_client, ids["1100"], limit=2)).json()
-    second = (await _ledger(owner_client, ids["1100"], limit=2, offset=2)).json()
-    assert first["total"] == second["total"] == 4  # draft and October left out
-    assert Decimal(first["opening_zar"]) == 1000
-    rows = first["items"] + second["items"]
+    ledger = (await _ledger(owner_client, ids["1100"])).json()
+    assert "total" not in ledger
+    rows = ledger["items"]  # every posting in the period; the draft and October left out
     assert [r["memo"] for r in rows] == [
         "Cash sale",
         "Rent",
         "Void of " + rent["journal_number"],
         "Wages",
     ]
+    assert Decimal(ledger["opening_zar"]) == 1000
     assert [Decimal(r["balance_zar"]) for r in rows] == [1200, 1150, 1200, 1170]
+    # Each row's balance is the opening plus every posting up to and including it.
+    running = Decimal(ledger["opening_zar"])
+    for row in rows:
+        running += Decimal(row["debit_zar"]) - Decimal(row["credit_zar"])
+        assert Decimal(row["balance_zar"]) == running
+    assert running == Decimal(ledger["closing_zar"]) == 1170
     assert [r["status"] for r in rows][1:3] == ["voided", "posted"]
     assert rows[0]["reconciled"] is False  # a bank account says whether it is reconciled
-    assert Decimal(first["closing_zar"]) == 1170
 
     crud = AccountCRUD(async_db)
     bank = uuid.UUID(ids["1100"])
     end = datetime.date(2026, 9, 30)
     closing = (await crud.get_balances(bank, as_of=end))[bank]
     movement = (await crud.get_balances(bank, from_date=datetime.date(2026, 9, 1), as_of=end))[bank]
-    assert Decimal(first["closing_zar"]) == closing
-    assert Decimal(first["closing_zar"]) - Decimal(first["opening_zar"]) == movement
-    assert Decimal(first["debit_zar"]) - Decimal(first["credit_zar"]) == movement
+    assert Decimal(ledger["closing_zar"]) == closing
+    assert Decimal(ledger["closing_zar"]) - Decimal(ledger["opening_zar"]) == movement
+    assert Decimal(ledger["debit_zar"]) - Decimal(ledger["credit_zar"]) == movement
 
-    # Filters narrow the rows; the balance stays the account's balance after each posting.
-    wages = (await _ledger(owner_client, ids["1100"], q="wages")).json()
-    assert [(r["memo"], Decimal(r["balance_zar"])) for r in wages["items"]] == [("Wages", 1170)]
     sales = (await _ledger(owner_client, ids["4000"])).json()
     assert sales["items"][0]["reconciled"] is None
-    assert (await _ledger(owner_client, ids["1100"], source="invoice")).json()["total"] == 0
 
 
 async def test_account_ledger_names_source_document_and_reconciliation(
@@ -108,12 +108,12 @@ async def test_account_ledger_names_source_document_and_reconciliation(
         },
     )
     assert invoice.status_code == 201, invoice.text
-    rows = (await _ledger(owner_client, ids["1200"], source="invoice")).json()["items"]
+    all_rows = (await _ledger(owner_client, ids["1200"])).json()["items"]
+    rows = [r for r in all_rows if r["document_type"] == "invoice"]
     assert len(rows) == 1
     assert rows[0]["document_number"] == invoice.json()["invoice_number"]
     assert rows[0]["document_id"] == invoice.json()["id"]
     assert rows[0]["party"] == invoice.json()["customer_name"]
-    assert (await _ledger(owner_client, ids["1200"], q=rows[0]["party"])).json()["total"] == 1
 
     cash = await _journal(owner_client, ids, "1100", "4000", "40.00", "2026-09-04", "Banked")
     statement = BankImport(filename="s.csv", line_count=1, account_id=uuid.UUID(ids["1100"]))
@@ -129,7 +129,11 @@ async def test_account_ledger_names_source_document_and_reconciliation(
         )
     )
     await async_db.flush()
-    (row,) = (await _ledger(owner_client, ids["1100"], q="Banked")).json()["items"]
+    (row,) = [
+        r
+        for r in (await _ledger(owner_client, ids["1100"])).json()["items"]
+        if r["memo"] == "Banked"
+    ]
     assert row["reconciled"] is True
 
 
@@ -146,7 +150,7 @@ async def test_account_ledger_follows_cost_access_and_tenancy(
     async_db.add(stranger)
     await async_db.flush()
     assert (await _ledger(owner_client, str(stranger.id))).status_code == 404
-    assert (await _ledger(owner_client, ids["1100"])).json()["total"] == 2
+    assert len((await _ledger(owner_client, ids["1100"])).json()["items"]) == 2
 
     role = await owner_client.post(
         "/api/v1/roles", json={"name": "Ledger clerk", "permissions": ["books.mutate"]}

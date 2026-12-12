@@ -94,8 +94,8 @@ class AccountLedgerRow(BaseModel):
 
 
 class AccountLedger(BaseModel):
-    """Debit-minus-credit amounts. The running balance counts every posting in the
-    period, so it does not change with the search or source filter."""
+    """Debit-minus-credit amounts. Items are every posting in the period in posting
+    order; balance_zar is the account's balance after each one."""
 
     account_id: uuid.UUID
     from_date: datetime.date
@@ -105,4 +105,3 @@ class AccountLedger(BaseModel):
     credit_zar: Decimal
     closing_zar: Decimal
     items: list[AccountLedgerRow]
-    total: int
