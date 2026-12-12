@@ -27652,6 +27652,28 @@
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Vat"
           },
+          "supply_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supply Field"
+          },
+          "tax_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Field"
+          },
           "source_id": {
             "type": "string",
             "format": "uuid",
@@ -27689,6 +27711,8 @@
           "date",
           "amount_ex",
           "vat",
+          "supply_field",
+          "tax_field",
           "source_id",
           "source_from",
           "source_to",
@@ -44488,19 +44512,19 @@
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Standard Rated Supplies Ex Vat",
-            "description": "Net invoiced sales (excl. VAT)"
+            "description": "Net non-zero-rated sales excluding VAT on live returns. Older locks include all net sales."
           },
           "output_tax": {
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Output Tax",
-            "description": "Output VAT on net invoiced sales"
+            "description": "Net sales VAT for ledger reconciliation"
           },
           "input_tax": {
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Input Tax",
-            "description": "Input VAT in this worksheet"
+            "description": "Purchase VAT for ledger reconciliation"
           },
           "net_vat_payable": {
             "type": "string",
@@ -44552,6 +44576,24 @@
                 "type": "null"
               }
             ]
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/Vat201Field"
+            },
+            "type": "array",
+            "title": "Fields"
+          },
+          "field_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Note"
           }
         },
         "type": "object",
@@ -44569,9 +44611,54 @@
           "disclaimer",
           "document_ids",
           "late_items",
-          "control"
+          "control",
+          "fields",
+          "field_note"
         ],
         "title": "Vat201Draft"
+      },
+      "Vat201Field": {
+        "properties": {
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "label",
+          "amount",
+          "note"
+        ],
+        "title": "Vat201Field"
       },
       "Vat201PeriodCreate": {
         "properties": {
@@ -44956,6 +45043,28 @@
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Vat"
+          },
+          "supply_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supply Field"
+          },
+          "tax_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Field"
           }
         },
         "type": "object",
@@ -44966,7 +45075,9 @@
           "party",
           "date",
           "amount_ex",
-          "vat"
+          "vat",
+          "supply_field",
+          "tax_field"
         ],
         "title": "VatDocument"
       },

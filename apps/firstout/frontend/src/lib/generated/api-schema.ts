@@ -8769,6 +8769,10 @@ export interface components {
             amount_ex: string;
             /** Vat */
             vat: string;
+            /** Supply Field */
+            supply_field: string | null;
+            /** Tax Field */
+            tax_field: string | null;
             /**
              * Source Id
              * Format: uuid
@@ -14425,17 +14429,17 @@ export interface components {
             vendor_vat_number: string;
             /**
              * Standard Rated Supplies Ex Vat
-             * @description Net invoiced sales (excl. VAT)
+             * @description Net non-zero-rated sales excluding VAT on live returns. Older locks include all net sales.
              */
             standard_rated_supplies_ex_vat: string;
             /**
              * Output Tax
-             * @description Output VAT on net invoiced sales
+             * @description Net sales VAT for ledger reconciliation
              */
             output_tax: string;
             /**
              * Input Tax
-             * @description Input VAT in this worksheet
+             * @description Purchase VAT for ledger reconciliation
              */
             input_tax: string;
             /**
@@ -14457,6 +14461,21 @@ export interface components {
             /** Late Items */
             late_items: components["schemas"]["LateVatDocument"][];
             control: components["schemas"]["VatControl"] | null;
+            /** Fields */
+            fields: components["schemas"]["Vat201Field"][];
+            /** Field Note */
+            field_note: string | null;
+        };
+        /** Vat201Field */
+        Vat201Field: {
+            /** Number */
+            number: string | null;
+            /** Label */
+            label: string;
+            /** Amount */
+            amount: string;
+            /** Note */
+            note: string | null;
         };
         /** Vat201PeriodCreate */
         Vat201PeriodCreate: {
@@ -14635,6 +14654,10 @@ export interface components {
             amount_ex: string;
             /** Vat */
             vat: string;
+            /** Supply Field */
+            supply_field: string | null;
+            /** Tax Field */
+            tax_field: string | null;
         };
         /** VatHistoryItem */
         VatHistoryItem: {

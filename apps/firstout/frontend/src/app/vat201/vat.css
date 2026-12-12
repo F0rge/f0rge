@@ -51,8 +51,25 @@
   padding: 0.35rem;
   min-width: 0;
 }
-.vat-worksheet td {
-  padding: 0;
+.book-sheet.vat-worksheet tr > :first-child {
+  min-width: 0;
+}
+.vat-worksheet :is(th[scope="row"], th[scope="col"]:nth-child(2)) {
+  text-align: left;
+  white-space: normal;
+}
+.vat-worksheet th[scope="row"] .book-toggle {
+  text-align: left;
+}
+.vat-worksheet tr > td:last-child:not([colspan]) {
+  width: 7rem;
+  padding-inline: 0;
+}
+.vat-field-note {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--cds-text-secondary);
+  font-weight: 400;
 }
 .vat-worksheet .cds--form-item {
   min-width: 0;

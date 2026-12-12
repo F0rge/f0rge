@@ -31,6 +31,7 @@ from app.services.books_periods import BooksPeriodService
 from app.services.reports import ReportsService
 from app.services.vat201_control import visible_worksheet
 from app.services.vat201_export import build_vat201_csv, build_vat201_pdf
+from app.services.vat201_fields import AS_FILED, legacy_fields
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
 
@@ -247,4 +248,8 @@ class Vat201PeriodService:
     def _draft_from_snapshot(snapshot: Optional[dict[str, Any]]) -> Vat201Draft:
         if snapshot is None:
             raise ConflictError("Locked VAT201 period is missing a snapshot")
-        return Vat201Draft.model_validate(snapshot)
+        draft = Vat201Draft.model_validate(snapshot)
+        if not draft.fields:
+            draft.fields = legacy_fields(draft)
+            draft.field_note = AS_FILED
+        return draft

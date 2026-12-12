@@ -6,7 +6,7 @@ import datetime
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import Uuid, cast, func, literal, select, union_all
+from sqlalchemy import Uuid, case, cast, func, literal, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -30,6 +30,7 @@ def _documents():
             TaxInvoice.issue_date.label("date"),
             TaxInvoice.subtotal_ex_vat.label("amount_ex"),
             TaxInvoice.vat_amount.label("vat"),
+            TaxInvoice.vat_rate,
             TaxInvoice.created_at,
         )
         .join(Customer, Customer.id == TaxInvoice.customer_id)
@@ -44,6 +45,7 @@ def _documents():
             CreditNote.issue_date,
             -CreditNote.subtotal_ex_vat,
             -CreditNote.vat_amount,
+            CreditNote.vat_rate,
             CreditNote.created_at,
         )
         .select_from(CreditNote)
@@ -51,7 +53,19 @@ def _documents():
         .join(Customer, Customer.id == TaxInvoice.customer_id)
         .where(CreditNote.team_id == team, TaxInvoice.team_id == team, Customer.team_id == team)
     )
-    return union_all(invoices, credits).subquery()
+    documents = union_all(invoices, credits).subquery()
+    zero_rated = documents.c.vat_rate == 0
+    former_rate = documents.c.vat_rate == Decimal("0.14")
+    return select(
+        documents,
+        case((zero_rated, "2"), (~documents.c.credit & ~former_rate, "1")).label("supply_field"),
+        case(
+            (zero_rated, None),
+            (documents.c.credit, "18"),
+            (former_rate, "12"),
+            else_="4",
+        ).label("tax_field"),
+    ).subquery()
 
 
 def _filed_ids():

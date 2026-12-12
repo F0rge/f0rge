@@ -68,6 +68,7 @@ from app.services.abc import (
 from app.services.journals import journals_visible_to
 from app.services.lead_times import build_sku_lead_times, build_supplier_lead_times
 from app.services.vat201_control import reconcile_vat
+from app.services.vat201_fields import sars_fields
 from app.services.vat201_sales import worksheet_sales
 from f0rge_db.organisation import tenant_id_ctx
 
@@ -314,7 +315,9 @@ class ReportsService:
 
         current, late, timing = await worksheet_sales(self.db, period_from, period_to)
         documents = [*current, *late]
-        standard_rated = sum((d.amount_ex for d in documents), Decimal("0.00"))
+        standard_rated = sum(
+            (d.amount_ex for d in documents if d.supply_field != "2"), Decimal("0.00")
+        )
         output_tax = sum((d.vat for d in documents), Decimal(0)).quantize(Decimal("0.01"))
         input_tax, control = await reconcile_vat(self.db, period_from, period_to, output_tax)
         control.timing = timing
@@ -334,6 +337,7 @@ class ReportsService:
             net_vat_payable=output_tax - input_tax,
             document_ids=[d.id for d in documents],
             late_items=late,
+            fields=sars_fields(documents, input_tax),
             invoice_count=len(documents) - cn_count,
             credit_note_count=cn_count,
         )

@@ -270,6 +270,8 @@ class VatDocument(BaseModel):
     date: datetime.date
     amount_ex: Decimal
     vat: Decimal
+    supply_field: Optional[str] = None
+    tax_field: Optional[str] = None
 
 
 class LateVatDocument(VatDocument):
@@ -300,14 +302,23 @@ class VatControl(BaseModel):
     restricted: bool = False
 
 
+class Vat201Field(BaseModel):
+    number: Optional[str] = None
+    label: str
+    amount: Decimal
+    note: Optional[str] = None
+
+
 class Vat201Draft(BaseModel):
     period_from: datetime.date
     period_to: datetime.date
     vendor_name: str = "Firstout"
     vendor_vat_number: str = "4123456789"
-    standard_rated_supplies_ex_vat: Decimal = Field(description="Net invoiced sales (excl. VAT)")
-    output_tax: Decimal = Field(description="Output VAT on net invoiced sales")
-    input_tax: Decimal = Field(description="Input VAT in this worksheet")
+    standard_rated_supplies_ex_vat: Decimal = Field(
+        description="Net non-zero-rated sales excluding VAT on live returns. Older locks include all net sales."
+    )
+    output_tax: Decimal = Field(description="Net sales VAT for ledger reconciliation")
+    input_tax: Decimal = Field(description="Purchase VAT for ledger reconciliation")
     net_vat_payable: Decimal = Field(
         description="Worksheet VAT balance (output VAT less input VAT)"
     )
@@ -317,3 +328,5 @@ class Vat201Draft(BaseModel):
     document_ids: Optional[list[uuid.UUID]] = None
     late_items: list[LateVatDocument] = Field(default_factory=list)
     control: Optional[VatControl] = None  # Older locks stored totals only.
+    fields: list[Vat201Field] = Field(default_factory=list)
+    field_note: Optional[str] = None

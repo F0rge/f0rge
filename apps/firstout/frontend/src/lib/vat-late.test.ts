@@ -9,6 +9,8 @@ const invoice = {
   amount_ex: "1000",
   vat: "150",
   credit: false,
+  supply_field: "1",
+  tax_field: "4",
   source_id: "earlier",
   source_from: "2026-09-01",
   source_to: "2026-10-31",
@@ -16,7 +18,10 @@ const invoice = {
 };
 
 it("links the signed VAT notice to the worksheet that will include the items", () => {
-  const notices = vatNotices([invoice, { ...invoice, id: "cn", credit: true, vat: "-30" }]);
+  const notices = vatNotices([
+    invoice,
+    { ...invoice, id: "cn", credit: true, vat: "-30", supply_field: null, tax_field: "18" },
+  ]);
   expect(notices[0].text).toContain("1 invoice and 1 credit note are dated");
   expect(notices[0].text).toContain("120.00");
   expect(notices[0].href).toBe("/vat201?record=next");

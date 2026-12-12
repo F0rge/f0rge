@@ -79,7 +79,9 @@ async def test_late_sales_count_once_even_after_original_relocks(
     for period, expected in [(a, january), (b, march)]:
         sources = (await client.get("/api/v1/reports/vat-sources/" + period["id"])).json()
         assert {d["id"] for d in sources["documents"]} == set(expected["document_ids"])
-    assert "135.00" in (await client.get(PERIODS + b["id"] + "/csv")).text
+    assert (
+        "20,VAT payable / refundable,135.00," in (await client.get(PERIODS + b["id"] + "/csv")).text
+    )
     # Reopening the claiming period releases the claim, even after the origin relocked.
     assert (await _draft(client, b, "reopen"))["late_items"] == items
 

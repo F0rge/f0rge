@@ -129,13 +129,10 @@ async def test_imported_purchase_and_locked_exports(owner_client: AsyncClient):
         (url, "", "15.00"),
         ("/api/v1/reports/vat201", RANGE[RANGE.index("?") :], "45.00"),
     ]:
-        assert (
-            f"Input VAT in this worksheet,{amount}"
-            in (await client.get(path + "/csv" + suffix)).text
-        )
+        assert f"19,Total input tax,{amount}," in (await client.get(path + "/csv" + suffix)).text
         pdf = PdfReader(BytesIO((await client.get(path + "/pdf" + suffix)).content))
         assert (
-            f"Input VAT in this worksheet\n{amount}\nWorksheet VAT balance\n-{amount}"
+            f"19\nTotal input tax\n{amount}\n20\nVAT payable / refundable\n-{amount}"
             in pdf.pages[0].extract_text()
         )
 
@@ -179,11 +176,17 @@ async def test_legacy_lock_does_not_recalculate_input(
     url = PERIODS + period["id"]
     await client.post(url + "/lock")
     row = await async_db.get(Vat201Period, uuid.UUID(period["id"]))
-    row.snapshot_json = {k: v for k, v in row.snapshot_json.items() if k != "control"}
+    row.snapshot_json = {
+        k: v for k, v in row.snapshot_json.items() if k not in ("control", "fields", "field_note")
+    }
     await async_db.flush()
     await _journal(client, await _account_ids(client), ("5000", 100), ("2200", 15), ("1100", -115))
     draft = (await client.get(url)).json()["draft"]
     assert Decimal(draft["input_tax"]) == 0 and draft["control"] is None
+    assert draft["field_note"].startswith("As filed.")
+    assert [field["number"] for field in draft["fields"]] == [None, None, None, "20"]
+    assert [field["amount"] for field in draft["fields"]] == ["0.00"] * 4
+    assert draft["field_note"] in (await client.get(url + "/csv")).text
 
 
 async def test_payment_refund_mixed_vat_and_unmatched_output(

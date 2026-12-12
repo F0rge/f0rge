@@ -26,12 +26,23 @@ import { Reopen, usePeriodChange } from "./controls";
 import { CreditNotesTable } from "../credit-notes/table";
 import { History } from "./history";
 import { Purchases, Reconciliation } from "./reconciliation";
-const WORKSHEET_ROWS = [
-  { key: "standard_rated_supplies_ex_vat", label: "Net invoiced sales (excl. VAT)" },
-  { key: "output_tax", label: "Output VAT on net invoiced sales" },
-  { key: "input_tax", label: "Input VAT in this worksheet" },
-  { key: "net_vat_payable", label: "Worksheet VAT balance" },
-] as const;
+const SALES_FIELDS = new Set(["1", "2", "4", "12", "18"]);
+const TOTAL_FIELDS = new Set(["13", "19", "20"]);
+
+function belongsToField(document: Sources["documents"][number], field: string) {
+  return document.supply_field === field || document.tax_field === field;
+}
+
+function copyFigures(draft: Vat201Draft) {
+  return [
+    ...(draft.field_note ? [draft.field_note] : []),
+    "SARS field\tDescription\tAmount (ZAR)\tNote",
+    ...draft.fields.map(({ number, label, amount, note }) =>
+      [number, label, amount, note].join("\t"),
+    ),
+  ].join("\n");
+}
+
 /** Copy the full field as a plain decimal without display formatting. */
 function draftAmount(value: string) {
   return {
@@ -88,7 +99,7 @@ function LateItems({ items, waiting = false }: { items: Vat201Draft["late_items"
       <p>
         {waiting
           ? "These documents were issued after locking. They will be included when a later VAT period opens."
-          : "These documents were issued after that period was locked. Their amounts are included above."}
+          : "These documents were issued after that period was locked. Their amounts are included in this worksheet."}
       </p>
       <Documents documents={rows} />
     </section>
@@ -152,54 +163,85 @@ export function Worksheet({ p, period }: { p: Period; period: Vat201Period }) {
           {draft.credit_note_count} {draft.credit_note_count === 1 ? "credit note" : "credit notes"}
         </span>
       </div>
+      {draft.field_note && <p>{draft.field_note}</p>}
       <table className="book-sheet vat-worksheet">
         <thead>
           <tr>
-            <th>Description</th>
-            <th>Amount (ZAR)</th>
+            <th scope="col">SARS field</th>
+            <th scope="col">Description</th>
+            <th scope="col">Amount (ZAR)</th>
           </tr>
         </thead>
         <tbody>
-          {WORKSHEET_ROWS.map(({ key, label }) => (
-            <Fragment key={key}>
-              <tr className={key === "net_vat_payable" ? "book-total" : ""}>
-                <th>
-                  <button
-                    className="book-toggle"
-                    aria-expanded={expanded === key}
-                    onClick={() => setExpanded(expanded === key ? "" : key)}
-                  >
-                    {expanded === key ? <ChevronDown /> : <ChevronRight />}
-                    {label}
-                  </button>
-                </th>
-                <td>
-                  <TextInput id={key} labelText={label} hideLabel {...draftAmount(draft[key])} readOnly />
-                </td>
-              </tr>
-              {expanded === key && (
-                <tr>
-                  <td colSpan={2}>
-                    <div className="book-stack">
-                      {key !== "input_tax" &&
-                        (sources.data ? (
-                          <Documents
-                            documents={sources.data.documents}
-                            legacy={locked && !draft.document_ids}
-                          />
-                        ) : (
-                          (sources.error?.message ?? "Loading documents…")
-                        ))}
-                      {(key === "input_tax" || key === "net_vat_payable") && <Purchases draft={draft} />}
-                    </div>
+          {draft.fields.map(({ number, label, amount, note }, index) => {
+            const field = number ?? "";
+            const key = number ?? `as-filed-${index}`;
+            const asFiled = Boolean(draft.field_note);
+            const sales = asFiled ? index < 2 || field === "20" : SALES_FIELDS.has(field);
+            const purchases = asFiled ? index === 2 || field === "20" : field === "15";
+            const late = asFiled ? [] : draft.late_items.filter((item) => belongsToField(item, field));
+            const section = !asFiled && (
+              index === 0 ? "Output tax" : draft.fields[index - 1].number === "13" ? "Input tax" : null
+            );
+            return (
+              <Fragment key={key}>
+                {section && (
+                  <tr className="book-group">
+                    <th colSpan={3}>{section}</th>
+                  </tr>
+                )}
+                <tr className={TOTAL_FIELDS.has(field) ? "book-total" : ""}>
+                  <td>{number ?? "—"}</td>
+                  <th scope="row">
+                    {sales || purchases ? (
+                      <button
+                        type="button"
+                        className="book-toggle"
+                        aria-expanded={expanded === key}
+                        onClick={() => setExpanded(expanded === key ? "" : key)}
+                      >
+                        {expanded === key ? <ChevronDown /> : <ChevronRight />}
+                        {label}
+                      </button>
+                    ) : label}
+                    {note && <span className="vat-field-note">{note}</span>}
+                    {late.length > 0 && (
+                      <span className="vat-field-note">
+                        {late.length} late {late.length === 1 ? "item" : "items"} included
+                      </span>
+                    )}
+                  </th>
+                  <td>
+                    <TextInput id={`vat-field-${key}`} labelText={label} hideLabel {...draftAmount(amount)} readOnly />
                   </td>
                 </tr>
-              )}
-            </Fragment>
-          ))}
+                {expanded === key && (
+                  <tr>
+                    <td colSpan={3}>
+                      <div className="book-stack">
+                        {sales &&
+                          (sources.data ? (
+                            <Documents
+                              documents={asFiled ? sources.data.documents : sources.data.documents.filter(
+                                (item) => !late.some((lateItem) => lateItem.id === item.id) && belongsToField(item, field),
+                              )}
+                              legacy={locked && !draft.document_ids}
+                            />
+                          ) : (
+                            (sources.error?.message ?? "Loading documents…")
+                          ))}
+                        <LateItems items={late} />
+                        {purchases && <Purchases draft={draft} />}
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
         </tbody>
       </table>
-      <LateItems items={draft.late_items ?? []} />
+      {draft.field_note && <LateItems items={draft.late_items} />}
       {locked && (
         <LateItems
           waiting
@@ -216,10 +258,7 @@ export function Worksheet({ p, period }: { p: Period; period: Vat201Period }) {
           kind="tertiary"
           onClick={() =>
             void doAction(
-              () =>
-                navigator.clipboard.writeText(
-                  WORKSHEET_ROWS.map((r) => r.label + "\t" + draft[r.key]).join("\n"),
-                ),
+              () => navigator.clipboard.writeText(copyFigures(draft)),
               "Figures copied",
             )
           }
