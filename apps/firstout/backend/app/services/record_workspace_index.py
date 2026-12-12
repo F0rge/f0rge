@@ -36,7 +36,7 @@ from app.models.journal import JournalEntry, JournalLine
 from app.models.layby import Layby
 from app.models.location import Location
 from app.models.membership import Membership
-from app.models.payment import Payment
+from app.models.payment import Payment, PaymentAllocation
 from app.models.pick import Pick, PickLine, PickStatus
 from app.models.price_list import PriceList
 from app.models.proforma import Proforma
@@ -403,6 +403,21 @@ INDEXES: dict[str, LightIndex] = {
             *("fx_gain_loss_zar", "paid_on", "is_reconciled", "bank_account_code"),
             direction=type_coerce(Payment.direction, String),
             party_name=func.coalesce(Customer.name, Supplier.name),
+            amount_on_account=case(
+                (
+                    and_(Payment.customer_id.is_not(None), Payment.voided_at.is_(None)),
+                    Payment.amount
+                    - _total(
+                        func.sum(PaymentAllocation.amount),
+                        and_(
+                            PaymentAllocation.payment_id == Payment.id,
+                            PaymentAllocation.team_id == Payment.team_id,
+                            PaymentAllocation.reversed_at.is_(None),
+                        ),
+                    ),
+                ),
+                else_=0,
+            ),
             # An imported bill shows its supplier's own number (bill_display_number).
             document_number=case(
                 (Payment.invoice_id.is_not(None), TaxInvoice.invoice_number),
@@ -413,9 +428,17 @@ INDEXES: dict[str, LightIndex] = {
         ),
         lambda statement: (
             statement.outerjoin(TaxInvoice, _ours(TaxInvoice, Payment.invoice_id, Payment))
-            .outerjoin(Customer, _ours(Customer, TaxInvoice.customer_id, Payment))
+            .outerjoin(
+                Customer,
+                _ours(
+                    Customer, func.coalesce(Payment.customer_id, TaxInvoice.customer_id), Payment
+                ),
+            )
             .outerjoin(Bill, _ours(Bill, Payment.bill_id, Payment))
-            .outerjoin(Supplier, _ours(Supplier, Bill.supplier_id, Payment))
+            .outerjoin(
+                Supplier,
+                _ours(Supplier, func.coalesce(Payment.supplier_id, Bill.supplier_id), Payment),
+            )
         ),
     ),
     "bills": LightIndex(

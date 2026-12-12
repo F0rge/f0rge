@@ -4,6 +4,7 @@ import { formatCurrencyAmount, normalizeMoneyInput } from "@/lib/money";
 import { currentForWrite } from "@/lib/query-client";
 import {
   Button,
+  Checkbox,
   InlineNotification,
   Modal,
   RadioButton,
@@ -17,7 +18,7 @@ import {
 } from "@carbon/react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { BooksHistory } from "@/components/books-history";
 import { KpiStrip } from "@/components/kpi-strip";
@@ -29,6 +30,7 @@ import {
   type RecordWorkspaceAdapter,
 } from "@/components/record-workspace";
 import {
+  applyMoneyOnAccount,
   canMutateBooks,
   createPayment,
   downloadPaymentPdf,
@@ -36,14 +38,19 @@ import {
   formatZarAmount,
   getPaymentSummary,
   listAccountOptions,
+  listCustomerOptions,
   listOpenPaymentDocuments,
+  listSupplierOptions,
+  undoMoneyOnAccountApplication,
   voidPayment,
   type Payment,
+  type PaymentAllocation,
   type PaymentDirection,
   type PaymentMethod,
   type PaymentOpenDocument,
   type PaymentSummary,
 } from "@/lib/api";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { partialPaymentError } from "@/lib/payment-status";
@@ -90,6 +97,7 @@ const adapter = {
     { key: "fx_gain_loss_zar", label: "FX gain/loss", numeric: true, render: (item) => formatFxGainLoss(item.fx_gain_loss_zar) },
     { key: "paid_on", label: "Paid on", sortable: true, render: (item) => formatDate(item.paid_on) },
     { key: "bank_account_code", label: "Bank account", render: (item) => item.bank_account_code ?? "—" },
+    { key: "amount_on_account", label: "On account", numeric: true, render: (item) => Number(item.amount_on_account) > 0 ? formatZarAmount(item.amount_on_account ?? "0") : "—" },
     { key: "tender", label: "Method", render: (item) => paymentMethodLabel(item.tender) },
     { key: "reference", label: "Reference", render: (item) => item.reference ?? "—" },
     { key: "is_reconciled", label: "Reconciled", render: (item) => <PaymentStatusTag payment={item} /> },
@@ -147,11 +155,35 @@ function PaymentsContent() {
   const [notice, setNotice] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [voiding, setVoiding] = useState<Payment | null>(null);
+  const [applying, setApplying] = useState<Payment | null>(null);
+  const { confirm, confirmation } = useActionConfirmation();
+  const modalLauncher = useRef<HTMLElement | null>(null);
+
+  function closeModal(close: () => void) {
+    close();
+    requestAnimationFrame(() => modalLauncher.current?.focus());
+  }
+
+  function askToUndo(element: HTMLElement, payment: Payment, allocation: PaymentAllocation) {
+    confirm(element, {
+      heading: "Undo this application?",
+      description: `${formatZarAmount(allocation.amount)} will go back on account and reopen that amount on ${allocation.document_number}.`,
+      primaryText: "Undo application",
+      danger: true,
+      onSubmit: async () => {
+        await undoMoneyOnAccountApplication(payment.id, allocation.id);
+        changed("Application undone. The money is on account again.");
+      },
+    });
+  }
 
   function changed(message: string) {
     setNotice(message);
     setRefreshKey((value) => value + 1);
-    void client.invalidateQueries({ queryKey: ["payments", "summary"] });
+    void client.invalidateQueries({ queryKey: ["payments"] });
+    void client.invalidateQueries({ queryKey: ["invoices"] });
+    void client.invalidateQueries({ queryKey: ["bills"] });
+    void client.invalidateQueries({ queryKey: ["reports"] });
   }
 
   async function handleDownload(payment: Payment) {
@@ -175,7 +207,10 @@ function PaymentsContent() {
       <RecordWorkspace<Payment>
         adapter={adapter}
         refreshKey={refreshKey}
-        onCreate={canMutate ? () => setRecording(true) : undefined}
+        onCreate={canMutate ? () => {
+          modalLauncher.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          setRecording(true);
+        } : undefined}
         createLabel="Record payment"
         summary={
           <KpiStrip
@@ -205,6 +240,7 @@ function PaymentsContent() {
         }
         renderDetails={(item) => {
           const href = documentHref(item);
+          const applications = (item.allocations ?? []).filter((row) => row.applied_on && !row.reversed_at);
           return (
             <Stack gap={5}>
               {item.is_voided ? (
@@ -230,8 +266,28 @@ function PaymentsContent() {
                   {formatCurrencyAmount(item.amount, item.currency)}
                   {item.currency !== "ZAR" ? ` (${formatZarAmount(item.amount_zar)} at ${item.fx_to_zar})` : ""}
                 </RecordDetail>
+                {Number(item.amount_on_account) > 0 ? (
+                  <RecordDetail label="On account">{formatZarAmount(item.amount_on_account ?? "0")}</RecordDetail>
+                ) : null}
                 <RecordDetail label="Status"><PaymentStatusTag payment={item} /></RecordDetail>
               </RecordDetails>
+              {item.allocations?.length ? (
+                <ul aria-label="Allocations">
+                  {item.allocations.map((row) => (
+                    <li key={row.id}>
+                      <Link href={row.invoice_id ? `/invoices/${row.invoice_id}` : `/bills/${row.bill_id}`}>{row.document_number}</Link>
+                      {" · "}{formatCurrencyAmount(row.amount, item.currency)}
+                      {row.applied_on ? ` · Applied ${formatDate(row.applied_on)}` : ""}
+                      {row.reversed_at ? " · Undone" : ""}
+                      {canMutate && row.applied_on && !row.reversed_at ? (
+                        <Button kind="ghost" size="sm" onClick={(event) => askToUndo(event.currentTarget, item, row)}>
+                          Undo application
+                        </Button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
               <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
                 <Button kind="tertiary" size="sm" onClick={() => void handleDownload(item)}>
                   Download receipt
@@ -241,12 +297,15 @@ function PaymentsContent() {
                     Open {item.invoice_id ? "invoice" : "bill"}
                   </Button>
                 ) : null}
+                {canMutate && Number(item.amount_on_account) > 0 ? (
+                  <Button kind="tertiary" size="sm" onClick={(event) => { modalLauncher.current = event.currentTarget; setApplying(item); }}>Apply money on account</Button>
+                ) : null}
                 {canMutate && !item.is_voided ? (
                   <Button
                     kind="danger--tertiary"
                     size="sm"
-                    disabled={item.is_reconciled}
-                    title={item.is_reconciled ? "Reconciled payments cannot be voided" : undefined}
+                    disabled={item.is_reconciled || applications.length > 0}
+                    title={item.is_reconciled ? "Reconciled payments cannot be voided" : applications.length ? "Undo applications before voiding this payment" : undefined}
                     onClick={() => setVoiding(item)}
                   >
                     Void
@@ -261,25 +320,40 @@ function PaymentsContent() {
 
       {recording ? (
         <RecordPaymentModal
-          onClose={() => setRecording(false)}
+          onClose={() => closeModal(() => setRecording(false))}
           onRecorded={(payment) => {
-            setRecording(false);
-            changed(`Payment ${payment.payment_number} recorded against ${payment.document_number ?? "the document"}.`);
+            closeModal(() => setRecording(false));
+            changed(`Payment ${payment.payment_number} recorded.`);
           }}
         />
       ) : null}
+      {applying ? (
+        <ApplyOnAccountModal
+          payment={applying}
+          onClose={() => closeModal(() => setApplying(null))}
+          onApplied={() => {
+            closeModal(() => setApplying(null));
+            changed("Money on account applied to the invoice.");
+          }}
+        />
+      ) : null}
+      {confirmation}
       {voiding ? (
         <VoidPaymentModal
           payment={voiding}
           onClose={() => setVoiding(null)}
           onVoided={(payment) => {
             setVoiding(null);
-            changed(`Payment ${payment.payment_number} voided; ${payment.document_number ?? "the document"} is owing again.`);
+            changed(`Payment ${payment.payment_number} voided.`);
           }}
         />
       ) : null}
     </Stack>
   );
+}
+
+function enteredCents(value: string): number {
+  return Math.round(Number(normalizeMoneyInput(value) ?? 0) * 100);
 }
 
 function RecordPaymentModal({
@@ -290,10 +364,11 @@ function RecordPaymentModal({
   onRecorded: (payment: Payment) => void;
 }) {
   const [direction, setDirection] = useState<PaymentDirection>("in");
-  const [accountId, setAccountId] = useState("");
-  const [documentId, setDocumentId] = useState("");
-  const [amount, setAmount] = useState("");
-  const [fx, setFx] = useState("");
+  const [partyId, setPartyId] = useState("");
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const [portions, setPortions] = useState<Record<string, string>>({});
+  const [enteredAmount, setEnteredAmount] = useState<string | null>(null);
+  const [enteredFx, setEnteredFx] = useState<string | null>(null);
   const [paidOn, setPaidOn] = useState(localIsoDate());
   const [method, setMethod] = useState<PaymentMethod>("eft");
   const [reference, setReference] = useState("");
@@ -302,38 +377,63 @@ function RecordPaymentModal({
     queryKey: ["payments", "open-documents", direction],
     queryFn: () => listOpenPaymentDocuments(direction),
   });
+  const partiesQuery = useQuery<{ id: string; name: string }[]>({
+    queryKey: ["payments", "parties", direction],
+    queryFn: () => direction === "in" ? listCustomerOptions() : listSupplierOptions(),
+  });
   const accountsQuery = useQuery({ queryKey: ["accounts", "options"], queryFn: listAccountOptions });
   const accounts = (accountsQuery.data ?? []).filter((entry) => entry.is_bank && !entry.is_archived);
-  const selectedAccount = accountId || accounts.find((entry) => entry.code === "1100")?.id || "";
-  const documents: PaymentOpenDocument[] | null = documentsQuery.data ?? null;
-  const { error, setError } = usePageError(documentsQuery.error ?? accountsQuery.error, "Failed to load payment options.");
+  const selectedAccount = accountId ?? accounts.find((entry) => entry.code === "1100")?.id ?? "";
+  const available = (documentsQuery.data ?? []).filter((row) => row.party_id === partyId);
+  const selected = available.filter((row) => Object.hasOwn(portions, row.document_id));
+  const first = selected[0];
+  const currency = first?.currency ?? "ZAR";
+  const foreign = currency !== "ZAR";
+  const fx = enteredFx ?? first?.fx_to_zar ?? "";
+  const allocated = selected.reduce((sum, row) => sum + enteredCents(portions[row.document_id]), 0);
+  const amount = enteredAmount ?? (allocated ? (allocated / 100).toFixed(2) : "");
+  const remaining = enteredCents(amount) - allocated;
+  const optionsReady = currentForWrite(documentsQuery) && currentForWrite(partiesQuery) && currentForWrite(accountsQuery);
+  const { error, setError } = usePageError(
+    documentsQuery.error ?? partiesQuery.error ?? accountsQuery.error,
+    "Failed to load payment options.",
+  );
 
-  const selected = documents?.find((item) => item.document_id === documentId);
-  const foreign = !!selected && selected.currency !== "ZAR";
-  const noun = direction === "in" ? "invoice" : "bill";
-
-  function changeDirection(next: PaymentDirection) {
-    setDirection(next);
-    pick("");
+  function pickParty(id: string) {
+    const matches = (documentsQuery.data ?? []).filter((row) => row.party_id === id);
+    setPartyId(id);
+    setPortions(matches.length === 1 ? { [matches[0].document_id]: matches[0].outstanding_foreign } : {});
+    setEnteredAmount(null);
+    setEnteredFx(null);
   }
 
-  function pick(id: string) {
-    const item = documents?.find((entry) => entry.document_id === id);
-    setDocumentId(id);
-    setAmount(item ? item.outstanding_foreign : "");
-    setFx(item ? item.fx_to_zar : "");
+  function toggle(document: PaymentOpenDocument, checked: boolean) {
+    const next = { ...portions };
+    if (checked) next[document.document_id] = document.outstanding_foreign;
+    else delete next[document.document_id];
+    setPortions(next);
+    if (!Object.keys(next).length) setEnteredFx(null);
   }
 
   async function submit() {
-    if (!selected || !selectedAccount || !currentForWrite(documentsQuery)) return;
-    const invalid = partialPaymentError({
-      amount,
-      balance: selected.outstanding_foreign,
-      documentNumber: selected.number,
-      currency: selected.currency,
-    });
-    if (invalid) {
-      setError(invalid);
+    if (!optionsReady || !partyId || !selectedAccount || saving) return;
+    const normalized = normalizeMoneyInput(amount);
+    if (!normalized || enteredCents(amount) <= 0) {
+      setError("Enter a positive payment amount.");
+      return;
+    }
+    for (const row of selected) {
+      const problem = partialPaymentError({
+        amount: portions[row.document_id], balance: row.outstanding_foreign,
+        documentNumber: row.number, currency,
+      });
+      if (problem) {
+        setError(problem);
+        return;
+      }
+    }
+    if (remaining < 0 || (direction === "out" && remaining !== 0)) {
+      setError(remaining < 0 ? "Allocations exceed the payment amount." : "Allocate the full amount to bills.");
       return;
     }
     if (foreign && !(Number(fx) > 0)) {
@@ -342,28 +442,22 @@ function RecordPaymentModal({
     }
     setSaving(true);
     setError(null);
-    const methodFields = { bank_account_id: selectedAccount, tender: method, reference: reference.trim() || undefined };
     try {
-      const payment = await createPayment(
-        direction === "in"
-          ? {
-              direction: "in",
-              invoice_id: selected.document_id,
-              amount: normalizeMoneyInput(amount) ?? amount.trim(),
-              currency: "ZAR",
-              paid_on: paidOn,
-              ...methodFields,
-            }
-          : {
-              direction: "out",
-              bill_id: selected.document_id,
-              amount: normalizeMoneyInput(amount) ?? amount.trim(),
-              currency: selected.currency,
-              fx_to_zar: foreign ? fx.trim() : undefined,
-              paid_on: paidOn,
-              ...methodFields,
-            },
-      );
+      const payment = await createPayment({
+        direction,
+        party_id: partyId,
+        allocations: selected.map((row) => ({
+          document_id: row.document_id,
+          amount: normalizeMoneyInput(portions[row.document_id]) ?? portions[row.document_id],
+        })),
+        amount: normalized,
+        currency,
+        paid_on: paidOn,
+        bank_account_id: selectedAccount,
+        fx_to_zar: foreign ? fx.trim() : undefined,
+        tender: method,
+        reference: reference.trim() || undefined,
+      });
       onRecorded(payment);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to record payment.");
@@ -372,90 +466,132 @@ function RecordPaymentModal({
   }
 
   return (
-    <Modal
-      open
-      modalHeading="Record payment"
-      primaryButtonText={saving ? "Recording…" : "Record payment"}
-      secondaryButtonText="Cancel"
-      primaryButtonDisabled={!currentForWrite(documentsQuery) || saving || !selected || !selectedAccount || !amount.trim() || !paidOn}
-      onRequestClose={() => {
-        if (!saving) onClose();
-      }}
-      onRequestSubmit={() => void submit()}
+    <Modal open modalHeading="Record payment" primaryButtonText={saving ? "Recording…" : "Record payment"}
+      secondaryButtonText="Cancel" primaryButtonDisabled={!optionsReady || saving || !partyId || !selectedAccount || !amount.trim() || !paidOn}
+      onRequestClose={() => { if (!saving) onClose(); }} onRequestSubmit={() => void submit()}
+      hasScrollingContent
     >
       <Stack gap={5}>
         {error ? <InlineNotification kind="error" title="Could not record" subtitle={error} hideCloseButton lowContrast /> : null}
-        <RadioButtonGroup
-          legendText="Direction"
-          name="payment-direction"
-          valueSelected={direction}
-          onChange={(value) => changeDirection(value === "out" ? "out" : "in")}
-          orientation="horizontal"
+        <RadioButtonGroup legendText="Direction" name="payment-direction" valueSelected={direction}
+          onChange={(value) => { setDirection(value === "out" ? "out" : "in"); pickParty(""); }} orientation="horizontal"
         >
           <RadioButton id="payment-direction-in" value="in" labelText="Received from a customer" />
           <RadioButton id="payment-direction-out" value="out" labelText="Paid to a supplier" />
         </RadioButtonGroup>
-        <Select
-          id="payment-document"
-          labelText={direction === "in" ? "Invoice" : "Bill"}
-          value={documentId}
-          disabled={!currentForWrite(documentsQuery) || documents === null}
-          helperText={documents?.length ? `Only ${noun}s with a balance owing are listed.` : undefined}
-          invalid={documents !== null && documents.length === 0}
-          invalidText={`There are no ${noun}s with a balance owing.`}
-          onChange={(event) => pick(event.target.value)}
+        <Select id="payment-party" labelText={direction === "in" ? "Customer" : "Supplier"}
+          value={partyId} disabled={!optionsReady} onChange={(event) => pickParty(event.target.value)}
         >
-          <SelectItem value="" text={documents === null ? "Loading…" : direction === "in" ? "Choose an invoice" : "Choose a bill"} />
-          {(documents ?? []).map((item) => (
-            <SelectItem
-              key={item.document_id}
-              value={item.document_id}
-              text={`${item.number} · ${item.contact_name} · ${formatCurrencyAmount(item.outstanding_foreign, item.currency)} owing`}
-            />
-          ))}
+          <SelectItem value="" text={direction === "in" ? "Choose a customer" : "Choose a supplier"} />
+          {(partiesQuery.data ?? []).map((party) => <SelectItem key={party.id} value={party.id} text={party.name} />)}
         </Select>
-        <TextInput
-          id="payment-amount"
-          inputMode="decimal"
-          labelText={`Amount (${selected?.currency ?? "ZAR"})`}
-          helperText={selected ? `Up to ${formatCurrencyAmount(selected.outstanding_foreign, selected.currency)} still owing.` : undefined}
-          value={amount}
-          onChange={(event) => setAmount(event.target.value)}
-        />
+        {partyId ? (
+          <fieldset>
+            <legend>{direction === "in" ? "Invoices" : "Bills"} with a balance owing</legend>
+            <Stack gap={3}>
+              {!available.length ? <p>{direction === "in" ? "No invoices are owing. You can keep the payment on account." : "No bills are owing."}</p> : null}
+              {available.map((row) => {
+                const checked = Object.hasOwn(portions, row.document_id);
+                return (
+                  <Stack key={row.document_id} gap={2}>
+                    <Checkbox id={`payment-document-${row.document_id}`} checked={checked}
+                      disabled={Boolean(first && row.currency !== currency)}
+                      labelText={`${row.number} · ${formatCurrencyAmount(row.outstanding_foreign, row.currency)} owing`}
+                      onChange={(_, { checked }) => toggle(row, checked)}
+                    />
+                    {checked ? <TextInput id={`payment-portion-${row.document_id}`} labelText={`Amount for ${row.number}`}
+                      inputMode="decimal" value={portions[row.document_id]}
+                      onChange={(event) => setPortions({ ...portions, [row.document_id]: event.target.value })}
+                    /> : null}
+                  </Stack>
+                );
+              })}
+            </Stack>
+          </fieldset>
+        ) : null}
+        <TextInput id="payment-amount" inputMode="decimal" labelText={`Payment amount (${currency})`} value={amount}
+          onChange={(event) => setEnteredAmount(event.target.value)} />
+        {partyId ? (
+          <p aria-live="polite">
+            Allocated {formatCurrencyAmount((allocated / 100).toFixed(2), currency)} of {formatCurrencyAmount((enteredCents(amount) / 100).toFixed(2), currency)}.
+            {direction === "in" && remaining > 0 ? ` ${formatZarAmount((remaining / 100).toFixed(2))} stays on account.` : ""}
+          </p>
+        ) : null}
         {foreign ? (
-          <TextInput
-            id="payment-fx"
-            labelText={`FX rate, ${selected.currency} to ZAR`}
-            helperText="The rate your bank used; it may differ from the bill's rate."
-            value={fx}
-            onChange={(event) => setFx(event.target.value)}
+          <TextInput id="payment-fx" labelText={`FX rate, ${currency} to ZAR`}
+            helperText="Use the exchange rate your bank applied." value={fx}
+            onChange={(event) => setEnteredFx(event.target.value)}
           />
         ) : null}
-        <Select
-          id="payment-bank-account"
-          labelText={direction === "in" ? "Paid into" : "Paid from"}
-          value={selectedAccount}
-          onChange={(event) => setAccountId(event.target.value)}
+        <Select id="payment-bank-account" labelText={direction === "in" ? "Paid into" : "Paid from"}
+          value={selectedAccount} onChange={(event) => setAccountId(event.target.value)}
         >
           <SelectItem value="" text="Choose a bank or cash account" />
-          {accounts.map((entry) => (
-            <SelectItem key={entry.id} value={entry.id} text={`${entry.code} ${entry.name}`} />
-          ))}
+          {accounts.map((entry) => <SelectItem key={entry.id} value={entry.id} text={`${entry.code} ${entry.name}`} />)}
         </Select>
-        <TextInput
-          id="payment-date"
-          labelText="Paid on"
-          type="date"
-          value={paidOn}
-          onChange={(event) => setPaidOn(event.target.value)}
-        />
-        <PaymentMethodFields
-          idPrefix="payment"
-          method={method}
-          reference={reference}
-          onMethodChange={setMethod}
-          onReferenceChange={setReference}
-        />
+        <TextInput id="payment-date" labelText="Paid on" type="date" value={paidOn}
+          onChange={(event) => setPaidOn(event.target.value)} />
+        <PaymentMethodFields idPrefix="payment" method={method} reference={reference}
+          onMethodChange={setMethod} onReferenceChange={setReference} />
+      </Stack>
+    </Modal>
+  );
+}
+
+function ApplyOnAccountModal({ payment, onClose, onApplied }: {
+  payment: Payment;
+  onClose: () => void;
+  onApplied: () => void;
+}) {
+  const [invoiceId, setInvoiceId] = useState("");
+  const [amount, setAmount] = useState("");
+  const [appliedOn, setAppliedOn] = useState(localIsoDate());
+  const [saving, setSaving] = useState(false);
+  const documentsQuery = useQuery({
+    queryKey: ["payments", "open-documents", "in"],
+    queryFn: () => listOpenPaymentDocuments("in"),
+  });
+  const invoices = (documentsQuery.data ?? []).filter((row) => row.party_id === payment.party_id);
+  const { error, setError } = usePageError(documentsQuery.error, "Failed to load open invoices.");
+
+  async function submit() {
+    if (!invoiceId || !currentForWrite(documentsQuery) || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await applyMoneyOnAccount(payment.id, {
+        invoice_id: invoiceId, amount: normalizeMoneyInput(amount) ?? amount, applied_on: appliedOn,
+      });
+      onApplied();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not apply money on account.");
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal open modalHeading="Apply money on account" modalLabel={payment.payment_number}
+      primaryButtonText={saving ? "Applying…" : "Apply"} secondaryButtonText="Cancel"
+      primaryButtonDisabled={!invoiceId || !amount.trim() || !appliedOn || saving || !currentForWrite(documentsQuery)}
+      onRequestClose={() => { if (!saving) onClose(); }} onRequestSubmit={() => void submit()}
+    >
+      <Stack gap={5}>
+        {error ? <InlineNotification kind="error" title="Could not apply" subtitle={error} hideCloseButton lowContrast /> : null}
+        <p>{payment.party_name} has {formatZarAmount(payment.amount_on_account ?? "0")} on this payment.</p>
+        <Select id="apply-invoice" labelText="Invoice" value={invoiceId} onChange={(event) => {
+          const id = event.target.value;
+          const invoice = invoices.find((row) => row.document_id === id);
+          setInvoiceId(id);
+          setAmount(invoice ? Math.min(Number(invoice.outstanding_foreign), Number(payment.amount_on_account)).toFixed(2) : "");
+        }}>
+          <SelectItem value="" text={documentsQuery.isPending ? "Loading…" : invoices.length ? "Choose an invoice" : "No invoices are owing"} />
+          {invoices.map((row) => <SelectItem key={row.document_id} value={row.document_id}
+            text={`${row.number} · ${formatZarAmount(row.outstanding_foreign)} owing`} />)}
+        </Select>
+        <TextInput id="apply-amount" labelText="Amount (ZAR)" inputMode="decimal" value={amount}
+          onChange={(event) => setAmount(event.target.value)} />
+        <TextInput id="apply-date" labelText="Application date" type="date" value={appliedOn}
+          onChange={(event) => setAppliedOn(event.target.value)} />
       </Stack>
     </Modal>
   );
@@ -503,8 +639,8 @@ function VoidPaymentModal({
       <Stack gap={5}>
         {error ? <InlineNotification kind="error" title="Could not void" subtitle={error} hideCloseButton lowContrast /> : null}
         <p>
-          Voiding keeps the payment on record, reverses its ledger entry and reopens {payment.currency}{" "}
-          {payment.amount} on {payment.document_number ?? "its document"}. You can&apos;t undo a void.
+          Voiding keeps the payment on record, reverses its ledger entry and reopens any balances it paid.
+          You can&apos;t undo a void.
         </p>
         <TextArea
           id="void-reason"

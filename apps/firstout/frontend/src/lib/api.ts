@@ -1833,8 +1833,38 @@ export function voidPayment(id: string, reason: string): Promise<Payment> {
 
 export type CreatePaymentPayload = Schema["PaymentCreate"];
 
-export function listPayments(params?: ListParams): Promise<Page<Payment>> {
-  return apiFetch<Page<Payment>>(`/payments?${buildListQuery(params)}`);
+export type PaymentAllocation = Schema["PaymentAllocationResponse"];
+
+export async function listPayments(params?: ListParams): Promise<Page<Payment>> {
+  const page = await apiFetch<Page<Payment>>(`/payments?${buildListQuery(params)}`);
+  if (!params?.invoice_id && !params?.bill_id) return page;
+  // Document pages show the portion of a receipt applied to that document.
+  const items = page.items.map((payment) => {
+    const allocations = (payment.allocations ?? []).filter((row) =>
+      !row.reversed_at && (params.invoice_id ? row.invoice_id === params.invoice_id : row.bill_id === params.bill_id)
+    );
+    if (!allocations.length) return payment;
+    const total = (key: "amount" | "amount_zar" | "fx_gain_loss_zar") =>
+      (allocations.reduce((sum, row) => sum + Math.round(Number(row[key]) * 100), 0) / 100).toFixed(2);
+    return {
+      ...payment,
+      amount: total("amount"),
+      amount_zar: total("amount_zar"),
+      fx_gain_loss_zar: total("fx_gain_loss_zar"),
+    };
+  });
+  return { ...page, items };
+}
+
+export function applyMoneyOnAccount(id: string, payload: Schema["PaymentOnAccountApply"]): Promise<Payment> {
+  return apiFetch<Payment>(`/payments/${id}/apply-on-account`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function undoMoneyOnAccountApplication(id: string, allocationId: string): Promise<Payment> {
+  return apiFetch<Payment>(`/payments/${id}/allocations/${allocationId}/reverse`, { method: "POST" });
 }
 
 export type BooksDocumentType = Schema["BooksDocumentType"];

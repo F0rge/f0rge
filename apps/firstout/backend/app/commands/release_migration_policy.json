@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_revision": "089_merge_record_workspaces",
-  "target_revision": "150_payment_bank_account",
+  "target_revision": "151_payment_allocations",
   "revisions": {
     "001_stub": {
       "sha256": "7483762ff30abeded02a2990580a74d21fba5f27f1707d410dd33da803858925",
@@ -541,6 +541,10 @@
     },
     "150_payment_bank_account": {
       "sha256": "26beb608d5ce948c6fa75efeaac233433e865b38a07672bd6abf590cc571889a",
+      "automatic": true
+    },
+    "151_payment_allocations": {
+      "sha256": "38eb56dc58e64e0934817848e5c9238d55d28f0742349399448c029f4da60e84",
       "automatic": true
     }
   }

@@ -322,11 +322,18 @@ class BooksReports:
             )
             .outerjoin(
                 Customer,
-                and_(Customer.team_id == team, Customer.id == party_invoice.customer_id),
+                and_(
+                    Customer.team_id == team,
+                    # A payment across several documents names its party itself.
+                    Customer.id == func.coalesce(party_invoice.customer_id, payment.customer_id),
+                ),
             )
             .outerjoin(
                 Supplier,
-                and_(Supplier.team_id == team, Supplier.id == party_bill.supplier_id),
+                and_(
+                    Supplier.team_id == team,
+                    Supplier.id == func.coalesce(party_bill.supplier_id, payment.supplier_id),
+                ),
             )
             .where(*base, date >= start)
             .subquery()

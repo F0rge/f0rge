@@ -3768,6 +3768,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/payments/{payment_id}/apply-on-account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Money On Account */
+        post: operations["apply_money_on_account_api_v1_payments__payment_id__apply_on_account_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/{payment_id}/allocations/{allocation_id}/reverse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo Money On Account Application */
+        post: operations["undo_money_on_account_application_api_v1_payments__payment_id__allocations__allocation_id__reverse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/payments/{payment_id}/pdf": {
         parameters: {
             query?: never;
@@ -9938,6 +9972,40 @@ export interface components {
              */
             email: string;
         };
+        /** PaymentAllocationCreate */
+        PaymentAllocationCreate: {
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Amount */
+            amount: number | string;
+        };
+        /** PaymentAllocationResponse */
+        PaymentAllocationResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Invoice Id */
+            invoice_id: string | null;
+            /** Bill Id */
+            bill_id: string | null;
+            /** Document Number */
+            document_number: string;
+            /** Amount */
+            amount: string;
+            /** Amount Zar */
+            amount_zar: string;
+            /** Fx Gain Loss Zar */
+            fx_gain_loss_zar: string;
+            /** Applied On */
+            applied_on: string | null;
+            /** Reversed At */
+            reversed_at: string | null;
+        };
         /** PaymentCreate */
         PaymentCreate: {
             /**
@@ -9949,6 +10017,10 @@ export interface components {
             invoice_id?: string | null;
             /** Bill Id */
             bill_id?: string | null;
+            /** Party Id */
+            party_id?: string | null;
+            /** Allocations */
+            allocations?: components["schemas"]["PaymentAllocationCreate"][] | null;
             /** Bank Account Id */
             bank_account_id?: string | null;
             /** Amount */
@@ -9966,6 +10038,21 @@ export interface components {
             tender?: ("eft" | "card" | "cash" | "other") | null;
             /** Reference */
             reference?: string | null;
+        };
+        /** PaymentOnAccountApply */
+        PaymentOnAccountApply: {
+            /**
+             * Invoice Id
+             * Format: uuid
+             */
+            invoice_id: string;
+            /** Amount */
+            amount: number | string;
+            /**
+             * Applied On
+             * Format: date
+             */
+            applied_on: string;
         };
         /**
          * PaymentOpenDocument
@@ -9986,6 +10073,8 @@ export interface components {
             number: string;
             /** Contact Name */
             contact_name: string;
+            /** Party Id */
+            party_id: string | null;
             /**
              * Issue Date
              * Format: date
@@ -10039,6 +10128,15 @@ export interface components {
             reference: string | null;
             /** Bank Account Code */
             bank_account_code: string | null;
+            /** Party Id */
+            party_id: string | null;
+            /** Allocations */
+            allocations: components["schemas"]["PaymentAllocationResponse"][];
+            /**
+             * Amount On Account
+             * @default 0
+             */
+            amount_on_account: string;
             /** Party Name */
             party_name: string | null;
             /** Document Number */
@@ -24501,6 +24599,7 @@ export interface operations {
             query?: {
                 invoice_id?: string | null;
                 bill_id?: string | null;
+                customer_id?: string | null;
                 limit?: number;
                 offset?: number;
                 q?: string | null;
@@ -24638,6 +24737,73 @@ export interface operations {
                 "application/json": components["schemas"]["PaymentVoid"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_money_on_account_api_v1_payments__payment_id__apply_on_account_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                payment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentOnAccountApply"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_money_on_account_application_api_v1_payments__payment_id__allocations__allocation_id__reverse_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                payment_id: string;
+                allocation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import Boolean, Index, String, Text, text
+from sqlalchemy import Boolean, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -25,6 +25,7 @@ class Supplier(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("team_id", "id", name="uq_suppliers_team_id_id"),
         Index("ix_suppliers_team_id_is_archived", "team_id", "is_archived"),
         Index(
             "ix_suppliers_name_lower",

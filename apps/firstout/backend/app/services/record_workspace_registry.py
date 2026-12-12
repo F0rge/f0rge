@@ -260,6 +260,7 @@ DEFINITIONS = {
             "amount_zar": "number",
             "fx_gain_loss_zar": "number",
             "bank_account_code": "text",
+            "amount_on_account": "number",
             "paid_on": "date",
             "is_reconciled": "boolean",
         },

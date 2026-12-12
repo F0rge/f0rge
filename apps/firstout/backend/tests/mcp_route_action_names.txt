@@ -7,6 +7,7 @@ aged_ap
 aged_ar
 aged_stock
 apply_bank_rule
+apply_money_on_account
 approve_bill
 approve_purchase_order
 archive_bill
@@ -238,6 +239,7 @@ suggest_sku
 supplier_archive_counts
 supplier_lead_times
 trial_balance
+undo_money_on_account_application
 unmatch_bank_line
 update_account
 update_adjustment_line

@@ -28,7 +28,7 @@ from app.models.inventory import LocationStock, SkuStock
 from app.models.journal import JournalDocumentType, JournalEntry, JournalLine, JournalStatus
 from app.models.layby import Layby, LaybyLine, LaybyStatus
 from app.models.location import Location, LocationType
-from app.models.payment import Payment, PaymentDirection
+from app.models.payment import Payment, PaymentAllocation, PaymentDirection
 from app.models.pick import Pick, PickAllocation, PickLine, PickSourceType, PickStatus
 from app.models.price_list import PriceList, PriceListItem
 from app.models.proforma import Proforma
@@ -448,7 +448,15 @@ async def seed(db: AsyncSession) -> None:
                 payment_number=f"PAY-IDX-{i:02}",
                 bank_account_code=cycle([None, "1100", "1110", "1120"], i),
                 direction=cycle(list(PaymentDirection), i),
-                invoice_id=invoices[i].id if i % 2 == 0 else None,
+                invoice_id=invoices[i].id if i % 2 == 0 and i % 6 != 2 else None,
+                customer_id=invoices[i].customer_id if i % 6 == 2 else None,
+                allocations=[
+                    PaymentAllocation(
+                        invoice_id=invoices[i].id, amount=2, amount_zar=2, cleared_zar=2
+                    )
+                ]
+                if i % 6 == 2
+                else [],
                 # Odd bills include an imported one, shown by its supplier's number.
                 bill_id=bills[i].id if i % 2 else None,
                 amount=10 + i % 4,

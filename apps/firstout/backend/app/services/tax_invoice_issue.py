@@ -13,7 +13,7 @@ from app.crud.team_settings import TeamSettingsCRUD
 from app.crud.user import TeamCRUD
 from app.models.books_event import BooksDocumentType, BooksEventAction
 from app.models.customer import Customer
-from app.models.journal import JournalDocumentType
+from app.models.journal import JournalDocumentType, JournalEntry
 from app.models.sku import Sku
 from app.models.tax_invoice import InvoiceLine, TaxInvoice
 from app.services.books_events import BooksEventService
@@ -118,16 +118,7 @@ class TaxInvoiceIssue:
             entry_date=issue_date,
         )
         if deposits is not None and deposits.amount > 0:
-            await self.posting.post(
-                JournalDocumentType.PAYMENT,
-                deposits.source_id,
-                deposits.memo,
-                [
-                    (CODE_DEPOSITS, deposits.amount, Decimal(0)),
-                    (CODE_AR, Decimal(0), deposits.amount),
-                ],
-                entry_date=issue_date,
-            )
+            await self.apply_deposits(deposits, issue_date)
         await BooksEventService(self.db).record(
             BooksDocumentType.INVOICE,
             invoice.id,
@@ -136,6 +127,19 @@ class TaxInvoiceIssue:
             note=event_note,
         )
         return invoice
+
+    async def apply_deposits(self, deposits: Deposits, entry_date: datetime.date) -> JournalEntry:
+        """Transfer deposits already collected from 2300 to receivables."""
+        return await self.posting.post(
+            JournalDocumentType.PAYMENT,
+            deposits.source_id,
+            deposits.memo,
+            [
+                (CODE_DEPOSITS, deposits.amount, Decimal(0)),
+                (CODE_AR, Decimal(0), deposits.amount),
+            ],
+            entry_date=entry_date,
+        )
 
     async def _team_settings(self):
         team = await TeamCRUD(self.db).get_first()
