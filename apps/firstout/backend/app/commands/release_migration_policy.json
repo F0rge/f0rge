@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_revision": "089_merge_record_workspaces",
-  "target_revision": "144_bill_void",
+  "target_revision": "145_bill_line_account_vat",
   "revisions": {
     "001_stub": {
       "sha256": "7483762ff30abeded02a2990580a74d21fba5f27f1707d410dd33da803858925",
@@ -533,6 +533,10 @@
     },
     "144_bill_void": {
       "sha256": "80f23a63c928eaff8c27c9b7f80f37b093886aa7f054343d61c4097b668b6190",
+      "automatic": true
+    },
+    "145_bill_line_account_vat": {
+      "sha256": "ad4af4a7c22cb1f1c514a2201f359286e625612229365264005a9f1f306a6ad0",
       "automatic": true
     }
   }

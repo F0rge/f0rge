@@ -21,6 +21,10 @@ class BillLineCreate(BaseModel):
     description: str = Field(min_length=1)
     qty: int = Field(gt=0)
     unit_amount: Decimal = Field(gt=0)
+    # Where the net is debited: 1300 Inventory, or an expense or asset account (GET /bills/accounts).
+    account_code: str = Field(default="1300", min_length=1, max_length=16)
+    # "standard" adds the team's VAT rate as input VAT (2200); "none" adds no VAT.
+    vat: Literal["none", "standard"] = "none"
 
 
 class BillCreate(BaseModel):
@@ -60,7 +64,11 @@ class BillLineResponse(BaseModel):
     description: str
     qty: Quantity
     unit_amount: Decimal
+    # Net; the line owes amount_foreign + amount_vat.
     amount_foreign: Decimal
+    account_code: str
+    vat_rate: Optional[Decimal]
+    amount_vat: Decimal
     sort_order: int
 
     model_config = ConfigDict(from_attributes=True)

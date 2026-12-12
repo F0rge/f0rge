@@ -131,6 +131,7 @@ list_audit_events
 list_bank_imports
 list_bank_match_candidates
 list_bank_rules
+list_bill_accounts
 list_bills
 list_books_events
 list_books_periods

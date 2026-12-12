@@ -12,6 +12,7 @@ from sqlalchemy import func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.shop_dates import shop_today
+from app.crud.account import AccountCRUD
 from app.crud.bill import BillCRUD
 from app.crud.books_period import BooksPeriodCRUD
 from app.crud.supplier import SupplierCRUD
@@ -26,6 +27,7 @@ from app.models.bill import (
     bill_frees_supplier_ref,
 )
 from app.models.books_event import BooksDocumentType, BooksEventAction
+from app.models.account import Account, AccountType
 from app.models.journal import JournalDocumentType
 from app.models.payment import Payment
 from app.schemas.bill import (
@@ -38,10 +40,16 @@ from app.schemas.bill import (
     BillSummary,
     BillUpdate,
 )
+from app.schemas.account import AccountOption
 from app.schemas.page import Page, PageParams
 from app.services.books_events import BooksEventService
 from app.services.books_periods import BooksPeriodLockedError, assert_date_postable
-from app.services.chart_of_accounts import CODE_AP, CODE_INVENTORY, LedgerPostingService
+from app.services.chart_of_accounts import (
+    CODE_AP,
+    CODE_INVENTORY,
+    CODE_VAT,
+    LedgerPostingService,
+)
 from app.services.document_intake.extract import (
     MAX_UPLOAD_BYTES,
     magic_content_type,
@@ -53,7 +61,7 @@ from app.services.journals import JournalService
 from app.services.settlement import SettlementStatus, cents, format_money
 from app.services.stored_pdf import media_type_for_storage_key, serve_stored_pdf
 from app.services.suppliers import SupplierService
-from app.services.vat import CENT
+from app.services.vat import CENT, current_vat_rate
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
 
@@ -70,6 +78,24 @@ def _day(value: datetime.date) -> str:
 
 def void_or(bill: Bill, balance: Decimal) -> Decimal:
     return Decimal(0) if bill.voided_at is not None else balance
+
+
+def bill_account_refusal(account: Account) -> Optional[str]:
+    """Why a bill line can't use this account: only Inventory or a user's expense or asset.
+
+    System accounts (receivables, payables, VAT control, sales, cost of sales) and bank
+    accounts are posted by their own documents, never by a bill line.
+    """
+    if account.code == CODE_INVENTORY and not account.is_archived:
+        return None
+    if (
+        account.is_archived
+        or account.is_system
+        or account.is_bank
+        or account.type not in {AccountType.EXPENSE, AccountType.ASSET}
+    ):
+        return f"Account {account.code} {account.name} can't be used on a bill line."
+    return None
 
 
 def bill_status(bill: Bill, today: datetime.date) -> str:
@@ -152,7 +178,7 @@ class BillService:
         fx_to_zar = self._resolve_fx(currency, data.fx_to_zar)
         await self._reject_duplicate_supplier_ref(data.supplier_id, data.supplier_ref)
 
-        line_models = self._line_models(data.lines)
+        line_models = await self._line_models(data.lines)
         amount_foreign = self._total(line_models)
         amount_zar = convert_bill_to_zar(amount_foreign, currency, fx_to_zar)
         bill = Bill(
@@ -224,7 +250,7 @@ class BillService:
             # A new currency needs its own rate; never carry the old one across.
             keep_rate = "fx_to_zar" not in fields and currency == bill.currency
             fx_to_zar = self._resolve_fx(currency, bill.fx_to_zar if keep_rate else data.fx_to_zar)
-            lines = self._line_models(data.lines) if data.lines is not None else None
+            lines = await self._line_models(data.lines) if data.lines is not None else None
             amount_foreign = self._total(lines if lines is not None else bill.lines)
             bill.currency, bill.fx_to_zar = currency, fx_to_zar
             if lines is not None:
@@ -445,16 +471,46 @@ class BillService:
         return await self.get(bill.id)
 
     async def _post(self, bill: Bill) -> None:
+        """Dr each line's account with the net and 2200 with the VAT; Cr 2100 with the gross.
+
+        Lines are summed per account in the bill's currency, then converted, so an
+        Inventory-only bill posts the same two lines as before. A foreign bill's rounding
+        cent goes to its largest debit, keeping Accounts payable equal to the bill.
+        """
+        by_account: dict[str, Decimal] = {}
+        for line in bill.lines:
+            by_account[line.account_code] = (
+                by_account.get(line.account_code, Decimal(0)) + line.amount_foreign
+            )
+        vat = sum((line.amount_vat for line in bill.lines), Decimal(0))
+        if vat:
+            by_account[CODE_VAT] = vat
+        debits = {
+            code: cents(convert_bill_to_zar(amount, bill.currency, bill.fx_to_zar))
+            for code, amount in by_account.items()
+        }
+        owed = cents(bill.amount_zar)
+        largest = max(debits, key=lambda code: debits[code])
+        debits[largest] += owed - sum(debits.values())
         await self.posting.post(
             JournalDocumentType.BILL,
             bill.id,
             f"Supplier bill {bill.bill_number}",
             [
-                (CODE_INVENTORY, bill.amount_zar, Decimal(0)),
-                (CODE_AP, Decimal(0), bill.amount_zar),
+                *((code, amount, Decimal(0)) for code, amount in debits.items()),
+                (CODE_AP, Decimal(0), owed),
             ],
             entry_date=bill.issue_date,
         )
+
+    async def accounts(self) -> list[AccountOption]:
+        """Accounts a bill line may use, for the bill form's picker."""
+        accounts = await AccountCRUD(self.db).list_all()
+        return [
+            AccountOption.model_validate(account, from_attributes=True)
+            for account in accounts
+            if bill_account_refusal(account) is None
+        ]
 
     async def _load(
         self, bill_id: uuid.UUID, *, operational: bool = False, for_update: bool = False
@@ -522,24 +578,53 @@ class BillService:
         if existing is not None:
             raise ConflictError("This supplier invoice number is already on a bill.")
 
-    @staticmethod
-    def _line_models(lines: list[BillLineCreate]) -> list[BillLine]:
-        return [
-            BillLine(
-                description=line.description,
-                qty=line.qty,
-                unit_amount=line.unit_amount,
-                amount_foreign=(Decimal(line.qty) * line.unit_amount).quantize(
-                    CENT, rounding=ROUND_HALF_UP
-                ),
-                sort_order=index,
+    async def _line_models(self, lines: list[BillLineCreate]) -> list[BillLine]:
+        """Net and VAT per line, each rounded to cents (the bill total is their sum)."""
+        codes = {line.account_code for line in lines}
+        found = {
+            account.code: account
+            for account in (
+                await self.db.scalars(select(Account).where(Account.code.in_(codes)))
+            ).all()
+        }
+        for code in sorted(codes):
+            account = found.get(code)
+            if account is None:
+                raise ValidationError(f"Account {code} not found")
+            refusal = bill_account_refusal(account)
+            if refusal:
+                raise ValidationError(refusal)
+        rate = (
+            await current_vat_rate(self.db)
+            if any(line.vat == "standard" for line in lines)
+            else None
+        )
+        models = []
+        for index, line in enumerate(lines):
+            net = (Decimal(line.qty) * line.unit_amount).quantize(CENT, rounding=ROUND_HALF_UP)
+            line_rate = rate if line.vat == "standard" else None
+            models.append(
+                BillLine(
+                    description=line.description,
+                    qty=line.qty,
+                    unit_amount=line.unit_amount,
+                    amount_foreign=net,
+                    account_code=line.account_code,
+                    vat_rate=line_rate,
+                    amount_vat=(
+                        (net * line_rate).quantize(CENT, rounding=ROUND_HALF_UP)
+                        if line_rate is not None
+                        else Decimal(0)
+                    ),
+                    sort_order=index,
+                )
             )
-            for index, line in enumerate(lines)
-        ]
+        return models
 
     @staticmethod
     def _total(lines: list[BillLine]) -> Decimal:
-        total = sum((line.amount_foreign for line in lines), Decimal(0))
+        """The gross: what the supplier is owed."""
+        total = sum((line.amount_foreign + line.amount_vat for line in lines), Decimal(0))
         if total <= 0:
             raise ValidationError("Bill total must be positive")
         return total

@@ -1745,6 +1745,11 @@ export function updateBill(id: string, payload: UpdateBillPayload): Promise<Bill
   });
 }
 
+/** Accounts a bill line may be posted to: 1300 Inventory and the team's expense and asset accounts. */
+export function listBillAccounts(): Promise<AccountOption[]> {
+  return apiFetch<AccountOption[]>("/bills/accounts");
+}
+
 /** Deletes a bill that was never approved. */
 export function discardDraftBill(id: string): Promise<void> {
   return apiFetch<void>(`/bills/${id}`, { method: "DELETE" });

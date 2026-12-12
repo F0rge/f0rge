@@ -24,21 +24,22 @@ import {
   canMutateBooks,
   createBill,
   getBill,
+  listBillAccounts,
   updateBill,
   uploadBillAttachment,
   type BillApprovalStatus,
 } from "@/lib/api";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
-import { billLineAmount, billTotals, type BillLineInput } from "@/lib/bill-totals";
+import { billLineAmount, billLineVat, billTotals, type BillLineInput } from "@/lib/bill-totals";
 import { addIsoDays, localIsoDate } from "@/lib/dates";
-import { formatCurrencyAmount, formatZarAmount } from "@/lib/money";
+import { formatCurrencyAmount, formatZarAmount, vatPercentLabel } from "@/lib/money";
 
-type LineForm = BillLineInput & { description: string };
+type LineForm = BillLineInput & { description: string; account_code: string; vat: "none" | "standard" };
 
 const amountCell = { textAlign: "right", fontVariantNumeric: "tabular-nums" } as const;
 
-const emptyLine = (): LineForm => ({ description: "", qty: 1, unit_amount: "" });
+const emptyLine = (): LineForm => ({ description: "", qty: 1, unit_amount: "", account_code: "1300", vat: "none" });
 
 function formatLineAmount(amount: number | null, currency: string): string {
   return amount === null ? "—" : formatCurrencyAmount(amount, currency);
@@ -63,6 +64,9 @@ function NewBill() {
   const canMutate = canMutateBooks(user);
   const suppliersQuery = useQuery({ ...referenceQueries.suppliers, enabled: Boolean(user) });
   const suppliers = suppliersQuery.data ?? [];
+  const accountsQuery = useQuery({ queryKey: ["bills", "accounts"], queryFn: listBillAccounts, enabled: Boolean(user) });
+  const settingsQuery = useQuery({ ...referenceQueries.settings, enabled: Boolean(user) });
+  const vatRate = settingsQuery.data?.vat_rate ?? "0.15";
   const [supplierId, setSupplierId] = useState("");
   const [supplierRef, setSupplierRef] = useState("");
   const [issueDate, setIssueDate] = useState(localIsoDate());
@@ -105,6 +109,8 @@ function NewBill() {
             description: line.description,
             qty: Number(line.qty),
             unit_amount: line.unit_amount,
+            account_code: line.account_code,
+            vat: line.vat_rate === null ? "none" : "standard",
           })),
         );
       })
@@ -118,7 +124,8 @@ function NewBill() {
 
   const foreign = currency.trim().toUpperCase() !== "ZAR";
   const code = currency.trim().toUpperCase() || "ZAR";
-  const totals = billTotals(lines, foreign ? fxToZar : null);
+  const totals = billTotals(lines, foreign ? fxToZar : null, vatRate);
+  const accounts = accountsQuery.data ?? [];
   const linesValid = lines.every(
     (line) => line.description.trim() && typeof line.qty === "number" && line.qty > 0 && Number(line.unit_amount) > 0,
   );
@@ -149,6 +156,8 @@ function NewBill() {
         description: line.description.trim(),
         qty: Number(line.qty),
         unit_amount: line.unit_amount.trim(),
+        account_code: line.account_code,
+        vat: line.vat,
       })),
     };
     try {
@@ -279,55 +288,101 @@ function NewBill() {
 
       <Stack gap={4}>
         <p className="cds--type-productive-heading-02">Lines</p>
-        {lines.map((line, index) => (
-          <div
-            key={`line-${index}`}
-            style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 1fr auto", gap: "0.5rem", alignItems: "end" }}
-          >
-            <TextInput
-              id={`bill-line-desc-${index}`}
-              labelText="Description"
-              hideLabel={index > 0}
-              value={line.description}
-              onChange={(event) => updateLine(index, { description: event.target.value })}
-            />
-            <NumberInput
-              id={`bill-line-qty-${index}`}
-              label="Qty"
-              hideLabel={index > 0}
-              min={1}
-              value={line.qty}
-              onChange={(_, { value }) => updateLine(index, { qty: value === "" ? "" : Number(value) })}
-            />
-            <TextInput
-              id={`bill-line-unit-${index}`}
-              labelText="Unit amount"
-              hideLabel={index > 0}
-              value={line.unit_amount}
-              onChange={(event) => updateLine(index, { unit_amount: event.target.value })}
-            />
-            <div>
-              {index === 0 ? <p className="cds--label" style={amountCell}>Amount</p> : null}
-              <p className="cds--type-body-01" style={{ ...amountCell, lineHeight: "2.5rem" }}>
-                {formatLineAmount(billLineAmount(line), code)}
-              </p>
-            </div>
-            <Button
-              kind="ghost"
-              size="sm"
-              disabled={lines.length === 1}
-              onClick={() => setLines((current) => current.filter((_, i) => i !== index))}
-            >
-              Remove
-            </Button>
+        {/* Seven columns do not fit a phone: the lines scroll inside this box, not the page. */}
+        <div style={{ overflowX: "auto" }}>
+          <div style={{ display: "grid", gap: "1rem", minWidth: "46rem" }}>
+            {lines.map((line, index) => (
+              <div
+                key={`line-${index}`}
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "2fr 1.4fr 0.8fr 1fr 1fr 1fr auto",
+                  gap: "0.5rem",
+                  alignItems: "end",
+                }}
+              >
+                <TextInput
+                  id={`bill-line-desc-${index}`}
+                  labelText="Description"
+                  hideLabel={index > 0}
+                  value={line.description}
+                  onChange={(event) => updateLine(index, { description: event.target.value })}
+                />
+                <Select
+                  id={`bill-line-account-${index}`}
+                  labelText="Account"
+                  hideLabel={index > 0}
+                  value={line.account_code}
+                  onChange={(event) => updateLine(index, { account_code: event.target.value })}
+                >
+                  {/* A saved line may name an account no longer offered (archived since): keep it visible. */}
+                  {accounts.some((account) => account.code === line.account_code) ? null : (
+                    <SelectItem value={line.account_code} text={line.account_code === "1300" ? "1300 Inventory" : line.account_code} />
+                  )}
+                  {accounts.map((account) => (
+                    <SelectItem key={account.id} value={account.code} text={`${account.code} ${account.name}`} />
+                  ))}
+                </Select>
+                <NumberInput
+                  id={`bill-line-qty-${index}`}
+                  label="Qty"
+                  hideLabel={index > 0}
+                  min={1}
+                  value={line.qty}
+                  onChange={(_, { value }) => updateLine(index, { qty: value === "" ? "" : Number(value) })}
+                />
+                <TextInput
+                  id={`bill-line-unit-${index}`}
+                  labelText="Unit amount"
+                  hideLabel={index > 0}
+                  value={line.unit_amount}
+                  onChange={(event) => updateLine(index, { unit_amount: event.target.value })}
+                />
+                <Select
+                  id={`bill-line-vat-${index}`}
+                  labelText="VAT"
+                  hideLabel={index > 0}
+                  value={line.vat}
+                  onChange={(event) => updateLine(index, { vat: event.target.value === "standard" ? "standard" : "none" })}
+                >
+                  <SelectItem value="none" text="No VAT" />
+                  <SelectItem value="standard" text={vatPercentLabel(vatRate)} />
+                </Select>
+                <div>
+                  {index === 0 ? <p className="cds--label" style={amountCell}>Amount</p> : null}
+                  <p className="cds--type-body-01" style={{ ...amountCell, lineHeight: "2.5rem" }}>
+                    {formatLineAmount(billLineAmount(line), code)}
+                  </p>
+                  {billLineVat(line, vatRate) ? (
+                    <p className="cds--helper-text-01" style={amountCell}>
+                      + VAT {formatCurrencyAmount(billLineVat(line, vatRate), code)}
+                    </p>
+                  ) : null}
+                </div>
+                <Button
+                  kind="ghost"
+                  size="sm"
+                  disabled={lines.length === 1}
+                  onClick={() => setLines((current) => current.filter((_, i) => i !== index))}
+                >
+                  Remove
+                </Button>
+              </div>
+            ))}
           </div>
-        ))}
+        </div>
         <div>
           <Button kind="ghost" size="sm" onClick={() => setLines((current) => [...current, emptyLine()])}>
             Add line
           </Button>
         </div>
         <div aria-live="polite" style={{ ...amountCell, display: "grid", gap: "0.25rem" }}>
+          {totals.vat ? (
+            <>
+              <p className="cds--type-body-01">Net {formatCurrencyAmount(totals.net, code)}</p>
+              <p className="cds--type-body-01">VAT {formatCurrencyAmount(totals.vat, code)}</p>
+            </>
+          ) : null}
           <p className="cds--type-productive-heading-02">Total {formatCurrencyAmount(totals.total, code)}</p>
           {foreign ? (
             <p className="cds--type-body-01">

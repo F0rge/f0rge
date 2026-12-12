@@ -225,6 +225,8 @@ function BillDetail({ id }: { id: string }) {
   const voidable = editable && approved && Number(bill.amount_paid_foreign) === 0;
   const status = BILL_STATUS[bill.status];
   const due = dueNote(bill);
+  const vatCents = bill.lines.reduce((sum, line) => sum + Math.round(Number(line.amount_vat) * 100), 0);
+  const vatTotal = vatCents / 100;
   const detailsChanged = dueDate !== (bill.due_date ?? "") || notes.trim() !== (bill.notes ?? "");
 
   return (
@@ -393,6 +395,12 @@ function BillDetail({ id }: { id: string }) {
       <ErrorNotice error={error} onClose={() => setError(null)} />
 
       <div className="firstout-bill-summary">
+        {vatTotal ? (
+          <>
+            <p className="cds--type-body-01">Net: {formatCurrencyAmount((Math.round(Number(bill.amount_foreign) * 100) - vatCents) / 100, bill.currency)}</p>
+            <p className="cds--type-body-01">VAT: {formatCurrencyAmount(vatTotal, bill.currency)}</p>
+          </>
+        ) : null}
         <p className="cds--type-body-01">
           Total: {formatCurrencyAmount(bill.amount_foreign, bill.currency)}
         </p>
@@ -557,15 +565,18 @@ function BillDetail({ id }: { id: string }) {
           <TableHead>
             <TableRow>
               <TableHeader>Description</TableHeader>
+              {!imported ? <TableHeader>Account</TableHeader> : null}
               <TableHeader>Qty</TableHeader>
               {!imported ? <TableHeader>Unit</TableHeader> : null}
               <TableHeader>Amount</TableHeader>
+              {!imported ? <TableHeader>VAT</TableHeader> : null}
             </TableRow>
           </TableHead>
           <TableBody>
             {bill.lines.map((line) => (
               <TableRow key={line.id}>
                 <TableCell>{line.description}</TableCell>
+                {!imported ? <TableCell>{line.account_code}</TableCell> : null}
                 <TableCell>{line.qty}</TableCell>
                 {!imported ? (
                   <TableCell>
@@ -575,6 +586,11 @@ function BillDetail({ id }: { id: string }) {
                 <TableCell>
                   {formatCurrencyAmount(line.amount_foreign, bill.currency)}
                 </TableCell>
+                {!imported ? (
+                  <TableCell>
+                    {line.vat_rate === null ? "No VAT" : formatCurrencyAmount(line.amount_vat, bill.currency)}
+                  </TableCell>
+                ) : null}
               </TableRow>
             ))}
           </TableBody>

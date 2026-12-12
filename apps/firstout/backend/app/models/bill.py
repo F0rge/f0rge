@@ -172,7 +172,17 @@ class BillLine(TenantOwnedMixin, UUIDPkMixin, Base):
     description: Mapped[str] = mapped_column(String(512), nullable=False)
     qty: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
     unit_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    # Net of VAT. The bill's amount_foreign is the gross: what is owed.
     amount_foreign: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    # The account the net is debited to; 1300 Inventory (CODE_INVENTORY) unless chosen.
+    account_code: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="1300", server_default=text("'1300'")
+    )
+    # The team's VAT rate when the line was captured (ADR 0003); null means no VAT.
+    vat_rate: Mapped[Optional[Decimal]] = mapped_column(Numeric(6, 4), nullable=True)
+    amount_vat: Mapped[Decimal] = mapped_column(
+        Numeric(14, 2), nullable=False, default=0, server_default=text("0")
+    )
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     bill: Mapped[Bill] = relationship(back_populates="lines")

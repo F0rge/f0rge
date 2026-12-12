@@ -3526,6 +3526,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bills/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Bill Accounts */
+        get: operations["list_bill_accounts_api_v1_bills_accounts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bills/summary": {
         parameters: {
             query?: never;
@@ -6221,6 +6238,17 @@ export interface components {
             qty: number;
             /** Unit Amount */
             unit_amount: number | string;
+            /**
+             * Account Code
+             * @default 1300
+             */
+            account_code?: string;
+            /**
+             * Vat
+             * @default none
+             * @enum {string}
+             */
+            vat?: "none" | "standard";
         };
         /** BillLineResponse */
         BillLineResponse: {
@@ -6237,6 +6265,12 @@ export interface components {
             unit_amount: string;
             /** Amount Foreign */
             amount_foreign: string;
+            /** Account Code */
+            account_code: string;
+            /** Vat Rate */
+            vat_rate: string | null;
+            /** Amount Vat */
+            amount_vat: string;
             /** Sort Order */
             sort_order: number;
         };
@@ -24011,6 +24045,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BillResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_bill_accounts_api_v1_bills_accounts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountOption"][];
                 };
             };
             /** @description Validation Error */

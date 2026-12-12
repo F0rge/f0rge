@@ -12822,6 +12822,41 @@
         }
       }
     },
+    "/api/v1/bills/accounts": {
+      "get": {
+        "tags": [
+          "bills"
+        ],
+        "summary": "List Bill Accounts",
+        "operationId": "list_bill_accounts_api_v1_bills_accounts_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AccountOption"
+                  },
+                  "type": "array",
+                  "title": "Response List Bill Accounts Api V1 Bills Accounts Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/bills/summary": {
       "get": {
         "tags": [
@@ -20893,6 +20928,22 @@
               }
             ],
             "title": "Unit Amount"
+          },
+          "account_code": {
+            "type": "string",
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Account Code",
+            "default": "1300"
+          },
+          "vat": {
+            "type": "string",
+            "enum": [
+              "none",
+              "standard"
+            ],
+            "title": "Vat",
+            "default": "none"
           }
         },
         "type": "object",
@@ -20928,6 +20979,27 @@
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Amount Foreign"
           },
+          "account_code": {
+            "type": "string",
+            "title": "Account Code"
+          },
+          "vat_rate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vat Rate"
+          },
+          "amount_vat": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount Vat"
+          },
           "sort_order": {
             "type": "integer",
             "title": "Sort Order"
@@ -20940,6 +21012,9 @@
           "qty",
           "unit_amount",
           "amount_foreign",
+          "account_code",
+          "vat_rate",
+          "amount_vat",
           "sort_order"
         ],
         "title": "BillLineResponse"

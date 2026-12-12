@@ -10,6 +10,7 @@ from app.dependencies.auth import (
     get_current_user_id,
     require_books_mutate,
 )
+from app.schemas.account import AccountOption
 from app.schemas.bill import BillCreate, BillListItem, BillResponse, BillSummary, BillUpdate
 from app.schemas.page import Page, PageParams, get_page_params
 from app.services.bills import BillService
@@ -33,6 +34,14 @@ async def create_bill(
     service: BillService = Depends(get_bill_service),
 ):
     return await service.create(body, user_id)
+
+
+@bills_router.get("/accounts", response_model=list[AccountOption])
+async def list_bill_accounts(
+    _: uuid.UUID = Depends(get_current_user_id),
+    service: BillService = Depends(get_bill_service),
+):
+    return await service.accounts()
 
 
 @bills_router.get("/summary", response_model=BillSummary)
