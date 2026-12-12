@@ -12,7 +12,9 @@ import {
   useAuth as useClerkAuth,
   useClerk,
 } from "@clerk/nextjs";
+import dynamic from "next/dynamic";
 import Link from "next/link";
+import { isLanding } from "@/components/landing/route";
 import { usePathname, useRouter } from "next/navigation";
 import { InlineNotification } from "@carbon/react";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -31,6 +33,9 @@ import {
   staffTransportReady,
   staffTransportServerReady,
 } from "@/lib/staff-fetch";
+
+const LandingPage = dynamic(() => import("@/components/landing/landing-page"));
+const subscribeHostname = () => () => {};
 
 export const clerkEnabled = Boolean(
   process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
@@ -54,7 +59,7 @@ function SessionQueries({ children, refreshUser }: { children: ReactNode; refres
   const [client] = useState(() => createQueryClient(refreshUser));
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
-function ClerkSession({ children }: { children: ReactNode }) {
+function ClerkSession({ children, hostname }: { children: ReactNode; hostname: string }) {
   const pathname = usePathname();
   const trade = pathname.startsWith("/trade");
   // Only active sessions enter the app; personal sessions can choose a workspace.
@@ -70,7 +75,7 @@ function ClerkSession({ children }: { children: ReactNode }) {
     setStaffTokenGetter(getToken);
     return () => setStaffTokenGetter(null);
   }, [isLoaded, getToken]);
-  if (!ready || !isLoaded)
+  if (!ready || !isLoaded || !hostname)
     return (
       <AuthPageLoading pathname={pathname} fallback={
         <main className={loadingStyles.session}>
@@ -78,6 +83,7 @@ function ClerkSession({ children }: { children: ReactNode }) {
         </main>
       } />
     );
+  if (isLanding(pathname, hostname, Boolean(isSignedIn))) return <LandingPage />;
   const gateTab = Boolean(isSignedIn && sessionId && orgId && !isPublicAuthPath(pathname));
   const workspaceKey = `${sessionId ?? "none"}:${orgId ?? "none"}:${trade ? "trade" : "staff"}`;
   const signOutCurrent = async (redirectUrl?: string) => {
@@ -115,7 +121,13 @@ function ClerkSession({ children }: { children: ReactNode }) {
   );
 }
 export function StaffProvider({ children }: { children: ReactNode }) {
-  const trade = usePathname().startsWith("/trade");
+  const pathname = usePathname();
+  const trade = pathname.startsWith("/trade");
+  const hostname = useSyncExternalStore(subscribeHostname, () => window.location.hostname, () => "");
+  if (!clerkEnabled && pathname === "/") {
+    if (!hostname) return <PageLoading kind="status" label="Loading Firstout…" />;
+    if (isLanding(pathname, hostname, false)) return <LandingPage />;
+  }
   if (!clerkEnabled) return <main className="firstout-login-page"><InlineNotification kind="error" title="Sign-in unavailable" subtitle="Clerk sign-in has not been configured. Contact the administrator." hideCloseButton /></main>;
   return (
     <ClerkProvider
@@ -125,7 +137,7 @@ export function StaffProvider({ children }: { children: ReactNode }) {
       signInFallbackRedirectUrl={trade ? "/trade/catalogue" : "/onboarding"}
       signUpFallbackRedirectUrl={trade ? "/trade/catalogue" : "/onboarding"}
     >
-      <ClerkSession>{children}</ClerkSession>
+      <ClerkSession hostname={hostname}>{children}</ClerkSession>
     </ClerkProvider>
   );
 }

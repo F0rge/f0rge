@@ -112,6 +112,8 @@ get_supplier
 get_till_basket
 get_transfer
 home_home_summary
+home_low_stock
+home_performance
 invoice_summary
 journal_report
 list_account_options

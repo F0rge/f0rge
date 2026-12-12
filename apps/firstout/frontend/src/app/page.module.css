@@ -13,6 +13,7 @@
 }
 .heading {
   align-items: flex-end;
+  flex-wrap: wrap;
 }
 .stack,
 .shortcutContent {
@@ -113,4 +114,25 @@
 .shortcuts :global(.cds--tile) {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cds-spacing-03, .5rem);
+}
+.compactMetrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: 1px;
+  background: var(--cds-border-subtle);
+}
+.compactMetrics > div {
+  padding: 1rem;
+  background: var(--cds-layer);
+  overflow-wrap: anywhere;
+}
+.compactMetrics strong {
+  font-size: 1.125rem;
+  font-weight: 500;
 }

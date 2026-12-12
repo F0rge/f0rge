@@ -50,6 +50,8 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatQuantity } from "@/lib/quantity";
+import { navGroupsFor, REPORT_SECTION_HREF } from "@/lib/nav";
+import { HomePerformance } from "./home-performance";
 import styles from "./page.module.css";
 
 function formatRelativeTime(iso: string): string {
@@ -155,6 +157,9 @@ export default function HomePage() {
     ? summaryQuery.error instanceof ApiError ? summaryQuery.error.message : "Failed to load home summary"
     : null;
   const canViewCost = canViewCostAudit(user);
+  const showPerformance = navGroupsFor(user).some((group) =>
+    group.pages.some((page) => page.href === REPORT_SECTION_HREF.sales),
+  );
   const firstName = user?.display_name?.trim().split(/\s+/)[0];
 
   function followShortcut(
@@ -240,15 +245,35 @@ export default function HomePage() {
 
   return (
     <div className={styles.page}>
+      {showPerformance && <HomePerformance canViewCost={canViewCost} />}
       <header className={styles.heading}>
         <div className={styles.stackSmall}>
-          <h1 className="cds--type-heading-05">Home</h1>
-          <p className="cds--type-body-01">
-            Your daily overview. See what needs attention and keep things
-            moving.
-          </p>
+          {showPerformance ? (
+            <>
+              <h2 className="cds--type-heading-04">Daily operations</h2>
+              <p className="cds--type-body-01">
+                All locations{summary && ` · ${summary.low_stock_count} low-stock products · ${summary.open_laybys_count} open laybys`}
+              </p>
+            </>
+          ) : (
+            <>
+              <h1 className="cds--type-heading-05">Home</h1>
+              <p className="cds--type-body-01">
+                Your daily overview. See what needs attention and keep things moving.
+              </p>
+            </>
+          )}
         </div>
-        {canUseTill(user) && (
+        {showPerformance ? (
+          <div className={styles.actions}>
+            {shortcuts.map((item) => (
+              <Button key={item.href} size="md" kind={item.href === "/till" ? "primary" : "tertiary"}
+                renderIcon={item.icon} onClick={() => router.push(item.href)}>
+                {item.title}
+              </Button>
+            ))}
+          </div>
+        ) : canUseTill(user) && (
           <Button renderIcon={ArrowRight} onClick={() => router.push("/till")}>
             Open till
           </Button>
@@ -272,7 +297,7 @@ export default function HomePage() {
         </div>
       ) : null}
 
-      {(loading || summary) && (
+      {!showPerformance && (loading || summary) && (
           <div className={styles.intro}>
             <section
               className={`firstout-page-intro firstout-tone-info ${styles.welcome}`}
@@ -355,13 +380,19 @@ export default function HomePage() {
       {loading && <div className={`firstout-loading-motion ${styles.page}`}><HomeLoading canViewCost={canViewCost} /></div>}
       {summary && !loading && (
         <>
-          <div className={styles.metrics}>
+          <div className={showPerformance ? styles.compactMetrics : styles.metrics}>
             {metrics.map((metric) => (
               <div
-                className={`firstout-section-accent firstout-tone-${metric.attention ? "attention" : "info"}`}
+                className={showPerformance ? undefined : `firstout-section-accent firstout-tone-${metric.attention ? "attention" : "info"}`}
                 key={metric.label}
               >
-                <Tile>
+                {showPerformance ? (
+                  <div className={styles.stackSmall}>
+                    <h3 className="cds--type-body-01">{metric.label}</h3>
+                    <strong>{metric.value} {metric.unit}</strong>
+                    <p className="cds--type-label-01">{metric.detail}</p>
+                  </div>
+                ) : <Tile>
                   <div className={styles.stackSmall}>
                     <div className={styles.row}>
                       <p className="cds--type-body-01">{metric.label}</p>
@@ -377,7 +408,7 @@ export default function HomePage() {
                     </p>
                     <p className="cds--type-label-01">{metric.detail}</p>
                   </div>
-                </Tile>
+                </Tile>}
               </div>
             ))}
           </div>
