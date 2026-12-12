@@ -650,3 +650,68 @@ async def test_delete_and_exclude_are_refused_after_matching(owner_client: Async
     assert deleted.status_code == 400
     assert deleted.json()["detail"] == "Cannot delete this import. 1 line is matched."
     assert (await owner_client.get(url)).json()["lines"][0]["matched_payment_id"]
+
+
+async def test_statement_balance_uses_ledger_through_closing_date(
+    owner_client: AsyncClient,
+) -> None:
+    accounts = {
+        row["code"]: row["id"] for row in (await owner_client.get("/api/v1/accounts")).json()
+    }
+    balance_url = "/api/v1/bank-imports/statement-balance"
+    params = {"account_id": accounts["1100"]}
+    assert (await owner_client.get(balance_url, params=params)).json() is None
+
+    for date, amount, status in (
+        ("2026-09-01", "1000.00", "posted"),
+        ("2026-09-05", "500.00", "posted"),
+        ("2026-09-06", "200.00", "posted"),
+        ("2026-09-05", "700.00", "draft"),
+    ):
+        posted = await owner_client.post(
+            "/api/v1/journals",
+            json={
+                "entry_date": date,
+                "status": status,
+                "lines": [
+                    {"account_id": accounts["1100"], "debit_zar": amount},
+                    {"account_id": accounts["3000"], "credit_zar": amount},
+                ],
+            },
+        )
+        assert posted.status_code == 201, posted.text
+
+    upload = await owner_client.post(
+        "/api/v1/bank-imports",
+        files={"file": ("bank.csv", SAMPLE_CSV.encode(), "text/csv")},
+        data={"closing_date": "2026-09-05", "closing_balance_zar": "250.00"},
+    )
+    assert upload.status_code == 201, upload.text
+    statement = upload.json()
+    assert statement["closing_date"] == "2026-09-05"
+    assert (await owner_client.get(balance_url, params=params)).json() == {
+        "closing_date": "2026-09-05",
+        "closing_balance_zar": "250.00",
+        "books_balance_zar": "1500.00",
+        "difference_zar": "1250.00",
+    }
+    assert (
+        await owner_client.get(balance_url, params={"account_id": accounts["1110"]})
+    ).json() is None
+
+    closing_url = f"/api/v1/bank-imports/{statement['id']}/statement-closing"
+    incomplete = await owner_client.patch(
+        closing_url, json={"closing_date": None, "closing_balance_zar": "10.00"}
+    )
+    assert incomplete.status_code == 400
+    updated = await owner_client.patch(
+        closing_url, json={"closing_date": "2026-09-06", "closing_balance_zar": "1700.00"}
+    )
+    assert updated.status_code == 204
+    comparison = (await owner_client.get(balance_url, params=params)).json()
+    assert comparison["difference_zar"] == "0.00"
+    removed = await owner_client.patch(
+        closing_url, json={"closing_date": None, "closing_balance_zar": None}
+    )
+    assert removed.status_code == 204
+    assert (await owner_client.get(balance_url, params=params)).json() is None

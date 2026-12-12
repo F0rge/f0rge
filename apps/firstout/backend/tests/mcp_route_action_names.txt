@@ -87,6 +87,7 @@ edit_held_sale_note
 generate_location_bin_grid
 get_adjustment
 get_bank_import
+get_bank_statement_balance
 get_bill
 get_books_period
 get_credit_note
@@ -235,6 +236,7 @@ trial_balance
 update_account
 update_adjustment_line
 update_bank_rule
+update_bank_statement_closing
 update_bill
 update_category
 update_customer

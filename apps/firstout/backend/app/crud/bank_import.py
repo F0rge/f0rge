@@ -61,6 +61,23 @@ class BankImportCRUD(BaseCRUD):
             )
         )
 
+    async def latest_statement_closing(
+        self, account_id: uuid.UUID
+    ) -> tuple[datetime.date, Decimal] | None:
+        result = await self.db.execute(
+            select(BankImport.closing_date, BankImport.closing_balance_zar)
+            .where(
+                BankImport.account_id == account_id,
+                BankImport.team_id == current_tenant_id(),
+                BankImport.closing_date.is_not(None),
+                BankImport.closing_balance_zar.is_not(None),
+            )
+            .order_by(BankImport.closing_date.desc(), BankImport.created_at.desc(), BankImport.id)
+            .limit(1)
+        )
+        row = result.one_or_none()
+        return (row.closing_date, row.closing_balance_zar) if row else None
+
     async def imported_line_counts(
         self, account_id: uuid.UUID, dates: set[datetime.date]
     ) -> Counter[BankLineKey]:

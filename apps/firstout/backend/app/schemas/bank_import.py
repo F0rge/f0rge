@@ -63,6 +63,8 @@ class BankImportResponse(BaseModel):
     created_at: datetime.datetime
     updated_at: datetime.datetime
     skipped_duplicate_count: int = 0
+    closing_balance_zar: Decimal | None = None
+    closing_date: datetime.date | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -87,6 +89,18 @@ class BankUnmatchedCount(BaseModel):
     account_code: str
     account_name: str
     unmatched_count: int
+
+
+class BankStatementClosing(BaseModel):
+    closing_balance_zar: Decimal | None = Field(max_digits=14, decimal_places=2)
+    closing_date: datetime.date | None
+
+
+class BankStatementBalance(BaseModel):
+    closing_date: datetime.date
+    closing_balance_zar: Decimal
+    books_balance_zar: Decimal
+    difference_zar: Decimal
 
 
 class BankMatchCandidate(BaseModel):

@@ -40,6 +40,8 @@ from app.schemas.bank_import import (
     BankMatchDocumentRequest,
     BankRecodeRequest,
     BankSplitRequest,
+    BankStatementBalance,
+    BankStatementClosing,
     BankUnmatchedCount,
 )
 from app.schemas.journal import JournalCreate, JournalLineCreate
@@ -55,7 +57,7 @@ from app.services.settlement import cents, format_money
 from app.services.bank_csv import parse_bank_csv
 from app.services.chart_of_accounts import CODE_BANK
 from app.services.accounts import require_postable_account
-from app.services.journals import JournalService
+from app.services.journals import JournalService, journals_visible_to
 from app.services.books_periods import assert_date_postable
 from app.services.books_events import BooksEventService
 from app.services.packing_sheet import convert_bill_to_zar
@@ -89,6 +91,43 @@ class BankImportService:
 
     async def get(self, import_id: uuid.UUID) -> BankImportResponse:
         return await self._to_response(await self._require_import(import_id))
+
+    async def statement_balance(
+        self, account_id: uuid.UUID, user_id: uuid.UUID
+    ) -> BankStatementBalance | None:
+        account = await self._resolve_bank_account(account_id)
+        closing = await self.crud.latest_statement_closing(account.id)
+        if closing is None:
+            return None
+        closing_date, closing_balance = closing
+        balances = await self.account_crud.get_balances(
+            account.id,
+            as_of=closing_date,
+            journal_scope=await journals_visible_to(self.db, user_id),
+        )
+        balance = cents(balances.get(account.id, Decimal(0)))
+        return BankStatementBalance(
+            closing_date=closing_date,
+            closing_balance_zar=closing_balance,
+            books_balance_zar=balance,
+            difference_zar=balance - closing_balance,
+        )
+
+    @staticmethod
+    def _set_statement_closing(bank_import: BankImport, closing: BankStatementClosing) -> None:
+        if (closing.closing_date is None) != (closing.closing_balance_zar is None):
+            raise ValidationError("Enter both the closing balance and its date.")
+        bank_import.closing_date = closing.closing_date
+        bank_import.closing_balance_zar = closing.closing_balance_zar
+
+    async def update_statement_closing(
+        self, import_id: uuid.UUID, closing: BankStatementClosing
+    ) -> None:
+        async with unit_of_work(self.db):
+            bank_import = await self.crud.lock_import(import_id)
+            if bank_import is None:
+                raise NotFoundError("Bank import not found")
+            self._set_statement_closing(bank_import, closing)
 
     async def delete(self, import_id: uuid.UUID, user_id: uuid.UUID) -> None:
         async with unit_of_work(self.db):
@@ -157,6 +196,7 @@ class BankImportService:
         filename: str,
         content: bytes,
         account_id: Optional[uuid.UUID] = None,
+        closing: BankStatementClosing | None = None,
     ) -> BankImportResponse:
         parsed_lines = parse_bank_csv(content)
         async with unit_of_work(self.db):
@@ -178,6 +218,8 @@ class BankImportService:
             bank_import = BankImport(
                 filename=filename, line_count=len(new_lines), account_id=account.id
             )
+            if closing is not None:
+                self._set_statement_closing(bank_import, closing)
             await self.crud.add_and_flush(bank_import)
             self.db.add_all(
                 [BankImportLine(import_id=bank_import.id, **line) for line in new_lines]
@@ -459,6 +501,8 @@ class BankImportService:
             lines=line_responses,
             created_at=bank_import.created_at,
             updated_at=bank_import.updated_at,
+            closing_balance_zar=bank_import.closing_balance_zar,
+            closing_date=bank_import.closing_date,
         )
 
     def _to_summary(self, bank_import: BankImport) -> BankImportSummary:

@@ -1947,6 +1947,8 @@ export type UpdateBankRulePayload = Schema["BankRuleUpdate"];
 export type BankImport = Schema["BankImportResponse"];
 
 export type BankImportSummary = Schema["BankImportSummary"];
+export type BankStatementBalance = Schema["BankStatementBalance"];
+export type BankStatementClosing = Schema["BankStatementClosing"];
 
 export type BankUnmatchedCount = Schema["BankUnmatchedCount"];
 
@@ -1974,6 +1976,20 @@ export function listBankImports(): Promise<BankImportSummary[]> {
 
 export function getBankImport(id: string): Promise<BankImport> {
   return apiFetch<BankImport>(`/bank-imports/${id}`);
+}
+
+export function getBankStatementBalance(
+  accountId: string, signal: AbortSignal,
+): Promise<BankStatementBalance | null> {
+  const params = new URLSearchParams({ account_id: accountId });
+  return apiFetch<BankStatementBalance | null>(`/bank-imports/statement-balance?${params}`, { signal });
+}
+
+export function updateBankStatementClosing(id: string, closing: BankStatementClosing): Promise<void> {
+  return apiFetch<void>(`/bank-imports/${id}/statement-closing`, {
+    method: "PATCH",
+    body: JSON.stringify(closing),
+  });
 }
 
 export function deleteBankImport(id: string): Promise<void> {
@@ -2014,13 +2030,19 @@ export function listBankMatchCandidates(
   );
 }
 
-export function uploadBankImport(file: File, accountId?: string): Promise<BankImport> {
+export function uploadBankImport(
+  file: File, accountId?: string, closing?: BankStatementClosing,
+): Promise<BankImport> {
   const formData = new FormData();
   formData.append("file", file);
   const id = accountId?.trim();
   if (id) {
     formData.append("account_id", id);
   }
+  if (closing?.closing_balance_zar != null) {
+    formData.append("closing_balance_zar", String(closing.closing_balance_zar));
+  }
+  if (closing?.closing_date != null) formData.append("closing_date", closing.closing_date);
   return apiUpload<BankImport>("/bank-imports", formData);
 }
 

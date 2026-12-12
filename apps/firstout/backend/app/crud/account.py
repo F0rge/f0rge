@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from decimal import Decimal
 from typing import Optional
 
@@ -87,6 +87,7 @@ class AccountCRUD(BaseCRUD):
         account_ids: Optional[list[uuid.UUID]] = None,
         from_date: Optional[datetime.date] = None,
         as_of: Optional[datetime.date] = None,
+        journal_scope: Sequence[ColumnElement[bool]] = (),
     ) -> dict[uuid.UUID, Decimal]:
         """Return net balances for accounts with journal activity, including zero nets."""
         statement = (
@@ -108,5 +109,9 @@ class AccountCRUD(BaseCRUD):
             statement = statement.where(JournalEntry.entry_date >= from_date)
         if as_of is not None:
             statement = statement.where(JournalEntry.entry_date <= as_of)
+        if journal_scope:
+            statement = statement.where(
+                JournalEntry.id.in_(select(JournalEntry.id).where(*journal_scope))
+            )
         result = await self.db.execute(statement)
         return {row[0]: Decimal(row[1]) for row in result.all()}

@@ -3,6 +3,7 @@
 import { formatDate } from "@/lib/dates";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { ErrorNotice } from "@/components/error-notice";
+import { ActionModal } from "@/components/action-modal";
 import { PageLoading } from "@/components/page-loading";
 import { createWorkspaceTable, type WorkspaceField } from "@/components/record-workspace";
 import {
@@ -25,6 +26,7 @@ import {
   deleteBankImport,
   formatZarAmount,
   getBankImport,
+  getBankStatementBalance,
   listAccountOptions,
   listBankImports,
   listBankMatchCandidates,
@@ -38,12 +40,15 @@ import {
   setBankLineExclusion,
   splitBankLine,
   uploadBankImport,
+  updateBankStatementClosing,
   type AccountOption,
   type BankImport,
   type AutoMatchPreviewItem,
   type BankDocumentSuggestion,
   type BankImportLine,
   type BankImportSummary,
+  type BankStatementBalance,
+  type BankStatementClosing,
   type BankUnmatchedCount,
   type BankMatchCandidates,
 } from "@/lib/api";
@@ -58,6 +63,7 @@ import {
   STATUS_KINDS,
 } from "./bank-lines";
 import { BankRulesModal } from "./bank-rules-modal";
+import { EMPTY_CLOSING, StatementBalance, StatementClosingFields } from "./bank-statement";
 
 function accountLabel(account: Pick<AccountOption, "code" | "name">): string {
   return `${account.code} ${account.name}`;
@@ -243,7 +249,16 @@ export default function BankReconciliationPage() {
   const [imports, setImports] = useState<BankImportSummary[]>([]);
   const [selectedImport, setSelectedImport] = useState<BankImport | null>(null);
   const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadClosing, setUploadClosing] = useState<BankStatementClosing>(EMPTY_CLOSING);
+  const uploadLauncher = useRef<HTMLButtonElement>(null);
+  const [editClosing, setEditClosing] = useState<BankStatementClosing | null>(null);
+  const editClosingLauncher = useRef<HTMLButtonElement>(null);
+  const [statement, setStatement] = useState<{
+    accountId: string;
+    comparison: BankStatementBalance | null;
+    error: string | null;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [files, setFiles] = useState<File[]>([]);
@@ -387,6 +402,24 @@ export default function BankReconciliationPage() {
     };
   }, [user, accountId, imports, rememberImportLines]);
 
+  useEffect(() => {
+    if (!user || !accountId) return;
+    const controller = new AbortController();
+    void getBankStatementBalance(accountId, controller.signal)
+      .then((comparison) => {
+        if (!controller.signal.aborted) setStatement({ accountId, comparison, error: null });
+      })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) {
+          setStatement({
+            accountId, comparison: null,
+            error: err instanceof Error ? err.message : "Could not load the statement balance.",
+          });
+        }
+      });
+    return () => controller.abort();
+  }, [user, accountId, imports]);
+
   const filteredImports = useMemo(
     () => imports.filter((entry) => entry.account_id === accountId),
     [imports, accountId],
@@ -450,30 +483,34 @@ export default function BankReconciliationPage() {
     return null;
   }
 
+  function closeUpload() {
+    setUploadOpen(false);
+    setFiles([]);
+    setUploadClosing(EMPTY_CLOSING);
+  }
+
   async function handleUpload() {
-    if (files.length === 0 || !accountId) {
-      return;
-    }
-    setUploading(true);
+    if (files.length === 0 || !accountId) return;
     setError(null);
     setSuccess(null);
-    try {
-      const result = await uploadBankImport(files[0], accountId);
-      rememberImportLines(result);
-      const skipped = result.skipped_duplicate_count ?? 0;
-      setSuccess(
-        `Imported ${result.line_count} lines from ${result.filename} into ${result.account_code} ${result.account_name}.` +
-          (skipped === 1 ? " 1 line was already imported and was skipped." :
-            skipped > 1 ? ` ${skipped} lines were already imported and were skipped.` : ""),
-      );
-      setFiles([]);
-      setSelectedImport(result);
-      await loadLists();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed.");
-    } finally {
-      setUploading(false);
-    }
+    const result = await uploadBankImport(files[0], accountId, uploadClosing);
+    rememberImportLines(result);
+    const skipped = result.skipped_duplicate_count ?? 0;
+    setSuccess(
+      `Imported ${result.line_count} lines from ${result.filename} into ${result.account_code} ${result.account_name}.` +
+        (skipped === 1 ? " 1 line was already imported and was skipped." :
+          skipped > 1 ? ` ${skipped} lines were already imported and were skipped.` : ""),
+    );
+    closeUpload();
+    setSelectedImport(result);
+    await loadLists();
+  }
+
+  async function handleSaveClosing() {
+    if (!selectedImport || !editClosing) return;
+    await updateBankStatementClosing(selectedImport.id, editClosing);
+    setEditClosing(null);
+    await loadLists();
   }
 
   async function handleSelectImport(importId: string) {
@@ -839,38 +876,14 @@ export default function BankReconciliationPage() {
         </div>
       ) : null}
 
+      {statement?.accountId === accountId ? (
+        <StatementBalance comparison={statement.comparison} error={statement.error} />
+      ) : null}
+
       {canMutate ? (
-        <div>
-          <p className="cds--label">Upload bank CSV</p>
-          <p className="cds--helper-text">
-            SA bank CSV with Date, Description, and Amount (or Debit/Credit) columns. Posted to the
-            selected recon account.
-          </p>
-          <FileUploaderDropContainer
-            accept={[".csv", "text/csv"]}
-            labelText="Drag and drop a CSV here or click to upload"
-            multiple={false}
-            disabled={uploading || !accountId}
-            onAddFiles={(_, { addedFiles }) => setFiles(addedFiles)}
-          />
-          {files.map((file) => (
-            <FileUploaderItem
-              key={file.name}
-              name={file.name}
-              status="complete"
-              onDelete={() => setFiles([])}
-            />
-          ))}
-          {files.length > 0 ? (
-            <Button
-              kind="primary"
-              disabled={uploading || !accountId}
-              onClick={() => void handleUpload()}
-            >
-              {uploading ? "Uploading…" : "Import CSV"}
-            </Button>
-          ) : null}
-        </div>
+        <Button ref={uploadLauncher} disabled={!accountId} onClick={() => setUploadOpen(true)}>
+          Upload bank CSV
+        </Button>
       ) : null}
 
       <UnmatchedTable
@@ -919,13 +932,26 @@ export default function BankReconciliationPage() {
             ))}
           </Select>
           {canMutate && selectedImport?.account_id === accountId ? (
-            <Button
-              kind="danger--tertiary"
-              size="sm"
-              onClick={(event) => confirmDeleteImport(event.currentTarget, selectedImport)}
-            >
-              Delete import
-            </Button>
+            <Stack gap={3} orientation="horizontal">
+              <Button
+                ref={editClosingLauncher}
+                kind="tertiary"
+                size="sm"
+                onClick={() => setEditClosing({
+                  closing_balance_zar: selectedImport.closing_balance_zar ?? null,
+                  closing_date: selectedImport.closing_date ?? null,
+                })}
+              >
+                Edit closing balance
+              </Button>
+              <Button
+                kind="danger--tertiary"
+                size="sm"
+                onClick={(event) => confirmDeleteImport(event.currentTarget, selectedImport)}
+              >
+                Delete import
+              </Button>
+            </Stack>
           ) : null}
         </Stack>
       )}
@@ -944,6 +970,47 @@ export default function BankReconciliationPage() {
           }
         />
       ) : null}
+
+      <ActionModal
+        open={uploadOpen}
+        heading="Upload bank CSV"
+        primaryText="Import CSV"
+        primaryDisabled={files.length === 0 || !accountId ||
+          (uploadClosing.closing_balance_zar === null) !== (uploadClosing.closing_date === null)}
+        launcherButtonRef={uploadLauncher}
+        onClose={closeUpload}
+        onSubmit={handleUpload}
+      >
+        <p>Use Date, Description, and Amount (or Debit and Credit) columns.</p>
+        <FileUploaderDropContainer
+          accept={[".csv", "text/csv"]}
+          labelText="Drag and drop a CSV here or click to upload"
+          multiple={false}
+          onAddFiles={(_, { addedFiles }) => setFiles(addedFiles)}
+        />
+        {files.map((file) => (
+          <FileUploaderItem
+            key={file.name}
+            name={file.name}
+            status="complete"
+            onDelete={() => setFiles([])}
+          />
+        ))}
+        <StatementClosingFields id="upload-closing" value={uploadClosing} onChange={setUploadClosing} />
+      </ActionModal>
+
+      <ActionModal
+        open={editClosing !== null}
+        heading="Edit closing balance"
+        primaryText="Save closing balance"
+        primaryDisabled={!editClosing ||
+          (editClosing.closing_balance_zar === null) !== (editClosing.closing_date === null)}
+        launcherButtonRef={editClosingLauncher}
+        onClose={() => setEditClosing(null)}
+        onSubmit={handleSaveClosing}
+      >
+        <StatementClosingFields id="edit-closing" value={editClosing ?? EMPTY_CLOSING} onChange={setEditClosing} />
+      </ActionModal>
 
       <BankRulesModal
         open={rulesOpen}

@@ -3893,6 +3893,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bank-imports/statement-balance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Bank Statement Balance */
+        get: operations["get_bank_statement_balance_api_v1_bank_imports_statement_balance_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bank-imports/auto-match/preview": {
         parameters: {
             query?: never;
@@ -3943,6 +3960,23 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bank-imports/{import_id}/statement-closing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Bank Statement Closing */
+        patch: operations["update_bank_statement_closing_api_v1_bank_imports__import_id__statement_closing_patch"];
         trace?: never;
     };
     "/api/v1/bank-imports/{import_id}/lines/{line_id}/exclusion": {
@@ -5712,6 +5746,10 @@ export interface components {
              * @default 0
              */
             skipped_duplicate_count: number;
+            /** Closing Balance Zar */
+            closing_balance_zar: string | null;
+            /** Closing Date */
+            closing_date: string | null;
         };
         /** BankImportSummary */
         BankImportSummary: {
@@ -5877,6 +5915,27 @@ export interface components {
         BankSplitRequest: {
             /** Allocations */
             allocations: components["schemas"]["BankSplitAllocation"][];
+        };
+        /** BankStatementBalance */
+        BankStatementBalance: {
+            /**
+             * Closing Date
+             * Format: date
+             */
+            closing_date: string;
+            /** Closing Balance Zar */
+            closing_balance_zar: string;
+            /** Books Balance Zar */
+            books_balance_zar: string;
+            /** Difference Zar */
+            difference_zar: string;
+        };
+        /** BankStatementClosing */
+        BankStatementClosing: {
+            /** Closing Balance Zar */
+            closing_balance_zar: number | string | null;
+            /** Closing Date */
+            closing_date: string | null;
         };
         /** BankUnmatchedCount */
         BankUnmatchedCount: {
@@ -6318,6 +6377,10 @@ export interface components {
             file: string;
             /** Account Id */
             account_id?: string | null;
+            /** Closing Balance Zar */
+            closing_balance_zar?: number | string | null;
+            /** Closing Date */
+            closing_date?: string | null;
         };
         /** Body_upload_bill_attachment_api_v1_bills__bill_id__attachments_post */
         Body_upload_bill_attachment_api_v1_bills__bill_id__attachments_post: {
@@ -24464,6 +24527,37 @@ export interface operations {
             };
         };
     };
+    get_bank_statement_balance_api_v1_bank_imports_statement_balance_get: {
+        parameters: {
+            query: {
+                account_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankStatementBalance"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     preview_auto_match_api_v1_bank_imports_auto_match_preview_post: {
         parameters: {
             query?: {
@@ -24569,6 +24663,39 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_bank_statement_closing_api_v1_bank_imports__import_id__statement_closing_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BankStatementClosing"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             204: {

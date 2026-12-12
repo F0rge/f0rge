@@ -13950,6 +13950,57 @@
         }
       }
     },
+    "/api/v1/bank-imports/statement-balance": {
+      "get": {
+        "tags": [
+          "bank-imports"
+        ],
+        "summary": "Get Bank Statement Balance",
+        "operationId": "get_bank_statement_balance_api_v1_bank_imports_statement_balance_get",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BankStatementBalance"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Bank Statement Balance Api V1 Bank Imports Statement Balance Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/bank-imports/auto-match/preview": {
       "post": {
         "tags": [
@@ -14101,6 +14152,52 @@
             }
           }
         ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/bank-imports/{import_id}/statement-closing": {
+      "patch": {
+        "tags": [
+          "bank-imports"
+        ],
+        "summary": "Update Bank Statement Closing",
+        "operationId": "update_bank_statement_closing_api_v1_bank_imports__import_id__statement_closing_patch",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Import Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankStatementClosing"
+              }
+            }
+          }
+        },
         "responses": {
           "204": {
             "description": "Successful Response"
@@ -19326,6 +19423,30 @@
             "type": "integer",
             "title": "Skipped Duplicate Count",
             "default": 0
+          },
+          "closing_balance_zar": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closing Balance Zar"
+          },
+          "closing_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closing Date"
           }
         },
         "type": "object",
@@ -19339,7 +19460,9 @@
           "lines",
           "created_at",
           "updated_at",
-          "skipped_duplicate_count"
+          "skipped_duplicate_count",
+          "closing_balance_zar",
+          "closing_date"
         ],
         "title": "BankImportResponse"
       },
@@ -19758,6 +19881,75 @@
           "allocations"
         ],
         "title": "BankSplitRequest"
+      },
+      "BankStatementBalance": {
+        "properties": {
+          "closing_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Closing Date"
+          },
+          "closing_balance_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Closing Balance Zar"
+          },
+          "books_balance_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Books Balance Zar"
+          },
+          "difference_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Difference Zar"
+          }
+        },
+        "type": "object",
+        "required": [
+          "closing_date",
+          "closing_balance_zar",
+          "books_balance_zar",
+          "difference_zar"
+        ],
+        "title": "BankStatementBalance"
+      },
+      "BankStatementClosing": {
+        "properties": {
+          "closing_balance_zar": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,15}0*$)\\d{0,12}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closing Balance Zar"
+          },
+          "closing_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closing Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "closing_balance_zar",
+          "closing_date"
+        ],
+        "title": "BankStatementClosing"
       },
       "BankUnmatchedCount": {
         "properties": {
@@ -20991,6 +21183,33 @@
               }
             ],
             "title": "Account Id"
+          },
+          "closing_balance_zar": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,15}0*$)\\d{0,12}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closing Balance Zar"
+          },
+          "closing_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closing Date"
           }
         },
         "type": "object",

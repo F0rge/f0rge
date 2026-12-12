@@ -16,9 +16,17 @@ from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
 class BankImport(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     __tablename__ = "bank_imports"
+    __table_args__ = (
+        CheckConstraint(
+            "(closing_balance_zar IS NULL) = (closing_date IS NULL)",
+            name="ck_bank_import_closing_balance",
+        ),
+    )
 
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     line_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    closing_balance_zar: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    closing_date: Mapped[datetime.date | None] = mapped_column(Date)
     account_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("accounts.id", ondelete="RESTRICT"),
