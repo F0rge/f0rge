@@ -13,11 +13,10 @@ import { ApiError, updateCustomer, type AuthUser } from "@/lib/api";
 import { queryKeys } from "@/lib/queries";
 import { readWorkspaceQuery, workspaceIdentity } from "@/lib/record-workspace";
 import BillDetailPage from "./bills/[id]/page";
-import BooksPeriodsPage from "./books-periods/page";
 import CreditNotesPage from "./credit-notes/page";
 import CustomerDetailPage from "./customers/[id]/page";
 import InvoiceDetailPage from "./invoices/[id]/page";
-import JournalsPage from "./journals/page";
+import LedgerPage from "./ledger/page";
 import LaybysPage from "./laybys/page";
 import OrdersPage from "./orders/page";
 import HomePage from "./page";
@@ -79,12 +78,12 @@ describe("screens with data from an earlier visit", () => {
   it.each<[string, string, () => string]>([
     ["home", "5 low-stock", () => paint(HomePage, [[["home-summary"], { on_hand_qty: 1, on_order_qty: 1, low_stock_count: 5, open_laybys_count: 0, needs_attention: [], recent_movements: [], open_returns_count: 0, home_currency: "ZAR" }]])],
     ["reorder", "SKU-1", () => paint(ReorderPage, [[["reorder"], [{ sku_id: "1", our_ref: "SKU-1", name: "Table", order_up_to: null, min_order_qty: null, pack_multiple: null }]]])],
-    ["journals", "JNL-1", () => paint(JournalsPage, [[["record-workspace", owner, "journals", readWorkspaceQuery(new URLSearchParams(), "-entry_date", "journals"), 0], { ...list({ id: "1", journal_number: "JNL-1", status: "posted", document_type: "manual", entry_date: "2026-12-01", debit_total_zar: "1", credit_total_zar: "1" }), counts: { active: 1, archived: 0 }, revisions: {}, selection_token: null, selection_count: 0, selection_ids: [], bulk_available: false }]])],
+    ["journals", "JNL-1", () => paint(LedgerPage, [[["record-workspace", owner, "journals", readWorkspaceQuery(new URLSearchParams(), "-entry_date", "journals"), 0], { ...list({ id: "1", journal_number: "JNL-1", status: "posted", document_type: "manual", entry_date: "2026-12-01", debit_total_zar: "1", credit_total_zar: "1" }), counts: { active: 1, archived: 0 }, revisions: {}, selection_token: null, selection_count: 0, selection_ids: [], bulk_available: false }]])],
     ["returns", "RET-1", () => paint(ReturnsPage, [workspacePage("returns", "-created_at", "returns", { id: "1", return_number: "RET-1", status: "draft", reason: "damaged", created_at: "2026-12-01" })])],
     ["credit notes", "CN-1", () => paint(CreditNotesPage, [workspacePage("credit-notes", "-issue_date", "credit-notes", { id: "1", credit_note_number: "CN-1", invoice_id: "1" })])],
     ["laybys", "LAY-1", () => paint(LaybysPage, [workspacePage("laybys", "-created_at", "laybys", { id: "1", layby_number: "LAY-1", status: "open", due_date: "2027-01-01" })])],
     ["sales orders", "SO-1", () => paint(OrdersPage, [workspacePage("sales-orders", "-created_at", "orders", { id: "1", so_number: "SO-1", status: "open", balance: "0", amount_paid: "0", total_inc_vat: "0" })])],
-    ["books periods", "29 Feb 2024", () => paint(BooksPeriodsPage, [[["books-periods"], [{ id: "1", period_from: "2024-02-01", period_to: "2024-02-29", status: "open" }]]])],
+    ["books periods", "29 Feb 2024", () => paint(Vat201Page, [[["books-periods"], [{ id: "1", period_from: "2024-02-01", period_to: "2024-02-29", status: "open" }]]])],
     ["VAT201", "29 Feb 2024", () => paint(Vat201Page, [[["vat201-periods"], [{ id: "1", period_from: "2024-01-01", period_to: "2024-02-29", status: "open" }]]])],
     ["purchase orders", ">PO-1</button>", () => paint(PurchaseOrdersPage, [workspacePage("purchase-orders", "-created_at", "purchase-orders", order)])],
     ["the order beside the list", "PO-1", () => paint(SelectedOrder, purchaseOrder("open"), { id: "1" })],

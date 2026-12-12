@@ -73,6 +73,9 @@ def validate_patch(resource: str, patch: dict, editable: frozenset[str]) -> dict
     return validated.model_dump(mode="json", exclude_unset=True)
 
 
+OWING_BILL = frozenset({"unpaid", "partially_paid", "overdue"})
+
+
 async def blocked_reason(
     db: AsyncSession, resource: str, action: str, row, count: int, patch: dict
 ):
@@ -91,6 +94,10 @@ async def blocked_reason(
             return "Names must be changed individually to preserve unique record identities"
     if resource == "roles":
         return await RoleService(db).deletion_block_reason(row)
+    if resource == "bills" and row.status == "void":
+        return "A void bill stays archived"
+    if resource == "bills" and action == "archive" and row.status in OWING_BILL:
+        return "This bill still owes money; void it or pay it first"
     if resource == "invoices" and row.source == "imported":
         return "Imported invoices are read-only history"
     if resource == "quotes" and row.is_converted:

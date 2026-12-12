@@ -11,6 +11,7 @@ from app.dependencies.auth import (
     require_books_mutate,
     require_owner,
 )
+from app.schemas.bank_import import LateVatDocument, LateVatPurchase
 from app.schemas.vat201_period import (
     Vat201PeriodCreate,
     Vat201PeriodDetailResponse,
@@ -36,19 +37,28 @@ async def list_periods(
 )
 async def create_period(
     body: Vat201PeriodCreate,
-    _: uuid.UUID = Depends(require_books_mutate),
+    user_id: uuid.UUID = Depends(require_books_mutate),
     service: Vat201PeriodService = Depends(get_vat201_period_service),
 ):
-    return await service.create(body)
+    return await service.create(body, user_id)
+
+
+@vat201_periods_router.get("/late-items", response_model=list[LateVatDocument | LateVatPurchase])
+async def vat_late_items(
+    viewer: uuid.UUID = Depends(get_current_user_id),
+    service: Vat201PeriodService = Depends(get_vat201_period_service),
+):
+    """List unfiled sales and purchase VAT dated in locked VAT periods."""
+    return await service.late_items(viewer)
 
 
 @vat201_periods_router.get("/{period_id}", response_model=Vat201PeriodDetailResponse)
 async def get_period(
     period_id: uuid.UUID,
-    _: uuid.UUID = Depends(get_current_user_id),
+    user_id: uuid.UUID = Depends(get_current_user_id),
     service: Vat201PeriodService = Depends(get_vat201_period_service),
 ):
-    return await service.get(period_id)
+    return await service.get(period_id, user_id)
 
 
 @vat201_periods_router.post("/{period_id}/lock", response_model=Vat201PeriodDetailResponse)
@@ -74,16 +84,16 @@ async def reopen_period(
 @vat201_periods_router.get("/{period_id}/csv")
 async def period_csv(
     period_id: uuid.UUID,
-    _: uuid.UUID = Depends(get_current_user_id),
+    viewer: uuid.UUID = Depends(get_current_user_id),
     service: Vat201PeriodService = Depends(get_vat201_period_service),
 ) -> Response:
-    return await service.serve_csv(period_id)
+    return await service.serve_csv(period_id, viewer)
 
 
 @vat201_periods_router.get("/{period_id}/pdf")
 async def period_pdf(
     period_id: uuid.UUID,
-    _: uuid.UUID = Depends(get_current_user_id),
+    viewer: uuid.UUID = Depends(get_current_user_id),
     service: Vat201PeriodService = Depends(get_vat201_period_service),
 ) -> Response:
-    return await service.serve_pdf(period_id)
+    return await service.serve_pdf(period_id, viewer)

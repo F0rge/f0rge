@@ -4,8 +4,8 @@ import csv
 import datetime
 import io
 import re
-from decimal import Decimal, InvalidOperation
-from typing import Optional
+from decimal import Decimal
+from typing import Optional, TypedDict
 
 from f0rge_core.exceptions import ValidationError
 
@@ -18,6 +18,20 @@ DEBIT_HEADERS = ("debit", "debit amount", "money out")
 CREDIT_HEADERS = ("credit", "credit amount", "money in")
 
 DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d")
+
+# Accept spaces (including nonbreaking spaces) only at thousands boundaries.
+_SPACE_GROUPS = r"[0-9]{1,3}(?: [0-9]{3})+"
+_DOT_AMOUNT = re.compile(rf"(?:[0-9]+|{_SPACE_GROUPS}|[0-9]{{1,3}}(?:,[0-9]{{3}})+)(?:\.[0-9]+)?")
+_COMMA_AMOUNT = re.compile(
+    rf"(?:[0-9]+|{_SPACE_GROUPS}|[0-9]{{1,3}}(?:\.[0-9]{{3}})+),[0-9]{{1,2}}"
+)
+
+
+class BankCsvLine(TypedDict):
+    transaction_date: datetime.date
+    description: str
+    reference: str | None
+    amount_zar: Decimal
 
 
 def _normalize_header(header: str) -> str:
@@ -42,17 +56,26 @@ def _parse_date(value: str) -> datetime.date:
     raise ValidationError(f"Unrecognised date format: {value}")
 
 
-def _parse_amount(value: str) -> Decimal:
-    cleaned = value.strip().replace(" ", "").replace(",", "")
-    if cleaned.startswith("(") and cleaned.endswith(")"):
-        cleaned = f"-{cleaned[1:-1]}"
-    try:
-        return Decimal(cleaned)
-    except InvalidOperation as exc:
-        raise ValidationError(f"Invalid amount: {value}") from exc
+def _parse_amount(value: str, row_num: int | None = None) -> Decimal:
+    cleaned = value.strip().replace("\u00a0", " ").replace("\u202f", " ")
+    bracketed = cleaned.startswith("(") and cleaned.endswith(")")
+    if bracketed:
+        cleaned = cleaned[1:-1].strip()
+    sign = "-" if bracketed else ""
+    if not bracketed and cleaned.startswith(("-", "+")):
+        sign, cleaned = cleaned[0], cleaned[1:].lstrip()
+    cleaned = cleaned.removeprefix("R").lstrip()
+
+    if _DOT_AMOUNT.fullmatch(cleaned):
+        return Decimal(sign + cleaned.replace(" ", "").replace(",", ""))
+    if _COMMA_AMOUNT.fullmatch(cleaned):
+        return Decimal(sign + cleaned.replace(" ", "").replace(".", "").replace(",", "."))
+    if row_num is not None:
+        raise ValidationError(f"Row {row_num}: invalid amount {value!r}")
+    raise ValidationError(f"Invalid amount: {value}")
 
 
-def parse_bank_csv(content: bytes) -> list[dict[str, object]]:
+def parse_bank_csv(content: bytes) -> list[BankCsvLine]:
     """Parse SA bank CSV into line dicts with transaction_date, description, reference, amount_zar."""
     text = content.decode("utf-8-sig")
     reader = csv.reader(io.StringIO(text))
@@ -77,10 +100,16 @@ def parse_bank_csv(content: bytes) -> list[dict[str, object]]:
             "CSV must include either a signed Amount column or Debit and Credit columns"
         )
 
-    lines: list[dict[str, object]] = []
+    lines: list[BankCsvLine] = []
     for row_num, row in enumerate(rows[1:], start=2):
         if not row or all(not cell.strip() for cell in row):
             continue
+        # Some bank exports end every row with a comma. Only real extra cells are an error:
+        # an unquoted "1000,50" splits into two cells and would otherwise be read as 1000.
+        while len(row) > len(headers) and not row[-1].strip():
+            row.pop()
+        if len(row) > len(headers):
+            raise ValidationError(f"Row {row_num}: too many columns: {', '.join(row)}")
         if len(row) <= max(
             i
             for i in (date_col, desc_col, ref_col, amount_col, debit_col, credit_col)
@@ -96,10 +125,12 @@ def parse_bank_csv(content: bytes) -> list[dict[str, object]]:
         reference = row[ref_col].strip() if ref_col is not None and row[ref_col].strip() else None
 
         if amount_col is not None:
-            amount_zar = _parse_amount(row[amount_col])
+            amount_zar = _parse_amount(row[amount_col], row_num)
         else:
-            debit = _parse_amount(row[debit_col]) if row[debit_col].strip() else Decimal(0)
-            credit = _parse_amount(row[credit_col]) if row[credit_col].strip() else Decimal(0)
+            debit = _parse_amount(row[debit_col], row_num) if row[debit_col].strip() else Decimal(0)
+            credit = (
+                _parse_amount(row[credit_col], row_num) if row[credit_col].strip() else Decimal(0)
+            )
             if debit > 0 and credit > 0:
                 raise ValidationError(f"Row {row_num}: both debit and credit are set")
             amount_zar = credit - debit

@@ -14,10 +14,8 @@ from sqlalchemy.orm import selectinload
 from app.crud.account import AccountCRUD
 from app.crud.purchase_order import PurchaseOrderCRUD
 from app.crud.team_settings import TeamSettingsCRUD
-from app.crud.user import TeamCRUD
-from app.models.account import AccountType
+from app.models.account import Account, AccountType
 from app.models.bill import Bill, BillApprovalStatus
-from app.models.credit_note import CreditNote
 from app.models.customer import Customer
 from app.models.inventory import LocationStock
 from app.models.journal import JournalEntry, JournalLine, JournalStatus
@@ -25,6 +23,7 @@ from app.models.location import Location
 from app.models.sku import Sku
 from app.models.supplier import Supplier
 from app.models.tax_invoice import InvoiceLine, TaxInvoice
+from app.models.team_settings import DEFAULT_LEGAL_NAME, DEFAULT_VAT_NUMBER
 from app.schemas.bank_import import (
     AgedBucket,
     AgedLine,
@@ -68,6 +67,11 @@ from app.services.abc import (
 )
 from app.services.journals import journals_visible_to
 from app.services.lead_times import build_sku_lead_times, build_supplier_lead_times
+from app.services.vat201_control import reconcile_vat, visible_worksheet
+from app.services.vat201_fields import sars_fields
+from app.services.vat201_late import open_return
+from app.services.vat201_sales import worksheet_sales
+from f0rge_db.organisation import tenant_id_ctx
 
 AGED_STOCK_BUCKET_SPECS: tuple[tuple[str, str], ...] = (
     ("0-90", "0–90 days"),
@@ -150,6 +154,8 @@ class ReportsService:
             bucket_totals[bucket] += balance
             lines.append(
                 AgedLine(
+                    document_id=invoice.id,
+                    contact_id=invoice.customer_id,
                     document_number=invoice.invoice_number,
                     contact_name=customer_name,
                     issue_date=invoice.issue_date,
@@ -194,6 +200,8 @@ class ReportsService:
             bucket_totals[bucket] += balance
             lines.append(
                 AgedLine(
+                    document_id=bill.id,
+                    contact_id=bill.supplier_id,
                     document_number=bill.bill_number,
                     contact_name=supplier_name,
                     issue_date=bill.issue_date,
@@ -218,6 +226,15 @@ class ReportsService:
         balances = await self.account_crud.get_balances(from_date=from_date, as_of=to_date)
         accounts = await self.account_crud.list_all()
 
+        return self.project_profit_loss(accounts, balances, from_date, to_date)
+
+    @staticmethod
+    def project_profit_loss(
+        accounts: list[Account],
+        balances: dict[uuid.UUID, Decimal],
+        from_date: datetime.date,
+        to_date: datetime.date,
+    ) -> ProfitLossReport:
         income_lines: list[ProfitLossLine] = []
         expense_lines: list[ProfitLossLine] = []
         total_income = Decimal(0)
@@ -251,18 +268,26 @@ class ReportsService:
     async def balance_sheet(self, as_of: datetime.date) -> BalanceSheetReport:
         balances = await self.account_crud.get_balances(as_of=as_of)
         accounts = await self.account_crud.list_all()
+        settings = await TeamSettingsCRUD(self.db).get_by_team_id(tenant_id_ctx.get())
+        start_month = settings.financial_year_start_month if settings else 3
+        year = as_of.year if as_of.month >= start_month else as_of.year - 1
+        year_start = datetime.date(year, start_month, 1)
+        earlier = await self.account_crud.get_balances(
+            as_of=year_start - datetime.timedelta(days=1)
+        )
         assets: list[BalanceSheetLine] = []
         liabilities: list[BalanceSheetLine] = []
+        equity: list[BalanceSheetLine] = []
         total_assets = Decimal(0)
         total_liabilities = Decimal(0)
+        profit_total = Decimal(0)
+        profit_earlier = Decimal(0)
 
         for account in accounts:
             if account.id not in balances:
                 continue
             balance = balances[account.id]
 
-            # Equity, income and expense accounts have no line here: their net is
-            # what equity_zar captures below.
             if account.type == AccountType.ASSET:
                 assets.append(
                     BalanceSheetLine(
@@ -279,89 +304,75 @@ class ReportsService:
                     )
                 )
                 total_liabilities -= balance
+            elif account.type == AccountType.EQUITY:
+                equity.append(
+                    BalanceSheetLine(
+                        code=account.code, name=account.name, type="equity", balance_zar=-balance
+                    )
+                )
+            else:
+                # Income and expenses are never closed into equity, so profit to date
+                # is their credit-positive net, split at the financial year start.
+                profit_total -= balance
+                profit_earlier -= earlier.get(account.id, Decimal(0))
 
-        # Double entry keeps assets - liabilities equal to equity accounts plus
-        # unclosed income less expenses, so this is total equity.
-        equity = total_assets - total_liabilities
+        # Worked from the equity side, so the closing check compares two independent
+        # sums: they agree because every journal balances.
+        equity_total = sum((line.balance_zar for line in equity), Decimal(0)) + profit_total
         return BalanceSheetReport(
             as_of=as_of,
             assets=assets,
             liabilities=liabilities,
-            equity_zar=equity,
+            equity_zar=equity_total,
             total_assets_zar=total_assets,
             total_liabilities_zar=total_liabilities,
+            equity=equity,
+            financial_year_start=year_start,
+            profit_this_year_zar=profit_total - profit_earlier,
+            profit_earlier_years_zar=profit_earlier,
         )
+
+    async def vat201_for_viewer(
+        self, period_from: datetime.date, period_to: datetime.date, viewer: uuid.UUID
+    ) -> Vat201Draft:
+        draft = await self.vat201_draft(period_from, period_to)
+        return await visible_worksheet(self.db, draft, viewer)
 
     async def vat201_draft(
         self, period_from: datetime.date, period_to: datetime.date
     ) -> Vat201Draft:
         check_report_date_range(period_from, period_to)
 
-        invoice_result = await self.db.execute(
-            select(func.coalesce(func.sum(TaxInvoice.subtotal_ex_vat), 0), func.count()).where(
-                and_(
-                    TaxInvoice.is_archive.is_(False),
-                    TaxInvoice.issue_date >= period_from,
-                    TaxInvoice.issue_date <= period_to,
-                )
-            )
+        target = await open_return(self.db, period_from, period_to)
+        current, late, timing = await worksheet_sales(self.db, period_from, period_to, target)
+        documents = [*current, *late]
+        standard_rated = sum(
+            (d.amount_ex for d in documents if d.supply_field != "2"), Decimal("0.00")
         )
-        invoice_ex, invoice_count = invoice_result.one()
-
-        cn_result = await self.db.execute(
-            select(func.coalesce(func.sum(CreditNote.subtotal_ex_vat), 0), func.count()).where(
-                and_(
-                    CreditNote.issue_date >= period_from,
-                    CreditNote.issue_date <= period_to,
-                )
-            )
+        output_tax = sum((d.vat for d in documents), Decimal(0)).quantize(Decimal("0.01"))
+        input_tax, control = await reconcile_vat(
+            self.db, period_from, period_to, output_tax, target
         )
-        cn_ex, cn_count = cn_result.one()
-
-        output_tax_result = await self.db.execute(
-            select(func.coalesce(func.sum(TaxInvoice.vat_amount), 0)).where(
-                and_(
-                    TaxInvoice.is_archive.is_(False),
-                    TaxInvoice.issue_date >= period_from,
-                    TaxInvoice.issue_date <= period_to,
-                )
-            )
-        )
-        invoice_vat = output_tax_result.scalar_one()
-
-        cn_vat_result = await self.db.execute(
-            select(func.coalesce(func.sum(CreditNote.vat_amount), 0)).where(
-                and_(
-                    CreditNote.issue_date >= period_from,
-                    CreditNote.issue_date <= period_to,
-                )
-            )
-        )
-        cn_vat = cn_vat_result.scalar_one()
-
-        standard_rated = Decimal(invoice_ex) - Decimal(cn_ex)
-        output_tax = (Decimal(invoice_vat) - Decimal(cn_vat)).quantize(Decimal("0.01"))
-        input_tax = Decimal(0)
-
-        team = await TeamCRUD(self.db).get_first()
-        vendor_name = "Firstout"
-        vendor_vat_number = "4123456789"
-        if team is not None:
-            settings = await TeamSettingsCRUD(self.db).get_or_create_for_team(team.id)
-            vendor_name = settings.legal_name
-            vendor_vat_number = settings.vat_number
-
+        control.timing += timing
+        control.sales_difference -= timing
+        # A settings creation would commit in the middle of a VAT lock.
+        settings = await TeamSettingsCRUD(self.db).get_by_team_id(tenant_id_ctx.get())
+        cn_count = sum(d.credit for d in documents)
         return Vat201Draft(
             period_from=period_from,
             period_to=period_to,
-            vendor_name=vendor_name,
-            vendor_vat_number=vendor_vat_number,
+            vendor_name=settings.legal_name if settings else DEFAULT_LEGAL_NAME,
+            vendor_vat_number=settings.vat_number if settings else DEFAULT_VAT_NUMBER,
             standard_rated_supplies_ex_vat=standard_rated,
             output_tax=output_tax,
             input_tax=input_tax,
+            control=control,
             net_vat_payable=output_tax - input_tax,
-            invoice_count=int(invoice_count),
-            credit_note_count=int(cn_count),
+            document_ids=[d.id for d in documents],
+            late_items=late,
+            fields=sars_fields(documents, input_tax),
+            invoice_count=len(documents) - cn_count,
+            credit_note_count=cn_count,
         )
 
     async def stock_valuation(self) -> StockValuationReport:

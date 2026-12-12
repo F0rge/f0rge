@@ -24,6 +24,14 @@ class JournalCreate(BaseModel):
     lines: list[JournalLineCreate] = Field(min_length=2)
 
 
+class JournalUpdate(BaseModel):
+    """A draft's date, narration and lines. Posted and voided journals cannot change."""
+
+    entry_date: datetime.date
+    memo: Optional[str] = Field(default=None, max_length=512)
+    lines: list[JournalLineCreate] = Field(min_length=2)
+
+
 class JournalLineResponse(BaseModel):
     id: uuid.UUID
     account_id: uuid.UUID
@@ -66,5 +74,8 @@ class JournalResponse(BaseModel):
     credit_total_zar: Decimal
     lines: list[JournalLineResponse]
     created_at: datetime.datetime
+    # Set on the reversing entry a void posted: the journal it reverses.
+    reverses_id: Optional[uuid.UUID] = None
+    reverses_number: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)

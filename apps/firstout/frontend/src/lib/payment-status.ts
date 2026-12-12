@@ -122,5 +122,6 @@ export const BILL_STATUS: Record<
   partially_paid: { label: "Partially paid", tag: "teal" },
   overdue: { label: "Overdue", tag: "red" },
   paid: { label: "Paid", tag: "green" },
+  void: { label: "Void", tag: "gray" },
   unknown: { label: "Not imported", tag: "gray" },
 };

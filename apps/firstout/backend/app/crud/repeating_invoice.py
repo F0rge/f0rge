@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 import uuid
 from typing import Optional
 
@@ -15,16 +16,23 @@ class RepeatingInvoiceCRUD(BaseCRUD):
     def __init__(self, db: AsyncSession) -> None:
         super().__init__(db)
 
-    async def get_by_id(self, schedule_id: uuid.UUID) -> Optional[RepeatingInvoice]:
-        return (
-            await self.db.execute(
-                select(RepeatingInvoice)
-                .options(
-                    selectinload(RepeatingInvoice.lines), selectinload(RepeatingInvoice.customer)
-                )
-                .where(RepeatingInvoice.id == schedule_id)
-            )
-        ).scalar_one_or_none()
+    async def get_by_id(
+        self, schedule_id: uuid.UUID, *, for_update: bool = False
+    ) -> Optional[RepeatingInvoice]:
+        statement = (
+            select(RepeatingInvoice)
+            .options(selectinload(RepeatingInvoice.lines), selectinload(RepeatingInvoice.customer))
+            .where(RepeatingInvoice.id == schedule_id)
+            .execution_options(populate_existing=True)
+        )
+        if for_update:
+            statement = statement.with_for_update()
+        return (await self.db.execute(statement)).scalar_one_or_none()
+
+    async def next_date(self, schedule_id: uuid.UUID) -> Optional[datetime.date]:
+        return await self.db.scalar(
+            select(RepeatingInvoice.next_date).where(RepeatingInvoice.id == schedule_id)
+        )
 
     async def list_by_ids(self, schedule_ids: list[uuid.UUID]) -> list[RepeatingInvoice]:
         result = await self.db.execute(

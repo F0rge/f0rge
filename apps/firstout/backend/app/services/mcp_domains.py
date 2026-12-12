@@ -460,7 +460,7 @@ READ_ACTIONS: tuple[Action, ...] = (
     ),
     _directory(
         "accounts_find",
-        "Books / Chart of accounts",
+        "Books / Ledger",
         "Find active ledger accounts by name or account code.",
         Account,
         (Account.code, Account.name, Account.type, Account.is_bank),
@@ -476,7 +476,7 @@ READ_ACTIONS: tuple[Action, ...] = (
     ),
     _documents(
         "journals_find",
-        "Books / Journals",
+        "Books / Ledger",
         "Find journals and check their entry date and posting status.",
         JournalEntry,
         JournalEntry.journal_number,

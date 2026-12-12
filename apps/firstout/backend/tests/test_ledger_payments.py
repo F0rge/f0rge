@@ -198,3 +198,52 @@ async def test_payment_out_fx_gain(owner_client: AsyncClient) -> None:
     assert balances["2100"] == "0.00"
     assert balances["1100"] == "-1700.00"
     assert balances["6100"] == "-100.00"
+
+
+async def test_manual_cash_payment_matches_only_the_selected_account(
+    owner_client: AsyncClient,
+) -> None:
+    invoice = await _create_customer_invoice(owner_client)
+    response = await owner_client.get("/api/v1/accounts")
+    accounts = {row["code"]: row["id"] for row in response.json()}
+    payload = {
+        "direction": "in",
+        "invoice_id": invoice["id"],
+        "amount": "1150.00",
+        "currency": "ZAR",
+        "paid_on": "2026-09-02",
+        "tender": "cash",
+    }
+    rejected = await owner_client.post(
+        "/api/v1/payments", json={**payload, "bank_account_id": accounts["4000"]}
+    )
+    assert rejected.status_code == 400
+    assert rejected.json()["detail"] == "Choose an active bank or cash account."
+
+    paid = await owner_client.post(
+        "/api/v1/payments", json={**payload, "bank_account_id": accounts["1120"]}
+    )
+    assert paid.status_code == 201, paid.text
+    assert paid.json()["bank_account_code"] == "1120"
+
+    for code, expected in (("1100", 400), ("1120", 200)):
+        uploaded = await owner_client.post(
+            "/api/v1/bank-imports",
+            data={"account_id": accounts[code]},
+            files={
+                "file": (
+                    "statement.csv",
+                    b"Date,Description,Reference,Amount\n2026-09-02,Cash received,C1,1150.00\n",
+                    "text/csv",
+                )
+            },
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        statement = uploaded.json()
+        match = await owner_client.post(
+            f"/api/v1/bank-imports/{statement['id']}/lines/{statement['lines'][0]['id']}/match",
+            json={"payment_id": paid.json()["id"]},
+        )
+        assert match.status_code == expected, match.text
+        if expected == 400:
+            assert match.json()["detail"] == "Payment is not posted to this bank account"

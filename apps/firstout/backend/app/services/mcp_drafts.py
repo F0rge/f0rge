@@ -63,7 +63,7 @@ async def _journal(db: AsyncSession, token: McpToken, args: JournalDraft) -> dic
         "id": str(journal.id),
         "number": journal.journal_number,
         "status": journal.status.value,
-        "href": f"/journals?record={journal.id}",
+        "href": f"/ledger?record={journal.id}",
     }
 
 
@@ -79,7 +79,7 @@ DRAFT_ACTIONS = (
     ),
     Action(
         "journals_create_draft",
-        "Books / Journals",
+        "Books / Ledger",
         "Prepare a balanced draft journal for review. Posting is a separate staff action.",
         JournalDraft,
         (BOOKS_MUTATE,),

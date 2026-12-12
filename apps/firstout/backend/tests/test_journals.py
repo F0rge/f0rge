@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import datetime
+from decimal import Decimal
+
 from tests.conftest import authenticate_as, create_test_staff
 from tests.test_purchase_orders import _relogin_owner
 
@@ -238,3 +241,145 @@ async def test_journals_with_stock_cost_need_cost_access_to_post_or_void(
     voided = await owner_client.post(f"/api/v1/journals/{stock_posted}/void")
     assert (posted.status_code, posted.json()["status"]) == (200, "posted")
     assert (voided.status_code, voided.json()["status"]) == (200, "voided")
+
+
+async def test_reversal_of_a_voided_journal_cannot_be_voided(owner_client: AsyncClient) -> None:
+    """Voiding the reversal would put the voided journal's money back while it reads Voided."""
+    accounts = await _account_ids(owner_client)
+    original = (await owner_client.post("/api/v1/journals", json=_manual_body(accounts))).json()
+    voided = await owner_client.post(f"/api/v1/journals/{original['id']}/void")
+    assert voided.status_code == 200, voided.text
+    reversal_id = voided.json()["voided_by_id"]
+    reversal = (await owner_client.get(f"/api/v1/journals/{reversal_id}")).json()
+    assert (reversal["reverses_id"], reversal["reverses_number"]) == (
+        original["id"],
+        original["journal_number"],
+    )
+
+    again = await owner_client.post(f"/api/v1/journals/{reversal_id}/void")
+    assert again.status_code == 400
+    assert again.json()["detail"] == (
+        f"{reversal['journal_number']} reverses {original['journal_number']} and cannot be "
+        f"reversed. To bring {original['journal_number']} back, copy it to a new journal."
+    )
+    balances = await _account_balances(owner_client)
+    assert Decimal(balances["5000"]) == 0
+    assert (await owner_client.get(f"/api/v1/journals/{reversal_id}")).json()["status"] == "posted"
+    assert (await owner_client.get(f"/api/v1/journals/{original['id']}")).json()[
+        "reverses_id"
+    ] is None
+
+
+async def test_draft_journal_can_be_edited_then_posted(owner_client: AsyncClient) -> None:
+    accounts = await _account_ids(owner_client)
+    draft = (
+        await owner_client.post("/api/v1/journals", json=_manual_body(accounts, status="draft"))
+    ).json()
+    edit = {
+        "entry_date": "2026-09-15",
+        "memo": "Rent, corrected",
+        "lines": [
+            {"account_id": accounts["5000"], "debit_zar": "120.00", "credit_zar": "0"},
+            {"account_id": accounts["2100"], "debit_zar": "0", "credit_zar": "120.00"},
+        ],
+    }
+    resp = await owner_client.patch(f"/api/v1/journals/{draft['id']}", json=edit)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert (body["journal_number"], body["status"], body["entry_date"], body["memo"]) == (
+        draft["journal_number"],
+        "draft",
+        "2026-09-15",
+        "Rent, corrected",
+    )
+    assert sorted(
+        (line["account_code"], line["debit_zar"], line["credit_zar"]) for line in body["lines"]
+    ) == [
+        ("2100", "0.00", "120.00"),
+        ("5000", "120.00", "0.00"),
+    ]
+    unbalanced = {**edit, "lines": [{**edit["lines"][0], "debit_zar": "1.00"}, edit["lines"][1]]}
+    assert (
+        await owner_client.patch(f"/api/v1/journals/{draft['id']}", json=unbalanced)
+    ).status_code == 400
+
+    posted = await owner_client.post(f"/api/v1/journals/{draft['id']}/post")
+    assert posted.status_code == 200
+    balances = await _account_balances(owner_client)
+    assert (Decimal(balances["5000"]), Decimal(balances["2100"]), Decimal(balances["1100"])) == (
+        120,
+        -120,
+        0,
+    )
+
+    for request in (
+        owner_client.patch(f"/api/v1/journals/{draft['id']}", json=edit),
+        owner_client.delete(f"/api/v1/journals/{draft['id']}"),
+    ):
+        resp = await request
+        assert resp.status_code == 400
+    voided = await owner_client.post(f"/api/v1/journals/{draft['id']}/void")
+    assert voided.status_code == 200
+    assert (await owner_client.delete(f"/api/v1/journals/{draft['id']}")).status_code == 400
+    assert (
+        await owner_client.patch(f"/api/v1/journals/{draft['id']}", json=edit)
+    ).status_code == 400
+
+
+async def test_draft_journal_can_be_deleted(owner_client: AsyncClient, async_db) -> None:
+    accounts = await _account_ids(owner_client)
+    draft = (
+        await owner_client.post("/api/v1/journals", json=_manual_body(accounts, status="draft"))
+    ).json()
+    assert (await owner_client.delete(f"/api/v1/journals/{draft['id']}")).status_code == 204
+    assert (await owner_client.get(f"/api/v1/journals/{draft['id']}")).status_code == 404
+    listed = (await owner_client.get("/api/v1/journals")).json()["items"]
+    assert draft["id"] not in [item["id"] for item in listed]
+    # The number is not reused: the next journal leaves a gap.
+    following = (
+        await owner_client.post("/api/v1/journals", json=_manual_body(accounts, status="draft"))
+    ).json()
+    assert following["journal_number"] != draft["journal_number"]
+
+    from app.models.team import Team
+    from app.models.journal import JournalDocumentType, JournalEntry, JournalStatus
+    import uuid as _uuid
+
+    other = Team(name="Other", slug="journal-draft-other")
+    async_db.add(other)
+    await async_db.flush()
+    stranger_id = _uuid.uuid4()
+    async_db.add(
+        JournalEntry(
+            id=stranger_id,
+            team_id=other.id,
+            document_type=JournalDocumentType.MANUAL,
+            document_id=stranger_id,
+            status=JournalStatus.DRAFT,
+            entry_date=datetime.date(2026, 9, 1),
+            journal_number="JE-OTHER-1",
+        )
+    )
+    await async_db.flush()
+    assert (await owner_client.delete(f"/api/v1/journals/{stranger_id}")).status_code == 404
+    edit = {"entry_date": "2026-09-01", "lines": _manual_body(accounts)["lines"]}
+    assert (
+        await owner_client.patch(f"/api/v1/journals/{stranger_id}", json=edit)
+    ).status_code == 404
+    assert await async_db.get(JournalEntry, stranger_id) is not None
+
+
+async def test_editing_or_deleting_a_draft_needs_books_mutate(owner_client: AsyncClient) -> None:
+    accounts = await _account_ids(owner_client)
+    draft = (
+        await owner_client.post("/api/v1/journals", json=_manual_body(accounts, status="draft"))
+    ).json()
+    email = "till-drafts@example.com"
+    await create_test_staff(owner_client, email=email, role="till")
+    owner_client.headers.pop("Authorization", None)
+    assert (await authenticate_as(owner_client, email)).status_code == 200
+    assert (await owner_client.delete(f"/api/v1/journals/{draft['id']}")).status_code == 403
+    edit = {"entry_date": "2026-09-01", "lines": _manual_body(accounts)["lines"]}
+    assert (
+        await owner_client.patch(f"/api/v1/journals/{draft['id']}", json=edit)
+    ).status_code == 403

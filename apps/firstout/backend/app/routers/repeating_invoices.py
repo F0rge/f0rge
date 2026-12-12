@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Optional
 
 from fastapi import APIRouter, Depends, status
 
@@ -12,6 +13,7 @@ from app.dependencies.auth import (
 from app.schemas.repeating_invoice import (
     RepeatingInvoiceCreate,
     RepeatingInvoiceResponse,
+    RepeatingInvoiceRun,
     RepeatingInvoiceRunResponse,
     RepeatingInvoiceUpdate,
 )
@@ -70,7 +72,19 @@ async def update_repeating_invoice(
 )
 async def run_repeating_invoice(
     schedule_id: uuid.UUID,
+    body: Optional[RepeatingInvoiceRun] = None,
     user_id: uuid.UUID = Depends(require_books_mutate),
     service: RepeatingInvoiceService = Depends(get_repeating_invoice_service),
 ):
-    return await service.run(schedule_id, user_id)
+    return await service.run(
+        schedule_id, user_id, expected_next_date=body.expected_next_date if body else None
+    )
+
+
+@repeating_invoices_router.delete("/{schedule_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_repeating_invoice(
+    schedule_id: uuid.UUID,
+    _: uuid.UUID = Depends(require_books_mutate),
+    service: RepeatingInvoiceService = Depends(get_repeating_invoice_service),
+):
+    await service.delete(schedule_id)

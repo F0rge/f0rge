@@ -31,13 +31,18 @@ class JournalCRUD(BaseCRUD):
         return (await self.db.execute(statement)).scalar_one_or_none()
 
     async def list_posted_for_document(
-        self, document_type: JournalDocumentType, document_id: uuid.UUID
+        self,
+        document_type: JournalDocumentType,
+        document_id: uuid.UUID,
+        *,
+        where: Sequence[ColumnElement[bool]] = (),
     ) -> list[JournalEntry]:
         result = await self.db.execute(
             self._with_lines().where(
                 JournalEntry.document_type == document_type,
                 JournalEntry.document_id == document_id,
                 JournalEntry.status == JournalStatus.POSTED,
+                *where,
             )
         )
         return list(result.scalars().all())

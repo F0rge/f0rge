@@ -1,16 +1,20 @@
 from __future__ import annotations
 
+import datetime
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 
 from app.dependencies.auth import (
+    get_books_reports,
     get_account_service,
     get_current_user_id,
     require_books_mutate,
 )
 from app.schemas.account import AccountCreate, AccountOption, AccountResponse, AccountUpdate
+from app.schemas.books import AccountLedger
 from app.services.accounts import AccountService
+from app.services.books_reports import BooksReports
 
 accounts_router = APIRouter(prefix="/api/v1/accounts", tags=["accounts"])
 
@@ -48,3 +52,16 @@ async def update_account(
     service: AccountService = Depends(get_account_service),
 ):
     return await service.update(account_id, body)
+
+
+@accounts_router.get("/{account_id}/ledger")
+async def account_ledger(
+    account_id: uuid.UUID,
+    start: datetime.date = Query(alias="from"),
+    end: datetime.date = Query(alias="to"),
+    viewer: uuid.UUID = Depends(get_current_user_id),
+    reports: BooksReports = Depends(get_books_reports),
+) -> AccountLedger:
+    """Every posting on one account in the period, in posting order, with opening,
+    running and closing balances."""
+    return await reports.account_ledger(account_id, start, end, viewer)

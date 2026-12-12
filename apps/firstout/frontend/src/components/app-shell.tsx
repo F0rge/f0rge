@@ -37,6 +37,7 @@ import { StaffOrganizationSwitcher, useStaffSession } from "@/components/staff-p
 import { isPublicAuthPath, missingSessionDestination } from "@/lib/auth-routes";
 import { useAuth } from "@/lib/auth";
 import { resetMainScroll } from "@/lib/reset-main-scroll";
+import { booksHref } from "@/lib/books-period";
 import { isNavLinkActive, navGroupForPath, navGroupsFor, type NavGroupId } from "@/lib/nav";
 import { AppBreadcrumb } from "@/components/app-breadcrumb";
 import { AdminBreadcrumb, AdminNavigation } from "@/components/administration";
@@ -310,7 +311,8 @@ function WorkspaceNavItems({ pathname, adminHref, isAdministration, onNavigate }
   onNavigate: (href: string) => void;
 }) {
   const { user } = useAuth();
-  const section = useSearchParams().get("section");
+  const search = useSearchParams();
+  const section = search.get("section");
   const currentGroup = isAdministration ? undefined : navGroupForPath(pathname)?.id;
   const follow = (href: string) => (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -343,14 +345,15 @@ function WorkspaceNavItems({ pathname, adminHref, isAdministration, onNavigate }
           >
             {group.pages.map((page) => {
               const active = isNavLinkActive(pathname, page.href, section);
+              const href = group.id === "books" && currentGroup === "books" ? booksHref(page.href, search) : page.href;
               return (
               <SideNavMenuItem
                 key={page.href}
-                href={page.href}
+                href={href}
                 className={page.mobileOnly ? "firstout-nav-warehouse" : undefined}
                 isActive={active}
                 aria-current={active ? "page" : undefined}
-                onClick={follow(page.href)}
+                onClick={follow(href)}
               >
                 {page.access === "view" ? (
                   <span className={navStyles.item}>

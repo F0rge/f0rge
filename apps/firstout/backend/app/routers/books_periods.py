@@ -12,6 +12,7 @@ from app.dependencies.auth import (
 )
 from app.schemas.books_period import (
     BooksPeriodCreate,
+    BooksPeriodDetailResponse,
     BooksPeriodReopen,
     BooksPeriodResponse,
 )
@@ -41,12 +42,21 @@ async def create_books_period(
     return await service.create(body)
 
 
-@books_periods_router.get("/{period_id}", response_model=BooksPeriodResponse)
+@books_periods_router.post("/lock-through")
+async def lock_books_through(
+    body: BooksPeriodCreate,
+    user_id: uuid.UUID = Depends(require_books_mutate),
+    service: BooksPeriodService = Depends(get_books_period_service),
+) -> list[BooksPeriodResponse]:
+    return await service.lock_through(body, user_id)
+
+
+@books_periods_router.get("/{period_id}", response_model=BooksPeriodDetailResponse)
 async def get_books_period(
     period_id: uuid.UUID,
     _: uuid.UUID = Depends(get_current_user_id),
     service: BooksPeriodService = Depends(get_books_period_service),
-) -> BooksPeriodResponse:
+) -> BooksPeriodDetailResponse:
     return await service.get(period_id)
 
 

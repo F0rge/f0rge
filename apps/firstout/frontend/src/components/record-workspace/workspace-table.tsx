@@ -128,6 +128,7 @@ export type WorkspaceTableProps<T, C> = (undefined extends C
   loading?: boolean;
   error?: Error | null;
   onRetry?: () => void;
+  empty?: WorkspaceTableDefinition<T, C>["empty"];
 };
 
 const NO_ROWS: readonly never[] = [];
@@ -267,7 +268,7 @@ export function createWorkspaceTable<T, C = undefined>(
           canOpenRow={canOpenRow}
           workspace={workspace}
           getRowLabel={definition.getRowLabel}
-          empty={definition.empty}
+          empty={props.empty ?? definition.empty}
           selection={
             selection && selecting ? {
               enabled: true,

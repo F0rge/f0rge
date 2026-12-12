@@ -1,12 +1,13 @@
 "use client";
 
-import { InlineNotification, Modal, Stack } from "@carbon/react";
+import { InlineNotification, Stack } from "@carbon/react";
+import { GuardedDraftModal } from "./guarded-draft-modal";
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 /** Keep failed actions in the confirmation dialog so staff can retry. */
 export function ActionModal({
   open, heading, primaryText, secondaryText = "Cancel", danger, primaryDisabled,
-  launcherButtonRef, selectorPrimaryFocus, onClose, onSubmit, children,
+  launcherButtonRef, selectorPrimaryFocus, onClose, onSubmit, children, draftDirty,
 }: {
   open: boolean;
   heading: string;
@@ -20,6 +21,7 @@ export function ActionModal({
   /** Throw to keep the dialog open with the message; close it yourself on success. */
   onSubmit: () => Promise<void>;
   children?: ReactNode;
+  draftDirty?: boolean;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -42,7 +44,9 @@ export function ActionModal({
   }
 
   return (
-    <Modal
+    <GuardedDraftModal
+      dirty={draftDirty}
+      busy={busy}
       open={open}
       danger={danger}
       modalHeading={heading}
@@ -64,6 +68,6 @@ export function ActionModal({
         )}
         {children}
       </Stack>
-    </Modal>
+    </GuardedDraftModal>
   );
 }

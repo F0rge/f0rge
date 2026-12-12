@@ -6,7 +6,7 @@ import datetime
 import uuid
 from decimal import Decimal
 
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +23,11 @@ SAMPLE_CSV = """Date,Description,Reference,Amount
 2026-09-03,Supplier payment BILL-0001,REF002,-1800.00
 2026-09-04,Unmatched deposit,REF003,500.00
 """
+
+
+def _payments_and_journals(candidates: dict) -> dict:
+    """Open invoices and bills are listed too (BR6); these tests are about the other two."""
+    return {key: candidates[key] for key in ("payments", "journals")}
 
 
 async def _create_customer_invoice(owner_client: AsyncClient) -> dict:
@@ -139,6 +144,15 @@ async def test_match_marks_payment_reconciled(owner_client: AsyncClient) -> None
     matched = next(p for p in payments_resp.json()["items"] if p["id"] == payment["id"])
     assert matched["is_reconciled"] is True
     assert matched["reconciled_at"] is not None
+
+    # A matched payment cannot be voided under the line: unmatch first (BR3).
+    void = await owner_client.post(
+        f"/api/v1/payments/{payment['id']}/void", json={"reason": "wrong customer"}
+    )
+    assert void.status_code == 400
+    assert void.json()["detail"] == "A reconciled payment cannot be voided"
+    still = (await owner_client.get(f"/api/v1/bank-imports/{import_id}")).json()
+    assert still["lines"][0]["matched_payment_id"] == payment["id"]
 
 
 async def test_books_can_upload_bank_csv(
@@ -300,10 +314,8 @@ async def test_manual_match_candidates_find_entries_older_than_the_list_page(
     candidates = response.json()
     assert [row["id"] for row in candidates["payments"]] == [old_payment["id"]]
     assert [row["id"] for row in candidates["journals"]] == [old_journal["id"]]
-    assert (await owner_client.get(f"{paths['Outgoing']}/match-candidates")).json() == {
-        "payments": [],
-        "journals": [],
-    }
+    outgoing = (await owner_client.get(f"{paths['Outgoing']}/match-candidates")).json()
+    assert _payments_and_journals(outgoing) == {"payments": [], "journals": []}
 
     other = paths["Other settlement"]
     payment_journal_id = await async_db.scalar(
@@ -383,7 +395,7 @@ async def test_manual_match_candidates_use_posted_bank_account_and_zar_value(
     for path in (card, foreign_amount, reversal_amount):
         response = await owner_client.get(f"{path}/match-candidates")
         assert response.status_code == 200
-        assert response.json() == {"payments": [], "journals": []}
+        assert _payments_and_journals(response.json()) == {"payments": [], "journals": []}
 
     wrong_import_line = card.split("/lines/")[0] + "/lines/" + bank.split("/lines/")[1]
     assert (await owner_client.get(f"{wrong_import_line}/match-candidates")).status_code == 404
@@ -395,7 +407,7 @@ async def test_manual_match_candidates_use_posted_bank_account_and_zar_value(
     for path in (bank, reversal_amount):
         response = await owner_client.get(f"{path}/match-candidates")
         assert response.status_code == 200
-        assert response.json() == {"payments": [], "journals": []}
+        assert _payments_and_journals(response.json()) == {"payments": [], "journals": []}
 
     await create_test_staff(
         owner_client,
@@ -488,7 +500,230 @@ async def test_payment_candidate_cannot_reuse_a_legacy_journal_match(
     path = f"/api/v1/bank-imports/{statement['id']}/lines/{new_line['id']}"
     candidates = await owner_client.get(f"{path}/match-candidates")
     assert candidates.status_code == 200
-    assert candidates.json() == {"payments": [], "journals": []}
+    assert _payments_and_journals(candidates.json()) == {"payments": [], "journals": []}
     assert (
         await owner_client.post(f"{path}/match", json={"payment_id": payment_id})
     ).status_code == 400
+
+
+async def test_csv_import_reads_decimal_comma_and_reports_invalid_row(
+    owner_client: AsyncClient,
+) -> None:
+    valid = 'Date,Description,Amount\n2026-09-04,Deposit,"1 000,50"\n'
+    for invalid in ['2026-09-05,Deposit,"1,00,50"\n', "2026-09-05,Deposit,1000,50\n"]:
+        response = await owner_client.post(
+            "/api/v1/bank-imports",
+            files={"file": ("bank.csv", (valid + invalid).encode(), "text/csv")},
+        )
+        assert response.status_code == 400
+        assert response.json()["detail"].startswith("Row 3:")
+        assert "50" in response.json()["detail"]
+    assert (await owner_client.get("/api/v1/bank-imports")).json() == []
+
+    response = await owner_client.post(
+        "/api/v1/bank-imports",
+        files={"file": ("bank.csv", valid.encode(), "text/csv")},
+    )
+    assert response.status_code == 201
+    assert response.json()["lines"][0]["amount_zar"] == "1000.50"
+
+
+async def _upload_transactions(owner_client: AsyncClient, *lines: str) -> Response:
+    csv = "\n".join(("Date,Description,Reference,Amount", *lines))
+    return await owner_client.post(
+        "/api/v1/bank-imports",
+        files={"file": ("bank.csv", csv.encode(), "text/csv")},
+    )
+
+
+async def test_cannot_import_same_statement_twice(owner_client: AsyncClient) -> None:
+    line = "2026-09-04,Deposit,REF3,500.00"
+    assert (await _upload_transactions(owner_client, line)).status_code == 201
+    repeat = await _upload_transactions(owner_client, line)
+    assert repeat.status_code == 400
+    assert repeat.json()["detail"] == "This statement is already imported."
+    assert len((await owner_client.get("/api/v1/bank-imports/unmatched-lines")).json()) == 1
+
+
+async def test_overlapping_statement_skips_only_equal_lines(owner_client: AsyncClient) -> None:
+    first = await _upload_transactions(
+        owner_client, "2026-09-04,Deposit,,500.00", "2026-09-04,Deposit,REF3,500.00"
+    )
+    assert first.status_code == 201
+    overlap = await _upload_transactions(
+        owner_client,
+        "2026-09-04,Deposit,,500",
+        "2026-09-04,Deposit,REF3,500",
+        "2026-09-04,Deposit,REF4,500.00",
+        "2026-09-04,Deposit,REF3,500.01",
+        "2026-09-04,Transfer,REF3,500.00",
+        "2026-09-05,Deposit,REF3,500.00",
+    )
+    assert overlap.status_code == 201
+    assert overlap.json()["skipped_duplicate_count"] == 2
+    assert overlap.json()["line_count"] == 4
+
+
+async def test_duplicate_rows_in_one_file_preserve_multiplicity(owner_client: AsyncClient) -> None:
+    line = "2026-09-04,Card purchase,REF3,-500.00"
+    first = await _upload_transactions(owner_client, line, line)
+    assert first.status_code == 201
+    assert len(first.json()["lines"]) == 2
+    assert (await _upload_transactions(owner_client, line, line)).status_code == 400
+    third = await _upload_transactions(owner_client, line, line, line)
+    assert third.status_code == 201
+    assert third.json()["skipped_duplicate_count"] == 2
+    assert len(third.json()["lines"]) == 1
+
+
+async def test_exclude_and_restore_bank_line(owner_client: AsyncClient) -> None:
+    uploaded = await _upload_transactions(owner_client, "2026-09-04,Wrong account,REF3,500.00")
+    statement = uploaded.json()
+    url = f"/api/v1/bank-imports/{statement['id']}"
+    line_id = statement["lines"][0]["id"]
+    line_url = f"{url}/lines/{line_id}"
+
+    assert (
+        await owner_client.patch(f"{line_url}/exclusion", json={"excluded": True})
+    ).status_code == 204
+    assert (await owner_client.get("/api/v1/bank-imports/unmatched-lines")).json() == []
+    counts = (await owner_client.get("/api/v1/bank-imports/unmatched-counts")).json()
+    assert next(row for row in counts if row["account_code"] == "1100")["unmatched_count"] == 0
+    detail = (await owner_client.get(url)).json()
+    assert detail["lines"][0]["excluded_at"]
+    summary = (await owner_client.get("/api/v1/bank-imports")).json()[0]
+    assert (summary["matched_count"], summary["unmatched_count"], summary["excluded_count"]) == (
+        0,
+        0,
+        1,
+    )
+    denied = await owner_client.post(f"{line_url}/match", json={"journal_id": str(uuid.uuid4())})
+    assert denied.json()["detail"] == "Restore the excluded line before matching it."
+
+    # The month-end summary must not report an excluded line as still unmatched.
+    pre_lock = "/api/v1/reports/pre-lock?from=2026-09-01&to=2026-09-30"
+    bank = next(
+        b for b in (await owner_client.get(pre_lock)).json()["banks"] if b["code"] == "1100"
+    )
+    assert (bank["first_unmatched"], bank["matched_through"]) == (None, "2026-09-04")
+
+    restored = await owner_client.patch(f"{line_url}/exclusion", json={"excluded": False})
+    assert restored.status_code == 204
+    queue = (await owner_client.get("/api/v1/bank-imports/unmatched-lines")).json()
+    assert [row["id"] for row in queue] == [line_id]
+    bank = next(
+        b for b in (await owner_client.get(pre_lock)).json()["banks"] if b["code"] == "1100"
+    )
+    assert (bank["first_unmatched"], bank["matched_through"]) == ("2026-09-04", None)
+    events = await owner_client.get(
+        "/api/v1/books-events",
+        params={"document_type": "bank_import", "document_id": statement["id"]},
+    )
+    assert {row["note"] for row in events.json()} == {
+        f"Excluded bank line {line_id}. Not a transaction of this account.",
+        f"Restored bank line {line_id}.",
+    }
+    assert all(row["actor_user_id"] and row["created_at"] for row in events.json())
+
+
+async def test_delete_unmatched_import_records_actor_and_allows_reupload(
+    owner_client: AsyncClient,
+) -> None:
+    line = "2026-09-04,Wrong account,REF3,500.00"
+    uploaded = await _upload_transactions(owner_client, line)
+    import_id = uploaded.json()["id"]
+    url = f"/api/v1/bank-imports/{import_id}"
+    deleted = await owner_client.delete(url)
+    assert deleted.status_code == 204
+    assert (await owner_client.get(url)).status_code == 404
+    assert (await owner_client.get("/api/v1/bank-imports/unmatched-lines")).json() == []
+    events = await owner_client.get(
+        "/api/v1/books-events", params={"document_type": "bank_import", "document_id": import_id}
+    )
+    event = events.json()[0]
+    assert event["note"] == "Deleted bank import bank.csv (1 line)."
+    assert event["actor_user_id"] and event["created_at"]
+    assert (await _upload_transactions(owner_client, line)).status_code == 201
+
+
+async def test_delete_and_exclude_are_refused_after_matching(owner_client: AsyncClient) -> None:
+    invoice = await _create_customer_invoice(owner_client)
+    uploaded = await _upload_transactions(owner_client, "2026-09-04,Customer payment,REF3,1150.00")
+    statement = uploaded.json()
+    url = f"/api/v1/bank-imports/{statement['id']}"
+    line_url = f"{url}/lines/{statement['lines'][0]['id']}"
+    matched = await owner_client.post(
+        f"{line_url}/match-document", json={"invoice_id": invoice["id"]}
+    )
+    assert matched.status_code == 200
+    excluded = await owner_client.patch(f"{line_url}/exclusion", json={"excluded": True})
+    assert excluded.status_code == 400
+    deleted = await owner_client.delete(url)
+    assert deleted.status_code == 400
+    assert deleted.json()["detail"] == "Cannot delete this import. 1 line is matched."
+    assert (await owner_client.get(url)).json()["lines"][0]["matched_payment_id"]
+
+
+async def test_statement_balance_uses_ledger_through_closing_date(
+    owner_client: AsyncClient,
+) -> None:
+    accounts = {
+        row["code"]: row["id"] for row in (await owner_client.get("/api/v1/accounts")).json()
+    }
+    balance_url = "/api/v1/bank-imports/statement-balance"
+    params = {"account_id": accounts["1100"]}
+    assert (await owner_client.get(balance_url, params=params)).json() is None
+
+    for date, amount, status in (
+        ("2026-09-01", "1000.00", "posted"),
+        ("2026-09-05", "500.00", "posted"),
+        ("2026-09-06", "200.00", "posted"),
+        ("2026-09-05", "700.00", "draft"),
+    ):
+        posted = await owner_client.post(
+            "/api/v1/journals",
+            json={
+                "entry_date": date,
+                "status": status,
+                "lines": [
+                    {"account_id": accounts["1100"], "debit_zar": amount},
+                    {"account_id": accounts["3000"], "credit_zar": amount},
+                ],
+            },
+        )
+        assert posted.status_code == 201, posted.text
+
+    upload = await owner_client.post(
+        "/api/v1/bank-imports",
+        files={"file": ("bank.csv", SAMPLE_CSV.encode(), "text/csv")},
+        data={"closing_date": "2026-09-05", "closing_balance_zar": "250.00"},
+    )
+    assert upload.status_code == 201, upload.text
+    statement = upload.json()
+    assert statement["closing_date"] == "2026-09-05"
+    assert (await owner_client.get(balance_url, params=params)).json() == {
+        "closing_date": "2026-09-05",
+        "closing_balance_zar": "250.00",
+        "books_balance_zar": "1500.00",
+        "difference_zar": "1250.00",
+    }
+    assert (
+        await owner_client.get(balance_url, params={"account_id": accounts["1110"]})
+    ).json() is None
+
+    closing_url = f"/api/v1/bank-imports/{statement['id']}/statement-closing"
+    incomplete = await owner_client.patch(
+        closing_url, json={"closing_date": None, "closing_balance_zar": "10.00"}
+    )
+    assert incomplete.status_code == 400
+    updated = await owner_client.patch(
+        closing_url, json={"closing_date": "2026-09-06", "closing_balance_zar": "1700.00"}
+    )
+    assert updated.status_code == 204
+    comparison = (await owner_client.get(balance_url, params=params)).json()
+    assert comparison["difference_zar"] == "0.00"
+    removed = await owner_client.patch(
+        closing_url, json={"closing_date": None, "closing_balance_zar": None}
+    )
+    assert removed.status_code == 204
+    assert (await owner_client.get(balance_url, params=params)).json() is None

@@ -5,7 +5,7 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import Date, ForeignKey, Integer, Numeric, String
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, Numeric, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -16,9 +16,17 @@ from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
 class BankImport(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     __tablename__ = "bank_imports"
+    __table_args__ = (
+        CheckConstraint(
+            "(closing_balance_zar IS NULL) = (closing_date IS NULL)",
+            name="ck_bank_import_closing_balance",
+        ),
+    )
 
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     line_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    closing_balance_zar: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    closing_date: Mapped[datetime.date | None] = mapped_column(Date)
     account_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("accounts.id", ondelete="RESTRICT"),
@@ -36,6 +44,12 @@ class BankImport(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
 
 class BankImportLine(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     __tablename__ = "bank_import_lines"
+    __table_args__ = (
+        CheckConstraint(
+            "excluded_at IS NULL OR (matched_payment_id IS NULL AND matched_journal_id IS NULL)",
+            name="ck_bank_import_line_exclusion",
+        ),
+    )
 
     import_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -47,6 +61,7 @@ class BankImportLine(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     description: Mapped[str] = mapped_column(String(512), nullable=False)
     reference: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     amount_zar: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    excluded_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(timezone=True))
     matched_payment_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("payments.id", ondelete="SET NULL"),

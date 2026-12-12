@@ -19,7 +19,7 @@ from app.models.vat201_period import (
     Vat201PeriodEventAction,
     Vat201PeriodStatus,
 )
-from app.schemas.bank_import import Vat201Draft
+from app.schemas.bank_import import LateVatDocument, LateVatPurchase, Vat201Draft
 from app.schemas.vat201_period import (
     Vat201PeriodCreate,
     Vat201PeriodDetailResponse,
@@ -27,8 +27,12 @@ from app.schemas.vat201_period import (
     Vat201PeriodReopen,
     Vat201PeriodResponse,
 )
+from app.services.books_periods import BooksPeriodService
 from app.services.reports import ReportsService
+from app.services.vat201_control import visible_pending_purchases, visible_worksheet
 from app.services.vat201_export import build_vat201_csv, build_vat201_pdf
+from app.services.vat201_fields import AS_FILED, legacy_fields
+from app.services.vat201_sales import pending_sales
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
 
@@ -48,11 +52,19 @@ class Vat201PeriodService:
         self.crud = Vat201PeriodCRUD(db)
         self.reports = ReportsService(db)
 
+    async def late_items(self, viewer: uuid.UUID) -> list[LateVatDocument | LateVatPurchase]:
+        sales = await pending_sales(self.db)
+        purchases = await visible_pending_purchases(self.db, viewer)
+        return [*sales, *purchases]
+
     async def list(self) -> list[Vat201PeriodResponse]:
         return [self._to_list_response(period) for period in await self.crud.list_all()]
 
-    async def create(self, data: Vat201PeriodCreate) -> Vat201PeriodDetailResponse:
+    async def create(
+        self, data: Vat201PeriodCreate, user_id: uuid.UUID
+    ) -> Vat201PeriodDetailResponse:
         self._validate_range(data.period_from, data.period_to)
+        await self.crud.serialize_changes()
         existing = await self.crud.find_overlapping(data.period_from, data.period_to)
         if existing is not None:
             raise ConflictError("VAT201 period overlaps an existing period")
@@ -67,15 +79,16 @@ class Vat201PeriodService:
                 await self.crud.add_and_flush(period)
         except IntegrityError as exc:
             raise ConflictError("VAT201 period overlaps an existing period") from exc
-        return await self.get(period.id)
+        return await self.get(period.id, user_id)
 
-    async def get(self, period_id: uuid.UUID) -> Vat201PeriodDetailResponse:
+    async def get(self, period_id: uuid.UUID, user_id: uuid.UUID) -> Vat201PeriodDetailResponse:
         period = await self._get_or_404(period_id)
-        return self._to_detail_response(period, await self._draft_for(period))
+        return await self._to_detail_response(period, await self._draft_for(period), user_id)
 
     async def lock(
         self, period_id: uuid.UUID, user_id: uuid.UUID, body: Vat201PeriodLock
     ) -> Vat201PeriodDetailResponse:
+        await self.crud.serialize_changes()
         period = await self._get_or_404(period_id)
         if period.status == Vat201PeriodStatus.LOCKED:
             raise ConflictError("VAT201 period is already locked")
@@ -91,11 +104,13 @@ class Vat201PeriodService:
 
         draft = await self.reports.vat201_draft(period.period_from, period.period_to)
         snapshot = draft.model_dump(mode="json")
+        if draft.control:
+            snapshot["control"]["purchase_ids"] = [str(i) for i in draft.control.purchase_ids]
         locked_at = datetime.datetime.utcnow()
         async with unit_of_work(self.db):
             if body.lock_books:
                 await self._lock_matching_books_period(
-                    period.period_from, period.period_to, user_id, locked_at
+                    period.period_from, period.period_to, user_id
                 )
             period.status = Vat201PeriodStatus.LOCKED
             period.snapshot_json = snapshot
@@ -109,7 +124,7 @@ class Vat201PeriodService:
                     actor_user_id=user_id,
                 )
             )
-        return self._to_detail_response(period, draft)
+        return await self._to_detail_response(period, draft, user_id)
 
     async def reopen(
         self, period_id: uuid.UUID, user_id: uuid.UUID, data: Vat201PeriodReopen
@@ -117,6 +132,7 @@ class Vat201PeriodService:
         reason = data.reason.strip()
         if not reason:
             raise ValidationError("reason is required")
+        await self.crud.serialize_changes()
         period = await self._get_or_404(period_id)
         if period.status != Vat201PeriodStatus.LOCKED:
             raise ConflictError("VAT201 period is not locked")
@@ -133,11 +149,11 @@ class Vat201PeriodService:
                     reason=reason,
                 )
             )
-        return await self.get(period.id)
+        return await self.get(period.id, user_id)
 
-    async def serve_csv(self, period_id: uuid.UUID) -> Response:
+    async def serve_csv(self, period_id: uuid.UUID, viewer: uuid.UUID) -> Response:
         period = await self._get_or_404(period_id)
-        draft = await self._draft_for(period)
+        draft = await visible_worksheet(self.db, await self._draft_for(period), viewer)
         filename = f"vat201-{period.period_from.isoformat()}-to-{period.period_to.isoformat()}.csv"
         return Response(
             content=build_vat201_csv(draft),
@@ -145,9 +161,9 @@ class Vat201PeriodService:
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
-    async def serve_pdf(self, period_id: uuid.UUID) -> Response:
+    async def serve_pdf(self, period_id: uuid.UUID, viewer: uuid.UUID) -> Response:
         period = await self._get_or_404(period_id)
-        draft = await self._draft_for(period)
+        draft = await visible_worksheet(self.db, await self._draft_for(period), viewer)
         filename = f"vat201-{period.period_from.isoformat()}-to-{period.period_to.isoformat()}.pdf"
         return Response(
             content=build_vat201_pdf(draft),
@@ -160,29 +176,25 @@ class Vat201PeriodService:
         period_from: datetime.date,
         period_to: datetime.date,
         user_id: uuid.UUID,
-        locked_at: datetime.datetime,
     ) -> None:
         books_crud = BooksPeriodCRUD(self.db)
-        overlapping = await books_crud.find_overlapping(period_from, period_to)
+        overlapping = await books_crud.find_overlapping(period_from, period_to, for_update=True)
+        books = BooksPeriodService(self.db)
         if overlapping is not None:
             if overlapping.period_from != period_from or overlapping.period_to != period_to:
                 raise ConflictError("Books period overlaps an existing period")
             if overlapping.status == BooksPeriodStatus.LOCKED:
                 return
-            overlapping.status = BooksPeriodStatus.LOCKED
-            overlapping.locked_at = locked_at
-            overlapping.locked_by_user_id = user_id
+            books.apply_lock(overlapping, user_id)
             return
 
         books_period = BooksPeriod(
             period_from=period_from,
             period_to=period_to,
-            status=BooksPeriodStatus.LOCKED,
-            locked_at=locked_at,
-            locked_by_user_id=user_id,
         )
+        books.apply_lock(books_period, user_id)
         try:
-            await books_crud.add_and_flush(books_period)
+            await self.db.flush()
         except IntegrityError as exc:
             raise ConflictError("Books period overlaps an existing period") from exc
 
@@ -210,8 +222,8 @@ class Vat201PeriodService:
             updated_at=period.updated_at,
         )
 
-    def _to_detail_response(
-        self, period: Vat201Period, draft: Vat201Draft
+    async def _to_detail_response(
+        self, period: Vat201Period, draft: Vat201Draft, user_id: uuid.UUID
     ) -> Vat201PeriodDetailResponse:
         return Vat201PeriodDetailResponse(
             id=period.id,
@@ -223,7 +235,7 @@ class Vat201PeriodService:
             reopen_reason=period.reopen_reason,
             created_at=period.created_at,
             updated_at=period.updated_at,
-            draft=draft,
+            draft=await visible_worksheet(self.db, draft, user_id),
         )
 
     @staticmethod
@@ -244,4 +256,8 @@ class Vat201PeriodService:
     def _draft_from_snapshot(snapshot: Optional[dict[str, Any]]) -> Vat201Draft:
         if snapshot is None:
             raise ConflictError("Locked VAT201 period is missing a snapshot")
-        return Vat201Draft.model_validate(snapshot)
+        draft = Vat201Draft.model_validate(snapshot)
+        if not draft.fields:
+            draft.fields = legacy_fields(draft)
+            draft.field_note = AS_FILED
+        return draft

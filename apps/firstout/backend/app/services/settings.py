@@ -90,6 +90,8 @@ class SettingsService:
             ):
                 if payload.get(field) is not None:
                     setattr(settings, field, payload[field])
+            if data.financial_year_start_month is not None:
+                settings.financial_year_start_month = data.financial_year_start_month
             if data.vat_rate is not None:
                 if data.vat_rate <= 0 or data.vat_rate > 1:
                     raise ValidationError("vat_rate must be between 0 and 1")
@@ -319,6 +321,7 @@ class SettingsService:
                     "label_show_logo",
                 )
             },
+            financial_year_start_month=settings.financial_year_start_month,
             vat_rate=vat_rate,
             vat_percent=vat_percent(vat_rate),
             home_currency=home_currency,

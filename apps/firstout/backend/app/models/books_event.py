@@ -19,6 +19,7 @@ class BooksDocumentType(str, enum.Enum):
     BILL = "bill"
     PAYMENT = "payment"
     JOURNAL = "journal"
+    BANK_IMPORT = "bank_import"
 
 
 class BooksEventAction(str, enum.Enum):
@@ -71,7 +72,7 @@ class BooksEvent(TenantOwnedMixin, UUIDPkMixin, Base):
 
     __table_args__ = (
         CheckConstraint(
-            "document_type IN ('invoice', 'bill', 'payment', 'journal')",
+            "document_type IN ('invoice', 'bill', 'payment', 'journal', 'bank_import')",
             name="ck_books_events_document_type",
         ),
         CheckConstraint(

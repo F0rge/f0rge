@@ -7,8 +7,11 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 
+from app.services.books_reports import BooksReports
+from app.schemas.books import BooksLedger, PreLockSummary, VatSources
 from app.shop_dates import shop_today
 from app.dependencies.auth import (
+    get_books_reports,
     get_current_user_id,
     get_reports_service,
     get_sales_staff_service,
@@ -103,20 +106,20 @@ async def balance_sheet(
 async def vat201_draft(
     from_date: datetime.date = Query(..., alias="from"),
     to_date: datetime.date = Query(..., alias="to"),
-    _: uuid.UUID = Depends(get_current_user_id),
+    viewer: uuid.UUID = Depends(get_current_user_id),
     service: ReportsService = Depends(get_reports_service),
 ):
-    return await service.vat201_draft(from_date, to_date)
+    return await service.vat201_for_viewer(from_date, to_date, viewer)
 
 
 @reports_router.get("/vat201/csv")
 async def vat201_csv(
     from_date: datetime.date = Query(..., alias="from"),
     to_date: datetime.date = Query(..., alias="to"),
-    _: uuid.UUID = Depends(get_current_user_id),
+    viewer: uuid.UUID = Depends(get_current_user_id),
     service: ReportsService = Depends(get_reports_service),
 ):
-    draft = await service.vat201_draft(from_date, to_date)
+    draft = await service.vat201_for_viewer(from_date, to_date, viewer)
     content = build_vat201_csv(draft)
     filename = f"vat201-draft-{from_date.isoformat()}-to-{to_date.isoformat()}.csv"
     return Response(
@@ -130,10 +133,10 @@ async def vat201_csv(
 async def vat201_pdf(
     from_date: datetime.date = Query(..., alias="from"),
     to_date: datetime.date = Query(..., alias="to"),
-    _: uuid.UUID = Depends(get_current_user_id),
+    viewer: uuid.UUID = Depends(get_current_user_id),
     service: ReportsService = Depends(get_reports_service),
 ):
-    draft = await service.vat201_draft(from_date, to_date)
+    draft = await service.vat201_for_viewer(from_date, to_date, viewer)
     content = build_vat201_pdf(draft)
     filename = f"vat201-draft-{from_date.isoformat()}-to-{to_date.isoformat()}.pdf"
     return Response(
@@ -396,3 +399,34 @@ async def cash_summary_csv(
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@reports_router.get("/ledger")
+async def books_ledger(
+    start: datetime.date = Query(alias="from"),
+    end: datetime.date = Query(alias="to"),
+    viewer: uuid.UUID = Depends(get_current_user_id),
+    reports: BooksReports = Depends(get_books_reports),
+) -> BooksLedger:
+    """Period balances, cash flows, profit and twelve month history. Use the same range query for comparisons."""
+    return await reports.ledger(start, end, viewer)
+
+
+@reports_router.get("/pre-lock")
+async def books_pre_lock(
+    start: datetime.date = Query(alias="from"),
+    end: datetime.date = Query(alias="to"),
+    viewer: uuid.UUID = Depends(get_current_user_id),
+    reports: BooksReports = Depends(get_books_reports),
+) -> PreLockSummary:
+    return await reports.pre_lock(start, end, viewer)
+
+
+@reports_router.get("/vat-sources/{period_id}")
+async def vat_period_sources(
+    period_id: uuid.UUID,
+    _: uuid.UUID = Depends(get_current_user_id),
+    reports: BooksReports = Depends(get_books_reports),
+) -> VatSources:
+    """Documents behind the VAT worksheet and recorded VAT period events."""
+    return await reports.vat_sources(period_id)

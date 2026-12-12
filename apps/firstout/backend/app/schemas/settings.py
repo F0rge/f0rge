@@ -21,6 +21,7 @@ class DocumentSequenceUpdateItem(BaseModel):
 
 
 class SettingsResponse(BaseModel):
+    financial_year_start_month: int
     vat_rate: Decimal
     vat_percent: Decimal
     home_currency: str
@@ -54,6 +55,7 @@ class SettingsResponse(BaseModel):
 
 
 class SettingsUpdate(BaseModel):
+    financial_year_start_month: Optional[int] = Field(default=None, ge=1, le=12)
     label_width_mm: Optional[int] = Field(default=None, ge=20, le=300)
     label_height_mm: Optional[int] = Field(default=None, ge=10, le=300)
     label_show_name: Optional[bool] = None

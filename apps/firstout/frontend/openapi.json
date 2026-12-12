@@ -10486,6 +10486,70 @@
         }
       }
     },
+    "/api/v1/accounts/{account_id}/ledger": {
+      "get": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Account Ledger",
+        "description": "Every posting on one account in the period, in posting order, with opening,\nrunning and closing balances.",
+        "operationId": "account_ledger_api_v1_accounts__account_id__ledger_get",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "From"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "To"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountLedger"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/category-maps": {
       "get": {
         "tags": [
@@ -11915,6 +11979,40 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "repeating-invoices"
+        ],
+        "summary": "Delete Repeating Invoice",
+        "operationId": "delete_repeating_invoice_api_v1_repeating_invoices__schedule_id__delete",
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Schedule Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/repeating-invoices/{schedule_id}/run": {
@@ -11936,6 +12034,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RepeatingInvoiceRun"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": "Successful Response",
@@ -12112,6 +12227,93 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [
+          "journals"
+        ],
+        "summary": "Update Journal",
+        "description": "Change a draft journal's date, narration and lines.",
+        "operationId": "update_journal_api_v1_journals__journal_id__patch",
+        "parameters": [
+          {
+            "name": "journal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Journal Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JournalUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "journals"
+        ],
+        "summary": "Delete Journal",
+        "description": "Delete a draft journal. Its number stays unused.",
+        "operationId": "delete_journal_api_v1_journals__journal_id__delete",
+        "parameters": [
+          {
+            "name": "journal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Journal Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/journals/{journal_id}/post": {
@@ -12264,7 +12466,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/JournalResponse"
+                  "items": {
+                    "$ref": "#/components/schemas/JournalResponse"
+                  },
+                  "type": "array",
+                  "title": "Response Commit Journal Import Api V1 Journal Imports Commit Post"
                 }
               }
             }
@@ -12609,6 +12815,41 @@
         }
       }
     },
+    "/api/v1/bills/accounts": {
+      "get": {
+        "tags": [
+          "bills"
+        ],
+        "summary": "List Bill Accounts",
+        "operationId": "list_bill_accounts_api_v1_bills_accounts_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AccountOption"
+                  },
+                  "type": "array",
+                  "title": "Response List Bill Accounts Api V1 Bills Accounts Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/bills/summary": {
       "get": {
         "tags": [
@@ -12732,6 +12973,40 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "bills"
+        ],
+        "summary": "Discard Draft Bill",
+        "operationId": "discard_draft_bill_api_v1_bills__bill_id__delete",
+        "parameters": [
+          {
+            "name": "bill_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Bill Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/bills/{bill_id}/submit": {
@@ -12784,6 +13059,49 @@
         ],
         "summary": "Approve Bill",
         "operationId": "approve_bill_api_v1_bills__bill_id__approve_post",
+        "parameters": [
+          {
+            "name": "bill_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Bill Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/bills/{bill_id}/void": {
+      "post": {
+        "tags": [
+          "bills"
+        ],
+        "summary": "Void Bill",
+        "operationId": "void_bill_api_v1_bills__bill_id__void_post",
         "parameters": [
           {
             "name": "bill_id",
@@ -13104,6 +13422,23 @@
             }
           },
           {
+            "name": "customer_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Customer Id"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -13340,6 +13675,112 @@
         }
       }
     },
+    "/api/v1/payments/{payment_id}/apply-on-account": {
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Apply Money On Account",
+        "operationId": "apply_money_on_account_api_v1_payments__payment_id__apply_on_account_post",
+        "parameters": [
+          {
+            "name": "payment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Payment Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentOnAccountApply"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/payments/{payment_id}/allocations/{allocation_id}/reverse": {
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Undo Money On Account Application",
+        "operationId": "undo_money_on_account_application_api_v1_payments__payment_id__allocations__allocation_id__reverse_post",
+        "parameters": [
+          {
+            "name": "payment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Payment Id"
+            }
+          },
+          {
+            "name": "allocation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Allocation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/payments/{payment_id}/pdf": {
       "get": {
         "tags": [
@@ -13510,6 +13951,51 @@
         }
       }
     },
+    "/api/v1/books-periods/lock-through": {
+      "post": {
+        "tags": [
+          "books-periods"
+        ],
+        "summary": "Lock Books Through",
+        "operationId": "lock_books_through_api_v1_books_periods_lock_through_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BooksPeriodCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BooksPeriodResponse"
+                  },
+                  "type": "array",
+                  "title": "Response Lock Books Through Api V1 Books Periods Lock Through Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/books-periods/{period_id}": {
       "get": {
         "tags": [
@@ -13535,7 +14021,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BooksPeriodResponse"
+                  "$ref": "#/components/schemas/BooksPeriodDetailResponse"
                 }
               }
             }
@@ -13905,6 +14391,57 @@
         }
       }
     },
+    "/api/v1/bank-imports/statement-balance": {
+      "get": {
+        "tags": [
+          "bank-imports"
+        ],
+        "summary": "Get Bank Statement Balance",
+        "operationId": "get_bank_statement_balance_api_v1_bank_imports_statement_balance_get",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BankStatementBalance"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Bank Statement Balance Api V1 Bank Imports Statement Balance Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/bank-imports/auto-match/preview": {
       "post": {
         "tags": [
@@ -14025,6 +14562,142 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "bank-imports"
+        ],
+        "summary": "Delete Bank Import",
+        "operationId": "delete_bank_import_api_v1_bank_imports__import_id__delete",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Import Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/bank-imports/{import_id}/statement-closing": {
+      "patch": {
+        "tags": [
+          "bank-imports"
+        ],
+        "summary": "Update Bank Statement Closing",
+        "operationId": "update_bank_statement_closing_api_v1_bank_imports__import_id__statement_closing_patch",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Import Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankStatementClosing"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/bank-imports/{import_id}/lines/{line_id}/exclusion": {
+      "patch": {
+        "tags": [
+          "bank-imports"
+        ],
+        "summary": "Set Bank Line Exclusion",
+        "operationId": "set_bank_line_exclusion_api_v1_bank_imports__import_id__lines__line_id__exclusion_patch",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "line_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Line Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankLineExclusionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -14344,6 +15017,69 @@
         }
       }
     },
+    "/api/v1/bank-imports/{import_id}/lines/{line_id}/journal": {
+      "post": {
+        "tags": [
+          "bank-imports"
+        ],
+        "summary": "Create Bank Line Journal",
+        "operationId": "create_bank_line_journal_api_v1_bank_imports__import_id__lines__line_id__journal_post",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "line_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Line Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankLineJournalRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankImportLineResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/bank-imports/{import_id}/lines/{line_id}/recode": {
       "post": {
         "tags": [
@@ -14383,6 +15119,59 @@
             }
           }
         },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankImportLineResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/bank-imports/{import_id}/lines/{line_id}/unmatch": {
+      "post": {
+        "tags": [
+          "bank-imports"
+        ],
+        "summary": "Unmatch Bank Line",
+        "operationId": "unmatch_bank_line_api_v1_bank_imports__import_id__lines__line_id__unmatch_post",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "line_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Line Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -15890,6 +16679,157 @@
         }
       }
     },
+    "/api/v1/reports/ledger": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Books Ledger",
+        "description": "Period balances, cash flows, profit and twelve month history. Use the same range query for comparisons.",
+        "operationId": "books_ledger_api_v1_reports_ledger_get",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "From"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "To"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BooksLedger"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reports/pre-lock": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Books Pre Lock",
+        "operationId": "books_pre_lock_api_v1_reports_pre_lock_get",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "From"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "To"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreLockSummary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reports/vat-sources/{period_id}": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Vat Period Sources",
+        "description": "Documents behind the VAT worksheet and recorded VAT period events.",
+        "operationId": "vat_period_sources_api_v1_reports_vat_sources__period_id__get",
+        "parameters": [
+          {
+            "name": "period_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Period Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VatSources"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/vat201/periods": {
       "get": {
         "tags": [
@@ -15947,6 +16887,49 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Vat201PeriodDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vat201/periods/late-items": {
+      "get": {
+        "tags": [
+          "vat201"
+        ],
+        "summary": "Vat Late Items",
+        "description": "List unfiled sales and purchase VAT dated in locked VAT periods.",
+        "operationId": "vat_late_items_api_v1_vat201_periods_late_items_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/LateVatDocument"
+                      },
+                      {
+                        "$ref": "#/components/schemas/LateVatPurchase"
+                      }
+                    ]
+                  },
+                  "type": "array",
+                  "title": "Response Vat Late Items Api V1 Vat201 Periods Late Items Get"
                 }
               }
             }
@@ -17789,6 +18772,195 @@
         ],
         "title": "AccountCreate"
       },
+      "AccountLedger": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id"
+          },
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date"
+          },
+          "to_date": {
+            "type": "string",
+            "format": "date",
+            "title": "To Date"
+          },
+          "opening_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Opening Zar"
+          },
+          "debit_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Debit Zar"
+          },
+          "credit_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Credit Zar"
+          },
+          "closing_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Closing Zar"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AccountLedgerRow"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "from_date",
+          "to_date",
+          "opening_zar",
+          "debit_zar",
+          "credit_zar",
+          "closing_zar",
+          "items"
+        ],
+        "title": "AccountLedger",
+        "description": "Debit-minus-credit amounts. Items are every posting in the period in posting\norder; balance_zar is the account's balance after each one."
+      },
+      "AccountLedgerRow": {
+        "properties": {
+          "line_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Line Id"
+          },
+          "entry_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Entry Id"
+          },
+          "entry_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Entry Date"
+          },
+          "journal_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Journal Number"
+          },
+          "document_type": {
+            "$ref": "#/components/schemas/JournalDocumentType"
+          },
+          "document_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Document Id"
+          },
+          "document_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Number"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "party": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Party"
+          },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memo"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JournalStatus"
+          },
+          "debit_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Debit Zar"
+          },
+          "credit_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Credit Zar"
+          },
+          "balance_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Balance Zar"
+          },
+          "reconciled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "line_id",
+          "entry_id",
+          "entry_date",
+          "journal_number",
+          "document_type",
+          "document_id",
+          "document_number",
+          "source",
+          "party",
+          "memo",
+          "status",
+          "debit_zar",
+          "credit_zar",
+          "balance_zar",
+          "reconciled"
+        ],
+        "title": "AccountLedgerRow"
+      },
       "AccountOption": {
         "properties": {
           "id": {
@@ -17811,6 +18983,9 @@
             "type": "boolean",
             "title": "Is Bank"
           },
+          "tax_treatment": {
+            "$ref": "#/components/schemas/TaxTreatment"
+          },
           "is_archived": {
             "type": "boolean",
             "title": "Is Archived"
@@ -17823,6 +18998,7 @@
           "name",
           "type",
           "is_bank",
+          "tax_treatment",
           "is_archived"
         ],
         "title": "AccountOption"
@@ -18077,6 +19253,16 @@
       },
       "AgedLine": {
         "properties": {
+          "document_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Document Id"
+          },
+          "contact_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Contact Id"
+          },
           "document_number": {
             "type": "string",
             "title": "Document Number"
@@ -18106,6 +19292,8 @@
         },
         "type": "object",
         "required": [
+          "document_id",
+          "contact_id",
           "document_number",
           "contact_name",
           "issue_date",
@@ -18558,6 +19746,7 @@
             "enum": [
               "asset",
               "liability",
+              "equity",
               "income",
               "expense"
             ],
@@ -18613,6 +19802,38 @@
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Total Liabilities Zar"
+          },
+          "equity": {
+            "items": {
+              "$ref": "#/components/schemas/BalanceSheetLine"
+            },
+            "type": "array",
+            "title": "Equity",
+            "default": []
+          },
+          "financial_year_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Financial Year Start"
+          },
+          "profit_this_year_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Profit This Year Zar",
+            "default": "0"
+          },
+          "profit_earlier_years_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Profit Earlier Years Zar",
+            "default": "0"
           }
         },
         "type": "object",
@@ -18622,7 +19843,11 @@
           "liabilities",
           "equity_zar",
           "total_assets_zar",
-          "total_liabilities_zar"
+          "total_liabilities_zar",
+          "equity",
+          "financial_year_start",
+          "profit_this_year_zar",
+          "profit_earlier_years_zar"
         ],
         "title": "BalanceSheetReport"
       },
@@ -18680,6 +19905,35 @@
             "type": "boolean",
             "title": "Auto Match",
             "default": false
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "ZAR"
+          },
+          "outstanding_foreign": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outstanding Foreign"
+          },
+          "fx_to_zar": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx To Zar"
           }
         },
         "type": "object",
@@ -18691,7 +19945,10 @@
           "outstanding_zar",
           "confidence",
           "reason",
-          "auto_match"
+          "auto_match",
+          "currency",
+          "outstanding_foreign",
+          "fx_to_zar"
         ],
         "title": "BankDocumentSuggestion"
       },
@@ -18744,6 +20001,18 @@
             ],
             "title": "Matched Payment Id"
           },
+          "excluded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded At"
+          },
           "matched_journal_id": {
             "anyOf": [
               {
@@ -18777,6 +20046,11 @@
               }
             ],
             "title": "Matched Journal Number"
+          },
+          "match_created": {
+            "type": "boolean",
+            "title": "Match Created",
+            "default": false
           },
           "suggested_payment_id": {
             "anyOf": [
@@ -18856,6 +20130,17 @@
             ],
             "title": "Suggested Account Name"
           },
+          "suggested_rule_blocked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Rule Blocked"
+          },
           "document_suggestions": {
             "items": {
               "$ref": "#/components/schemas/BankDocumentSuggestion"
@@ -18880,9 +20165,11 @@
           "reference",
           "amount_zar",
           "matched_payment_id",
+          "excluded_at",
           "matched_journal_id",
           "matched_payment_number",
           "matched_journal_number",
+          "match_created",
           "suggested_payment_id",
           "suggested_payment_number",
           "suggested_payment_exact",
@@ -18891,6 +20178,7 @@
           "suggested_rule_pattern",
           "suggested_account_code",
           "suggested_account_name",
+          "suggested_rule_blocked",
           "document_suggestions",
           "allocations"
         ],
@@ -18970,6 +20258,35 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "skipped_duplicate_count": {
+            "type": "integer",
+            "title": "Skipped Duplicate Count",
+            "default": 0
+          },
+          "closing_balance_zar": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closing Balance Zar"
+          },
+          "closing_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closing Date"
           }
         },
         "type": "object",
@@ -18982,7 +20299,10 @@
           "account_name",
           "lines",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "skipped_duplicate_count",
+          "closing_balance_zar",
+          "closing_date"
         ],
         "title": "BankImportResponse"
       },
@@ -19008,6 +20328,11 @@
           "unmatched_count": {
             "type": "integer",
             "title": "Unmatched Count"
+          },
+          "excluded_count": {
+            "type": "integer",
+            "title": "Excluded Count",
+            "default": 0
           },
           "account_id": {
             "type": "string",
@@ -19035,6 +20360,7 @@
           "line_count",
           "matched_count",
           "unmatched_count",
+          "excluded_count",
           "account_id",
           "account_code",
           "account_name",
@@ -19085,6 +20411,45 @@
           "document_number"
         ],
         "title": "BankLineAllocationResponse"
+      },
+      "BankLineExclusionRequest": {
+        "properties": {
+          "excluded": {
+            "type": "boolean",
+            "title": "Excluded"
+          }
+        },
+        "type": "object",
+        "required": [
+          "excluded"
+        ],
+        "title": "BankLineExclusionRequest"
+      },
+      "BankLineJournalRequest": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id"
+          },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id"
+        ],
+        "title": "BankLineJournalRequest"
       },
       "BankMatchCandidate": {
         "properties": {
@@ -19151,12 +20516,20 @@
             },
             "type": "array",
             "title": "Journals"
+          },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/BankDocumentSuggestion"
+            },
+            "type": "array",
+            "title": "Documents"
           }
         },
         "type": "object",
         "required": [
           "payments",
-          "journals"
+          "journals",
+          "documents"
         ],
         "title": "BankMatchCandidates"
       },
@@ -19185,6 +20558,34 @@
               }
             ],
             "title": "Bill Id"
+          },
+          "difference_account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Difference Account Id"
+          },
+          "foreign_amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,15}0*$)\\d{0,12}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Foreign Amount"
           }
         },
         "type": "object",
@@ -19383,6 +20784,75 @@
         ],
         "title": "BankSplitRequest"
       },
+      "BankStatementBalance": {
+        "properties": {
+          "closing_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Closing Date"
+          },
+          "closing_balance_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Closing Balance Zar"
+          },
+          "books_balance_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Books Balance Zar"
+          },
+          "difference_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Difference Zar"
+          }
+        },
+        "type": "object",
+        "required": [
+          "closing_date",
+          "closing_balance_zar",
+          "books_balance_zar",
+          "difference_zar"
+        ],
+        "title": "BankStatementBalance"
+      },
+      "BankStatementClosing": {
+        "properties": {
+          "closing_balance_zar": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,15}0*$)\\d{0,12}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closing Balance Zar"
+          },
+          "closing_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closing Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "closing_balance_zar",
+          "closing_date"
+        ],
+        "title": "BankStatementClosing"
+      },
       "BankUnmatchedCount": {
         "properties": {
           "account_id": {
@@ -19533,6 +21003,18 @@
             "title": "Approval Status",
             "default": "approved"
           },
+          "purchase_order_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Order Id"
+          },
           "lines": {
             "items": {
               "$ref": "#/components/schemas/BillLineCreate"
@@ -19576,6 +21058,22 @@
               }
             ],
             "title": "Unit Amount"
+          },
+          "account_code": {
+            "type": "string",
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Account Code",
+            "default": "1300"
+          },
+          "vat": {
+            "type": "string",
+            "enum": [
+              "none",
+              "standard"
+            ],
+            "title": "Vat",
+            "default": "none"
           }
         },
         "type": "object",
@@ -19611,6 +21109,27 @@
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Amount Foreign"
           },
+          "account_code": {
+            "type": "string",
+            "title": "Account Code"
+          },
+          "vat_rate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vat Rate"
+          },
+          "amount_vat": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount Vat"
+          },
           "sort_order": {
             "type": "integer",
             "title": "Sort Order"
@@ -19623,6 +21142,9 @@
           "qty",
           "unit_amount",
           "amount_foreign",
+          "account_code",
+          "vat_rate",
+          "amount_vat",
           "sort_order"
         ],
         "title": "BillLineResponse"
@@ -19743,6 +21265,7 @@
               "partially_paid",
               "overdue",
               "paid",
+              "void",
               "unknown"
             ],
             "title": "Status"
@@ -19762,6 +21285,18 @@
               }
             ],
             "title": "Archived At"
+          },
+          "voided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided At"
           },
           "notes": {
             "anyOf": [
@@ -19825,6 +21360,7 @@
           "status",
           "is_archived",
           "archived_at",
+          "voided_at",
           "notes",
           "attachment_count",
           "purchase_order_id",
@@ -19949,6 +21485,7 @@
               "partially_paid",
               "overdue",
               "paid",
+              "void",
               "unknown"
             ],
             "title": "Status"
@@ -19968,6 +21505,18 @@
               }
             ],
             "title": "Archived At"
+          },
+          "voided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided At"
           },
           "notes": {
             "anyOf": [
@@ -20045,6 +21594,7 @@
           "status",
           "is_archived",
           "archived_at",
+          "voided_at",
           "notes",
           "attachment_count",
           "purchase_order_id",
@@ -20108,6 +21658,30 @@
       },
       "BillUpdate": {
         "properties": {
+          "supplier_ref": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Ref"
+          },
+          "issue_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Date"
+          },
           "due_date": {
             "anyOf": [
               {
@@ -20120,6 +21694,34 @@
             ],
             "title": "Due Date"
           },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8,
+                "minLength": 3
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "fx_to_zar": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx To Zar"
+          },
           "notes": {
             "anyOf": [
               {
@@ -20131,10 +21733,38 @@
               }
             ],
             "title": "Notes"
+          },
+          "lines": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BillLineCreate"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lines"
+          },
+          "purchase_order_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Order Id"
           }
         },
         "type": "object",
-        "title": "BillUpdate"
+        "title": "BillUpdate",
+        "description": "Due date and notes change on any bill; the other fields only on a bill not yet approved."
       },
       "BinCreate": {
         "properties": {
@@ -20615,6 +22245,33 @@
               }
             ],
             "title": "Account Id"
+          },
+          "closing_balance_zar": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,15}0*$)\\d{0,12}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closing Balance Zar"
+          },
+          "closing_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closing Date"
           }
         },
         "type": "object",
@@ -20671,7 +22328,8 @@
           "invoice",
           "bill",
           "payment",
-          "journal"
+          "journal",
+          "bank_import"
         ],
         "title": "BooksDocumentType"
       },
@@ -20757,6 +22415,67 @@
         ],
         "title": "BooksEventResponse"
       },
+      "BooksLedger": {
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerAccount"
+            },
+            "type": "array",
+            "title": "Accounts"
+          },
+          "profit": {
+            "$ref": "#/components/schemas/BooksProfit"
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/BooksMonth"
+            },
+            "type": "array",
+            "title": "Months"
+          }
+        },
+        "type": "object",
+        "required": [
+          "accounts",
+          "profit",
+          "months"
+        ],
+        "title": "BooksLedger"
+      },
+      "BooksMonth": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "format": "date",
+            "title": "Month"
+          },
+          "sales": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Sales"
+          },
+          "net_profit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Profit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "sales",
+          "net_profit"
+        ],
+        "title": "BooksMonth"
+      },
       "BooksPeriodCreate": {
         "properties": {
           "period_from": {
@@ -20776,6 +22495,170 @@
           "period_to"
         ],
         "title": "BooksPeriodCreate"
+      },
+      "BooksPeriodDetailResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "period_from": {
+            "type": "string",
+            "format": "date",
+            "title": "Period From"
+          },
+          "period_to": {
+            "type": "string",
+            "format": "date",
+            "title": "Period To"
+          },
+          "status": {
+            "$ref": "#/components/schemas/BooksPeriodStatus"
+          },
+          "locked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked At"
+          },
+          "locked_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked By User Id"
+          },
+          "reopen_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reopen Reason"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/BooksPeriodEventResponse"
+            },
+            "type": "array",
+            "title": "Events"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "period_from",
+          "period_to",
+          "status",
+          "locked_at",
+          "locked_by_user_id",
+          "reopen_reason",
+          "created_at",
+          "updated_at",
+          "events"
+        ],
+        "title": "BooksPeriodDetailResponse"
+      },
+      "BooksPeriodEventAction": {
+        "type": "string",
+        "enum": [
+          "lock",
+          "reopen"
+        ],
+        "title": "BooksPeriodEventAction"
+      },
+      "BooksPeriodEventResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "action": {
+            "$ref": "#/components/schemas/BooksPeriodEventAction"
+          },
+          "actor_user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor User Id"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "action",
+          "actor_user_id",
+          "actor",
+          "created_at",
+          "reason"
+        ],
+        "title": "BooksPeriodEventResponse"
       },
       "BooksPeriodReopen": {
         "properties": {
@@ -20879,6 +22762,84 @@
           "locked"
         ],
         "title": "BooksPeriodStatus"
+      },
+      "BooksProfit": {
+        "properties": {
+          "income": {
+            "items": {
+              "$ref": "#/components/schemas/ProfitLossLine"
+            },
+            "type": "array",
+            "title": "Income"
+          },
+          "sales": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Sales"
+          },
+          "cost_of_sales": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ProfitLossLine"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Of Sales"
+          },
+          "operating_expenses": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ProfitLossLine"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operating Expenses"
+          },
+          "gross_profit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross Profit"
+          },
+          "net_profit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Profit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "income",
+          "sales",
+          "cost_of_sales",
+          "operating_expenses",
+          "gross_profit",
+          "net_profit"
+        ],
+        "title": "BooksProfit"
       },
       "CashSummaryAccount": {
         "properties": {
@@ -26145,6 +28106,43 @@
         ],
         "title": "JournalDocumentType"
       },
+      "JournalImportPreviewJournal": {
+        "properties": {
+          "entry_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Entry Date"
+          },
+          "narration": {
+            "type": "string",
+            "title": "Narration"
+          },
+          "line_count": {
+            "type": "integer",
+            "title": "Line Count"
+          },
+          "debit_total": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Debit Total"
+          },
+          "credit_total": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Credit Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entry_date",
+          "narration",
+          "line_count",
+          "debit_total",
+          "credit_total"
+        ],
+        "title": "JournalImportPreviewJournal",
+        "description": "One journal the import will post: one per date in the file."
+      },
       "JournalImportPreviewLine": {
         "properties": {
           "row": {
@@ -26220,6 +28218,13 @@
           "narration": {
             "type": "string",
             "title": "Narration"
+          },
+          "journals": {
+            "items": {
+              "$ref": "#/components/schemas/JournalImportPreviewJournal"
+            },
+            "type": "array",
+            "title": "Journals"
           }
         },
         "type": "object",
@@ -26230,7 +28235,8 @@
           "debit_total",
           "credit_total",
           "entry_date",
-          "narration"
+          "narration",
+          "journals"
         ],
         "title": "JournalImportPreviewResponse"
       },
@@ -26660,6 +28666,29 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "reverses_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reverses Id"
+          },
+          "reverses_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reverses Number"
           }
         },
         "type": "object",
@@ -26676,7 +28705,9 @@
           "debit_total_zar",
           "credit_total_zar",
           "lines",
-          "created_at"
+          "created_at",
+          "reverses_id",
+          "reverses_number"
         ],
         "title": "JournalResponse"
       },
@@ -26688,6 +28719,42 @@
           "voided"
         ],
         "title": "JournalStatus"
+      },
+      "JournalUpdate": {
+        "properties": {
+          "entry_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Entry Date"
+          },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memo"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/JournalLineCreate"
+            },
+            "type": "array",
+            "minItems": 2,
+            "title": "Lines"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entry_date",
+          "lines"
+        ],
+        "title": "JournalUpdate",
+        "description": "A draft's date, narration and lines. Posted and voided journals cannot change."
       },
       "JsonValue": {},
       "LandingBillResponse": {
@@ -26708,6 +28775,18 @@
           "currency": {
             "type": "string",
             "title": "Currency"
+          },
+          "bill_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bill Id"
           }
         },
         "type": "object",
@@ -26715,9 +28794,193 @@
           "kind",
           "invoice_number",
           "amount",
-          "currency"
+          "currency",
+          "bill_id"
         ],
         "title": "LandingBillResponse"
+      },
+      "LateVatDocument": {
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source Id"
+          },
+          "source_from": {
+            "type": "string",
+            "format": "date",
+            "title": "Source From"
+          },
+          "source_to": {
+            "type": "string",
+            "format": "date",
+            "title": "Source To"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "credit": {
+            "type": "boolean",
+            "title": "Credit"
+          },
+          "party": {
+            "type": "string",
+            "title": "Party"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "amount_ex": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount Ex"
+          },
+          "vat": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Vat"
+          },
+          "supply_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supply Field"
+          },
+          "tax_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Field"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_id",
+          "source_from",
+          "source_to",
+          "target_id",
+          "id",
+          "number",
+          "credit",
+          "party",
+          "date",
+          "amount_ex",
+          "vat",
+          "supply_field",
+          "tax_field"
+        ],
+        "title": "LateVatDocument"
+      },
+      "LateVatPurchase": {
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source Id"
+          },
+          "source_from": {
+            "type": "string",
+            "format": "date",
+            "title": "Source From"
+          },
+          "source_to": {
+            "type": "string",
+            "format": "date",
+            "title": "Source To"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memo"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_id",
+          "source_from",
+          "source_to",
+          "target_id",
+          "id",
+          "number",
+          "memo",
+          "date",
+          "amount"
+        ],
+        "title": "LateVatPurchase"
       },
       "LaybyCreate": {
         "properties": {
@@ -27246,6 +29509,157 @@
           "cancelled"
         ],
         "title": "LaybyStatus"
+      },
+      "LedgerAccount": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "$ref": "#/components/schemas/AccountType"
+          },
+          "is_bank": {
+            "type": "boolean",
+            "title": "Is Bank"
+          },
+          "tax_treatment": {
+            "$ref": "#/components/schemas/TaxTreatment"
+          },
+          "is_archived": {
+            "type": "boolean",
+            "title": "Is Archived"
+          },
+          "is_system": {
+            "type": "boolean",
+            "title": "Is System"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "opening": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening"
+          },
+          "movement": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Movement"
+          },
+          "closing": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closing"
+          },
+          "debit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Debit"
+          },
+          "credit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          },
+          "month_ends": {
+            "items": {
+              "type": "string",
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+            },
+            "type": "array",
+            "title": "Month Ends"
+          },
+          "clearing_since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clearing Since"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "type",
+          "is_bank",
+          "tax_treatment",
+          "is_archived",
+          "is_system",
+          "created_at",
+          "updated_at",
+          "opening",
+          "movement",
+          "closing",
+          "debit",
+          "credit",
+          "active",
+          "month_ends",
+          "clearing_since"
+        ],
+        "title": "LedgerAccount"
       },
       "LocationBinResponse": {
         "properties": {
@@ -28885,6 +31299,122 @@
         ],
         "title": "PasswordResetRequest"
       },
+      "PaymentAllocationCreate": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Document Id"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              }
+            ],
+            "title": "Amount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "amount"
+        ],
+        "title": "PaymentAllocationCreate"
+      },
+      "PaymentAllocationResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "invoice_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Id"
+          },
+          "bill_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bill Id"
+          },
+          "document_number": {
+            "type": "string",
+            "title": "Document Number"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount"
+          },
+          "amount_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount Zar"
+          },
+          "fx_gain_loss_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Fx Gain Loss Zar"
+          },
+          "applied_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied On"
+          },
+          "reversed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reversed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "invoice_id",
+          "bill_id",
+          "document_number",
+          "amount",
+          "amount_zar",
+          "fx_gain_loss_zar",
+          "applied_on",
+          "reversed_at"
+        ],
+        "title": "PaymentAllocationResponse"
+      },
       "PaymentCreate": {
         "properties": {
           "direction": {
@@ -28918,6 +31448,45 @@
               }
             ],
             "title": "Bill Id"
+          },
+          "party_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Party Id"
+          },
+          "allocations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PaymentAllocationCreate"
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocations"
+          },
+          "bank_account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Account Id"
           },
           "amount": {
             "anyOf": [
@@ -28996,6 +31565,39 @@
         ],
         "title": "PaymentCreate"
       },
+      "PaymentOnAccountApply": {
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Invoice Id"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              }
+            ],
+            "title": "Amount"
+          },
+          "applied_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Applied On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "invoice_id",
+          "amount",
+          "applied_on"
+        ],
+        "title": "PaymentOnAccountApply"
+      },
       "PaymentOpenDocument": {
         "properties": {
           "kind": {
@@ -29018,6 +31620,18 @@
           "contact_name": {
             "type": "string",
             "title": "Contact Name"
+          },
+          "party_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Party Id"
           },
           "issue_date": {
             "type": "string",
@@ -29050,6 +31664,7 @@
           "document_id",
           "number",
           "contact_name",
+          "party_id",
           "issue_date",
           "currency",
           "fx_to_zar",
@@ -29160,6 +31775,42 @@
             ],
             "title": "Reference"
           },
+          "bank_account_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Account Code"
+          },
+          "party_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Party Id"
+          },
+          "allocations": {
+            "items": {
+              "$ref": "#/components/schemas/PaymentAllocationResponse"
+            },
+            "type": "array",
+            "title": "Allocations"
+          },
+          "amount_on_account": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount On Account",
+            "default": "0"
+          },
           "party_name": {
             "anyOf": [
               {
@@ -29253,6 +31904,10 @@
           "paid_on",
           "tender",
           "reference",
+          "bank_account_code",
+          "party_id",
+          "allocations",
+          "amount_on_account",
           "party_name",
           "document_number",
           "is_reconciled",
@@ -30524,6 +33179,36 @@
         ],
         "title": "PortalUserCreate"
       },
+      "PreLockSummary": {
+        "properties": {
+          "late_count": {
+            "type": "integer",
+            "title": "Late Count"
+          },
+          "late_journals": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Late Journals"
+          },
+          "banks": {
+            "items": {
+              "$ref": "#/components/schemas/ReconciliationProgress"
+            },
+            "type": "array",
+            "title": "Banks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "late_count",
+          "late_journals",
+          "banks"
+        ],
+        "title": "PreLockSummary"
+      },
       "PriceListCreate": {
         "properties": {
           "name": {
@@ -31164,6 +33849,40 @@
         ],
         "title": "PurchaseHistoryRow"
       },
+      "PurchaseOrderBillLink": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "bill_number": {
+            "type": "string",
+            "title": "Bill Number"
+          },
+          "supplier_name": {
+            "type": "string",
+            "title": "Supplier Name"
+          },
+          "supplier_ref": {
+            "type": "string",
+            "title": "Supplier Ref"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "bill_number",
+          "supplier_name",
+          "supplier_ref",
+          "status"
+        ],
+        "title": "PurchaseOrderBillLink"
+      },
       "PurchaseOrderCreate": {
         "properties": {
           "supplier_id": {
@@ -31562,6 +34281,14 @@
             "type": "array",
             "title": "Bills"
           },
+          "linked_bills": {
+            "items": {
+              "$ref": "#/components/schemas/PurchaseOrderBillLink"
+            },
+            "type": "array",
+            "title": "Linked Bills",
+            "default": []
+          },
           "received_location_id": {
             "anyOf": [
               {
@@ -31650,6 +34377,7 @@
           "needs_sku_count",
           "lines",
           "bills",
+          "linked_bills",
           "received_location_id",
           "ordered_at",
           "on_water_at",
@@ -32596,6 +35324,63 @@
         ],
         "title": "ReceiveRequest"
       },
+      "ReconciliationProgress": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "last_imported": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Imported"
+          },
+          "first_unmatched": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Unmatched"
+          },
+          "matched_through": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Through"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "last_imported",
+          "first_unmatched",
+          "matched_through"
+        ],
+        "title": "ReconciliationProgress"
+      },
       "ReorderDraftPoCreate": {
         "properties": {
           "sku_ids": {
@@ -32806,7 +35591,8 @@
           "name": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 255
               },
               {
                 "type": "null"
@@ -32825,9 +35611,21 @@
             "format": "date",
             "title": "Next Date"
           },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
           "lines": {
             "items": {
-              "$ref": "#/components/schemas/InvoiceLineCreate"
+              "$ref": "#/components/schemas/RepeatingInvoiceLineCreate"
             },
             "type": "array",
             "minItems": 1,
@@ -32842,6 +35640,41 @@
           "lines"
         ],
         "title": "RepeatingInvoiceCreate"
+      },
+      "RepeatingInvoiceLineCreate": {
+        "properties": {
+          "description": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Description"
+          },
+          "qty": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Qty"
+          },
+          "unit_ex_vat": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,15}0*$)\\d{0,12}\\.\\d{0,2}0*$)"
+              }
+            ],
+            "title": "Unit Ex Vat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "description",
+          "qty",
+          "unit_ex_vat"
+        ],
+        "title": "RepeatingInvoiceLineCreate"
       },
       "RepeatingInvoiceLineResponse": {
         "properties": {
@@ -32893,7 +35726,8 @@
           "customer_name": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 255
               },
               {
                 "type": "null"
@@ -32920,6 +35754,42 @@
             "type": "string",
             "format": "date",
             "title": "Next Date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "is_ended": {
+            "type": "boolean",
+            "title": "Is Ended"
+          },
+          "has_issued": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Issued"
+          },
+          "periods_due": {
+            "type": "integer",
+            "title": "Periods Due"
+          },
+          "run_issue_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Run Issue Date"
           },
           "is_active": {
             "type": "boolean",
@@ -32963,6 +35833,11 @@
           "name",
           "day_of_month",
           "next_date",
+          "end_date",
+          "is_ended",
+          "has_issued",
+          "periods_due",
+          "run_issue_date",
           "is_active",
           "created_by",
           "lines",
@@ -32970,6 +35845,20 @@
           "updated_at"
         ],
         "title": "RepeatingInvoiceResponse"
+      },
+      "RepeatingInvoiceRun": {
+        "properties": {
+          "expected_next_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Expected Next Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expected_next_date"
+        ],
+        "title": "RepeatingInvoiceRun"
       },
       "RepeatingInvoiceRunResponse": {
         "properties": {
@@ -32989,10 +35878,23 @@
       },
       "RepeatingInvoiceUpdate": {
         "properties": {
+          "customer_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Id"
+          },
           "name": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 255
               },
               {
                 "type": "null"
@@ -33024,6 +35926,33 @@
               }
             ],
             "title": "Next Date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "lines": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RepeatingInvoiceLineCreate"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lines"
           },
           "is_active": {
             "anyOf": [
@@ -34630,6 +37559,10 @@
       },
       "SettingsResponse": {
         "properties": {
+          "financial_year_start_month": {
+            "type": "integer",
+            "title": "Financial Year Start Month"
+          },
           "vat_rate": {
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
@@ -34843,6 +37776,7 @@
         },
         "type": "object",
         "required": [
+          "financial_year_start_month",
           "vat_rate",
           "vat_percent",
           "home_currency",
@@ -34878,6 +37812,19 @@
       },
       "SettingsUpdate": {
         "properties": {
+          "financial_year_start_month": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 12.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Financial Year Start Month"
+          },
           "label_width_mm": {
             "anyOf": [
               {
@@ -43255,19 +46202,19 @@
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Standard Rated Supplies Ex Vat",
-            "description": "Net invoiced sales (excl. VAT)"
+            "description": "Net non-zero-rated sales excluding VAT on live returns. Older locks include all net sales."
           },
           "output_tax": {
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Output Tax",
-            "description": "Output VAT on net invoiced sales"
+            "description": "Net sales VAT for ledger reconciliation"
           },
           "input_tax": {
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Input Tax",
-            "description": "Input VAT in this worksheet"
+            "description": "Purchase VAT for ledger reconciliation"
           },
           "net_vat_payable": {
             "type": "string",
@@ -43287,6 +46234,56 @@
             "type": "string",
             "title": "Disclaimer",
             "default": "Reconcile these totals before completing your return in SARS eFiling."
+          },
+          "document_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Ids"
+          },
+          "late_items": {
+            "items": {
+              "$ref": "#/components/schemas/LateVatDocument"
+            },
+            "type": "array",
+            "title": "Late Items"
+          },
+          "control": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VatControl"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/Vat201Field"
+            },
+            "type": "array",
+            "title": "Fields"
+          },
+          "field_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Note"
           }
         },
         "type": "object",
@@ -43301,9 +46298,57 @@
           "net_vat_payable",
           "invoice_count",
           "credit_note_count",
-          "disclaimer"
+          "disclaimer",
+          "document_ids",
+          "late_items",
+          "control",
+          "fields",
+          "field_note"
         ],
         "title": "Vat201Draft"
+      },
+      "Vat201Field": {
+        "properties": {
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "label",
+          "amount",
+          "note"
+        ],
+        "title": "Vat201Field"
       },
       "Vat201PeriodCreate": {
         "properties": {
@@ -43408,6 +46453,14 @@
           "draft"
         ],
         "title": "Vat201PeriodDetailResponse"
+      },
+      "Vat201PeriodEventAction": {
+        "type": "string",
+        "enum": [
+          "lock",
+          "reopen"
+        ],
+        "title": "Vat201PeriodEventAction"
       },
       "Vat201PeriodLock": {
         "properties": {
@@ -43523,6 +46576,273 @@
           "locked"
         ],
         "title": "Vat201PeriodStatus"
+      },
+      "VatControl": {
+        "properties": {
+          "opening": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Opening"
+          },
+          "closing": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Closing"
+          },
+          "difference": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Difference"
+          },
+          "settlements": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Settlements"
+          },
+          "sales_difference": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Sales Difference"
+          },
+          "timing": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Timing",
+            "default": "0.00"
+          },
+          "purchases": {
+            "items": {
+              "$ref": "#/components/schemas/VatControlEntry"
+            },
+            "type": "array",
+            "title": "Purchases"
+          },
+          "late_purchases": {
+            "items": {
+              "$ref": "#/components/schemas/LateVatPurchase"
+            },
+            "type": "array",
+            "title": "Late Purchases"
+          },
+          "other": {
+            "items": {
+              "$ref": "#/components/schemas/VatControlEntry"
+            },
+            "type": "array",
+            "title": "Other"
+          },
+          "other_total": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Other Total"
+          },
+          "restricted": {
+            "type": "boolean",
+            "title": "Restricted",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "opening",
+          "closing",
+          "difference",
+          "settlements",
+          "sales_difference",
+          "timing",
+          "purchases",
+          "late_purchases",
+          "other",
+          "other_total",
+          "restricted"
+        ],
+        "title": "VatControl"
+      },
+      "VatControlEntry": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memo"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "memo",
+          "date",
+          "amount"
+        ],
+        "title": "VatControlEntry"
+      },
+      "VatDocument": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "credit": {
+            "type": "boolean",
+            "title": "Credit"
+          },
+          "party": {
+            "type": "string",
+            "title": "Party"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "amount_ex": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount Ex"
+          },
+          "vat": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Vat"
+          },
+          "supply_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supply Field"
+          },
+          "tax_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Field"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "credit",
+          "party",
+          "date",
+          "amount_ex",
+          "vat",
+          "supply_field",
+          "tax_field"
+        ],
+        "title": "VatDocument"
+      },
+      "VatHistoryItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "action": {
+            "$ref": "#/components/schemas/Vat201PeriodEventAction"
+          },
+          "actor": {
+            "type": "string",
+            "title": "Actor"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "action",
+          "actor",
+          "created_at",
+          "reason"
+        ],
+        "title": "VatHistoryItem"
+      },
+      "VatSources": {
+        "properties": {
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/VatDocument"
+            },
+            "type": "array",
+            "title": "Documents"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/VatHistoryItem"
+            },
+            "type": "array",
+            "title": "Events"
+          }
+        },
+        "type": "object",
+        "required": [
+          "documents",
+          "events"
+        ],
+        "title": "VatSources"
       },
       "WorkspaceBlocked": {
         "properties": {

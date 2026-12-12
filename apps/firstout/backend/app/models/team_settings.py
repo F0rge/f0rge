@@ -58,6 +58,9 @@ class TeamSettings(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     label_show_logo: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
+    financial_year_start_month: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=3, server_default="3"
+    )
     vat_rate: Mapped[Decimal] = mapped_column(
         Numeric(5, 4),
         nullable=False,
@@ -152,6 +155,9 @@ class TeamSettings(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     )
 
     __table_args__ = (
+        CheckConstraint(
+            "financial_year_start_month BETWEEN 1 AND 12", name="ck_team_settings_year_month"
+        ),
         UniqueConstraint("team_id", name="uq_team_settings_team_id"),
         CheckConstraint(
             "session_ttl_hours >= 1 AND session_ttl_hours <= 720",

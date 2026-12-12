@@ -35,10 +35,13 @@ import {
   billAction,
   canMutateBooks,
   deleteBillAttachment,
+  discardDraftBill,
   downloadBillAttachment,
   formatFxGainLoss,
   formatZarAmount,
   getBill,
+  getPurchaseOrder,
+  listBooksPeriods,
   listPayments,
   updateBill,
   uploadBillAttachment,
@@ -87,6 +90,20 @@ function BillDetail({ id }: { id: string }) {
   });
   const current = currentForWrite(detail);
   const { bill, payments = [] } = detail.data ?? {};
+  // Approval posts on the issue date, which a locked books period refuses.
+  const unposted = Boolean(bill && !bill.is_archive && bill.approval_status !== "approved");
+  const order = useQuery({
+    queryKey: ["purchase-orders", "detail", bill?.purchase_order_id],
+    queryFn: () => getPurchaseOrder(bill!.purchase_order_id!),
+    enabled: Boolean(bill?.purchase_order_id),
+  });
+  const periods = useQuery({ queryKey: ["books-periods"], queryFn: listBooksPeriods, enabled: unposted });
+  const lockedPeriod = unposted
+    ? periods.data?.find(
+        (period) =>
+          period.status === "locked" && period.period_from <= bill!.issue_date && bill!.issue_date <= period.period_to,
+      )
+    : undefined;
   const { confirm, confirmation } = useActionConfirmation();
   const [busy, setBusy] = useState(false);
   const { error, setError } = usePageError(detail.error, "Failed to load bill.");
@@ -126,11 +143,15 @@ function BillDetail({ id }: { id: string }) {
     }
   }
 
-  async function runConfirmed(action: () => Promise<Bill>, message: string) {
+  function assertCurrent() {
     const latest = getCurrentQueryData<typeof detail.data>(client, detailKey)?.bill;
     if (!latest || latest.updated_at !== bill?.updated_at) {
       throw new Error("The bill is no longer current. Wait for it to reload and review it before continuing.");
     }
+  }
+
+  async function runConfirmed(action: () => Promise<Bill>, message: string) {
+    assertCurrent();
     await run(action, message);
   }
 
@@ -204,8 +225,14 @@ function BillDetail({ id }: { id: string }) {
   const editable = canMutate && !imported && !bill.is_archived;
   const approved = bill.approval_status === "approved";
   const payable = editable && approved && Number(bill.balance_foreign) > 0;
+  const voided = bill.status === "void";
+  // Archiving an owing bill would hide a debt that stays in Accounts payable.
+  const archivable = bill.is_archived ? !voided : !(approved && Number(bill.balance_foreign) > 0);
+  const voidable = editable && approved && Number(bill.amount_paid_foreign) === 0;
   const status = BILL_STATUS[bill.status];
   const due = dueNote(bill);
+  const vatCents = bill.lines.reduce((sum, line) => sum + Math.round(Number(line.amount_vat) * 100), 0);
+  const vatTotal = vatCents / 100;
   const detailsChanged = dueDate !== (bill.due_date ?? "") || notes.trim() !== (bill.notes ?? "");
 
   return (
@@ -252,6 +279,11 @@ function BillDetail({ id }: { id: string }) {
               Submit for approval
             </Button>
           ) : null}
+          {editable && !approved ? (
+            <Button as={Link} kind="tertiary" href={`/bills/new?edit=${bill.id}`}>
+              Edit
+            </Button>
+          ) : null}
           {payable ? (
             <Button disabled={busy || !current} onClick={() => { setError(null); setPaying(true); }}>
               Record payment
@@ -260,24 +292,61 @@ function BillDetail({ id }: { id: string }) {
           <Button as={Link} kind="tertiary" href={`/bills/new?from=${bill.id}`}>
             Duplicate
           </Button>
-          <Button
-            kind="ghost"
-            disabled={busy || !current}
-            onClick={(event) => {
-              if (bill.is_archived) {
-                void run(() => billAction(bill.id, "restore"), "Bill restored.", "Failed to restore bill.");
-                return;
-              }
-              confirm(event.currentTarget, {
-                heading: "Archive bill?",
-                description: `Move ${bill.bill_number} to Archived. Any ledger entries already posted for this bill stay in the books.`,
-                primaryText: "Archive bill",
-                onSubmit: () => runConfirmed(() => billAction(bill.id, "archive"), "Bill archived. Find it under Archived."),
-              });
-            }}
-          >
-            {bill.is_archived ? "Restore" : "Archive"}
-          </Button>
+          {voidable ? (
+            <Button
+              kind="danger--ghost"
+              disabled={busy || !current}
+              onClick={(event) => confirm(event.currentTarget, {
+                heading: "Void bill?",
+                description: `Reverse ${bill.bill_number} in the books on its issue date, ${formatDate(bill.issue_date)}. It leaves Owing and can't be paid. This cannot be undone.`,
+                primaryText: "Void bill",
+                danger: true,
+                onSubmit: () => runConfirmed(() => billAction(bill.id, "void"), "Bill voided. Its posting is reversed."),
+              })}
+            >
+              Void bill
+            </Button>
+          ) : null}
+          {archivable ? (
+            <Button
+              kind="ghost"
+              disabled={busy || !current}
+              onClick={(event) => {
+                if (bill.is_archived) {
+                  void run(() => billAction(bill.id, "restore"), "Bill restored.", "Failed to restore bill.");
+                  return;
+                }
+                confirm(event.currentTarget, {
+                  heading: "Archive bill?",
+                  description: `Move ${bill.bill_number} to Archived. Any ledger entries already posted for this bill stay in the books.`,
+                  primaryText: "Archive bill",
+                  onSubmit: () => runConfirmed(() => billAction(bill.id, "archive"), "Bill archived. Find it under Archived."),
+                });
+              }}
+            >
+              {bill.is_archived ? "Restore" : "Archive"}
+            </Button>
+          ) : null}
+          {!approved ? (
+            <Button
+              kind="danger--ghost"
+              disabled={busy || !current}
+              onClick={(event) => confirm(event.currentTarget, {
+                heading: "Discard draft?",
+                description: `Delete ${bill.bill_number} and its files. It was never approved, so nothing is in the books. This cannot be undone.`,
+                primaryText: "Discard draft",
+                danger: true,
+                onSubmit: async () => {
+                  assertCurrent();
+                  await discardDraftBill(bill.id);
+                  refresh();
+                  router.push("/bills");
+                },
+              })}
+            >
+              Discard draft
+            </Button>
+          ) : null}
         </div>
       ) : null}
 
@@ -290,7 +359,15 @@ function BillDetail({ id }: { id: string }) {
           lowContrast
         />
       ) : null}
-      {bill.is_archived ? (
+      {voided ? (
+        <InlineNotification
+          kind="info"
+          title="This bill is void."
+          subtitle={`Its posting was reversed${bill.voided_at ? ` on ${formatDate(bill.voided_at)}` : ""}. It stays archived and can't be paid.`}
+          hideCloseButton
+          lowContrast
+        />
+      ) : bill.is_archived ? (
         <InlineNotification
           kind="info"
           title="This bill is archived."
@@ -299,7 +376,17 @@ function BillDetail({ id }: { id: string }) {
           lowContrast
         />
       ) : null}
-      {!imported && !approved && !bill.is_archived ? (
+      {lockedPeriod && !bill.is_archived ? (
+        <InlineNotification
+          kind="warning"
+          title="This bill can't be approved on its issue date."
+          subtitle={`The books from ${formatDate(lockedPeriod.period_from)} to ${formatDate(lockedPeriod.period_to)} are locked. Change the issue date to an open period, then approve it.`}
+          hideCloseButton
+          lowContrast
+        >
+          {editable ? <Link href={`/bills/new?edit=${bill.id}`}> Edit bill</Link> : null}
+        </InlineNotification>
+      ) : !imported && !approved && !bill.is_archived ? (
         <InlineNotification
           kind="info"
           title={bill.approval_status === "draft" ? "Draft." : "Waiting for approval."}
@@ -314,6 +401,12 @@ function BillDetail({ id }: { id: string }) {
       <ErrorNotice error={error} onClose={() => setError(null)} />
 
       <div className="firstout-bill-summary">
+        {vatTotal ? (
+          <>
+            <p className="cds--type-body-01">Net: {formatCurrencyAmount((Math.round(Number(bill.amount_foreign) * 100) - vatCents) / 100, bill.currency)}</p>
+            <p className="cds--type-body-01">VAT: {formatCurrencyAmount(vatTotal, bill.currency)}</p>
+          </>
+        ) : null}
         <p className="cds--type-body-01">
           Total: {formatCurrencyAmount(bill.amount_foreign, bill.currency)}
         </p>
@@ -325,6 +418,12 @@ function BillDetail({ id }: { id: string }) {
           {formatSettlementAmount(bill.balance_foreign, imported, (value) => formatCurrencyAmount(value, bill.currency))}
           {bill.currency !== "ZAR" && !imported ? ` · ${formatZarAmount(bill.balance_zar)}` : ""}
         </p>
+        {bill.purchase_order_id ? (
+          <p className="cds--type-body-01">
+            Purchase order:{" "}
+            <Link href={`/purchase-orders/${bill.purchase_order_id}`}>{order.data?.po_number ?? "Open order"}</Link>
+          </p>
+        ) : null}
         <p className="cds--type-body-01">Issue date: {formatDate(bill.issue_date)}</p>
         <p className="cds--type-body-01">
           Due date: {formatDate(bill.due_date)}
@@ -478,15 +577,18 @@ function BillDetail({ id }: { id: string }) {
           <TableHead>
             <TableRow>
               <TableHeader>Description</TableHeader>
+              {!imported ? <TableHeader>Account</TableHeader> : null}
               <TableHeader>Qty</TableHeader>
               {!imported ? <TableHeader>Unit</TableHeader> : null}
               <TableHeader>Amount</TableHeader>
+              {!imported ? <TableHeader>VAT</TableHeader> : null}
             </TableRow>
           </TableHead>
           <TableBody>
             {bill.lines.map((line) => (
               <TableRow key={line.id}>
                 <TableCell>{line.description}</TableCell>
+                {!imported ? <TableCell>{line.account_code}</TableCell> : null}
                 <TableCell>{line.qty}</TableCell>
                 {!imported ? (
                   <TableCell>
@@ -496,6 +598,11 @@ function BillDetail({ id }: { id: string }) {
                 <TableCell>
                   {formatCurrencyAmount(line.amount_foreign, bill.currency)}
                 </TableCell>
+                {!imported ? (
+                  <TableCell>
+                    {line.vat_rate === null ? "No VAT" : formatCurrencyAmount(line.amount_vat, bill.currency)}
+                  </TableCell>
+                ) : null}
               </TableRow>
             ))}
           </TableBody>

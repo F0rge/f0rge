@@ -218,3 +218,85 @@ async def test_balance_sheet_balances_owner_equity_and_debit_liability(
     assert {line["code"]: Decimal(line["balance_zar"]) for line in body["liabilities"]} == {
         "2200": Decimal("-150.00")
     }
+
+
+async def _post_pair(
+    client: AsyncClient, accounts: dict, date: str, debit: str, credit: str, amount: str
+):
+    resp = await client.post(
+        "/api/v1/journals",
+        json={
+            "entry_date": date,
+            "status": "posted",
+            "lines": [
+                {"account_id": accounts[debit], "debit_zar": amount, "credit_zar": "0.00"},
+                {"account_id": accounts[credit], "debit_zar": "0.00", "credit_zar": amount},
+            ],
+        },
+    )
+    assert resp.status_code == 201, resp.text
+
+
+def _equity_identity(body: dict) -> None:
+    parts = (
+        sum(Decimal(line["balance_zar"]) for line in body["equity"])
+        + Decimal(body["profit_this_year_zar"])
+        + Decimal(body["profit_earlier_years_zar"])
+    )
+    assert parts == Decimal(body["equity_zar"])
+    assert Decimal(body["total_assets_zar"]) - Decimal(body["total_liabilities_zar"]) == parts
+
+
+async def test_balance_sheet_lists_equity_and_profit_by_financial_year(
+    owner_client: AsyncClient,
+) -> None:
+    accounts = {a["code"]: a["id"] for a in (await owner_client.get("/api/v1/accounts")).json()}
+    await _post_pair(owner_client, accounts, "2025-06-01", "1100", "3000", "1000.00")  # opening
+    await _post_pair(
+        owner_client, accounts, "2026-01-15", "1100", "4000", "500.00"
+    )  # FY 2025/26 sale
+    await _post_pair(
+        owner_client, accounts, "2026-02-10", "5000", "1100", "120.00"
+    )  # FY 2025/26 cost
+    await _post_pair(owner_client, accounts, "2026-04-01", "1100", "4000", "300.00")  # this year
+    await _post_pair(
+        owner_client, accounts, "2026-05-01", "5000", "2100", "50.00"
+    )  # this year, owed
+
+    body = (
+        await owner_client.get("/api/v1/reports/balance-sheet", params={"as_of": "2026-09-30"})
+    ).json()
+    assert body["financial_year_start"] == "2026-03-01"  # March, the default
+    assert [
+        (line["code"], line["type"], Decimal(line["balance_zar"])) for line in body["equity"]
+    ] == [("3000", "equity", Decimal("1000.00"))]
+    assert Decimal(body["profit_earlier_years_zar"]) == Decimal("380.00")
+    assert Decimal(body["profit_this_year_zar"]) == Decimal("250.00")
+    assert Decimal(body["equity_zar"]) == Decimal("1630.00")
+    _equity_identity(body)
+
+    # A team year starting in July moves the split; the totals stay the same.
+    assert (
+        await owner_client.patch("/api/v1/settings", json={"financial_year_start_month": 7})
+    ).status_code == 200
+    july = (
+        await owner_client.get("/api/v1/reports/balance-sheet", params={"as_of": "2026-09-30"})
+    ).json()
+    assert july["financial_year_start"] == "2026-07-01"
+    assert Decimal(july["profit_this_year_zar"]) == 0
+    assert Decimal(july["profit_earlier_years_zar"]) == Decimal("630.00")
+    _equity_identity(july)
+
+
+async def test_balance_sheet_shows_a_loss_as_negative_profit(owner_client: AsyncClient) -> None:
+    accounts = {a["code"]: a["id"] for a in (await owner_client.get("/api/v1/accounts")).json()}
+    await _post_pair(owner_client, accounts, "2026-03-05", "1100", "3000", "200.00")
+    await _post_pair(owner_client, accounts, "2026-04-05", "5000", "1100", "260.00")
+    body = (
+        await owner_client.get("/api/v1/reports/balance-sheet", params={"as_of": "2026-04-30"})
+    ).json()
+    assert Decimal(body["profit_this_year_zar"]) == Decimal("-260.00")
+    assert Decimal(body["profit_earlier_years_zar"]) == 0
+    assert Decimal(body["equity_zar"]) == Decimal("-60.00")
+    assert Decimal(body["total_assets_zar"]) == Decimal("-60.00")
+    _equity_identity(body)

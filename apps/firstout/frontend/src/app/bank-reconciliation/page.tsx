@@ -3,10 +3,13 @@
 import { formatDate } from "@/lib/dates";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { ErrorNotice } from "@/components/error-notice";
+import { GuardedDraftModal } from "@/components/guarded-draft-modal";
+import { ActionModal } from "@/components/action-modal";
 import { PageLoading } from "@/components/page-loading";
 import { createWorkspaceTable, type WorkspaceField } from "@/components/record-workspace";
 import {
   Button,
+  Checkbox,
   FileUploaderDropContainer,
   FileUploaderItem,
   InlineNotification,
@@ -22,40 +25,57 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   applyRule,
   canMutateBooks,
+  deleteBankImport,
+  formatFxGainLoss,
   formatZarAmount,
   getBankImport,
+  getBankStatementBalance,
   listAccountOptions,
   listBankImports,
   listBankMatchCandidates,
   listUnmatchedCounts,
   listUnmatchedLines,
   confirmAutoMatch,
+  createBankLineJournal,
   matchBankDocument,
   matchBankLine,
   previewAutoMatch,
   recodeLine,
+  setBankLineExclusion,
   splitBankLine,
+  unmatchBankLine,
   uploadBankImport,
+  updateBankStatementClosing,
   type AccountOption,
   type BankImport,
   type AutoMatchPreviewItem,
   type BankDocumentSuggestion,
   type BankImportLine,
   type BankImportSummary,
+  type BankStatementBalance,
+  type BankStatementClosing,
   type BankUnmatchedCount,
   type BankMatchCandidates,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
 import {
+  bankCodingAccounts,
   bankLineValue,
+  documentMatchPlan,
   exactDocumentSuggestion,
+  offersSplit,
+  foreignMatchQuote,
   isLineMatched,
   lineStatus,
   lineSuggestion,
+  splitLeftToAllocate,
   STATUS_KINDS,
+  unmatchDescription,
+  unmatchedQueueStatus,
 } from "./bank-lines";
 import { BankRulesModal } from "./bank-rules-modal";
+import { EMPTY_CLOSING, StatementBalance, StatementClosingFields } from "./bank-statement";
 
 function accountLabel(account: Pick<AccountOption, "code" | "name">): string {
   return `${account.code} ${account.name}`;
@@ -69,7 +89,11 @@ function LineActions({
   onMatchDocument,
   onSplit,
   onApply,
+  onCreateJournal,
   onRecode,
+  onUnmatch,
+  onToggleExclusion,
+  changingExclusion,
 }: {
   line: BankImportLine;
   canMutate: boolean;
@@ -78,12 +102,16 @@ function LineActions({
   onMatchDocument: (launcher: HTMLElement) => void;
   onSplit: () => void;
   onApply: () => void;
+  onCreateJournal: () => void;
   onRecode: () => void;
+  onUnmatch: (launcher: HTMLElement) => void;
+  onToggleExclusion: (launcher: HTMLElement) => void;
+  changingExclusion: boolean;
 }) {
   if (!canMutate) {
     return null;
   }
-  const unmatched = !isLineMatched(line);
+  const unmatched = !isLineMatched(line) && !line.excluded_at;
   const paymentNumber = line.suggested_payment_exact ? line.suggested_payment_number : null;
   const suggestion = exactDocumentSuggestion(line);
   return (
@@ -98,12 +126,12 @@ function LineActions({
           {matchingDocument ? "Matching…" : `Match to ${suggestion.document_number}`}
         </Button>
       ) : null}
-      {unmatched && (line.document_suggestions?.length ?? 0) > 1 ? (
+      {unmatched && offersSplit(line) ? (
         <Button kind="tertiary" size="sm" onClick={onSplit}>
           Split
         </Button>
       ) : null}
-      {unmatched && line.suggested_rule_id ? (
+      {unmatched && line.suggested_rule_id && !line.suggested_rule_blocked ? (
         <Button kind="tertiary" size="sm" onClick={onApply}>
           Apply rule
         </Button>
@@ -113,9 +141,30 @@ function LineActions({
           Match
         </Button>
       ) : null}
+      {unmatched ? (
+        <Button kind="ghost" size="sm" title="Post this line to one account, for a fee or interest" onClick={onCreateJournal}>
+          Create journal
+        </Button>
+      ) : null}
       {line.matched_journal_id && !line.matched_payment_id ? (
         <Button kind="ghost" size="sm" onClick={onRecode}>
           Recode
+        </Button>
+      ) : null}
+      {isLineMatched(line) ? (
+        <Button kind="danger--ghost" size="sm" onClick={(event) => onUnmatch(event.currentTarget)}>
+          Unmatch
+        </Button>
+      ) : null}
+      {!isLineMatched(line) ? (
+        <Button
+          kind="ghost"
+          size="sm"
+          title={line.excluded_at ? undefined : "Not a transaction of this account"}
+          disabled={changingExclusion}
+          onClick={(event) => onToggleExclusion(event.currentTarget)}
+        >
+          {line.excluded_at ? "Restore line" : "Exclude line"}
         </Button>
       ) : null}
     </Stack>
@@ -125,11 +174,15 @@ function LineActions({
 interface LineActionsContext {
   canMutate: boolean;
   matchingDocumentIds: ReadonlySet<string>;
+  changingExclusionId: string | null;
   onMatch: (line: BankImportLine) => void;
   onMatchDocument: (launcher: HTMLElement, line: BankImportLine) => void;
   onSplit: (line: BankImportLine) => void;
   onApply: (line: BankImportLine) => void;
+  onCreateJournal: (line: BankImportLine) => void;
   onRecode: (line: BankImportLine) => void;
+  onUnmatch: (launcher: HTMLElement, line: BankImportLine) => void;
+  onToggleExclusion: (launcher: HTMLElement, line: BankImportLine) => void;
 }
 
 const LINE_FIELDS: WorkspaceField[] = [
@@ -159,7 +212,11 @@ function renderLineActions(line: BankImportLine, context: LineActionsContext) {
       onMatchDocument={(launcher) => context.onMatchDocument(launcher, line)}
       onSplit={() => context.onSplit(line)}
       onApply={() => context.onApply(line)}
+      onCreateJournal={() => context.onCreateJournal(line)}
       onRecode={() => context.onRecode(line)}
+      onUnmatch={(launcher) => context.onUnmatch(launcher, line)}
+      changingExclusion={context.changingExclusionId === line.id}
+      onToggleExclusion={(launcher) => context.onToggleExclusion(launcher, line)}
     />
   );
 }
@@ -174,7 +231,6 @@ const UnmatchedTable = createWorkspaceTable<BankImportLine, LineActionsContext>(
   getRowId: (line) => line.id,
   getRowLabel: (line) => line.description,
   searchPlaceholder: "Search description, reference or suggestion",
-  empty: { title: "All lines matched", description: "No unmatched lines for this account." },
   getValue: bankLineValue,
   fields: [...LINE_FIELDS, { key: "suggestion", label: "Suggestion", type: "text" }],
   columns: [
@@ -183,6 +239,8 @@ const UnmatchedTable = createWorkspaceTable<BankImportLine, LineActionsContext>(
     { key: "actions", label: "", render: renderLineActions },
   ],
 });
+
+const EMPTY_LINES: BankImportLine[] = [];
 
 const ImportLinesTable = createWorkspaceTable<BankImportLine, LineActionsContext>({
   id: "lines",
@@ -218,19 +276,41 @@ export default function BankReconciliationPage() {
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
   const [accountId, setAccountId] = useState("");
   const [unmatchedCounts, setUnmatchedCounts] = useState<BankUnmatchedCount[]>([]);
-  const [unmatchedLines, setUnmatchedLines] = useState<BankImportLine[]>([]);
+  const [queue, setQueue] = useState<{ accountId: string; lines: BankImportLine[]; error: Error | null } | null>(null);
+  const [queueRetry, setQueueRetry] = useState(0);
+  const [listError, setListError] = useState<Error | null>(null);
   const [imports, setImports] = useState<BankImportSummary[]>([]);
   const [selectedImport, setSelectedImport] = useState<BankImport | null>(null);
   const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadClosing, setUploadClosing] = useState<BankStatementClosing>(EMPTY_CLOSING);
+  const uploadLauncher = useRef<HTMLButtonElement>(null);
+  const [editClosing, setEditClosing] = useState<BankStatementClosing | null>(null);
+  const [initialClosing, setInitialClosing] = useState<BankStatementClosing>(EMPTY_CLOSING);
+  const editClosingLauncher = useRef<HTMLButtonElement>(null);
+  const [statement, setStatement] = useState<{
+    accountId: string;
+    comparison: BankStatementBalance | null;
+    error: string | null;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [files, setFiles] = useState<File[]>([]);
+  const [changingExclusionId, setChangingExclusionId] = useState<string | null>(null);
   const [matchLine, setMatchLine] = useState<BankImportLine | null>(null);
   const [matchCandidates, setMatchCandidates] = useState<BankMatchCandidates | null>(null);
   const [candidateError, setCandidateError] = useState<string | null>(null);
+  const [suggestedMatch, setSuggestedMatch] = useState({ paymentId: "", documentId: "" });
   const [matchPaymentId, setMatchPaymentId] = useState("");
   const [matchJournalId, setMatchJournalId] = useState("");
+  const [matchDocumentId, setMatchDocumentId] = useState("");
+  const [settleInFull, setSettleInFull] = useState(false);
+  const [differenceAccountId, setDifferenceAccountId] = useState("");
+  const [foreignAmount, setForeignAmount] = useState("");
+  const [journalLine, setJournalLine] = useState<BankImportLine | null>(null);
+  const [journalAccountId, setJournalAccountId] = useState("");
+  const [journalMemo, setJournalMemo] = useState("");
+  const [postingJournal, setPostingJournal] = useState(false);
   const [matching, setMatching] = useState(false);
   const [matchingDocumentIds, setMatchingDocumentIds] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -263,12 +343,14 @@ export default function BankReconciliationPage() {
   );
 
   const recodeAccounts = useMemo(
-    () =>
-      accounts
-        .filter((account) => !account.is_archived && account.id !== accountId)
-        .sort((left, right) => left.code.localeCompare(right.code)),
+    () => bankCodingAccounts(accounts, accountId),
     [accounts, accountId],
   );
+
+  const accountQueue = queue?.accountId === accountId ? queue : null;
+  const unmatchedLines = accountQueue?.lines ?? EMPTY_LINES;
+  const queueError = listError ?? accountQueue?.error ?? null;
+  const queueLoading = !queueError && (loading || (Boolean(accountId) && !accountQueue));
 
   const unmatchedById = useMemo(
     () => new Map(unmatchedLines.map((line) => [line.id, line])),
@@ -283,7 +365,7 @@ export default function BankReconciliationPage() {
 
   const loadLists = useCallback(async () => {
     setLoading(true);
-    setError(null);
+    setListError(null);
     try {
       const [importList, accountList, counts] = await Promise.all([
         listBankImports(),
@@ -303,7 +385,7 @@ export default function BankReconciliationPage() {
         return banks[0]?.id ?? "";
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load bank imports.");
+      setListError(err instanceof Error ? err : new Error("Failed to load bank imports."));
     } finally {
       setLoading(false);
     }
@@ -321,7 +403,6 @@ export default function BankReconciliationPage() {
 
   useEffect(() => {
     if (!user || !accountId) {
-      setUnmatchedLines([]);
       setSelectedImport(null);
       return;
     }
@@ -329,11 +410,6 @@ export default function BankReconciliationPage() {
     setLoading(true);
     void (async () => {
       try {
-        const unmatched = await listUnmatchedLines(accountId);
-        if (cancelled) {
-          return;
-        }
-        setUnmatchedLines(unmatched);
         const filtered = imports.filter((entry) => entry.account_id === accountId);
         if (filtered.length === 0) {
           setSelectedImport(null);
@@ -352,7 +428,7 @@ export default function BankReconciliationPage() {
         setSelectedImport(detail);
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load unmatched lines.");
+          setError(err instanceof Error ? err.message : "Failed to load import.");
         }
       } finally {
         if (!cancelled) {
@@ -364,6 +440,42 @@ export default function BankReconciliationPage() {
       cancelled = true;
     };
   }, [user, accountId, imports, rememberImportLines]);
+
+  useEffect(() => {
+    if (!user || !accountId) return;
+    const controller = new AbortController();
+    void listUnmatchedLines(accountId, controller.signal)
+      .then((lines) => {
+        if (!controller.signal.aborted) setQueue({ accountId, lines, error: null });
+      })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) {
+          setQueue({
+            accountId, lines: EMPTY_LINES,
+            error: err instanceof Error ? err : new Error("Failed to load unmatched lines."),
+          });
+        }
+      });
+    return () => controller.abort();
+  }, [user, accountId, imports, queueRetry]);
+
+  useEffect(() => {
+    if (!user || !accountId) return;
+    const controller = new AbortController();
+    void getBankStatementBalance(accountId, controller.signal)
+      .then((comparison) => {
+        if (!controller.signal.aborted) setStatement({ accountId, comparison, error: null });
+      })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) {
+          setStatement({
+            accountId, comparison: null,
+            error: err instanceof Error ? err.message : "Could not load the statement balance.",
+          });
+        }
+      });
+    return () => controller.abort();
+  }, [user, accountId, imports]);
 
   const filteredImports = useMemo(
     () => imports.filter((entry) => entry.account_id === accountId),
@@ -380,7 +492,12 @@ export default function BankReconciliationPage() {
         const suggestion = candidates.payments.find(
           (payment) => payment.id === matchLine.suggested_payment_id,
         );
+        const top = matchLine.document_suggestions?.[0];
+        const document = suggestion ? undefined : candidates.documents?.find((item) => item.document_id === top?.document_id);
+        setSuggestedMatch({ paymentId: suggestion?.id ?? "", documentId: document?.document_id ?? "" });
         setMatchPaymentId(suggestion?.id ?? "");
+        setMatchDocumentId(document?.document_id ?? "");
+        setForeignAmount(document?.outstanding_foreign ?? "");
       })
       .catch((err: unknown) => {
         if (!controller.signal.aborted) {
@@ -392,12 +509,10 @@ export default function BankReconciliationPage() {
 
   const refreshAfterMutation = useCallback(
     async (importId: string | null) => {
-      const [unmatched, counts, importList] = await Promise.all([
-        accountId ? listUnmatchedLines(accountId) : Promise.resolve([]),
+      const [counts, importList] = await Promise.all([
         listUnmatchedCounts(),
         listBankImports(),
       ]);
-      setUnmatchedLines(unmatched);
       setUnmatchedCounts(counts);
       setImports(importList);
       if (importId) {
@@ -406,7 +521,7 @@ export default function BankReconciliationPage() {
         setSelectedImport(detail);
       }
     },
-    [accountId, rememberImportLines],
+    [rememberImportLines],
   );
 
   async function resolveImportId(lineId: string): Promise<string | null> {
@@ -428,27 +543,34 @@ export default function BankReconciliationPage() {
     return null;
   }
 
+  function closeUpload() {
+    setUploadOpen(false);
+    setFiles([]);
+    setUploadClosing(EMPTY_CLOSING);
+  }
+
   async function handleUpload() {
-    if (files.length === 0 || !accountId) {
-      return;
-    }
-    setUploading(true);
+    if (files.length === 0 || !accountId) return;
     setError(null);
     setSuccess(null);
-    try {
-      const result = await uploadBankImport(files[0], accountId);
-      rememberImportLines(result);
-      setSuccess(
-        `Imported ${result.line_count} lines from ${result.filename} into ${result.account_code} ${result.account_name}`,
-      );
-      setFiles([]);
-      setSelectedImport(result);
-      await loadLists();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed.");
-    } finally {
-      setUploading(false);
-    }
+    const result = await uploadBankImport(files[0], accountId, uploadClosing);
+    rememberImportLines(result);
+    const skipped = result.skipped_duplicate_count ?? 0;
+    setSuccess(
+      `Imported ${result.line_count} lines from ${result.filename} into ${result.account_code} ${result.account_name}.` +
+        (skipped === 1 ? " 1 line was already imported and was skipped." :
+          skipped > 1 ? ` ${skipped} lines were already imported and were skipped.` : ""),
+    );
+    closeUpload();
+    setSelectedImport(result);
+    await loadLists();
+  }
+
+  async function handleSaveClosing() {
+    if (!selectedImport || !editClosing) return;
+    await updateBankStatementClosing(selectedImport.id, editClosing);
+    setEditClosing(null);
+    await loadLists();
   }
 
   async function handleSelectImport(importId: string) {
@@ -459,6 +581,58 @@ export default function BankReconciliationPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load import.");
     }
+  }
+
+  function confirmDeleteImport(launcher: HTMLElement, entry: BankImport) {
+    confirm(launcher, {
+      heading: "Delete bank import?",
+      description: `Delete ${entry.filename} and its ${entry.line_count} bank lines from this account?`,
+      primaryText: "Delete import",
+      danger: true,
+      onSubmit: async () => {
+        await deleteBankImport(entry.id);
+        setSelectedImport(null);
+        setSuccess("Bank import deleted.");
+        await loadLists();
+        requestAnimationFrame(() => document.getElementById("bank-account-select")?.focus());
+      },
+    });
+  }
+
+  async function handleToggleExclusion(launcher: HTMLElement, line: BankImportLine) {
+    if (changingExclusionId) return;
+    const exclude = !line.excluded_at;
+    setChangingExclusionId(line.id);
+    setError(null);
+    setSuccess(null);
+    try {
+      await setBankLineExclusion(line.import_id, line.id, exclude);
+      setSuccess(exclude ? "Line excluded. Not a transaction of this account." : "Line restored.");
+      await refreshAfterMutation(selectedImport?.id ?? null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update line.");
+    } finally {
+      setChangingExclusionId(null);
+      requestAnimationFrame(() => {
+        const target = launcher.isConnected ? launcher : document.getElementById("import-select");
+        target?.focus();
+      });
+    }
+  }
+
+  function confirmUnmatch(launcher: HTMLElement, line: BankImportLine) {
+    confirm(launcher, {
+      heading: "Unmatch bank line?",
+      description: unmatchDescription(line),
+      primaryText: "Unmatch",
+      danger: true,
+      onSubmit: async () => {
+        await unmatchBankLine(line.import_id, line.id);
+        setError(null);
+        setSuccess(`Unmatched ${line.description}.`);
+        await refreshAfterMutation(line.import_id);
+      },
+    });
   }
 
   function openSplitModal(line: BankImportLine) {
@@ -592,20 +766,30 @@ export default function BankReconciliationPage() {
   }
 
   async function handleMatch() {
-    const hasPayment = Boolean(matchPaymentId);
-    const hasJournal = Boolean(matchJournalId);
-    if (!matchLine || hasPayment === hasJournal) {
+    if (!matchLine || !canMatch) {
       return;
     }
     setMatching(true);
     setError(null);
     try {
-      await matchBankLine(
-        matchLine.import_id,
-        matchLine.id,
-        hasPayment ? { payment_id: matchPaymentId } : { journal_id: matchJournalId },
-      );
-      setSuccess(hasPayment ? "Payment matched and reconciled." : "Journal matched.");
+      if (matchDocument) {
+        const target = matchDocument.kind === "invoice"
+          ? { invoice_id: matchDocument.document_id }
+          : { bill_id: matchDocument.document_id };
+        await matchBankDocument(matchLine.import_id, matchLine.id, {
+          ...target,
+          ...(needsDifferenceAccount ? { difference_account_id: differenceAccountId } : {}),
+          ...(fxQuote?.partial ? { foreign_amount: foreignAmount.trim() } : {}),
+        });
+        setSuccess(`Matched to ${matchDocument.document_number}.`);
+      } else {
+        await matchBankLine(
+          matchLine.import_id,
+          matchLine.id,
+          matchPaymentId ? { payment_id: matchPaymentId } : { journal_id: matchJournalId },
+        );
+        setSuccess(matchPaymentId ? "Payment matched and reconciled." : "Journal matched.");
+      }
       setMatchLine(null);
       await refreshAfterMutation(matchLine.import_id);
     } catch (err) {
@@ -619,9 +803,40 @@ export default function BankReconciliationPage() {
     setError(null);
     setMatchCandidates(null);
     setCandidateError(null);
+    setSuggestedMatch({ paymentId: "", documentId: "" });
     setMatchPaymentId("");
     setMatchJournalId("");
+    setMatchDocumentId("");
+    setSettleInFull(false);
+    setDifferenceAccountId("");
+    setForeignAmount("");
     setMatchLine(line);
+  }
+
+  function openJournalModal(line: BankImportLine) {
+    setError(null);
+    setJournalAccountId("");
+    setJournalMemo(line.description);
+    setJournalLine(line);
+  }
+
+  async function handleCreateJournal() {
+    if (!journalLine || !journalAccountId) return;
+    setPostingJournal(true);
+    setError(null);
+    try {
+      await createBankLineJournal(journalLine.import_id, journalLine.id, {
+        account_id: journalAccountId,
+        memo: journalMemo,
+      });
+      setSuccess("Journal posted and the line matched.");
+      setJournalLine(null);
+      await refreshAfterMutation(journalLine.import_id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not post the journal.");
+    } finally {
+      setPostingJournal(false);
+    }
   }
 
   async function openApplyModal(line: BankImportLine) {
@@ -693,16 +908,32 @@ export default function BankReconciliationPage() {
     }
   }
 
-  const canMatch = Boolean(matchPaymentId) !== Boolean(matchJournalId);
+  const matchDocument = matchCandidates?.documents?.find((document) => document.document_id === matchDocumentId) ?? null;
+  const matchPlan = matchLine && matchDocument ? documentMatchPlan(matchLine, matchDocument) : null;
+  const matchDirty = matchPaymentId !== suggestedMatch.paymentId || matchDocumentId !== suggestedMatch.documentId ||
+    !!matchJournalId || settleInFull || !!differenceAccountId ||
+    (matchPlan?.kind === "foreign" && foreignAmount !== (matchDocument?.outstanding_foreign ?? ""));
+  const needsDifferenceAccount = matchPlan?.kind === "over" || (matchPlan?.kind === "part" && settleInFull);
+  const fxQuote = matchLine && matchDocument && matchPlan?.kind === "foreign"
+    ? foreignMatchQuote(matchLine, matchDocument, foreignAmount)
+    : null;
+  const canMatch =
+    [matchPaymentId, matchJournalId, matchDocumentId].filter(Boolean).length === 1 &&
+    (!needsDifferenceAccount || Boolean(differenceAccountId)) &&
+    (matchPlan?.kind !== "foreign" || fxQuote !== null);
 
   const lineActions: LineActionsContext = {
     canMutate,
     matchingDocumentIds,
+    changingExclusionId,
     onMatch: openMatchModal,
     onMatchDocument: confirmMatchDocument,
     onSplit: openSplitModal,
     onApply: (line) => void openApplyModal(line),
+    onCreateJournal: openJournalModal,
     onRecode: (line) => void openRecodeModal(line),
+    onUnmatch: confirmUnmatch,
+    onToggleExclusion: (launcher, line) => void handleToggleExclusion(launcher, line),
   };
 
   return (
@@ -775,51 +1006,39 @@ export default function BankReconciliationPage() {
         </div>
       ) : null}
 
+      {statement?.accountId === accountId ? (
+        <StatementBalance comparison={statement.comparison} error={statement.error} />
+      ) : null}
+
       {canMutate ? (
-        <div>
-          <p className="cds--label">Upload bank CSV</p>
-          <p className="cds--helper-text">
-            SA bank CSV with Date, Description, and Amount (or Debit/Credit) columns. Posted to the
-            selected recon account.
-          </p>
-          <FileUploaderDropContainer
-            accept={[".csv", "text/csv"]}
-            labelText="Drag and drop a CSV here or click to upload"
-            multiple={false}
-            disabled={uploading || !accountId}
-            onAddFiles={(_, { addedFiles }) => setFiles(addedFiles)}
-          />
-          {files.map((file) => (
-            <FileUploaderItem
-              key={file.name}
-              name={file.name}
-              status="complete"
-              onDelete={() => setFiles([])}
-            />
-          ))}
-          {files.length > 0 ? (
-            <Button
-              kind="primary"
-              disabled={uploading || !accountId}
-              onClick={() => void handleUpload()}
-            >
-              {uploading ? "Uploading…" : "Import CSV"}
-            </Button>
-          ) : null}
-        </div>
+        <Button ref={uploadLauncher} disabled={!accountId} onClick={() => setUploadOpen(true)}>
+          Upload bank CSV
+        </Button>
       ) : null}
 
       <UnmatchedTable
-        // The whole page reloads on an account switch; a mutation refreshes the rows in place.
-        rows={loading ? undefined : unmatchedLines}
-        loading={loading}
+        {...unmatchedQueueStatus(
+          filteredImports.length > 0,
+          filteredImports.some((entry) => (entry.excluded_count ?? 0) > 0),
+          queueError,
+        )}
+        rows={queueLoading || queueError ? undefined : unmatchedLines}
+        loading={queueLoading}
+        onRetry={() => {
+          if (listError) {
+            void loadLists();
+          } else {
+            setQueue(null);
+            setQueueRetry((value) => value + 1);
+          }
+        }}
         context={lineActions}
         headerActions={
           canMutate ? (
             <Button
               kind="tertiary"
               size="sm"
-              disabled={loading || autoMatching || unmatchedLines.length === 0}
+              disabled={queueLoading || Boolean(queueError) || autoMatching || unmatchedLines.length === 0}
               onClick={() => void handlePreviewAutoMatch()}
             >
               {autoMatching ? "Checking…" : "Auto-match exact references"}
@@ -839,20 +1058,48 @@ export default function BankReconciliationPage() {
           lowContrast
         />
       ) : (
-        <Select
-          id="import-select"
-          labelText="Import"
-          value={selectedImport?.id ?? ""}
-          onChange={(event) => void handleSelectImport(event.target.value)}
-        >
-          {filteredImports.map((entry) => (
-            <SelectItem
-              key={entry.id}
-              value={entry.id}
-              text={`${entry.filename} (${entry.matched_count}/${entry.line_count} matched)`}
-            />
-          ))}
-        </Select>
+        <Stack gap={3}>
+          <Select
+            id="import-select"
+            labelText="Import"
+            value={selectedImport?.id ?? ""}
+            onChange={(event) => void handleSelectImport(event.target.value)}
+          >
+            {filteredImports.map((entry) => (
+              <SelectItem
+                key={entry.id}
+                value={entry.id}
+                text={`${entry.filename} (${entry.matched_count}/${entry.line_count} matched${entry.excluded_count ? `, ${entry.excluded_count} excluded` : ""})`}
+              />
+            ))}
+          </Select>
+          {canMutate && selectedImport?.account_id === accountId ? (
+            <Stack gap={3} orientation="horizontal">
+              <Button
+                ref={editClosingLauncher}
+                kind="tertiary"
+                size="sm"
+                onClick={() => {
+                  const closing = {
+                    closing_balance_zar: selectedImport.closing_balance_zar ?? null,
+                    closing_date: selectedImport.closing_date ?? null,
+                  };
+                  setInitialClosing(closing);
+                  setEditClosing(closing);
+                }}
+              >
+                Edit closing balance
+              </Button>
+              <Button
+                kind="danger--tertiary"
+                size="sm"
+                onClick={(event) => confirmDeleteImport(event.currentTarget, selectedImport)}
+              >
+                Delete import
+              </Button>
+            </Stack>
+          ) : null}
+        </Stack>
       )}
 
       {selectedImport || loading ? (
@@ -869,6 +1116,50 @@ export default function BankReconciliationPage() {
           }
         />
       ) : null}
+
+      <ActionModal
+        open={uploadOpen}
+        draftDirty={files.length > 0 || uploadClosing.closing_balance_zar !== null || uploadClosing.closing_date !== null}
+        heading="Upload bank CSV"
+        primaryText="Import CSV"
+        primaryDisabled={files.length === 0 || !accountId ||
+          (uploadClosing.closing_balance_zar === null) !== (uploadClosing.closing_date === null)}
+        launcherButtonRef={uploadLauncher}
+        onClose={closeUpload}
+        onSubmit={handleUpload}
+      >
+        <p>Use Date, Description, and Amount (or Debit and Credit) columns.</p>
+        <FileUploaderDropContainer
+          accept={[".csv", "text/csv"]}
+          labelText="Drag and drop a CSV here or click to upload"
+          multiple={false}
+          onAddFiles={(_, { addedFiles }) => setFiles(addedFiles)}
+        />
+        {files.map((file) => (
+          <FileUploaderItem
+            key={file.name}
+            name={file.name}
+            status="complete"
+            onDelete={() => setFiles([])}
+          />
+        ))}
+        <StatementClosingFields id="upload-closing" value={uploadClosing} onChange={setUploadClosing} />
+      </ActionModal>
+
+      <ActionModal
+        open={editClosing !== null}
+        draftDirty={editClosing !== null && (editClosing.closing_balance_zar !== initialClosing.closing_balance_zar ||
+          editClosing.closing_date !== initialClosing.closing_date)}
+        heading="Edit closing balance"
+        primaryText="Save closing balance"
+        primaryDisabled={!editClosing ||
+          (editClosing.closing_balance_zar === null) !== (editClosing.closing_date === null)}
+        launcherButtonRef={editClosingLauncher}
+        onClose={() => setEditClosing(null)}
+        onSubmit={handleSaveClosing}
+      >
+        <StatementClosingFields id="edit-closing" value={editClosing ?? EMPTY_CLOSING} onChange={setEditClosing} />
+      </ActionModal>
 
       <BankRulesModal
         open={rulesOpen}
@@ -916,7 +1207,7 @@ export default function BankReconciliationPage() {
         <Select
           id="recode-account-select"
           labelText="Target account"
-          helperText="Changes the non-bank side of the matched journal."
+          helperText="Changes the non-bank side of the matched journal. The change is recorded in Books history."
           value={recodeAccountId}
           onChange={(event) => setRecodeAccountId(event.target.value)}
         >
@@ -927,15 +1218,53 @@ export default function BankReconciliationPage() {
         </Select>
       </Modal>
 
-      <Modal
+      <GuardedDraftModal
+        open={journalLine !== null}
+        dirty={!!journalLine && (journalMemo !== journalLine.description || !!journalAccountId)}
+        busy={postingJournal}
+        modalHeading="Create journal"
+        primaryButtonText={postingJournal ? "Posting…" : "Post and match"}
+        secondaryButtonText="Cancel"
+        primaryButtonDisabled={!journalAccountId || postingJournal}
+        onRequestClose={() => setJournalLine(null)}
+        onRequestSubmit={() => void handleCreateJournal()}
+      >
+        <Stack gap={4}>
+          <p className="cds--type-body-01">
+            {journalLine
+              ? `Posts ${formatZarAmount(journalLine.amount_zar)} on ${formatDate(journalLine.transaction_date)} against one account and matches the line. For a bank fee, interest or anything with no invoice or bill.`
+              : null}
+          </p>
+          <Select
+            id="journal-account-select"
+            labelText="Account"
+            value={journalAccountId}
+            onChange={(event) => setJournalAccountId(event.target.value)}
+          >
+            <SelectItem value="" text="Select account" />
+            {recodeAccounts.map((account) => (
+              <SelectItem key={account.id} value={account.id} text={accountLabel(account)} />
+            ))}
+          </Select>
+          <TextInput
+            id="journal-memo"
+            labelText="Memo"
+            maxLength={512}
+            value={journalMemo}
+            onChange={(event) => setJournalMemo(event.target.value)}
+          />
+        </Stack>
+      </GuardedDraftModal>
+
+      <GuardedDraftModal
         open={matchLine !== null}
+        dirty={matchDirty}
+        busy={matching}
         modalHeading="Match line"
         primaryButtonText={matching ? "Matching…" : "Match"}
         secondaryButtonText="Cancel"
         primaryButtonDisabled={!matchCandidates || !canMatch || matching}
-        onRequestClose={() => {
-          if (!matching) setMatchLine(null);
-        }}
+        onRequestClose={() => setMatchLine(null)}
         onRequestSubmit={() => void handleMatch()}
       >
         {candidateError ? (
@@ -947,8 +1276,9 @@ export default function BankReconciliationPage() {
           />
         ) : !matchCandidates ? (
           <PageLoading kind="status" label="Finding matches…" />
-        ) : matchCandidates.payments.length === 0 && matchCandidates.journals.length === 0 ? (
-          <p>No eligible payments or journals for this bank line.</p>
+        ) : matchCandidates.payments.length === 0 && matchCandidates.journals.length === 0 &&
+          (matchCandidates.documents?.length ?? 0) === 0 ? (
+          <p>No payments, journals or open documents for this bank line. Use Create journal for a fee or interest.</p>
         ) : (
           <Stack gap={4}>
             <Select
@@ -959,7 +1289,10 @@ export default function BankReconciliationPage() {
               onChange={(event) => {
                 const value = event.target.value;
                 setMatchPaymentId(value);
-                if (value) setMatchJournalId("");
+                if (value) {
+                  setMatchJournalId("");
+                  setMatchDocumentId("");
+                }
               }}
             >
               <SelectItem
@@ -982,7 +1315,10 @@ export default function BankReconciliationPage() {
               onChange={(event) => {
                 const value = event.target.value;
                 setMatchJournalId(value);
-                if (value) setMatchPaymentId("");
+                if (value) {
+                  setMatchPaymentId("");
+                  setMatchDocumentId("");
+                }
               }}
             >
               <SelectItem
@@ -997,12 +1333,107 @@ export default function BankReconciliationPage() {
                 />
               ))}
             </Select>
+            <Select
+              id="document-select"
+              labelText={matchLine && Number(matchLine.amount_zar) < 0 ? "Bill" : "Invoice"}
+              helperText="Records a payment against the document and reconciles this line."
+              value={matchDocumentId}
+              disabled={matching || (matchCandidates.documents?.length ?? 0) === 0}
+              onChange={(event) => {
+                const value = event.target.value;
+                setMatchDocumentId(value);
+                setSettleInFull(false);
+                setDifferenceAccountId("");
+                setForeignAmount(
+                  matchCandidates.documents?.find((document) => document.document_id === value)?.outstanding_foreign ?? "",
+                );
+                if (value) {
+                  setMatchPaymentId("");
+                  setMatchJournalId("");
+                }
+              }}
+            >
+              <SelectItem
+                value=""
+                text={matchCandidates.documents?.length ? "Select document" : "No open documents"}
+              />
+              {(matchCandidates.documents ?? []).map((document) => (
+                <SelectItem
+                  key={document.document_id}
+                  value={document.document_id}
+                  text={`${document.document_number} · ${document.contact_name} · owing ${formatZarAmount(document.outstanding_zar)}`}
+                />
+              ))}
+            </Select>
+            {matchLine && matchDocument && matchPlan ? (
+              <Stack gap={3}>
+                {matchPlan.kind === "exact" ? (
+                  <p className="cds--helper-text">Settles {matchDocument.document_number} in full.</p>
+                ) : matchPlan.kind === "part" ? (
+                  <>
+                    <p className="cds--helper-text">
+                      Part-payment of {formatZarAmount(matchLine.amount_zar.replace(/^-/, ""))}.{" "}
+                      {formatZarAmount(matchPlan.remaining)} stays owing on {matchDocument.document_number}.
+                    </p>
+                    <Checkbox
+                      id="settle-in-full"
+                      labelText={`Settle ${matchDocument.document_number} in full and post the ${formatZarAmount(matchPlan.remaining)} difference to an account`}
+                      checked={settleInFull}
+                      onChange={(_, { checked }) => setSettleInFull(checked)}
+                    />
+                  </>
+                ) : matchPlan.kind === "over" ? (
+                  <p className="cds--helper-text">
+                    The bank line is {formatZarAmount(matchPlan.difference)} more than {matchDocument.document_number} owes.
+                    Post the difference to an account, or use Split to pay several documents.
+                  </p>
+                ) : (
+                  <>
+                    <TextInput
+                      id="foreign-amount"
+                      labelText={`${matchDocument.currency} this line pays`}
+                      helperText={`${matchDocument.currency} ${matchDocument.outstanding_foreign ?? ""} still owing. Lower it for a part-payment.`}
+                      value={foreignAmount}
+                      invalid={fxQuote === null}
+                      invalidText={`Enter an amount above 0 and at most ${matchDocument.outstanding_foreign ?? ""}.`}
+                      onChange={(event) => setForeignAmount(event.target.value)}
+                    />
+                    {fxQuote ? (
+                      <dl className="cds--type-body-01">
+                        <dt className="cds--label">Bill rate</dt>
+                        <dd>R {fxQuote.billRate} per {matchDocument.currency}</dd>
+                        <dt className="cds--label">Rate on the statement</dt>
+                        <dd>R {fxQuote.statementRate} per {matchDocument.currency}</dd>
+                        <dt className="cds--label">Exchange {fxQuote.partial ? "gain or loss (estimate)" : "gain or loss"}</dt>
+                        <dd>{formatFxGainLoss(fxQuote.gainLoss)}, posted to 6100 Foreign exchange</dd>
+                      </dl>
+                    ) : null}
+                  </>
+                )}
+                {needsDifferenceAccount ? (
+                  <Select
+                    id="difference-account-select"
+                    labelText="Difference account"
+                    helperText="For example bank charges. Posted in the same entry as the payment."
+                    value={differenceAccountId}
+                    onChange={(event) => setDifferenceAccountId(event.target.value)}
+                  >
+                    <SelectItem value="" text="Select account" />
+                    {recodeAccounts.map((account) => (
+                      <SelectItem key={account.id} value={account.id} text={accountLabel(account)} />
+                    ))}
+                  </Select>
+                ) : null}
+              </Stack>
+            ) : null}
           </Stack>
         )}
-      </Modal>
+      </GuardedDraftModal>
 
-      <Modal
+      <GuardedDraftModal
         open={splitLineRow !== null}
+        dirty={Object.values(splitAmounts).some(Boolean)}
+        busy={splitting}
         modalHeading={splitLineRow ? `Split ${formatZarAmount(splitLineRow.amount_zar)}` : "Split"}
         primaryButtonText={splitting ? "Splitting…" : "Split and reconcile"}
         secondaryButtonText="Cancel"
@@ -1013,6 +1444,9 @@ export default function BankReconciliationPage() {
         <Stack gap={4}>
           <p className="cds--helper-text">
             Amounts must add up to the bank line. Leave a document blank to leave it out.
+            {splitLineRow
+              ? ` Left to allocate: ${formatZarAmount(splitLeftToAllocate(splitLineRow, Object.values(splitAmounts)))}.`
+              : ""}
           </p>
           {(splitLineRow?.document_suggestions ?? []).map((suggestion) => (
             <TextInput
@@ -1029,7 +1463,7 @@ export default function BankReconciliationPage() {
             />
           ))}
         </Stack>
-      </Modal>
+      </GuardedDraftModal>
 
       <Modal
         open={autoPreview !== null && autoPreview.length > 0}

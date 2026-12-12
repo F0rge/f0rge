@@ -5,21 +5,27 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import Numeric, String, any_, case, cast, func, or_, select
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.bill import Bill
 from app.models.customer import Customer
-from app.models.payment import Payment, PaymentDirection
+from app.models.payment import Payment, PaymentAllocation, PaymentDirection
 from app.models.supplier import Supplier
 from app.models.tax_invoice import TaxInvoice
 from f0rge_db.crud import BaseCRUD
+from f0rge_db.organisation import current_tenant_id
 
 # Party and document number are shown with every payment.
 _DOCUMENTS = (
     selectinload(Payment.invoice).selectinload(TaxInvoice.customer),
     selectinload(Payment.bill).selectinload(Bill.supplier),
+    selectinload(Payment.customer),
+    selectinload(Payment.supplier),
+    selectinload(Payment.allocations).selectinload(PaymentAllocation.invoice),
+    selectinload(Payment.allocations).selectinload(PaymentAllocation.bill),
 )
 
 
@@ -30,16 +36,42 @@ class PaymentCRUD(BaseCRUD):
     async def get_by_id(
         self, payment_id: uuid.UUID, *, for_update: bool = False
     ) -> Optional[Payment]:
-        stmt = select(Payment).options(*_DOCUMENTS).where(Payment.id == payment_id)
+        stmt = (
+            select(Payment)
+            .options(*_DOCUMENTS)
+            .where(Payment.id == payment_id)
+            .execution_options(populate_existing=True)
+        )
         if for_update:
-            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+            stmt = stmt.with_for_update()
         return (await self.db.execute(stmt)).scalar_one_or_none()
 
-    async def list_all(self) -> list[Payment]:
-        result = await self.db.execute(
-            select(Payment).options(*_DOCUMENTS).order_by(Payment.payment_number)
+    async def bank_suggestion_candidates(self, amounts: set[Decimal]) -> list[Payment]:
+        if not amounts:
+            return []
+        result = await self.db.scalars(
+            select(Payment)
+            .options(*_DOCUMENTS)
+            .where(
+                Payment.team_id == current_tenant_id(),
+                Payment.voided_at.is_(None),
+                Payment.is_reconciled.is_(False),
+                Payment.amount_zar == any_(cast(list(amounts), ARRAY(Numeric))),
+            )
         )
-        return list(result.scalars().all())
+        return list(result.all())
+
+    async def bank_referenced_numbers(self, tokens: set[str]) -> list[str]:
+        if not tokens:
+            return []
+        result = await self.db.scalars(
+            select(Payment.payment_number).where(
+                Payment.team_id == current_tenant_id(),
+                func.upper(func.btrim(Payment.payment_number))
+                == any_(cast(list(tokens), ARRAY(String))),
+            )
+        )
+        return list(result.all())
 
     async def list_by_ids(self, payment_ids: list[uuid.UUID]) -> list[Payment]:
         result = await self.db.execute(
@@ -78,42 +110,46 @@ class PaymentCRUD(BaseCRUD):
         q: Optional[str] = None,
         invoice_id: Optional[uuid.UUID] = None,
         bill_id: Optional[uuid.UUID] = None,
+        customer_id: Optional[uuid.UUID] = None,
     ) -> tuple[list[Payment], int]:
         filters = []
         if invoice_id is not None:
-            filters.append(Payment.invoice_id == invoice_id)
+            filters.append(
+                or_(
+                    Payment.invoice_id == invoice_id,
+                    Payment.allocations.any(
+                        (PaymentAllocation.invoice_id == invoice_id)
+                        & PaymentAllocation.reversed_at.is_(None)
+                    ),
+                )
+            )
         if bill_id is not None:
-            filters.append(Payment.bill_id == bill_id)
+            filters.append(
+                or_(
+                    Payment.bill_id == bill_id,
+                    Payment.allocations.any(PaymentAllocation.bill_id == bill_id),
+                )
+            )
+        if customer_id is not None:
+            filters.append(
+                or_(
+                    Payment.customer_id == customer_id,
+                    Payment.invoice.has(TaxInvoice.customer_id == customer_id),
+                )
+            )
         if q:
             pattern = f"%{q}%"
             filters.append(
                 or_(
                     Payment.payment_number.ilike(pattern),
-                    Customer.name.ilike(pattern),
-                    Supplier.name.ilike(pattern),
+                    Payment.customer.has(Customer.name.ilike(pattern)),
+                    Payment.supplier.has(Supplier.name.ilike(pattern)),
+                    Payment.invoice.has(TaxInvoice.customer.has(Customer.name.ilike(pattern))),
+                    Payment.bill.has(Bill.supplier.has(Supplier.name.ilike(pattern))),
                 )
             )
-        count_stmt = (
-            select(func.count(Payment.id))
-            .select_from(Payment)
-            .outerjoin(TaxInvoice, Payment.invoice_id == TaxInvoice.id)
-            .outerjoin(Customer, TaxInvoice.customer_id == Customer.id)
-            .outerjoin(Bill, Payment.bill_id == Bill.id)
-            .outerjoin(Supplier, Bill.supplier_id == Supplier.id)
-        )
-        if filters:
-            count_stmt = count_stmt.where(*filters)
-        total = await self.db.scalar(count_stmt) or 0
-
-        stmt = select(Payment).options(*_DOCUMENTS)
-        if q or invoice_id is not None or bill_id is not None:
-            stmt = (
-                stmt.outerjoin(TaxInvoice, Payment.invoice_id == TaxInvoice.id)
-                .outerjoin(Customer, TaxInvoice.customer_id == Customer.id)
-                .outerjoin(Bill, Payment.bill_id == Bill.id)
-                .outerjoin(Supplier, Bill.supplier_id == Supplier.id)
-                .where(*filters)
-            )
+        total = await self.db.scalar(select(func.count(Payment.id)).where(*filters)) or 0
+        stmt = select(Payment).options(*_DOCUMENTS).where(*filters)
         stmt = (
             stmt.order_by(Payment.paid_on.desc(), Payment.payment_number.desc())
             .limit(limit)

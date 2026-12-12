@@ -37,7 +37,7 @@ describe("application breadcrumbs", () => {
 
   it("follows the Reports section", () => {
     expect(breadcrumbsForPath("/reports", "section=sales")).toEqual([{ label: "Reports" }, { label: "Sales" }]);
-    expect(breadcrumbsForPath("/reports", new URLSearchParams("section=books&tab=journals"))).toEqual([{ label: "Reports" }, { label: "Books" }]);
+    expect(breadcrumbsForPath("/statements", new URLSearchParams("tab=journals"))).toEqual([{ label: "Books" }, { label: "Statements" }]);
     expect(breadcrumbsForPath("/reports", "section=nope")).toEqual([]);
   });
 

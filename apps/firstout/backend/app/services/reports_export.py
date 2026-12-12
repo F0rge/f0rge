@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import csv
 import io
 from typing import Optional
 
@@ -17,11 +16,12 @@ from app.schemas.reports_stock import (
     SalesVatReport,
     StockValuationReport,
 )
+from app.services.csv_export import csv_writer
 
 
 def build_stock_valuation_csv(report: StockValuationReport) -> bytes:
     buffer = io.StringIO()
-    writer = csv.writer(buffer)
+    writer = csv_writer(buffer)
     writer.writerow(
         [
             "location_id",
@@ -55,7 +55,7 @@ def build_stock_valuation_csv(report: StockValuationReport) -> bytes:
 
 def build_aged_stock_csv(report: AgedStockReport) -> bytes:
     buffer = io.StringIO()
-    writer = csv.writer(buffer)
+    writer = csv_writer(buffer)
     writer.writerow(
         [
             "bucket",
@@ -92,7 +92,7 @@ def build_aged_stock_csv(report: AgedStockReport) -> bytes:
 
 def build_sku_criticality_csv(report: SkuCriticalityReport) -> bytes:
     buffer = io.StringIO()
-    writer = csv.writer(buffer)
+    writer = csv_writer(buffer)
     writer.writerow(["from", report.from_date.isoformat(), "to", report.to_date.isoformat()])
     writer.writerow(
         [
@@ -162,7 +162,7 @@ def build_sku_criticality_csv(report: SkuCriticalityReport) -> bytes:
 
 def build_sales_by_sku_csv(report: SalesBySkuReport) -> bytes:
     buffer = io.StringIO()
-    writer = csv.writer(buffer)
+    writer = csv_writer(buffer)
     writer.writerow(["from", report.from_date.isoformat(), "to", report.to_date.isoformat()])
     writer.writerow(["sku_id", "our_ref", "name", "qty", "ex_vat_zar", "inc_vat_zar"])
     for line in report.lines:
@@ -193,7 +193,7 @@ def _optional_days(value: Optional[float]) -> str:
 
 def build_supplier_lead_times_csv(report: SupplierLeadTimesReport) -> bytes:
     buffer = io.StringIO()
-    writer = csv.writer(buffer)
+    writer = csv_writer(buffer)
     writer.writerow(
         [
             "supplier_id",
@@ -222,7 +222,7 @@ def build_supplier_lead_times_csv(report: SupplierLeadTimesReport) -> bytes:
 
 def build_sku_lead_times_csv(report: SkuLeadTimesReport) -> bytes:
     buffer = io.StringIO()
-    writer = csv.writer(buffer)
+    writer = csv_writer(buffer)
     writer.writerow(
         [
             "sku_id",
@@ -255,7 +255,7 @@ def build_sku_lead_times_csv(report: SkuLeadTimesReport) -> bytes:
 
 def build_sales_vat_csv(report: SalesVatReport) -> bytes:
     buffer = io.StringIO()
-    writer = csv.writer(buffer)
+    writer = csv_writer(buffer)
     writer.writerow(["from", report.from_date.isoformat(), "to", report.to_date.isoformat()])
     writer.writerow(["field", "value"])
     writer.writerow(["invoice_count", report.invoice_count])
@@ -268,7 +268,7 @@ def build_sales_vat_csv(report: SalesVatReport) -> bytes:
 
 def build_trial_balance_csv(report: TrialBalanceReport) -> bytes:
     buffer = io.StringIO()
-    writer = csv.writer(buffer)
+    writer = csv_writer(buffer)
     writer.writerow(["as_of", report.as_of.isoformat()])
     writer.writerow(["code", "name", "debit_zar", "credit_zar"])
     for line in report.lines:
@@ -288,7 +288,7 @@ def build_trial_balance_csv(report: TrialBalanceReport) -> bytes:
 
 def build_journals_csv(report: JournalReport) -> bytes:
     buffer = io.StringIO()
-    writer = csv.writer(buffer)
+    writer = csv_writer(buffer)
     writer.writerow(["from", report.from_date.isoformat(), "to", report.to_date.isoformat()])
     writer.writerow(
         [
@@ -325,7 +325,7 @@ def build_journals_csv(report: JournalReport) -> bytes:
 
 def build_cash_summary_csv(report: CashSummaryReport) -> bytes:
     buffer = io.StringIO()
-    writer = csv.writer(buffer)
+    writer = csv_writer(buffer)
     writer.writerow(["from", report.from_date.isoformat(), "to", report.to_date.isoformat()])
     writer.writerow(["code", "name", "cash_in_zar", "cash_out_zar", "net_zar"])
     for account in report.accounts:

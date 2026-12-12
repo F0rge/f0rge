@@ -14,6 +14,7 @@ import {
   type SalesBySkuLine,
   type StockValuationLine,
 } from "@/lib/api";
+import { booksHref } from "@/lib/books-period";
 import { formatDate } from "@/lib/dates";
 import { formatInvoiceBalance } from "@/lib/payment-status";
 import { rowOptions } from "@/lib/record-workspace";
@@ -32,7 +33,7 @@ const AGED_BUCKET_LABELS: Record<string, string> = {
 
 /** Aged receivables or payables: one row per open document, oldest first. */
 function agedTable(id: string, title: string, plural: string, singular: string, formatBalance: (amount: string) => string) {
-  return createWorkspaceTable<AgedLine, readonly AgedLine[] | undefined>({
+  return createWorkspaceTable<AgedLine & { accountHref?: string }, readonly AgedLine[] | undefined>({
     id,
     title,
     plural,
@@ -53,13 +54,13 @@ function agedTable(id: string, title: string, plural: string, singular: string, 
       { key: "balance_zar", label: "Balance", type: "number" },
     ],
     columns: [
-      { key: "document_number", label: "Document", sortable: true, render: (row) => row.document_number },
+      { key: "document_number", label: "Document", sortable: true, render: (row) => <a href={(id==="aged-ar"?"/invoices/":"/bills/")+row.document_id}>{row.document_number}</a> },
       { key: "contact_name", label: "Contact", sortable: true, render: (row) => row.contact_name },
       { key: "issue_date", label: "Issue date", sortable: true, render: (row) => formatDate(row.issue_date) },
       { key: "days_outstanding", label: "Days", numeric: true, sortable: true, render: (row) => row.days_outstanding },
       // Not sortable: slugs sort as text (90+ before current); Days sorts in bucket order.
       { key: "bucket", label: "Bucket", render: (row) => AGED_BUCKET_LABELS[row.bucket] ?? row.bucket },
-      { key: "balance_zar", label: "Balance", numeric: true, sortable: true, render: (row) => formatBalance(row.balance_zar) },
+      { key: "balance_zar", label: "Balance", numeric: true, sortable: true, render: (row) => row.accountHref ? <a href={row.accountHref}>{formatBalance(row.balance_zar)}</a> : formatBalance(row.balance_zar) },
     ],
   });
 }
@@ -181,13 +182,15 @@ const JOURNAL_STATUS_LABELS: Record<JournalStatus, string> = { draft: "Draft", p
 /** One journal line with its entry; `key` is its place in the report. */
 export interface JournalReportRow extends Omit<JournalReportEntry, "lines">, JournalReportLine {
   key: string;
+  accountHref?: string;
 }
 /** The report's entries as one row per line. Lines have no id, and one account can repeat in an entry. */
-export function journalReportRows(report: JournalReport): JournalReportRow[] {
+export function journalReportRows(report: JournalReport, search?: string): JournalReportRow[] {
   return report.entries.flatMap(({ lines, ...entry }, entryIndex) =>
     lines.map((line, lineIndex) => ({
       ...entry,
       ...line,
+      ...(search!==undefined?{accountHref:booksHref("/ledger?account="+encodeURIComponent(line.account_code),new URLSearchParams(search))}:{}),
       // Zero-padded so rows on one date keep the report's order (ties sort by id as text).
       key: `${String(entryIndex).padStart(6, "0")}.${String(lineIndex).padStart(4, "0")}`,
     })),
@@ -234,9 +237,9 @@ export const JournalsReportTable = createWorkspaceTable<JournalReportRow, readon
     { key: "source", label: "Source", sortable: true, render: (row) => row.source ?? "" },
     { key: "memo", label: "Memo", render: (row) => row.memo ?? "" },
     { key: "status", label: "Status", sortable: true, render: (row) => JOURNAL_STATUS_LABELS[row.status] },
-    { key: "account_code", label: "Account", sortable: true, render: (row) => row.account_code },
+    { key: "account_code", label: "Account", sortable: true, render: (row) => row.accountHref?<a href={row.accountHref}>{row.account_code}</a>:row.account_code },
     { key: "account_name", label: "Name", sortable: true, render: (row) => row.account_name },
-    { key: "debit_zar", label: "Debit", numeric: true, sortable: true, render: (row) => formatZarAmount(row.debit_zar) },
-    { key: "credit_zar", label: "Credit", numeric: true, sortable: true, render: (row) => formatZarAmount(row.credit_zar) },
+    { key: "debit_zar", label: "Debit", numeric: true, sortable: true, render: (row) => row.accountHref?<a href={row.accountHref}>{formatZarAmount(row.debit_zar)}</a>:formatZarAmount(row.debit_zar) },
+    { key: "credit_zar", label: "Credit", numeric: true, sortable: true, render: (row) => row.accountHref?<a href={row.accountHref}>{formatZarAmount(row.credit_zar)}</a>:formatZarAmount(row.credit_zar) },
   ],
 });

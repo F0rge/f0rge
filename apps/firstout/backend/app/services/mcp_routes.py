@@ -25,16 +25,16 @@ from app.services.mcp_action_types import Action, Arguments, RouteCall
 # API tag -> sidebar tab. A tag whose routes belong to several tabs maps the first path
 # segment after /api/v1 instead. A tag missing here is never offered through MCP.
 TABS: dict[str, str | dict[str, str]] = {
-    "accounts": "Books / Chart of accounts",
+    "accounts": "Books / Ledger",
     "adjustments": "Stock / Adjustments",
     "audit": "Admin / Audit log",
     "bank-imports": "Books / Bank reconciliation",
     "bank-rules": "Books / Bank reconciliation",
     "bills": "Books / Bills",
-    "books-events": "Books / Journals",
-    "books-periods": "Books / Books periods",
+    "books-events": "Books / Ledger",
+    "books-periods": "Books / VAT and periods",
     "categories": "Admin / Categories",
-    "category-maps": "Books / Chart of accounts",
+    "category-maps": "Books / Ledger",
     "cost-audit": "Catalogue / Catalogue",
     "credit-notes": "Books / Credit notes",
     "customers": "Sales / Customers",
@@ -44,8 +44,8 @@ TABS: dict[str, str | dict[str, str]] = {
     "imports": "Stock / Import",
     "inventory": "Stock / Stock by bin",
     "invoices": "Books / Invoices",
-    "journal-imports": "Books / Journals",
-    "journals": "Books / Journals",
+    "journal-imports": "Books / Ledger",
+    "journals": "Books / Ledger",
     "laybys": "Sales / Laybys",
     "locations": "Catalogue / Locations",
     "materials": "Admin / Materials",
@@ -65,7 +65,7 @@ TABS: dict[str, str | dict[str, str]] = {
     },
     "reorder": "Stock / Reorder",
     "repeating-invoices": "Books / Repeating invoices",
-    "reports": "Books / Reports",
+    "reports": "Books / Statements",
     "returns": "Sales / Returns",
     "sales-orders": "Sales / Orders",
     "sales-staff": "Admin / Sales staff",
@@ -76,7 +76,7 @@ TABS: dict[str, str | dict[str, str]] = {
     "suppliers": "Catalogue / Suppliers",
     "till": "Till",
     "transfers": "Warehouse / Transfers",
-    "vat201": "Books / VAT201",
+    "vat201": "Books / VAT and periods",
 }
 
 # API tag -> why MCP leaves it out.
@@ -142,6 +142,10 @@ def _fields(route: RouteContext, kind: str) -> list[Any]:
 
 
 def _tab(route: RouteContext) -> str | None:
+    if route.name == "books_ledger":
+        return "Books / Overview"
+    if route.name in {"books_pre_lock", "vat_period_sources", "vat201_draft"}:
+        return "Books / VAT and periods"
     tab = TABS.get(route.tags[0]) if len(route.tags) == 1 else None
     if isinstance(tab, dict):
         return tab.get(route.path.removeprefix(_PREFIX).split("/")[0])

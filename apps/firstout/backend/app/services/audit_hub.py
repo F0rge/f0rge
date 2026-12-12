@@ -48,15 +48,24 @@ class AuditHubService:
                 BooksEvent.created_at.label("at"),
                 literal("books").label("source"),
                 actor,
-                func.concat(BooksEvent.action, " ", BooksEvent.document_type).label("summary"),
-                func.concat(
-                    "/",
-                    BooksEvent.document_type,
-                    case(
-                        (BooksEvent.document_type.in_(["payment", "journal"]), "s?record="),
-                        else_="s/",
+                case(
+                    (
+                        BooksEvent.document_type == "bank_import",
+                        func.coalesce(BooksEvent.note, "Updated bank import"),
                     ),
-                    BooksEvent.document_id,
+                    else_=func.concat(BooksEvent.action, " ", BooksEvent.document_type),
+                ).label("summary"),
+                case(
+                    (BooksEvent.document_type == "bank_import", "/bank-reconciliation"),
+                    else_=func.concat(
+                        "/",
+                        BooksEvent.document_type,
+                        case(
+                            (BooksEvent.document_type.in_(["payment", "journal"]), "s?record="),
+                            else_="s/",
+                        ),
+                        BooksEvent.document_id,
+                    ),
                 ).label("href"),
                 *extra_columns,
                 cast(BooksEvent.document_id, String).label("record_id"),
@@ -99,7 +108,7 @@ class AuditHubService:
                 ),
                 (
                     (event.action_name == "journals_create_draft") & document_id.is_not(None),
-                    func.concat("/journals?record=", document_id),
+                    func.concat("/ledger?record=", document_id),
                 ),
             )
             action_label = case(

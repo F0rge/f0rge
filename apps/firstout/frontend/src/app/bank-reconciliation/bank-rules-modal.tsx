@@ -3,7 +3,6 @@
 import {
   Button,
   InlineNotification,
-  Modal,
   Select,
   SelectItem,
   Stack,
@@ -13,8 +12,10 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  Tag,
   TextInput,
 } from "@carbon/react";
+import { GuardedDraftModal } from "@/components/guarded-draft-modal";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
@@ -24,6 +25,8 @@ import {
   type AccountOption,
   type BankRule,
 } from "@/lib/api";
+
+import { bankCodingAccounts, CONTROL_ACCOUNT_CODES } from "./bank-lines";
 
 function accountLabel(account: Pick<AccountOption, "code" | "name">): string {
   return `${account.code} ${account.name}`;
@@ -53,10 +56,7 @@ export function BankRulesModal({
   const [error, setError] = useState<string | null>(null);
 
   const targetAccounts = useMemo(
-    () =>
-      accounts
-        .filter((account) => !account.is_archived && account.id !== bankAccountId)
-        .sort((left, right) => left.code.localeCompare(right.code)),
+    () => bankCodingAccounts(accounts, bankAccountId),
     [accounts, bankAccountId],
   );
 
@@ -98,6 +98,7 @@ export function BankRulesModal({
         target_account_id: targetAccountId,
       });
       setPattern("");
+      setTargetAccountId("");
       await loadRules();
       onChanged();
     } catch (err) {
@@ -122,12 +123,18 @@ export function BankRulesModal({
   }
 
   return (
-    <Modal
+    <GuardedDraftModal
       open={open}
+      dirty={canMutate && (!!pattern || !!targetAccountId)}
+      busy={busy}
       size="md"
       modalHeading="Bank rules"
       passiveModal
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        setPattern("");
+        setTargetAccountId("");
+        onClose();
+      }}
     >
       <Stack gap={4}>
         <p className="cds--helper-text">
@@ -195,7 +202,14 @@ export function BankRulesModal({
                 return (
                   <TableRow key={rule.id}>
                     <TableCell>{rule.pattern}</TableCell>
-                    <TableCell>{target ? accountLabel(target) : rule.target_account_id}</TableCell>
+                    <TableCell>
+                      {target ? accountLabel(target) : rule.target_account_id}
+                      {target && CONTROL_ACCOUNT_CODES.has(target.code) ? (
+                        <Tag type="red" size="sm" title="Control account. Use Match to settle an invoice or bill.">
+                          Stopped
+                        </Tag>
+                      ) : null}
+                    </TableCell>
                     {canMutate ? (
                       <TableCell>
                         <Button
@@ -215,6 +229,6 @@ export function BankRulesModal({
           </Table>
         )}
       </Stack>
-    </Modal>
+    </GuardedDraftModal>
   );
 }

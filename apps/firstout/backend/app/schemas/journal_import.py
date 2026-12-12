@@ -19,6 +19,16 @@ class JournalImportPreviewLine(BaseModel):
     credit_zar: Decimal
 
 
+class JournalImportPreviewJournal(BaseModel):
+    """One journal the import will post: one per date in the file."""
+
+    entry_date: datetime.date
+    narration: str
+    line_count: int
+    debit_total: Decimal
+    credit_total: Decimal
+
+
 class JournalImportPreviewResponse(BaseModel):
     lines: list[JournalImportPreviewLine]
     errors: list[JournalImportRowError] = Field(default_factory=list)
@@ -27,3 +37,4 @@ class JournalImportPreviewResponse(BaseModel):
     credit_total: Decimal
     entry_date: Optional[datetime.date] = None
     narration: str
+    journals: list[JournalImportPreviewJournal] = Field(default_factory=list)

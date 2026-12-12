@@ -1,0 +1,54 @@
+.overview i {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  vertical-align: middle;
+}
+.sales-chart {
+  width: 100%;
+  min-width: 30rem;
+  display: block;
+  font-size: 0.75rem;
+  fill: var(--cds-text-secondary);
+}
+.balance-line {
+  padding: 0.9rem 0;
+  border-bottom: 1px solid var(--cds-border-subtle-01);
+}
+.balance-line:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.balance-line strong {
+  color: var(--cds-text-primary);
+}
+.money-panel {
+  font-variant-numeric: tabular-nums;
+}
+.book-age {
+  font-size: 0.8rem;
+  margin-top: 0.6rem;
+}
+.book-age .book-between {
+  margin-bottom: 0.2rem;
+}
+.age-bar {
+  height: 0.45rem;
+  background: var(--cds-layer-accent-01);
+  display: flex;
+  gap: 2px;
+  margin-bottom: 0.6rem;
+}
+.overview .book-sheet tr > :first-child {
+  min-width: 6rem;
+}
+.overview .book-sheet :is(td, th) {
+  padding-right: 0.3rem;
+  padding-left: 0.3rem;
+}
+.overview .book-sheet thead th {
+  white-space: normal;
+}
+.overview .book-bar {
+  width: clamp(2rem, 4vw, 5rem);
+}

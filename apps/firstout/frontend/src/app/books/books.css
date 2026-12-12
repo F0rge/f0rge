@@ -1,0 +1,231 @@
+.book-page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  min-width: 0;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  color: var(--cds-text-primary);
+}
+.book-page :is(h2, h3) {
+  font-size: 1.25rem;
+  line-height: 1.4;
+  font-weight: 400;
+}
+.book-page h3 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+.book-page p {
+  font-size: 0.875rem;
+}
+.book-page :where(a:not(.cds--btn)) {
+  color: var(--cds-link-primary);
+  text-decoration: none;
+}
+.book-page :where(a:not(.cds--btn)):hover {
+  text-decoration: underline;
+}
+.book-page button:focus-visible,
+.book-page a:focus-visible {
+  outline: 2px solid var(--cds-focus);
+  outline-offset: -2px;
+}
+.book-row,
+.book-between {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.book-between {
+  justify-content: space-between;
+}
+.book-row > .cds--form-item,
+.book-between > .cds--form-item {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.book-row > .cds--form-item select {
+  max-width: 100%;
+}
+.book-period {
+  background: white;
+  padding: 0.75rem 1rem;
+  align-items: flex-end;
+}
+.book-period > span {
+  line-height: 2.5rem;
+}
+.book-period > .cds--form-item {
+  flex: 0 1 14rem;
+}
+.book-muted {
+  color: var(--cds-text-secondary);
+}
+.book-split,
+.book-ledger {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(19rem, 1fr);
+  align-items: start;
+  gap: 1.5rem;
+}
+.book-ledger {
+  grid-template-columns: minmax(19rem, 30%) minmax(0, 1fr);
+}
+.book-card {
+  background: white;
+  padding: 1.25rem;
+  min-width: 0;
+}
+.book-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+.book-stack > *,
+.book-page > * {
+  min-width: 0;
+}
+.book-scroll {
+  max-width: 100%;
+  overflow: auto;
+}
+.book-sheet {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+.book-sheet :is(td, th) {
+  text-align: right;
+  padding: 0.55rem 0.65rem;
+  white-space: nowrap;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--cds-border-subtle-01);
+}
+.book-sheet tr > :first-child {
+  text-align: left;
+  padding-left: 0;
+  white-space: normal;
+  min-width: 9rem;
+}
+.book-sheet thead th {
+  color: var(--cds-text-secondary);
+  font-size: 0.8rem;
+  border-bottom: 1px solid var(--cds-border-strong-01);
+}
+.book-sheet tr.book-total > * {
+  font-weight: 600;
+  border-top: 1px solid var(--cds-border-strong-01);
+}
+.book-sheet .book-group th {
+  font-size: 1rem;
+  padding-top: 1.25rem;
+  font-weight: 600;
+}
+.book-sheet tr:hover {
+  background: var(--cds-layer-hover-01);
+}
+.book-sheet a.book-amount {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--cds-border-strong-01);
+  text-underline-offset: 3px;
+}
+.book-sheet a.book-amount:hover {
+  color: var(--cds-link-primary);
+}
+.book-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.book-toggle svg {
+  flex-shrink: 0;
+}
+.book-numeric {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.book-figures {
+  display: flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--cds-border-subtle-01);
+}
+.book-figures > div {
+  flex: 1 1 9rem;
+  padding: 1rem;
+  border-right: 1px solid var(--cds-border-subtle-01);
+}
+.book-figures strong {
+  display: block;
+  font-size: 1.15rem;
+  margin-top: 0.5rem;
+  font-weight: 400;
+}
+@media (max-width: 1055px) {
+  .book-split,
+  .book-ledger {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .book-card {
+    padding: 1rem;
+  }
+  .book-page .book-actions .cds--btn,
+  .book-page .firstout-page-header .cds--btn {
+    min-height: 2.5rem;
+    padding: 0.5rem 0.75rem;
+  }
+  .book-page .firstout-page-header .cds--btn .cds--btn__icon {
+    display: none;
+  }
+  .book-period > .cds--form-item {
+    flex: 1 1 100%;
+  }
+  .book-period > span {
+    line-height: 1.4;
+  }
+  .book-row {
+    gap: 0.5rem;
+  }
+  .book-sheet tr > :first-child {
+    min-width: 7rem;
+  }
+}
+@media print {
+  .cds--header,
+  .cds--side-nav,
+  .book-page .book-actions,
+  .book-period,
+  .book-page .cds--tabs {
+    display: none !important;
+  }
+  main.firstout-main {
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    height: auto !important;
+  }
+  .book-scroll {
+    overflow: visible;
+  }
+  .book-page .book-sheet {
+    font-size: 9pt;
+  }
+  .book-sheet tr {
+    break-inside: avoid;
+  }
+}

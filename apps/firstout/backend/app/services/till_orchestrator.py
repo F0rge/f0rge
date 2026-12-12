@@ -397,6 +397,7 @@ class TillOrchestrator:
                     payment_number=await self.payment_crud.get_next_payment_number(),
                     direction=PaymentDirection.IN,
                     invoice_id=invoice.id,
+                    bank_account_code=CODE_BANK,
                     amount=total_inc,
                     currency="ZAR",
                     fx_to_zar=Decimal("1"),

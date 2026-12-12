@@ -18,8 +18,10 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    ColumnElement,
     Text,
     UniqueConstraint,
+    and_,
     event,
     func,
     text,
@@ -104,6 +106,13 @@ class Bill(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     archived_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    # A void bill reversed its posting; it is also archived, so it is never paid or listed.
+    voided_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    voided_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     purchase_order_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
@@ -137,9 +146,18 @@ class Bill(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
             "supplier_id",
             text("lower(supplier_ref)"),
             unique=True,
-            postgresql_where=text("btrim(supplier_ref) <> '' AND NOT is_archive"),
+            # An archived bill that was never approved frees its reference (bill_frees_supplier_ref).
+            postgresql_where=text(
+                "btrim(supplier_ref) <> '' AND NOT is_archive"
+                " AND NOT (archived_at IS NOT NULL AND approval_status <> 'approved')"
+            ),
         ),
     )
+
+
+def bill_frees_supplier_ref() -> ColumnElement[bool]:
+    """An archived bill that never reached the books gives its supplier reference back."""
+    return and_(Bill.archived_at.is_not(None), Bill.approval_status != BillApprovalStatus.APPROVED)
 
 
 class BillLine(TenantOwnedMixin, UUIDPkMixin, Base):
@@ -154,7 +172,17 @@ class BillLine(TenantOwnedMixin, UUIDPkMixin, Base):
     description: Mapped[str] = mapped_column(String(512), nullable=False)
     qty: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
     unit_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    # Net of VAT. The bill's amount_foreign is the gross: what is owed.
     amount_foreign: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    # The account the net is debited to; 1300 Inventory (CODE_INVENTORY) unless chosen.
+    account_code: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="1300", server_default=text("'1300'")
+    )
+    # The team's VAT rate when the line was captured (ADR 0003); null means no VAT.
+    vat_rate: Mapped[Optional[Decimal]] = mapped_column(Numeric(6, 4), nullable=True)
+    amount_vat: Mapped[Decimal] = mapped_column(
+        Numeric(14, 2), nullable=False, default=0, server_default=text("0")
+    )
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     bill: Mapped[Bill] = relationship(back_populates="lines")

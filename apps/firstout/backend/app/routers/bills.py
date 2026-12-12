@@ -10,6 +10,7 @@ from app.dependencies.auth import (
     get_current_user_id,
     require_books_mutate,
 )
+from app.schemas.account import AccountOption
 from app.schemas.bill import BillCreate, BillListItem, BillResponse, BillSummary, BillUpdate
 from app.schemas.page import Page, PageParams, get_page_params
 from app.services.bills import BillService
@@ -35,6 +36,14 @@ async def create_bill(
     return await service.create(body, user_id)
 
 
+@bills_router.get("/accounts", response_model=list[AccountOption])
+async def list_bill_accounts(
+    _: uuid.UUID = Depends(get_current_user_id),
+    service: BillService = Depends(get_bill_service),
+):
+    return await service.accounts()
+
+
 @bills_router.get("/summary", response_model=BillSummary)
 async def bill_summary(
     _: uuid.UUID = Depends(get_current_user_id),
@@ -56,10 +65,19 @@ async def get_bill(
 async def update_bill(
     bill_id: uuid.UUID,
     body: BillUpdate,
-    _: uuid.UUID = Depends(require_books_mutate),
+    user_id: uuid.UUID = Depends(require_books_mutate),
     service: BillService = Depends(get_bill_service),
 ):
-    return await service.update(bill_id, body)
+    return await service.update(bill_id, body, user_id)
+
+
+@bills_router.delete("/{bill_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def discard_draft_bill(
+    bill_id: uuid.UUID,
+    user_id: uuid.UUID = Depends(require_books_mutate),
+    service: BillService = Depends(get_bill_service),
+) -> None:
+    await service.discard_draft(bill_id, user_id)
 
 
 @bills_router.post("/{bill_id}/submit", response_model=BillResponse)
@@ -78,6 +96,15 @@ async def approve_bill(
     service: BillService = Depends(get_bill_service),
 ):
     return await service.approve(bill_id, user_id)
+
+
+@bills_router.post("/{bill_id}/void", response_model=BillResponse)
+async def void_bill(
+    bill_id: uuid.UUID,
+    user_id: uuid.UUID = Depends(require_books_mutate),
+    service: BillService = Depends(get_bill_service),
+):
+    return await service.void(bill_id, user_id)
 
 
 @bills_router.post("/{bill_id}/archive", response_model=BillResponse)

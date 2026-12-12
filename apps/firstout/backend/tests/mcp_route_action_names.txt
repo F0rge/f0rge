@@ -1,4 +1,5 @@
 accept_quote
+account_ledger
 add_adjustment_line
 add_layby_payment
 add_sales_order_payment
@@ -6,6 +7,7 @@ aged_ap
 aged_ar
 aged_stock
 apply_bank_rule
+apply_money_on_account
 approve_bill
 approve_purchase_order
 archive_bill
@@ -16,6 +18,8 @@ archive_proforma
 archive_supplier
 balance_sheet
 bill_summary
+books_ledger
+books_pre_lock
 cancel_adjustment
 cancel_delivery
 cancel_layby
@@ -39,6 +43,7 @@ confirm_sales_order
 correct_unit_cost
 create_account
 create_adjustment
+create_bank_line_journal
 create_bank_rule
 create_bill
 create_books_period
@@ -71,19 +76,24 @@ create_till_sale
 create_transfer
 customer_archive_counts
 delete_adjustment_line
+delete_bank_import
 delete_bank_rule
 delete_bill_attachment
 delete_held_sales
+delete_journal
 delete_price_list
 delete_price_list_item
 delete_quote
+delete_repeating_invoice
 delete_sales_staff
 delete_sku
+discard_draft_bill
 dispatch_transfer
 edit_held_sale_note
 generate_location_bin_grid
 get_adjustment
 get_bank_import
+get_bank_statement_balance
 get_bill
 get_books_period
 get_credit_note
@@ -123,6 +133,7 @@ list_audit_events
 list_bank_imports
 list_bank_match_candidates
 list_bank_rules
+list_bill_accounts
 list_bills
 list_books_events
 list_books_periods
@@ -181,6 +192,7 @@ list_unmatched_counts
 list_unmatched_lines
 load_delivery
 lock_books_period
+lock_books_through
 lock_period
 lookup_stocktake_line
 mark_on_water
@@ -217,6 +229,7 @@ run_repeating_invoice
 sales_by_sku
 sales_vat
 search
+set_bank_line_exclusion
 sku_criticality
 sku_lead_times
 split_bank_line
@@ -227,14 +240,18 @@ suggest_sku
 supplier_archive_counts
 supplier_lead_times
 trial_balance
+undo_money_on_account_application
+unmatch_bank_line
 update_account
 update_adjustment_line
 update_bank_rule
+update_bank_statement_closing
 update_bill
 update_category
 update_customer
 update_document_template
 update_invoice
+update_journal
 update_location
 update_location_bin
 update_material
@@ -251,5 +268,8 @@ update_supplier
 upsert_category_map
 upsert_price_list_item
 vat201_draft
+vat_late_items
+vat_period_sources
+void_bill
 void_journal
 void_payment

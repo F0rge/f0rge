@@ -14,6 +14,7 @@ from app.dependencies.auth import (
 from app.schemas.page import Page, PageParams, get_page_params
 from app.schemas.payment import (
     PaymentCreate,
+    PaymentOnAccountApply,
     PaymentOpenDocument,
     PaymentResponse,
     PaymentSummary,
@@ -29,10 +30,13 @@ async def list_payments(
     params: PageParams = Depends(get_page_params),
     invoice_id: Optional[uuid.UUID] = Query(None),
     bill_id: Optional[uuid.UUID] = Query(None),
+    customer_id: Optional[uuid.UUID] = Query(None),
     _: uuid.UUID = Depends(get_current_user_id),
     service: PaymentService = Depends(get_payment_service),
 ):
-    return await service.list(params, invoice_id=invoice_id, bill_id=bill_id)
+    return await service.list(
+        params, invoice_id=invoice_id, bill_id=bill_id, customer_id=customer_id
+    )
 
 
 @payments_router.post("", response_model=PaymentResponse, status_code=status.HTTP_201_CREATED)
@@ -69,6 +73,28 @@ async def void_payment(
     service: PaymentService = Depends(get_payment_service),
 ):
     return await service.void(payment_id, body.reason, user_id)
+
+
+@payments_router.post("/{payment_id}/apply-on-account", response_model=PaymentResponse)
+async def apply_money_on_account(
+    payment_id: uuid.UUID,
+    body: PaymentOnAccountApply,
+    user_id: uuid.UUID = Depends(require_books_mutate),
+    service: PaymentService = Depends(get_payment_service),
+):
+    return await service.apply_on_account(payment_id, body, user_id)
+
+
+@payments_router.post(
+    "/{payment_id}/allocations/{allocation_id}/reverse", response_model=PaymentResponse
+)
+async def undo_money_on_account_application(
+    payment_id: uuid.UUID,
+    allocation_id: uuid.UUID,
+    user_id: uuid.UUID = Depends(require_books_mutate),
+    service: PaymentService = Depends(get_payment_service),
+):
+    return await service.reverse_application(payment_id, allocation_id, user_id)
 
 
 @payments_router.get("/{payment_id}/pdf", response_model=None)

@@ -1,0 +1,84 @@
+.book-ledger .account-tree {
+  max-height: 62vh;
+  overflow: auto;
+}
+.book-ledger .tree-group,
+.book-ledger .tree-account {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: 100%;
+  padding: 0.55rem 0.25rem;
+  font-size: 0.85rem;
+  color: var(--cds-text-primary);
+  text-decoration: none;
+}
+.book-ledger .tree-group {
+  border-top: 1px solid var(--cds-border-subtle-01);
+  font-weight: 600;
+}
+.book-ledger .tree-account[aria-current],
+.book-ledger .tree-account:hover,
+.book-ledger .tree-group:hover {
+  background: var(--cds-layer-hover-01);
+}
+.book-ledger .tree-account[aria-current] {
+  box-shadow: inset 4px 0 var(--cds-link-primary);
+  padding-left: 0.6rem;
+  font-weight: 600;
+}
+.book-ledger .tree-account span:first-child {
+  color: var(--cds-text-secondary);
+}
+.book-ledger .book-numeric {
+  margin-left: auto;
+}
+.book-ledger .tree-account span:nth-child(2) {
+  overflow-wrap: anywhere;
+}
+.book-ledger .book-stack .cds--toggle__label-text {
+  white-space: normal;
+}
+.book-entry.cds--modal .cds--modal-container {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(36rem, 100%);
+  height: 100%;
+  max-height: none;
+  max-width: none;
+  padding-top: 1rem;
+}
+.book-entry .book-sheet tr > :first-child {
+  min-width: 6rem;
+}
+@media (max-width: 1055px) {
+  .book-ledger .account-tree {
+    max-height: 14rem;
+  }
+}
+.tx-edges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 2rem;
+  margin: 0;
+}
+.tx-edges dt {
+  font-size: 0.75rem;
+  color: var(--cds-text-secondary);
+}
+.tx-edges dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tx-grid td:first-child {
+  white-space: nowrap;
+}
+.tx-kind {
+  display: block;
+  font-size: 0.75rem;
+}
+.book-side {
+  font-size: 0.75rem;
+  color: var(--cds-text-secondary);
+}

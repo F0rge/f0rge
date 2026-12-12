@@ -427,6 +427,10 @@ function SettingsEditor({ section, settings, locations, canMutate, current }: {
               />
             ) : null}
           </div>
+          <Select id="financial-year" labelText="Financial year starts in" disabled={!canMutate || saving}
+            value={fields.financial_year_start_month} onChange={(event) => edit({financial_year_start_month: Number(event.target.value)})}>
+            {Array.from({length:12},(_,i)=><SelectItem key={i} value={i+1} text={new Date(2026,i,1).toLocaleString("en-GB",{month:"long"})}/>)}
+          </Select>
           <NumberInput
             id="vat-percent"
             label="VAT rate (%)"

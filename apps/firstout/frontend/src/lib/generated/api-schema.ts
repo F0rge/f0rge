@@ -2922,6 +2922,27 @@ export interface paths {
         patch: operations["update_account_api_v1_accounts__account_id__patch"];
         trace?: never;
     };
+    "/api/v1/accounts/{account_id}/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Account Ledger
+         * @description Every posting on one account in the period, in posting order, with opening,
+         *     running and closing balances.
+         */
+        get: operations["account_ledger_api_v1_accounts__account_id__ledger_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/category-maps": {
         parameters: {
             query?: never;
@@ -3300,7 +3321,8 @@ export interface paths {
         get: operations["get_repeating_invoice_api_v1_repeating_invoices__schedule_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Repeating Invoice */
+        delete: operations["delete_repeating_invoice_api_v1_repeating_invoices__schedule_id__delete"];
         options?: never;
         head?: never;
         /** Update Repeating Invoice */
@@ -3353,10 +3375,18 @@ export interface paths {
         get: operations["get_journal_api_v1_journals__journal_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Journal
+         * @description Delete a draft journal. Its number stays unused.
+         */
+        delete: operations["delete_journal_api_v1_journals__journal_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Journal
+         * @description Change a draft journal's date, narration and lines.
+         */
+        patch: operations["update_journal_api_v1_journals__journal_id__patch"];
         trace?: never;
     };
     "/api/v1/journals/{journal_id}/post": {
@@ -3497,6 +3527,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bills/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Bill Accounts */
+        get: operations["list_bill_accounts_api_v1_bills_accounts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bills/summary": {
         parameters: {
             query?: never;
@@ -3525,7 +3572,8 @@ export interface paths {
         get: operations["get_bill_api_v1_bills__bill_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Discard Draft Bill */
+        delete: operations["discard_draft_bill_api_v1_bills__bill_id__delete"];
         options?: never;
         head?: never;
         /** Update Bill */
@@ -3560,6 +3608,23 @@ export interface paths {
         put?: never;
         /** Approve Bill */
         post: operations["approve_bill_api_v1_bills__bill_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bills/{bill_id}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Void Bill */
+        post: operations["void_bill_api_v1_bills__bill_id__void_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3704,6 +3769,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/payments/{payment_id}/apply-on-account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Money On Account */
+        post: operations["apply_money_on_account_api_v1_payments__payment_id__apply_on_account_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/{payment_id}/allocations/{allocation_id}/reverse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo Money On Account Application */
+        post: operations["undo_money_on_account_application_api_v1_payments__payment_id__allocations__allocation_id__reverse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/payments/{payment_id}/pdf": {
         parameters: {
             query?: never;
@@ -3750,6 +3849,23 @@ export interface paths {
         put?: never;
         /** Create Books Period */
         post: operations["create_books_period_api_v1_books_periods_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/books-periods/lock-through": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lock Books Through */
+        post: operations["lock_books_through_api_v1_books_periods_lock_through_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3876,6 +3992,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bank-imports/statement-balance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Bank Statement Balance */
+        get: operations["get_bank_statement_balance_api_v1_bank_imports_statement_balance_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bank-imports/auto-match/preview": {
         parameters: {
             query?: never;
@@ -3921,10 +4054,45 @@ export interface paths {
         get: operations["get_bank_import_api_v1_bank_imports__import_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Bank Import */
+        delete: operations["delete_bank_import_api_v1_bank_imports__import_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bank-imports/{import_id}/statement-closing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Bank Statement Closing */
+        patch: operations["update_bank_statement_closing_api_v1_bank_imports__import_id__statement_closing_patch"];
+        trace?: never;
+    };
+    "/api/v1/bank-imports/{import_id}/lines/{line_id}/exclusion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Set Bank Line Exclusion */
+        patch: operations["set_bank_line_exclusion_api_v1_bank_imports__import_id__lines__line_id__exclusion_patch"];
         trace?: never;
     };
     "/api/v1/bank-imports/{import_id}/lines/{line_id}/match": {
@@ -4012,6 +4180,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bank-imports/{import_id}/lines/{line_id}/journal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Bank Line Journal */
+        post: operations["create_bank_line_journal_api_v1_bank_imports__import_id__lines__line_id__journal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bank-imports/{import_id}/lines/{line_id}/recode": {
         parameters: {
             query?: never;
@@ -4023,6 +4208,23 @@ export interface paths {
         put?: never;
         /** Recode Bank Line */
         post: operations["recode_bank_line_api_v1_bank_imports__import_id__lines__line_id__recode_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bank-imports/{import_id}/lines/{line_id}/unmatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unmatch Bank Line */
+        post: operations["unmatch_bank_line_api_v1_bank_imports__import_id__lines__line_id__unmatch_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4541,6 +4743,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/reports/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Books Ledger
+         * @description Period balances, cash flows, profit and twelve month history. Use the same range query for comparisons.
+         */
+        get: operations["books_ledger_api_v1_reports_ledger_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/pre-lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Books Pre Lock */
+        get: operations["books_pre_lock_api_v1_reports_pre_lock_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/vat-sources/{period_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Vat Period Sources
+         * @description Documents behind the VAT worksheet and recorded VAT period events.
+         */
+        get: operations["vat_period_sources_api_v1_reports_vat_sources__period_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/vat201/periods": {
         parameters: {
             query?: never;
@@ -4553,6 +4812,26 @@ export interface paths {
         put?: never;
         /** Create Period */
         post: operations["create_period_api_v1_vat201_periods_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vat201/periods/late-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Vat Late Items
+         * @description List unfiled sales and purchase VAT dated in locked VAT periods.
+         */
+        get: operations["vat_late_items_api_v1_vat201_periods_late_items_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5135,6 +5414,81 @@ export interface components {
              */
             is_bank?: boolean;
         };
+        /**
+         * AccountLedger
+         * @description Debit-minus-credit amounts. Items are every posting in the period in posting
+         *     order; balance_zar is the account's balance after each one.
+         */
+        AccountLedger: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /**
+             * From Date
+             * Format: date
+             */
+            from_date: string;
+            /**
+             * To Date
+             * Format: date
+             */
+            to_date: string;
+            /** Opening Zar */
+            opening_zar: string;
+            /** Debit Zar */
+            debit_zar: string;
+            /** Credit Zar */
+            credit_zar: string;
+            /** Closing Zar */
+            closing_zar: string;
+            /** Items */
+            items: components["schemas"]["AccountLedgerRow"][];
+        };
+        /** AccountLedgerRow */
+        AccountLedgerRow: {
+            /**
+             * Line Id
+             * Format: uuid
+             */
+            line_id: string;
+            /**
+             * Entry Id
+             * Format: uuid
+             */
+            entry_id: string;
+            /**
+             * Entry Date
+             * Format: date
+             */
+            entry_date: string;
+            /** Journal Number */
+            journal_number: string | null;
+            document_type: components["schemas"]["JournalDocumentType"];
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Document Number */
+            document_number: string | null;
+            /** Source */
+            source: string | null;
+            /** Party */
+            party: string | null;
+            /** Memo */
+            memo: string | null;
+            status: components["schemas"]["JournalStatus"];
+            /** Debit Zar */
+            debit_zar: string;
+            /** Credit Zar */
+            credit_zar: string;
+            /** Balance Zar */
+            balance_zar: string;
+            /** Reconciled */
+            reconciled: boolean | null;
+        };
         /** AccountOption */
         AccountOption: {
             /**
@@ -5149,6 +5503,7 @@ export interface components {
             type: components["schemas"]["AccountType"];
             /** Is Bank */
             is_bank: boolean;
+            tax_treatment: components["schemas"]["TaxTreatment"];
             /** Is Archived */
             is_archived: boolean;
         };
@@ -5232,6 +5587,16 @@ export interface components {
         };
         /** AgedLine */
         AgedLine: {
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /**
+             * Contact Id
+             * Format: uuid
+             */
+            contact_id: string;
             /** Document Number */
             document_number: string;
             /** Contact Name */
@@ -5427,7 +5792,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "asset" | "liability" | "income" | "expense";
+            type: "asset" | "liability" | "equity" | "income" | "expense";
             /** Balance Zar */
             balance_zar: string;
         };
@@ -5448,6 +5813,23 @@ export interface components {
             total_assets_zar: string;
             /** Total Liabilities Zar */
             total_liabilities_zar: string;
+            /**
+             * Equity
+             * @default []
+             */
+            equity: components["schemas"]["BalanceSheetLine"][];
+            /** Financial Year Start */
+            financial_year_start: string | null;
+            /**
+             * Profit This Year Zar
+             * @default 0
+             */
+            profit_this_year_zar: string;
+            /**
+             * Profit Earlier Years Zar
+             * @default 0
+             */
+            profit_earlier_years_zar: string;
         };
         /** BankApplyRuleRequest */
         BankApplyRuleRequest: {
@@ -5484,6 +5866,15 @@ export interface components {
              * @default false
              */
             auto_match: boolean;
+            /**
+             * Currency
+             * @default ZAR
+             */
+            currency: string;
+            /** Outstanding Foreign */
+            outstanding_foreign: string | null;
+            /** Fx To Zar */
+            fx_to_zar: string | null;
         };
         /** BankImportLineResponse */
         BankImportLineResponse: {
@@ -5510,12 +5901,19 @@ export interface components {
             amount_zar: string;
             /** Matched Payment Id */
             matched_payment_id: string | null;
+            /** Excluded At */
+            excluded_at: string | null;
             /** Matched Journal Id */
             matched_journal_id: string | null;
             /** Matched Payment Number */
             matched_payment_number: string | null;
             /** Matched Journal Number */
             matched_journal_number: string | null;
+            /**
+             * Match Created
+             * @default false
+             */
+            match_created: boolean;
             /** Suggested Payment Id */
             suggested_payment_id: string | null;
             /** Suggested Payment Number */
@@ -5538,6 +5936,8 @@ export interface components {
             suggested_account_code: string | null;
             /** Suggested Account Name */
             suggested_account_name: string | null;
+            /** Suggested Rule Blocked */
+            suggested_rule_blocked: string | null;
             /** Document Suggestions */
             document_suggestions: components["schemas"]["BankDocumentSuggestion"][];
             /** Allocations */
@@ -5582,6 +5982,15 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /**
+             * Skipped Duplicate Count
+             * @default 0
+             */
+            skipped_duplicate_count: number;
+            /** Closing Balance Zar */
+            closing_balance_zar: string | null;
+            /** Closing Date */
+            closing_date: string | null;
         };
         /** BankImportSummary */
         BankImportSummary: {
@@ -5598,6 +6007,11 @@ export interface components {
             matched_count: number;
             /** Unmatched Count */
             unmatched_count: number;
+            /**
+             * Excluded Count
+             * @default 0
+             */
+            excluded_count: number;
             /**
              * Account Id
              * Format: uuid
@@ -5627,6 +6041,21 @@ export interface components {
             /** Document Number */
             document_number: string | null;
         };
+        /** BankLineExclusionRequest */
+        BankLineExclusionRequest: {
+            /** Excluded */
+            excluded: boolean;
+        };
+        /** BankLineJournalRequest */
+        BankLineJournalRequest: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Memo */
+            memo?: string | null;
+        };
         /** BankMatchCandidate */
         BankMatchCandidate: {
             /**
@@ -5652,6 +6081,8 @@ export interface components {
             payments: components["schemas"]["BankMatchCandidate"][];
             /** Journals */
             journals: components["schemas"]["BankMatchCandidate"][];
+            /** Documents */
+            documents: components["schemas"]["BankDocumentSuggestion"][];
         };
         /** BankMatchDocumentRequest */
         BankMatchDocumentRequest: {
@@ -5659,6 +6090,10 @@ export interface components {
             invoice_id?: string | null;
             /** Bill Id */
             bill_id?: string | null;
+            /** Difference Account Id */
+            difference_account_id?: string | null;
+            /** Foreign Amount */
+            foreign_amount?: number | string | null;
         };
         /** BankRecodeRequest */
         BankRecodeRequest: {
@@ -5738,6 +6173,27 @@ export interface components {
             /** Allocations */
             allocations: components["schemas"]["BankSplitAllocation"][];
         };
+        /** BankStatementBalance */
+        BankStatementBalance: {
+            /**
+             * Closing Date
+             * Format: date
+             */
+            closing_date: string;
+            /** Closing Balance Zar */
+            closing_balance_zar: string;
+            /** Books Balance Zar */
+            books_balance_zar: string;
+            /** Difference Zar */
+            difference_zar: string;
+        };
+        /** BankStatementClosing */
+        BankStatementClosing: {
+            /** Closing Balance Zar */
+            closing_balance_zar: number | string | null;
+            /** Closing Date */
+            closing_date: string | null;
+        };
         /** BankUnmatchedCount */
         BankUnmatchedCount: {
             /**
@@ -5804,6 +6260,8 @@ export interface components {
              * @enum {string}
              */
             approval_status?: "draft" | "awaiting_approval" | "approved";
+            /** Purchase Order Id */
+            purchase_order_id?: string | null;
             /** Lines */
             lines: components["schemas"]["BillLineCreate"][];
         };
@@ -5815,6 +6273,17 @@ export interface components {
             qty: number;
             /** Unit Amount */
             unit_amount: number | string;
+            /**
+             * Account Code
+             * @default 1300
+             */
+            account_code?: string;
+            /**
+             * Vat
+             * @default none
+             * @enum {string}
+             */
+            vat?: "none" | "standard";
         };
         /** BillLineResponse */
         BillLineResponse: {
@@ -5831,6 +6300,12 @@ export interface components {
             unit_amount: string;
             /** Amount Foreign */
             amount_foreign: string;
+            /** Account Code */
+            account_code: string;
+            /** Vat Rate */
+            vat_rate: string | null;
+            /** Amount Vat */
+            amount_vat: string;
             /** Sort Order */
             sort_order: number;
         };
@@ -5893,11 +6368,13 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "draft" | "awaiting_approval" | "unpaid" | "partially_paid" | "overdue" | "paid" | "unknown";
+            status: "draft" | "awaiting_approval" | "unpaid" | "partially_paid" | "overdue" | "paid" | "void" | "unknown";
             /** Is Archived */
             is_archived: boolean;
             /** Archived At */
             archived_at: string | null;
+            /** Voided At */
+            voided_at: string | null;
             /** Notes */
             notes: string | null;
             /** Attachment Count */
@@ -5974,11 +6451,13 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "draft" | "awaiting_approval" | "unpaid" | "partially_paid" | "overdue" | "paid" | "unknown";
+            status: "draft" | "awaiting_approval" | "unpaid" | "partially_paid" | "overdue" | "paid" | "void" | "unknown";
             /** Is Archived */
             is_archived: boolean;
             /** Archived At */
             archived_at: string | null;
+            /** Voided At */
+            voided_at: string | null;
             /** Notes */
             notes: string | null;
             /** Attachment Count */
@@ -6019,12 +6498,27 @@ export interface components {
             /** Draft Count */
             draft_count: number;
         };
-        /** BillUpdate */
+        /**
+         * BillUpdate
+         * @description Due date and notes change on any bill; the other fields only on a bill not yet approved.
+         */
         BillUpdate: {
+            /** Supplier Ref */
+            supplier_ref?: string | null;
+            /** Issue Date */
+            issue_date?: string | null;
             /** Due Date */
             due_date?: string | null;
+            /** Currency */
+            currency?: string | null;
+            /** Fx To Zar */
+            fx_to_zar?: number | string | null;
             /** Notes */
             notes?: string | null;
+            /** Lines */
+            lines?: components["schemas"]["BillLineCreate"][] | null;
+            /** Purchase Order Id */
+            purchase_order_id?: string | null;
         };
         /** BinCreate */
         BinCreate: {
@@ -6178,6 +6672,10 @@ export interface components {
             file: string;
             /** Account Id */
             account_id?: string | null;
+            /** Closing Balance Zar */
+            closing_balance_zar?: number | string | null;
+            /** Closing Date */
+            closing_date?: string | null;
         };
         /** Body_upload_bill_attachment_api_v1_bills__bill_id__attachments_post */
         Body_upload_bill_attachment_api_v1_bills__bill_id__attachments_post: {
@@ -6198,7 +6696,7 @@ export interface components {
          * BooksDocumentType
          * @enum {string}
          */
-        BooksDocumentType: "invoice" | "bill" | "payment" | "journal";
+        BooksDocumentType: "invoice" | "bill" | "payment" | "journal" | "bank_import";
         /**
          * BooksEventAction
          * @enum {string}
@@ -6230,6 +6728,26 @@ export interface components {
              */
             created_at: string;
         };
+        /** BooksLedger */
+        BooksLedger: {
+            /** Accounts */
+            accounts: components["schemas"]["LedgerAccount"][];
+            profit: components["schemas"]["BooksProfit"];
+            /** Months */
+            months: components["schemas"]["BooksMonth"][];
+        };
+        /** BooksMonth */
+        BooksMonth: {
+            /**
+             * Month
+             * Format: date
+             */
+            month: string;
+            /** Sales */
+            sales: string;
+            /** Net Profit */
+            net_profit: string | null;
+        };
         /** BooksPeriodCreate */
         BooksPeriodCreate: {
             /**
@@ -6242,6 +6760,65 @@ export interface components {
              * Format: date
              */
             period_to: string;
+        };
+        /** BooksPeriodDetailResponse */
+        BooksPeriodDetailResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Period From
+             * Format: date
+             */
+            period_from: string;
+            /**
+             * Period To
+             * Format: date
+             */
+            period_to: string;
+            status: components["schemas"]["BooksPeriodStatus"];
+            /** Locked At */
+            locked_at: string | null;
+            /** Locked By User Id */
+            locked_by_user_id: string | null;
+            /** Reopen Reason */
+            reopen_reason: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Events */
+            events: components["schemas"]["BooksPeriodEventResponse"][];
+        };
+        /**
+         * BooksPeriodEventAction
+         * @enum {string}
+         */
+        BooksPeriodEventAction: "lock" | "reopen";
+        /** BooksPeriodEventResponse */
+        BooksPeriodEventResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            action: components["schemas"]["BooksPeriodEventAction"];
+            /** Actor User Id */
+            actor_user_id: string | null;
+            /** Actor */
+            actor: string | null;
+            /** Created At */
+            created_at: string | null;
+            /** Reason */
+            reason: string | null;
         };
         /** BooksPeriodReopen */
         BooksPeriodReopen: {
@@ -6288,6 +6865,21 @@ export interface components {
          * @enum {string}
          */
         BooksPeriodStatus: "open" | "locked";
+        /** BooksProfit */
+        BooksProfit: {
+            /** Income */
+            income: components["schemas"]["ProfitLossLine"][];
+            /** Sales */
+            sales: string;
+            /** Cost Of Sales */
+            cost_of_sales: components["schemas"]["ProfitLossLine"][] | null;
+            /** Operating Expenses */
+            operating_expenses: components["schemas"]["ProfitLossLine"][] | null;
+            /** Gross Profit */
+            gross_profit: string | null;
+            /** Net Profit */
+            net_profit: string | null;
+        };
         /** CashSummaryAccount */
         CashSummaryAccount: {
             /** Code */
@@ -8237,6 +8829,25 @@ export interface components {
          * @enum {string}
          */
         JournalDocumentType: "invoice" | "credit_note" | "bill" | "payment" | "stock_adjustment" | "manual";
+        /**
+         * JournalImportPreviewJournal
+         * @description One journal the import will post: one per date in the file.
+         */
+        JournalImportPreviewJournal: {
+            /**
+             * Entry Date
+             * Format: date
+             */
+            entry_date: string;
+            /** Narration */
+            narration: string;
+            /** Line Count */
+            line_count: number;
+            /** Debit Total */
+            debit_total: string;
+            /** Credit Total */
+            credit_total: string;
+        };
         /** JournalImportPreviewLine */
         JournalImportPreviewLine: {
             /** Row */
@@ -8264,6 +8875,8 @@ export interface components {
             entry_date: string | null;
             /** Narration */
             narration: string;
+            /** Journals */
+            journals: components["schemas"]["JournalImportPreviewJournal"][];
         };
         /** JournalImportRowError */
         JournalImportRowError: {
@@ -8432,12 +9045,31 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Reverses Id */
+            reverses_id: string | null;
+            /** Reverses Number */
+            reverses_number: string | null;
         };
         /**
          * JournalStatus
          * @enum {string}
          */
         JournalStatus: "draft" | "posted" | "voided";
+        /**
+         * JournalUpdate
+         * @description A draft's date, narration and lines. Posted and voided journals cannot change.
+         */
+        JournalUpdate: {
+            /**
+             * Entry Date
+             * Format: date
+             */
+            entry_date: string;
+            /** Memo */
+            memo?: string | null;
+            /** Lines */
+            lines: components["schemas"]["JournalLineCreate"][];
+        };
         JsonValue: unknown;
         /** LandingBillResponse */
         LandingBillResponse: {
@@ -8449,6 +9081,88 @@ export interface components {
             amount: string;
             /** Currency */
             currency: string;
+            /** Bill Id */
+            bill_id: string | null;
+        };
+        /** LateVatDocument */
+        LateVatDocument: {
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            /**
+             * Source From
+             * Format: date
+             */
+            source_from: string;
+            /**
+             * Source To
+             * Format: date
+             */
+            source_to: string;
+            /** Target Id */
+            target_id: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string;
+            /** Credit */
+            credit: boolean;
+            /** Party */
+            party: string;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Amount Ex */
+            amount_ex: string;
+            /** Vat */
+            vat: string;
+            /** Supply Field */
+            supply_field: string | null;
+            /** Tax Field */
+            tax_field: string | null;
+        };
+        /** LateVatPurchase */
+        LateVatPurchase: {
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            /**
+             * Source From
+             * Format: date
+             */
+            source_from: string;
+            /**
+             * Source To
+             * Format: date
+             */
+            source_to: string;
+            /** Target Id */
+            target_id: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string | null;
+            /** Memo */
+            memo: string | null;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Amount */
+            amount: string;
         };
         /** LaybyCreate */
         LaybyCreate: {
@@ -8681,6 +9395,52 @@ export interface components {
          * @enum {string}
          */
         LaybyStatus: "open" | "ready" | "completed" | "cancelled";
+        /** LedgerAccount */
+        LedgerAccount: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            type: components["schemas"]["AccountType"];
+            /** Is Bank */
+            is_bank: boolean;
+            tax_treatment: components["schemas"]["TaxTreatment"];
+            /** Is Archived */
+            is_archived: boolean;
+            /** Is System */
+            is_system: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Opening */
+            opening: string | null;
+            /** Movement */
+            movement: string | null;
+            /** Closing */
+            closing: string | null;
+            /** Debit */
+            debit: string | null;
+            /** Credit */
+            credit: string | null;
+            /** Active */
+            active: boolean;
+            /** Month Ends */
+            month_ends: string[];
+            /** Clearing Since */
+            clearing_since: string | null;
+        };
         /** LocationBinResponse */
         LocationBinResponse: {
             /**
@@ -9247,6 +10007,40 @@ export interface components {
              */
             email: string;
         };
+        /** PaymentAllocationCreate */
+        PaymentAllocationCreate: {
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Amount */
+            amount: number | string;
+        };
+        /** PaymentAllocationResponse */
+        PaymentAllocationResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Invoice Id */
+            invoice_id: string | null;
+            /** Bill Id */
+            bill_id: string | null;
+            /** Document Number */
+            document_number: string;
+            /** Amount */
+            amount: string;
+            /** Amount Zar */
+            amount_zar: string;
+            /** Fx Gain Loss Zar */
+            fx_gain_loss_zar: string;
+            /** Applied On */
+            applied_on: string | null;
+            /** Reversed At */
+            reversed_at: string | null;
+        };
         /** PaymentCreate */
         PaymentCreate: {
             /**
@@ -9258,6 +10052,12 @@ export interface components {
             invoice_id?: string | null;
             /** Bill Id */
             bill_id?: string | null;
+            /** Party Id */
+            party_id?: string | null;
+            /** Allocations */
+            allocations?: components["schemas"]["PaymentAllocationCreate"][] | null;
+            /** Bank Account Id */
+            bank_account_id?: string | null;
             /** Amount */
             amount: number | string;
             /** Currency */
@@ -9273,6 +10073,21 @@ export interface components {
             tender?: ("eft" | "card" | "cash" | "other") | null;
             /** Reference */
             reference?: string | null;
+        };
+        /** PaymentOnAccountApply */
+        PaymentOnAccountApply: {
+            /**
+             * Invoice Id
+             * Format: uuid
+             */
+            invoice_id: string;
+            /** Amount */
+            amount: number | string;
+            /**
+             * Applied On
+             * Format: date
+             */
+            applied_on: string;
         };
         /**
          * PaymentOpenDocument
@@ -9293,6 +10108,8 @@ export interface components {
             number: string;
             /** Contact Name */
             contact_name: string;
+            /** Party Id */
+            party_id: string | null;
             /**
              * Issue Date
              * Format: date
@@ -9344,6 +10161,17 @@ export interface components {
             tender: ("cash" | "card" | "deposit" | "eft" | "other") | null;
             /** Reference */
             reference: string | null;
+            /** Bank Account Code */
+            bank_account_code: string | null;
+            /** Party Id */
+            party_id: string | null;
+            /** Allocations */
+            allocations: components["schemas"]["PaymentAllocationResponse"][];
+            /**
+             * Amount On Account
+             * @default 0
+             */
+            amount_on_account: string;
             /** Party Name */
             party_name: string | null;
             /** Document Number */
@@ -9762,6 +10590,15 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** PreLockSummary */
+        PreLockSummary: {
+            /** Late Count */
+            late_count: number;
+            /** Late Journals */
+            late_journals: string[];
+            /** Banks */
+            banks: components["schemas"]["ReconciliationProgress"][];
+        };
         /** PriceListCreate */
         PriceListCreate: {
             /** Name */
@@ -10032,6 +10869,22 @@ export interface components {
             /** Bill Amount Zar */
             bill_amount_zar: string | null;
         };
+        /** PurchaseOrderBillLink */
+        PurchaseOrderBillLink: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Bill Number */
+            bill_number: string;
+            /** Supplier Name */
+            supplier_name: string;
+            /** Supplier Ref */
+            supplier_ref: string;
+            /** Status */
+            status: string;
+        };
         /** PurchaseOrderCreate */
         PurchaseOrderCreate: {
             /**
@@ -10181,6 +11034,11 @@ export interface components {
             lines: components["schemas"]["PoLineResponse"][];
             /** Bills */
             bills: components["schemas"]["LandingBillResponse"][];
+            /**
+             * Linked Bills
+             * @default []
+             */
+            linked_bills: components["schemas"]["PurchaseOrderBillLink"][];
             /** Received Location Id */
             received_location_id: string | null;
             /** Ordered At */
@@ -10508,6 +11366,19 @@ export interface components {
             /** Bin Id */
             bin_id?: string | null;
         };
+        /** ReconciliationProgress */
+        ReconciliationProgress: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /** Last Imported */
+            last_imported: string | null;
+            /** First Unmatched */
+            first_unmatched: string | null;
+            /** Matched Through */
+            matched_through: string | null;
+        };
         /** ReorderDraftPoCreate */
         ReorderDraftPoCreate: {
             /** Sku Ids */
@@ -10584,8 +11455,19 @@ export interface components {
              * Format: date
              */
             next_date: string;
+            /** End Date */
+            end_date?: string | null;
             /** Lines */
-            lines: components["schemas"]["InvoiceLineCreate"][];
+            lines: components["schemas"]["RepeatingInvoiceLineCreate"][];
+        };
+        /** RepeatingInvoiceLineCreate */
+        RepeatingInvoiceLineCreate: {
+            /** Description */
+            description: string;
+            /** Qty */
+            qty: number;
+            /** Unit Ex Vat */
+            unit_ex_vat: number | string;
         };
         /** RepeatingInvoiceLineResponse */
         RepeatingInvoiceLineResponse: {
@@ -10626,6 +11508,19 @@ export interface components {
              * Format: date
              */
             next_date: string;
+            /** End Date */
+            end_date: string | null;
+            /** Is Ended */
+            is_ended: boolean;
+            /** Has Issued */
+            has_issued: boolean | null;
+            /** Periods Due */
+            periods_due: number;
+            /**
+             * Run Issue Date
+             * Format: date
+             */
+            run_issue_date: string;
             /** Is Active */
             is_active: boolean;
             /** Created By */
@@ -10643,6 +11538,14 @@ export interface components {
              */
             updated_at: string;
         };
+        /** RepeatingInvoiceRun */
+        RepeatingInvoiceRun: {
+            /**
+             * Expected Next Date
+             * Format: date
+             */
+            expected_next_date: string;
+        };
         /** RepeatingInvoiceRunResponse */
         RepeatingInvoiceRunResponse: {
             schedule: components["schemas"]["RepeatingInvoiceResponse"];
@@ -10650,12 +11553,18 @@ export interface components {
         };
         /** RepeatingInvoiceUpdate */
         RepeatingInvoiceUpdate: {
+            /** Customer Id */
+            customer_id?: string | null;
             /** Name */
             name?: string | null;
             /** Day Of Month */
             day_of_month?: number | null;
             /** Next Date */
             next_date?: string | null;
+            /** End Date */
+            end_date?: string | null;
+            /** Lines */
+            lines?: components["schemas"]["RepeatingInvoiceLineCreate"][] | null;
             /** Is Active */
             is_active?: boolean | null;
         };
@@ -11212,6 +12121,8 @@ export interface components {
         };
         /** SettingsResponse */
         SettingsResponse: {
+            /** Financial Year Start Month */
+            financial_year_start_month: number;
             /** Vat Rate */
             vat_rate: string;
             /** Vat Percent */
@@ -11296,6 +12207,8 @@ export interface components {
         };
         /** SettingsUpdate */
         SettingsUpdate: {
+            /** Financial Year Start Month */
+            financial_year_start_month?: number | null;
             /** Label Width Mm */
             label_width_mm?: number | null;
             /** Label Height Mm */
@@ -14016,17 +14929,17 @@ export interface components {
             vendor_vat_number: string;
             /**
              * Standard Rated Supplies Ex Vat
-             * @description Net invoiced sales (excl. VAT)
+             * @description Net non-zero-rated sales excluding VAT on live returns. Older locks include all net sales.
              */
             standard_rated_supplies_ex_vat: string;
             /**
              * Output Tax
-             * @description Output VAT on net invoiced sales
+             * @description Net sales VAT for ledger reconciliation
              */
             output_tax: string;
             /**
              * Input Tax
-             * @description Input VAT in this worksheet
+             * @description Purchase VAT for ledger reconciliation
              */
             input_tax: string;
             /**
@@ -14043,6 +14956,26 @@ export interface components {
              * @default Reconcile these totals before completing your return in SARS eFiling.
              */
             disclaimer: string;
+            /** Document Ids */
+            document_ids: string[] | null;
+            /** Late Items */
+            late_items: components["schemas"]["LateVatDocument"][];
+            control: components["schemas"]["VatControl"] | null;
+            /** Fields */
+            fields: components["schemas"]["Vat201Field"][];
+            /** Field Note */
+            field_note: string | null;
+        };
+        /** Vat201Field */
+        Vat201Field: {
+            /** Number */
+            number: string | null;
+            /** Label */
+            label: string;
+            /** Amount */
+            amount: string;
+            /** Note */
+            note: string | null;
         };
         /** Vat201PeriodCreate */
         Vat201PeriodCreate: {
@@ -14093,6 +15026,11 @@ export interface components {
             updated_at: string;
             draft: components["schemas"]["Vat201Draft"];
         };
+        /**
+         * Vat201PeriodEventAction
+         * @enum {string}
+         */
+        Vat201PeriodEventAction: "lock" | "reopen";
         /** Vat201PeriodLock */
         Vat201PeriodLock: {
             /**
@@ -14146,6 +15084,108 @@ export interface components {
          * @enum {string}
          */
         Vat201PeriodStatus: "draft" | "due" | "locked";
+        /** VatControl */
+        VatControl: {
+            /** Opening */
+            opening: string;
+            /** Closing */
+            closing: string;
+            /** Difference */
+            difference: string;
+            /** Settlements */
+            settlements: string;
+            /** Sales Difference */
+            sales_difference: string;
+            /**
+             * Timing
+             * @default 0.00
+             */
+            timing: string;
+            /** Purchases */
+            purchases: components["schemas"]["VatControlEntry"][];
+            /** Late Purchases */
+            late_purchases: components["schemas"]["LateVatPurchase"][];
+            /** Other */
+            other: components["schemas"]["VatControlEntry"][];
+            /** Other Total */
+            other_total: string;
+            /**
+             * Restricted
+             * @default false
+             */
+            restricted: boolean;
+        };
+        /** VatControlEntry */
+        VatControlEntry: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string | null;
+            /** Memo */
+            memo: string | null;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Amount */
+            amount: string;
+        };
+        /** VatDocument */
+        VatDocument: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string;
+            /** Credit */
+            credit: boolean;
+            /** Party */
+            party: string;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Amount Ex */
+            amount_ex: string;
+            /** Vat */
+            vat: string;
+            /** Supply Field */
+            supply_field: string | null;
+            /** Tax Field */
+            tax_field: string | null;
+        };
+        /** VatHistoryItem */
+        VatHistoryItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            action: components["schemas"]["Vat201PeriodEventAction"];
+            /** Actor */
+            actor: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Reason */
+            reason: string | null;
+        };
+        /** VatSources */
+        VatSources: {
+            /** Documents */
+            documents: components["schemas"]["VatDocument"][];
+            /** Events */
+            events: components["schemas"]["VatHistoryItem"][];
+        };
         /** WorkspaceBlocked */
         WorkspaceBlocked: {
             /**
@@ -21707,6 +22747,40 @@ export interface operations {
             };
         };
     };
+    account_ledger_api_v1_accounts__account_id__ledger_get: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountLedger"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_category_maps_api_v1_category_maps_get: {
         parameters: {
             query?: never;
@@ -22634,6 +23708,35 @@ export interface operations {
             };
         };
     };
+    delete_repeating_invoice_api_v1_repeating_invoices__schedule_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_repeating_invoice_api_v1_repeating_invoices__schedule_id__patch: {
         parameters: {
             query?: never;
@@ -22678,7 +23781,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RepeatingInvoiceRun"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             201: {
@@ -22776,6 +23883,70 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_journal_api_v1_journals__journal_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                journal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_journal_api_v1_journals__journal_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                journal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JournalUpdate"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -22911,7 +24082,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["JournalResponse"];
+                    "application/json": components["schemas"]["JournalResponse"][];
                 };
             };
             /** @description Validation Error */
@@ -23120,6 +24291,35 @@ export interface operations {
             };
         };
     };
+    list_bill_accounts_api_v1_bills_accounts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountOption"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     bill_summary_api_v1_bills_summary_get: {
         parameters: {
             query?: never;
@@ -23168,6 +24368,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["BillResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_draft_bill_api_v1_bills__bill_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -23247,6 +24476,37 @@ export interface operations {
         };
     };
     approve_bill_api_v1_bills__bill_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    void_bill_api_v1_bills__bill_id__void_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -23443,6 +24703,7 @@ export interface operations {
             query?: {
                 invoice_id?: string | null;
                 bill_id?: string | null;
+                customer_id?: string | null;
                 limit?: number;
                 offset?: number;
                 q?: string | null;
@@ -23601,6 +24862,73 @@ export interface operations {
             };
         };
     };
+    apply_money_on_account_api_v1_payments__payment_id__apply_on_account_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                payment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentOnAccountApply"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_money_on_account_application_api_v1_payments__payment_id__allocations__allocation_id__reverse_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                payment_id: string;
+                allocation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_payment_pdf_api_v1_payments__payment_id__pdf_get: {
         parameters: {
             query?: never;
@@ -23726,6 +25054,39 @@ export interface operations {
             };
         };
     };
+    lock_books_through_api_v1_books_periods_lock_through_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BooksPeriodCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BooksPeriodResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_books_period_api_v1_books_periods__period_id__get: {
         parameters: {
             query?: never;
@@ -23743,7 +25104,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BooksPeriodResponse"];
+                    "application/json": components["schemas"]["BooksPeriodDetailResponse"];
                 };
             };
             /** @description Validation Error */
@@ -23979,6 +25340,37 @@ export interface operations {
             };
         };
     };
+    get_bank_statement_balance_api_v1_bank_imports_statement_balance_get: {
+        parameters: {
+            query: {
+                account_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankStatementBalance"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     preview_auto_match_api_v1_bank_imports_auto_match_preview_post: {
         parameters: {
             query?: {
@@ -24062,6 +25454,102 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["BankImportResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_bank_import_api_v1_bank_imports__import_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_bank_statement_closing_api_v1_bank_imports__import_id__statement_closing_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BankStatementClosing"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_bank_line_exclusion_api_v1_bank_imports__import_id__lines__line_id__exclusion_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BankLineExclusionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -24250,6 +25738,42 @@ export interface operations {
             };
         };
     };
+    create_bank_line_journal_api_v1_bank_imports__import_id__lines__line_id__journal_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BankLineJournalRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankImportLineResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     recode_bank_line_api_v1_bank_imports__import_id__lines__line_id__recode_post: {
         parameters: {
             query?: never;
@@ -24265,6 +25789,38 @@ export interface operations {
                 "application/json": components["schemas"]["BankRecodeRequest"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankImportLineResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unmatch_bank_line_api_v1_bank_imports__import_id__lines__line_id__unmatch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -25284,6 +26840,101 @@ export interface operations {
             };
         };
     };
+    books_ledger_api_v1_reports_ledger_get: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BooksLedger"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    books_pre_lock_api_v1_reports_pre_lock_get: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreLockSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    vat_period_sources_api_v1_reports_vat_sources__period_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                period_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VatSources"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_periods_api_v1_vat201_periods_get: {
         parameters: {
             query?: never;
@@ -25333,6 +26984,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Vat201PeriodDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    vat_late_items_api_v1_vat201_periods_late_items_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": (components["schemas"]["LateVatDocument"] | components["schemas"]["LateVatPurchase"])[];
                 };
             };
             /** @description Validation Error */

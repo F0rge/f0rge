@@ -89,8 +89,8 @@ async def test_lock_freezes_one_period_other_stays_live(owner_client: AsyncClien
     csv_resp = await owner_client.get(f"/api/v1/vat201/periods/{jul_aug['id']}/csv")
     assert csv_resp.status_code == 200
     assert "text/csv" in csv_resp.headers["content-type"]
-    assert b"2000.00" in csv_resp.content
-    assert b"2500.00" not in csv_resp.content
+    assert b",2300.00," in csv_resp.content
+    assert b",2875.00," not in csv_resp.content
 
     pdf_resp = await owner_client.get(f"/api/v1/vat201/periods/{jul_aug['id']}/pdf")
     assert pdf_resp.status_code == 200

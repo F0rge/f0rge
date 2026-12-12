@@ -1,6 +1,8 @@
 "use client";
 
 import { formatCurrencyAmount } from "@/lib/money";
+import { BILL_STATUS } from "@/lib/payment-status";
+import Link from "next/link";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { currentForWrite, getCurrentQueryData } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
@@ -36,8 +38,10 @@ import { useEffect, useState } from "react";
 import {
   ApiError,
   PO_STATUS_LABELS,
+  type BillStatus,
   approvePurchaseOrder,
   can,
+  canMutateBooks,
   canMutateCatalogue,
   canRaisePo,
   canReceive,
@@ -940,11 +944,36 @@ function PurchaseOrderDetail({ id }: { id: string }) {
                   <TableCell>{bill.invoice_number}</TableCell>
                   <TableCell>{formatCurrencyAmount(bill.amount, bill.currency)}</TableCell>
                   <TableCell>{bill.currency}</TableCell>
+                  <TableCell>
+                    {/* One Books bill per landing invoice: link it, or offer to capture it. */}
+                    {bill.bill_id ? (
+                      <Link href={`/bills/${bill.bill_id}`}>
+                        {order.linked_bills?.find((link) => link.id === bill.bill_id)?.bill_number ?? "Open bill"}
+                      </Link>
+                    ) : canMutateBooks(user) && !order.is_archive ? (
+                      <Link href={`/bills/new?po=${order.id}&landing=${bill.kind}`}>Create bill</Link>
+                    ) : (
+                      "—"
+                    )}
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
         </TableContainer>
+      ) : null}
+      {order.linked_bills?.length ? (
+        <Stack gap={3}>
+          <p className="cds--type-productive-heading-02">Bills for this order</p>
+          <ul>
+            {order.linked_bills.map((link) => (
+              <li key={link.id} className="cds--type-body-01">
+                <Link href={`/bills/${link.id}`}>{link.bill_number}</Link> · {link.supplier_name} · Ref{" "}
+                {link.supplier_ref} · {BILL_STATUS[link.status as BillStatus]?.label ?? link.status}
+              </li>
+            ))}
+          </ul>
+        </Stack>
       ) : null}
 
       <Modal

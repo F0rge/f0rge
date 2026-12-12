@@ -287,7 +287,9 @@ async def test_archive_hides_bill_from_workspace_payments_and_kpis(
     assert query.status_code == 200
     assert [row["id"] for row in query.json()["items"]] == [overdue["id"]]
 
-    archived = await owner_client.post(f"/api/v1/bills/{overdue['id']}/archive")
+    # An approved bill that still owes is voided, not archived (BL2); a void bill is archived.
+    assert (await owner_client.post(f"/api/v1/bills/{overdue['id']}/archive")).status_code == 400
+    archived = await owner_client.post(f"/api/v1/bills/{overdue['id']}/void")
     assert archived.status_code == 200 and archived.json()["is_archived"] is True
     assert (await owner_client.post(f"/api/v1/bills/{overdue['id']}/archive")).status_code == 400
     assert overdue["id"] not in await _open_bill_ids(owner_client)
@@ -301,7 +303,12 @@ async def test_archive_hides_bill_from_workspace_payments_and_kpis(
     assert [row["id"] for row in lifecycle.json()["items"]] == [overdue["id"]]
     assert lifecycle.json()["counts"] == {"active": 3, "archived": 1}
 
-    restored = await owner_client.post(f"/api/v1/bills/{overdue['id']}/restore")
+    assert (await owner_client.post(f"/api/v1/bills/{overdue['id']}/restore")).status_code == 400
+    gone = (await _bill(owner_client, supplier_id, "KPI-GONE", approval_status="draft")).json()[
+        "id"
+    ]
+    assert (await owner_client.post(f"/api/v1/bills/{gone}/archive")).status_code == 200
+    restored = await owner_client.post(f"/api/v1/bills/{gone}/restore")
     assert restored.status_code == 200 and restored.json()["is_archived"] is False
     assert soon["id"] in await _open_bill_ids(owner_client)
 

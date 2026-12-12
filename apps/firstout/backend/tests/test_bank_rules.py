@@ -225,3 +225,169 @@ async def test_inactive_rule_does_not_suggest(owner_client: AsyncClient) -> None
     assert line["suggested_rule_id"] is None
     assert line["suggested_rule_pattern"] is None
     assert line["suggested_account_code"] is None
+
+
+async def test_bank_coding_refuses_control_accounts(owner_client: AsyncClient, async_db) -> None:
+    """BR10: rules and recode never post straight to receivables, payables or VAT."""
+    from uuid import UUID
+
+    from sqlalchemy import update
+
+    from app.models.bank_rule import BankRule
+
+    accounts = await _accounts_by_code(owner_client)
+    for code in ("1200", "2100", "2200"):
+        refused = await owner_client.post(
+            "/api/v1/bank-rules",
+            json={
+                "bank_account_id": accounts["1100"]["id"],
+                "pattern": f"SUPPLIER {code}",
+                "target_account_id": accounts[code]["id"],
+            },
+        )
+        assert refused.status_code == 400, refused.text
+        assert refused.json()["detail"].endswith("Use Match to settle an invoice or bill.")
+
+    rule = await _create_telephone_rule(owner_client, accounts)
+    edit = await owner_client.patch(
+        f"/api/v1/bank-rules/{rule['id']}", json={"target_account_id": accounts["2100"]["id"]}
+    )
+    assert edit.status_code == 400
+    assert edit.json()["detail"] == (
+        "2100 Accounts payable is a control account. Use Match to settle an invoice or bill."
+    )
+
+    # A rule saved before the check: it stays, but stops posting and the line says why.
+    await async_db.execute(
+        update(BankRule)
+        .where(BankRule.id == UUID(rule["id"]))
+        .values(target_account_id=UUID(accounts["2100"]["id"]))
+    )
+    await async_db.commit()
+    upload = await owner_client.post(
+        "/api/v1/bank-imports",
+        files={"file": ("tel.csv", TELEPHONE_CSV.encode(), "text/csv")},
+    )
+    body = upload.json()
+    line = body["lines"][0]
+    assert line["suggested_rule_id"] == rule["id"]
+    assert line["suggested_rule_blocked"].startswith("2100 Accounts payable is a control account")
+    applied = await owner_client.post(
+        f"/api/v1/bank-imports/{body['id']}/lines/{line['id']}/apply-rule",
+        json={"rule_id": rule["id"]},
+    )
+    assert applied.status_code == 400
+    assert "Use Match" in applied.json()["detail"]
+    after = (await owner_client.get(f"/api/v1/bank-imports/{body['id']}")).json()
+    assert after["lines"][0]["matched_journal_id"] is None
+    assert (await _accounts_by_code(owner_client))["2100"]["balance_zar"] in ("0", "0.00")
+    assert (await owner_client.get("/api/v1/bank-rules")).json()[0]["id"] == rule["id"]
+
+
+async def test_recode_refuses_control_accounts(owner_client: AsyncClient) -> None:
+    accounts = await _accounts_by_code(owner_client)
+    rule = await _create_telephone_rule(owner_client, accounts)
+    body = (
+        await owner_client.post(
+            "/api/v1/bank-imports",
+            files={"file": ("tel.csv", TELEPHONE_CSV.encode(), "text/csv")},
+        )
+    ).json()
+    endpoint = f"/api/v1/bank-imports/{body['id']}/lines/{body['lines'][0]['id']}"
+    journal_id = (
+        await owner_client.post(f"{endpoint}/apply-rule", json={"rule_id": rule["id"]})
+    ).json()["matched_journal_id"]
+    refused = await owner_client.post(
+        f"{endpoint}/recode", json={"account_id": accounts["1200"]["id"]}
+    )
+    assert refused.status_code == 400
+    assert refused.json()["detail"].startswith("1200 Accounts receivable is a control account")
+    journal = (await owner_client.get(f"/api/v1/journals/{journal_id}")).json()
+    assert {line["account_code"] for line in journal["lines"]} == {"1100", "5000"}
+
+
+async def test_recode_records_who_and_which_accounts(owner_client: AsyncClient) -> None:
+    """BR9: a recode edits the posted journal in place, so it leaves a history entry."""
+    accounts = await _accounts_by_code(owner_client)
+    rule = await _create_telephone_rule(owner_client, accounts)
+    body = (
+        await owner_client.post(
+            "/api/v1/bank-imports",
+            files={"file": ("tel.csv", TELEPHONE_CSV.encode(), "text/csv")},
+        )
+    ).json()
+    endpoint = f"/api/v1/bank-imports/{body['id']}/lines/{body['lines'][0]['id']}"
+    journal_id = (
+        await owner_client.post(f"{endpoint}/apply-rule", json={"rule_id": rule["id"]})
+    ).json()["matched_journal_id"]
+    journal_number = (await owner_client.get(f"/api/v1/journals/{journal_id}")).json()[
+        "journal_number"
+    ]
+
+    recoded = await owner_client.post(
+        f"{endpoint}/recode", json={"account_id": accounts["5010"]["id"]}
+    )
+    assert recoded.status_code == 200, recoded.text
+
+    note = (
+        f"Recoded bank line TELKOM TELEPHONE 082 (R -450.00) on {journal_number} "
+        "from 5000 Cost of goods sold to 5010 COGS – Seating."
+    )
+    for document_type, document_id in (("journal", journal_id), ("bank_import", body["id"])):
+        events = (
+            await owner_client.get(
+                "/api/v1/books-events",
+                params={"document_type": document_type, "document_id": document_id},
+            )
+        ).json()
+        recode = [event for event in events if event["action"] == "updated"]
+        assert [event["note"] for event in recode] == [note]
+        assert recode[0]["actor_email"] is not None
+    history = (await owner_client.get("/api/v1/audit/events", params={"source": "books"})).json()[
+        "items"
+    ]
+    assert note in {item["summary"] for item in history}
+
+    same = await owner_client.post(
+        f"{endpoint}/recode", json={"account_id": accounts["5010"]["id"]}
+    )
+    assert same.status_code == 400
+
+
+async def test_voiding_a_matched_journal_returns_the_line_to_the_queue(
+    owner_client: AsyncClient,
+) -> None:
+    """BR3: the voided journal no longer explains the bank line, so it is unmatched again."""
+    accounts = await _accounts_by_code(owner_client)
+    rule = await _create_telephone_rule(owner_client, accounts)
+    body = (
+        await owner_client.post(
+            "/api/v1/bank-imports",
+            files={"file": ("tel.csv", TELEPHONE_CSV.encode(), "text/csv")},
+        )
+    ).json()
+    line_id = body["lines"][0]["id"]
+    journal_id = (
+        await owner_client.post(
+            f"/api/v1/bank-imports/{body['id']}/lines/{line_id}/apply-rule",
+            json={"rule_id": rule["id"]},
+        )
+    ).json()["matched_journal_id"]
+
+    voided = await owner_client.post(f"/api/v1/journals/{journal_id}/void")
+    assert voided.status_code == 200, voided.text
+
+    line = (await owner_client.get(f"/api/v1/bank-imports/{body['id']}")).json()["lines"][0]
+    assert line["matched_journal_id"] is None
+    assert line["suggested_rule_id"] == rule["id"]
+    queue = (await owner_client.get("/api/v1/bank-imports/unmatched-lines")).json()
+    assert [row["id"] for row in queue] == [line_id]
+    counts = (await owner_client.get("/api/v1/bank-imports/unmatched-counts")).json()
+    assert {row["account_code"]: row["unmatched_count"] for row in counts}["1100"] == 1
+    # The line can be coded again.
+    again = await owner_client.post(
+        f"/api/v1/bank-imports/{body['id']}/lines/{line_id}/apply-rule",
+        json={"rule_id": rule["id"]},
+    )
+    assert again.status_code == 200
+    assert again.json()["matched_journal_id"] not in (None, journal_id)

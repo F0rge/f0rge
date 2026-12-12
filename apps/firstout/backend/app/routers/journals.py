@@ -9,7 +9,7 @@ from app.dependencies.auth import (
     get_journal_service,
     require_books_mutate,
 )
-from app.schemas.journal import JournalCreate, JournalListItem, JournalResponse
+from app.schemas.journal import JournalCreate, JournalListItem, JournalResponse, JournalUpdate
 from app.schemas.page import Page, PageParams, get_page_params
 from app.services.journals import JournalService
 
@@ -41,6 +41,27 @@ async def get_journal(
     service: JournalService = Depends(get_journal_service),
 ):
     return await service.get(journal_id, user_id)
+
+
+@journals_router.patch("/{journal_id}", response_model=JournalResponse)
+async def update_journal(
+    journal_id: uuid.UUID,
+    body: JournalUpdate,
+    user_id: uuid.UUID = Depends(require_books_mutate),
+    service: JournalService = Depends(get_journal_service),
+):
+    """Change a draft journal's date, narration and lines."""
+    return await service.update(journal_id, body, user_id)
+
+
+@journals_router.delete("/{journal_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_journal(
+    journal_id: uuid.UUID,
+    user_id: uuid.UUID = Depends(require_books_mutate),
+    service: JournalService = Depends(get_journal_service),
+):
+    """Delete a draft journal. Its number stays unused."""
+    await service.delete(journal_id, user_id)
 
 
 @journals_router.post("/{journal_id}/post", response_model=JournalResponse)

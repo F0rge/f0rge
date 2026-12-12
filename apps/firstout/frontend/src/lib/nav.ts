@@ -49,7 +49,6 @@ export interface NavGroup {
 export const REPORT_SECTION_HREF = {
   sales: "/reports?section=sales",
   stock: "/reports?section=stock",
-  books: "/reports?section=books",
 } as const;
 
 // Lookup sets, named once so the reasoning reads in one place.
@@ -121,15 +120,14 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     id: "books",
     label: "Books",
     pages: [
+      { href: "/books", label: "Overview", lookup: ["books.mutate", "books.journals"] },
       { href: "/bills", label: "Bills", actions: ["books.mutate"] },
       { href: "/payments", label: "Payments", actions: ["books.mutate"] },
       { href: "/bank-reconciliation", label: "Bank reconciliation", actions: ["books.mutate"] },
-      // Every journal write needs books.mutate; the API never checks books.journals.
-      { href: "/journals", label: "Journals", actions: ["books.mutate"], lookup: ["books.journals"] },
       { href: "/repeating-invoices", label: "Repeating invoices", actions: ["books.mutate"] },
-      { href: "/ledger", label: "Chart of accounts", actions: ["books.mutate"] },
-      { href: "/vat201", label: "VAT201", actions: ["books.mutate"] },
-      { href: "/books-periods", label: "Books periods", actions: ["books.mutate"] },
+      { href: "/ledger", label: "Ledger", actions: ["books.mutate"], lookup: ["books.journals"] },
+      { href: "/statements", label: "Statements", lookup: ["books.mutate", "books.journals"] },
+      { href: "/vat201", label: "VAT and periods", actions: ["books.mutate"] },
     ],
   },
   {
@@ -138,7 +136,6 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     pages: [
       { href: REPORT_SECTION_HREF.sales, label: "Sales", lookup: BUYING_OR_BOOKS },
       { href: REPORT_SECTION_HREF.stock, label: "Stock", lookup: ["stock.cost.view", ...BUYING_OR_BOOKS] },
-      { href: REPORT_SECTION_HREF.books, label: "Books", lookup: ["books.mutate", "books.journals"] },
       // Gated like GET /reports/commission.
       { href: "/commission", label: "Commission", actions: ["books.mutate", "users.manage"] },
     ],

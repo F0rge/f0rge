@@ -1658,9 +1658,21 @@ export function createRepeatingInvoice(
   });
 }
 
-export function runRepeatingInvoice(id: string): Promise<RepeatingInvoiceRun> {
+export function updateRepeatingInvoice(id: string, payload: Schema["RepeatingInvoiceUpdate"]): Promise<RepeatingInvoice> {
+  return apiFetch<RepeatingInvoice>(`/repeating-invoices/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteRepeatingInvoice(id: string): Promise<void> {
+  return apiFetch<void>(`/repeating-invoices/${id}`, { method: "DELETE" });
+}
+
+export function runRepeatingInvoice(id: string, expectedNextDate: string): Promise<RepeatingInvoiceRun> {
   return apiFetch<RepeatingInvoiceRun>(`/repeating-invoices/${id}/run`, {
     method: "POST",
+    body: JSON.stringify({ expected_next_date: expectedNextDate }),
   });
 }
 
@@ -1705,6 +1717,7 @@ export type BillStatus =
   | "partially_paid"
   | "overdue"
   | "paid"
+  | "void"
   | "unknown";
 
 export type BillAttachment = Schema["BillAttachmentResponse"];
@@ -1734,19 +1747,29 @@ export function getBillSummary(): Promise<BillSummary> {
   return apiFetch<BillSummary>("/bills/summary");
 }
 
-export function updateBill(
-  id: string,
-  payload: { due_date?: string; notes?: string | null },
-): Promise<Bill> {
+/** Any bill can change its due date and notes; the rest only before approval. */
+export type UpdateBillPayload = Schema["BillUpdate"];
+
+export function updateBill(id: string, payload: UpdateBillPayload): Promise<Bill> {
   return apiFetch<Bill>(`/bills/${id}`, {
     method: "PATCH",
     body: JSON.stringify(payload),
   });
 }
 
+/** Accounts a bill line may be posted to: 1300 Inventory and the team's expense and asset accounts. */
+export function listBillAccounts(): Promise<AccountOption[]> {
+  return apiFetch<AccountOption[]>("/bills/accounts");
+}
+
+/** Deletes a bill that was never approved. */
+export function discardDraftBill(id: string): Promise<void> {
+  return apiFetch<void>(`/bills/${id}`, { method: "DELETE" });
+}
+
 export function billAction(
   id: string,
-  action: "submit" | "approve" | "archive" | "restore",
+  action: "submit" | "approve" | "archive" | "restore" | "void",
 ): Promise<Bill> {
   return apiFetch<Bill>(`/bills/${id}/${action}`, { method: "POST" });
 }
@@ -1822,8 +1845,38 @@ export function voidPayment(id: string, reason: string): Promise<Payment> {
 
 export type CreatePaymentPayload = Schema["PaymentCreate"];
 
-export function listPayments(params?: ListParams): Promise<Page<Payment>> {
-  return apiFetch<Page<Payment>>(`/payments?${buildListQuery(params)}`);
+export type PaymentAllocation = Schema["PaymentAllocationResponse"];
+
+export async function listPayments(params?: ListParams): Promise<Page<Payment>> {
+  const page = await apiFetch<Page<Payment>>(`/payments?${buildListQuery(params)}`);
+  if (!params?.invoice_id && !params?.bill_id) return page;
+  // Document pages show the portion of a receipt applied to that document.
+  const items = page.items.map((payment) => {
+    const allocations = (payment.allocations ?? []).filter((row) =>
+      !row.reversed_at && (params.invoice_id ? row.invoice_id === params.invoice_id : row.bill_id === params.bill_id)
+    );
+    if (!allocations.length) return payment;
+    const total = (key: "amount" | "amount_zar" | "fx_gain_loss_zar") =>
+      (allocations.reduce((sum, row) => sum + Math.round(Number(row[key]) * 100), 0) / 100).toFixed(2);
+    return {
+      ...payment,
+      amount: total("amount"),
+      amount_zar: total("amount_zar"),
+      fx_gain_loss_zar: total("fx_gain_loss_zar"),
+    };
+  });
+  return { ...page, items };
+}
+
+export function applyMoneyOnAccount(id: string, payload: Schema["PaymentOnAccountApply"]): Promise<Payment> {
+  return apiFetch<Payment>(`/payments/${id}/apply-on-account`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function undoMoneyOnAccountApplication(id: string, allocationId: string): Promise<Payment> {
+  return apiFetch<Payment>(`/payments/${id}/allocations/${allocationId}/reverse`, { method: "POST" });
 }
 
 export type BooksDocumentType = Schema["BooksDocumentType"];
@@ -1906,6 +1959,18 @@ export function postJournal(id: string): Promise<Journal> {
   return apiFetch<Journal>(`/journals/${id}/post`, { method: "POST" });
 }
 
+/** Drafts only: replaces the date, narration and lines. */
+export function updateJournal(
+  id: string,
+  payload: Pick<CreateJournalPayload, "entry_date" | "memo" | "lines">,
+): Promise<Journal> {
+  return apiFetch<Journal>(`/journals/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+}
+
+export function deleteJournal(id: string): Promise<void> {
+  return apiFetch<void>(`/journals/${id}`, { method: "DELETE" });
+}
+
 export function voidJournal(id: string): Promise<Journal> {
   return apiFetch<Journal>(`/journals/${id}/void`, { method: "POST" });
 }
@@ -1922,10 +1987,11 @@ export function previewJournalImport(file: File): Promise<JournalImportPreview> 
   return apiUpload<JournalImportPreview>("/journal-imports/preview", formData);
 }
 
-export function commitJournalImport(file: File): Promise<Journal> {
+/** Posts one journal per date in the file, all or nothing. */
+export function commitJournalImport(file: File): Promise<Journal[]> {
   const formData = new FormData();
   formData.append("file", file);
-  return apiUpload<Journal>("/journal-imports/commit", formData);
+  return apiUpload<Journal[]>("/journal-imports/commit", formData);
 }
 
 export type BankDocumentSuggestion = Schema["BankDocumentSuggestion"];
@@ -1947,6 +2013,8 @@ export type UpdateBankRulePayload = Schema["BankRuleUpdate"];
 export type BankImport = Schema["BankImportResponse"];
 
 export type BankImportSummary = Schema["BankImportSummary"];
+export type BankStatementBalance = Schema["BankStatementBalance"];
+export type BankStatementClosing = Schema["BankStatementClosing"];
 
 export type BankUnmatchedCount = Schema["BankUnmatchedCount"];
 
@@ -1976,18 +2044,45 @@ export function getBankImport(id: string): Promise<BankImport> {
   return apiFetch<BankImport>(`/bank-imports/${id}`);
 }
 
+export function getBankStatementBalance(
+  accountId: string, signal: AbortSignal,
+): Promise<BankStatementBalance | null> {
+  const params = new URLSearchParams({ account_id: accountId });
+  return apiFetch<BankStatementBalance | null>(`/bank-imports/statement-balance?${params}`, { signal });
+}
+
+export function updateBankStatementClosing(id: string, closing: BankStatementClosing): Promise<void> {
+  return apiFetch<void>(`/bank-imports/${id}/statement-closing`, {
+    method: "PATCH",
+    body: JSON.stringify(closing),
+  });
+}
+
+export function deleteBankImport(id: string): Promise<void> {
+  return apiFetch<void>(`/bank-imports/${id}`, { method: "DELETE" });
+}
+
+export function setBankLineExclusion(
+  importId: string, lineId: string, excluded: boolean,
+): Promise<void> {
+  return apiFetch<void>(`/bank-imports/${importId}/lines/${lineId}/exclusion`, {
+    method: "PATCH",
+    body: JSON.stringify({ excluded }),
+  });
+}
+
 export function listUnmatchedCounts(): Promise<BankUnmatchedCount[]> {
   return apiFetch<BankUnmatchedCount[]>("/bank-imports/unmatched-counts");
 }
 
-export function listUnmatchedLines(accountId?: string): Promise<BankImportLine[]> {
+export function listUnmatchedLines(accountId?: string, signal?: AbortSignal): Promise<BankImportLine[]> {
   const params = new URLSearchParams();
   const id = accountId?.trim();
   if (id) {
     params.set("account_id", id);
   }
   const qs = params.toString();
-  return apiFetch<BankImportLine[]>(`/bank-imports/unmatched-lines${qs ? `?${qs}` : ""}`);
+  return apiFetch<BankImportLine[]>(`/bank-imports/unmatched-lines${qs ? `?${qs}` : ""}`, { signal });
 }
 
 export function listBankMatchCandidates(
@@ -2001,13 +2096,19 @@ export function listBankMatchCandidates(
   );
 }
 
-export function uploadBankImport(file: File, accountId?: string): Promise<BankImport> {
+export function uploadBankImport(
+  file: File, accountId?: string, closing?: BankStatementClosing,
+): Promise<BankImport> {
   const formData = new FormData();
   formData.append("file", file);
   const id = accountId?.trim();
   if (id) {
     formData.append("account_id", id);
   }
+  if (closing?.closing_balance_zar != null) {
+    formData.append("closing_balance_zar", String(closing.closing_balance_zar));
+  }
+  if (closing?.closing_date != null) formData.append("closing_date", closing.closing_date);
   return apiUpload<BankImport>("/bank-imports", formData);
 }
 
@@ -2030,7 +2131,10 @@ export function matchBankLine(
 export function matchBankDocument(
   importId: string,
   lineId: string,
-  target: { invoice_id: string } | { bill_id: string },
+  target: ({ invoice_id: string } | { bill_id: string }) & {
+    difference_account_id?: string;
+    foreign_amount?: string;
+  },
 ): Promise<BankImportLine> {
   return apiFetch<BankImportLine>(`/bank-imports/${importId}/lines/${lineId}/match-document`, {
     method: "POST",
@@ -2119,6 +2223,21 @@ export function recodeLine(
     method: "POST",
     body: JSON.stringify({ account_id: accountId }),
   });
+}
+
+export function createBankLineJournal(
+  importId: string,
+  lineId: string,
+  body: { account_id: string; memo: string },
+): Promise<BankImportLine> {
+  return apiFetch<BankImportLine>(`/bank-imports/${importId}/lines/${lineId}/journal`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function unmatchBankLine(importId: string, lineId: string): Promise<BankImportLine> {
+  return apiFetch<BankImportLine>(`/bank-imports/${importId}/lines/${lineId}/unmatch`, { method: "POST" });
 }
 
 function reportMonthStartIso(): string {
@@ -2512,6 +2631,7 @@ export function getSettings(): Promise<AppSettings> {
 
 
 export function updateSettings(payload: Partial<import("./label-settings").LabelSettings> & {
+  financial_year_start_month?: number;
   vat_rate?: string;
   home_currency?: string;
   always_prefer_warehouse?: boolean;
@@ -2599,10 +2719,16 @@ export type BooksPeriodStatus = Schema["BooksPeriodStatus"];
 
 export type BooksPeriod = Schema["BooksPeriodResponse"];
 
+export type BooksPeriodDetail = Schema["BooksPeriodDetailResponse"];
+
 export type CreateBooksPeriodPayload = Schema["BooksPeriodCreate"];
 
 export function listBooksPeriods(): Promise<BooksPeriod[]> {
   return apiFetch<BooksPeriod[]>("/books-periods");
+}
+
+export function getBooksPeriod(id: string): Promise<BooksPeriodDetail> {
+  return apiFetch<BooksPeriodDetail>(`/books-periods/${id}`);
 }
 
 export function createBooksPeriod(payload: CreateBooksPeriodPayload): Promise<BooksPeriod> {

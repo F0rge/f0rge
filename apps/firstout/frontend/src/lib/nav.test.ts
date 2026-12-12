@@ -42,14 +42,13 @@ describe("role-aware sidebar", () => {
       "Reorder", "Purchase orders", "Proformas", "Suppliers",
       "Receive", "Transit", "Transfers", "Picks", "Deliveries",
       "Stock on hand", "Stock by bin", "Stocktakes", "Adjustments",
-      "Bills", "Payments", "Bank reconciliation", "Journals", "Repeating invoices", "Chart of accounts", "VAT201", "Books periods",
-      "Reports: Sales", "Reports: Stock", "Reports: Books", "Commission",
+      "Overview", "Bills", "Payments", "Bank reconciliation", "Repeating invoices", "Ledger", "Statements", "VAT and periods",
+      "Reports: Sales", "Reports: Stock", "Commission",
       "Organisation", "Settings directory", "Team members", "Sales staff", "Roles & permissions",
       "Company", "Documents", "Locations", "Location defaults", "Operations", "Labels",
       "Categories", "Materials", "MCP tokens", "Audit log", "Import", "Archive", "My profile",
     ]);
-    // The mockup's 53, plus Location defaults: the spec keeps the Settings tab beside the Locations page.
-    expect(forPreset("owner")).toHaveLength(54);
+    expect(forPreset("owner")).toHaveLength(53);
   });
 
   it("shows till staff the shop floor", () => {
@@ -78,10 +77,10 @@ describe("role-aware sidebar", () => {
 
   it("shows books the money", () => {
     expect(forPreset("books")).toEqual([
-      // Orders: the books preset holds sales.refunds, and refunds are taken on an order (one more than the mockup's 21).
+      // The Books preset has sales.refunds, and refunds are taken on an order.
       "Home", "Orders", "Invoices", "Credit notes", "Customers", "Suppliers (view)",
-      "Bills", "Payments", "Bank reconciliation", "Journals", "Repeating invoices", "Chart of accounts", "VAT201", "Books periods",
-      "Reports: Sales", "Reports: Stock", "Reports: Books", "Commission",
+      "Overview", "Bills", "Payments", "Bank reconciliation", "Repeating invoices", "Ledger", "Statements", "VAT and periods",
+      "Reports: Sales", "Reports: Stock", "Commission",
       "MCP tokens", "Audit log", "Archive", "My profile",
     ]);
   });
@@ -92,7 +91,7 @@ describe("role-aware sidebar", () => {
       "Home", "Orders", "Picks", "Deliveries", "My profile",
     ]);
     // The API checks books.journals and po.raise on no journal or purchase-order write: lookups only.
-    expect(pagesFor("journals-only", ["books.journals"])).toEqual(["Home", "Journals (view)", "Reports: Books", "My profile"]);
+    expect(pagesFor("journals-only", ["books.journals"])).toEqual(["Home", "Overview", "Ledger (view)", "Statements", "My profile"]);
     expect(pagesFor("credit-only", ["po.raise"])).toEqual([
       "Home", "Customers", "Purchase orders (view)", "Stock on hand", "Stock by bin", "Reports: Sales", "Reports: Stock", "Archive", "My profile",
     ]);

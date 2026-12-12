@@ -2,6 +2,7 @@
 
 import { Button, InlineNotification } from "@carbon/react";
 import { useEffect } from "react";
+import { draftNavigationLink, preventDraftUnload } from "@/lib/draft-navigation";
 import styles from "./administration.module.css";
 
 export function confirmDiscardChanges(dirty: boolean, message = "Discard the unsaved changes?") {
@@ -12,18 +13,8 @@ export function useAdminDraftNavigation(dirty: boolean, saving: boolean, message
   useEffect(() => {
     if (!dirty) return;
 
-    function beforeUnload(event: BeforeUnloadEvent) {
-      event.preventDefault();
-      event.returnValue = true;
-    }
-
     function confirmNavigation(event: MouseEvent) {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
-      if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
-      const destination = new URL(link.href);
-      if (destination.origin !== window.location.origin ||
-        (destination.pathname === window.location.pathname && destination.search === window.location.search)) return;
+      if (!draftNavigationLink(event)) return;
       if (saving || !confirmDiscardChanges(dirty, message)) {
         event.preventDefault();
         event.stopPropagation();
@@ -32,10 +23,10 @@ export function useAdminDraftNavigation(dirty: boolean, saving: boolean, message
       }
     }
 
-    window.addEventListener("beforeunload", beforeUnload);
+    window.addEventListener("beforeunload", preventDraftUnload);
     document.addEventListener("click", confirmNavigation, true);
     return () => {
-      window.removeEventListener("beforeunload", beforeUnload);
+      window.removeEventListener("beforeunload", preventDraftUnload);
       document.removeEventListener("click", confirmNavigation, true);
     };
   }, [dirty, saving, message, onDiscard]);

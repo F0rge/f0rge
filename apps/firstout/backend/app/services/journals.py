@@ -5,12 +5,13 @@ from collections.abc import Collection
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
-from sqlalchemy import ColumnElement, and_, exists, not_, select
+from sqlalchemy import ColumnElement, and_, exists, not_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.account import AccountCRUD
 from app.crud.journal import JournalCRUD
 from app.models.account import Account
+from app.models.bank_import import BankImportLine
 from app.models.books_event import BooksDocumentType, BooksEventAction
 from app.models.journal import (
     JournalDocumentType,
@@ -28,6 +29,7 @@ from app.schemas.journal import (
     JournalLineResponse,
     JournalListItem,
     JournalResponse,
+    JournalUpdate,
 )
 from app.schemas.page import Page, PageParams
 from app.services.chart_of_accounts import CODE_INVENTORY
@@ -85,7 +87,7 @@ class JournalService:
 
     async def get(self, journal_id: uuid.UUID, viewer_id: uuid.UUID) -> JournalResponse:
         await self._require_visible(journal_id, viewer_id)
-        return self._to_response(await self._get_or_404(journal_id))
+        return await self.get_response(journal_id)
 
     async def _require_visible(self, journal_id: uuid.UUID, viewer_id: uuid.UUID) -> None:
         """404 for a journal this viewer may not read, before any route loads or changes it."""
@@ -107,7 +109,7 @@ class JournalService:
         amounts = await self.validate_create(data)
         async with unit_of_work(self.db):
             entry = await self.stage_create(data, user_id, amounts)
-        return self._to_response(await self._get_or_404(entry.id))
+        return await self.get_response(entry.id)
 
     async def validate_create(
         self, data: JournalCreate
@@ -175,7 +177,50 @@ class JournalService:
                 BooksEventAction.POSTED,
                 actor_user_id=user_id,
             )
-        return self._to_response(await self._get_or_404(entry.id))
+        return await self.get_response(entry.id)
+
+    async def update(
+        self, journal_id: uuid.UUID, data: JournalUpdate, user_id: uuid.UUID
+    ) -> JournalResponse:
+        await self._require_visible(journal_id, user_id)
+        entry = await self._get_or_404(journal_id, for_update=True)
+        if entry.status != JournalStatus.DRAFT:
+            raise ValidationError("Only draft journals can be edited")
+        await assert_date_postable(self.db, data.entry_date)
+        amounts = self._validated_line_amounts(data.lines)
+        async with unit_of_work(self.db):
+            await self._require_postable_accounts({line.account_id for line, _, _ in amounts})
+            entry.entry_date = data.entry_date
+            entry.memo = data.memo
+            entry.lines.clear()
+            await self.db.flush()
+            for line, debit, credit in amounts:
+                await self.crud.add_line(
+                    JournalLine(
+                        entry_id=entry.id,
+                        account_id=line.account_id,
+                        debit_zar=debit,
+                        credit_zar=credit,
+                    )
+                )
+            await self.events.record(
+                BooksDocumentType.JOURNAL,
+                entry.id,
+                BooksEventAction.UPDATED,
+                actor_user_id=user_id,
+            )
+        self.db.expire(entry)
+        return await self.get_response(journal_id)
+
+    async def delete(self, journal_id: uuid.UUID, user_id: uuid.UUID) -> None:
+        """A draft was never posted, so it goes without a trace in the ledger. Its JE
+        number is not reused: the sequence keeps the gap."""
+        await self._require_visible(journal_id, user_id)
+        entry = await self._get_or_404(journal_id, for_update=True)
+        if entry.status != JournalStatus.DRAFT:
+            raise ValidationError("Only draft journals can be deleted")
+        async with unit_of_work(self.db):
+            await self.db.delete(entry)
 
     async def _require_postable_accounts(self, account_ids: Collection[uuid.UUID]) -> None:
         accounts = await self.account_crud.lock_posting_accounts_by_id(account_ids)
@@ -191,6 +236,13 @@ class JournalService:
             raise ValidationError("Only manual journals can be voided")
         if entry.status != JournalStatus.POSTED:
             raise ValidationError("Only posted journals can be voided")
+        original = await self._reversed_by(entry.id)
+        if original is not None:
+            # Voiding a reversal would put the original's money back while it reads Voided.
+            raise ValidationError(
+                f"{entry.journal_number} reverses {original.journal_number} and cannot be "
+                f"reversed. To bring {original.journal_number} back, copy it to a new journal."
+            )
 
         await assert_date_postable(self.db, entry.entry_date)
 
@@ -203,7 +255,7 @@ class JournalService:
                 actor_user_id=user_id,
             )
 
-        return self._to_response(await self._get_or_404(entry.id))
+        return await self.get_response(entry.id)
 
     async def stage_reversal(
         self,
@@ -246,11 +298,35 @@ class JournalService:
             )
         entry.status = JournalStatus.VOIDED
         entry.voided_by_id = reversing.id
+        # A bank line matched to this journal is no longer explained by it: back to the queue.
+        await self.db.execute(
+            update(BankImportLine)
+            .where(
+                BankImportLine.matched_journal_id == entry.id,
+                BankImportLine.team_id == tenant_id_ctx.get(),
+            )
+            .values(matched_journal_id=None)
+            .execution_options(synchronize_session="fetch")
+        )
         return reversing
+
+    async def get_response(self, journal_id: uuid.UUID) -> JournalResponse:
+        entry = await self._get_or_404(journal_id)
+        return self._to_response(entry, await self._reversed_by(entry.id))
+
+    async def _reversed_by(self, reversal_id: uuid.UUID) -> Optional[JournalEntry]:
+        """The journal this entry reverses, when it is a void's reversing entry."""
+        return await self.db.scalar(
+            select(JournalEntry).where(
+                JournalEntry.voided_by_id == reversal_id,
+                JournalEntry.team_id == tenant_id_ctx.get(),
+            )
+        )
 
     async def _get_or_404(self, journal_id: uuid.UUID, *, for_update: bool = False) -> JournalEntry:
         entry = await self.crud.get_entry_by_id(journal_id, for_update=for_update)
-        if entry is None:
+        # Row-level security scopes this in production; say it here too.
+        if entry is None or entry.team_id != tenant_id_ctx.get():
             raise NotFoundError("Journal not found")
         return entry
 
@@ -296,7 +372,9 @@ class JournalService:
         )
 
     @staticmethod
-    def _to_response(entry: JournalEntry) -> JournalResponse:
+    def _to_response(
+        entry: JournalEntry, reverses: Optional[JournalEntry] = None
+    ) -> JournalResponse:
         line_responses = [
             JournalLineResponse(
                 id=line.id,
@@ -324,4 +402,6 @@ class JournalService:
             credit_total_zar=credit_total,
             lines=line_responses,
             created_at=entry.created_at,
+            reverses_id=reverses.id if reverses else None,
+            reverses_number=reverses.journal_number if reverses else None,
         )
