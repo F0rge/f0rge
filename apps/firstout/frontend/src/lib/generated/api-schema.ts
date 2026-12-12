@@ -2922,6 +2922,27 @@ export interface paths {
         patch: operations["update_account_api_v1_accounts__account_id__patch"];
         trace?: never;
     };
+    "/api/v1/accounts/{account_id}/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Account Ledger
+         * @description Postings on one account in date order with opening, running and closing balances.
+         *     Repeat `source` to keep only those document types.
+         */
+        get: operations["account_ledger_api_v1_accounts__account_id__ledger_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/category-maps": {
         parameters: {
             query?: never;
@@ -5280,6 +5301,83 @@ export interface components {
              * @default false
              */
             is_bank?: boolean;
+        };
+        /**
+         * AccountLedger
+         * @description Debit-minus-credit amounts. The running balance counts every posting in the
+         *     period, so it does not change with the search or source filter.
+         */
+        AccountLedger: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /**
+             * From Date
+             * Format: date
+             */
+            from_date: string;
+            /**
+             * To Date
+             * Format: date
+             */
+            to_date: string;
+            /** Opening Zar */
+            opening_zar: string;
+            /** Debit Zar */
+            debit_zar: string;
+            /** Credit Zar */
+            credit_zar: string;
+            /** Closing Zar */
+            closing_zar: string;
+            /** Items */
+            items: components["schemas"]["AccountLedgerRow"][];
+            /** Total */
+            total: number;
+        };
+        /** AccountLedgerRow */
+        AccountLedgerRow: {
+            /**
+             * Line Id
+             * Format: uuid
+             */
+            line_id: string;
+            /**
+             * Entry Id
+             * Format: uuid
+             */
+            entry_id: string;
+            /**
+             * Entry Date
+             * Format: date
+             */
+            entry_date: string;
+            /** Journal Number */
+            journal_number: string | null;
+            document_type: components["schemas"]["JournalDocumentType"];
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Document Number */
+            document_number: string | null;
+            /** Source */
+            source: string | null;
+            /** Party */
+            party: string | null;
+            /** Memo */
+            memo: string | null;
+            status: components["schemas"]["JournalStatus"];
+            /** Debit Zar */
+            debit_zar: string;
+            /** Credit Zar */
+            credit_zar: string;
+            /** Balance Zar */
+            balance_zar: string;
+            /** Reconciled */
+            reconciled: boolean | null;
         };
         /** AccountOption */
         AccountOption: {
@@ -22232,6 +22330,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    account_ledger_api_v1_accounts__account_id__ledger_get: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                source?: components["schemas"]["JournalDocumentType"][] | null;
+                limit?: number;
+                offset?: number;
+                q?: string | null;
+            };
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountLedger"];
                 };
             };
             /** @description Validation Error */

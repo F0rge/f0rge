@@ -7,19 +7,28 @@ import uuid
 from collections import defaultdict
 from decimal import Decimal
 
-from sqlalchemy import ColumnElement, and_, func, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy import null as sa_null
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.models.account import Account, AccountType
 from app.models.bank_import import BankImport, BankImportLine
+from app.models.bill import Bill
 from app.models.books_event import BooksDocumentType, BooksEvent, BooksEventAction
 from app.models.category_account_map import CategoryAccountMap
-from app.models.journal import JournalEntry, JournalLine, JournalStatus
+from app.models.credit_note import CreditNote
+from app.models.customer import Customer
+from app.models.journal import JournalDocumentType, JournalEntry, JournalLine, JournalStatus
+from app.models.payment import Payment
+from app.models.supplier import Supplier
+from app.models.tax_invoice import TaxInvoice
 from app.models.user import User
 from app.models.vat201_period import Vat201Period, Vat201PeriodEvent, Vat201PeriodStatus
 from app.schemas.bank_import import Vat201Draft
 from app.schemas.books import (
+    AccountLedger,
+    AccountLedgerRow,
     BooksLedger,
     BooksMonth,
     BooksProfit,
@@ -70,23 +79,7 @@ class BooksReports:
                 select(Account).where(Account.team_id == team).order_by(Account.code)
             )
         )
-        maps = (
-            await self.db.scalars(
-                select(CategoryAccountMap).where(CategoryAccountMap.team_id == team)
-            )
-        ).all()
-        cogs = {
-            CODE_COGS,
-            *(code for code, _, _ in CATEGORY_ACCOUNTS if code.startswith("50")),
-            *(m.cogs_code for m in maps),
-        }
-        restricted = {
-            CODE_INVENTORY,
-            *cogs,
-            *(code for code, _, kind in CATEGORY_ACCOUNTS if kind == AccountType.EXPENSE),
-            *(m.stock_adj_code for m in maps),
-            *(m.count_var_code for m in maps),
-        }
+        cogs, restricted = await self._cost_codes()
         months = [month_start(end, i) for i in range(-11, 1)]
         # One grouped scan for opening, activity and the chart. Earlier months
         # form a single opening bucket. Alias the line so the cost EXISTS is independent.
@@ -181,6 +174,214 @@ class BooksReports:
                 )
             )
         return BooksLedger(accounts=result, profit=profit, months=series)
+
+    async def _cost_codes(self) -> tuple[set[str], set[str]]:
+        """Cost of sales codes, and every code whose balance needs stock.cost.view."""
+        maps = (
+            await self.db.scalars(
+                select(CategoryAccountMap).where(CategoryAccountMap.team_id == tenant_id_ctx.get())
+            )
+        ).all()
+        cogs = {
+            CODE_COGS,
+            *(code for code, _, _ in CATEGORY_ACCOUNTS if code.startswith("50")),
+            *(m.cogs_code for m in maps),
+        }
+        restricted = {
+            CODE_INVENTORY,
+            *cogs,
+            *(code for code, _, kind in CATEGORY_ACCOUNTS if kind == AccountType.EXPENSE),
+            *(m.stock_adj_code for m in maps),
+            *(m.count_var_code for m in maps),
+        }
+        return cogs, restricted
+
+    async def account_ledger(
+        self,
+        account_id: uuid.UUID,
+        start: datetime.date,
+        end: datetime.date,
+        viewer: uuid.UUID,
+        *,
+        q: str | None = None,
+        sources: list[JournalDocumentType] | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> AccountLedger:
+        """Postings on one account with a running balance. Drafts are left out; voided
+        entries and their reversals both count, as they do in every balance."""
+        check_report_date_range(start, end)
+        team = tenant_id_ctx.get()
+        account = await self.db.scalar(
+            select(Account).where(Account.id == account_id, Account.team_id == team)
+        )
+        scope = await journals_visible_to(self.db, viewer)
+        # Without cost access the tree hides these balances; the postings stay hidden too.
+        if account is None or (scope and account.code in (await self._cost_codes())[1]):
+            raise NotFoundError("Account not found")
+        line = aliased(JournalLine)
+        date = JournalEntry.entry_date
+        base = (
+            line.team_id == team,
+            JournalEntry.team_id == team,
+            line.account_id == account_id,
+            JournalEntry.status != JournalStatus.DRAFT,
+            date <= end,
+            *scope,
+        )
+        opening, debit, credit = (
+            await self.db.execute(
+                select(
+                    func.coalesce(
+                        func.sum(line.debit_zar - line.credit_zar).filter(date < start), 0
+                    ),
+                    func.coalesce(func.sum(line.debit_zar).filter(date >= start), 0),
+                    func.coalesce(func.sum(line.credit_zar).filter(date >= start), 0),
+                )
+                .join_from(line, JournalEntry, line.entry_id == JournalEntry.id)
+                .where(*base)
+            )
+        ).one()
+        opening = Decimal(opening)
+
+        kind = JournalEntry.document_type
+        doc = JournalEntry.document_id
+
+        def joined(model, document_type: JournalDocumentType):
+            alias = aliased(model)
+            return alias, and_(kind == document_type, alias.id == doc, alias.team_id == team)
+
+        invoice, on_invoice = joined(TaxInvoice, JournalDocumentType.INVOICE)
+        note, on_note = joined(CreditNote, JournalDocumentType.CREDIT_NOTE)
+        bill, on_bill = joined(Bill, JournalDocumentType.BILL)
+        payment, on_payment = joined(Payment, JournalDocumentType.PAYMENT)
+        party_invoice, party_bill = aliased(TaxInvoice), aliased(Bill)
+        reconciled = None
+        if account.is_bank:
+            reconciled = func.coalesce(payment.is_reconciled, False) | (
+                select(BankImportLine.id)
+                .where(
+                    BankImportLine.team_id == team,
+                    BankImportLine.matched_journal_id == JournalEntry.id,
+                )
+                .exists()
+            )
+        # Entries posted in one transaction share created_at; JE numbers then keep
+        # posting order (zero-padded, so text order holds to JE-9999).
+        order = (
+            date,
+            JournalEntry.created_at,
+            JournalEntry.journal_number,
+            JournalEntry.id,
+            line.id,
+        )
+        rows = (
+            select(
+                line.id.label("line_id"),
+                JournalEntry.id.label("entry_id"),
+                date.label("entry_date"),
+                JournalEntry.journal_number,
+                kind.label("document_type"),
+                doc.label("document_id"),
+                func.coalesce(
+                    invoice.invoice_number,
+                    note.credit_note_number,
+                    bill.bill_number,
+                    payment.payment_number,
+                    JournalEntry.journal_number,
+                ).label("document_number"),
+                JournalEntry.source,
+                func.coalesce(Customer.name, Supplier.name).label("party"),
+                JournalEntry.memo,
+                JournalEntry.status,
+                line.debit_zar,
+                line.credit_zar,
+                func.sum(line.debit_zar - line.credit_zar).over(order_by=order).label("running"),
+                (reconciled if reconciled is not None else sa_null()).label("reconciled"),
+                *(c.label(f"o{i}") for i, c in enumerate(order)),
+            )
+            .join_from(line, JournalEntry, line.entry_id == JournalEntry.id)
+            .outerjoin(invoice, on_invoice)
+            .outerjoin(note, on_note)
+            .outerjoin(bill, on_bill)
+            .outerjoin(payment, on_payment)
+            .outerjoin(
+                party_invoice,
+                and_(
+                    party_invoice.team_id == team,
+                    party_invoice.id
+                    == func.coalesce(invoice.id, note.invoice_id, payment.invoice_id),
+                ),
+            )
+            .outerjoin(
+                party_bill,
+                and_(
+                    party_bill.team_id == team,
+                    party_bill.id == func.coalesce(bill.id, payment.bill_id),
+                ),
+            )
+            .outerjoin(
+                Customer,
+                and_(Customer.team_id == team, Customer.id == party_invoice.customer_id),
+            )
+            .outerjoin(
+                Supplier,
+                and_(Supplier.team_id == team, Supplier.id == party_bill.supplier_id),
+            )
+            .where(*base, date >= start)
+            .subquery()
+        )
+        filters = []
+        if q:
+            pattern = f"%{q}%"
+            filters.append(
+                or_(
+                    rows.c.journal_number.ilike(pattern),
+                    rows.c.document_number.ilike(pattern),
+                    rows.c.party.ilike(pattern),
+                    rows.c.memo.ilike(pattern),
+                )
+            )
+        if sources is not None:
+            filters.append(rows.c.document_type.in_(sources))
+        total = await self.db.scalar(select(func.count()).select_from(rows).where(*filters)) or 0
+        page = await self.db.execute(
+            select(rows)
+            .where(*filters)
+            .order_by(*(rows.c[f"o{i}"] for i in range(len(order))))
+            .limit(limit)
+            .offset(offset)
+        )
+        return AccountLedger(
+            account_id=account.id,
+            from_date=start,
+            to_date=end,
+            opening_zar=opening,
+            debit_zar=debit,
+            credit_zar=credit,
+            closing_zar=opening + debit - credit,
+            total=total,
+            items=[
+                AccountLedgerRow(
+                    line_id=r.line_id,
+                    entry_id=r.entry_id,
+                    entry_date=r.entry_date,
+                    journal_number=r.journal_number,
+                    document_type=r.document_type,
+                    document_id=r.document_id,
+                    document_number=r.document_number,
+                    source=r.source,
+                    party=r.party,
+                    memo=r.memo,
+                    status=r.status,
+                    debit_zar=r.debit_zar,
+                    credit_zar=r.credit_zar,
+                    balance_zar=opening + r.running,
+                    reconciled=r.reconciled,
+                )
+                for r in page
+            ],
+        )
 
     async def _clearing_since(
         self, end: datetime.date, ids: list[uuid.UUID], scope: list[ColumnElement[bool]]

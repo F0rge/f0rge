@@ -5,7 +5,10 @@ import { useAuth } from "@/lib/auth";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { formatZarCents as money } from "@/lib/money";
 import { formatDateTime } from "@/lib/dates";
+import { ErrorNotice } from "@/components/error-notice";
 import type { Period, LedgerAccount } from "../books/period-bar";
+import { AccountTransactions } from "./account-transactions";
+import { useJournalActions } from "./journals-table";
 
 export function AccountPane({
   p,
@@ -20,6 +23,8 @@ export function AccountPane({
 }) {
   const { user } = useAuth();
   const { confirm, confirmation } = useActionConfirmation();
+  const journals = useJournalActions(p);
+  const hidden = a.closing === null;
   const action = a.is_archived ? "Restore" : "Archive";
   const history = a.month_ends.map(Number),
     hi = Math.max(...history),
@@ -27,6 +32,8 @@ export function AccountPane({
   return (
     <section className="book-card book-stack">
       {confirmation}
+      {journals.panel}
+      <ErrorNotice error={journals.error} onClose={() => journals.setError(null)} />
       <div className="book-between">
         <h2>
           {a.code} {a.name}
@@ -39,7 +46,7 @@ export function AccountPane({
         <Tag>{a.type}</Tag>
         {a.is_system && <Tag type="outline">System account</Tag>} {taxTreatmentLabel(a.tax_treatment)}
       </div>
-      {a.closing === null ? (
+      {hidden ? (
         <p>Stock cost access is required to see these balances.</p>
       ) : (
         <>
@@ -76,10 +83,21 @@ export function AccountPane({
       )}
       <Tabs key={a.id}>
         <TabList aria-label="Account sections">
+          {hidden ? null : <Tab>Transactions</Tab>}
           <Tab>About this account</Tab>
           <Tab>History</Tab>
         </TabList>
         <TabPanels>
+          {hidden ? null : (
+            <TabPanel>
+              <AccountTransactions
+                p={p}
+                account={a}
+                activeId={journals.record ?? p.search.get("entry")}
+                view={journals.view}
+              />
+            </TabPanel>
+          )}
           <TabPanel>
             <div className="book-stack">
               <RecordDetails>

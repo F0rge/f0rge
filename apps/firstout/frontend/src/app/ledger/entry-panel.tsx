@@ -144,7 +144,7 @@ function Entry({
             {e.lines.map((l) => (
               <tr key={l.id}>
                 <td>
-                  <a href={p.account(l.account_code)}>
+                  <a href={p.account(l.account_code) + "&entry=" + e.id}>
                     {l.account_code} {l.account_name}
                   </a>
                 </td>

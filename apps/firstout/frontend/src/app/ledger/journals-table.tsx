@@ -60,7 +60,7 @@ function statusTagType(status: JournalStatus): "blue" | "green" | "gray" {
 }
 
 const STATUSES: JournalStatus[] = ["draft", "posted", "voided"];
-const DOCUMENT_TYPES: Record<JournalDocumentType, string> = {
+export const DOCUMENT_TYPES: Record<JournalDocumentType, string> = {
   manual: "Manual",
   invoice: "Invoice",
   credit_note: "Credit note",
@@ -182,9 +182,15 @@ function useRefreshBooks() {
   const client = useQueryClient();
   return () =>
     Promise.all(
-      ["record-workspace", "books-events", "books-ledger", "books-pre-lock", "journal", "reports"].map((k) =>
-        client.invalidateQueries({ queryKey: [k] }),
-      ),
+      [
+        "record-workspace",
+        "books-events",
+        "books-ledger",
+        "account-ledger",
+        "books-pre-lock",
+        "journal",
+        "reports",
+      ].map((k) => client.invalidateQueries({ queryKey: [k] })),
     );
 }
 
@@ -387,10 +393,9 @@ export function PayrollImport({ open: importOpen, close }: { open: boolean; clos
   );
 }
 
-export function JournalList({ p }: { p: Period }) {
-  const router = useRouter();
-  const { user } = useAuth();
-  const canMutate = canMutateBooks(user);
+/** The entry panel with its post and reverse actions; `record` in the URL opens it. */
+export function useJournalActions(p: Period) {
+  const canMutate = canMutateBooks(useAuth().user);
   const loadJournals = useRefreshBooks();
   const [error, setError] = useState<string | null>(null);
   const [voidTarget, setVoidTarget] = useState<JournalListItem | null>(null);
@@ -402,7 +407,7 @@ export function JournalList({ p }: { p: Period }) {
   const view = (id: string) => {
     const target = document.activeElement;
     launcher.current = target instanceof HTMLElement && target !== document.body ? target : null;
-    p.set({ record: id, success: null, view: "journals" }, true);
+    p.set({ record: id, success: null, entry: null, view: "journals" }, true);
   };
   useEffect(() => {
     const closed = previous.current;
@@ -414,28 +419,6 @@ export function JournalList({ p }: { p: Period }) {
       document.getElementById("journal-view-" + closed) ?? document.getElementById("journals-search");
     (target?.isConnected ? target : fallback)?.focus();
   }, [record]);
-  const range = p.range.from + "~" + p.range.to;
-  const search = p.search.toString();
-  const followPeriod =
-    !!p.search.get("period") &&
-    p.search.get("journalRange") !== range &&
-    p.search.get("journals.match") !== "any";
-  useEffect(() => {
-    if (!followPeriod || !p.valid) return;
-    const next = new URLSearchParams(search);
-    next.set("journalRange", range);
-    router.replace(
-      "/ledger?" +
-        JournalsTable.search(next, (q) => ({
-          filters: [
-            ...q.filters.filter((f) => f.field !== "entry_date"),
-            { field: "entry_date", operator: "gte", value: p.range.from },
-            { field: "entry_date", operator: "lte", value: p.range.to },
-          ],
-        })),
-      { scroll: false },
-    );
-  }, [search, followPeriod, p.valid, p.range.from, p.range.to, range, router]);
   const { confirm, confirmation } = useActionConfirmation();
   const [actionId, setActionId] = useState<string | null>(null);
   async function handlePost(journalId: string) {
@@ -473,28 +456,8 @@ export function JournalList({ p }: { p: Period }) {
       primaryText: "Post journal",
       onSubmit: () => handlePost(entry.id),
     });
-  return (
-    <div className="book-stack">
-      <ErrorNotice error={error} onClose={() => setError(null)} />
-      {!followPeriod && (
-        <JournalsTable
-          activeId={record}
-          rowOpensDialog
-          onRowOpen={(entry) => view(entry.id)}
-          headerActions={
-            <Button
-              kind="ghost"
-              size="sm"
-              onClick={() =>
-                downloadJournalsCsv(p.range.from, p.range.to).catch((err) => setError(err.message))
-              }
-            >
-              Download period CSV
-            </Button>
-          }
-          context={{ canMutate, actionId, view, post, voidEntry: setVoidTarget }}
-        />
-      )}
+  const panel = (
+    <>
       {record && (
         <EntryPanel
           p={p}
@@ -520,6 +483,69 @@ export function JournalList({ p }: { p: Period }) {
           posted. The original entry stays in the list as voided.
         </p>
       </Modal>
+    </>
+  );
+  return {
+    canMutate,
+    record,
+    view,
+    post,
+    voidEntry: setVoidTarget,
+    actionId,
+    error,
+    setError,
+    panel,
+  };
+}
+
+export function JournalList({ p }: { p: Period }) {
+  const router = useRouter();
+  const { canMutate, record, view, post, voidEntry, actionId, error, setError, panel } = useJournalActions(p);
+  const range = p.range.from + "~" + p.range.to;
+  const search = p.search.toString();
+  const followPeriod =
+    !!p.search.get("period") &&
+    p.search.get("journalRange") !== range &&
+    p.search.get("journals.match") !== "any";
+  useEffect(() => {
+    if (!followPeriod || !p.valid) return;
+    const next = new URLSearchParams(search);
+    next.set("journalRange", range);
+    router.replace(
+      "/ledger?" +
+        JournalsTable.search(next, (q) => ({
+          filters: [
+            ...q.filters.filter((f) => f.field !== "entry_date"),
+            { field: "entry_date", operator: "gte", value: p.range.from },
+            { field: "entry_date", operator: "lte", value: p.range.to },
+          ],
+        })),
+      { scroll: false },
+    );
+  }, [search, followPeriod, p.valid, p.range.from, p.range.to, range, router]);
+  return (
+    <div className="book-stack">
+      <ErrorNotice error={error} onClose={() => setError(null)} />
+      {!followPeriod && (
+        <JournalsTable
+          activeId={record}
+          rowOpensDialog
+          onRowOpen={(entry) => view(entry.id)}
+          headerActions={
+            <Button
+              kind="ghost"
+              size="sm"
+              onClick={() =>
+                downloadJournalsCsv(p.range.from, p.range.to).catch((err) => setError(err.message))
+              }
+            >
+              Download period CSV
+            </Button>
+          }
+          context={{ canMutate, actionId, view, post, voidEntry }}
+        />
+      )}
+      {panel}
     </div>
   );
 }

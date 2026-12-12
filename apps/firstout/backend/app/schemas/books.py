@@ -7,6 +7,7 @@ from typing import Optional
 
 from pydantic import BaseModel
 
+from app.models.journal import JournalDocumentType, JournalStatus
 from app.models.vat201_period import Vat201PeriodEventAction
 from app.schemas.account import AccountOption
 from app.schemas.bank_import import ProfitLossLine, VatDocument
@@ -72,3 +73,36 @@ class VatHistoryItem(BaseModel):
 class VatSources(BaseModel):
     documents: list[VatDocument]
     events: list[VatHistoryItem]
+
+
+class AccountLedgerRow(BaseModel):
+    line_id: uuid.UUID
+    entry_id: uuid.UUID
+    entry_date: datetime.date
+    journal_number: Optional[str]
+    document_type: JournalDocumentType
+    document_id: uuid.UUID
+    document_number: Optional[str]
+    source: Optional[str]
+    party: Optional[str]
+    memo: Optional[str]
+    status: JournalStatus
+    debit_zar: Decimal
+    credit_zar: Decimal
+    balance_zar: Decimal
+    reconciled: Optional[bool]
+
+
+class AccountLedger(BaseModel):
+    """Debit-minus-credit amounts. The running balance counts every posting in the
+    period, so it does not change with the search or source filter."""
+
+    account_id: uuid.UUID
+    from_date: datetime.date
+    to_date: datetime.date
+    opening_zar: Decimal
+    debit_zar: Decimal
+    credit_zar: Decimal
+    closing_zar: Decimal
+    items: list[AccountLedgerRow]
+    total: int
