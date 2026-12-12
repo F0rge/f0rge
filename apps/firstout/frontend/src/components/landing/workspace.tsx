@@ -30,7 +30,7 @@ import {
 import { PerformanceView, StockList, StockProduct, stockPageSize } from "@/app/home-performance-view";
 import homeStyles from "@/app/home-performance.module.css";
 import pageStyles from "@/app/page.module.css";
-import { demoLowStock, demoPerformance } from "./demo-performance";
+import { demoBranch, demoLowStock, demoPerformance, type DemoBranch } from "./demo-performance";
 import { Actor, Shelf } from "./actors";
 import { actors, chapters, money, type Feature } from "./content";
 import { demoArea, groups, locations, views, steps, products, parentOf, detailText } from "./demo-data";
@@ -49,7 +49,7 @@ const icons = {
 };
 type Destination = Feature | number | "teams" | "salesReport" | "stockReport";
 type Navigate = (page: Destination, row?: number) => void;
-function onHand(branch: number, transfer: number) {
+function onHand(branch: DemoBranch, transfer: number) {
   const sandton = 4610 - (transfer ? 4 : 0);
   const rosebank = 7870 + (transfer === 2 ? 4 : 0);
   return [sandton + rosebank, sandton, rosebank][branch];
@@ -63,7 +63,7 @@ function StockTip({ count, rail = false }: { count: number; rail?: boolean }) {
   );
 }
 
-function DemoStock({ branch, data }: { branch: number; data: ReturnType<typeof demoPerformance> }) {
+function DemoStock({ branch, data }: { branch: DemoBranch; data: ReturnType<typeof demoPerformance> }) {
   const [offset, setOffset] = useState<number | null>(null);
   const page = offset === null ? data : {
     low_stock_count: data.low_stock_count,
@@ -91,8 +91,8 @@ function Dashboard({
   open,
   rail,
 }: {
-  branch: number;
-  setBranch: (branch: number) => void;
+  branch: DemoBranch;
+  setBranch: (branch: DemoBranch) => void;
   transfer: number;
   open: Navigate;
   rail: boolean;
@@ -117,7 +117,7 @@ function Dashboard({
       <div className="demoHome">
         <PerformanceView embedded data={report} days={days} setDays={setDays}
           locationId={branch ? String(branch) : ""} options={report.locations}
-          setLocation={(row) => setBranch(Number(row?.location_id ?? 0))} margin canExport>
+          setLocation={(row) => setBranch(demoBranch(row?.location_id))} margin canExport>
           <DemoStock branch={branch} data={report} key={branch} />
         </PerformanceView>
       </div>
@@ -567,7 +567,7 @@ type WorkspaceProps = {
 };
 export function Workspace({ visit, stage, run, transfer, reset, following }: WorkspaceProps) {
   const [page, showPage] = useState<{ area: number; index: number }>({ area: demoArea.home, index: 0 });
-  const [branch, setBranch] = useState(0);
+  const [branch, setBranch] = useState<DemoBranch>(0);
   const [homeVersion, resetHome] = useState(0);
   const [paid, setPaid] = useState(false);
   const [expanded, expand] = useState(-1);

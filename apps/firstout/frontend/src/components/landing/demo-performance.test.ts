@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { locations, products } from "./demo-data";
-import { demoLowStock, demoPerformance } from "./demo-performance";
+import { demoBranch, demoLowStock, demoPerformance } from "./demo-performance";
 
 describe("Landing Home sample", () => {
   it("uses the same dates and figures when switching periods", () => {
@@ -17,7 +17,7 @@ describe("Landing Home sample", () => {
   });
 
   it.each([7, 30] as const)("reconciles daily sales and invoices for %i days", (days) => {
-    const reports = [0, 1, 2].map((id) => demoPerformance(days, id));
+    const reports = ([0, 1, 2] as const).map((id) => demoPerformance(days, id));
     const [all, sandton, rosebank] = reports;
     for (const key of ["current", "previous"] as const) {
       for (const report of reports) {
@@ -42,7 +42,7 @@ describe("Landing Home sample", () => {
     const all = demoPerformance(days, 0);
     expect(all.locations).toHaveLength(2);
     all.locations.forEach((row, i) => {
-      const report = demoPerformance(days, i + 1);
+      const report = demoPerformance(days, demoBranch(row.location_id));
       expect(report.locations).toEqual(all.locations);
       expect(row).toEqual({
         location_id: String(i + 1), name: locations[i + 1],
@@ -72,7 +72,7 @@ describe("Landing Home sample", () => {
       expect([1, 2]).toContain(item.on_hand);
       expect(products.some(([name]) => name === item.name)).toBe(false);
     }
-    [18, 6, 12].forEach((count, branch) => {
+    ([[0, 18], [1, 6], [2, 12]] as const).forEach(([branch, count]) => {
       const rows = demoLowStock(branch);
       expect(rows).toHaveLength(count);
       if (branch) expect(rows).toEqual(all.filter((item) => item.location_name === locations[branch]));

@@ -1,6 +1,13 @@
 import type { HomePerformance } from "@/lib/api";
 import { locations } from "./demo-data";
 
+const storeIds = [1, 2] as const;
+export type DemoBranch = 0 | (typeof storeIds)[number];
+
+export function demoBranch(locationId?: string | null): DemoBranch {
+  return storeIds.find((id) => String(id) === locationId) ?? 0;
+}
+
 // Two consecutive 30-day periods ending 10 December 2026. Amounts are whole rand.
 type Sales = [net: number, invoices: number, grossProfit: number];
 const ledger: [sandton: Sales, rosebank: Sales][] = [
@@ -84,9 +91,13 @@ function metrics([net, orders, gross]: Sales) {
   };
 }
 
-function period(rows: typeof history, branch: number) {
+function salesForBranch(rows: typeof history, branch: DemoBranch) {
+  return sum(rows.map((day) => day.sales[branch]));
+}
+
+function period(rows: typeof history, branch: DemoBranch) {
   return {
-    totals: metrics(sum(rows.map((day) => day.sales[branch]))),
+    totals: metrics(salesForBranch(rows, branch)),
     daily: rows.map(({ date, sales }) => ({ date, ...metrics(sales[branch]) })),
   };
 }
@@ -113,7 +124,7 @@ const stock = [
   ["RUN–01", "Linen runner", 2, 2],
 ] as const;
 
-export function demoLowStock(branch: number): HomePerformance["low_stock"] {
+export function demoLowStock(branch: DemoBranch): HomePerformance["low_stock"] {
   return stock
     .filter(([, , id]) => !branch || branch === id)
     .map(([our_ref, name, id, on_hand]) => ({
@@ -121,16 +132,15 @@ export function demoLowStock(branch: number): HomePerformance["low_stock"] {
     }));
 }
 
-export function demoPerformance(days: 7 | 30, branch: number): HomePerformance {
+export function demoPerformance(days: 7 | 30, branch: DemoBranch): HomePerformance {
   const current = history.slice(-days);
   const previous = history.slice(-2 * days, -days);
   const shares = days === 7 ? [[49, 22, 17], [39, 31, 16]] : [[45, 24, 16], [41, 28, 21]];
-  const branches = shares.map((rates, i) => {
-    const id = i + 1;
-    const [net, orders] = sum(current.map((day) => day.sales[id]));
-    const [prior] = sum(previous.map((day) => day.sales[id]));
+  const branches = storeIds.map((id, i) => {
+    const [net, orders] = salesForBranch(current, id);
+    const [prior] = salesForBranch(previous, id);
     // Textiles gets the remainder so rounding never changes the branch total.
-    const amounts = rates.map((rate) => Math.round(net * rate / 100));
+    const amounts = shares[i].map((rate) => Math.round(net * rate / 100));
     amounts.push(net - amounts.reduce((a, b) => a + b, 0));
     return {
       amounts,
@@ -141,7 +151,7 @@ export function demoPerformance(days: 7 | 30, branch: number): HomePerformance {
     };
   });
 
-  const selected = branch ? [branches[branch - 1]] : branches;
+  const selected = branches.filter(({ location }) => !branch || location.location_id === String(branch));
   const stockRows = demoLowStock(branch);
   return {
     current: period(current, branch),

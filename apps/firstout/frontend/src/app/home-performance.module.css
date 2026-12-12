@@ -224,7 +224,8 @@ p.notes { margin-top: -.5rem; }
   .storeLine, .categoriesList button, .product { gap: .5rem; font-size: .8125rem; }
   .categoriesList { column-gap: .625rem; }
   .plot { margin-left: 3.25rem; }
-  .location, .controls > :global(.cds--content-switcher) { width: 11rem; }
+  .header:not(.embedded) { align-items: flex-start; }
+  .embedded .location, .embedded .controls > :global(.cds--content-switcher) { width: 11rem; }
 }
 
 @container (max-width: 48rem) {
@@ -239,6 +240,7 @@ p.notes { margin-top: -.5rem; }
 
 @container (max-width: 34rem) {
   .controls, .metrics { gap: .5rem; }
+  .controls > :global(.cds--content-switcher) { width: 11rem; }
   .location > svg { display: none; }
   .location select { padding-left: .75rem; }
   .controls > button { padding: 0; min-width: 2.5rem; justify-content: center; }

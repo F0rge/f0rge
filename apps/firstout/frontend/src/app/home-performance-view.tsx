@@ -197,7 +197,7 @@ export function PerformanceView({
 
   return (
     <Section level={embedded ? 2 : 1} className={styles.dashboard} aria-labelledby="home-overview">
-      <header className={styles.header}>
+      <header className={embedded ? `${styles.header} ${styles.embedded}` : styles.header}>
         <div>
           <Heading tabIndex={embedded ? -1 : undefined} className="cds--type-heading-05" id="home-overview">Business overview</Heading>
           <p aria-live="polite" className="cds--type-body-01">
