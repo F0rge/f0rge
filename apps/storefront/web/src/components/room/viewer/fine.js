@@ -1,4 +1,4 @@
-// Generated at the original resolution only when the shopper selects Fine detail.
+// Generated at the original resolution only when the shopper opens the room.
 // The normal maps and woven cloth retain their uncompressed source data.
 import * as T from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
@@ -355,7 +355,7 @@ export function drawMaps() {
   };
 }
 
-// Fine detail renders the actual room into a floating-point cube once for each
+// Render the actual room into a floating-point cube once for each
 // lighting mode. Hide the table while capturing its own environment.
 export function liveEnvironment(renderer, scene, items, own) {
   const pmrem = own(new T.PMREMGenerator(renderer));

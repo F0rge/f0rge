@@ -1,12 +1,12 @@
 "use client";
 
-import Image from "next/image";
 import { Button } from "@f0rge/ui";
 import { ArrowLeft } from "lucide-react";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { BrandMark } from "@/components/wordmark";
 import type { Entry, Room } from "./room-data";
-import type { Snapshot } from "./viewer/room";
 import styles from "./room.module.css";
 
 type Props = { entry: Entry; listings: Room["listings"]; onClose: () => void };
@@ -15,13 +15,11 @@ export function RoomDialog({ entry, listings, onClose }: Props) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const surface = useRef<HTMLDivElement>(null);
-  const still = useRef<HTMLCanvasElement>(null);
-  const snapshot = useRef<Snapshot | null>(null);
-  const saved = useRef<ReturnType<Snapshot> | null>(null);
-  const [fine, setFine] = useState(false);
-  const [status, setStatus] = useState<"loading" | "ready" | "stills" | "failed">("loading");
-  const [nested, setNested] = useState(false);
-  const [message, setMessage] = useState("");
+  const [status, setStatus] = useState<"opening" | "ready" | "failed">("opening");
+  const [transition, setTransition] = useState<string | null>(null);
+  const [slow, setSlow] = useState(false);
+  const opening = status === "opening";
+  const loading = opening ? "Opening the lounge…" : transition;
   const visit = useEffectEvent((href?: string) => {
     if (href) {
       router.replace(href);
@@ -46,26 +44,11 @@ export function RoomDialog({ entry, listings, onClose }: Props) {
     };
   }, []);
 
-  useEffect(() => {
-    if (!message) return;
-    const timer = setTimeout(() => setMessage(""), 4000);
-    return () => clearTimeout(timer);
-  }, [message]);
-
   useLayoutEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     const frame = document.createElement("iframe");
     frame.title = "Interactive Delphine lounge";
-    function fallback() {
-      if (signal.aborted) return;
-      if (fine) {
-        setFine(false);
-        setStatus("loading");
-        setMessage("Fine detail unavailable. Restoring smooth view.");
-      } else setStatus("stills");
-    }
-
     async function open() {
       const [{ roomDocument }, { mountRoom }, products] = await Promise.all([
         import("./room-document"),
@@ -73,104 +56,74 @@ export function RoomDialog({ entry, listings, onClose }: Props) {
         listings,
       ]);
       if (signal.aborted) return;
-      const loaded = new Promise<void>((resolve) => {
+      await new Promise<void>((resolve) => {
         frame.onload = () => resolve();
         frame.srcdoc = roomDocument;
         surface.current!.append(frame);
       });
-      await loaded;
       if (signal.aborted) return;
-      const capture = await mountRoom(frame.contentDocument!, {
+      await mountRoom(frame.contentDocument!, {
         entry,
         listings: products,
-        fine,
-        saved: saved.current,
         signal,
         visit,
-        onFallback: fallback,
-        onDialog: setNested,
+        onTransition: setTransition,
       });
-      if (signal.aborted || !capture) return;
-      snapshot.current = capture;
-      setStatus("ready");
+      if (!signal.aborted) setStatus("ready");
     }
 
-    const timer = setTimeout(() => {
-      if (signal.aborted || snapshot.current) return;
-      if (fine) fallback();
-      else setMessage("The lounge is taking longer to open. You can go back at any time.");
-    }, 20000);
+    const timer = setTimeout(() => setSlow(true), 20000);
     open()
       .catch(() => {
-        if (signal.aborted) return;
-        if (fine) fallback();
-        else setStatus("failed");
+        if (!signal.aborted) setStatus("failed");
       })
       .finally(() => clearTimeout(timer));
     return () => {
       clearTimeout(timer);
       controller.abort();
-      snapshot.current = null;
       frame.remove();
     };
-  }, [entry, listings, fine]);
-
-  function switchMode() {
-    if (!snapshot.current) return;
-    saved.current = snapshot.current(still.current);
-    setStatus("loading");
-    setFine(!fine);
-  }
+  }, [entry, listings]);
 
   return (
     <dialog
       ref={dialog}
       className={styles.tour}
-      aria-label="The Delphine lounge"
+      aria-label="The Delphine Lounge"
       onCancel={(event) => {
         event.preventDefault();
         back();
       }}
     >
       <div className={styles.head}>
+        <BrandMark loading="eager" className={styles.brand} />
+        <span className={styles.title}>The Delphine Lounge</span>
         <Button variant="ghost" className={styles.back} aria-label={`Back to ${entry.name}`} onClick={back}>
-          <ArrowLeft className="size-5" aria-hidden="true" />
+          <ArrowLeft aria-hidden="true" />
           <span>Back to {entry.name}</span>
         </Button>
-        <span className={styles.title}>The Delphine lounge</span>
-        <Button
-          variant="ghost"
-          className={styles.fine}
-          role="switch"
-          aria-checked={fine}
-          aria-describedby="fine-help"
-          hidden={nested || status === "stills" || status === "failed"}
-          disabled={status !== "ready"}
-          onClick={switchMode}
-        >
-          Fine detail
-          <i aria-hidden="true" />
-        </Button>
-        <span className="sr-only" id="fine-help">
-          Richer textures and live reflections. Uses more graphics power.
-        </span>
       </div>
       <div className={styles.experience}>
-        <div ref={surface} />
-        <div className={styles.poster} hidden={status !== "loading" && status !== "failed"}>
-          <Image unoptimized width={1400} height={900} src="/room/Delphine-II.webp" alt="" />
-          <canvas ref={still} />
-          <span role="status">
+        <div ref={surface} aria-busy={!!loading} inert={status !== "ready"} />
+        {status !== "ready" && (
+          <Image className={styles.poster} unoptimized fill src="/room/Delphine-II.webp" alt="" />
+        )}
+        <div className={styles.loader} data-loading={!!loading} role="status">
+          <span className="sr-only">{loading}</span>
+          <div className={styles.glass} aria-hidden="true">
+            <BrandMark loading="eager" />
+            <div className={styles.dots}>
+              <i />
+              <i />
+              <i />
+            </div>
+          </div>
+        </div>
+        {(status === "failed" || (opening && slow)) && (
+          <span className={styles.message} role="status">
             {status === "failed"
               ? "The lounge could not load. Go back to browse the product photos."
-              : fine
-                ? "Preparing fine detail…"
-                : "Preparing the lounge…"}
-          </span>
-        </div>
-        {message && (
-          <span className={styles.message} role="status">
-            {message}
+              : "The lounge is taking longer to open. You can go back at any time."}
           </span>
         )}
       </div>

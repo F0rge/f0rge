@@ -4,12 +4,11 @@ export const roomDocument = `<!doctype html>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>The Delphine lounge · DasKasas</title>
+    <title>The Delphine Lounge · DasKasas</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/room/room.css" />
   </head>
   <body>
-    <div id="loading" role="status">Preparing the Delphine lounge…</div>
     <main id="stage">
       <canvas
         tabindex="0"
@@ -17,8 +16,7 @@ export const roomDocument = `<!doctype html>
       ></canvas>
       <div id="shade"></div>
       <header>
-        <div class="brand"><img alt="" src="/brand/dk-champagne.png" /><span>DasKasas</span></div>
-        <h1>The Delphine lounge</h1>
+        <h1>The Delphine Lounge</h1>
       </header>
       <div id="utilities">
         <button
@@ -124,7 +122,6 @@ export const roomDocument = `<!doctype html>
     <dialog id="help">
       <button class="dismiss" data-icon="close" aria-label="Close guide"></button>
       <h2>Explore the lounge</h2>
-      <p>Fine detail adds richer textures and live reflections. Switch it off for smoother movement on slower devices.</p>
       <p>
         Drag to look around. Scroll or pinch to move closer. Select a piece or its + to compare the 3D model
         with the original photographs. The two detail tabs bring the 3D camera closer to the same feature.
@@ -160,7 +157,7 @@ export const roomDocument = `<!doctype html>
       </div>
     </dialog>
     <div id="fallback" hidden>
-      <h1>The Delphine lounge</h1>
+      <h1>The Delphine Lounge</h1>
       <p>
         3D is unavailable on this device. Browse the daylight renders or choose a piece below.
       </p>

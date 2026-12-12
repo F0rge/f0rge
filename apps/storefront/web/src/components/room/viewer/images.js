@@ -1,22 +1,16 @@
-// The files are same-origin assets, fetched only while a room is open. Retain
-// decoded image elements as texture sources for WebGL's usual bottom-up upload.
-export async function image(name, signal) {
+// Decode the same-origin visibility maps only while a room is open.
+async function pixels(name, signal) {
   signal.throwIfAborted();
   const img = new Image();
   const cancel = () => img.removeAttribute("src");
   signal.addEventListener("abort", cancel, { once: true });
   try {
-    img.src = "/room/" + name + ".webp";
+    img.src = "/room/visibility-" + name + ".webp";
     await img.decode();
-    return img;
   } finally {
     signal.removeEventListener("abort", cancel);
     signal.throwIfAborted();
   }
-}
-
-export async function pixels(name, signal) {
-  const img = await image(name, signal);
   const { naturalWidth: width, naturalHeight: height } = img;
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -38,7 +32,7 @@ export async function visibility(signal) {
   const atlas = { width: 672, height: 564 };
   await Promise.all(
     Object.entries(lengths).map(async ([name, length]) => {
-      const { bytes, width, height } = await pixels("visibility-" + name, signal);
+      const { bytes, width, height } = await pixels(name, signal);
       if (width !== (name === "rug" ? atlas.width : 512) || height !== Math.ceil(length / width)) {
         throw Error("Incorrect room shading asset dimensions");
       }

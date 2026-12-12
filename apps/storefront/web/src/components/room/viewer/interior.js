@@ -6,7 +6,6 @@ const pi = Math.PI;
 const vec = (...a) => new T.Vector3(...a);
 const cube = new T.BoxGeometry();
 function add(parent, obj, x, y, z, turn = 0) {
-  if (obj.isGroup) obj.userData.fine = parent.userData.fine;
   parent.add(obj);
   obj.position.set(x, y, z);
   obj.rotation.y = turn;
@@ -23,19 +22,16 @@ function block(g, m, x, y, z, w, h, d, turn = 0) {
   o.scale.set(w, h, d);
   return o;
 }
-function cylinder(g, m, x, y, z, r, h, top = r, segments = g.userData.fine ? 32 : 20) {
+function cylinder(g, m, x, y, z, r, h, top = r, segments = 32) {
   return mesh(g, new T.CylinderGeometry(top, r, h, segments), m, x, y, z);
 }
-function lathe(g, m, x, y, z, r, h, p, foreground) {
-  // Retain full profile detail on the coffee table. Adapt background vessels
-  // to their diameter so the largest chord is within 1 mm of the curved rim.
-  const sides = g.userData.fine ? 64 : foreground ? 48 : 4 * Math.ceil(pi / (4 * Math.acos(1 - 0.001 / r)));
+function lathe(g, m, x, y, z, r, h, p) {
   const control = p.map(([a, b]) => new T.Vector3(a * r, b * h, 0));
   const curve = new T.CatmullRomCurve3(control, false, "catmullrom", 0.23);
   const profile = curve
-    .getPoints((foreground || g.userData.fine ? 4 : 2) * (p.length - 1))
+    .getPoints(4 * (p.length - 1))
     .map((v) => new T.Vector2(Math.max(0, v.x), Math.max(0, v.y)));
-  return mesh(g, new T.LatheGeometry(profile, sides), m, x, y, z);
+  return mesh(g, new T.LatheGeometry(profile, 64), m, x, y, z);
 }
 function shadow(g, x, y, z, w, d, a, blur = 29, circular = false) {
   const map = softShadow(320, 320, blur, circular ? 160 : 28);
@@ -82,7 +78,7 @@ function molding(g, m, x, y, z, w, h, s) {
 }
 function fabric(g, mat, x, width, z, folds, r) {
   // Most curvature is horizontal. The vertical drape varies slowly.
-  const geo = new T.PlaneGeometry(width, 3.54, folds * 12, g.userData.fine ? 18 : 5);
+  const geo = new T.PlaneGeometry(width, 3.54, folds * 12, 18);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const u = pos.getX(i) / width + 0.5,
@@ -115,55 +111,35 @@ function windows(g, m) {
   block(g, m.stone, 0, 0.048, 0, 6.5, 0.096, 0.2);
   block(g, m.panel, 0, 3.55, 0.19, 7.6, 0.19, 0.61);
 }
-function vase(g, m, x, y, z, r, h, foreground = false) {
-  lathe(
-    g,
-    m,
-    x,
-    y,
-    z,
-    r,
-    h,
-    [
-      [0, 0],
-      [0.57, 0],
-      [0.8, 0.07],
-      [0.96, 0.28],
-      [1, 0.55],
-      [0.95, 0.68],
-      [0.74, 0.79],
-      [0.47, 0.84],
-      [0.45, 0.99],
-      [0.39, 1],
-      [0.39, 0.83],
-      [0, 0.67],
-    ],
-    foreground,
-  );
+function vase(g, m, x, y, z, r, h) {
+  lathe(g, m, x, y, z, r, h, [
+    [0, 0],
+    [0.57, 0],
+    [0.8, 0.07],
+    [0.96, 0.28],
+    [1, 0.55],
+    [0.95, 0.68],
+    [0.74, 0.79],
+    [0.47, 0.84],
+    [0.45, 0.99],
+    [0.39, 1],
+    [0.39, 0.83],
+    [0, 0.67],
+  ]);
 }
-function bowl(g, m, x, y, z, r, foreground = false) {
-  lathe(
-    g,
-    m,
-    x,
-    y,
-    z,
-    r,
-    r * 0.49,
-    [
-      [0, 0],
-      [0.3, 0],
-      [0.34, 0.09],
-      [0.66, 0.25],
-      [0.87, 0.5],
-      [1, 1],
-      [0.95, 1],
-      [0.8, 0.53],
-      [0.57, 0.35],
-      [0, 0.31],
-    ],
-    foreground,
-  );
+function bowl(g, m, x, y, z, r) {
+  lathe(g, m, x, y, z, r, r * 0.49, [
+    [0, 0],
+    [0.3, 0],
+    [0.34, 0.09],
+    [0.66, 0.25],
+    [0.87, 0.5],
+    [1, 1],
+    [0.95, 1],
+    [0.8, 0.53],
+    [0.57, 0.35],
+    [0, 0.31],
+  ]);
 }
 function book(g, m, x, y, z, w, h, d, cover) {
   const t = 0.003;
@@ -304,15 +280,7 @@ function hearth(g, m) {
 function branch(g, m, a, b, r) {
   const dir = b.clone().sub(a),
     center = a.clone().add(b).multiplyScalar(0.5);
-  const twig = cylinder(
-    g,
-    m,
-    ...center.toArray(),
-    r,
-    dir.length(),
-    r * 0.56,
-    !g.userData.fine && r < 0.004 ? 4 : 6,
-  );
+  const twig = cylinder(g, m, ...center.toArray(), r, dir.length(), r * 0.56, 6);
   twig.quaternion.setFromUnitVectors(vec(0, 1, 0), dir.normalize());
 }
 function olive(g, m, sprig = false) {
@@ -325,10 +293,6 @@ function olive(g, m, sprig = false) {
       y = p.getY(i);
     p.setXYZ(i, x * Math.cos(y * 3.1), y, 0.65 * y * y + 0.1 * Math.abs(x));
   }
-  // The two tips taper to a single point. Reuse this one folded leaf for
-  // every instance, preserving the original seeded colours and transforms.
-  if (!g.userData.fine)
-    geo.setIndex([1, 3, 4, 1, 4, 5, ...geo.index.array.slice(12, -12), 9, 13, 10, 10, 13, 11]);
   geo.computeVertexNormals();
   const [stems, branches, twigs, leaves] = sprig ? [2, 3, 4, 5] : [4, 6, 8, 9];
   const foliage = new T.InstancedMesh(
@@ -383,12 +347,10 @@ export const placement = {
   kinita: [-0.245, 0.019, 0.38, 0],
   biles: [-1.36, 0.019, 2.14, 1.93],
 };
-export function interior(scene, materials, items, fine) {
-  // Seed immediately after drawing the surfaces. Both modes use the same
-  // positions for books, plants and ceramics, even on parallel mounts.
+export function interior(scene, materials, items) {
+  // Keep the books, plants and ceramics in identical positions on every visit.
   const m = { ...materials, rand: random(3745378538) };
   const architecture = add(scene, new T.Group(), 0, 0, 0);
-  architecture.userData.fine = fine;
   const walls = [
     [salon, 0, -3.1, 0],
     [windows, 4.2, 0.7, -pi / 2],
@@ -412,12 +374,11 @@ export function interior(scene, materials, items, fine) {
   const treeShadow = shadow(architecture, 2.78, 0.003, -1.8, 0.61, 0.62, 0.65, 38, true);
   const [tx, , tz] = placement.kinita;
   const styling = add(scene, new T.Group(), tx, 0.419, tz);
-  styling.userData.fine = fine;
   book(styling, m, -0.253, 0.021, 0, 0.34, 0.042, 0.243, m.ink);
   const topBook = add(styling, new T.Group(), -0.259, 0.042, -0.009, -0.092);
   book(topBook, m, 0, 0.0165, 0, 0.294, 0.033, 0.223, m.panel);
-  bowl(styling, m.brass, -0.286, 0.075, 0.012, 0.075, true);
-  vase(styling, m.ceramic, 0.258, 0, -0.025, 0.092, 0.157, true);
+  bowl(styling, m.brass, -0.286, 0.075, 0.012, 0.075);
+  vase(styling, m.ceramic, 0.258, 0, -0.025, 0.092, 0.157);
   const sprig = add(styling, new T.Group(), 0.258, 0.043, -0.025, -0.75);
   sprig.scale.setScalar(0.192);
   olive(sprig, m, true);

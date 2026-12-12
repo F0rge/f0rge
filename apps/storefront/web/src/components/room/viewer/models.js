@@ -525,46 +525,7 @@ function kinitaTable({ chrome, glass, glassEdge, leg }) {
   return group;
 }
 
-// Reuse the exact padded vertices and baked colours during orbit. Every
-// adjoining face keeps matching edges, including the three edge-radius rings.
-// A second, smaller index buffer is enough, with no second set of vertices.
-function orbitMesh(meshes, full) {
-  const index = [];
-  let offset = 0;
-  for (const geo of meshes) {
-    if (geo.type === "BoxGeometry") {
-      const { widthSegments: x, heightSegments: y, depthSegments: z } = geo.parameters;
-      for (const [w, h] of [
-        [z, y],
-        [z, y],
-        [x, z],
-        [x, z],
-        [x, y],
-        [x, y],
-      ]) {
-        const next = (i, n) => (i < 3 || i >= n - 3 ? i + 1 : Math.min(i + 3, n - 3));
-        for (let v = 0; v < h; v = next(v, h)) {
-          const row = offset + v * (w + 1),
-            below = offset + next(v, h) * (w + 1);
-          for (let u = 0; u < w; u = next(u, w)) {
-            const end = next(u, w);
-            index.push(row + u, below + u, row + end, below + u, below + end, row + end);
-          }
-        }
-        offset += (w + 1) * (h + 1);
-      }
-    } else {
-      if (geo.type !== "TubeGeometry") for (const i of geo.index.array) index.push(i + offset);
-      offset += geo.attributes.position.count;
-    }
-  }
-  const motion = new THREE.BufferGeometry();
-  motion.attributes = full.attributes;
-  motion.setIndex(index);
-  return motion;
-}
-
-function batch(group, name, fine) {
+function batch(group, name) {
   const parts = new Map();
   group.updateMatrixWorld(true);
   group.traverse((mesh) => {
@@ -576,19 +537,17 @@ function batch(group, name, fine) {
   group.clear();
   group.name = name;
   for (const [material, meshes] of parts) {
-    const full = meshes.length === 1 ? meshes[0] : mergeGeometries(meshes);
-    const mesh = piece(group, material, full);
-    if (!fine && meshes.some((g) => g.type === "BoxGeometry")) mesh.userData.orbit = orbitMesh(meshes, full);
+    piece(group, material, meshes.length === 1 ? meshes[0] : mergeGeometries(meshes));
   }
   return group;
 }
 
-export function furniture(materials, fine) {
+export function furniture(materials) {
   materials.sofa.vertexColors = true;
   materials.chair.vertexColors = true;
   return {
-    delphine: batch(delphineSofa(materials), "Delphine", fine),
-    biles: batch(bilesChair(materials), "Biles", fine),
-    kinita: batch(kinitaTable(materials), "Kinita", fine),
+    delphine: batch(delphineSofa(materials), "Delphine"),
+    biles: batch(bilesChair(materials), "Biles"),
+    kinita: batch(kinitaTable(materials), "Kinita"),
   };
 }
