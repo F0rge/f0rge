@@ -1,0 +1,130 @@
+.gallery {
+  --rail: clamp(86px, 8.35vw, 110px);
+  display: flex;
+  flex-direction: row-reverse;
+  gap: 16px;
+  min-width: 0;
+  height: clamp(400px, min(43vw, 100svh - 398px), 610px);
+}
+
+.stage {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: calc(var(--radius) + 8px);
+  background: var(--muted);
+  touch-action: pan-y pinch-zoom;
+}
+
+.round {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  color: #000;
+  background: rgb(255 255 255 / 90%);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 1px 3px #0001;
+}
+.zoom { top: 10px; right: 10px; }
+.previous, .next { top: 50%; translate: 0 -50%; }
+.previous { left: 15px; }
+.next { right: 15px; }
+.previous svg, .next svg { width: 20px; height: 20px; }
+
+.count {
+  position: absolute;
+  bottom: 16px;
+  right: 16px;
+  border-radius: 99px;
+  padding: 5px 11px;
+  background: rgb(0 0 0 / 70%);
+  color: white;
+  font-size: 12px;
+  line-height: 1.3;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.watching { top: 12px; bottom: auto; right: 14px; }
+
+.thumbnails {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: var(--rail);
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+.thumbnail {
+  position: relative;
+  flex: 1 0 44px;
+  max-height: var(--rail);
+  overflow: hidden;
+  border: 2px solid transparent;
+  border-radius: var(--radius);
+  background: var(--muted);
+  padding: 0;
+}
+.thumbnail[aria-pressed="true"] { border-color: var(--foreground); }
+.thumbnail:focus-visible { outline: 2px solid var(--ring); outline-offset: -5px; }
+.play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 15%);
+}
+.play svg {
+  box-sizing: content-box;
+  background: rgb(255 255 255 / 92%);
+  border-radius: 50%;
+  padding: 8px 7px 8px 9px;
+  width: 14px;
+  height: 14px;
+  color: var(--primary);
+  fill: currentColor;
+  box-shadow: 0 1px 5px #0001;
+}
+
+@media (max-width: 900px) {
+  .gallery { --rail: 81px; height: clamp(380px, 52vw, 460px); }
+  .thumbnails { gap: 5px; }
+}
+@media (max-width: 700px) {
+  .gallery { flex-direction: column; gap: 8px; height: auto; }
+  .stage { flex: none; height: clamp(192px, 59vw, 370px); border-radius: calc(var(--radius) + 3px); }
+  .thumbnails {
+    flex-direction: row;
+    width: 100%;
+    overflow: auto hidden;
+    overscroll-behavior: contain auto;
+  }
+  .thumbnail { height: auto; aspect-ratio: 1; min-width: 44px; max-width: var(--rail); }
+  .play svg { padding: 6px 5px 6px 7px; width: 11px; height: 11px; }
+  .round { width: 36px; height: 36px; }
+  .round::after { content: ""; position: absolute; inset: -4px; }
+  .zoom { top: 8px; right: 8px; }
+  .previous { left: 6px; }
+  .next { right: 6px; }
+  .count { bottom: 8px; right: 8px; padding: 4px 9px; }
+  .watching { top: 8px; bottom: auto; right: 9px; }
+}
+@media (max-width: 369px) {
+  .thumbnails { gap: 4px; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .gallery { height: clamp(235px, 75svh, 360px); }
+}
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 700px) {
+  .gallery { height: auto; }
+  .stage { height: clamp(235px, 75svh, 360px); }
+}

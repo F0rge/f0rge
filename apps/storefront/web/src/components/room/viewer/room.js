@@ -85,12 +85,6 @@ export async function mountRoom(document, options) {
   }
   placeGuide();
   compact.addEventListener("change", placeGuide, { signal });
-  if (entry.notice) {
-    const label = document.createElement("p");
-    label.id = "shown";
-    label.textContent = entry.notice;
-    $("header").append(label);
-  }
   function productLink(a, id) {
     const listing = listings[id];
     const back = id === entry.id;
@@ -152,7 +146,7 @@ export async function mountRoom(document, options) {
     const link = $("#product");
     productLink(link, selected);
     $("#product span").textContent = selected === entry.id ? "Back to product" : "View product";
-    $("#product strong").textContent = selected === entry.id && entry.notice ? "" : (listing?.price ?? "");
+    $("#product strong").textContent = listing?.price ?? "";
     product.studies.forEach(([label], i) => {
       const button = $('[data-photo="' + (i + 2) + '"]');
       button.textContent = label;

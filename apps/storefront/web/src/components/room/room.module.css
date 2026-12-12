@@ -13,6 +13,11 @@
   border: 0;
   font-family: var(--sans);
 }
+.tour[data-inline] {
+  position: relative;
+  height: clamp(300px, min(73svh, 100svh - 205px - var(--product-dock, 0px)), 690px);
+  border-radius: calc(var(--radius) + 8px);
+}
 .tour[open] {
   display: flex;
   flex-direction: column;

@@ -5,13 +5,13 @@ import { selectedImages } from "@/lib/product-variants";
 // The model depicts one finish per piece. A different finish is never substituted
 // for the photographed SKU when navigating from a pin to another product.
 const models = {
-  delphine: { name: "Delphine", sku: "P20254PC6", finish: "grey leather", alternate: null },
-  kinita: { name: "Kinita", sku: "P61349", finish: "silver", alternate: "P61350" },
-  biles: { name: "Biles", sku: "P62673", finish: "grey faux leather", alternate: "P62674" },
+  delphine: { name: "Delphine", sku: "P20254PC6" },
+  kinita: { name: "Kinita", sku: "P61349" },
+  biles: { name: "Biles", sku: "P62673" },
 } as const;
 
 type Piece = keyof typeof models;
-export type Entry = { id: Piece; name: string; notice?: string };
+export type Entry = { id: Piece; name: string };
 type Listing = {
   href: string;
   price: string;
@@ -50,14 +50,9 @@ export function productRoom(product: StoreProduct, catalogue: Promise<StoreProdu
   const entries: Record<string, Entry> = {};
   for (const variant of product.variants) {
     if (!variant.sku) continue;
-    const id = pieces.find((key) => models[key].sku === variant.sku || models[key].alternate === variant.sku);
+    const id = pieces.find((key) => models[key].sku === variant.sku);
     if (!id) continue;
-    const model = models[id];
-    entries[variant.id] = {
-      id,
-      name: model.name,
-      notice: variant.sku === model.sku ? undefined : `Room shows ${model.name} in ${model.finish}.`,
-    };
+    entries[variant.id] = { id, name: models[id].name };
   }
   if (Object.keys(entries).length) {
     return { entries, listings: catalogue.then((products) => listings([product, ...products])) };

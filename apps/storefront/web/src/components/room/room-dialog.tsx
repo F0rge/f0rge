@@ -7,33 +7,31 @@ import { useRouter } from "next/navigation";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { BrandMark } from "@/components/wordmark";
 import type { Entry, Room } from "./room-data";
+import type { Study } from "./studies/products";
+import { StudyTour } from "./studies/study-tour";
 import styles from "./room.module.css";
 
-type Props = { entry: Entry; listings: Room["listings"]; onClose: () => void };
+type Shared = { expanded: boolean; onClose: () => void };
+type Lounge = { entry: Entry; listings: Room["listings"] };
+type Props = Shared & (Lounge | { study: Study; sku?: string | null });
 
-export function RoomDialog({ entry, listings, onClose }: Props) {
-  const router = useRouter();
+export function RoomDialog(props: Props) {
+  const { expanded, onClose } = props;
+  const title = "study" in props ? props.study.design.name : "The Delphine Lounge";
+  const name = "study" in props ? "product" : props.entry.name;
   const dialog = useRef<HTMLDialogElement>(null);
-  const surface = useRef<HTMLDivElement>(null);
-  const [status, setStatus] = useState<"opening" | "ready" | "failed">("opening");
-  const [transition, setTransition] = useState<string | null>(null);
-  const [slow, setSlow] = useState(false);
-  const opening = status === "opening";
-  const loading = opening ? "Opening the lounge…" : transition;
-  const visit = useEffectEvent((href?: string) => {
-    if (href) {
-      router.replace(href);
-      onClose();
-    } else back();
-  });
-
   function back() {
-    if (window.history.state?.room && location.hash === "#lounge") window.history.back();
+    if (expanded && window.history.state?.room && location.hash === "#lounge") window.history.back();
     else onClose();
   }
 
   useLayoutEffect(() => {
     const modal = dialog.current!;
+    // Promote the same frame to the top layer without restarting the WebGL scene.
+    if (!expanded) {
+      modal.open = true;
+      return () => { modal.open = false; };
+    }
     const root = document.documentElement;
     const previous = root.style.overflow;
     root.style.overflow = "hidden";
@@ -42,7 +40,48 @@ export function RoomDialog({ entry, listings, onClose }: Props) {
       root.style.overflow = previous;
       modal.close();
     };
-  }, []);
+  }, [expanded]);
+
+  return (
+    <dialog
+      ref={dialog}
+      data-inline={!expanded || undefined}
+      className={styles.tour}
+      aria-label={title}
+      onCancel={(event) => {
+        event.preventDefault();
+        back();
+      }}
+    >
+      {expanded && <div className={styles.head}>
+        <BrandMark loading="eager" className={styles.brand} />
+        <span className={styles.title}>{title}</span>
+        <Button variant="ghost" className={styles.back} aria-label={`Back to ${name}`} onClick={back}>
+          <ArrowLeft aria-hidden="true" />
+          <span>Back to {name}</span>
+        </Button>
+      </div>}
+      {"study" in props
+        ? <StudyTour study={props.study} sku={props.sku} expanded={expanded} back={back} />
+        : <DelphineLounge entry={props.entry} listings={props.listings} back={back} expanded={expanded} />}
+    </dialog>
+  );
+}
+
+function DelphineLounge({ entry, listings, expanded, back }: Lounge & { expanded: boolean; back: () => void }) {
+  const router = useRouter();
+  const surface = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState<"opening" | "ready" | "failed">("opening");
+  const [transition, setTransition] = useState<string | null>(null);
+  const [slow, setSlow] = useState(false);
+  const opening = status === "opening";
+  const loading = opening ? "Opening the lounge…" : transition;
+  const visit = useEffectEvent((href?: string) => {
+    if (href) {
+      if (expanded) router.replace(href);
+      else router.push(href);
+    } else back();
+  });
 
   useLayoutEffect(() => {
     const controller = new AbortController();
@@ -86,23 +125,6 @@ export function RoomDialog({ entry, listings, onClose }: Props) {
   }, [entry, listings]);
 
   return (
-    <dialog
-      ref={dialog}
-      className={styles.tour}
-      aria-label="The Delphine Lounge"
-      onCancel={(event) => {
-        event.preventDefault();
-        back();
-      }}
-    >
-      <div className={styles.head}>
-        <BrandMark loading="eager" className={styles.brand} />
-        <span className={styles.title}>The Delphine Lounge</span>
-        <Button variant="ghost" className={styles.back} aria-label={`Back to ${entry.name}`} onClick={back}>
-          <ArrowLeft aria-hidden="true" />
-          <span>Back to {entry.name}</span>
-        </Button>
-      </div>
       <div className={styles.experience}>
         <div ref={surface} aria-busy={!!loading} inert={status !== "ready"} />
         {status !== "ready" && (
@@ -127,6 +149,5 @@ export function RoomDialog({ entry, listings, onClose }: Props) {
           </span>
         )}
       </div>
-    </dialog>
   );
 }
