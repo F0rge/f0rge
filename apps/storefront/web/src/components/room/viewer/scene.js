@@ -6,17 +6,9 @@ import { finishes } from "./materials.js";
 import { furniture } from "./models.js";
 import { reflectGlass } from "./reflection.js";
 
-// Start the selected mode and the shared contact map downloads in parallel.
-// Fine detail generates its own surfaces and never requests the smooth maps.
-async function loadMode(fine, signal) {
-  if (fine) return { mode: await import("./fine.js") };
-  const mode = await import("./smooth.js");
-  return { mode, baked: await mode.bakedSurfaces(signal) };
-}
-
 // The caller owns the renderer and controls. Each room owns its graphics
-// resources, including targets outside the scene graph and inactive geometry.
-export async function prepareScene(renderer, scene, camera, fine, signal) {
+// resources, including render targets outside the scene graph.
+export async function prepareScene(renderer, scene, camera, signal) {
   const resources = new Set();
   function own(resource) {
     if (resource?.dispose) resources.add(resource);
@@ -30,7 +22,6 @@ export async function prepareScene(renderer, scene, camera, fine, signal) {
     scene.traverse((node) => {
       own(node.shadow);
       own(node.geometry);
-      own(node.userData.orbit);
       if (node.isInstancedMesh || node.isReflector) own(node);
       if (!node.material || node.isReflector) return;
       own(node.material);
@@ -53,38 +44,27 @@ export async function prepareScene(renderer, scene, camera, fine, signal) {
   signal?.throwIfAborted();
   signal?.addEventListener("abort", cancel, { once: true });
   try {
-    const [atlas, { mode, baked }] = await Promise.all([
+    // Load the procedural textures alongside the contact maps once WebGL is ready.
+    const [atlas, { drawMaps, liveEnvironment, fullQuality }] = await Promise.all([
       visibility(loading.signal),
-      loadMode(fine, loading.signal),
+      import("./fine.js"),
     ]);
     loading.signal.throwIfAborted();
-    const m = finishes(fine ? mode.drawMaps() : baked.maps);
-    const items = furniture(m, fine);
-    const cut = interior(scene, m, items, fine);
+    const m = finishes(drawMaps());
+    const items = furniture(m);
+    const cutaway = interior(scene, m, items);
     contacts(items, m, atlas);
-    const sconces = [];
-    let environment, quality;
-    if (fine) {
-      environment = mode.liveEnvironment(renderer, scene, items, own);
-      quality = mode.fullQuality(renderer);
-    } else {
-      scene.environment = own(baked.studio);
-      own(baked.day);
-      own(baked.night);
-      environment = (evening) => (evening ? baked.night : baked.day);
-      quality = mode.motionQuality(renderer, items, m);
-      // A constant light count avoids shader recompilation during a drag.
-      scene.traverse((node) => {
-        if (node.userData.sconce) sconces.push([node, node.parent]);
-        if (node.userData.orbit) own(node.geometry);
-      });
-      for (const [lamp] of sconces) scene.attach(lamp);
-    }
-    const lights = lighting(renderer, scene, m);
-    const reflect = reflectGlass(renderer, scene, m, environment, fine);
+    const environment = liveEnvironment(renderer, scene, items, own);
+    const quality = fullQuality(renderer);
+    const { lights, updateSconces } = lighting(renderer, scene, m);
+    const cut = (view, plan) => {
+      cutaway(view, plan);
+      updateSconces();
+    };
+    const reflect = reflectGlass(renderer, scene, m, environment);
     const contact = contactPass(renderer, scene, own);
     const shade = (view = camera) => contact(view);
-    return { items, cut, lights, reflect, shade, quality, sconces, dispose };
+    return { items, cut, lights, reflect, shade, quality, dispose };
   } catch (error) {
     dispose();
     throw error;

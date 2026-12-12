@@ -5,7 +5,7 @@ import { prepareScene } from "./scene.js";
 // Only the host owns navigation. The iframe isolates camera gestures, document
 // styles and keyboard shortcuts from the shop and can be discarded as a unit.
 export async function mountRoom(document, options) {
-  const { fine, signal, saved, entry, listings, visit, onFallback, onDialog } = options;
+  const { signal, entry, listings, visit, onTransition } = options;
   const win = document.defaultView;
   const $ = (q) => document.querySelector(q),
     all = (q) => [...document.querySelectorAll(q)];
@@ -103,11 +103,11 @@ export async function mountRoom(document, options) {
   }
   function fallback() {
     if (signal.aborted) return;
-    onFallback();
-    if (fine) return;
+    onTransition(null);
+    delete document.body.dataset.ready;
     stage.hidden = true;
+    $("#visitShot").hidden = true;
     detail.hidden = true;
-    $("#loading").hidden = true;
     const box = $("#fallback");
     if (!box.hidden) return;
     box.hidden = false;
@@ -173,7 +173,7 @@ export async function mountRoom(document, options) {
   const stills = $("#stills");
   const angles = [
     ["Delphine-window", "By the window", "kinita", 1],
-    ["Delphine-II", "The Delphine lounge"],
+    ["Delphine-II", "The Delphine Lounge"],
     ["Delphine-stitching", "Delphine · Seat seams", "delphine", 2],
     ["Delphine-walnut", "Delphine · Wood grain", "delphine", 3],
     ["Biles-piping", "Biles · Piped edge", "biles", 2],
@@ -218,7 +218,6 @@ export async function mountRoom(document, options) {
     };
   }
   for (const dialog of all("dialog")) {
-    dialog.addEventListener("toggle", () => onDialog(Boolean($("dialog[open]"))));
     dialog.querySelector(".dismiss").onclick = () => dialog.close();
     dialog.onclick = (e) => {
       if (e.target === dialog) dialog.close();
@@ -249,13 +248,12 @@ export async function mountRoom(document, options) {
       },
       { once: true },
     );
-    resources = await prepareScene(renderer, scene, camera, fine, signal);
-    if (signal.aborted) {
+    resources = await prepareScene(renderer, scene, camera, signal);
+    if (signal.aborted || stage.hidden) {
       resources.dispose();
       return;
     }
-    const { items, cut, lights, reflect, shade, quality, sconces } = resources;
-    document.body.dataset.mode = fine ? "fine" : "smooth";
+    const { items, cut, lights, reflect, shade, quality } = resources;
     const picking = new T.Raycaster(),
       pointer = new T.Vector2();
     const pinNodes = all("[data-id]");
@@ -276,18 +274,14 @@ export async function mountRoom(document, options) {
     const gestures = new Map();
     // Render the complete shell into the fixed shadow map before cutting a wall away.
     lights(false);
-    if (!fine) {
-      reflect(camera, false, false, false);
-      // Queue all material programs together, then yield before the first upload.
-      renderer.compile(scene, camera);
-      await new Promise(requestAnimationFrame);
-      if (signal.aborted) return;
-      // Only populate the fixed shadow map here. Cull the colour pass.
-      camera.position.set(0, 0, -50);
-      camera.updateMatrixWorld();
-    }
     renderer.setSize(2, 2, false);
     renderer.render(scene, camera);
+    function roomPreset() {
+      const a = aspect;
+      const extra = Math.max(1, 1.52 / a);
+      if (a < 0.83) return [0.085, 0.595, 6.1 * extra * 0.56, 0, 0.44, 0.36];
+      return [-0.105, 0.3, 5.855 * extra, 0, 0.66, 0.242];
+    }
     function preset() {
       const a = aspect;
       // yaw, elevation, distance, target x/y/z. Keep chair and table in context.
@@ -301,8 +295,7 @@ export async function mountRoom(document, options) {
       if (view === "pieces" && selected === "kinita")
         return [0.397, 0.402, 1.82 * Math.max(1, 1.16 / a), -0.245, 0.315, 0.38];
       if (view === "pieces") return [0.49, 0.53, 5.64 * extra, 0, 0.47, -0.12];
-      if (a < 0.83) return [0.085, 0.595, 6.1 * extra * 0.56, 0, 0.44, 0.36];
-      return [-0.105, 0.3, 5.855 * extra, 0, 0.66, 0.242];
+      return roomPreset();
     }
     function applyCamera() {
       const [a, e, r, x, y, z] = pose;
@@ -373,11 +366,9 @@ export async function mountRoom(document, options) {
     }
     function render(final = true) {
       const cam = applyCamera();
-      quality(width, height, final, view === "pieces" && activePhoto >= 2);
-      reflect(cam, evening, view === "plan", final);
+      quality(width, height);
+      reflect(cam, evening, view === "plan");
       cut(cam, view === "plan");
-      for (const [lamp, wall] of sconces)
-        lamp.intensity = wall.visible && view !== "plan" ? (evening ? 1.37 : 0.46) : 0;
       renderer.render(scene, cam);
       if (final && cam === camera) shade(camera);
       labels(cam);
@@ -398,8 +389,8 @@ export async function mountRoom(document, options) {
       clearTimeout(settleTimer);
       render(!frame && !interactive);
       if (!frame && interactive) {
-        // Wheel and pinch events can straddle frames. Pay for fine contact
-        // shadows and glass only once after the whole gesture.
+        // Wheel and pinch events can straddle frames. Draw contact shadows
+        // once after the whole gesture.
         settleTimer = setTimeout(() => {
           interactive = false;
           if (!frame && stage.clientWidth) render();
@@ -437,7 +428,47 @@ export async function mountRoom(document, options) {
         ? "Drag to orbit · Pinch to zoom · Tap a +"
         : "Drag to orbit · Scroll to zoom<br>Choose a + to see the piece";
     }
-    function switchView(mode, id = selected, initial = false, photo) {
+    // Give the host a paint before changing the layout or submitting WebGL work.
+    // Draw the destination once, avoiding intermediate frames at the wrong aspect.
+    let pending = 0;
+    function transition(message, apply) {
+      if (stage.hidden || signal.aborted) return;
+      clearTimeout(settleTimer);
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(pending);
+      frame = 0;
+      end = null;
+      interactive = false;
+      onTransition(message);
+      pending = requestAnimationFrame(() => {
+        pending = requestAnimationFrame(() => {
+          if (stage.hidden || signal.aborted) return;
+          try {
+            apply();
+            render();
+          } catch (error) {
+            console.warn("Room view unavailable", error);
+            fallback();
+            return;
+          }
+          pending = requestAnimationFrame(() => {
+            pending = 0;
+            if (!signal.aborted) onTransition(null);
+          });
+        });
+      });
+    }
+    function switchView(mode, id = selected, photo, destination) {
+      const label = { room: "room", plan: "floor plan", pieces: "pieces" }[mode];
+      transition("Opening " + label + "…", () => {
+        const previous = view;
+        showView(mode, id, photo);
+        if (destination) pose = destination();
+        if (view === "pieces" && previous !== "pieces") $("#name").focus({ preventScroll: true });
+        if (view !== "pieces" && previous === "pieces") canvas.focus({ preventScroll: true });
+      });
+    }
+    function showView(mode, id, photo) {
       const previous = view;
       if (previous === "room" && pose) lastRoom = pose.slice();
       if (mode === "pieces" && previous !== "pieces") returnView = previous;
@@ -459,10 +490,7 @@ export async function mountRoom(document, options) {
         scale = 1;
       }
       const restore = view === "room" && previous !== "room" && lastRoom;
-      move(
-        restore ? lastRoom.slice() : preset(),
-        !initial && previous !== "plan" && view !== "plan" && previous !== view,
-      );
+      pose = restore ? lastRoom.slice() : preset();
     }
     function reset() {
       scale = 1;
@@ -498,43 +526,30 @@ export async function mountRoom(document, options) {
       }
       change(false, true);
     }
-    function choose(id) {
-      switchView("pieces", id);
-      $("#name").focus({ preventScroll: true });
-    }
     function step(dir) {
       if (view === "pieces") switchView("pieces", ids[(ids.indexOf(selected) + dir + 3) % 3]);
       else switchView(modes[(modes.indexOf(view) + dir + 3) % 3]);
     }
     function close() {
       switchView(returnView);
-      canvas.focus({ preventScroll: true });
     }
     $("#visitShot").onclick = () => {
       const [, , id, photo] = angles[currentShot];
       stills.close();
       if (currentShot === 0) {
-        switchView("room");
-        move([-0.8, 0.276, 2.245, -0.22, 0.49, 0.31], false);
-        canvas.focus({ preventScroll: true });
+        switchView("room", selected, undefined, () => [-0.8, 0.276, 2.245, -0.22, 0.49, 0.31]);
       } else if (id) {
-        switchView("pieces", id, false, photo);
-        $("#name").focus({ preventScroll: true });
+        switchView("pieces", id, photo);
       } else {
-        switchView("room");
-        reset();
-        canvas.focus({ preventScroll: true });
+        switchView("room", selected, undefined, roomPreset);
       }
     };
-    function light(next, initial = false) {
+    function light(next) {
       evening = next;
       lights(next);
       cut({ position: new T.Vector3(0, 1, 0) }, false);
       $("#day").setAttribute("aria-pressed", !evening);
       $("#evening").setAttribute("aria-pressed", evening);
-      if (!initial) {
-        change(true);
-      }
     }
     function pick(x, y) {
       const cam = view === "plan" ? plan : camera;
@@ -543,7 +558,7 @@ export async function mountRoom(document, options) {
       const hit = picking.intersectObjects(Object.values(items), true)[0];
       if (hit) {
         const id = ids.find((k) => items[k] === hit.object.parent);
-        if (id && !(view === "pieces" && id === selected)) choose(id);
+        if (id && !(view === "pieces" && id === selected)) switchView("pieces", id);
       }
     }
     const distance = () => {
@@ -589,11 +604,15 @@ export async function mountRoom(document, options) {
     );
     for (const b of all("[data-photo]"))
       b.onclick = () => {
-        const old = activePhoto;
-        photograph(+b.dataset.photo);
-        if (old >= 2 || activePhoto >= 2) move(preset(), true);
+        const next = Number(b.dataset.photo);
+        if (next === activePhoto) return;
+        if (activePhoto < 2 && next < 2) return photograph(next);
+        transition("Opening " + b.textContent + "…", () => {
+          photograph(next);
+          pose = preset();
+        });
       };
-    for (const b of pinNodes) b.onclick = () => choose(b.dataset.id);
+    for (const b of pinNodes) b.onclick = () => switchView("pieces", b.dataset.id);
     for (const b of all("button[data-view]")) b.onclick = () => switchView(b.dataset.view);
     $("#prev").onclick = () => step(-1);
     $("#next").onclick = () => step(1);
@@ -601,8 +620,8 @@ export async function mountRoom(document, options) {
     $("#in").onclick = () => zoom(1.2);
     $("#out").onclick = () => zoom(1 / 1.2);
     $("#home").onclick = reset;
-    $("#day").onclick = () => light(false);
-    $("#evening").onclick = () => light(true);
+    $("#day").onclick = () => evening && transition("Opening daylight…", () => light(false));
+    $("#evening").onclick = () => !evening && transition("Opening evening…", () => light(true));
     $("#markers").onclick = () => {
       hidePins = !hidePins;
       const b = $("#markers");
@@ -613,6 +632,7 @@ export async function mountRoom(document, options) {
     };
     document.addEventListener("keydown", (e) => {
       if (
+        stage.hidden ||
         e.ctrlKey ||
         e.altKey ||
         e.metaKey ||
@@ -641,44 +661,10 @@ export async function mountRoom(document, options) {
         action();
       }
     });
-    function snapshot(still) {
-      if (still) {
-        // Read the canvas in the very same frame. No persistent WebGL backbuffer.
-        render();
-        still.width = stage.parentElement.clientWidth;
-        still.height = stage.parentElement.clientHeight;
-        const ctx = still.getContext("2d");
-        ctx.fillStyle = "#f8f6f1";
-        ctx.fillRect(0, 0, still.width, still.height);
-        ctx.drawImage(canvas, 0, 0, width, height);
-      }
-      return {
-        view,
-        selected,
-        activePhoto,
-        evening,
-        hidePins,
-        pose: (end || pose).slice(),
-        lastRoom: lastRoom?.slice(),
-        returnView,
-        scale,
-        panX,
-        panZ,
-        scroll: $(".study").scrollTop,
-      };
-    }
-    if (saved) {
-      light(saved.evening, true);
-      switchView(saved.view, saved.selected, true, saved.activePhoto);
-      ({ lastRoom, returnView, pose, scale, panX, panZ } = saved);
-      if (saved.hidePins) $("#markers").click();
-      $(".study").scrollTop = saved.scroll;
-    } else {
-      light(false, true);
-      switchView("room", entry.id, true);
-    }
+    light(false);
+    showView("room", entry.id);
     const resize = new ResizeObserver(() => {
-      if (!stage.clientWidth || !stage.clientHeight) return;
+      if (stage.hidden || !stage.clientWidth || !stage.clientHeight) return;
       if (width === stage.clientWidth && height === stage.clientHeight) return;
       size();
       lastRoom = null;
@@ -689,17 +675,15 @@ export async function mountRoom(document, options) {
       "abort",
       () => {
         resize.disconnect();
+        cancelAnimationFrame(pending);
         clearTimeout(settleTimer);
         cancelAnimationFrame(frame);
       },
       { once: true },
     );
-    cancelAnimationFrame(frame);
-    frame = 0;
     render();
-    document.body.dataset.ready = "true";
-    $("#loading").hidden = true;
-    return snapshot;
+    await new Promise(requestAnimationFrame);
+    if (!signal.aborted && !stage.hidden) document.body.dataset.ready = "true";
   }
   return main().catch((error) => {
     if (!signal.aborted) {

@@ -73,9 +73,12 @@ svg {
 h1,
 h2 {
   font:
-    400 clamp(29px, 3vw, 53px)/1.07 Georgia,
-    serif;
-  letter-spacing: -0.043em;
+    600 clamp(29px, 3vw, 53px)/1.07 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Arial,
+    sans-serif;
+  letter-spacing: -0.04em;
   margin: 0;
 }
 [hidden] {
@@ -87,17 +90,6 @@ h2 {
   width: 1px;
   height: 1px;
   overflow: hidden;
-}
-#loading {
-  position: fixed;
-  inset: 0;
-  background: #f4efe6;
-  z-index: 10;
-  display: grid;
-  place-items: center;
-  font:
-    24px Georgia,
-    serif;
 }
 #stage {
   position: fixed;
@@ -149,21 +141,6 @@ header {
   text-shadow: 0 1px 9px #24170c55;
   pointer-events: none;
 }
-.brand {
-  font-size: 11px;
-  letter-spacing: 0.23em;
-  font-weight: 600;
-  display: flex;
-  gap: 11px;
-  align-items: center;
-  text-transform: uppercase;
-  margin-bottom: 11px;
-}
-.brand img {
-  width: 37px;
-  filter: brightness(0) invert(1);
-  height: auto;
-}
 .pill {
   display: flex;
   align-items: center;
@@ -210,6 +187,8 @@ nav {
   gap: 1px;
 }
 nav button {
+  font-weight: 530;
+  letter-spacing: -0.015em;
   height: 43px;
   padding: 0 18px;
   font-size: 14px;
@@ -328,7 +307,7 @@ small {
 }
 #measures p {
   position: absolute;
-  top: calc(var(--gap) + 87px);
+  top: var(--gap);
   left: var(--gap);
   margin: 0;
   color: white;
@@ -508,9 +487,9 @@ dialog::backdrop {
 #fallback a {
   display: block;
   margin: 32px 0;
-  font:
-    24px Georgia,
-    serif;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
 }
 #fallback img {
   display: block;
@@ -559,14 +538,6 @@ dialog::backdrop {
   }
   h1 {
     font-size: clamp(26px, 6.6vw, 32px);
-  }
-  .brand {
-    margin-bottom: 18px;
-    font-size: 10px;
-    gap: 8px;
-  }
-  .brand img {
-    width: 32px;
   }
   #utilities > button.pill {
     width: 41px;
@@ -720,9 +691,6 @@ dialog::backdrop {
   h1 {
     font-size: 24px;
   }
-  .brand {
-    margin-bottom: 6px;
-  }
   #tools,
   body[data-view="pieces"] #tools {
     right: 10px;
@@ -850,10 +818,10 @@ dialog::backdrop {
   background: #584936;
 }
 #shotTitle {
-  font:
-    24px/1.26 Georgia,
-    serif;
-  letter-spacing: -0.03em;
+  font-size: 24px;
+  line-height: 1.26;
+  font-weight: 600;
+  letter-spacing: -0.04em;
 }
 #shotIndex {
   font-size: 10px;
@@ -889,9 +857,6 @@ dialog::backdrop {
 @media (max-width: 369px) {
   #utilities {
     gap: 4px;
-  }
-  .brand span {
-    display: none;
   }
 }
 @media (max-width: 675px), (max-height: 540px) {
@@ -959,9 +924,6 @@ body[data-view="plan"] #shown {
   #utilities {
     top: 12px;
   }
-  .brand {
-    margin-bottom: 20px;
-  }
   #utilities > button.pill,
   #utilities .pill button,
   #tools button {
@@ -1023,9 +985,6 @@ body[data-view="plan"] #shown {
   }
 }
 @media (max-width: 380px) {
-  .brand span {
-    display: none;
-  }
   #utilities {
     gap: 3px;
   }
@@ -1163,14 +1122,11 @@ body[data-view="plan"] #shown {
   }
   #stage header {
     top: calc(72px + env(safe-area-inset-top));
-    left: 16px;
-  }
-  #stage .brand {
-    display: none;
+    left: 18px;
   }
   #stage h1 {
-    font-size: clamp(24px, 6.6vw, 32px);
-    text-shadow: 0 1px 12px #160e0699;
+    font-size: clamp(21px, 5.75vw, 25px);
+    text-shadow: 0 1px 9px #24170c66;
   }
   #stage #utilities {
     top: calc(12px + env(safe-area-inset-top));

@@ -23,11 +23,20 @@ export function lighting(renderer, scene, m) {
   softbox.position.set(-0.27, 3.23, 0.56);
   scene.add(sky, sun, windowLight, softbox);
   renderer.shadowMap.needsUpdate = true;
+  // Keep the number of lights constant when a wall moves out of view. Changing
+  // intensities avoids compiling new shader variants in the middle of a drag.
   const sconces = [];
   scene.traverse((o) => {
-    if (o.userData.sconce) sconces.push(o);
+    if (o.userData.sconce) sconces.push([o, o.parent]);
   });
-  return function setLight(evening) {
+  for (const [lamp] of sconces) scene.attach(lamp);
+  let intensity;
+  function updateSconces() {
+    for (const [lamp, wall] of sconces) {
+      lamp.intensity = wall.visible && wall.parent.visible ? intensity : 0;
+    }
+  }
+  function lights(evening) {
     scene.environmentIntensity = evening ? 0.121 : 0.198;
     sky.intensity = evening ? 0.315 : 0.65;
     sky.color.set(evening ? 0xb5c9fb : 0xfff9f4);
@@ -36,12 +45,14 @@ export function lighting(renderer, scene, m) {
     softbox.intensity = evening ? 10.5 : 1.86;
     windowLight.intensity = evening ? 0.76 : 4.26;
     windowLight.color.set(evening ? 0xa2b9ff : 0xfff8ef);
-    sconces.forEach((l) => (l.intensity = evening ? 1.37 : 0.46));
+    intensity = evening ? 1.37 : 0.46;
+    updateSconces();
     m.shelf.emissiveIntensity = evening ? 0.41 : 0.12;
     m.sheer.emissiveIntensity = evening ? 0.034 : 0.47;
     m.outside.color.setRGB(...(evening ? [0.032, 0.073, 0.23] : [2.2, 2.1, 1.95]));
     renderer.toneMappingExposure = evening ? 1.04 : 1.02;
-  };
+  }
+  return { lights, updateSconces };
 }
 
 // A short-range depth pass brings out small contact shadows in the cushions,
