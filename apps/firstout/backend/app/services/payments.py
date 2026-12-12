@@ -318,6 +318,15 @@ class PaymentService:
             raise ValidationError("This payment is already voided")
         if payment.is_reconciled:
             raise ValidationError("A reconciled payment cannot be voided")
+        async with unit_of_work(self.db):
+            await self.stage_void(payment, reason, user_id)
+
+        reloaded = await self.crud.get_by_id(payment.id)
+        assert reloaded is not None
+        return self._to_response(reloaded)
+
+    async def stage_void(self, payment: Payment, reason: str, user_id: Optional[uuid.UUID]) -> None:
+        """Void a payment the caller has locked, in the caller's transaction."""
         # Lock and refresh the document's paid totals before recalculating them.
         if payment.invoice_id is not None:
             await self.invoice_crud.get_by_id(payment.invoice_id, for_update=True)
@@ -331,37 +340,32 @@ class PaymentService:
             await assert_date_postable(self.db, entry.entry_date)
 
         journals = JournalService(self.db)
-        async with unit_of_work(self.db):
-            for entry in entries:
-                await journals.stage_reversal(
-                    entry,
-                    memo=f"Void of payment {payment.payment_number}",
-                    document_type=JournalDocumentType.PAYMENT,
-                    document_id=payment.id,
-                )
-            if payment.invoice is not None:
-                payment.invoice.amount_paid = cents(payment.invoice.amount_paid - payment.amount)
-            elif payment.bill is not None:
-                # Recording cleared (settlement ZAR + FX gain/loss) off the bill; undo that.
-                cleared_zar = payment.amount_zar + payment.fx_gain_loss_zar
-                payment.bill.amount_paid_zar = cents(payment.bill.amount_paid_zar - cleared_zar)
-                payment.bill.amount_paid_foreign = cents(
-                    payment.bill.amount_paid_foreign - payment.amount
-                )
-            payment.voided_at = datetime.datetime.now(datetime.timezone.utc)
-            payment.voided_by_id = user_id
-            payment.void_reason = reason
-            await self.events.record(
-                BooksDocumentType.PAYMENT,
-                payment.id,
-                BooksEventAction.VOIDED,
-                actor_user_id=user_id,
-                note=reason,
+        for entry in entries:
+            await journals.stage_reversal(
+                entry,
+                memo=f"Void of payment {payment.payment_number}",
+                document_type=JournalDocumentType.PAYMENT,
+                document_id=payment.id,
             )
-
-        reloaded = await self.crud.get_by_id(payment.id)
-        assert reloaded is not None
-        return self._to_response(reloaded)
+        if payment.invoice is not None:
+            payment.invoice.amount_paid = cents(payment.invoice.amount_paid - payment.amount)
+        elif payment.bill is not None:
+            # Recording cleared (settlement ZAR + FX gain/loss) off the bill; undo that.
+            cleared_zar = payment.amount_zar + payment.fx_gain_loss_zar
+            payment.bill.amount_paid_zar = cents(payment.bill.amount_paid_zar - cleared_zar)
+            payment.bill.amount_paid_foreign = cents(
+                payment.bill.amount_paid_foreign - payment.amount
+            )
+        payment.voided_at = datetime.datetime.now(datetime.timezone.utc)
+        payment.voided_by_id = user_id
+        payment.void_reason = reason
+        await self.events.record(
+            BooksDocumentType.PAYMENT,
+            payment.id,
+            BooksEventAction.VOIDED,
+            actor_user_id=user_id,
+            note=reason,
+        )
 
     async def list_by_ids(self, payment_ids: list[uuid.UUID]) -> list[PaymentResponse]:
         return [self._to_response(payment) for payment in await self.crud.list_by_ids(payment_ids)]

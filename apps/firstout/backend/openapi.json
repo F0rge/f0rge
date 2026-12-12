@@ -14852,6 +14852,59 @@
         }
       }
     },
+    "/api/v1/bank-imports/{import_id}/lines/{line_id}/unmatch": {
+      "post": {
+        "tags": [
+          "bank-imports"
+        ],
+        "summary": "Unmatch Bank Line",
+        "operationId": "unmatch_bank_line_api_v1_bank_imports__import_id__lines__line_id__unmatch_post",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "line_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Line Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankImportLineResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/bank-rules": {
       "get": {
         "tags": [
@@ -19669,6 +19722,11 @@
             ],
             "title": "Matched Journal Number"
           },
+          "match_created": {
+            "type": "boolean",
+            "title": "Match Created",
+            "default": false
+          },
           "suggested_payment_id": {
             "anyOf": [
               {
@@ -19786,6 +19844,7 @@
           "matched_journal_id",
           "matched_payment_number",
           "matched_journal_number",
+          "match_created",
           "suggested_payment_id",
           "suggested_payment_number",
           "suggested_payment_exact",

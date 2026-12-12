@@ -39,6 +39,7 @@ import {
   recodeLine,
   setBankLineExclusion,
   splitBankLine,
+  unmatchBankLine,
   uploadBankImport,
   updateBankStatementClosing,
   type AccountOption,
@@ -62,6 +63,7 @@ import {
   lineStatus,
   lineSuggestion,
   STATUS_KINDS,
+  unmatchDescription,
   unmatchedQueueStatus,
 } from "./bank-lines";
 import { BankRulesModal } from "./bank-rules-modal";
@@ -80,6 +82,7 @@ function LineActions({
   onSplit,
   onApply,
   onRecode,
+  onUnmatch,
   onToggleExclusion,
   changingExclusion,
 }: {
@@ -91,6 +94,7 @@ function LineActions({
   onSplit: () => void;
   onApply: () => void;
   onRecode: () => void;
+  onUnmatch: (launcher: HTMLElement) => void;
   onToggleExclusion: (launcher: HTMLElement) => void;
   changingExclusion: boolean;
 }) {
@@ -132,6 +136,11 @@ function LineActions({
           Recode
         </Button>
       ) : null}
+      {isLineMatched(line) ? (
+        <Button kind="danger--ghost" size="sm" onClick={(event) => onUnmatch(event.currentTarget)}>
+          Unmatch
+        </Button>
+      ) : null}
       {!isLineMatched(line) ? (
         <Button
           kind="ghost"
@@ -156,6 +165,7 @@ interface LineActionsContext {
   onSplit: (line: BankImportLine) => void;
   onApply: (line: BankImportLine) => void;
   onRecode: (line: BankImportLine) => void;
+  onUnmatch: (launcher: HTMLElement, line: BankImportLine) => void;
   onToggleExclusion: (launcher: HTMLElement, line: BankImportLine) => void;
 }
 
@@ -187,6 +197,7 @@ function renderLineActions(line: BankImportLine, context: LineActionsContext) {
       onSplit={() => context.onSplit(line)}
       onApply={() => context.onApply(line)}
       onRecode={() => context.onRecode(line)}
+      onUnmatch={(launcher) => context.onUnmatch(launcher, line)}
       changingExclusion={context.changingExclusionId === line.id}
       onToggleExclusion={(launcher) => context.onToggleExclusion(launcher, line)}
     />
@@ -577,6 +588,21 @@ export default function BankReconciliationPage() {
     }
   }
 
+  function confirmUnmatch(launcher: HTMLElement, line: BankImportLine) {
+    confirm(launcher, {
+      heading: "Unmatch bank line?",
+      description: unmatchDescription(line),
+      primaryText: "Unmatch",
+      danger: true,
+      onSubmit: async () => {
+        await unmatchBankLine(line.import_id, line.id);
+        setError(null);
+        setSuccess(`Unmatched ${line.description}.`);
+        await refreshAfterMutation(line.import_id);
+      },
+    });
+  }
+
   function openSplitModal(line: BankImportLine) {
     const amounts: Record<string, string> = {};
     for (const suggestion of line.document_suggestions ?? []) {
@@ -820,6 +846,7 @@ export default function BankReconciliationPage() {
     onSplit: openSplitModal,
     onApply: (line) => void openApplyModal(line),
     onRecode: (line) => void openRecodeModal(line),
+    onUnmatch: confirmUnmatch,
     onToggleExclusion: (launcher, line) => void handleToggleExclusion(launcher, line),
   };
 

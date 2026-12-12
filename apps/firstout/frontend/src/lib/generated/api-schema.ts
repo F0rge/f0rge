@@ -4127,6 +4127,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bank-imports/{import_id}/lines/{line_id}/unmatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unmatch Bank Line */
+        post: operations["unmatch_bank_line_api_v1_bank_imports__import_id__lines__line_id__unmatch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bank-rules": {
         parameters: {
             query?: never;
@@ -5798,6 +5815,11 @@ export interface components {
             matched_payment_number: string | null;
             /** Matched Journal Number */
             matched_journal_number: string | null;
+            /**
+             * Match Created
+             * @default false
+             */
+            match_created: boolean;
             /** Suggested Payment Id */
             suggested_payment_id: string | null;
             /** Suggested Payment Number */
@@ -25230,6 +25252,38 @@ export interface operations {
                 "application/json": components["schemas"]["BankRecodeRequest"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankImportLineResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unmatch_bank_line_api_v1_bank_imports__import_id__lines__line_id__unmatch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

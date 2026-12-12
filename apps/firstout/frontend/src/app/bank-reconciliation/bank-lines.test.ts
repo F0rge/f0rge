@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import type { BankImportLine } from "@/lib/api";
-import { bankCodingAccounts, bankLineValue, lineStatusKind, unmatchedQueueStatus } from "./bank-lines";
+import { bankCodingAccounts, bankLineValue, lineStatusKind, unmatchDescription, unmatchedQueueStatus } from "./bank-lines";
 
 const line = (patch: Partial<BankImportLine>) => ({
   id: "l", import_id: "i", transaction_date: "2026-12-01", description: "Deposit", reference: null, amount_zar: "100.00",
@@ -60,5 +60,19 @@ it("never offers a control account for bank coding and says why a rule stopped",
   });
   expect(bankLineValue(stopped, "suggestion")).toBe(
     "SUPPLIER X → 2100 Accounts payable · Rule stopped: 2100 Accounts payable is a control account. Use Match to settle an invoice or bill.",
+  );
+});
+
+it("says what Unmatch voids and what it keeps", () => {
+  const allocation = (document_number: string) => ({ payment_id: document_number, payment_number: null, amount_zar: "1.00", document_number });
+  expect(unmatchDescription(line({
+    matched_payment_id: "p", matched_payment_number: "PAY-0007", match_created: true,
+    allocations: [allocation("INV-0001"), allocation("INV-0002")],
+  }))).toBe("The payments this match recorded against INV-0001, INV-0002 are voided, so they are owing again. The line goes back to the unmatched queue.");
+  expect(unmatchDescription(line({ matched_payment_id: "p", matched_payment_number: "PAY-0007" }))).toBe(
+    "Payment PAY-0007 existed before this match. It is kept and marked unreconciled; void it on Payments if it was wrong. The line goes back to the unmatched queue.",
+  );
+  expect(unmatchDescription(line({ matched_journal_id: "j", matched_journal_number: "JE-0003", match_created: true }))).toBe(
+    "JE-0003, posted from this bank line, is voided. The line goes back to the unmatched queue.",
   );
 });

@@ -228,3 +228,16 @@ async def recode_bank_line(
     service: BankImportService = Depends(get_bank_import_service),
 ):
     return await service.recode(import_id, line_id, body, user_id)
+
+
+@bank_imports_router.post(
+    "/{import_id}/lines/{line_id}/unmatch",
+    response_model=BankImportLineResponse,
+)
+async def unmatch_bank_line(
+    import_id: uuid.UUID,
+    line_id: uuid.UUID,
+    user_id: uuid.UUID = Depends(require_books_mutate),
+    service: BankImportService = Depends(get_bank_import_service),
+):
+    return await service.unmatch(import_id, line_id, user_id)

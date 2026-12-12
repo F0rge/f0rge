@@ -124,3 +124,20 @@ export function bankLineValue(line: BankImportLine, field: string): unknown {
   return line[field as keyof BankImportLine];
 }
 
+
+/** What Unmatch will do to the books, said before the user confirms. */
+export function unmatchDescription(line: BankImportLine): string {
+  const back = "The line goes back to the unmatched queue.";
+  if (line.matched_payment_id && line.match_created) {
+    const documents = (line.allocations ?? []).map((allocation) => allocation.document_number).filter(Boolean);
+    const many = documents.length > 1;
+    return `The payment${many ? "s" : ""} this match recorded against ${documents.join(", ")} ${many ? "are" : "is"} voided, so ${many ? "they are" : "it is"} owing again. ${back}`;
+  }
+  if (line.matched_payment_id) {
+    return `Payment ${line.matched_payment_number ?? ""} existed before this match. It is kept and marked unreconciled; void it on Payments if it was wrong. ${back}`;
+  }
+  const journal = line.matched_journal_number ?? "the journal";
+  return line.match_created
+    ? `${journal}, posted from this bank line, is voided. ${back}`
+    : `${journal} existed before this match and is kept. ${back}`;
+}

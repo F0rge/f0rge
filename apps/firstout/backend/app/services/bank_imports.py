@@ -72,6 +72,10 @@ from f0rge_core.exceptions import NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 
+# Journals that only exist because a bank line was coded: unmatching voids them.
+JOURNALS_POSTED_BY_MATCH = frozenset({"bank-rule"})
+
+
 @dataclass(frozen=True)
 class PaymentSuggestion:
     payment: Optional[Payment] = None
@@ -390,6 +394,81 @@ class BankImportService:
         assert reloaded is not None
         return await self._line_to_response(reloaded)
 
+    async def unmatch(
+        self, import_id: uuid.UUID, line_id: uuid.UUID, user_id: uuid.UUID
+    ) -> BankImportLineResponse:
+        """Put the books back to where they were before the match.
+
+        A payment or journal the match created is voided through its normal void (the
+        ledger reverses and the document is owing again). One that existed before is only
+        unlinked and loses its reconciled flag, so it can be matched again or voided by hand.
+        """
+        bank_import = await self._require_import(import_id)
+        async with unit_of_work(self.db):
+            line = await self.line_crud.get_by_id(line_id, import_id=import_id, for_update=True)
+            if line is None:
+                raise NotFoundError("Bank import line not found")
+            if not self._is_matched(line):
+                raise ValidationError("Line is not matched")
+            reason = f"Bank line unmatched: {line.description[:120]}"
+            notes: list[str] = []
+            # A match that recorded payments lists them as allocations; linking an
+            # existing payment never does. Older or linked matches are only unlinked.
+            created = sorted({allocation.payment_id for allocation in line.allocations})
+            payment_ids = created or (
+                [line.matched_payment_id] if line.matched_payment_id is not None else []
+            )
+            for payment_id in payment_ids:
+                payment = await self.payment_crud.get_by_id(payment_id, for_update=True)
+                if payment is None:
+                    raise NotFoundError("Payment not found")
+                payment.is_reconciled = False
+                payment.reconciled_at = None
+                if created:
+                    await self.payments.stage_void(payment, reason, user_id)
+                    notes.append(f"voided {payment.payment_number}")
+                else:
+                    notes.append(
+                        f"kept {payment.payment_number} (it existed before the match; "
+                        "void it on Payments if it was wrong)"
+                    )
+            line.allocations.clear()
+            line.matched_payment = None
+            if line.matched_journal_id is not None:
+                journal = await self.journal_crud.get_entry_by_id(
+                    line.matched_journal_id, for_update=True
+                )
+                if journal is None:
+                    raise NotFoundError("Journal not found")
+                if journal.source in JOURNALS_POSTED_BY_MATCH:
+                    await assert_date_postable(self.db, journal.entry_date)
+                    await self.journals.stage_reversal(
+                        journal, memo=f"Void of {journal.journal_number}"
+                    )
+                    await BooksEventService(self.db).record(
+                        BooksDocumentType.JOURNAL,
+                        journal.id,
+                        BooksEventAction.VOIDED,
+                        actor_user_id=user_id,
+                        note=reason,
+                    )
+                    notes.append(f"voided {journal.journal_number}")
+                else:
+                    notes.append(f"kept {journal.journal_number}")
+                line.matched_journal = None
+            await BooksEventService(self.db).record(
+                BooksDocumentType.BANK_IMPORT,
+                import_id,
+                BooksEventAction.UPDATED,
+                actor_user_id=user_id,
+                note=f"{reason[:200]}; {', '.join(notes)}."[:512],
+            )
+
+        reloaded = await self.line_crud.get_by_id(line_id)
+        assert reloaded is not None
+        rules = await self.rule_crud.list_active_for_account(bank_import.account_id)
+        return await self._line_to_response(reloaded, rules=rules)
+
     async def list_unmatched_lines(
         self, account_id: Optional[uuid.UUID] = None
     ) -> list[BankImportLineResponse]:
@@ -587,6 +666,8 @@ class BankImportService:
             matched_journal_id=line.matched_journal_id,
             matched_payment_number=matched_payment_number,
             matched_journal_number=matched_journal.journal_number if matched_journal else None,
+            match_created=bool(getattr(line, "allocations", None))
+            or (matched_journal is not None and matched_journal.source in JOURNALS_POSTED_BY_MATCH),
             suggested_payment_id=suggested.id if suggested else None,
             suggested_payment_number=suggested.payment_number if suggested else None,
             suggested_payment_exact=suggested is not None and payment_suggestion.referenced,

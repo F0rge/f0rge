@@ -235,6 +235,7 @@ suggest_sku
 supplier_archive_counts
 supplier_lead_times
 trial_balance
+unmatch_bank_line
 update_account
 update_adjustment_line
 update_bank_rule

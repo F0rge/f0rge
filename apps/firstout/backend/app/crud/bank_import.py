@@ -22,7 +22,7 @@ from f0rge_db.organisation import current_tenant_id
 
 _MATCHED_JOURNAL_NUMBER = (
     selectinload(BankImportLine.matched_journal)
-    .load_only(JournalEntry.journal_number)
+    .load_only(JournalEntry.journal_number, JournalEntry.source)
     .lazyload(JournalEntry.lines)
 )
 

@@ -38,6 +38,8 @@ class BankImportLineResponse(BaseModel):
     matched_journal_id: Optional[uuid.UUID] = None
     matched_payment_number: Optional[str] = None
     matched_journal_number: Optional[str] = None
+    # True when the match recorded the payment or posted the journal, so unmatching voids it.
+    match_created: bool = False
     suggested_payment_id: Optional[uuid.UUID] = None
     suggested_payment_number: Optional[str] = None
     suggested_payment_exact: bool = False

@@ -2169,6 +2169,10 @@ export function recodeLine(
   });
 }
 
+export function unmatchBankLine(importId: string, lineId: string): Promise<BankImportLine> {
+  return apiFetch<BankImportLine>(`/bank-imports/${importId}/lines/${lineId}/unmatch`, { method: "POST" });
+}
+
 function reportMonthStartIso(): string {
   return `${localIsoDate().slice(0, 7)}-01`;
 }
