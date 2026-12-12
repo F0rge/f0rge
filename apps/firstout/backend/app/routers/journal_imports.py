@@ -26,7 +26,7 @@ async def preview_journal_import(
 
 @journal_imports_router.post(
     "/commit",
-    response_model=JournalResponse,
+    response_model=list[JournalResponse],
     status_code=status.HTTP_201_CREATED,
 )
 async def commit_journal_import(

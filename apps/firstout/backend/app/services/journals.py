@@ -248,6 +248,9 @@ class JournalService:
         entry.voided_by_id = reversing.id
         return reversing
 
+    async def get_response(self, journal_id: uuid.UUID) -> JournalResponse:
+        return self._to_response(await self._get_or_404(journal_id))
+
     async def _get_or_404(self, journal_id: uuid.UUID, *, for_update: bool = False) -> JournalEntry:
         entry = await self.crud.get_entry_by_id(journal_id, for_update=for_update)
         if entry is None:

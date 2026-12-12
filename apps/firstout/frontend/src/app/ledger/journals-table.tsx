@@ -235,12 +235,10 @@ export function PayrollImport({ open: importOpen, close }: { open: boolean; clos
     setImportBusy(true);
     setImportError(null);
     try {
-      const journal = await commitJournalImport(importFile);
+      const journals = await commitJournalImport(importFile);
       close();
       resetImport();
-      setSuccess(
-        journal.journal_number ? `Imported ${journal.journal_number}.` : "Imported SimplePay journal.",
-      );
+      setSuccess(`Imported ${journals.map((j) => j.journal_number ?? "a journal").join(", ")}.`);
       await loadJournals();
     } catch (err) {
       setImportError(err instanceof Error ? err.message : "Failed to import CSV.");
@@ -285,8 +283,8 @@ export function PayrollImport({ open: importOpen, close }: { open: boolean; clos
           <div>
             <p className="cds--label">SimplePay journal CSV</p>
             <p className="cds--helper-text">
-              Date, Narration, Account, Debit, and Credit columns. Posted as source import:simplepay. One
-              import per calendar month.
+              Date, Narration, Account, Debit, and Credit columns. Posted as source import:simplepay, one
+              journal per date in the file. Each month imports once.
             </p>
             <FileUploaderDropContainer
               accept={[".csv", "text/csv"]}
@@ -329,8 +327,26 @@ export function PayrollImport({ open: importOpen, close }: { open: boolean; clos
 
           {importPreview ? (
             <Stack gap={4}>
-              <p className="cds--type-body-01">Date: {formatDate(importPreview.entry_date)}</p>
-              <p className="cds--type-body-01">Narration: {importPreview.narration || "—"}</p>
+              {importPreview.journals.length > 1 ? (
+                <div>
+                  <p className="cds--type-body-01">
+                    This file has {importPreview.journals.length} dates. Importing posts one journal per date:
+                  </p>
+                  <ul>
+                    {importPreview.journals.map((j) => (
+                      <li key={j.entry_date} className="cds--type-body-01">
+                        {formatDate(j.entry_date)} · {j.narration} · {j.line_count} lines · Debit{" "}
+                        {formatZarAmount(j.debit_total)} · Credit {formatZarAmount(j.credit_total)}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <>
+                  <p className="cds--type-body-01">Date: {formatDate(importPreview.entry_date)}</p>
+                  <p className="cds--type-body-01">Narration: {importPreview.narration || "—"}</p>
+                </>
+              )}
               <p className="cds--type-body-01">
                 Debit {formatZarAmount(importPreview.debit_total)} · Credit{" "}
                 {formatZarAmount(importPreview.credit_total)}

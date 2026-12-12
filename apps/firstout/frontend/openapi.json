@@ -12386,7 +12386,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/JournalResponse"
+                  "items": {
+                    "$ref": "#/components/schemas/JournalResponse"
+                  },
+                  "type": "array",
+                  "title": "Response Commit Journal Import Api V1 Journal Imports Commit Post"
                 }
               }
             }
@@ -27360,6 +27364,43 @@
         ],
         "title": "JournalDocumentType"
       },
+      "JournalImportPreviewJournal": {
+        "properties": {
+          "entry_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Entry Date"
+          },
+          "narration": {
+            "type": "string",
+            "title": "Narration"
+          },
+          "line_count": {
+            "type": "integer",
+            "title": "Line Count"
+          },
+          "debit_total": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Debit Total"
+          },
+          "credit_total": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Credit Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entry_date",
+          "narration",
+          "line_count",
+          "debit_total",
+          "credit_total"
+        ],
+        "title": "JournalImportPreviewJournal",
+        "description": "One journal the import will post: one per date in the file."
+      },
       "JournalImportPreviewLine": {
         "properties": {
           "row": {
@@ -27435,6 +27476,13 @@
           "narration": {
             "type": "string",
             "title": "Narration"
+          },
+          "journals": {
+            "items": {
+              "$ref": "#/components/schemas/JournalImportPreviewJournal"
+            },
+            "type": "array",
+            "title": "Journals"
           }
         },
         "type": "object",
@@ -27445,7 +27493,8 @@
           "debit_total",
           "credit_total",
           "entry_date",
-          "narration"
+          "narration",
+          "journals"
         ],
         "title": "JournalImportPreviewResponse"
       },

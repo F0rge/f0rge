@@ -121,7 +121,7 @@ async def test_imported_purchase_and_locked_exports(owner_client: AsyncClient):
     url = PERIODS + period["id"]
     locked = (await client.post(url + "/lock")).json()["draft"]
     assert Decimal(locked["net_vat_payable"]) == -15
-    assert locked["control"]["purchases"][0]["id"] == imported.json()["id"]
+    assert locked["control"]["purchases"][0]["id"] == imported.json()[0]["id"]
     assert not locked["control"]["other"]
     await _journal(client, await _account_ids(client), ("5000", 200), ("2200", 30), ("1100", -230))
     assert (await client.get(url)).json()["draft"] == locked

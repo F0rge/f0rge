@@ -1922,10 +1922,11 @@ export function previewJournalImport(file: File): Promise<JournalImportPreview> 
   return apiUpload<JournalImportPreview>("/journal-imports/preview", formData);
 }
 
-export function commitJournalImport(file: File): Promise<Journal> {
+/** Posts one journal per date in the file, all or nothing. */
+export function commitJournalImport(file: File): Promise<Journal[]> {
   const formData = new FormData();
   formData.append("file", file);
-  return apiUpload<Journal>("/journal-imports/commit", formData);
+  return apiUpload<Journal[]>("/journal-imports/commit", formData);
 }
 
 export type BankDocumentSuggestion = Schema["BankDocumentSuggestion"];

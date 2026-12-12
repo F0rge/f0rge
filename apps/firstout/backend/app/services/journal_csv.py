@@ -38,8 +38,24 @@ class JournalCsvLine:
 
 
 @dataclass
+class JournalCsvGroup:
+    """The rows of one date: one journal."""
+
+    entry_date: datetime.date
+    narration: str
+    lines: list[JournalCsvLine]
+    debit_total: Decimal
+    credit_total: Decimal
+
+
+def day_label(day: datetime.date) -> str:
+    return f"{day.day} {day:%b %Y}"
+
+
+@dataclass
 class JournalCsvParse:
     lines: list[JournalCsvLine]
+    groups: list[JournalCsvGroup] = field(default_factory=list)
     errors: list[JournalCsvError] = field(default_factory=list)
     debit_total: Decimal = Decimal("0.00")
     credit_total: Decimal = Decimal("0.00")
@@ -103,11 +119,42 @@ def parse_journal_csv(content: bytes) -> JournalCsvParse:
 
     parsed.debit_total = parsed.debit_total.quantize(CENT)
     parsed.credit_total = parsed.credit_total.quantize(CENT)
+    parsed.groups = _group_by_date(parsed.lines)
+    if len(parsed.groups) > 1:
+        # A payroll file can hold several pay dates: one journal per date, each balanced.
+        for group in parsed.groups:
+            day = day_label(group.entry_date)
+            if len(group.lines) < 2:
+                parsed.errors.append(
+                    JournalCsvError(row=0, message=f"Rows dated {day} need at least two lines")
+                )
+            if group.debit_total != group.credit_total:
+                parsed.errors.append(
+                    JournalCsvError(row=0, message=f"Rows dated {day} do not balance")
+                )
+        return parsed
     if len(parsed.lines) < 2:
         parsed.errors.append(JournalCsvError(row=0, message="Journal must have at least two lines"))
     if parsed.debit_total != parsed.credit_total:
         parsed.errors.append(JournalCsvError(row=0, message="Journal entry must balance"))
     return parsed
+
+
+def _group_by_date(lines: list[JournalCsvLine]) -> list[JournalCsvGroup]:
+    by_date: dict[datetime.date, list[JournalCsvLine]] = {}
+    for line in lines:
+        if line.entry_date is not None:
+            by_date.setdefault(line.entry_date, []).append(line)
+    return [
+        JournalCsvGroup(
+            entry_date=day,
+            narration=next((line.narration for line in rows if line.narration), DEFAULT_NARRATION),
+            lines=rows,
+            debit_total=sum((line.debit_zar for line in rows), Decimal("0.00")).quantize(CENT),
+            credit_total=sum((line.credit_zar for line in rows), Decimal("0.00")).quantize(CENT),
+        )
+        for day, rows in sorted(by_date.items())
+    ]
 
 
 def _parse_row(

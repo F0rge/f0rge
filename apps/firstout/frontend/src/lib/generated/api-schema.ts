@@ -8632,6 +8632,25 @@ export interface components {
          * @enum {string}
          */
         JournalDocumentType: "invoice" | "credit_note" | "bill" | "payment" | "stock_adjustment" | "manual";
+        /**
+         * JournalImportPreviewJournal
+         * @description One journal the import will post: one per date in the file.
+         */
+        JournalImportPreviewJournal: {
+            /**
+             * Entry Date
+             * Format: date
+             */
+            entry_date: string;
+            /** Narration */
+            narration: string;
+            /** Line Count */
+            line_count: number;
+            /** Debit Total */
+            debit_total: string;
+            /** Credit Total */
+            credit_total: string;
+        };
         /** JournalImportPreviewLine */
         JournalImportPreviewLine: {
             /** Row */
@@ -8659,6 +8678,8 @@ export interface components {
             entry_date: string | null;
             /** Narration */
             narration: string;
+            /** Journals */
+            journals: components["schemas"]["JournalImportPreviewJournal"][];
         };
         /** JournalImportRowError */
         JournalImportRowError: {
@@ -23585,7 +23606,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["JournalResponse"];
+                    "application/json": components["schemas"]["JournalResponse"][];
                 };
             };
             /** @description Validation Error */
