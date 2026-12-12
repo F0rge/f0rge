@@ -98,6 +98,8 @@ class Vat201PeriodService:
 
         draft = await self.reports.vat201_draft(period.period_from, period.period_to)
         snapshot = draft.model_dump(mode="json")
+        if draft.control:
+            snapshot["control"]["purchase_ids"] = [str(i) for i in draft.control.purchase_ids]
         locked_at = datetime.datetime.utcnow()
         async with unit_of_work(self.db):
             if body.lock_books:
@@ -143,9 +145,9 @@ class Vat201PeriodService:
             )
         return await self.get(period.id, user_id)
 
-    async def serve_csv(self, period_id: uuid.UUID) -> Response:
+    async def serve_csv(self, period_id: uuid.UUID, viewer: uuid.UUID) -> Response:
         period = await self._get_or_404(period_id)
-        draft = await self._draft_for(period)
+        draft = await visible_worksheet(self.db, await self._draft_for(period), viewer)
         filename = f"vat201-{period.period_from.isoformat()}-to-{period.period_to.isoformat()}.csv"
         return Response(
             content=build_vat201_csv(draft),
@@ -153,9 +155,9 @@ class Vat201PeriodService:
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
-    async def serve_pdf(self, period_id: uuid.UUID) -> Response:
+    async def serve_pdf(self, period_id: uuid.UUID, viewer: uuid.UUID) -> Response:
         period = await self._get_or_404(period_id)
-        draft = await self._draft_for(period)
+        draft = await visible_worksheet(self.db, await self._draft_for(period), viewer)
         filename = f"vat201-{period.period_from.isoformat()}-to-{period.period_to.isoformat()}.pdf"
         return Response(
             content=build_vat201_pdf(draft),

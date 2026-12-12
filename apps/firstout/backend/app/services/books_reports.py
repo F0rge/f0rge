@@ -519,7 +519,12 @@ class BooksReports:
             )
             .order_by(Vat201PeriodEvent.created_at.desc())
         )
-        documents, late, _ = await worksheet_sales(self.db, period.period_from, period.period_to)
+        documents, late, _ = await worksheet_sales(
+            self.db,
+            period.period_from,
+            period.period_to,
+            period.id if period.status != Vat201PeriodStatus.LOCKED else None,
+        )
         if period.status == Vat201PeriodStatus.LOCKED and period.snapshot_json:
             saved = Vat201Draft.model_validate(period.snapshot_json)
             if saved.document_ids is not None:

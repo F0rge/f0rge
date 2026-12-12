@@ -16968,7 +16968,7 @@
           "vat201"
         ],
         "summary": "Vat Late Items",
-        "description": "List unfiled invoices and credit notes dated in locked VAT periods.",
+        "description": "List unfiled sales and purchase VAT dated in locked VAT periods.",
         "operationId": "vat_late_items_api_v1_vat201_periods_late_items_get",
         "responses": {
           "200": {
@@ -16977,7 +16977,14 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/LateVatDocument"
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/LateVatDocument"
+                      },
+                      {
+                        "$ref": "#/components/schemas/LateVatPurchase"
+                      }
+                    ]
                   },
                   "type": "array",
                   "title": "Response Vat Late Items Api V1 Vat201 Periods Late Items Get"
@@ -28857,6 +28864,33 @@
       },
       "LateVatDocument": {
         "properties": {
+          "source_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source Id"
+          },
+          "source_from": {
+            "type": "string",
+            "format": "date",
+            "title": "Source From"
+          },
+          "source_to": {
+            "type": "string",
+            "format": "date",
+            "title": "Source To"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          },
           "id": {
             "type": "string",
             "format": "uuid",
@@ -28910,7 +28944,28 @@
               }
             ],
             "title": "Tax Field"
-          },
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_id",
+          "source_from",
+          "source_to",
+          "target_id",
+          "id",
+          "number",
+          "credit",
+          "party",
+          "date",
+          "amount_ex",
+          "vat",
+          "supply_field",
+          "tax_field"
+        ],
+        "title": "LateVatDocument"
+      },
+      "LateVatPurchase": {
+        "properties": {
           "source_id": {
             "type": "string",
             "format": "uuid",
@@ -28937,25 +28992,58 @@
               }
             ],
             "title": "Target Id"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memo"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount"
           }
         },
         "type": "object",
         "required": [
-          "id",
-          "number",
-          "credit",
-          "party",
-          "date",
-          "amount_ex",
-          "vat",
-          "supply_field",
-          "tax_field",
           "source_id",
           "source_from",
           "source_to",
-          "target_id"
+          "target_id",
+          "id",
+          "number",
+          "memo",
+          "date",
+          "amount"
         ],
-        "title": "LateVatDocument"
+        "title": "LateVatPurchase"
       },
       "LaybyCreate": {
         "properties": {
@@ -46592,6 +46680,13 @@
             "type": "array",
             "title": "Purchases"
           },
+          "late_purchases": {
+            "items": {
+              "$ref": "#/components/schemas/LateVatPurchase"
+            },
+            "type": "array",
+            "title": "Late Purchases"
+          },
           "other": {
             "items": {
               "$ref": "#/components/schemas/VatControlEntry"
@@ -46619,6 +46714,7 @@
           "sales_difference",
           "timing",
           "purchases",
+          "late_purchases",
           "other",
           "other_total",
           "restricted"

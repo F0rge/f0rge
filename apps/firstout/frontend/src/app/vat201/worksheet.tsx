@@ -18,14 +18,14 @@ import {
   type Vat201Draft,
 } from "@/lib/api";
 import { monthLabel, rangeLabel } from "@/lib/books-period";
-import { sourceLabel, usePendingVat } from "@/lib/vat-late";
+import { sourceLabel, usePendingVat, type LateItemsList } from "@/lib/vat-late";
 import { formatDate } from "@/lib/dates";
 import { formatZarCents } from "@/lib/money";
 import type { Sources, Period } from "../books/period-bar";
 import { Reopen, usePeriodChange } from "./controls";
 import { CreditNotesTable } from "../credit-notes/table";
 import { History } from "./history";
-import { Purchases, Reconciliation } from "./reconciliation";
+import { Entries, Purchases, Reconciliation } from "./reconciliation";
 const SALES_FIELDS = new Set(["1", "2", "4", "12", "18"]);
 const TOTAL_FIELDS = new Set(["13", "19", "20"]);
 
@@ -87,23 +87,30 @@ function Documents({ documents, legacy = false }: { documents: Sources["document
     </div>
   );
 }
-function LateItems({ items, waiting = false }: { items: Vat201Draft["late_items"]; waiting?: boolean }) {
-  const groups = new Map<string, typeof items>();
+function LateItems({ items, waiting = false }: { items: LateItemsList; waiting?: boolean }) {
+  const groups = new Map<string, LateItemsList>();
   for (const item of items) {
     if (!groups.has(item.source_id)) groups.set(item.source_id, []);
     groups.get(item.source_id)!.push(item);
   }
-  return Array.from(groups, ([id, rows]) => (
-    <section key={id} className="book-stack">
-      <h3>Late items from {sourceLabel(rows[0].source_from, rows[0].source_to)}</h3>
-      <p>
-        {waiting
-          ? "These documents were issued after locking. They will be included when a later VAT period opens."
-          : "These documents were issued after that period was locked. Their amounts are included in this worksheet."}
-      </p>
-      <Documents documents={rows} />
-    </section>
-  ));
+  return Array.from(groups, ([id, rows]) => {
+    const purchases = rows.filter((item) => "amount" in item);
+    const sales = rows.filter((item) => "vat" in item);
+    return (
+      <section key={id} className="book-stack">
+        <h3>
+          {sales.length ? "Late items" : "Late purchase VAT"} from {sourceLabel(rows[0].source_from, rows[0].source_to)}
+        </h3>
+        <p>
+          {waiting
+            ? "These items were posted after locking. They will be included when a later VAT period opens."
+            : "These items were posted after that period was locked. Their amounts are included in this worksheet."}
+        </p>
+        {sales.length > 0 && <Documents documents={sales} />}
+        {purchases.length > 0 && <Entries entries={purchases} />}
+      </section>
+    );
+  });
 }
 export function Worksheet({ p, period }: { p: Period; period: Vat201Period }) {
   const { user } = useAuth();
@@ -179,7 +186,9 @@ export function Worksheet({ p, period }: { p: Period; period: Vat201Period }) {
             const asFiled = Boolean(draft.field_note);
             const sales = asFiled ? index < 2 || field === "20" : SALES_FIELDS.has(field);
             const purchases = asFiled ? index === 2 || field === "20" : field === "15";
-            const late = asFiled ? [] : draft.late_items.filter((item) => belongsToField(item, field));
+            const late = asFiled ? [] : field === "15"
+              ? draft.control?.late_purchases ?? []
+              : draft.late_items.filter((item) => belongsToField(item, field));
             const section = !asFiled && (
               index === 0 ? "Output tax" : draft.fields[index - 1].number === "13" ? "Input tax" : null
             );

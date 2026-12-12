@@ -6,16 +6,15 @@ import datetime
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import Uuid, case, cast, func, literal, select, union_all
+from sqlalchemy import case, literal, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from app.models.credit_note import CreditNote
 from app.models.customer import Customer
 from app.models.tax_invoice import TaxInvoice
 from app.models.vat201_period import Vat201Period as Period
-from app.models.vat201_period import Vat201PeriodStatus as Status
 from app.schemas.bank_import import LateVatDocument, VatDocument
+from app.services.vat201_late import filed_ids, locked_sources
 from f0rge_db.organisation import tenant_id_ctx
 
 
@@ -68,73 +67,31 @@ def _documents():
     ).subquery()
 
 
-def _filed_ids():
-    # Only current locks claim documents. Reopening releases that snapshot's
-    # claims. A later locked return still owns anything it carried from here.
-    ids = (
-        select(func.jsonb_array_elements_text(Period.snapshot_json["document_ids"]).label("id"))
-        .where(Period.team_id == tenant_id_ctx.get(), Period.status == Status.LOCKED)
-        .subquery()
-    )
-    return select(cast(ids.c.id, Uuid))
-
-
 async def pending_sales(
     db: AsyncSession, target_id: uuid.UUID | None = None
 ) -> list[LateVatDocument]:
     """New locks have exact membership. For a legacy lock we only know its UTC cutoff."""
-    team = tenant_id_ctx.get()
     docs = _documents()
-    later = aliased(Period)
-    target = (
-        select(later.id)
-        .where(
-            later.team_id == team,
-            later.status != Status.LOCKED,
-            later.period_from > Period.period_to,
-        )
-        .order_by(later.period_from)
-        .limit(1)
-        .correlate(Period)
-        .scalar_subquery()
-    )
+    sources = locked_sources(target_id)
     query = (
-        select(
-            docs,
-            Period.id.label("source_id"),
-            Period.period_from.label("source_from"),
-            Period.period_to.label("source_to"),
-            target.label("target_id"),
-        )
-        .join(Period, docs.c.date.between(Period.period_from, Period.period_to))
+        select(docs, sources)
+        .join(sources, docs.c.date.between(sources.c.source_from, sources.c.source_to))
         .where(
-            Period.team_id == team,
-            Period.status == Status.LOCKED,
-            Period.snapshot_json["document_ids"].is_not(None)
-            | (docs.c.created_at > Period.locked_at),
-            docs.c.id.not_in(_filed_ids()),
+            sources.c.has_sales | (docs.c.created_at > sources.c.locked_at),
+            docs.c.id.not_in(filed_ids(Period.snapshot_json["document_ids"])),
         )
         .order_by(docs.c.date, docs.c.number, docs.c.id)
     )
-    if target_id is not None:
-        query = query.where(target == target_id)
     return [LateVatDocument.model_validate(row) for row in (await db.execute(query)).mappings()]
 
 
 async def worksheet_sales(
-    db: AsyncSession, start: datetime.date, end: datetime.date
+    db: AsyncSession, start: datetime.date, end: datetime.date, target: uuid.UUID | None
 ) -> tuple[list[VatDocument], list[LateVatDocument], Decimal]:
-    """A date preview stays live. Only an exact open return can receive late items."""
-    target = await db.scalar(
-        select(Period.id).where(
-            Period.team_id == tenant_id_ctx.get(),
-            Period.period_from == start,
-            Period.period_to == end,
-            Period.status != Status.LOCKED,
-        )
-    )
     docs = _documents()
-    claimed = docs.c.id.in_(_filed_ids()) if target else literal(False)
+    claimed = (
+        docs.c.id.in_(filed_ids(Period.snapshot_json["document_ids"])) if target else literal(False)
+    )
     rows = await db.execute(
         select(docs, claimed.label("claimed"))
         .where(docs.c.date.between(start, end))

@@ -28,6 +28,18 @@ def _worksheet_rows(draft: Vat201Draft) -> list[list[str]]:
         for number, amount in amounts.items():
             late_rows[number].append([number, label, f"{amount:.2f}", period])
 
+    if draft.control:
+        for item in draft.control.late_purchases:
+            reference = item.number or item.memo or "Purchase VAT"
+            late_rows["15"].append(
+                [
+                    "15",
+                    f"Late item {reference} ({item.date})",
+                    f"{item.amount:.2f}",
+                    f"From {item.source_from} to {item.source_to}",
+                ]
+            )
+
     rows = []
     for field in draft.fields:
         number = field.number or ""

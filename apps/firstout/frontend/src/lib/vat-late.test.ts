@@ -65,3 +65,25 @@ it("keeps equal recurring amounts in separate returns independently dismissible"
   expect(grouped[0].text).toContain("VAT periods that are already locked");
   expect(grouped[0].text).toContain("300.00");
 });
+
+it("lists pending purchase reversals and keeps input separate from sales VAT", () => {
+  const purchase = {
+    id: "void",
+    number: "JE-2",
+    memo: "Void of JE-1",
+    amount: "-150.25",
+    date: invoice.date,
+    source_id: invoice.source_id,
+    source_from: invoice.source_from,
+    source_to: invoice.source_to,
+    target_id: null,
+  };
+  const [waiting] = vatNotices([purchase]);
+  expect(waiting.href).toBe("/vat201?record=earlier");
+  expect(waiting.text).toContain("1 purchase VAT entry is dated");
+  expect(waiting.text).toContain("Input VAT R -150.25");
+  const [mixed] = vatNotices([invoice, { ...purchase, target_id: invoice.target_id }]);
+  expect(mixed.href).toBe("/vat201?record=next");
+  expect(mixed.text).toContain("1 invoice and 1 purchase VAT entry");
+  expect(mixed.text).toContain("Sales VAT R 150.00. Input VAT R -150.25");
+});

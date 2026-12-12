@@ -119,10 +119,11 @@ async def vat201_draft(
 async def vat201_csv(
     from_date: datetime.date = Query(..., alias="from"),
     to_date: datetime.date = Query(..., alias="to"),
-    _: uuid.UUID = Depends(get_current_user_id),
+    viewer: uuid.UUID = Depends(get_current_user_id),
     service: ReportsService = Depends(get_reports_service),
 ):
     draft = await service.vat201_draft(from_date, to_date)
+    draft = await visible_worksheet(service.db, draft, viewer)
     content = build_vat201_csv(draft)
     filename = f"vat201-draft-{from_date.isoformat()}-to-{to_date.isoformat()}.csv"
     return Response(
@@ -136,10 +137,11 @@ async def vat201_csv(
 async def vat201_pdf(
     from_date: datetime.date = Query(..., alias="from"),
     to_date: datetime.date = Query(..., alias="to"),
-    _: uuid.UUID = Depends(get_current_user_id),
+    viewer: uuid.UUID = Depends(get_current_user_id),
     service: ReportsService = Depends(get_reports_service),
 ):
     draft = await service.vat201_draft(from_date, to_date)
+    draft = await visible_worksheet(service.db, draft, viewer)
     content = build_vat201_pdf(draft)
     filename = f"vat201-draft-{from_date.isoformat()}-to-{to_date.isoformat()}.pdf"
     return Response(

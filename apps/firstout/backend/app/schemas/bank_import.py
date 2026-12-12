@@ -299,11 +299,15 @@ class VatDocument(BaseModel):
     tax_field: Optional[str] = None
 
 
-class LateVatDocument(VatDocument):
+class LateVatSource(BaseModel):
     source_id: uuid.UUID
     source_from: datetime.date
     source_to: datetime.date
     target_id: Optional[uuid.UUID]
+
+
+class LateVatDocument(VatDocument, LateVatSource):
+    pass
 
 
 class VatControlEntry(BaseModel):
@@ -314,6 +318,10 @@ class VatControlEntry(BaseModel):
     amount: Decimal
 
 
+class LateVatPurchase(VatControlEntry, LateVatSource):
+    pass
+
+
 class VatControl(BaseModel):
     opening: Decimal
     closing: Decimal
@@ -322,6 +330,9 @@ class VatControl(BaseModel):
     sales_difference: Decimal
     timing: Decimal = Decimal("0.00")
     purchases: list[VatControlEntry]
+    late_purchases: list[LateVatPurchase] = Field(default_factory=list)
+    # Snapshot membership includes offsetting pairs. Never expose unscoped journal IDs.
+    purchase_ids: list[uuid.UUID] = Field(default_factory=list, exclude=True)
     other: list[VatControlEntry]
     other_total: Decimal
     restricted: bool = False

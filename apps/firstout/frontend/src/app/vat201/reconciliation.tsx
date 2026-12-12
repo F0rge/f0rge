@@ -5,7 +5,7 @@ import { formatZarCents as money } from "@/lib/money";
 
 type Control = NonNullable<Vat201Draft["control"]>;
 
-function Entries({ entries }: { entries: Control["purchases"] }) {
+export function Entries({ entries }: { entries: Control["purchases"] }) {
   return entries.map((entry) => (
     <div key={entry.id} className="book-between vat-entry">
       <a href={"/ledger?record=" + entry.id}>
@@ -19,13 +19,14 @@ function Entries({ entries }: { entries: Control["purchases"] }) {
 export function Purchases({ draft }: { draft: Vat201Draft }) {
   const control = draft.control;
   if (!control) return <p>This lock saved totals only. No purchase list was saved.</p>;
+  if (!control.purchases.length && control.late_purchases.length && !control.restricted) return null;
   return (
     <div className="book-stack">
       <h3>Input VAT on purchases</h3>
       {control.purchases.length ? (
         <Entries entries={control.purchases} />
       ) : (
-        <p>No visible purchases with VAT.</p>
+        <p>No visible purchases with VAT dated in this period.</p>
       )}
       {control.restricted && <p>Totals include journals you may not be able to view.</p>}
     </div>

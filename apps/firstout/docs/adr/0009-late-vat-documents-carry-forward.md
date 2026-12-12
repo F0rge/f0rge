@@ -21,6 +21,11 @@ worksheet automatically. List it under its original period, with the original
 date and signed amounts. Use the document's own VAT ([ADR 0003](0003-vat-rate-snapshot.md)).
 The bookkeeper decides how to file the correction with SARS.
 
+Apply the same rule to purchase VAT on bills and journals. Count each posting
+and its linked void separately. A late purchase increases input VAT in field
+15 and a late void reduces it, even when the journal date stays in the locked
+period. Older locks use the saved purchase list or, where absent, posting time.
+
 ## Consequences
 
 Each new lock records the IDs included and the details of late items. An active

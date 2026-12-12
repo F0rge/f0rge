@@ -4827,7 +4827,7 @@ export interface paths {
         };
         /**
          * Vat Late Items
-         * @description List unfiled invoices and credit notes dated in locked VAT periods.
+         * @description List unfiled sales and purchase VAT dated in locked VAT periods.
          */
         get: operations["vat_late_items_api_v1_vat201_periods_late_items_get"];
         put?: never;
@@ -9089,6 +9089,23 @@ export interface components {
         /** LateVatDocument */
         LateVatDocument: {
             /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            /**
+             * Source From
+             * Format: date
+             */
+            source_from: string;
+            /**
+             * Source To
+             * Format: date
+             */
+            source_to: string;
+            /** Target Id */
+            target_id: string | null;
+            /**
              * Id
              * Format: uuid
              */
@@ -9112,6 +9129,9 @@ export interface components {
             supply_field: string | null;
             /** Tax Field */
             tax_field: string | null;
+        };
+        /** LateVatPurchase */
+        LateVatPurchase: {
             /**
              * Source Id
              * Format: uuid
@@ -9129,6 +9149,22 @@ export interface components {
             source_to: string;
             /** Target Id */
             target_id: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string | null;
+            /** Memo */
+            memo: string | null;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Amount */
+            amount: string;
         };
         /** LaybyCreate */
         LaybyCreate: {
@@ -15069,6 +15105,8 @@ export interface components {
             timing: string;
             /** Purchases */
             purchases: components["schemas"]["VatControlEntry"][];
+            /** Late Purchases */
+            late_purchases: components["schemas"]["LateVatPurchase"][];
             /** Other */
             other: components["schemas"]["VatControlEntry"][];
             /** Other Total */
@@ -26980,7 +27018,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LateVatDocument"][];
+                    "application/json": (components["schemas"]["LateVatDocument"] | components["schemas"]["LateVatPurchase"])[];
                 };
             };
             /** @description Validation Error */

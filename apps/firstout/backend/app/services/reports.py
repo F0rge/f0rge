@@ -69,6 +69,7 @@ from app.services.journals import journals_visible_to
 from app.services.lead_times import build_sku_lead_times, build_supplier_lead_times
 from app.services.vat201_control import reconcile_vat
 from app.services.vat201_fields import sars_fields
+from app.services.vat201_late import open_return
 from app.services.vat201_sales import worksheet_sales
 from f0rge_db.organisation import tenant_id_ctx
 
@@ -336,14 +337,17 @@ class ReportsService:
     ) -> Vat201Draft:
         check_report_date_range(period_from, period_to)
 
-        current, late, timing = await worksheet_sales(self.db, period_from, period_to)
+        target = await open_return(self.db, period_from, period_to)
+        current, late, timing = await worksheet_sales(self.db, period_from, period_to, target)
         documents = [*current, *late]
         standard_rated = sum(
             (d.amount_ex for d in documents if d.supply_field != "2"), Decimal("0.00")
         )
         output_tax = sum((d.vat for d in documents), Decimal(0)).quantize(Decimal("0.01"))
-        input_tax, control = await reconcile_vat(self.db, period_from, period_to, output_tax)
-        control.timing = timing
+        input_tax, control = await reconcile_vat(
+            self.db, period_from, period_to, output_tax, target
+        )
+        control.timing += timing
         control.sales_difference -= timing
         # A settings creation would commit in the middle of a VAT lock.
         settings = await TeamSettingsCRUD(self.db).get_by_team_id(tenant_id_ctx.get())
