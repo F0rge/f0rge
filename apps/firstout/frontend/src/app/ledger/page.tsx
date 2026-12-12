@@ -22,6 +22,7 @@ import {
   TableRow,
   TextInput,
 } from "@carbon/react";
+import { GuardedDraftModal } from "@/components/guarded-draft-modal";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState } from "react";
@@ -213,8 +214,7 @@ function LedgerContent() {
         type: createForm.type,
         tax_treatment: createForm.tax_treatment ?? defaultTaxTreatment(createForm.type),
       });
-      setCreateOpen(false);
-      setCreateForm(emptyCreateForm);
+      closeCreate();
       await loadLedger();
       setRefreshKey((value) => value + 1);
     } catch (err) {
@@ -222,6 +222,12 @@ function LedgerContent() {
     } finally {
       setSaving(false);
     }
+  }
+
+  function closeCreate() {
+    setCreateOpen(false);
+    setCreateForm(emptyCreateForm);
+    setError(null);
   }
 
   function openEdit(account: Account) {
@@ -646,15 +652,16 @@ function LedgerContent() {
         ) : null}
       </Modal>
 
-      <Modal
+      <GuardedDraftModal
         open={createOpen}
+        dirty={createForm.code !== "" || createForm.name !== "" ||
+          createForm.type !== emptyCreateForm.type || createForm.tax_treatment !== emptyCreateForm.tax_treatment}
+        busy={saving}
         modalHeading="Add account"
         primaryButtonText={saving ? "Adding…" : "Add"}
         secondaryButtonText="Cancel"
         primaryButtonDisabled={!canMutate || saving || !createForm.code.trim() || !createForm.name.trim()}
-        onRequestClose={() => {
-          if (!saving) setCreateOpen(false);
-        }}
+        onRequestClose={closeCreate}
         onRequestSubmit={() => void handleCreate()}
       >
         <Stack gap={5}>
@@ -718,17 +725,18 @@ function LedgerContent() {
             ))}
           </Select>
         </Stack>
-      </Modal>
+      </GuardedDraftModal>
 
-      <Modal
+      <GuardedDraftModal
         open={editOpen}
+        dirty={!!editAccount && (editName !== editAccount.name ||
+          editArchived !== editAccount.is_archived || editTax !== editAccount.tax_treatment)}
+        busy={saving}
         modalHeading="Edit account"
         primaryButtonText={saving ? "Saving…" : "Save"}
         secondaryButtonText="Cancel"
         primaryButtonDisabled={!canMutate || saving || !editName.trim()}
-        onRequestClose={() => {
-          if (!saving) setEditOpen(false);
-        }}
+        onRequestClose={() => setEditOpen(false)}
         onRequestSubmit={() => void handleEdit()}
       >
         <Stack gap={5}>
@@ -768,7 +776,7 @@ function LedgerContent() {
             onChange={(_, { checked }) => setEditArchived(checked)}
           />
         </Stack>
-      </Modal>
+      </GuardedDraftModal>
 
       <Modal
         open={mapOpen}

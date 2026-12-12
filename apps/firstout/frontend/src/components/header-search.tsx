@@ -176,7 +176,7 @@ export function HeaderSearch({ className, administrationUser }: HeaderSearchProp
       return;
     }
     if (event.key === "Enter") {
-      if (active) choose(active);
+      if (active) document.getElementById(optionId(index))?.click();
       return;
     }
     const next = moveHighlight(index, event.key === "ArrowDown" ? 1 : -1, options.length);
@@ -227,6 +227,7 @@ export function HeaderSearch({ className, administrationUser }: HeaderSearchProp
                         id={optionId(at)}
                         href={option.href}
                         role="option"
+                        data-sku-link={option.kind === "sku" && panel ? "" : undefined}
                         aria-selected={at === index}
                         tabIndex={-1}
                         prefetch={false}

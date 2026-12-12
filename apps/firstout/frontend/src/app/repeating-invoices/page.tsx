@@ -13,6 +13,7 @@ import {
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 
+import { GuardedDraftModal } from "@/components/guarded-draft-modal";
 import { CustomerPicker } from "@/components/customer-picker";
 import {
   canMutateBooks,
@@ -46,8 +47,16 @@ const emptyLine = (): InvoiceLineForm => ({
   unit_ex_vat: "",
 });
 
-function defaultDayOfMonth(): number {
-  return Math.min(Number(localIsoDate().slice(-2)), 28);
+function scheduleFields(schedule?: RepeatingInvoice) {
+  const today = localIsoDate();
+  return {
+    customerId: schedule?.customer_id ?? "",
+    name: schedule?.name ?? "",
+    dayOfMonth: schedule?.day_of_month ?? Math.min(Number(today.slice(-2)), 28),
+    nextDate: schedule?.next_date ?? today,
+    endDate: schedule?.end_date ?? "",
+    lines: schedule?.lines.map(({ description, qty, unit_ex_vat }) => ({ description, qty, unit_ex_vat })) ?? [emptyLine()],
+  };
 }
 
 export default function RepeatingInvoicesPage() {
@@ -79,10 +88,17 @@ function RepeatingInvoicesContent() {
   const [runningId, setRunningId] = useState<string | null>(null);
   const [customerId, setCustomerId] = useState("");
   const [name, setName] = useState("");
-  const [dayOfMonth, setDayOfMonth] = useState<number | "">(defaultDayOfMonth());
-  const [nextDate, setNextDate] = useState(localIsoDate());
+  const [initial, setInitial] = useState(scheduleFields);
+  const [dayOfMonth, setDayOfMonth] = useState<number | "">(initial.dayOfMonth);
+  const [nextDate, setNextDate] = useState(initial.nextDate);
   const [endDate, setEndDate] = useState("");
   const [lines, setLines] = useState<InvoiceLineForm[]>([emptyLine()]);
+
+  const editedLines = lines.filter((line) => line.description || line.qty !== 1 || line.unit_ex_vat);
+  const initialLines = initial.lines.filter((line) => line.description || line.qty !== 1 || line.unit_ex_vat);
+  const dirty = customerId !== initial.customerId || name !== initial.name || dayOfMonth !== initial.dayOfMonth ||
+    nextDate !== initial.nextDate || endDate !== initial.endDate ||
+    JSON.stringify(editedLines) !== JSON.stringify(initialLines);
 
   const customerNameById = useMemo(() => new Map(allCustomers.data?.map((row) => [row.id, row.name])), [allCustomers.data]);
   const archivedCustomerIds = useMemo(() => new Set(allCustomers.data?.filter((row) => row.is_archived).map((row) => row.id)), [allCustomers.data]);
@@ -122,16 +138,17 @@ function RepeatingInvoicesContent() {
     lines.length >= 1 &&
     linesValid;
 
-  function resetCreateForm() {
+  function loadForm(item?: RepeatingInvoice) {
     scheduleLauncher.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setDialogError(null);
-    setError(null);
-    setCustomerId("");
-    setName("");
-    setDayOfMonth(defaultDayOfMonth());
-    setNextDate(localIsoDate());
-    setEndDate("");
-    setLines([emptyLine()]);
+    const fields = scheduleFields(item);
+    setInitial(fields);
+    setCustomerId(fields.customerId);
+    setName(fields.name);
+    setDayOfMonth(fields.dayOfMonth);
+    setNextDate(fields.nextDate);
+    setEndDate(fields.endDate);
+    setLines(fields.lines);
   }
 
   function updateLine(index: number, patch: Partial<InvoiceLineForm>) {
@@ -193,15 +210,8 @@ function RepeatingInvoicesContent() {
   }
 
   function openEdit(item: RepeatingInvoice) {
-    scheduleLauncher.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setDialogError(null);
+    loadForm(item);
     setEditing(item);
-    setCustomerId(item.customer_id);
-    setName(item.name ?? "");
-    setDayOfMonth(item.day_of_month);
-    setNextDate(item.next_date);
-    setEndDate(item.end_date ?? "");
-    setLines(item.lines.map(({ description, qty, unit_ex_vat }) => ({ description, qty, unit_ex_vat })));
   }
 
   function askToDelete(element: HTMLElement, item: RepeatingInvoice) {
@@ -255,7 +265,7 @@ function RepeatingInvoicesContent() {
           canEdit: () => canMutate,
         } satisfies RecordWorkspaceAdapter<RepeatingInvoice>}
         refreshKey={refreshKey}
-        onCreate={canMutate ? () => { resetCreateForm(); setCreateOpen(true); } : undefined}
+        onCreate={canMutate ? () => { loadForm(); setError(null); setCreateOpen(true); } : undefined}
         createLabel="Create schedule"
         onEdit={canMutate ? openEdit : undefined}
         renderDetails={(item) => <Stack gap={5}>
@@ -302,14 +312,16 @@ function RepeatingInvoicesContent() {
 
       {confirmation}
 
-      <Modal
+      <GuardedDraftModal
         open={createOpen || editing !== null}
+        dirty={dirty}
+        busy={saving}
         launcherButtonRef={scheduleLauncher}
         modalHeading={editing ? "Edit schedule" : "Create repeating invoice"}
         primaryButtonText={saving ? "Saving…" : editing ? "Save changes" : "Create"}
         secondaryButtonText="Cancel"
         primaryButtonDisabled={saving || !formValid}
-        onRequestClose={() => { if (!saving) { setCreateOpen(false); setEditing(null); } }}
+        onRequestClose={() => { setCreateOpen(false); setEditing(null); }}
         onRequestSubmit={() => void saveSchedule()}
         hasScrollingContent
         size="lg"
@@ -422,7 +434,7 @@ function RepeatingInvoicesContent() {
             )}
           </div>
         </Stack></fieldset>
-      </Modal>
+      </GuardedDraftModal>
     </Stack>
   );
 }

@@ -18,6 +18,7 @@ import {
 } from "@carbon/react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { GuardedDraftModal } from "@/components/guarded-draft-modal";
 import { useRef, useState } from "react";
 
 import { BooksHistory } from "@/components/books-history";
@@ -369,7 +370,8 @@ function RecordPaymentModal({
   const [portions, setPortions] = useState<Record<string, string>>({});
   const [enteredAmount, setEnteredAmount] = useState<string | null>(null);
   const [enteredFx, setEnteredFx] = useState<string | null>(null);
-  const [paidOn, setPaidOn] = useState(localIsoDate());
+  const [initialDate] = useState(localIsoDate);
+  const [paidOn, setPaidOn] = useState(initialDate);
   const [method, setMethod] = useState<PaymentMethod>("eft");
   const [reference, setReference] = useState("");
   const [saving, setSaving] = useState(false);
@@ -383,15 +385,21 @@ function RecordPaymentModal({
   });
   const accountsQuery = useQuery({ queryKey: ["accounts", "options"], queryFn: listAccountOptions });
   const accounts = (accountsQuery.data ?? []).filter((entry) => entry.is_bank && !entry.is_archived);
-  const selectedAccount = accountId ?? accounts.find((entry) => entry.code === "1100")?.id ?? "";
+  const defaultAccount = accounts.find((entry) => entry.code === "1100")?.id ?? "";
+  const selectedAccount = accountId ?? defaultAccount;
   const available = (documentsQuery.data ?? []).filter((row) => row.party_id === partyId);
   const selected = available.filter((row) => Object.hasOwn(portions, row.document_id));
   const first = selected[0];
   const currency = first?.currency ?? "ZAR";
   const foreign = currency !== "ZAR";
-  const fx = enteredFx ?? first?.fx_to_zar ?? "";
+  const automaticFx = first?.fx_to_zar ?? "";
+  const fx = enteredFx ?? automaticFx;
   const allocated = selected.reduce((sum, row) => sum + enteredCents(portions[row.document_id]), 0);
-  const amount = enteredAmount ?? (allocated ? (allocated / 100).toFixed(2) : "");
+  const automaticAmount = allocated ? (allocated / 100).toFixed(2) : "";
+  const amount = enteredAmount ?? automaticAmount;
+  const dirty = direction !== "in" || !!partyId || selectedAccount !== defaultAccount ||
+    Object.keys(portions).length > 0 || amount !== automaticAmount || fx !== automaticFx ||
+    paidOn !== initialDate || method !== "eft" || !!reference;
   const remaining = enteredCents(amount) - allocated;
   const optionsReady = currentForWrite(documentsQuery) && currentForWrite(partiesQuery) && currentForWrite(accountsQuery);
   const { error, setError } = usePageError(
@@ -466,9 +474,9 @@ function RecordPaymentModal({
   }
 
   return (
-    <Modal open modalHeading="Record payment" primaryButtonText={saving ? "Recording…" : "Record payment"}
+    <GuardedDraftModal open dirty={dirty} busy={saving} modalHeading="Record payment" primaryButtonText={saving ? "Recording…" : "Record payment"}
       secondaryButtonText="Cancel" primaryButtonDisabled={!optionsReady || saving || !partyId || !selectedAccount || !amount.trim() || !paidOn}
-      onRequestClose={() => { if (!saving) onClose(); }} onRequestSubmit={() => void submit()}
+      onRequestClose={onClose} onRequestSubmit={() => void submit()}
       hasScrollingContent
     >
       <Stack gap={5}>
@@ -534,7 +542,7 @@ function RecordPaymentModal({
         <PaymentMethodFields idPrefix="payment" method={method} reference={reference}
           onMethodChange={setMethod} onReferenceChange={setReference} />
       </Stack>
-    </Modal>
+    </GuardedDraftModal>
   );
 }
 

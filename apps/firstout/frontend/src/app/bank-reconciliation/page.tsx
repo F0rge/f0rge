@@ -3,6 +3,7 @@
 import { formatDate } from "@/lib/dates";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { ErrorNotice } from "@/components/error-notice";
+import { GuardedDraftModal } from "@/components/guarded-draft-modal";
 import { ActionModal } from "@/components/action-modal";
 import { PageLoading } from "@/components/page-loading";
 import { createWorkspaceTable, type WorkspaceField } from "@/components/record-workspace";
@@ -285,6 +286,7 @@ export default function BankReconciliationPage() {
   const [uploadClosing, setUploadClosing] = useState<BankStatementClosing>(EMPTY_CLOSING);
   const uploadLauncher = useRef<HTMLButtonElement>(null);
   const [editClosing, setEditClosing] = useState<BankStatementClosing | null>(null);
+  const [initialClosing, setInitialClosing] = useState<BankStatementClosing>(EMPTY_CLOSING);
   const editClosingLauncher = useRef<HTMLButtonElement>(null);
   const [statement, setStatement] = useState<{
     accountId: string;
@@ -298,6 +300,7 @@ export default function BankReconciliationPage() {
   const [matchLine, setMatchLine] = useState<BankImportLine | null>(null);
   const [matchCandidates, setMatchCandidates] = useState<BankMatchCandidates | null>(null);
   const [candidateError, setCandidateError] = useState<string | null>(null);
+  const [suggestedMatch, setSuggestedMatch] = useState({ paymentId: "", documentId: "" });
   const [matchPaymentId, setMatchPaymentId] = useState("");
   const [matchJournalId, setMatchJournalId] = useState("");
   const [matchDocumentId, setMatchDocumentId] = useState("");
@@ -489,14 +492,12 @@ export default function BankReconciliationPage() {
         const suggestion = candidates.payments.find(
           (payment) => payment.id === matchLine.suggested_payment_id,
         );
-        setMatchPaymentId(suggestion?.id ?? "");
         const top = matchLine.document_suggestions?.[0];
-        if (!suggestion && top && candidates.documents?.some((document) => document.document_id === top.document_id)) {
-          setMatchDocumentId(top.document_id);
-          setForeignAmount(
-            candidates.documents?.find((document) => document.document_id === top.document_id)?.outstanding_foreign ?? "",
-          );
-        }
+        const document = suggestion ? undefined : candidates.documents?.find((item) => item.document_id === top?.document_id);
+        setSuggestedMatch({ paymentId: suggestion?.id ?? "", documentId: document?.document_id ?? "" });
+        setMatchPaymentId(suggestion?.id ?? "");
+        setMatchDocumentId(document?.document_id ?? "");
+        setForeignAmount(document?.outstanding_foreign ?? "");
       })
       .catch((err: unknown) => {
         if (!controller.signal.aborted) {
@@ -802,6 +803,7 @@ export default function BankReconciliationPage() {
     setError(null);
     setMatchCandidates(null);
     setCandidateError(null);
+    setSuggestedMatch({ paymentId: "", documentId: "" });
     setMatchPaymentId("");
     setMatchJournalId("");
     setMatchDocumentId("");
@@ -908,6 +910,9 @@ export default function BankReconciliationPage() {
 
   const matchDocument = matchCandidates?.documents?.find((document) => document.document_id === matchDocumentId) ?? null;
   const matchPlan = matchLine && matchDocument ? documentMatchPlan(matchLine, matchDocument) : null;
+  const matchDirty = matchPaymentId !== suggestedMatch.paymentId || matchDocumentId !== suggestedMatch.documentId ||
+    !!matchJournalId || settleInFull || !!differenceAccountId ||
+    (matchPlan?.kind === "foreign" && foreignAmount !== (matchDocument?.outstanding_foreign ?? ""));
   const needsDifferenceAccount = matchPlan?.kind === "over" || (matchPlan?.kind === "part" && settleInFull);
   const fxQuote = matchLine && matchDocument && matchPlan?.kind === "foreign"
     ? foreignMatchQuote(matchLine, matchDocument, foreignAmount)
@@ -1074,10 +1079,14 @@ export default function BankReconciliationPage() {
                 ref={editClosingLauncher}
                 kind="tertiary"
                 size="sm"
-                onClick={() => setEditClosing({
-                  closing_balance_zar: selectedImport.closing_balance_zar ?? null,
-                  closing_date: selectedImport.closing_date ?? null,
-                })}
+                onClick={() => {
+                  const closing = {
+                    closing_balance_zar: selectedImport.closing_balance_zar ?? null,
+                    closing_date: selectedImport.closing_date ?? null,
+                  };
+                  setInitialClosing(closing);
+                  setEditClosing(closing);
+                }}
               >
                 Edit closing balance
               </Button>
@@ -1110,6 +1119,7 @@ export default function BankReconciliationPage() {
 
       <ActionModal
         open={uploadOpen}
+        draftDirty={files.length > 0 || uploadClosing.closing_balance_zar !== null || uploadClosing.closing_date !== null}
         heading="Upload bank CSV"
         primaryText="Import CSV"
         primaryDisabled={files.length === 0 || !accountId ||
@@ -1138,6 +1148,8 @@ export default function BankReconciliationPage() {
 
       <ActionModal
         open={editClosing !== null}
+        draftDirty={editClosing !== null && (editClosing.closing_balance_zar !== initialClosing.closing_balance_zar ||
+          editClosing.closing_date !== initialClosing.closing_date)}
         heading="Edit closing balance"
         primaryText="Save closing balance"
         primaryDisabled={!editClosing ||
@@ -1206,15 +1218,15 @@ export default function BankReconciliationPage() {
         </Select>
       </Modal>
 
-      <Modal
+      <GuardedDraftModal
         open={journalLine !== null}
+        dirty={!!journalLine && (journalMemo !== journalLine.description || !!journalAccountId)}
+        busy={postingJournal}
         modalHeading="Create journal"
         primaryButtonText={postingJournal ? "Posting…" : "Post and match"}
         secondaryButtonText="Cancel"
         primaryButtonDisabled={!journalAccountId || postingJournal}
-        onRequestClose={() => {
-          if (!postingJournal) setJournalLine(null);
-        }}
+        onRequestClose={() => setJournalLine(null)}
         onRequestSubmit={() => void handleCreateJournal()}
       >
         <Stack gap={4}>
@@ -1242,17 +1254,17 @@ export default function BankReconciliationPage() {
             onChange={(event) => setJournalMemo(event.target.value)}
           />
         </Stack>
-      </Modal>
+      </GuardedDraftModal>
 
-      <Modal
+      <GuardedDraftModal
         open={matchLine !== null}
+        dirty={matchDirty}
+        busy={matching}
         modalHeading="Match line"
         primaryButtonText={matching ? "Matching…" : "Match"}
         secondaryButtonText="Cancel"
         primaryButtonDisabled={!matchCandidates || !canMatch || matching}
-        onRequestClose={() => {
-          if (!matching) setMatchLine(null);
-        }}
+        onRequestClose={() => setMatchLine(null)}
         onRequestSubmit={() => void handleMatch()}
       >
         {candidateError ? (
@@ -1416,10 +1428,12 @@ export default function BankReconciliationPage() {
             ) : null}
           </Stack>
         )}
-      </Modal>
+      </GuardedDraftModal>
 
-      <Modal
+      <GuardedDraftModal
         open={splitLineRow !== null}
+        dirty={Object.values(splitAmounts).some(Boolean)}
+        busy={splitting}
         modalHeading={splitLineRow ? `Split ${formatZarAmount(splitLineRow.amount_zar)}` : "Split"}
         primaryButtonText={splitting ? "Splitting…" : "Split and reconcile"}
         secondaryButtonText="Cancel"
@@ -1449,7 +1463,7 @@ export default function BankReconciliationPage() {
             />
           ))}
         </Stack>
-      </Modal>
+      </GuardedDraftModal>
 
       <Modal
         open={autoPreview !== null && autoPreview.length > 0}

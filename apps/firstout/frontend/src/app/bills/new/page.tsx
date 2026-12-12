@@ -30,6 +30,7 @@ import {
   uploadBillAttachment,
   type BillApprovalStatus,
 } from "@/lib/api";
+import { useBooksDraftNavigation } from "@/hooks/use-books-draft-navigation";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { billLineAmount, billLineVat, billTotals, type BillLineInput } from "@/lib/bill-totals";
@@ -42,6 +43,30 @@ type LineForm = BillLineInput & { description: string; account_code: string; vat
 const amountCell = { textAlign: "right", fontVariantNumeric: "tabular-nums" } as const;
 
 const emptyLine = (): LineForm => ({ description: "", qty: 1, unit_amount: "", account_code: "1300", vat: "none" });
+
+function emptyBillFields(purchaseOrderId = "") {
+  const issueDate = localIsoDate();
+  return {
+    supplierId: "",
+    supplierRef: "",
+    issueDate,
+    dueDate: addIsoDays(issueDate, 30),
+    currency: "ZAR",
+    fxToZar: "",
+    notes: "",
+    purchaseOrderId,
+    lines: [emptyLine()],
+  };
+}
+
+type BillFields = ReturnType<typeof emptyBillFields>;
+
+function billDraftSnapshot(fields: BillFields) {
+  const lines = fields.lines.filter((line) =>
+    line.description || line.qty !== 1 || line.unit_amount || line.account_code !== "1300" || line.vat !== "none",
+  );
+  return JSON.stringify({ ...fields, lines });
+}
 
 function formatLineAmount(amount: number | null, currency: string): string {
   return amount === null ? "—" : formatCurrencyAmount(amount, currency);
@@ -56,8 +81,12 @@ export default function NewBillPage() {
 }
 
 function NewBill() {
-  const router = useRouter();
   const searchParams = useSearchParams();
+  return <BillEditor key={searchParams.toString()} searchParams={searchParams} />;
+}
+
+function BillEditor({ searchParams }: { searchParams: URLSearchParams }) {
+  const router = useRouter();
   const duplicateOf = searchParams.get("from");
   // A bill not yet approved reopens in this form; approval locks what it posts.
   const editing = searchParams.get("edit");
@@ -72,23 +101,25 @@ function NewBill() {
   const accountsQuery = useQuery({ queryKey: ["bills", "accounts"], queryFn: listBillAccounts, enabled: Boolean(user) });
   const settingsQuery = useQuery({ ...referenceQueries.settings, enabled: Boolean(user) });
   const vatRate = settingsQuery.data?.vat_rate ?? "0.15";
-  const [supplierId, setSupplierId] = useState("");
-  const [supplierRef, setSupplierRef] = useState("");
-  const [issueDate, setIssueDate] = useState(localIsoDate());
-  const [dueDate, setDueDate] = useState(addIsoDays(localIsoDate(), 30));
+  const [blank] = useState(() => emptyBillFields(fromPo ?? ""));
+  const [{ fields, initial }, setDraft] = useState({ fields: blank, initial: blank });
+  const { supplierId, supplierRef, issueDate, dueDate, currency, fxToZar, notes, purchaseOrderId, lines } = fields;
   const [dueTouched, setDueTouched] = useState(false);
-  const [currency, setCurrency] = useState("ZAR");
-  const [fxToZar, setFxToZar] = useState("");
-  const [notes, setNotes] = useState("");
-  const [purchaseOrderId, setPurchaseOrderId] = useState(fromPo ?? "");
-  // The order the form opened with (landing invoice or the edited draft's link), shown even
-  // when it belongs to another supplier: freight and clearance bills link through the order.
+  // A landing invoice or the edited draft may link to another supplier's order.
   const [openedOrderId, setOpenedOrderId] = useState(fromPo ?? "");
-  const [lines, setLines] = useState<LineForm[]>([emptyLine()]);
+
+  function patchFields(patch: Partial<BillFields>) {
+    setDraft((current) => ({ ...current, fields: { ...current.fields, ...patch } }));
+  }
+  const [sourcePending, setSourcePending] = useState(Boolean(sourceId));
   const [files, setFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
   const { error, setError } = usePageError(suppliersQuery.error, "Failed to load suppliers.");
   const [savedId, setSavedId] = useState<string | null>(null);
+  const guard = useBooksDraftNavigation(
+    !savedId && (files.length > 0 || billDraftSnapshot(fields) !== billDraftSnapshot(initial)),
+    saving,
+  );
   const ordersQuery = useQuery({
     queryKey: ["purchase-orders", "for-bill", supplierId],
     queryFn: () =>
@@ -119,67 +150,68 @@ function NewBill() {
     getBill(sourceId)
       .then((source) => {
         if (cancelled) return;
-        if (editing) {
-          if (source.approval_status === "approved") {
-            setError("This bill is approved, so only its due date and notes can change. Change them on the bill.");
-            return;
-          }
-          setSupplierRef(source.supplier_ref);
-          setIssueDate(source.issue_date);
-          setDueDate(source.due_date ?? "");
-          setDueTouched(true);
+        if (editing && source.approval_status === "approved") {
+          setError("This bill is approved, so only its due date and notes can change. Change them on the bill.");
+          return;
         }
-        // A duplicate copies the supplier and lines; the reference and dates are new.
-        setSupplierId(source.supplier_id);
-        setCurrency(source.currency);
-        // A copied rate is weeks old: a duplicate needs today's rate typed in.
-        setFxToZar(editing && source.currency !== "ZAR" ? source.fx_to_zar : "");
-        setNotes(source.notes ?? "");
-        if (editing) {
-          setPurchaseOrderId(source.purchase_order_id ?? "");
-          setOpenedOrderId(source.purchase_order_id ?? "");
-        }
-        setLines(
-          source.lines.map((line) => ({
+        // A duplicate copies the supplier and lines. Its dates, reference and rate are new.
+        const loaded = {
+          ...blank,
+          supplierId: source.supplier_id,
+          currency: source.currency,
+          notes: source.notes ?? "",
+          lines: source.lines.map((line): LineForm => ({
             description: line.description,
             qty: Number(line.qty),
             unit_amount: line.unit_amount,
             account_code: line.account_code,
             vat: line.vat_rate === null ? "none" : "standard",
           })),
-        );
+        };
+        if (editing) {
+          loaded.supplierRef = source.supplier_ref;
+          loaded.issueDate = source.issue_date;
+          loaded.dueDate = source.due_date ?? "";
+          loaded.fxToZar = source.currency !== "ZAR" ? source.fx_to_zar : "";
+          loaded.purchaseOrderId = source.purchase_order_id ?? "";
+          setDueTouched(true);
+          setOpenedOrderId(loaded.purchaseOrderId);
+        }
+        setDraft((current) => current.fields === blank ? { fields: loaded, initial: loaded } : current);
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load the bill to copy.");
+      })
+      .finally(() => {
+        if (!cancelled) setSourcePending(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [user, sourceId, editing, setError]);
+  }, [user, sourceId, editing, blank, setError]);
 
   // Fills the form from the landing invoice once, like a duplicate: a draft for the bookkeeper to check.
   useEffect(() => {
     if (!landingOrder || sourceId) return;
     const landing = landingOrder.bills.find((bill) => bill.kind === landingKind);
     if (!landing) return;
-    // The factory invoice is the order's supplier; freight and clearance come from others.
-    if (landing.kind === "factory") setSupplierId(landingOrder.supplier_id);
-    setSupplierRef(landing.invoice_number);
-    setCurrency(landing.currency);
-    setFxToZar(landing.currency !== "ZAR" && landingOrder.fx_to_zar ? landingOrder.fx_to_zar : "");
-    if (landingOrder.landed_at) {
-      const landed = localIsoDate(new Date(landingOrder.landed_at));
-      setIssueDate(landed);
-      setDueDate(addIsoDays(landed, 30));
-    }
-    setLines([
-      {
+    const landed = landingOrder.landed_at ? localIsoDate(new Date(landingOrder.landed_at)) : blank.issueDate;
+    const loaded: BillFields = {
+      ...blank,
+      supplierId: landing.kind === "factory" ? landingOrder.supplier_id : "",
+      supplierRef: landing.invoice_number,
+      currency: landing.currency,
+      fxToZar: landing.currency !== "ZAR" ? landingOrder.fx_to_zar ?? "" : "",
+      issueDate: landed,
+      dueDate: addIsoDays(landed, 30),
+      lines: [{
         ...emptyLine(),
         description: `${landing.kind[0].toUpperCase()}${landing.kind.slice(1)} invoice for ${landingOrder.po_number}`,
         unit_amount: landing.amount,
-      },
-    ]);
-  }, [landingOrder, landingKind, sourceId]);
+      }],
+    };
+    setDraft((current) => current.fields === blank ? { fields: loaded, initial: loaded } : current);
+  }, [landingOrder, landingKind, sourceId, blank]);
 
   const foreign = currency.trim().toUpperCase() !== "ZAR";
   const code = currency.trim().toUpperCase() || "ZAR";
@@ -193,15 +225,17 @@ function NewBill() {
     currentForWrite(suppliersQuery) && !!supplierId && !!supplierRef.trim() && !!issueDate && dueValid && linesValid && (!foreign || Number(fxToZar) > 0);
 
   function chooseSupplier(id: string) {
-    setSupplierId(id);
-    // Another supplier's own orders no longer apply; a landing invoice's order still does.
-    if (purchaseOrderId !== openedOrderId) setPurchaseOrderId("");
+    // Another supplier's own orders no longer apply, but a landing invoice's order still does.
     const supplier = suppliers.find((entry) => entry.id === id);
-    if (supplier) setCurrency(supplier.default_currency || "ZAR");
+    patchFields({
+      supplierId: id,
+      purchaseOrderId: purchaseOrderId === openedOrderId ? purchaseOrderId : "",
+      currency: supplier ? supplier.default_currency || "ZAR" : currency,
+    });
   }
 
   function updateLine(index: number, patch: Partial<LineForm>) {
-    setLines((current) => current.map((line, i) => (i === index ? { ...line, ...patch } : line)));
+    patchFields({ lines: lines.map((line, i) => (i === index ? { ...line, ...patch } : line)) });
   }
 
   async function save(approval: BillApprovalStatus) {
@@ -225,7 +259,7 @@ function NewBill() {
     try {
       if (editing) {
         await updateBill(editing, { ...fields, due_date: dueDate || undefined, notes: notes.trim() || null });
-        router.push(`/bills/${editing}`);
+        guard.leave(() => router.push(`/bills/${editing}`));
         return;
       }
       const bill = await createBill({
@@ -248,7 +282,7 @@ function NewBill() {
         setError(`${bill.bill_number} was saved, but these files did not upload: ${failed.join(", ")}. Add them from the bill.`);
         return;
       }
-      router.push(`/bills/${bill.id}`);
+      guard.leave(() => router.push(`/bills/${bill.id}`));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save bill.");
     } finally {
@@ -268,8 +302,13 @@ function NewBill() {
     );
   }
 
+  if (sourcePending || (fromPo && landingKind && !sourceId && openedOrderQuery.isPending)) {
+    return <PageLoading label="Loading bill form…" kind="status" />;
+  }
+
   return (
     <Stack gap={6}>
+      {guard.confirmation}
       <div>
         <h1 className="cds--type-productive-heading-04">{editing ? "Edit bill" : "Create bill"}</h1>
         <p className="cds--type-body-01">
@@ -309,7 +348,7 @@ function NewBill() {
           labelText="Supplier invoice reference"
           helperText="The number printed on their invoice."
           value={supplierRef}
-          onChange={(event) => setSupplierRef(event.target.value)}
+          onChange={(event) => patchFields({ supplierRef: event.target.value })}
         />
         <TextInput
           id="bill-issue-date"
@@ -317,8 +356,8 @@ function NewBill() {
           type="date"
           value={issueDate}
           onChange={(event) => {
-            setIssueDate(event.target.value);
-            if (!dueTouched && event.target.value) setDueDate(addIsoDays(event.target.value, 30));
+            const value = event.target.value;
+            patchFields({ issueDate: value, dueDate: !dueTouched && value ? addIsoDays(value, 30) : dueDate });
           }}
         />
         <TextInput
@@ -330,7 +369,7 @@ function NewBill() {
           invalid={!dueValid}
           invalidText="The due date can't be before the issue date."
           onChange={(event) => {
-            setDueDate(event.target.value);
+            patchFields({ dueDate: event.target.value });
             setDueTouched(true);
           }}
         />
@@ -340,7 +379,7 @@ function NewBill() {
           helperText="Link the order this bill is for."
           disabled={!supplierId && !purchaseOrderId}
           value={purchaseOrderId}
-          onChange={(event) => setPurchaseOrderId(event.target.value)}
+          onChange={(event) => patchFields({ purchaseOrderId: event.target.value })}
         >
           <SelectItem value="" text="No purchase order" />
           {openedOrder && !orders.some((order) => order.id === openedOrder.id) ? (
@@ -350,7 +389,7 @@ function NewBill() {
             <SelectItem key={order.id} value={order.id} text={order.po_number} />
           ))}
         </Select>
-        <TextInput id="bill-currency" labelText="Currency" value={currency} onChange={(event) => setCurrency(event.target.value)} />
+        <TextInput id="bill-currency" labelText="Currency" value={currency} onChange={(event) => patchFields({ currency: event.target.value })} />
         {foreign ? (
           <TextInput
             id="bill-fx"
@@ -359,7 +398,7 @@ function NewBill() {
             invalid={Boolean(duplicateOf) && !fxToZar.trim()}
             invalidText="Enter the rate on this bill's issue date. A copied bill's rate is not carried over."
             value={fxToZar}
-            onChange={(event) => setFxToZar(event.target.value)}
+            onChange={(event) => patchFields({ fxToZar: event.target.value })}
           />
         ) : null}
       </Stack>
@@ -441,7 +480,7 @@ function NewBill() {
                   kind="ghost"
                   size="sm"
                   disabled={lines.length === 1}
-                  onClick={() => setLines((current) => current.filter((_, i) => i !== index))}
+                  onClick={() => patchFields({ lines: lines.filter((_, i) => i !== index) })}
                 >
                   Remove
                 </Button>
@@ -450,7 +489,7 @@ function NewBill() {
           </div>
         </div>
         <div>
-          <Button kind="ghost" size="sm" onClick={() => setLines((current) => [...current, emptyLine()])}>
+          <Button kind="ghost" size="sm" onClick={() => patchFields({ lines: [...lines, emptyLine()] })}>
             Add line
           </Button>
         </div>
@@ -501,7 +540,7 @@ function NewBill() {
         rows={3}
         maxLength={4000}
         value={notes}
-        onChange={(event) => setNotes(event.target.value)}
+        onChange={(event) => patchFields({ notes: event.target.value })}
       />
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", justifyContent: "flex-end" }}>

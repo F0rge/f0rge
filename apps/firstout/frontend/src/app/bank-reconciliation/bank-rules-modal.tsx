@@ -3,7 +3,6 @@
 import {
   Button,
   InlineNotification,
-  Modal,
   Select,
   SelectItem,
   Stack,
@@ -16,6 +15,7 @@ import {
   Tag,
   TextInput,
 } from "@carbon/react";
+import { GuardedDraftModal } from "@/components/guarded-draft-modal";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
@@ -98,6 +98,7 @@ export function BankRulesModal({
         target_account_id: targetAccountId,
       });
       setPattern("");
+      setTargetAccountId("");
       await loadRules();
       onChanged();
     } catch (err) {
@@ -122,12 +123,18 @@ export function BankRulesModal({
   }
 
   return (
-    <Modal
+    <GuardedDraftModal
       open={open}
+      dirty={canMutate && (!!pattern || !!targetAccountId)}
+      busy={busy}
       size="md"
       modalHeading="Bank rules"
       passiveModal
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        setPattern("");
+        setTargetAccountId("");
+        onClose();
+      }}
     >
       <Stack gap={4}>
         <p className="cds--helper-text">
@@ -222,6 +229,6 @@ export function BankRulesModal({
           </Table>
         )}
       </Stack>
-    </Modal>
+    </GuardedDraftModal>
   );
 }

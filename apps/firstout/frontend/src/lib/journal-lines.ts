@@ -24,6 +24,17 @@ export function journalCents(raw: string): number | null {
   if (!value || !/^\d{1,12}(?:\.\d{1,2})?$/.test(value)) return null;
   return Math.round(Number(value) * 100);
 }
+/** Empty added rows and formatting on blur do not change the draft. */
+export function journalDraftLinesChanged(current: Line[], initial: Line[]) {
+  function values(lines: Line[]) {
+    return lines
+      .filter(({ account, debit, credit, vat }) => account || debit || credit || vat)
+      .map(({ account, debit, credit, vat }) => [
+        account, debit ? journalCents(debit) ?? debit : "", credit ? journalCents(credit) ?? credit : "", vat,
+      ]);
+  }
+  return JSON.stringify(values(current)) !== JSON.stringify(values(initial));
+}
 export function lineAmounts(line: Line, rate: string) {
   const debit = journalCents(line.debit),
     credit = journalCents(line.credit);

@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, ComboBox, InlineNotification, Select, SelectItem, Tag, TextInput } from "@carbon/react";
 import { Add, TrashCan } from "@carbon/icons-react";
 import { useAuth } from "@/lib/auth";
+import { useBooksDraftNavigation } from "@/hooks/use-books-draft-navigation";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import {
   canMutateBooks,
@@ -28,6 +29,7 @@ import {
   copiedLines,
   selectJournalAccount,
   journalCents,
+  journalDraftLinesChanged,
   journalPayload,
   lineAmounts,
 } from "@/lib/journal-lines";
@@ -121,14 +123,21 @@ function Editor({
   const router = useRouter(),
     client = useQueryClient();
   const { confirm, confirmation } = useActionConfirmation();
-  const [date, setDate] = useState(draft?.entry_date ?? p.today),
-    [memo, setMemo] = useState(source?.memo ?? "");
-  const [lines, setLines] = useState<Line[]>(() =>
-    source ? copiedLines(source) : [blankLine(0), blankLine(1)],
-  );
+  const [initial, setInitial] = useState(() => ({
+    date: draft?.entry_date ?? p.today,
+    memo: source?.memo ?? "",
+    lines: source ? copiedLines(source) : [blankLine(0), blankLine(1)],
+  }));
+  const [date, setDate] = useState(initial.date),
+    [memo, setMemo] = useState(initial.memo);
+  const [lines, setLines] = useState(initial.lines);
   const next = useRef(lines.length);
   const [saving, setSaving] = useState(false),
     [error, setError] = useState("");
+  const guard = useBooksDraftNavigation(
+    date !== initial.date || memo !== initial.memo || journalDraftLinesChanged(lines, initial.lines),
+    saving,
+  );
   const locked = p.books.find((b) => b.status === "locked" && b.period_from <= date && b.period_to >= date);
   const vat = accounts.find((a) => a.code === "2200");
   const totals = journalPayload(lines, rate, vat?.id),
@@ -157,7 +166,7 @@ function Editor({
   async function discard() {
     await deleteJournal(draft!.id);
     refresh();
-    router.push(p.href("/ledger"));
+    guard.leave(() => router.push(p.href("/ledger")));
   }
   function patch(key: number, change: Partial<Line>) {
     setLines((current) => current.map((l) => (l.key === key ? { ...l, ...change } : l)));
@@ -178,6 +187,7 @@ function Editor({
       let created: Journal;
       if (draft) {
         created = await updateJournal(draft.id, { entry_date: date, memo, lines: totals.lines });
+        setInitial({ date, memo, lines });
         if (status === "posted") created = await postJournal(draft.id);
       } else {
         created = await createJournal({
@@ -189,7 +199,7 @@ function Editor({
         });
       }
       refresh();
-      router.push(p.href("/ledger?record=" + created.id + "&success=" + created.id));
+      guard.leave(() => router.push(p.href("/ledger?record=" + created.id + "&success=" + created.id)));
     } catch (err) {
       setSaving(false);
       if (status === "posted") throw err;
@@ -199,6 +209,7 @@ function Editor({
   return (
     <div className="book-page journal-new">
       {confirmation}
+      {guard.confirmation}
       <header>
         <h1 className="cds--type-productive-heading-04">
           {draft ? "Edit " + (draft.journal_number ?? "draft journal") : "New journal"}{" "}
@@ -249,7 +260,10 @@ function Editor({
               id="journal-start"
               labelText="Start from"
               value={source?.id ?? ""}
-              onChange={(e) => p.set({ copy: e.target.value || null })}
+              onChange={(event) => {
+                const copy = event.target.value || null;
+                guard.requestLeave(() => p.set({ copy }), event.currentTarget);
+              }}
             >
               <SelectItem value="" text="Blank" />
               {source && !recent.some((r) => r.id === source.id) && (
