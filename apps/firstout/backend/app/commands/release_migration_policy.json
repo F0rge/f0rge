@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_revision": "089_merge_record_workspaces",
-  "target_revision": "125_invitation_approval",
+  "target_revision": "126_staff_tabs",
   "revisions": {
     "001_stub": {
       "sha256": "7483762ff30abeded02a2990580a74d21fba5f27f1707d410dd33da803858925",
@@ -505,6 +505,10 @@
     },
     "125_invitation_approval": {
       "sha256": "4056c4519f0cc64690e3b34095a8793ca5808644b3148faa81ec8f67cbe2f9c3",
+      "automatic": true
+    },
+    "126_staff_tabs": {
+      "sha256": "594d6ad67345837c682871b339251987c34a1ee65a9ed3640a5483415fba88ff",
       "automatic": true
     }
   }

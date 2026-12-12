@@ -40,3 +40,7 @@ class MeResponse(BaseModel):
     permissions: list[str]
     team: TeamBrief
     default_location_id: Optional[uuid.UUID] = None
+
+
+class StaffTabClaim(BaseModel):
+    take_over: bool = False

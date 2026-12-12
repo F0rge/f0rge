@@ -21,6 +21,9 @@ import { workspaceIdentity } from "@/lib/record-workspace";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import { createQueryClient } from "@/lib/query-client";
 import { SettingsDraftsProvider } from "@/components/settings-drafts";
+import { StaffTabGate } from "@/components/staff-tab-gate";
+import { isPublicAuthPath } from "@/lib/auth-routes";
+import { staffTabId, staffTabRequest } from "@/lib/staff-tab";
 import { organisationDestination } from "@/lib/organisations";
 import {
   setStaffTokenGetter,
@@ -75,18 +78,39 @@ function ClerkSession({ children }: { children: ReactNode }) {
         </main>
       } />
     );
+  const gateTab = Boolean(isSignedIn && sessionId && orgId && !isPublicAuthPath(pathname));
+  const workspaceKey = `${sessionId ?? "none"}:${orgId ?? "none"}:${trade ? "trade" : "staff"}`;
+  const signOutCurrent = async (redirectUrl?: string) => {
+    const destination = redirectUrl ?? (trade ? "/trade/login" : "/clerk-login");
+    if (gateTab && sessionId) {
+      const result = await staffTabRequest(await staffTabId(), "sign-out");
+      // A blocked tab may share Clerk's browser session with the active tab.
+      // Only a successful server-side ownership check may revoke it.
+      if (result === "blocked") return;
+      if (result === "signed-out") {
+        window.location.assign(destination);
+        return;
+      }
+      if (result === "active") {
+        await signOut({ sessionId, redirectUrl: destination }).catch(() => {
+          window.location.assign(destination);
+        });
+        return;
+      }
+    }
+    await signOut({ redirectUrl: destination });
+  };
   // Drop all mounted tenant UI state whenever the signed active organisation changes.
+  const workspace = (
+    <AuthProvider key={workspaceKey} loadIdentity={!trade} onSignOut={signOutCurrent}>
+      <QueryProvider>
+        <SettingsDraftsProvider>{children}</SettingsDraftsProvider>
+      </QueryProvider>
+    </AuthProvider>
+  );
   return (
     <StaffSessionContext.Provider value={{ signedIn: Boolean(isSignedIn) }}>
-      <AuthProvider
-        key={`${sessionId ?? "none"}:${orgId ?? "none"}:${trade ? "trade" : "staff"}`}
-        loadIdentity={!trade}
-        onSignOut={(redirectUrl) => signOut({ redirectUrl: redirectUrl ?? (trade ? "/trade/login" : "/clerk-login") })}
-      >
-        <QueryProvider>
-          <SettingsDraftsProvider>{children}</SettingsDraftsProvider>
-        </QueryProvider>
-      </AuthProvider>
+      {gateTab ? <StaffTabGate key={workspaceKey}>{workspace}</StaffTabGate> : workspace}
     </StaffSessionContext.Provider>
   );
 }

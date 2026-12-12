@@ -97,6 +97,7 @@ def signed_clerk_token(subject: str, *, org_id="", org_slug="", status=None, **o
     claims = {
         "iss": TEST_CLERK_ISSUER,
         "sub": subject,
+        "sid": "sess_test_" + subject,
         "iat": now,
         "nbf": now,
         "exp": now + 300,

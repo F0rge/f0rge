@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setStaffTokenGetter, staffFetch } from "./staff-fetch";
+import {
+  bindStaffTab,
+  setStaffTokenGetter,
+  staffFetch,
+  staffTabHeader,
+  staffTabStatusHeader,
+} from "./staff-fetch";
 
 const jwt = (claims: object) => `header.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.signature`;
 
@@ -40,6 +46,29 @@ describe("staff transport", () => {
     expect(fetch.mock.calls[0][1].headers.has("Authorization")).toBe(false);
     expect(fetch.mock.calls[1][1].headers.get("Authorization")).toBe("Bearer staff");
   });
+  it("associates protected requests with the bound tab and reacts only to tab conflicts", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 409 }))
+      .mockResolvedValueOnce(new Response(null, {
+        status: 409, headers: { [staffTabStatusHeader]: "blocked" },
+      }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetch);
+    const onBlocked = vi.fn();
+    const unbind = bindStaffTab("firstout-tab", onBlocked);
+    try {
+      await staffFetch("/api/v1/skus");
+      expect(onBlocked).not.toHaveBeenCalled();
+      await staffFetch("/api/v1/skus");
+      expect(onBlocked).toHaveBeenCalledOnce();
+      expect(new Headers(fetch.mock.calls[0][1]?.headers).get(staffTabHeader)).toBe("firstout-tab");
+    } finally {
+      unbind();
+    }
+    await staffFetch("/api/v1/portal/orders");
+    expect(new Headers(fetch.mock.calls[2][1]?.headers).has(staffTabHeader)).toBe(false);
+  });
+
   it("uses Clerk's cached token and renews it once, only after a 401", async () => {
     const cached = jwt({ sid: "session-a", sub: "user", o: { id: "org-a" }, iat: 1 });
     const renewed = jwt({ sid: "session-a", sub: "user", o: { id: "org-a" }, iat: 2 });
