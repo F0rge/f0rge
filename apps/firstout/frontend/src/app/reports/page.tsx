@@ -698,7 +698,7 @@ function ReportsScreen() {
   };
 
   return (
-    <Stack gap={6}>
+    <Stack gap={6} className="firstout-shrink-stack">
       <div>
         <h1 className="cds--type-productive-heading-04">{view.title}</h1>
         <p className="cds--type-body-01">{view.description}</p>
@@ -714,7 +714,7 @@ function ReportsScreen() {
         />
       ) : null}
 
-      <Stack gap={4} orientation="horizontal">
+      <div className="firstout-filter-row">
         {view.asOfLabel && (
           <ReportDatePicker id="as-of" labelText={view.asOfLabel} value={asOf} fallback={localIsoDate()} onChange={setAsOf} />
         )}
@@ -727,7 +727,7 @@ function ReportsScreen() {
         <Button kind="primary" disabled={loading} onClick={refresh}>
           {loading ? "Loading…" : "Refresh"}
         </Button>
-      </Stack>
+      </div>
 
       <Tabs
         key={view.section ?? "all"}

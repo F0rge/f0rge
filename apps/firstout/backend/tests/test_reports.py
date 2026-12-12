@@ -185,3 +185,36 @@ async def test_sku_criticality_rejects_half_open_range(owner_client: AsyncClient
     resp = await owner_client.get("/api/v1/reports/sku-criticality", params={"from": "2026-09-01"})
     assert resp.status_code == 400
     assert resp.json()["detail"] == "Provide both a start and an end date, or neither."
+
+
+async def test_balance_sheet_balances_owner_equity_and_debit_liability(
+    owner_client: AsyncClient,
+) -> None:
+    accounts = {a["code"]: a["id"] for a in (await owner_client.get("/api/v1/accounts")).json()}
+
+    async def post(debit: str, credit: str, amount: str) -> None:
+        resp = await owner_client.post(
+            "/api/v1/journals",
+            json={
+                "entry_date": "2026-09-10",
+                "status": "posted",
+                "lines": [
+                    {"account_id": accounts[debit], "debit_zar": amount, "credit_zar": "0.00"},
+                    {"account_id": accounts[credit], "debit_zar": "0.00", "credit_zar": amount},
+                ],
+            },
+        )
+        assert resp.status_code == 201, resp.text
+
+    await post("1100", "3000", "1000.00")  # owner capital into the bank
+    await post("2200", "1100", "150.00")  # input VAT leaves VAT control in debit (refund due)
+
+    resp = await owner_client.get("/api/v1/reports/balance-sheet", params={"as_of": "2026-09-30"})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert Decimal(body["total_assets_zar"]) == Decimal("850.00")
+    assert Decimal(body["total_liabilities_zar"]) == Decimal("-150.00")
+    assert Decimal(body["equity_zar"]) == Decimal("1000.00")
+    assert {line["code"]: Decimal(line["balance_zar"]) for line in body["liabilities"]} == {
+        "2200": Decimal("-150.00")
+    }

@@ -1393,9 +1393,24 @@ html:has(.firstout-shell) {
    content: one wide table (min-width 36rem on phones) widened the whole column, the page
    header with it, and .firstout-main clipped the rest. Let the items shrink to the page so
    only the table container scrolls. */
-/* ponytail: scoped to pages that opt in (the sales order page). The same rule on
+/* ponytail: scoped to pages that opt in (the sales order page, reports). The same rule on
    .firstout-main .cds--stack-vertical would fix every page; do that once each page has been
    looked at on a phone. */
 .firstout-shrink-stack > * {
   min-width: 0;
+}
+
+/* Filter fields and their button on one line, wrapping on a phone: a horizontal Carbon Stack
+   is a single-row grid that never wraps (three report date pickers made it 1030px wide).
+   Same gap as Stack gap={4}. Carbon form items grow by default (flex: 1 1 auto), which pushed
+   the button to the far right; keep their own width and the button at its own height. */
+.firstout-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.firstout-filter-row > .cds--form-item {
+  flex: 0 1 auto;
 }
