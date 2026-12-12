@@ -12234,6 +12234,93 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [
+          "journals"
+        ],
+        "summary": "Update Journal",
+        "description": "Change a draft journal's date, narration and lines.",
+        "operationId": "update_journal_api_v1_journals__journal_id__patch",
+        "parameters": [
+          {
+            "name": "journal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Journal Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JournalUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "journals"
+        ],
+        "summary": "Delete Journal",
+        "description": "Delete a draft journal. Its number stays unused.",
+        "operationId": "delete_journal_api_v1_journals__journal_id__delete",
+        "parameters": [
+          {
+            "name": "journal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Journal Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/journals/{journal_id}/post": {
@@ -27977,6 +28064,42 @@
           "voided"
         ],
         "title": "JournalStatus"
+      },
+      "JournalUpdate": {
+        "properties": {
+          "entry_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Entry Date"
+          },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memo"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/JournalLineCreate"
+            },
+            "type": "array",
+            "minItems": 2,
+            "title": "Lines"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entry_date",
+          "lines"
+        ],
+        "title": "JournalUpdate",
+        "description": "A draft's date, narration and lines. Posted and voided journals cannot change."
       },
       "JsonValue": {},
       "LandingBillResponse": {

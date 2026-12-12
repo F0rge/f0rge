@@ -1,6 +1,6 @@
 "use client";
 import { Suspense, useState, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, ComboBox, InlineNotification, Select, SelectItem, Tag, TextInput } from "@carbon/react";
 import { Add, TrashCan } from "@carbon/icons-react";
@@ -9,7 +9,10 @@ import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import {
   canMutateBooks,
   createJournal,
+  deleteJournal,
   getJournal,
+  postJournal,
+  updateJournal,
   listAccountOptions,
   type AccountOption,
   type Journal,
@@ -42,7 +45,9 @@ export default function NewJournal() {
 function NewJournalContent() {
   const p = useBooksPeriod();
   const { user } = useAuth();
-  const copy = p.search.get("copy");
+  // /ledger/journals/<id> edits a draft; /ledger/journals/new starts one.
+  const id = useParams<{ id?: string }>().id;
+  const copy = id ?? p.search.get("copy");
   const allowed = canMutateBooks(user);
   const accounts = useQuery({
     queryKey: ["accounts", "options", p.identity],
@@ -64,7 +69,7 @@ function NewJournalContent() {
     enabled: allowed && !!copy,
     queryFn: () => getJournal(copy!),
   });
-  if (!allowed) return <p>You need Books access to create a journal.</p>;
+  if (!allowed) return <p>You need Books access to {id ? "edit" : "create"} a journal.</p>;
   const failed = p.error ?? accounts.error ?? original.error ?? recent.error;
   if (failed)
     return (
@@ -77,13 +82,21 @@ function NewJournalContent() {
     );
   if (!accounts.data || !p.settings || (copy && !original.data)) return <p>Loading journal…</p>;
   if (original.data && original.data.document_type !== "manual")
-    return <p>Only manual journals can be copied.</p>;
+    return <p>Only manual journals can be {id ? "edited" : "copied"}.</p>;
+  if (id && original.data?.status !== "draft")
+    return (
+      <p>
+        {original.data?.journal_number} is {original.data?.status} and can no longer be edited.{" "}
+        <a href={p.href("/ledger?view=journals&record=" + id)}>Open it in the ledger</a>
+      </p>
+    );
   return (
     <Editor
       p={p}
       accounts={accounts.data.filter((a) => !a.is_archived)}
       rate={p.settings.vat_rate}
       source={original.data}
+      draft={id ? original.data : undefined}
       recent={recent.data?.items ?? []}
       key={p.identity + copy}
     />
@@ -94,18 +107,21 @@ function Editor({
   accounts,
   rate,
   source,
+  draft,
   recent,
 }: {
   p: Period;
   accounts: AccountOption[];
   rate: string;
   source?: Journal;
+  /** The draft being edited, rather than a journal to copy. */
+  draft?: Journal;
   recent: JournalListItem[];
 }) {
   const router = useRouter(),
     client = useQueryClient();
   const { confirm, confirmation } = useActionConfirmation();
-  const [date, setDate] = useState(p.today),
+  const [date, setDate] = useState(draft?.entry_date ?? p.today),
     [memo, setMemo] = useState(source?.memo ?? "");
   const [lines, setLines] = useState<Line[]>(() =>
     source ? copiedLines(source) : [blankLine(0), blankLine(1)],
@@ -125,6 +141,24 @@ function Editor({
     !totals.valid ||
     !totals.balanced ||
     lines.some((l) => !accounts.some((a) => a.id === l.account));
+  function refresh() {
+    for (const key of [
+      "books-ledger",
+      "account-ledger",
+      "books-pre-lock",
+      "vat201-detail",
+      "recent-journals",
+      "record-workspace",
+      "journal",
+      "reports",
+    ])
+      void client.invalidateQueries({ queryKey: [key] });
+  }
+  async function discard() {
+    await deleteJournal(draft!.id);
+    refresh();
+    router.push(p.href("/ledger"));
+  }
   function patch(key: number, change: Partial<Line>) {
     setLines((current) => current.map((l) => (l.key === key ? { ...l, ...change } : l)));
   }
@@ -141,22 +175,20 @@ function Editor({
     setSaving(true);
     setError("");
     try {
-      const created = await createJournal({
-        entry_date: date,
-        memo,
-        source: "manual",
-        status,
-        lines: totals.lines,
-      });
-      for (const key of [
-        "books-ledger",
-        "books-pre-lock",
-        "vat201-detail",
-        "recent-journals",
-        "record-workspace",
-        "reports",
-      ])
-        void client.invalidateQueries({ queryKey: [key] });
+      let created: Journal;
+      if (draft) {
+        created = await updateJournal(draft.id, { entry_date: date, memo, lines: totals.lines });
+        if (status === "posted") created = await postJournal(draft.id);
+      } else {
+        created = await createJournal({
+          entry_date: date,
+          memo,
+          source: "manual",
+          status,
+          lines: totals.lines,
+        });
+      }
+      refresh();
       router.push(p.href("/ledger?record=" + created.id + "&success=" + created.id));
     } catch (err) {
       setSaving(false);
@@ -169,9 +201,13 @@ function Editor({
       {confirmation}
       <header>
         <h1 className="cds--type-productive-heading-04">
-          New journal <Tag type="blue">Draft</Tag>
+          {draft ? "Edit " + (draft.journal_number ?? "draft journal") : "New journal"}{" "}
+          <Tag type="blue">Draft</Tag>
         </h1>
-        <p>Record an entry by hand. Nothing reaches the ledger until you post it.</p>
+        <p>
+          {draft ? "Correct this draft or delete it. " : "Record an entry by hand. "}
+          Nothing reaches the ledger until you post it.
+        </p>
       </header>
       {error && (
         <InlineNotification
@@ -208,24 +244,28 @@ function Editor({
             maxLength={512}
             onChange={(e) => setMemo(e.target.value)}
           />
-          <Select
-            id="journal-start"
-            labelText="Start from"
-            value={source?.id ?? ""}
-            onChange={(e) => p.set({ copy: e.target.value || null })}
-          >
-            <SelectItem value="" text="Blank" />
-            {source && !recent.some((r) => r.id === source.id) && (
-              <SelectItem value={source.id} text={source.journal_number ?? "Copied journal"} />
-            )}
-            {recent.map((row) => (
-              <SelectItem
-                key={row.id}
-                value={row.id}
-                text={[row.journal_number, row.memo, formatDate(row.entry_date)].filter(Boolean).join(" · ")}
-              />
-            ))}
-          </Select>
+          {!draft && (
+            <Select
+              id="journal-start"
+              labelText="Start from"
+              value={source?.id ?? ""}
+              onChange={(e) => p.set({ copy: e.target.value || null })}
+            >
+              <SelectItem value="" text="Blank" />
+              {source && !recent.some((r) => r.id === source.id) && (
+                <SelectItem value={source.id} text={source.journal_number ?? "Copied journal"} />
+              )}
+              {recent.map((row) => (
+                <SelectItem
+                  key={row.id}
+                  value={row.id}
+                  text={[row.journal_number, row.memo, formatDate(row.entry_date)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                />
+              ))}
+            </Select>
+          )}
         </div>
         <div>
           <div className="journal-grid journal-head" aria-hidden="true">
@@ -346,6 +386,24 @@ function Editor({
           <Button kind="secondary" href={p.href("/ledger")}>
             Cancel
           </Button>
+          {draft && (
+            <Button
+              kind="danger--ghost"
+              disabled={saving}
+              onClick={(e) =>
+                confirm(e.currentTarget, {
+                  heading: "Delete draft " + (draft.journal_number ?? "journal") + "?",
+                  description:
+                    "The draft is removed for good. It was never posted, so the ledger does not change. Its number is not reused.",
+                  primaryText: "Delete draft",
+                  danger: true,
+                  onSubmit: discard,
+                })
+              }
+            >
+              Delete draft
+            </Button>
+          )}
           <Button kind="tertiary" disabled={disabled} onClick={() => void save("draft")}>
             Save draft
           </Button>

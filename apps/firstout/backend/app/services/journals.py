@@ -28,6 +28,7 @@ from app.schemas.journal import (
     JournalLineResponse,
     JournalListItem,
     JournalResponse,
+    JournalUpdate,
 )
 from app.schemas.page import Page, PageParams
 from app.services.chart_of_accounts import CODE_INVENTORY
@@ -177,6 +178,49 @@ class JournalService:
             )
         return await self.get_response(entry.id)
 
+    async def update(
+        self, journal_id: uuid.UUID, data: JournalUpdate, user_id: uuid.UUID
+    ) -> JournalResponse:
+        await self._require_visible(journal_id, user_id)
+        entry = await self._get_or_404(journal_id, for_update=True)
+        if entry.status != JournalStatus.DRAFT:
+            raise ValidationError("Only draft journals can be edited")
+        await assert_date_postable(self.db, data.entry_date)
+        amounts = self._validated_line_amounts(data.lines)
+        async with unit_of_work(self.db):
+            await self._require_postable_accounts({line.account_id for line, _, _ in amounts})
+            entry.entry_date = data.entry_date
+            entry.memo = data.memo
+            entry.lines.clear()
+            await self.db.flush()
+            for line, debit, credit in amounts:
+                await self.crud.add_line(
+                    JournalLine(
+                        entry_id=entry.id,
+                        account_id=line.account_id,
+                        debit_zar=debit,
+                        credit_zar=credit,
+                    )
+                )
+            await self.events.record(
+                BooksDocumentType.JOURNAL,
+                entry.id,
+                BooksEventAction.UPDATED,
+                actor_user_id=user_id,
+            )
+        self.db.expire(entry)
+        return await self.get_response(journal_id)
+
+    async def delete(self, journal_id: uuid.UUID, user_id: uuid.UUID) -> None:
+        """A draft was never posted, so it goes without a trace in the ledger. Its JE
+        number is not reused: the sequence keeps the gap."""
+        await self._require_visible(journal_id, user_id)
+        entry = await self._get_or_404(journal_id, for_update=True)
+        if entry.status != JournalStatus.DRAFT:
+            raise ValidationError("Only draft journals can be deleted")
+        async with unit_of_work(self.db):
+            await self.db.delete(entry)
+
     async def _require_postable_accounts(self, account_ids: Collection[uuid.UUID]) -> None:
         accounts = await self.account_crud.lock_posting_accounts_by_id(account_ids)
         if len(accounts) != len(account_ids):
@@ -270,7 +314,8 @@ class JournalService:
 
     async def _get_or_404(self, journal_id: uuid.UUID, *, for_update: bool = False) -> JournalEntry:
         entry = await self.crud.get_entry_by_id(journal_id, for_update=for_update)
-        if entry is None:
+        # Row-level security scopes this in production; say it here too.
+        if entry is None or entry.team_id != tenant_id_ctx.get():
             raise NotFoundError("Journal not found")
         return entry
 

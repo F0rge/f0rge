@@ -1906,6 +1906,18 @@ export function postJournal(id: string): Promise<Journal> {
   return apiFetch<Journal>(`/journals/${id}/post`, { method: "POST" });
 }
 
+/** Drafts only: replaces the date, narration and lines. */
+export function updateJournal(
+  id: string,
+  payload: Pick<CreateJournalPayload, "entry_date" | "memo" | "lines">,
+): Promise<Journal> {
+  return apiFetch<Journal>(`/journals/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+}
+
+export function deleteJournal(id: string): Promise<void> {
+  return apiFetch<void>(`/journals/${id}`, { method: "DELETE" });
+}
+
 export function voidJournal(id: string): Promise<Journal> {
   return apiFetch<Journal>(`/journals/${id}/void`, { method: "POST" });
 }

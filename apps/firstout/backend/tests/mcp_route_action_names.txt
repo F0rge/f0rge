@@ -78,6 +78,7 @@ delete_bank_import
 delete_bank_rule
 delete_bill_attachment
 delete_held_sales
+delete_journal
 delete_price_list
 delete_price_list_item
 delete_quote
@@ -243,6 +244,7 @@ update_category
 update_customer
 update_document_template
 update_invoice
+update_journal
 update_location
 update_location_bin
 update_material

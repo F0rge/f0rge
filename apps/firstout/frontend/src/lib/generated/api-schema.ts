@@ -3374,10 +3374,18 @@ export interface paths {
         get: operations["get_journal_api_v1_journals__journal_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Journal
+         * @description Delete a draft journal. Its number stays unused.
+         */
+        delete: operations["delete_journal_api_v1_journals__journal_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Journal
+         * @description Change a draft journal's date, narration and lines.
+         */
+        patch: operations["update_journal_api_v1_journals__journal_id__patch"];
         trace?: never;
     };
     "/api/v1/journals/{journal_id}/post": {
@@ -8858,6 +8866,21 @@ export interface components {
          * @enum {string}
          */
         JournalStatus: "draft" | "posted" | "voided";
+        /**
+         * JournalUpdate
+         * @description A draft's date, narration and lines. Posted and voided journals cannot change.
+         */
+        JournalUpdate: {
+            /**
+             * Entry Date
+             * Format: date
+             */
+            entry_date: string;
+            /** Memo */
+            memo?: string | null;
+            /** Lines */
+            lines: components["schemas"]["JournalLineCreate"][];
+        };
         JsonValue: unknown;
         /** LandingBillResponse */
         LandingBillResponse: {
@@ -23475,6 +23498,70 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_journal_api_v1_journals__journal_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                journal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_journal_api_v1_journals__journal_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                journal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JournalUpdate"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

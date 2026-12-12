@@ -24,6 +24,14 @@ class JournalCreate(BaseModel):
     lines: list[JournalLineCreate] = Field(min_length=2)
 
 
+class JournalUpdate(BaseModel):
+    """A draft's date, narration and lines. Posted and voided journals cannot change."""
+
+    entry_date: datetime.date
+    memo: Optional[str] = Field(default=None, max_length=512)
+    lines: list[JournalLineCreate] = Field(min_length=2)
+
+
 class JournalLineResponse(BaseModel):
     id: uuid.UUID
     account_id: uuid.UUID

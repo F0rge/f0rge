@@ -153,6 +153,11 @@ const JournalsTable = createWorkspaceTable<JournalListItem, JournalsContext>({
             View
           </Button>
           {canMutate && entry.status === "draft" ? (
+            <Button kind="ghost" size="sm" href={"/ledger/journals/" + entry.id}>
+              Edit
+            </Button>
+          ) : null}
+          {canMutate && entry.status === "draft" ? (
             <Button
               kind="ghost"
               size="sm"

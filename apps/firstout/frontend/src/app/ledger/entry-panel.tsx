@@ -188,6 +188,11 @@ function Entry({
       {manual && canMutateBooks(user) && (
         <div className="book-row">
           {e.status === "draft" && <Button onClick={(ev) => post(e, ev.currentTarget)}>Post journal</Button>}
+          {e.status === "draft" && (
+            <Button kind="tertiary" href={p.href("/ledger/journals/" + e.id)}>
+              Edit draft
+            </Button>
+          )}
           {e.status === "posted" && !e.reverses_id && (
             <Button kind="danger--tertiary" onClick={() => reverse(e)}>
               Reverse…
