@@ -50,6 +50,9 @@ class JournalService:
             total=total,
         )
 
+    async def list_by_ids(self, journal_ids: list[uuid.UUID]) -> list[JournalListItem]:
+        return [self._to_list_item(row) for row in await self.crud.list_by_ids(journal_ids)]
+
     async def get(self, journal_id: uuid.UUID) -> JournalResponse:
         return self._to_response(await self._get_or_404(journal_id))
 

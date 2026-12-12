@@ -5,6 +5,7 @@ from __future__ import annotations
 from tests.conftest import authenticate_as
 
 import datetime
+import uuid
 
 from httpx import AsyncClient
 
@@ -19,6 +20,7 @@ def test_as_utc_sorts_mixed_naive_and_aware() -> None:
     aware = datetime.datetime(2026, 9, 2, 12, 0, 0, tzinfo=datetime.timezone.utc)
     items = [
         AuditEventItem(
+            id=uuid.uuid4(),
             at=_as_utc(naive),
             source="books",
             actor="a",
@@ -26,6 +28,7 @@ def test_as_utc_sorts_mixed_naive_and_aware() -> None:
             href="/invoices/x",
         ),
         AuditEventItem(
+            id=uuid.uuid4(),
             at=_as_utc(aware),
             source="cost",
             actor="b",

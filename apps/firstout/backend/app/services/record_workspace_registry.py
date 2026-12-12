@@ -5,10 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.models.account import Account
-from app.models.bill import Bill
+from app.models.bill import Bill, BillLine
+from app.models.books_event import BooksEvent
+from app.models.credit_note import CreditNote
 from app.models.customer import Customer
 from app.models.delivery import Delivery
+from app.models.journal import JournalEntry
+from app.models.layby import Layby
 from app.models.location import Location
+from app.models.location_bin import BinStock
 from app.models.payment import Payment
 from app.models.pick import Pick
 from app.models.price_list import PriceList
@@ -17,17 +22,24 @@ from app.models.purchase_order import PurchaseOrder
 from app.models.quote import Quote
 from app.models.repeating_invoice import RepeatingInvoice
 from app.models.role import Role
+from app.models.sales_order import SalesOrder
+from app.models.sku_supplier_price import SkuSupplierPrice
+from app.models.stock_return import StockReturn
 from app.models.supplier import Supplier
-from app.models.tax_invoice import TaxInvoice
+from app.models.tax_invoice import InvoiceLine, TaxInvoice
 from app.models.transfer import Transfer
 from app.models.user import User
 from app.models.sku import Sku
 from app.permissions import (
+    BOOKS_JOURNALS,
     BOOKS_MUTATE,
     CATALOGUE_MUTATE,
     SALES_CUSTOMERS,
     SALES_DELIVERIES,
+    SALES_LAYBYS,
+    SALES_ORDERS,
     SALES_QUOTES,
+    SALES_RETURNS,
     STOCK_RECEIVE,
     STOCK_TRANSFER,
     USERS_MANAGE,
@@ -387,5 +399,229 @@ DEFINITIONS = {
         frozenset(),
         STOCK_RECEIVE,
         archive_field="is_received",
+    ),
+    # Read-only document lists, like the warehouse pages above: their GET endpoints only need a
+    # signed-in member of the business, and every action keeps its own per-record endpoint.
+    # None has an archive lifecycle (imported history is the ``is_archive`` filter, not a toggle).
+    "sales-orders": WorkspaceDefinition(
+        SalesOrder,
+        {
+            **COMMON,
+            "so_number": "text",
+            "customer_id": "text",
+            "customer_name": "text",
+            "location_id": "text",
+            "location_name": "text",
+            "status": "text",
+            "total_inc_vat": "number",
+            "amount_paid": "number",
+            "balance": "number",
+            "hold_stock": "boolean",
+            "awaiting_stock": "boolean",
+            "is_archive": "boolean",
+        },
+        frozenset(),
+        frozenset(),
+        SALES_ORDERS,
+        archive_field="",
+    ),
+    "laybys": WorkspaceDefinition(
+        Layby,
+        {
+            **COMMON,
+            "layby_number": "text",
+            "customer_id": "text",
+            "customer_name": "text",
+            "location_id": "text",
+            "location_name": "text",
+            "status": "text",
+            "due_date": "date",
+            "total_inc_vat": "number",
+            "amount_paid": "number",
+            "balance": "number",
+            "hold_stock": "boolean",
+        },
+        frozenset(),
+        frozenset(),
+        SALES_LAYBYS,
+        archive_field="",
+    ),
+    "returns": WorkspaceDefinition(
+        StockReturn,
+        {
+            **COMMON,
+            "return_number": "text",
+            "invoice_id": "text",
+            "invoice_number": "text",
+            "location_id": "text",
+            "location_name": "text",
+            "reason": "text",
+            "disposition": "text",
+            "status": "text",
+        },
+        frozenset(),
+        frozenset(),
+        SALES_RETURNS,
+        archive_field="",
+    ),
+    "credit-notes": WorkspaceDefinition(
+        CreditNote,
+        {
+            **COMMON,
+            "credit_note_number": "text",
+            "invoice_id": "text",
+            "invoice_number": "text",
+            "reason": "text",
+            "issue_date": "date",
+            "subtotal_ex_vat": "number",
+            "vat_amount": "number",
+            "total_inc_vat": "number",
+        },
+        frozenset(),
+        frozenset(),
+        BOOKS_MUTATE,
+        archive_field="",
+    ),
+    # Every purchase order, imported history included: the Purchase orders page.
+    "purchase-orders": WorkspaceDefinition(
+        PurchaseOrder,
+        {
+            **COMMON,
+            "po_number": "text",
+            "supplier_id": "text",
+            "supplier_name": "text",
+            "supplier_ref": "text",
+            "status": "text",
+            "line_count": "number",
+            # "Needs SKUs" is needs_sku_count > 0.
+            "needs_sku_count": "number",
+            "is_archive": "boolean",
+            "ordered_at": "date",
+            "on_water_at": "date",
+            "landed_at": "date",
+            "received_at": "date",
+            "received_location_id": "text",
+        },
+        frozenset(),
+        frozenset(),
+        CATALOGUE_MUTATE,
+        archive_field="",
+    ),
+    "journals": WorkspaceDefinition(
+        JournalEntry,
+        {
+            "created_at": "date",
+            "entry_date": "date",
+            "journal_number": "text",
+            "memo": "text",
+            "source": "text",
+            "status": "text",
+            "document_type": "text",
+            "debit_total_zar": "number",
+            "credit_total_zar": "number",
+        },
+        frozenset(),
+        frozenset(),
+        BOOKS_JOURNALS,
+        archive_field="",
+    ),
+    # Reports: RecordWorkspaceService.query reads every row from the list endpoint's own service
+    # (record_workspace.REPORTS), with that endpoint's per-viewer visibility and cost masking.
+    # ``model`` is only the main table read.
+    "audit-events": WorkspaceDefinition(
+        BooksEvent,
+        {
+            "at": "date",
+            "source": "text",
+            "origin": "text",
+            "actor": "text",
+            "summary": "text",
+            "href": "text",
+            "record_id": "text",
+            "operation_id": "text",
+        },
+        frozenset(),
+        frozenset(),
+        USERS_MANAGE,
+        archive_field="",
+    ),
+    "stock-by-bin": WorkspaceDefinition(
+        BinStock,
+        {
+            "location_id": "text",
+            "location_name": "text",
+            "bin_code": "text",
+            "sku_id": "text",
+            "our_ref": "text",
+            "sku_name": "text",
+            "on_hand": "number",
+            # The SKU's own archive flag, shown as a tag; not a lifecycle.
+            "is_archived": "boolean",
+        },
+        frozenset(),
+        frozenset(),
+        STOCK_RECEIVE,
+        archive_field="",
+    ),
+    "sales-history": WorkspaceDefinition(
+        InvoiceLine,
+        {
+            "kind": "text",
+            "document_number": "text",
+            "issue_date": "date",
+            "customer_id": "text",
+            "customer_name": "text",
+            "sku_id": "text",
+            "our_ref": "text",
+            "description": "text",
+            "qty": "number",
+            "ex_vat": "number",
+            "vat_amount": "number",
+            "inc_vat": "number",
+        },
+        frozenset(),
+        frozenset(),
+        BOOKS_MUTATE,
+        archive_field="",
+    ),
+    "purchase-history": WorkspaceDefinition(
+        BillLine,
+        {
+            "bill_number": "text",
+            "issue_date": "date",
+            "supplier_id": "text",
+            "supplier_name": "text",
+            "description": "text",
+            "qty": "number",
+            "currency": "text",
+            # Null without stock.cost.view, so filters and sorts see no more than the column.
+            "unit_amount": "number",
+            "amount_foreign": "number",
+            "bill_amount_zar": "number",
+            "fx_rate_known": "boolean",
+        },
+        frozenset(),
+        frozenset(),
+        BOOKS_MUTATE,
+        archive_field="",
+    ),
+    "supplier-prices": WorkspaceDefinition(
+        SkuSupplierPrice,
+        {
+            "supplier_id": "text",
+            "supplier_name": "text",
+            "sku_id": "text",
+            "our_ref": "text",
+            "sku_name": "text",
+            "supplier_sku": "text",
+            "currency": "text",
+            # Null without stock.cost.view.
+            "latest_price": "number",
+            "fixed_price": "number",
+        },
+        frozenset(),
+        frozenset(),
+        CATALOGUE_MUTATE,
+        archive_field="",
     ),
 }

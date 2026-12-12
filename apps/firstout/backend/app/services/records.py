@@ -46,7 +46,11 @@ class RecordsService:
     async def _can_view_cost(self, user_id: uuid.UUID) -> bool:
         return await PermissionService(self.db).has_permission(user_id, STOCK_COST_VIEW)
 
-    async def _page(self, stmt: Select, params: PageParams) -> tuple[list, int]:
+    async def _page(self, stmt: Select, params: Optional[PageParams]) -> tuple[list, int]:
+        if params is None:
+            # Every row, for the record workspace, which searches, sorts and pages them itself.
+            rows = (await self.db.execute(stmt)).all()
+            return list(rows), len(rows)
         total = await self.db.scalar(select(func.count()).select_from(stmt.subquery()))
         rows = (await self.db.execute(stmt.limit(params.limit).offset(params.offset))).all()
         return list(rows), int(total or 0)
@@ -90,21 +94,27 @@ class RecordsService:
     async def supplier_prices(
         self,
         user_id: uuid.UUID,
-        params: PageParams,
+        params: Optional[PageParams],
         supplier_id: Optional[uuid.UUID] = None,
         sku_id: Optional[uuid.UUID] = None,
     ) -> Page[SupplierPriceRow]:
+        team_id = current_tenant_id()
         stmt = (
             select(SkuSupplierPrice, Supplier, Sku)
             .join(Supplier, Supplier.id == SkuSupplierPrice.supplier_id)
             .join(Sku, Sku.id == SkuSupplierPrice.sku_id)
+            .where(
+                SkuSupplierPrice.team_id == team_id,
+                Supplier.team_id == team_id,
+                Sku.team_id == team_id,
+            )
             .order_by(Supplier.name, Sku.our_ref)
         )
         if supplier_id is not None:
             stmt = stmt.where(SkuSupplierPrice.supplier_id == supplier_id)
         if sku_id is not None:
             stmt = stmt.where(SkuSupplierPrice.sku_id == sku_id)
-        if params.q:
+        if params is not None and params.q:
             pattern = _like(params.q)
             stmt = stmt.where(
                 or_(
@@ -135,7 +145,7 @@ class RecordsService:
 
     async def sales_history(
         self,
-        params: PageParams,
+        params: Optional[PageParams],
         customer_id: Optional[uuid.UUID] = None,
         sku_id: Optional[uuid.UUID] = None,
         date_from: Optional[datetime.date] = None,
@@ -144,6 +154,7 @@ class RecordsService:
         team_id = current_tenant_id()
         invoices = (
             select(
+                InvoiceLine.id.label("id"),
                 literal("invoice").label("kind"),
                 TaxInvoice.id.label("document_id"),
                 TaxInvoice.invoice_number.label("document_number"),
@@ -165,6 +176,7 @@ class RecordsService:
         )
         credits = (
             select(
+                ArchiveCreditNoteLine.id,
                 literal("credit_note").label("kind"),
                 ArchiveCreditNote.id,
                 ArchiveCreditNote.document_number,
@@ -199,7 +211,7 @@ class RecordsService:
             stmt = stmt.where(lines.c.issue_date >= date_from)
         if date_to is not None:
             stmt = stmt.where(lines.c.issue_date <= date_to)
-        if params.q:
+        if params is not None and params.q:
             pattern = _like(params.q)
             stmt = stmt.where(
                 or_(
@@ -215,16 +227,22 @@ class RecordsService:
     async def purchase_history(
         self,
         user_id: uuid.UUID,
-        params: PageParams,
+        params: Optional[PageParams],
         supplier_id: Optional[uuid.UUID] = None,
         date_from: Optional[datetime.date] = None,
         date_to: Optional[datetime.date] = None,
     ) -> Page[PurchaseHistoryRow]:
+        team_id = current_tenant_id()
         stmt = (
             select(Bill, BillLine, Supplier)
             .join(BillLine, BillLine.bill_id == Bill.id)
             .join(Supplier, Supplier.id == Bill.supplier_id)
-            .where(Bill.is_archive.is_(True))
+            .where(
+                Bill.is_archive.is_(True),
+                Bill.team_id == team_id,
+                BillLine.team_id == team_id,
+                Supplier.team_id == team_id,
+            )
             .order_by(Bill.issue_date.desc(), Bill.bill_number, BillLine.sort_order)
         )
         if supplier_id is not None:
@@ -233,7 +251,7 @@ class RecordsService:
             stmt = stmt.where(Bill.issue_date >= date_from)
         if date_to is not None:
             stmt = stmt.where(Bill.issue_date <= date_to)
-        if params.q:
+        if params is not None and params.q:
             pattern = _like(params.q)
             stmt = stmt.where(
                 or_(
@@ -247,6 +265,7 @@ class RecordsService:
         rows, total = await self._page(stmt, params)
         items = [
             PurchaseHistoryRow(
+                id=line.id,
                 bill_id=bill.id,
                 bill_number=bill_display_number(bill),
                 issue_date=bill.issue_date,
@@ -269,7 +288,7 @@ class RecordsService:
 
     async def stock_by_bin(
         self,
-        params: PageParams,
+        params: Optional[PageParams],
         location_id: Optional[uuid.UUID] = None,
         *,
         sku_id: Optional[uuid.UUID] = None,
@@ -277,6 +296,7 @@ class RecordsService:
         team_id = current_tenant_id()
         stmt = (
             select(
+                BinStock.id.label("id"),
                 Location.id.label("location_id"),
                 Location.name.label("location_name"),
                 LocationBin.id.label("bin_id"),
@@ -303,7 +323,7 @@ class RecordsService:
             stmt = stmt.where(Location.id == location_id)
         if sku_id is not None:
             stmt = stmt.where(Sku.id == sku_id)
-        if params.q:
+        if params is not None and params.q:
             pattern = _like(params.q)
             stmt = stmt.where(or_(Sku.our_ref.ilike(pattern), Sku.name.ilike(pattern)))
         rows, total = await self._page(stmt, params)

@@ -109,6 +109,13 @@ class SalesOrderCRUD(BaseCRUD):
         result = await self.db.execute(stmt)
         return list(result.scalars().unique().all()), total
 
+    async def list_by_ids(self, sales_order_ids: list[uuid.UUID]) -> list[SalesOrder]:
+        """Loaded for list items, like ``list_page``."""
+        result = await self.db.execute(
+            select(SalesOrder).options(*self._options()).where(SalesOrder.id.in_(sales_order_ids))
+        )
+        return list(result.scalars().unique().all())
+
     async def get_next_so_number(self) -> str:
         from app.services.document_numbering import DocumentNumberingService
 

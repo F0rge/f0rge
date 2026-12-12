@@ -101,6 +101,9 @@ class SalesOrdersService:
         )
         return Page(items=[self._to_list_item(row) for row in rows], total=total)
 
+    async def list_by_ids(self, sales_order_ids: list[uuid.UUID]) -> list[SalesOrderListItem]:
+        return [self._to_list_item(row) for row in await self.crud.list_by_ids(sales_order_ids)]
+
     async def get(
         self,
         sales_order_id: uuid.UUID,

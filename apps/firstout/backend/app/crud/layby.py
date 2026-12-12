@@ -102,6 +102,19 @@ class LaybyCRUD(BaseCRUD):
         result = await self.db.execute(stmt)
         return list(result.scalars().unique().all()), total
 
+    async def list_by_ids(self, layby_ids: list[uuid.UUID]) -> list[Layby]:
+        """Loaded for list items, like ``list_page``."""
+        result = await self.db.execute(
+            select(Layby)
+            .options(
+                selectinload(Layby.customer),
+                selectinload(Layby.location),
+                selectinload(Layby.lines).selectinload(LaybyLine.sku),
+            )
+            .where(Layby.id.in_(layby_ids))
+        )
+        return list(result.scalars().unique().all())
+
     async def get_next_layby_number(self) -> str:
         from app.services.document_numbering import DocumentNumberingService
 

@@ -94,6 +94,15 @@ class StockReturnCRUD(BaseCRUD):
         result = await self.db.execute(stmt)
         return list(result.scalars().unique().all()), total
 
+    async def list_by_ids(self, return_ids: list[uuid.UUID]) -> list[StockReturn]:
+        """Loaded for list items, like ``list_page``."""
+        result = await self.db.execute(
+            select(StockReturn)
+            .options(selectinload(StockReturn.invoice), selectinload(StockReturn.location))
+            .where(StockReturn.id.in_(return_ids))
+        )
+        return list(result.scalars().all())
+
     async def get_active_by_invoice_id(self, invoice_id: uuid.UUID) -> Optional[StockReturn]:
         return (
             await self.db.execute(

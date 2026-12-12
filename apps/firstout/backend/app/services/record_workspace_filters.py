@@ -60,7 +60,8 @@ def archived(row: WorkspaceRecord, field: str) -> bool:
     return not value if field == "is_active" else value
 
 
-# In order: a delivery is labelled by its own number before the invoice number it also carries.
+# In order: a delivery, return or credit note is labelled by its own number before the invoice
+# number it also carries, and a quote by its number before its sales order's.
 LABEL_FIELDS = (
     "name",
     "display_name",
@@ -68,8 +69,13 @@ LABEL_FIELDS = (
     "transfer_number",
     "po_number",
     "number",
+    "return_number",
+    "credit_note_number",
+    "journal_number",
     "invoice_number",
     "quote_number",
+    "so_number",
+    "layby_number",
     "bill_number",
     "email",
 )

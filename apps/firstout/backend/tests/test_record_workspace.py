@@ -281,6 +281,17 @@ async def test_query_rejects_unapproved_fields_and_operators(owner_client, body)
         "picks",
         "deliveries",
         "inbound-orders",
+        "purchase-orders",
+        "sales-orders",
+        "laybys",
+        "returns",
+        "credit-notes",
+        "journals",
+        "audit-events",
+        "stock-by-bin",
+        "sales-history",
+        "purchase-history",
+        "supplier-prices",
     ],
 )
 async def test_every_workspace_resource_has_a_scoped_query(owner_client, resource):

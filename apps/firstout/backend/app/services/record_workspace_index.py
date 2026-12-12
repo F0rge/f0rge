@@ -29,8 +29,10 @@ from app.crud.user import require_directory_tenant
 from app.models.account import Account
 from app.models.bill import Bill, BillAttachment
 from app.models.catalogue_list import Material, SkuCategory, SkuMaterial
+from app.models.credit_note import CreditNote
 from app.models.customer import Customer
 from app.models.delivery import Delivery, DeliveryStatus
+from app.models.journal import JournalEntry, JournalLine
 from app.models.layby import Layby
 from app.models.location import Location
 from app.models.membership import Membership
@@ -46,6 +48,7 @@ from app.models.sales_order import SalesOrder
 from app.models.sales_staff import SalesStaff
 from app.models.sku import Sku
 from app.models.sku_bom_line import SkuBomLine
+from app.models.stock_return import StockReturn
 from app.models.supplier import Supplier
 from app.models.tax_invoice import TaxInvoice
 from app.models.transfer import Transfer, TransferLine, TransferStatus
@@ -206,6 +209,26 @@ async def _fill_pick_statuses(db: AsyncSession, rows: list[SimpleNamespace]) -> 
 
 
 _from_location, _to_location = aliased(Location), aliased(Location)
+_purchase_orders = _columns(
+    PurchaseOrder,
+    *("po_number", "supplier_id", "supplier_ref", "ordered_at", "on_water_at"),
+    *("landed_at", "received_at", "received_location_id", "is_archive"),
+    status=type_coerce(PurchaseOrder.status, String),
+    supplier_name=Supplier.name,
+    line_count=_total(func.count(), PoLine.po_id == PurchaseOrder.id),
+    needs_sku_count=_total(
+        func.count(), and_(PoLine.po_id == PurchaseOrder.id, PoLine.sku_id.is_(None))
+    ),
+    is_received=PurchaseOrder.status == PurchaseOrderStatus.RECEIVED,
+)
+
+
+def _customer_and_location(model) -> Callable[[Select], Select]:
+    return lambda statement: statement.outerjoin(
+        Customer, Customer.id == model.customer_id
+    ).outerjoin(Location, Location.id == model.location_id)
+
+
 _invoice_customer, _layby_customer, _order_customer = (aliased(Customer) for _ in range(3))
 # BillService._legacy_attachment: a file only the previous release's column points to.
 # Match Python str.strip(), including tabs/newlines in previous-release keys.
@@ -503,18 +526,72 @@ INDEXES: dict[str, LightIndex] = {
         ),
     ),
     "inbound-orders": LightIndex(
-        _columns(
-            PurchaseOrder,
-            *("po_number", "supplier_id", "supplier_ref", "ordered_at", "on_water_at"),
-            *("landed_at", "received_at", "received_location_id"),
-            status=type_coerce(PurchaseOrder.status, String),
-            supplier_name=Supplier.name,
-            line_count=_total(func.count(), PoLine.po_id == PurchaseOrder.id),
-            is_received=PurchaseOrder.status == PurchaseOrderStatus.RECEIVED,
-        ),
+        _purchase_orders,
         # On the water, landed or received, without imported history: the Receive page.
         lambda statement: statement.outerjoin(
             Supplier, Supplier.id == PurchaseOrder.supplier_id
         ).where(PurchaseOrder.status.in_(INBOUND_STATUSES), PurchaseOrder.is_archive.is_(False)),
+    ),
+    "purchase-orders": LightIndex(
+        _purchase_orders,
+        lambda statement: statement.outerjoin(Supplier, Supplier.id == PurchaseOrder.supplier_id),
+    ),
+    "sales-orders": LightIndex(
+        _columns(
+            SalesOrder,
+            *("so_number", "customer_id", "location_id", "status", "total_inc_vat"),
+            *("amount_paid", "hold_stock", "awaiting_stock", "is_archive"),
+            customer_name=Customer.name,
+            location_name=Location.name,
+            balance=SalesOrder.total_inc_vat - SalesOrder.amount_paid,
+        ),
+        _customer_and_location(SalesOrder),
+    ),
+    "laybys": LightIndex(
+        _columns(
+            Layby,
+            *("layby_number", "customer_id", "location_id", "status", "due_date"),
+            *("total_inc_vat", "amount_paid", "hold_stock"),
+            customer_name=Customer.name,
+            location_name=Location.name,
+            balance=Layby.total_inc_vat - Layby.amount_paid,
+        ),
+        _customer_and_location(Layby),
+    ),
+    "returns": LightIndex(
+        _columns(
+            StockReturn,
+            *("return_number", "invoice_id", "location_id", "reason", "disposition", "status"),
+            invoice_number=TaxInvoice.invoice_number,
+            location_name=Location.name,
+        ),
+        lambda statement: statement.outerjoin(
+            TaxInvoice, TaxInvoice.id == StockReturn.invoice_id
+        ).outerjoin(Location, Location.id == StockReturn.location_id),
+    ),
+    "credit-notes": LightIndex(
+        _columns(
+            CreditNote,
+            *("credit_note_number", "invoice_id", "reason", "issue_date", "subtotal_ex_vat"),
+            *("vat_amount", "total_inc_vat"),
+            invoice_number=TaxInvoice.invoice_number,
+        ),
+        lambda statement: statement.outerjoin(TaxInvoice, TaxInvoice.id == CreditNote.invoice_id),
+    ),
+    # Journal entries have no updated_at.
+    "journals": LightIndex(
+        {
+            **{
+                name: getattr(JournalEntry, name)
+                for name in ("id", "created_at", "entry_date", "journal_number", "memo")
+                + ("source", "status", "document_type")
+            },
+            "debit_total_zar": _total(
+                func.sum(JournalLine.debit_zar), JournalLine.entry_id == JournalEntry.id
+            ),
+            "credit_total_zar": _total(
+                func.sum(JournalLine.credit_zar), JournalLine.entry_id == JournalEntry.id
+            ),
+        }
     ),
 }
