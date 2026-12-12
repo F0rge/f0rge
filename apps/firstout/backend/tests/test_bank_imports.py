@@ -492,3 +492,25 @@ async def test_payment_candidate_cannot_reuse_a_legacy_journal_match(
     assert (
         await owner_client.post(f"{path}/match", json={"payment_id": payment_id})
     ).status_code == 400
+
+
+async def test_csv_import_reads_decimal_comma_and_reports_invalid_row(
+    owner_client: AsyncClient,
+) -> None:
+    valid = 'Date,Description,Amount\n2026-09-04,Deposit,"1 000,50"\n'
+    for invalid in ['2026-09-05,Deposit,"1,00,50"\n', "2026-09-05,Deposit,1000,50\n"]:
+        response = await owner_client.post(
+            "/api/v1/bank-imports",
+            files={"file": ("bank.csv", (valid + invalid).encode(), "text/csv")},
+        )
+        assert response.status_code == 400
+        assert response.json()["detail"].startswith("Row 3:")
+        assert "50" in response.json()["detail"]
+    assert (await owner_client.get("/api/v1/bank-imports")).json() == []
+
+    response = await owner_client.post(
+        "/api/v1/bank-imports",
+        files={"file": ("bank.csv", valid.encode(), "text/csv")},
+    )
+    assert response.status_code == 201
+    assert response.json()["lines"][0]["amount_zar"] == "1000.50"
