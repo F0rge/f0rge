@@ -8,11 +8,13 @@ export const STATUS_KINDS = [
   { value: "matched", label: "Matched" },
   { value: "suggested", label: "Suggested" },
   { value: "unmatched", label: "Unmatched" },
+  { value: "excluded", label: "Excluded" },
 ] as const;
 
 /** The Status quick filter: what `lineStatus` says, without the numbers. */
 export function lineStatusKind(line: BankImportLine): (typeof STATUS_KINDS)[number]["value"] {
   if (isLineMatched(line)) return "matched";
+  if (line.excluded_at) return "excluded";
   return line.suggested_payment_number || line.suggested_rule_pattern ? "suggested" : "unmatched";
 }
 
@@ -24,6 +26,7 @@ export function lineStatus(line: BankImportLine): string {
     const number = line.matched_journal_number;
     return number ? `Matched ${number}` : "Matched journal";
   }
+  if (line.excluded_at) return "Excluded";
   if (line.suggested_payment_number) {
     return `Suggested ${line.suggested_payment_number}`;
   }

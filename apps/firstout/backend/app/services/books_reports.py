@@ -249,8 +249,11 @@ class BooksReports:
             )
         ).all()
         d = BankImportLine.transaction_date
+        # An excluded line is dealt with: it must not hold back "matched through".
         unmatched = and_(
-            BankImportLine.matched_journal_id.is_(None), BankImportLine.matched_payment_id.is_(None)
+            BankImportLine.matched_journal_id.is_(None),
+            BankImportLine.matched_payment_id.is_(None),
+            BankImportLine.excluded_at.is_(None),
         )
         lines = (
             select(

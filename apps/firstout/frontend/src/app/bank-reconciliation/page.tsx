@@ -22,6 +22,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   applyRule,
   canMutateBooks,
+  deleteBankImport,
   formatZarAmount,
   getBankImport,
   listAccountOptions,
@@ -34,6 +35,7 @@ import {
   matchBankLine,
   previewAutoMatch,
   recodeLine,
+  setBankLineExclusion,
   splitBankLine,
   uploadBankImport,
   type AccountOption,
@@ -70,6 +72,8 @@ function LineActions({
   onSplit,
   onApply,
   onRecode,
+  onToggleExclusion,
+  changingExclusion,
 }: {
   line: BankImportLine;
   canMutate: boolean;
@@ -79,11 +83,13 @@ function LineActions({
   onSplit: () => void;
   onApply: () => void;
   onRecode: () => void;
+  onToggleExclusion: (launcher: HTMLElement) => void;
+  changingExclusion: boolean;
 }) {
   if (!canMutate) {
     return null;
   }
-  const unmatched = !isLineMatched(line);
+  const unmatched = !isLineMatched(line) && !line.excluded_at;
   const paymentNumber = line.suggested_payment_exact ? line.suggested_payment_number : null;
   const suggestion = exactDocumentSuggestion(line);
   return (
@@ -118,6 +124,17 @@ function LineActions({
           Recode
         </Button>
       ) : null}
+      {!isLineMatched(line) ? (
+        <Button
+          kind="ghost"
+          size="sm"
+          title={line.excluded_at ? undefined : "Not a transaction of this account"}
+          disabled={changingExclusion}
+          onClick={(event) => onToggleExclusion(event.currentTarget)}
+        >
+          {line.excluded_at ? "Restore line" : "Exclude line"}
+        </Button>
+      ) : null}
     </Stack>
   );
 }
@@ -125,11 +142,13 @@ function LineActions({
 interface LineActionsContext {
   canMutate: boolean;
   matchingDocumentIds: ReadonlySet<string>;
+  changingExclusionId: string | null;
   onMatch: (line: BankImportLine) => void;
   onMatchDocument: (launcher: HTMLElement, line: BankImportLine) => void;
   onSplit: (line: BankImportLine) => void;
   onApply: (line: BankImportLine) => void;
   onRecode: (line: BankImportLine) => void;
+  onToggleExclusion: (launcher: HTMLElement, line: BankImportLine) => void;
 }
 
 const LINE_FIELDS: WorkspaceField[] = [
@@ -160,6 +179,8 @@ function renderLineActions(line: BankImportLine, context: LineActionsContext) {
       onSplit={() => context.onSplit(line)}
       onApply={() => context.onApply(line)}
       onRecode={() => context.onRecode(line)}
+      changingExclusion={context.changingExclusionId === line.id}
+      onToggleExclusion={(launcher) => context.onToggleExclusion(launcher, line)}
     />
   );
 }
@@ -226,6 +247,7 @@ export default function BankReconciliationPage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [files, setFiles] = useState<File[]>([]);
+  const [changingExclusionId, setChangingExclusionId] = useState<string | null>(null);
   const [matchLine, setMatchLine] = useState<BankImportLine | null>(null);
   const [matchCandidates, setMatchCandidates] = useState<BankMatchCandidates | null>(null);
   const [candidateError, setCandidateError] = useState<string | null>(null);
@@ -461,6 +483,43 @@ export default function BankReconciliationPage() {
       setSelectedImport(detail);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load import.");
+    }
+  }
+
+  function confirmDeleteImport(launcher: HTMLElement, entry: BankImport) {
+    confirm(launcher, {
+      heading: "Delete bank import?",
+      description: `Delete ${entry.filename} and its ${entry.line_count} bank lines from this account?`,
+      primaryText: "Delete import",
+      danger: true,
+      onSubmit: async () => {
+        await deleteBankImport(entry.id);
+        setSelectedImport(null);
+        setSuccess("Bank import deleted.");
+        await loadLists();
+        requestAnimationFrame(() => document.getElementById("bank-account-select")?.focus());
+      },
+    });
+  }
+
+  async function handleToggleExclusion(launcher: HTMLElement, line: BankImportLine) {
+    if (changingExclusionId) return;
+    const exclude = !line.excluded_at;
+    setChangingExclusionId(line.id);
+    setError(null);
+    setSuccess(null);
+    try {
+      await setBankLineExclusion(line.import_id, line.id, exclude);
+      setSuccess(exclude ? "Line excluded. Not a transaction of this account." : "Line restored.");
+      await refreshAfterMutation(selectedImport?.id ?? null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update line.");
+    } finally {
+      setChangingExclusionId(null);
+      requestAnimationFrame(() => {
+        const target = launcher.isConnected ? launcher : document.getElementById("import-select");
+        target?.focus();
+      });
     }
   }
 
@@ -701,11 +760,13 @@ export default function BankReconciliationPage() {
   const lineActions: LineActionsContext = {
     canMutate,
     matchingDocumentIds,
+    changingExclusionId,
     onMatch: openMatchModal,
     onMatchDocument: confirmMatchDocument,
     onSplit: openSplitModal,
     onApply: (line) => void openApplyModal(line),
     onRecode: (line) => void openRecodeModal(line),
+    onToggleExclusion: (launcher, line) => void handleToggleExclusion(launcher, line),
   };
 
   return (
@@ -842,20 +903,31 @@ export default function BankReconciliationPage() {
           lowContrast
         />
       ) : (
-        <Select
-          id="import-select"
-          labelText="Import"
-          value={selectedImport?.id ?? ""}
-          onChange={(event) => void handleSelectImport(event.target.value)}
-        >
-          {filteredImports.map((entry) => (
-            <SelectItem
-              key={entry.id}
-              value={entry.id}
-              text={`${entry.filename} (${entry.matched_count}/${entry.line_count} matched)`}
-            />
-          ))}
-        </Select>
+        <Stack gap={3}>
+          <Select
+            id="import-select"
+            labelText="Import"
+            value={selectedImport?.id ?? ""}
+            onChange={(event) => void handleSelectImport(event.target.value)}
+          >
+            {filteredImports.map((entry) => (
+              <SelectItem
+                key={entry.id}
+                value={entry.id}
+                text={`${entry.filename} (${entry.matched_count}/${entry.line_count} matched${entry.excluded_count ? `, ${entry.excluded_count} excluded` : ""})`}
+              />
+            ))}
+          </Select>
+          {canMutate && selectedImport?.account_id === accountId ? (
+            <Button
+              kind="danger--tertiary"
+              size="sm"
+              onClick={(event) => confirmDeleteImport(event.currentTarget, selectedImport)}
+            >
+              Delete import
+            </Button>
+          ) : null}
+        </Stack>
       )}
 
       {selectedImport || loading ? (

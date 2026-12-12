@@ -562,3 +562,91 @@ async def test_duplicate_rows_in_one_file_preserve_multiplicity(owner_client: As
     assert third.status_code == 201
     assert third.json()["skipped_duplicate_count"] == 2
     assert len(third.json()["lines"]) == 1
+
+
+async def test_exclude_and_restore_bank_line(owner_client: AsyncClient) -> None:
+    uploaded = await _upload_transactions(owner_client, "2026-09-04,Wrong account,REF3,500.00")
+    statement = uploaded.json()
+    url = f"/api/v1/bank-imports/{statement['id']}"
+    line_id = statement["lines"][0]["id"]
+    line_url = f"{url}/lines/{line_id}"
+
+    assert (
+        await owner_client.patch(f"{line_url}/exclusion", json={"excluded": True})
+    ).status_code == 204
+    assert (await owner_client.get("/api/v1/bank-imports/unmatched-lines")).json() == []
+    counts = (await owner_client.get("/api/v1/bank-imports/unmatched-counts")).json()
+    assert next(row for row in counts if row["account_code"] == "1100")["unmatched_count"] == 0
+    detail = (await owner_client.get(url)).json()
+    assert detail["lines"][0]["excluded_at"]
+    summary = (await owner_client.get("/api/v1/bank-imports")).json()[0]
+    assert (summary["matched_count"], summary["unmatched_count"], summary["excluded_count"]) == (
+        0,
+        0,
+        1,
+    )
+    denied = await owner_client.post(f"{line_url}/match", json={"journal_id": str(uuid.uuid4())})
+    assert denied.json()["detail"] == "Restore the excluded line before matching it."
+
+    # The month-end summary must not report an excluded line as still unmatched.
+    pre_lock = "/api/v1/reports/pre-lock?from=2026-09-01&to=2026-09-30"
+    bank = next(
+        b for b in (await owner_client.get(pre_lock)).json()["banks"] if b["code"] == "1100"
+    )
+    assert (bank["first_unmatched"], bank["matched_through"]) == (None, "2026-09-04")
+
+    restored = await owner_client.patch(f"{line_url}/exclusion", json={"excluded": False})
+    assert restored.status_code == 204
+    queue = (await owner_client.get("/api/v1/bank-imports/unmatched-lines")).json()
+    assert [row["id"] for row in queue] == [line_id]
+    bank = next(
+        b for b in (await owner_client.get(pre_lock)).json()["banks"] if b["code"] == "1100"
+    )
+    assert (bank["first_unmatched"], bank["matched_through"]) == ("2026-09-04", None)
+    events = await owner_client.get(
+        "/api/v1/books-events",
+        params={"document_type": "bank_import", "document_id": statement["id"]},
+    )
+    assert {row["note"] for row in events.json()} == {
+        f"Excluded bank line {line_id}. Not a transaction of this account.",
+        f"Restored bank line {line_id}.",
+    }
+    assert all(row["actor_user_id"] and row["created_at"] for row in events.json())
+
+
+async def test_delete_unmatched_import_records_actor_and_allows_reupload(
+    owner_client: AsyncClient,
+) -> None:
+    line = "2026-09-04,Wrong account,REF3,500.00"
+    uploaded = await _upload_transactions(owner_client, line)
+    import_id = uploaded.json()["id"]
+    url = f"/api/v1/bank-imports/{import_id}"
+    deleted = await owner_client.delete(url)
+    assert deleted.status_code == 204
+    assert (await owner_client.get(url)).status_code == 404
+    assert (await owner_client.get("/api/v1/bank-imports/unmatched-lines")).json() == []
+    events = await owner_client.get(
+        "/api/v1/books-events", params={"document_type": "bank_import", "document_id": import_id}
+    )
+    event = events.json()[0]
+    assert event["note"] == "Deleted bank import bank.csv (1 line)."
+    assert event["actor_user_id"] and event["created_at"]
+    assert (await _upload_transactions(owner_client, line)).status_code == 201
+
+
+async def test_delete_and_exclude_are_refused_after_matching(owner_client: AsyncClient) -> None:
+    invoice = await _create_customer_invoice(owner_client)
+    uploaded = await _upload_transactions(owner_client, "2026-09-04,Customer payment,REF3,1150.00")
+    statement = uploaded.json()
+    url = f"/api/v1/bank-imports/{statement['id']}"
+    line_url = f"{url}/lines/{statement['lines'][0]['id']}"
+    matched = await owner_client.post(
+        f"{line_url}/match-document", json={"invoice_id": invoice["id"]}
+    )
+    assert matched.status_code == 200
+    excluded = await owner_client.patch(f"{line_url}/exclusion", json={"excluded": True})
+    assert excluded.status_code == 400
+    deleted = await owner_client.delete(url)
+    assert deleted.status_code == 400
+    assert deleted.json()["detail"] == "Cannot delete this import. 1 line is matched."
+    assert (await owner_client.get(url)).json()["lines"][0]["matched_payment_id"]

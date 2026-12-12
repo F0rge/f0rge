@@ -19,6 +19,7 @@ from app.models.account import Account
 from app.models.bank_import import BankImport, BankImportLine, BankImportLineAllocation
 from app.models.bank_rule import BankRule
 from app.models.bill import Bill, BillApprovalStatus
+from app.models.books_event import BooksDocumentType, BooksEventAction
 from app.models.payment import Payment
 from app.models.tax_invoice import TaxInvoice
 from app.models.journal import JournalDocumentType, JournalStatus
@@ -56,6 +57,7 @@ from app.services.chart_of_accounts import CODE_BANK
 from app.services.accounts import require_postable_account
 from app.services.journals import JournalService
 from app.services.books_periods import assert_date_postable
+from app.services.books_events import BooksEventService
 from app.services.packing_sheet import convert_bill_to_zar
 from app.services.payments import PaymentService
 from f0rge_core.exceptions import NotFoundError, ValidationError
@@ -88,6 +90,51 @@ class BankImportService:
     async def get(self, import_id: uuid.UUID) -> BankImportResponse:
         return await self._to_response(await self._require_import(import_id))
 
+    async def delete(self, import_id: uuid.UUID, user_id: uuid.UUID) -> None:
+        async with unit_of_work(self.db):
+            bank_import = await self.crud.lock_import(import_id)
+            if bank_import is None:
+                raise NotFoundError("Bank import not found")
+            matched = await self.crud.lock_and_count_matches(import_id)
+            if matched:
+                lines = "line is" if matched == 1 else "lines are"
+                raise ValidationError(f"Cannot delete this import. {matched} {lines} matched.")
+            line_count = bank_import.line_count
+            lines = "line" if line_count == 1 else "lines"
+            await BooksEventService(self.db).record(
+                BooksDocumentType.BANK_IMPORT,
+                import_id,
+                BooksEventAction.UPDATED,
+                actor_user_id=user_id,
+                note=f"Deleted bank import {bank_import.filename} ({line_count} {lines}).",
+            )
+            await self.crud.delete_import(import_id)
+
+    async def set_line_exclusion(
+        self, import_id: uuid.UUID, line_id: uuid.UUID, excluded: bool, user_id: uuid.UUID
+    ) -> None:
+        async with unit_of_work(self.db):
+            line = await self.line_crud.get_by_id(line_id, import_id=import_id, for_update=True)
+            if line is None:
+                raise NotFoundError("Bank import line not found")
+            if self._is_matched(line):
+                raise ValidationError("Line is already matched")
+            if (line.excluded_at is not None) == excluded:
+                return
+            line.excluded_at = datetime.datetime.now(datetime.timezone.utc) if excluded else None
+            note = (
+                f"Excluded bank line {line_id}. Not a transaction of this account."
+                if excluded
+                else f"Restored bank line {line_id}."
+            )
+            await BooksEventService(self.db).record(
+                BooksDocumentType.BANK_IMPORT,
+                import_id,
+                BooksEventAction.UPDATED,
+                actor_user_id=user_id,
+                note=note,
+            )
+
     async def match_candidates(
         self, import_id: uuid.UUID, line_id: uuid.UUID
     ) -> BankMatchCandidates:
@@ -97,6 +144,8 @@ class BankImportService:
         line, account_id = target
         if self._is_matched(line):
             raise ValidationError("Line is already matched")
+        if line.excluded_at is not None:
+            raise ValidationError("Restore the excluded line before matching it.")
         payments, journals = await self.line_crud.match_candidates(account_id, line.amount_zar)
         return BankMatchCandidates(
             payments=[BankMatchCandidate(**row, amount_zar=line.amount_zar) for row in payments],
@@ -378,6 +427,8 @@ class BankImportService:
         line = self._require_line(bank_import, line_id)
         if self._is_matched(line):
             raise ValidationError("Line is already matched")
+        if line.excluded_at is not None:
+            raise ValidationError("Restore the excluded line before matching it.")
         return line
 
     async def _lock_unmatched_line(
@@ -389,6 +440,8 @@ class BankImportService:
             raise NotFoundError("Bank import line not found")
         if self._is_matched(line):
             raise ValidationError("Line is already matched")
+        if line.excluded_at is not None:
+            raise ValidationError("Restore the excluded line before matching it.")
         return line
 
     async def _to_response(self, bank_import: BankImport) -> BankImportResponse:
@@ -409,13 +462,15 @@ class BankImportService:
         )
 
     def _to_summary(self, bank_import: BankImport) -> BankImportSummary:
-        unmatched_count = sum(1 for line in bank_import.lines if not self._is_matched(line))
+        matched_count = sum(self._is_matched(line) for line in bank_import.lines)
+        excluded_count = sum(line.excluded_at is not None for line in bank_import.lines)
         return BankImportSummary(
             id=bank_import.id,
             filename=bank_import.filename,
             line_count=bank_import.line_count,
-            matched_count=bank_import.line_count - unmatched_count,
-            unmatched_count=unmatched_count,
+            matched_count=matched_count,
+            unmatched_count=bank_import.line_count - matched_count - excluded_count,
+            excluded_count=excluded_count,
             account_id=bank_import.account_id,
             account_code=bank_import.account.code,
             account_name=bank_import.account.name,
@@ -447,6 +502,7 @@ class BankImportService:
             reference=line.reference,
             amount_zar=line.amount_zar,
             matched_payment_id=line.matched_payment_id,
+            excluded_at=line.excluded_at,
             matched_journal_id=line.matched_journal_id,
             matched_payment_number=matched_payment_number,
             matched_journal_number=matched_journal.journal_number if matched_journal else None,
@@ -474,7 +530,7 @@ class BankImportService:
         line: BankImportLine,
         rules: Optional[list[BankRule]],
     ) -> Optional[BankRule]:
-        if self._is_matched(line):
+        if self._is_matched(line) or line.excluded_at is not None:
             return None
         if rules is None:
             account_id = line.bank_import.account_id if line.bank_import is not None else None
@@ -492,7 +548,7 @@ class BankImportService:
         return None
 
     async def _suggest_payment(self, line: BankImportLine) -> PaymentSuggestion:
-        if self._is_matched(line):
+        if self._is_matched(line) or line.excluded_at is not None:
             return PaymentSuggestion()
 
         payments = getattr(self, "_payment_cache", None)
@@ -630,7 +686,12 @@ class BankImportService:
                     )
                     continue
                 line = locked[line_id]
-                if line is None or self._is_matched(line) or line_id in selected_line_ids:
+                if (
+                    line is None
+                    or self._is_matched(line)
+                    or line.excluded_at is not None
+                    or line_id in selected_line_ids
+                ):
                     skipped.append(f"{line_id} is no longer unmatched")
                     continue
                 suggestion = await self._suggest_payment(line)
@@ -844,7 +905,7 @@ class BankImportService:
     async def _document_suggestions(
         self, line: BankImportLine, suggestion: PaymentSuggestion
     ) -> tuple[list[BankDocumentSuggestion], bool]:
-        if self._is_matched(line):
+        if self._is_matched(line) or line.excluded_at is not None:
             return [], False
         ranked = self._rank_documents(line, await self.open_documents())
         auto = unique_auto_match(ranked)

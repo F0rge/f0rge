@@ -73,6 +73,7 @@ create_till_sale
 create_transfer
 customer_archive_counts
 delete_adjustment_line
+delete_bank_import
 delete_bank_rule
 delete_bill_attachment
 delete_held_sales
@@ -220,6 +221,7 @@ run_repeating_invoice
 sales_by_sku
 sales_vat
 search
+set_bank_line_exclusion
 sku_criticality
 sku_lead_times
 split_bank_line

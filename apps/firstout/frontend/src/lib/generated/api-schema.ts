@@ -3938,10 +3938,28 @@ export interface paths {
         get: operations["get_bank_import_api_v1_bank_imports__import_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Bank Import */
+        delete: operations["delete_bank_import_api_v1_bank_imports__import_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bank-imports/{import_id}/lines/{line_id}/exclusion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Set Bank Line Exclusion */
+        patch: operations["set_bank_line_exclusion_api_v1_bank_imports__import_id__lines__line_id__exclusion_patch"];
         trace?: never;
     };
     "/api/v1/bank-imports/{import_id}/lines/{line_id}/match": {
@@ -5615,6 +5633,8 @@ export interface components {
             amount_zar: string;
             /** Matched Payment Id */
             matched_payment_id: string | null;
+            /** Excluded At */
+            excluded_at: string | null;
             /** Matched Journal Id */
             matched_journal_id: string | null;
             /** Matched Payment Number */
@@ -5709,6 +5729,11 @@ export interface components {
             /** Unmatched Count */
             unmatched_count: number;
             /**
+             * Excluded Count
+             * @default 0
+             */
+            excluded_count: number;
+            /**
              * Account Id
              * Format: uuid
              */
@@ -5736,6 +5761,11 @@ export interface components {
             amount_zar: string;
             /** Document Number */
             document_number: string | null;
+        };
+        /** BankLineExclusionRequest */
+        BankLineExclusionRequest: {
+            /** Excluded */
+            excluded: boolean;
         };
         /** BankMatchCandidate */
         BankMatchCandidate: {
@@ -6308,7 +6338,7 @@ export interface components {
          * BooksDocumentType
          * @enum {string}
          */
-        BooksDocumentType: "invoice" | "bill" | "payment" | "journal";
+        BooksDocumentType: "invoice" | "bill" | "payment" | "journal" | "bank_import";
         /**
          * BooksEventAction
          * @enum {string}
@@ -24517,6 +24547,69 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["BankImportResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_bank_import_api_v1_bank_imports__import_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_bank_line_exclusion_api_v1_bank_imports__import_id__lines__line_id__exclusion_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BankLineExclusionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

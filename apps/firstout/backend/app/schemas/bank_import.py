@@ -34,6 +34,7 @@ class BankImportLineResponse(BaseModel):
     reference: Optional[str]
     amount_zar: Decimal
     matched_payment_id: Optional[uuid.UUID]
+    excluded_at: datetime.datetime | None = None
     matched_journal_id: Optional[uuid.UUID] = None
     matched_payment_number: Optional[str] = None
     matched_journal_number: Optional[str] = None
@@ -72,6 +73,7 @@ class BankImportSummary(BaseModel):
     line_count: int
     matched_count: int
     unmatched_count: int
+    excluded_count: int = 0
     account_id: uuid.UUID
     account_code: str
     account_name: str
@@ -115,6 +117,10 @@ class BankImportMatchRequest(BaseModel):
 
 class BankApplyRuleRequest(BaseModel):
     rule_id: uuid.UUID
+
+
+class BankLineExclusionRequest(BaseModel):
+    excluded: bool
 
 
 class BankRecodeRequest(BaseModel):

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_revision": "089_merge_record_workspaces",
-  "target_revision": "134_books_period_events",
+  "target_revision": "135_bank_line_exclusions",
   "revisions": {
     "001_stub": {
       "sha256": "7483762ff30abeded02a2990580a74d21fba5f27f1707d410dd33da803858925",
@@ -517,6 +517,10 @@
     },
     "134_books_period_events": {
       "sha256": "98a2792352d1f344a7057b696522419b90d9d442dc4e9bbe78e7a33cc0857928",
+      "automatic": true
+    },
+    "135_bank_line_exclusions": {
+      "sha256": "030ee34d2ad6c698e4db709dfcc098d3987ebebad7db7572de830f602c5530a3",
       "automatic": true
     }
   }

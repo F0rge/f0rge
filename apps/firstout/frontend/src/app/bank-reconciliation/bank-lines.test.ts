@@ -25,3 +25,9 @@ it("reads derived fields and leaves the rest to the row", () => {
   expect(bankLineValue(line({ matched_journal_id: "j", matched_journal_number: "JNL-9" }), "status_text")).toBe("Matched JNL-9");
   expect(bankLineValue(line({}), "amount_zar")).toBe("100.00");
 });
+
+it("keeps excluded lines visible under their own status filter", () => {
+  const excluded = line({ excluded_at: "2026-12-01T10:00:00Z" });
+  expect(lineStatusKind(excluded)).toBe("excluded");
+  expect(bankLineValue(excluded, "status_text")).toBe("Excluded");
+});

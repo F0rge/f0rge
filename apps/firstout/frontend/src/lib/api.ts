@@ -1976,6 +1976,19 @@ export function getBankImport(id: string): Promise<BankImport> {
   return apiFetch<BankImport>(`/bank-imports/${id}`);
 }
 
+export function deleteBankImport(id: string): Promise<void> {
+  return apiFetch<void>(`/bank-imports/${id}`, { method: "DELETE" });
+}
+
+export function setBankLineExclusion(
+  importId: string, lineId: string, excluded: boolean,
+): Promise<void> {
+  return apiFetch<void>(`/bank-imports/${importId}/lines/${lineId}/exclusion`, {
+    method: "PATCH",
+    body: JSON.stringify({ excluded }),
+  });
+}
+
 export function listUnmatchedCounts(): Promise<BankUnmatchedCount[]> {
   return apiFetch<BankUnmatchedCount[]>("/bank-imports/unmatched-counts");
 }

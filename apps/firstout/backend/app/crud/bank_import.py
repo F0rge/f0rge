@@ -7,10 +7,10 @@ from collections.abc import Sequence
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import Select, case, func, select
+from sqlalchemy import Select, case, delete, func, select
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import lazyload, selectinload
 from sqlalchemy.sql.selectable import CTE
 
 from app.models.bank_import import BankImport, BankImportLine
@@ -32,6 +32,34 @@ BankLineKey = tuple[datetime.date, Decimal, str, str | None]
 class BankImportCRUD(BaseCRUD):
     def __init__(self, db: AsyncSession) -> None:
         super().__init__(db)
+
+    async def lock_import(self, import_id: uuid.UUID) -> BankImport | None:
+        return await self.db.scalar(
+            select(BankImport)
+            .options(lazyload(BankImport.account))
+            .where(BankImport.id == import_id, BankImport.team_id == current_tenant_id())
+            .with_for_update()
+        )
+
+    async def lock_and_count_matches(self, import_id: uuid.UUID) -> int:
+        # Match writes lock the line first. Read its current state once locked.
+        rows = await self.db.execute(
+            select(BankImportLine.matched_payment_id, BankImportLine.matched_journal_id)
+            .where(
+                BankImportLine.import_id == import_id,
+                BankImportLine.team_id == current_tenant_id(),
+            )
+            .order_by(BankImportLine.id)
+            .with_for_update()
+        )
+        return sum(payment is not None or journal is not None for payment, journal in rows)
+
+    async def delete_import(self, import_id: uuid.UUID) -> None:
+        await self.db.execute(
+            delete(BankImport).where(
+                BankImport.id == import_id, BankImport.team_id == current_tenant_id()
+            )
+        )
 
     async def imported_line_counts(
         self, account_id: uuid.UUID, dates: set[datetime.date]
@@ -299,6 +327,7 @@ class BankImportLineCRUD(BaseCRUD):
             .where(
                 BankImportLine.matched_payment_id.is_(None),
                 BankImportLine.matched_journal_id.is_(None),
+                BankImportLine.excluded_at.is_(None),
             )
             .order_by(BankImportLine.transaction_date.desc())
         )
@@ -315,6 +344,7 @@ class BankImportLineCRUD(BaseCRUD):
             .where(
                 BankImportLine.matched_payment_id.is_(None),
                 BankImportLine.matched_journal_id.is_(None),
+                BankImportLine.excluded_at.is_(None),
             )
             .group_by(BankImport.account_id)
         )

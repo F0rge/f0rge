@@ -19,6 +19,7 @@ from app.schemas.bank_import import (
     BankImportMatchRequest,
     BankImportResponse,
     BankImportSummary,
+    BankLineExclusionRequest,
     BankMatchCandidates,
     BankMatchDocumentRequest,
     BankRecodeRequest,
@@ -94,6 +95,28 @@ async def get_bank_import(
     service: BankImportService = Depends(get_bank_import_service),
 ):
     return await service.get(import_id)
+
+
+@bank_imports_router.delete("/{import_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_bank_import(
+    import_id: uuid.UUID,
+    user_id: uuid.UUID = Depends(require_books_mutate),
+    service: BankImportService = Depends(get_bank_import_service),
+):
+    await service.delete(import_id, user_id)
+
+
+@bank_imports_router.patch(
+    "/{import_id}/lines/{line_id}/exclusion", status_code=status.HTTP_204_NO_CONTENT
+)
+async def set_bank_line_exclusion(
+    import_id: uuid.UUID,
+    line_id: uuid.UUID,
+    body: BankLineExclusionRequest,
+    user_id: uuid.UUID = Depends(require_books_mutate),
+    service: BankImportService = Depends(get_bank_import_service),
+):
+    await service.set_line_exclusion(import_id, line_id, body.excluded, user_id)
 
 
 @bank_imports_router.post(

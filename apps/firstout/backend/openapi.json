@@ -14082,6 +14082,96 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "bank-imports"
+        ],
+        "summary": "Delete Bank Import",
+        "operationId": "delete_bank_import_api_v1_bank_imports__import_id__delete",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Import Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/bank-imports/{import_id}/lines/{line_id}/exclusion": {
+      "patch": {
+        "tags": [
+          "bank-imports"
+        ],
+        "summary": "Set Bank Line Exclusion",
+        "operationId": "set_bank_line_exclusion_api_v1_bank_imports__import_id__lines__line_id__exclusion_patch",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "line_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Line Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankLineExclusionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/bank-imports/{import_id}/lines/{line_id}/match": {
@@ -18992,6 +19082,18 @@
             ],
             "title": "Matched Payment Id"
           },
+          "excluded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded At"
+          },
           "matched_journal_id": {
             "anyOf": [
               {
@@ -19128,6 +19230,7 @@
           "reference",
           "amount_zar",
           "matched_payment_id",
+          "excluded_at",
           "matched_journal_id",
           "matched_payment_number",
           "matched_journal_number",
@@ -19263,6 +19366,11 @@
             "type": "integer",
             "title": "Unmatched Count"
           },
+          "excluded_count": {
+            "type": "integer",
+            "title": "Excluded Count",
+            "default": 0
+          },
           "account_id": {
             "type": "string",
             "format": "uuid",
@@ -19289,6 +19397,7 @@
           "line_count",
           "matched_count",
           "unmatched_count",
+          "excluded_count",
           "account_id",
           "account_code",
           "account_name",
@@ -19339,6 +19448,19 @@
           "document_number"
         ],
         "title": "BankLineAllocationResponse"
+      },
+      "BankLineExclusionRequest": {
+        "properties": {
+          "excluded": {
+            "type": "boolean",
+            "title": "Excluded"
+          }
+        },
+        "type": "object",
+        "required": [
+          "excluded"
+        ],
+        "title": "BankLineExclusionRequest"
       },
       "BankMatchCandidate": {
         "properties": {
@@ -20925,7 +21047,8 @@
           "invoice",
           "bill",
           "payment",
-          "journal"
+          "journal",
+          "bank_import"
         ],
         "title": "BooksDocumentType"
       },
