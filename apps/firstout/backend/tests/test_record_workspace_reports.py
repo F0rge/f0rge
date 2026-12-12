@@ -18,20 +18,33 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.archive_credit_note import ArchiveCreditNote, ArchiveCreditNoteLine
 from app.models.bill import Bill, BillLine
 from app.models.books_event import BooksDocumentType, BooksEvent, BooksEventAction
+from app.models.credit_note import CreditNote
 from app.models.customer import Customer
 from app.models.journal import JournalDocumentType, JournalEntry
+from app.models.layby import Layby, LaybyStatus
 from app.models.location import Location, LocationType
 from app.models.location_bin import BinStock, LocationBin
 from app.models.mcp_token import McpActionActivity, McpToken, McpTokenActivity
+from app.models.purchase_order import PurchaseOrder
+from app.models.sales_order import SalesOrder, SalesOrderStatus
 from app.models.sku import Sku
 from app.models.sku_supplier_price import SkuSupplierPrice
+from app.models.stock_return import (
+    StockReturn,
+    StockReturnDisposition,
+    StockReturnReason,
+    StockReturnStatus,
+)
 from app.models.supplier import Supplier
 from app.models.tax_invoice import InvoiceLine, TaxInvoice
 from app.models.team import Team
 from app.models.unit_cost_audit import UnitCostAudit, UnitCostAuditSource
 from app.models.user import User
 from app.services.record_workspace import REPORTS
+from app.services.record_workspace_filters import searched_fields
+from app.services.record_workspace_index import light_rows
 from app.services.record_workspace_registry import DEFINITIONS
+from app.services.record_workspace_tokens import issue_token
 from tests.conftest import OWNER_EMAIL, authenticate_as, create_test_staff
 from tests.test_purchase_orders import _relogin_owner
 from tests.test_record_workspace import PREFIX, query
@@ -54,6 +67,17 @@ ENDPOINTS = {
 DERIVED = {"purchase-orders": {"is_received"}}
 # Owner: every permission. Buyer: costs, not other people's MCP activity. Warehouse: neither.
 ROLES = {"owner": None, "buyer": "reports-buyer@example.com", "warehouse": "reports-wh@example.com"}
+# Each report page's default sort (the frontend's ``defaultSort``). Rows that tie on it keep the
+# endpoint's own SQL order, so the two list in the same order. Sales history orders lines only by
+# document, so only the documents' order is compared there.
+DEFAULT_SORTS = {
+    "audit-events": {"field": "at", "direction": "desc"},
+    "stock-by-bin": {"field": "location_name", "direction": "asc"},
+    "sales-history": {"field": "issue_date", "direction": "desc"},
+    "purchase-history": {"field": "issue_date", "direction": "desc"},
+    "supplier-prices": {"field": "supplier_name", "direction": "asc"},
+}
+ORDER_KEYS = {"sales-history": ("issue_date", "document_number")}
 COST_FIELDS = {
     "purchase-history": ("unit_amount", "amount_foreign", "bill_amount_zar"),
     "supplier-prices": ("latest_price", "fixed_price"),
@@ -281,10 +305,17 @@ async def _endpoint_rows(client: AsyncClient, resource: str) -> dict[str, dict]:
             return rows
 
 
-async def _workspace_rows(client: AsyncClient, resource: str) -> dict[str, dict]:
+async def _workspace_rows(
+    client: AsyncClient, resource: str, sort: dict | None = None
+) -> dict[str, dict]:
     rows: dict[str, dict] = {}
     while True:
-        page = await query(client, resource, lifecycle="all", limit=100, offset=len(rows))
+        page = await query(
+            client, resource, lifecycle="all", limit=100, offset=len(rows), sort=sort
+        )
+        # Read-only: nothing to select, so no selection is built or signed.
+        assert (page["selection_token"], page["selection_ids"]) == (None, []), resource
+        assert page["bulk_available"] is False, resource
         rows |= {row["id"]: row for row in page["items"]}
         if not page["items"]:
             assert len(rows) == page["total"] == page["counts"]["active"], resource
@@ -319,8 +350,17 @@ async def test_each_read_only_workspace_lists_its_endpoint_rows_per_viewer(
         await _sign_in(owner_client, role)
         for resource in ENDPOINTS:
             listed = await _endpoint_rows(owner_client, resource)
-            workspace = await _workspace_rows(owner_client, resource)
+            workspace = await _workspace_rows(owner_client, resource, DEFAULT_SORTS.get(resource))
             assert listed, (role, resource)
+            if resource in DEFAULT_SORTS:
+                keys = ORDER_KEYS.get(resource)
+
+                def order(rows: dict[str, dict]) -> list:
+                    if keys is None:
+                        return list(rows)
+                    return [tuple(row[key] for key in keys) for row in rows.values()]
+
+                assert order(workspace) == order(listed), (role, resource)
             for row in workspace.values():
                 assert DERIVED.get(resource, set()) <= set(row), (role, resource)
             assert {
@@ -372,7 +412,7 @@ async def test_masked_costs_and_hidden_events_cannot_be_filtered_for(
 
 @pytest.mark.parametrize("resource", list(ENDPOINTS))
 async def test_read_only_workspaces_take_no_actions_and_need_a_sign_in(
-    owner_client: AsyncClient, resource: str
+    owner_client: AsyncClient, async_db: AsyncSession, resource: str
 ) -> None:
     definition = DEFINITIONS[resource]
     assert (definition.actions, definition.read_permission, definition.archive_field) == (
@@ -380,10 +420,23 @@ async def test_read_only_workspaces_take_no_actions_and_need_a_sign_in(
         "",
         "",
     )
+    unsupported = "This action is not supported for these records"
+    record = str(uuid.uuid4())
     response = await owner_client.post(
-        f"{PREFIX}/{resource}/preflight", json={"action": "archive", "ids": [str(uuid.uuid4())]}
+        f"{PREFIX}/{resource}/preflight", json={"action": "archive", "ids": [record]}
     )
-    assert response.status_code == 400, response.text
+    assert (response.status_code, response.json()["detail"]) == (400, unsupported)
+    # Even a validly signed preflight cannot run an action the resource does not have.
+    owner = await async_db.scalar(select(User.id).where(User.email == OWNER_EMAIL))
+    claims = {"action": "archive", "patch": None, "ids": [record], "revisions": {record: "x"}}
+    response = await owner_client.post(
+        f"{PREFIX}/{resource}/execute",
+        json={
+            "preflight_token": issue_token("preflight", resource, owner, claims),
+            "request_id": str(uuid.uuid4()),
+        },
+    )
+    assert (response.status_code, response.json()["detail"]) == (400, unsupported)
     owner_client.headers.pop("Authorization", None)
     owner_client.cookies.clear()
     response = await owner_client.post(f"{PREFIX}/{resource}/query", json={})
@@ -398,6 +451,7 @@ async def test_another_business_rows_stay_out_of_the_reports(
 
     (GET /journals itself leans on row-level security alone, so only the workspace is checked.)
     """
+    owner = await async_db.scalar(select(User.id).where(User.email == OWNER_EMAIL))
     other = Team(name="Reports other organisation", slug="reports-other-org")
     async_db.add(other)
     await async_db.flush()
@@ -466,11 +520,165 @@ async def test_another_business_rows_stay_out_of_the_reports(
         "journals": JournalEntry(
             **team, document_type=JournalDocumentType.MANUAL, document_id=uuid.uuid4()
         ),
+        **_documents(team, "FRN", customer, location, supplier, invoice, owner),
     }
-    async_db.add_all(foreign.values())
+    # Ours, but pointing at the other business's rows: a plain foreign key allows that, and
+    # nothing of theirs may be joined in (their names would be searchable and sortable).
+    ours = _documents({}, "OWN", customer, location, supplier, invoice, owner)
+    async_db.add_all([*foreign.values(), *ours.values()])
     await async_db.flush()
     for resource, record in foreign.items():
         listed = await _workspace_rows(owner_client, resource)
         assert str(record.id) not in listed, resource
         if resource in REPORTS:  # These endpoints share the report's query.
             assert str(record.id) not in await _endpoint_rows(owner_client, resource), resource
+    for resource, record in ours.items():
+        fields = DEFINITIONS[resource].fields
+        joined = {"customer_name", "location_name", "supplier_name", "invoice_number"} & set(fields)
+        (row,) = await light_rows(async_db, resource, joined, ids=[record.id])
+        assert {field: getattr(row, field) for field in joined} == dict.fromkeys(joined), resource
+        for name in ("Foreign customer", "Foreign store", "Foreign report supplier", "FRN-INV"):
+            assert (await query(owner_client, resource, q=name))["total"] == 0, (resource, name)
+
+
+def _documents(team: dict, prefix: str, customer, location, supplier, invoice, owner) -> dict:
+    """A sales order, lay-by, return, credit note and purchase order on those rows."""
+    money = {"subtotal_ex_vat": 1, "vat_amount": 0, "total_inc_vat": 1, "vat_rate": 0}
+    today = datetime.date.today()
+    return {
+        "sales-orders": SalesOrder(
+            **team,
+            **money,
+            so_number=f"{prefix}-SO",
+            customer_id=customer.id,
+            location_id=location.id,
+            status=SalesOrderStatus.OPEN,
+        ),
+        "laybys": Layby(
+            **team,
+            **money,
+            layby_number=f"{prefix}-LAY",
+            customer_id=customer.id,
+            location_id=location.id,
+            due_date=today,
+            hold_stock=False,
+            status=LaybyStatus.OPEN,
+            created_by_user_id=owner,
+        ),
+        "returns": StockReturn(
+            **team,
+            return_number=f"{prefix}-RET",
+            invoice_id=invoice.id,
+            location_id=location.id,
+            reason=StockReturnReason.DAMAGED,
+            disposition=StockReturnDisposition.RESTOCK,
+            status=StockReturnStatus.DRAFT,
+            created_by_user_id=owner,
+        ),
+        "credit-notes": CreditNote(
+            **team,
+            **money,
+            credit_note_number=f"{prefix}-CN",
+            invoice_id=invoice.id,
+            issue_date=today,
+        ),
+        "purchase-orders": PurchaseOrder(**team, po_number=f"{prefix}-PO", supplier_id=supplier.id),
+    }
+
+
+async def test_report_rows_that_tie_keep_their_endpoint_order(
+    owner_client: AsyncClient, async_db: AsyncSession
+) -> None:
+    """Two bills on one day with several lines each, and one store's bins: every row ties on the
+    page's sort, so the endpoint's SQL order must decide, in both directions. The ids run against
+    that order, so a tie broken by id would reverse it."""
+    descending = (uuid.UUID(f"{15 - k:x}{k:031x}") for k in range(12))
+    supplier = Supplier(name="Tie supplier")
+    location = Location(name="Tie store", type=LocationType.WAREHOUSE)
+    skus = [
+        Sku(our_ref=f"TIE-{i}", our_barcode=f"TIE-{i}", name=f"Tie {i}", design=f"d{i}", fabric="f")
+        for i in range(3)
+    ]
+    async_db.add_all([supplier, location, *skus])
+    await async_db.flush()
+    bills = [
+        Bill(
+            bill_number=f"TIE-BILL-{letter}",
+            supplier_ref="",
+            supplier_id=supplier.id,
+            issue_date=datetime.date(2026, 3, 1),
+            currency="ZAR",
+            fx_to_zar=1,
+            amount_foreign=1,
+            amount_zar=1,
+            is_archive=True,
+        )
+        for letter in "AB"
+    ]
+    bins = [
+        LocationBin(location_id=location.id, code=f"T{b}", row_code="T", bay=b, level=1)
+        for b in (1, 2)
+    ]
+    async_db.add_all([*bills, *bins])
+    await async_db.flush()
+    async_db.add_all(
+        [
+            BillLine(
+                id=next(descending),
+                bill_id=bill.id,
+                description=f"Tie line {line}",
+                qty=1,
+                unit_amount=1,
+                amount_foreign=1,
+                sort_order=line,
+            )
+            for bill in bills
+            for line in range(3)
+        ]
+        + [
+            BinStock(id=next(descending), sku_id=sku.id, bin_id=bin_.id, on_hand=1)
+            for bin_ in bins
+            for sku in skus
+        ]
+    )
+    await async_db.flush()
+    for resource, field in (("purchase-history", "issue_date"), ("stock-by-bin", "location_name")):
+        listed = list(await _endpoint_rows(owner_client, resource))
+        assert len(listed) == 6 and listed != sorted(listed), resource
+        for direction in ("desc", "asc"):
+            sort = {"field": field, "direction": direction}
+            assert list(await _workspace_rows(owner_client, resource, sort)) == listed, sort
+        # Without a sort, the endpoint's order is the order.
+        assert list(await _workspace_rows(owner_client, resource)) == listed, resource
+
+
+async def test_search_does_not_read_hidden_ids(
+    owner_client: AsyncClient, reports: dict[str, uuid.UUID]
+) -> None:
+    """A piece of a UUID in an ``id``/``*_id`` column is no match; ids stay filterable."""
+    probed = 0
+    for resource, definition in DEFINITIONS.items():
+        searched = searched_fields(definition.fields)
+        hidden = [
+            f for f, kind in definition.fields.items() if kind == "text" and f not in searched
+        ]
+        rows = (await query(owner_client, resource, lifecycle="all", limit=100))["items"]
+        for field in hidden:
+            value = next((row[field] for row in rows if row.get(field)), None)
+            if value is None:
+                continue
+            probed += 1
+            fragment = str(value)[9:23]
+            page = await query(owner_client, resource, lifecycle="all", q=fragment, limit=100)
+            # Only a shown column may match (an audit link carries its record's id).
+            for row in page["items"]:
+                assert any(fragment in str(row.get(f)).casefold() for f in searched), (
+                    resource,
+                    field,
+                )
+            if resource != "audit-events":
+                assert page["total"] == 0, (resource, field)
+            condition = {"field": field, "operator": "eq", "value": value}
+            filtered = await query(owner_client, resource, lifecycle="all", filters=[condition])
+            assert filtered["total"] > 0, (resource, field)
+    assert probed >= 20

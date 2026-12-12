@@ -736,10 +736,17 @@ async def test_light_index_matches_filtering_every_full_response(
         assert result.revisions == {
             str(row.id): reference.revisions[str(row.id)] for row in page
         }, case
-        assert (result.selection_ids, result.selection_count) == (ids, len(ids)), case
-        claims = read_token(result.selection_token, "selection", resource, actor)
-        assert claims["ids"] == [str(id_) for id_ in ids], case
-        assert claims["revisions"] == {key: reference.revisions[key] for key in claims["ids"]}, case
+        assert result.selection_count == len(ids), case
+        if not reference.definition.actions:
+            # Nothing to act on: no selection is built, signed or loaded.
+            assert (result.selection_token, result.selection_ids) == (None, []), case
+            assert not result.bulk_available, case
+        else:
+            assert result.selection_ids == ids, case
+            claims = read_token(result.selection_token, "selection", resource, actor)
+            assert claims["ids"] == [str(id_) for id_ in ids], case
+            revisions = {key: reference.revisions[key] for key in claims["ids"]}
+            assert claims["revisions"] == revisions, case
         for item in result.items:
             dump = item.model_dump()
             if resource == "price-lists":
@@ -781,6 +788,24 @@ async def test_only_the_page_and_the_reviewed_records_are_loaded_in_full(
         json={"ids": ids, "action": "archive", "revisions": found["revisions"]},
     )
     assert response.json()["eligible_count"] == 3 and loaded == [10, 3]
+
+
+async def test_a_read_only_workspace_loads_only_the_page(owner_client, async_db, monkeypatch):
+    """Sales orders take no workspace actions, so a query under the 500-row selection limit
+    still loads just its page in full and signs no selection."""
+    await seed(async_db)
+    loaded: list[int] = []
+    original = SalesOrdersService.list_by_ids
+
+    async def counted(self, ids):
+        loaded.append(len(ids))
+        return await original(self, ids)
+
+    monkeypatch.setattr(SalesOrdersService, "list_by_ids", counted)
+    found = await query(owner_client, "sales-orders", lifecycle="all", limit=2)
+    assert 2 < found["total"] <= 500 and loaded == [2]
+    assert (found["selection_token"], found["selection_ids"]) == (None, [])
+    assert (found["selection_count"], found["bulk_available"]) == (found["total"], False)
 
 
 async def test_price_list_rows_count_prices_and_notice_price_changes(

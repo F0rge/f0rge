@@ -62,6 +62,7 @@ from app.services.record_workspace_filters import (
     filter_rows,
     label,
     revision,
+    searched_fields,
     serialized_payload,
 )
 from app.services.record_workspace_index import light_rows
@@ -203,11 +204,7 @@ class RecordWorkspaceService:
             and not await self.permissions.has_any(actor, CREDIT_OVERRIDE_KEYS)
         ):
             raise ForbiddenError("Credit fields require additional permission")
-        searched = (
-            {field for field, kind in definition.fields.items() if kind == "text"}
-            if query.q.strip()
-            else set()
-        )
+        searched = searched_fields(definition.fields) if query.q.strip() else set()
         index_fields = requested_fields | searched
         if query.sort is None:
             index_fields.update(LABEL_FIELDS)
@@ -229,10 +226,13 @@ class RecordWorkspaceService:
             stock_locations, derived = await self._sku_figures(
                 candidates, requested_fields, catalogue
             )
-        matching = filter_rows(candidates, query, definition.fields, derived)
+        matching = filter_rows(
+            candidates, query, definition.fields, derived, ordered=report is not None
+        )
         page = matching[query.offset : query.offset + query.limit]
         token = None
-        bulk_available = signing_key() is not None
+        # A read-only resource has nothing to select for: load and sign only the page.
+        bulk_available = bool(definition.actions) and signing_key() is not None
         selectable = len(matching) <= 500 and bulk_available
         # Full responses for the page, and for every match when a token freezes their revisions.
         needed = matching if selectable else page
