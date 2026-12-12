@@ -8,7 +8,7 @@ import { demoArea, groups, parentOf } from "./demo-data";
 import { recordRows } from "./workspace";
 import { isLanding } from "./route";
 import LandingPage from "./landing-page";
-import { BrandCube } from "./illustrations";
+import { BrandCube } from "../firstout-mark";
 
 describe("Firstout landing boundary", () => {
   it.each(["firstout.co.za", "www.firstout.co.za", "localhost", "127.0.0.1"])(

@@ -1,14 +1,4 @@
-export function BrandCube() {
-  return (
-    <g>
-      <path d="M.4 25.4L44 .2 87.6 25.4 44 51Z" fill="#76b6ff" />
-      <path d="M44 50.3L87.6 25.4V75.8L44 101Z" fill="#0f62fe" />
-      <path d="M.4 25.4L44 50.3V101L.4 75.8Z" fill="#092766" />
-      <path d="M13 46.5L31.5 57.1V78.7L13 68Z" fill="white" />
-      <path d="M50 68L67.5 57.9V49.1L83 53.6 67.5 76V67.2L50 77.3Z" fill="white" />
-    </g>
-  );
-}
+import { BrandCube } from "../firstout-mark";
 
 export function Brand() {
   return (

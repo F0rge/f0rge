@@ -1,7 +1,13 @@
 "use client";
 
 import { useEffect, useId, useRef } from "react";
+import { BrandCube, brandAperturePath } from "./firstout-mark";
 import styles from "./workspace-loader.module.css";
+
+// Center the 88 × 102 mark on (100, 100) and tilt it around (100, 140).
+const cubePosition = "translate(56 49)";
+const eyeX = 22.25;
+const eyeY = 62.55;
 
 function easeBetween(time: number, start: number, end: number) {
   const progress = Math.min(1, Math.max(0, (time - start) / (end - start)));
@@ -44,15 +50,22 @@ export function WorkspaceLoader({ loop = true }: { loop?: boolean }) {
       const lift = -1.9 * notice - 1.6 * lean + 3.2 * blink - 5.4 * peek + settle;
       const tilt = 2.4 * notice - 4.2 * chinTurn + 8 * lean - 2.2 * peek - 1.6 * settle;
       const squash = -.025 * notice + .067 * blink - .047 * peek + .015 * settle;
-      body.setAttribute("transform", `translate(100 ${140 + lift}) rotate(${tilt}) scale(${1 + squash} ${1 - squash}) translate(-100 -140)`);
+      body.setAttribute(
+        "transform",
+        `translate(100 ${140 + lift}) rotate(${tilt}) scale(${1 + squash} ${1 - squash}) translate(-100 -140) ${cubePosition}`,
+      );
 
       const gazeX = 6.5 * notice - 8.1 * away + 8.4 * secondLook;
-      const windowX = 78 + gazeX;
-      const windowY = 112.7 + gazeX / Math.sqrt(3) - 6 * notice + 7.4 * away - 7.7 * secondLook + 3.6 * blink;
+      const windowX = eyeX + gazeX;
+      const windowY = eyeY + gazeX / Math.sqrt(3) - 6 * notice + 7.4 * away - 7.7 * secondLook + 3.6 * blink;
       const height = 1 + .17 * notice - .22 * brow - .93 * blink + .21 * peek - .52 * halfBlink;
       const width = 1 - .045 * notice + .045 * brow + .09 * blink - .04 * peek;
-      aperture.setAttribute("transform", `translate(${windowX} ${windowY}) skewY(30) scale(${width} ${height})`);
-      opening.setAttribute("d", `M-9.2 ${-10.6 + 7 * brow} L9.2 ${-10.6 - 2.5 * brow} V10.6 H-9.2Z`);
+      // Scale in the plane of the cube's left face so the eyelids follow its slope.
+      aperture.setAttribute(
+        "transform",
+        `translate(${windowX} ${windowY}) skewY(30) scale(${width} ${height}) skewY(-30) translate(${-eyeX} ${-eyeY})`,
+      );
+      opening.setAttribute("d", brandAperturePath(brow));
       shadow.setAttribute("rx", String(23 + 2.4 * blink - 3 * peek));
       shadow.setAttribute("opacity", String(.17 + .036 * blink - .045 * peek));
     };
@@ -93,15 +106,14 @@ export function WorkspaceLoader({ loop = true }: { loop?: boolean }) {
           </filter>
         </defs>
         <ellipse ref={shadowRef} cx="100" cy="157" rx="23" ry="3.2" fill="#161616" opacity=".17" filter={`url(#${id}-shadow)`} />
-        <g ref={bodyRef}>
-          {/* Header mark colors. Its pale front needs an edge on the matching workspace background. */}
-          <path d="M100 100 144 74.6 144 125.4 100 150.8Z" fill="#6f6f6f" />
-          <path d="M56 74.6 100 100 100 150.8 56 125.4Z" fill="#f4f4f4" />
-          <path d="M56 74.6 V125.4 L100 150.8" fill="none" stroke="#c6c6c6" strokeWidth="1" />
-          <path d="M100 49.2 144 74.6 100 100 56 74.6Z" fill="#c6c6c6" />
-          <g ref={apertureRef} transform="translate(78 112.7) skewY(30)">
-            <path ref={openingRef} d="M-9.2 -10.6 H9.2 V10.6 H-9.2Z" fill="#161616" />
-          </g>
+        <g ref={bodyRef} transform={cubePosition}>
+          <BrandCube
+            aperture={
+              <g ref={apertureRef}>
+                <path ref={openingRef} d={brandAperturePath()} fill="white" />
+              </g>
+            }
+          />
         </g>
       </svg>
     </div>
