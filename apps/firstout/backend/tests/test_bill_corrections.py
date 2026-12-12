@@ -157,3 +157,36 @@ async def test_draft_corrections_need_books_permission(
     assert (await async_client.delete(f"/api/v1/bills/{draft['id']}")).status_code == 403
     patched = await async_client.patch(f"/api/v1/bills/{draft['id']}", json={"notes": "x"})
     assert patched.status_code == 403
+
+
+async def test_a_draft_in_a_locked_month_says_so_and_approves_after_a_date_change(
+    owner_client: AsyncClient,
+) -> None:
+    supplier = await _supplier(owner_client, "Late Supplier")
+    draft = (await _bill(owner_client, supplier, "LATE-1", approval_status="draft")).json()
+    period = await owner_client.post(
+        "/api/v1/books-periods", json={"period_from": "2026-09-01", "period_to": "2026-09-30"}
+    )
+    assert period.status_code == 201, period.text
+    lock = await owner_client.post(f"/api/v1/books-periods/{period.json()['id']}/lock")
+    assert lock.status_code == 200
+
+    refused = await owner_client.post(f"/api/v1/bills/{draft['id']}/approve")
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == (
+        "The books from 1 Sep 2026 to 30 Sep 2026 are locked, so this bill can't be posted on "
+        "its issue date, 1 Sep 2026. Edit the bill and change its issue date to an open "
+        "period, then approve it."
+    )
+    assert await _ap(owner_client) == 0
+
+    moved = await owner_client.patch(
+        f"/api/v1/bills/{draft['id']}", json={"issue_date": "2026-10-01"}
+    )
+    assert moved.status_code == 200 and moved.json()["issue_date"] == "2026-10-01"
+    approved = await owner_client.post(f"/api/v1/bills/{draft['id']}/approve")
+    assert approved.status_code == 200, approved.text
+    assert await _ap(owner_client) == Decimal("-1000.00")
+    journals = (await owner_client.get("/api/v1/journals", params={"limit": 100})).json()
+    entry = next(item for item in journals["items"] if item["document_id"] == draft["id"])
+    assert entry["entry_date"] == "2026-10-01"

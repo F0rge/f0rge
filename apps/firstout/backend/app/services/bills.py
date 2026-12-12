@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.shop_dates import shop_today
 from app.crud.bill import BillCRUD
+from app.crud.books_period import BooksPeriodCRUD
 from app.crud.supplier import SupplierCRUD
 from app.services.party_archive import require_active_supplier
 from app.services.archive_documents import assert_operational_document, bill_display_number
@@ -39,6 +40,7 @@ from app.schemas.bill import (
 )
 from app.schemas.page import Page, PageParams
 from app.services.books_events import BooksEventService
+from app.services.books_periods import BooksPeriodLockedError
 from app.services.chart_of_accounts import CODE_AP, CODE_INVENTORY, LedgerPostingService
 from app.services.document_intake.extract import (
     MAX_UPLOAD_BYTES,
@@ -58,6 +60,11 @@ DEFAULT_DUE_DAYS = 30
 DUE_SOON_DAYS = 7
 # BillUpdate fields that only a bill not yet approved (so not yet posted) may change.
 DRAFT_ONLY_FIELDS = frozenset({"supplier_ref", "issue_date", "currency", "fx_to_zar", "lines"})
+
+
+def _day(value: datetime.date) -> str:
+    """12 Dec 2026, as the screens show dates."""
+    return f"{value.day} {value:%b %Y}"
 
 
 def bill_status(bill: Bill, today: datetime.date) -> str:
@@ -280,6 +287,15 @@ class BillService:
         bill = await self._load(bill_id, operational=True, for_update=True)
         if bill.approval_status == BillApprovalStatus.APPROVED:
             raise ValidationError("This bill is already approved")
+        locked = await BooksPeriodCRUD(self.db).find_locked_covering(bill.issue_date)
+        if locked is not None:
+            # Approval posts on the issue date; never into a locked period, never on a moved date.
+            raise BooksPeriodLockedError(
+                f"The books from {_day(locked.period_from)} to "
+                f"{_day(locked.period_to)} are locked, so this bill can't be posted on "
+                f"its issue date, {_day(bill.issue_date)}. Edit the bill and change "
+                "its issue date to an open period, then approve it."
+            )
         async with unit_of_work(self.db):
             bill.approval_status = BillApprovalStatus.APPROVED
             await self._post(bill)

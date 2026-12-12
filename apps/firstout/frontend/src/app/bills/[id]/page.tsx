@@ -40,6 +40,7 @@ import {
   formatFxGainLoss,
   formatZarAmount,
   getBill,
+  listBooksPeriods,
   listPayments,
   updateBill,
   uploadBillAttachment,
@@ -88,6 +89,15 @@ function BillDetail({ id }: { id: string }) {
   });
   const current = currentForWrite(detail);
   const { bill, payments = [] } = detail.data ?? {};
+  // Approval posts on the issue date, which a locked books period refuses.
+  const unposted = Boolean(bill && !bill.is_archive && bill.approval_status !== "approved");
+  const periods = useQuery({ queryKey: ["books-periods"], queryFn: listBooksPeriods, enabled: unposted });
+  const lockedPeriod = unposted
+    ? periods.data?.find(
+        (period) =>
+          period.status === "locked" && period.period_from <= bill!.issue_date && bill!.issue_date <= period.period_to,
+      )
+    : undefined;
   const { confirm, confirmation } = useActionConfirmation();
   const [busy, setBusy] = useState(false);
   const { error, setError } = usePageError(detail.error, "Failed to load bill.");
@@ -329,7 +339,17 @@ function BillDetail({ id }: { id: string }) {
           lowContrast
         />
       ) : null}
-      {!imported && !approved && !bill.is_archived ? (
+      {lockedPeriod && !bill.is_archived ? (
+        <InlineNotification
+          kind="warning"
+          title="This bill can't be approved on its issue date."
+          subtitle={`The books from ${formatDate(lockedPeriod.period_from)} to ${formatDate(lockedPeriod.period_to)} are locked. Change the issue date to an open period, then approve it.`}
+          hideCloseButton
+          lowContrast
+        >
+          {editable ? <Link href={`/bills/new?edit=${bill.id}`}> Edit bill</Link> : null}
+        </InlineNotification>
+      ) : !imported && !approved && !bill.is_archived ? (
         <InlineNotification
           kind="info"
           title={bill.approval_status === "draft" ? "Draft." : "Waiting for approval."}
