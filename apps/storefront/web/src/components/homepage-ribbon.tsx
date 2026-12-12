@@ -87,7 +87,9 @@ function Ribbon({ chapters, onFailure }: { chapters: Chapters; onFailure: () => 
       <Button key={sku} type="button" className={styles.panel} aria-pressed={shot === index}
         ref={shot === index ? currentPanel : undefined} tabIndex={desktop && shot === index ? -1 : 0}
         aria-label={`Show ${name}, ${number(index + 1)}`} onClick={() => seek(start + (paused ? .65 : .02))}>
-        <Image src={room.src} alt="" fill sizes="(max-width: 720px) 16vw, 140px" style={{ objectPosition: room.position }}
+        {/* The tall crop displays the full height of a room photo up to 3:2 wide. */}
+        <Image src={room.src} alt="" fill sizes="(max-width: 720px) 23vw, clamp(416px, min(49vw, 80svh), 819px)"
+          style={{ objectPosition: room.position }}
           onError={event => { event.currentTarget.hidden = true; }} />
         <span aria-hidden="true">{number(index + 1)}</span>
       </Button>
