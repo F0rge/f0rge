@@ -19,9 +19,7 @@ from app.schemas.vat201_period import (
     Vat201PeriodReopen,
     Vat201PeriodResponse,
 )
-from app.services.vat201_control import visible_pending_purchases
 from app.services.vat201_periods import Vat201PeriodService
-from app.services.vat201_sales import pending_sales
 
 vat201_periods_router = APIRouter(prefix="/api/v1/vat201/periods", tags=["vat201"])
 
@@ -51,7 +49,7 @@ async def vat_late_items(
     service: Vat201PeriodService = Depends(get_vat201_period_service),
 ):
     """List unfiled sales and purchase VAT dated in locked VAT periods."""
-    return [*await pending_sales(service.db), *await visible_pending_purchases(service.db, viewer)]
+    return await service.late_items(viewer)
 
 
 @vat201_periods_router.get("/{period_id}", response_model=Vat201PeriodDetailResponse)

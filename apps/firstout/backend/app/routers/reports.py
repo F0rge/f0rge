@@ -39,7 +39,6 @@ from app.services.reports_export import (
     build_supplier_lead_times_csv,
     build_trial_balance_csv,
 )
-from app.services.vat201_control import visible_worksheet
 from app.services.vat201_export import build_vat201_csv, build_vat201_pdf
 from app.schemas.reports_books import (
     CashSummaryReport,
@@ -111,8 +110,7 @@ async def vat201_draft(
     viewer: uuid.UUID = Depends(get_current_user_id),
     service: ReportsService = Depends(get_reports_service),
 ):
-    draft = await service.vat201_draft(from_date, to_date)
-    return await visible_worksheet(service.db, draft, viewer)
+    return await service.vat201_for_viewer(from_date, to_date, viewer)
 
 
 @reports_router.get("/vat201/csv")
@@ -122,8 +120,7 @@ async def vat201_csv(
     viewer: uuid.UUID = Depends(get_current_user_id),
     service: ReportsService = Depends(get_reports_service),
 ):
-    draft = await service.vat201_draft(from_date, to_date)
-    draft = await visible_worksheet(service.db, draft, viewer)
+    draft = await service.vat201_for_viewer(from_date, to_date, viewer)
     content = build_vat201_csv(draft)
     filename = f"vat201-draft-{from_date.isoformat()}-to-{to_date.isoformat()}.csv"
     return Response(
@@ -140,8 +137,7 @@ async def vat201_pdf(
     viewer: uuid.UUID = Depends(get_current_user_id),
     service: ReportsService = Depends(get_reports_service),
 ):
-    draft = await service.vat201_draft(from_date, to_date)
-    draft = await visible_worksheet(service.db, draft, viewer)
+    draft = await service.vat201_for_viewer(from_date, to_date, viewer)
     content = build_vat201_pdf(draft)
     filename = f"vat201-draft-{from_date.isoformat()}-to-{to_date.isoformat()}.pdf"
     return Response(

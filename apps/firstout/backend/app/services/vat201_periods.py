@@ -19,7 +19,7 @@ from app.models.vat201_period import (
     Vat201PeriodEventAction,
     Vat201PeriodStatus,
 )
-from app.schemas.bank_import import Vat201Draft
+from app.schemas.bank_import import LateVatDocument, LateVatPurchase, Vat201Draft
 from app.schemas.vat201_period import (
     Vat201PeriodCreate,
     Vat201PeriodDetailResponse,
@@ -29,9 +29,10 @@ from app.schemas.vat201_period import (
 )
 from app.services.books_periods import BooksPeriodService
 from app.services.reports import ReportsService
-from app.services.vat201_control import visible_worksheet
+from app.services.vat201_control import visible_pending_purchases, visible_worksheet
 from app.services.vat201_export import build_vat201_csv, build_vat201_pdf
 from app.services.vat201_fields import AS_FILED, legacy_fields
+from app.services.vat201_sales import pending_sales
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
 
@@ -50,6 +51,11 @@ class Vat201PeriodService:
         self.db = db
         self.crud = Vat201PeriodCRUD(db)
         self.reports = ReportsService(db)
+
+    async def late_items(self, viewer: uuid.UUID) -> list[LateVatDocument | LateVatPurchase]:
+        sales = await pending_sales(self.db)
+        purchases = await visible_pending_purchases(self.db, viewer)
+        return [*sales, *purchases]
 
     async def list(self) -> list[Vat201PeriodResponse]:
         return [self._to_list_response(period) for period in await self.crud.list_all()]

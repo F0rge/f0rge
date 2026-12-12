@@ -67,7 +67,7 @@ from app.services.abc import (
 )
 from app.services.journals import journals_visible_to
 from app.services.lead_times import build_sku_lead_times, build_supplier_lead_times
-from app.services.vat201_control import reconcile_vat
+from app.services.vat201_control import reconcile_vat, visible_worksheet
 from app.services.vat201_fields import sars_fields
 from app.services.vat201_late import open_return
 from app.services.vat201_sales import worksheet_sales
@@ -331,6 +331,12 @@ class ReportsService:
             profit_this_year_zar=profit_total - profit_earlier,
             profit_earlier_years_zar=profit_earlier,
         )
+
+    async def vat201_for_viewer(
+        self, period_from: datetime.date, period_to: datetime.date, viewer: uuid.UUID
+    ) -> Vat201Draft:
+        draft = await self.vat201_draft(period_from, period_to)
+        return await visible_worksheet(self.db, draft, viewer)
 
     async def vat201_draft(
         self, period_from: datetime.date, period_to: datetime.date
