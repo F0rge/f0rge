@@ -3321,7 +3321,8 @@ export interface paths {
         get: operations["get_repeating_invoice_api_v1_repeating_invoices__schedule_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Repeating Invoice */
+        delete: operations["delete_repeating_invoice_api_v1_repeating_invoices__schedule_id__delete"];
         options?: never;
         head?: never;
         /** Update Repeating Invoice */
@@ -11420,8 +11421,19 @@ export interface components {
              * Format: date
              */
             next_date: string;
+            /** End Date */
+            end_date?: string | null;
             /** Lines */
-            lines: components["schemas"]["InvoiceLineCreate"][];
+            lines: components["schemas"]["RepeatingInvoiceLineCreate"][];
+        };
+        /** RepeatingInvoiceLineCreate */
+        RepeatingInvoiceLineCreate: {
+            /** Description */
+            description: string;
+            /** Qty */
+            qty: number;
+            /** Unit Ex Vat */
+            unit_ex_vat: number | string;
         };
         /** RepeatingInvoiceLineResponse */
         RepeatingInvoiceLineResponse: {
@@ -11462,6 +11474,19 @@ export interface components {
              * Format: date
              */
             next_date: string;
+            /** End Date */
+            end_date: string | null;
+            /** Is Ended */
+            is_ended: boolean;
+            /** Has Issued */
+            has_issued: boolean | null;
+            /** Periods Due */
+            periods_due: number;
+            /**
+             * Run Issue Date
+             * Format: date
+             */
+            run_issue_date: string;
             /** Is Active */
             is_active: boolean;
             /** Created By */
@@ -11494,12 +11519,18 @@ export interface components {
         };
         /** RepeatingInvoiceUpdate */
         RepeatingInvoiceUpdate: {
+            /** Customer Id */
+            customer_id?: string | null;
             /** Name */
             name?: string | null;
             /** Day Of Month */
             day_of_month?: number | null;
             /** Next Date */
             next_date?: string | null;
+            /** End Date */
+            end_date?: string | null;
+            /** Lines */
+            lines?: components["schemas"]["RepeatingInvoiceLineCreate"][] | null;
             /** Is Active */
             is_active?: boolean | null;
         };
@@ -23633,6 +23664,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RepeatingInvoiceResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_repeating_invoice_api_v1_repeating_invoices__schedule_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

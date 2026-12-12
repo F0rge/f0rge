@@ -12037,6 +12037,40 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "repeating-invoices"
+        ],
+        "summary": "Delete Repeating Invoice",
+        "operationId": "delete_repeating_invoice_api_v1_repeating_invoices__schedule_id__delete",
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Schedule Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/repeating-invoices/{schedule_id}/run": {
@@ -35532,7 +35566,8 @@
           "name": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 255
               },
               {
                 "type": "null"
@@ -35551,9 +35586,21 @@
             "format": "date",
             "title": "Next Date"
           },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
           "lines": {
             "items": {
-              "$ref": "#/components/schemas/InvoiceLineCreate"
+              "$ref": "#/components/schemas/RepeatingInvoiceLineCreate"
             },
             "type": "array",
             "minItems": 1,
@@ -35568,6 +35615,41 @@
           "lines"
         ],
         "title": "RepeatingInvoiceCreate"
+      },
+      "RepeatingInvoiceLineCreate": {
+        "properties": {
+          "description": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Description"
+          },
+          "qty": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Qty"
+          },
+          "unit_ex_vat": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,15}0*$)\\d{0,12}\\.\\d{0,2}0*$)"
+              }
+            ],
+            "title": "Unit Ex Vat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "description",
+          "qty",
+          "unit_ex_vat"
+        ],
+        "title": "RepeatingInvoiceLineCreate"
       },
       "RepeatingInvoiceLineResponse": {
         "properties": {
@@ -35619,7 +35701,8 @@
           "customer_name": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 255
               },
               {
                 "type": "null"
@@ -35646,6 +35729,42 @@
             "type": "string",
             "format": "date",
             "title": "Next Date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "is_ended": {
+            "type": "boolean",
+            "title": "Is Ended"
+          },
+          "has_issued": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Issued"
+          },
+          "periods_due": {
+            "type": "integer",
+            "title": "Periods Due"
+          },
+          "run_issue_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Run Issue Date"
           },
           "is_active": {
             "type": "boolean",
@@ -35689,6 +35808,11 @@
           "name",
           "day_of_month",
           "next_date",
+          "end_date",
+          "is_ended",
+          "has_issued",
+          "periods_due",
+          "run_issue_date",
           "is_active",
           "created_by",
           "lines",
@@ -35729,10 +35853,23 @@
       },
       "RepeatingInvoiceUpdate": {
         "properties": {
+          "customer_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Id"
+          },
           "name": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 255
               },
               {
                 "type": "null"
@@ -35764,6 +35901,33 @@
               }
             ],
             "title": "Next Date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "lines": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RepeatingInvoiceLineCreate"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lines"
           },
           "is_active": {
             "anyOf": [

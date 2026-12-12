@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_revision": "089_merge_record_workspaces",
-  "target_revision": "151_payment_allocations",
+  "target_revision": "152_repeating_invoice_end",
   "revisions": {
     "001_stub": {
       "sha256": "7483762ff30abeded02a2990580a74d21fba5f27f1707d410dd33da803858925",
@@ -545,6 +545,10 @@
     },
     "151_payment_allocations": {
       "sha256": "38eb56dc58e64e0934817848e5c9238d55d28f0742349399448c029f4da60e84",
+      "automatic": true
+    },
+    "152_repeating_invoice_end": {
+      "sha256": "e3a828091be11aa46aa9ae1ee1ac283921b76bb723280a6cc7e0a83a174511ac",
       "automatic": true
     }
   }

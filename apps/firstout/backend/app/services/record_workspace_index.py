@@ -362,7 +362,7 @@ INDEXES: dict[str, LightIndex] = {
     "repeating-invoices": LightIndex(
         _columns(
             RepeatingInvoice,
-            *("is_active", "name", "day_of_month", "next_date"),
+            *("is_active", "name", "day_of_month", "next_date", "end_date"),
             customer_name=Customer.name,
         ),
         lambda statement: statement.outerjoin(

@@ -23,9 +23,10 @@ class RepeatingInvoiceCRUD(BaseCRUD):
             select(RepeatingInvoice)
             .options(selectinload(RepeatingInvoice.lines), selectinload(RepeatingInvoice.customer))
             .where(RepeatingInvoice.id == schedule_id)
+            .execution_options(populate_existing=True)
         )
         if for_update:
-            statement = statement.with_for_update().execution_options(populate_existing=True)
+            statement = statement.with_for_update()
         return (await self.db.execute(statement)).scalar_one_or_none()
 
     async def next_date(self, schedule_id: uuid.UUID) -> Optional[datetime.date]:

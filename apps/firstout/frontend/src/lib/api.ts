@@ -1658,6 +1658,17 @@ export function createRepeatingInvoice(
   });
 }
 
+export function updateRepeatingInvoice(id: string, payload: Schema["RepeatingInvoiceUpdate"]): Promise<RepeatingInvoice> {
+  return apiFetch<RepeatingInvoice>(`/repeating-invoices/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteRepeatingInvoice(id: string): Promise<void> {
+  return apiFetch<void>(`/repeating-invoices/${id}`, { method: "DELETE" });
+}
+
 export function runRepeatingInvoice(id: string, expectedNextDate: string): Promise<RepeatingInvoiceRun> {
   return apiFetch<RepeatingInvoiceRun>(`/repeating-invoices/${id}/run`, {
     method: "POST",

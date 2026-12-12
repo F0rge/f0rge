@@ -205,6 +205,7 @@ DEFINITIONS = {
             "customer_name": "text",
             "day_of_month": "number",
             "next_date": "date",
+            "end_date": "date",
             "is_active": "boolean",
         },
         frozenset({"name", "day_of_month", "next_date"}),

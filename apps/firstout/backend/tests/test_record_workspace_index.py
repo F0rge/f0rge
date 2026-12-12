@@ -253,6 +253,7 @@ async def seed(db: AsyncSession) -> None:
                 name=cycle([None, f"Monthly {i % 9}", "", "weekly"], i),
                 day_of_month=1 + i % 6,
                 next_date=TODAY + datetime.timedelta(days=i % 5),
+                end_date=cycle([None, TODAY, TODAY + datetime.timedelta(days=30)], i),
                 is_active=i % 4 != 0,
                 lines=[
                     RepeatingInvoiceLine(description="Line", qty=1, unit_ex_vat=9, sort_order=j)

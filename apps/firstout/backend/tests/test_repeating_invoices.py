@@ -19,8 +19,11 @@ from app.models.repeating_invoice import RepeatingInvoice
 from app.models.tax_invoice import TaxInvoice
 from app.models.team import Team
 from app.models.user import User
-from app.schemas.invoice import InvoiceLineCreate
-from app.schemas.repeating_invoice import RepeatingInvoiceCreate, RepeatingInvoiceRunResponse
+from app.schemas.repeating_invoice import (
+    RepeatingInvoiceCreate,
+    RepeatingInvoiceLineCreate,
+    RepeatingInvoiceRunResponse,
+)
 from app.services.chart_of_accounts import ChartOfAccountsSeedService
 from app.services.repeating_invoices import RepeatingInvoiceService
 from app.services.users import BootstrapService
@@ -169,7 +172,11 @@ async def test_concurrent_repeating_runs_issue_one_invoice(second_postgres_url: 
                     customer_id=customer.id,
                     next_date=date(2026, 1, 15),
                     day_of_month=15,
-                    lines=[InvoiceLineCreate(description="Rent", qty=1, unit_ex_vat=Decimal(100))],
+                    lines=[
+                        RepeatingInvoiceLineCreate(
+                            description="Rent", qty=1, unit_ex_vat=Decimal(100)
+                        )
+                    ],
                 ),
                 actor_id,
             )
@@ -211,3 +218,79 @@ async def test_concurrent_repeating_runs_issue_one_invoice(second_postgres_url: 
             assert [invoice.issue_date for invoice in invoices] == [date(2026, 1, 15)]
             persisted = await RepeatingInvoiceService(check).get(schedule.id)
             assert persisted.next_date == date(2026, 2, 15)
+
+
+async def test_repeating_invoice_edit_changes_customer_lines_and_price(
+    owner_client: AsyncClient,
+) -> None:
+    first_customer = await _create_customer(owner_client)
+    response = await owner_client.post("/api/v1/customers", json={"name": "New Repeat Customer"})
+    assert response.status_code == 201
+    next_customer = response.json()["id"]
+    schedule = await _create_telephone_schedule(owner_client, first_customer)
+    path = f"/api/v1/repeating-invoices/{schedule['id']}"
+
+    invalid = await owner_client.patch(path, json={"lines": []})
+    assert invalid.status_code == 422
+    changed = await owner_client.patch(
+        path,
+        json={
+            "customer_id": next_customer,
+            "lines": [{"description": "Storage", "qty": 2, "unit_ex_vat": "125.00"}],
+        },
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["customer_id"] == next_customer
+    assert changed.json()["lines"][0]["unit_ex_vat"] == "125.00"
+
+    run = await owner_client.post(f"{path}/run")
+    assert run.status_code == 201, run.text
+    assert run.json()["invoice"]["customer_id"] == next_customer
+    assert run.json()["invoice"]["subtotal_ex_vat"] == "250.00"
+    assert run.json()["invoice"]["lines"][0]["description"] == "Storage"
+
+
+async def test_repeating_invoice_end_and_backdated_confirmation(
+    owner_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.services.repeating_invoices.shop_today", lambda: date(2026, 3, 10))
+    customer = await _create_customer(owner_client)
+    schedule = await _create_telephone_schedule(owner_client, customer)
+    path = f"/api/v1/repeating-invoices/{schedule['id']}"
+    expected = (await owner_client.get(path)).json()
+    assert expected["periods_due"] == 2  # 15 January and 15 February
+    assert expected["run_issue_date"] == "2026-01-15"
+
+    ended = await owner_client.patch(path, json={"end_date": "2026-03-09"})
+    assert ended.status_code == 200, ended.text
+    assert ended.json()["is_ended"]
+    assert ended.json()["end_date"] == "2026-03-09"
+    refused = await owner_client.post(f"{path}/run")
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == "This repeating invoice schedule has ended."
+
+    resumed = await owner_client.patch(path, json={"end_date": None})
+    assert resumed.status_code == 200
+    assert not resumed.json()["is_ended"]
+    run = await owner_client.post(f"{path}/run")
+    assert run.status_code == 201, run.text
+    assert run.json()["invoice"]["issue_date"] == "2026-01-15"
+
+
+async def test_repeating_invoice_delete_requires_never_issued(owner_client: AsyncClient) -> None:
+    customer = await _create_customer(owner_client)
+    unused = await _create_telephone_schedule(owner_client, customer)
+    unused_path = f"/api/v1/repeating-invoices/{unused['id']}"
+    assert (await owner_client.delete(unused_path)).status_code == 204
+    assert (await owner_client.get(unused_path)).status_code == 404
+
+    issued = await _create_telephone_schedule(owner_client, customer)
+    issued_path = f"/api/v1/repeating-invoices/{issued['id']}"
+    run = await owner_client.post(f"{issued_path}/run")
+    assert run.status_code == 201, run.text
+    assert run.json()["schedule"]["has_issued"]
+    refused = await owner_client.delete(issued_path)
+    assert refused.status_code == 409
+    assert "issued invoices" in refused.json()["detail"]
+    assert (await owner_client.patch(issued_path, json={"is_active": False})).status_code == 200

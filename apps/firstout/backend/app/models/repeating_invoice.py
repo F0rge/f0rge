@@ -26,6 +26,9 @@ class RepeatingInvoice(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     day_of_month: Mapped[int] = mapped_column(Integer, nullable=False)
     next_date: Mapped[datetime.date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[Optional[datetime.date]] = mapped_column(Date)
+    # Older schedules have no issue record. NULL keeps deletion conservative.
+    has_issued: Mapped[Optional[bool]] = mapped_column(Boolean)
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )

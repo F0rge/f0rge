@@ -84,6 +84,7 @@ delete_journal
 delete_price_list
 delete_price_list_item
 delete_quote
+delete_repeating_invoice
 delete_sales_staff
 delete_sku
 discard_draft_bill
