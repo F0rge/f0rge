@@ -4,6 +4,8 @@ import { Button, Stepper, cn } from "@f0rge/ui";
 import Link from "next/link";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { MedusaVariant, StoreProduct } from "@/lib/medusa";
+import type { Room } from "@/components/room/room-data";
+import { RoomGallery } from "@/components/room/room-gallery";
 import { PieceImage } from "@/components/piece-image";
 import { bagRequest, useBag } from "@/components/bag";
 import { useProductAttention } from "@/components/analytics/use-product-attention";
@@ -31,13 +33,14 @@ function formatPrice(variant?: MedusaVariant): string {
   return amount == null ? "Price unavailable" : formatCustomerPrice(amount, variant?.calculated_price?.currency_code);
 }
 
-export function ProductDetail({ product, initialVariantId, clerkConfigured }: { product: StoreProduct; initialVariantId?: string; clerkConfigured: boolean }) {
+export function ProductDetail({ product, initialVariantId, clerkConfigured, room }: { product: StoreProduct; room?: Room; initialVariantId?: string; clerkConfigured: boolean }) {
   const attentionRef = useProductAttention(product.id);
   const { choice, capture } = useStorefrontAnalytics();
   const [variantId, setVariantId] = useState(initialVariantId ?? product.variants[0]?.id);
   const variant = product.variants.find((candidate) => candidate.id === variantId) ?? product.variants[0];
   const gallery = selectedImages(product, variant);
-  const [activeAngle, setActiveAngle] = useState(0);
+  const entry = variant && room?.entries[variant.id];
+  const [activeAngle, setActiveAngle] = useState(entry && gallery.length >= 4 ? 3 : 0);
   const [requested, setRequested] = useState(1);
   const [adding, setAdding] = useState(false);
   const [bagMessage, setBagMessage] = useState("");
@@ -89,7 +92,7 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured }: { 
   function selectOption(optionId: string, index: number, selected: MedusaVariant) {
     if (selected.id === variant?.id) return;
     setVariantId(selected.id);
-    setActiveAngle(0);
+    setActiveAngle(room?.entries[selected.id] && selectedImages(product, selected).length >= 4 ? 3 : 0);
     setRequested(1);
     setBagMessage("");
     capture({
@@ -98,9 +101,15 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured }: { 
     });
   }
 
-  return <article aria-labelledby="product-title" className="relative mx-auto w-full max-w-7xl p-6">
+  function selectPhoto(index: number) {
+    setActiveAngle(index);
+    capture({ name: "storefront_product_media_selected", properties: { product_id: product.id, media_index: index } });
+  }
+
+  return <article aria-labelledby="product-title" className={cn("relative mx-auto w-full max-w-7xl p-6", entry && "max-lg:p-4")}>
     <div ref={attentionRef} className="product-attention-region" aria-hidden="true" />
-    <div className="grid grid-cols-1 gap-12 lg:grid-cols-2">
+    <div className={cn("grid grid-cols-1 gap-12 lg:grid-cols-2", entry && "gap-5 lg:gap-12")}>
+      {room && entry && image ? <RoomGallery entry={entry} listings={room.listings} title={product.title} images={gallery} index={imagePosition - 1} select={selectPhoto} /> :
       <div className="min-w-0 space-y-4">
         <div data-main-image className="relative aspect-square overflow-hidden rounded-xl bg-muted">
           {image
@@ -108,15 +117,12 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured }: { 
             : <PieceImage product={{ title: product.title }} />}
         </div>
         <p className="sr-only" aria-live="polite">{imagePosition ? `Image ${imagePosition} of ${gallery.length} for ${product.title}` : `No photo yet for ${product.title}`}</p>
-        {gallery.length > 1 && <div role="group" aria-label="Product images" className="grid grid-cols-4 gap-4">{gallery.map((url, index) => <Button key={url} type="button" variant="ghost" aria-label={`Show image ${index + 1} of ${gallery.length}`} aria-pressed={url === image} onClick={() => {
-          setActiveAngle(index);
-          capture({ name: "storefront_product_media_selected", properties: { product_id: product.id, media_index: index } });
-        }} className={cn("aspect-square h-auto overflow-hidden rounded-xl border-2 border-transparent bg-muted p-0", url === image && "border-primary")}>
+        {gallery.length > 1 && <div role="group" aria-label="Product images" className="grid grid-cols-4 gap-4">{gallery.map((url, index) => <Button key={url} type="button" variant="ghost" aria-label={`Show image ${index + 1} of ${gallery.length}`} aria-pressed={url === image} onClick={() => selectPhoto(index)} className={cn("aspect-square h-auto overflow-hidden rounded-xl border-2 border-transparent bg-muted p-0", url === image && "border-primary")}>
           <img src={url} alt="" width={160} height={160} loading="lazy" fetchPriority="low" decoding="async" className="size-full object-contain" />
         </Button>)}</div>}
-      </div>
+      </div>}
 
-      <div className="min-w-0 space-y-8 self-start lg:sticky lg:top-20">
+      <div className={cn("min-w-0 space-y-8 self-start lg:sticky lg:top-20", entry && "max-lg:space-y-5")}>
         <div className="space-y-1">
           {category && <p className="text-sm font-medium text-primary">
             {collection
@@ -154,7 +160,7 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured }: { 
 
         <DimensionsFit title={product.title} sku={variant?.sku} gallery={gallery} measurements={measurements} components={variant?.metadata?.component_dimensions_cm} />
 
-        <div className="space-y-6 border-t pt-6">
+        <div className={cn("space-y-6 border-t pt-6", entry && canAdd && "max-lg:sticky max-lg:bottom-0 max-lg:z-10 max-lg:-mx-4 max-lg:grid max-lg:grid-cols-[auto_1fr] max-lg:items-center max-lg:gap-3 max-lg:space-y-0 max-lg:bg-background/95 max-lg:px-4 max-lg:pt-3 max-lg:pb-[calc(12px+env(safe-area-inset-bottom))] max-lg:backdrop-blur-md max-lg:[&>p]:col-span-full")}>
           {skuCapacity > 0 && maxQuantity < leastToAdd && <p className="text-sm text-muted-foreground">{inBag > 0
             ? "You have the available quantity of this option in your bag."
             : `Only ${skuCapacity} available, fewer than the minimum order of ${leastToAdd}.`}</p>}

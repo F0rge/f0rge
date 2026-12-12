@@ -68,12 +68,34 @@ function products() {
         thumbnail: index ? '/demo/arc-detail.jpg' : '/demo/arc-front.jpg',
       })) }),
   ]
+  if (process.env.STOREFRONT_TEST_ROOM === 'true') catalogue.push(...roomPieces())
   if (includeAvanzi) {
     catalogue.push(piece({ uuid: '7d36b7b6-9871-44c5-b330-b808221f8005', id: 'prod_avanzi', title: 'Avanzi L-Shaped Sofa', image: '/hero-sofas.jpg', categories: category('sofas-armchairs', 'Sofas & Armchairs'), variants: [variant('variant_avanzi', 'FIXTURE-AVANZI', 12000, 1)] }))
   }
   if (includeHomepageHero) catalogue.push(...homepagePieces())
   if (includeSubcategories) catalogue.push(...subcategoryPieces())
   return catalogue
+}
+
+function roomPieces() {
+  const photos = ['/demo/arc-front.jpg', '/demo/arc-angle.jpg', '/demo/arc-detail.jpg', '/hero-sofas.jpg',
+    '/merchandising/category-dining-room.webp', '/merchandising/category-coffee-console-tables.webp']
+  const roomPiece = (name, title, uuid, finishes) => piece({
+    uuid, id: 'prod_' + name, title, image: photos[0], categories: category('living-room', 'Living Room'),
+    options: [{ id: 'finish', title: 'Finish', values: [] }],
+    variants: finishes.map(([sku, value, amount]) => ({
+      ...variant('variant_' + sku, sku, amount, 5, { suitable_image_urls: photos }), title: value,
+      images: photos.map((url, i) => ({ id: sku + i, url })),
+      options: [{ option_id: 'finish', id: sku, value }],
+    })),
+  })
+  return [
+    roomPiece('delphine', 'Delphine Sofa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', [['P20254PC6', 'Grey leather', 20000]]),
+    roomPiece('biles', 'Biles Swivel Chair', 'group-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      [['P62673', 'Grey Faux Leather', 5400], ['P62674', 'Grey Textured Fabric', 5100]]),
+    roomPiece('kinita', 'Kinita Coffee Table', 'group-cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      [['P61349', 'Silver', 4000], ['P61350', 'Gold', 4200]]),
+  ]
 }
 
 function homepagePieces() {
