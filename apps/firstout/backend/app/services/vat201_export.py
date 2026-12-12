@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import csv
 import io
 from collections import defaultdict
 from xml.sax.saxutils import escape
@@ -12,6 +11,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.schemas.bank_import import VAT201_WORKSHEET_GUIDANCE, Vat201Draft
+from app.services.csv_export import csv_writer
 from app.services.vat201_fields import document_amounts
 
 WORKSHEET_TITLE = "VAT201 worksheet"
@@ -40,7 +40,7 @@ def _worksheet_rows(draft: Vat201Draft) -> list[list[str]]:
 
 def build_vat201_csv(draft: Vat201Draft) -> bytes:
     buffer = io.StringIO()
-    writer = csv.writer(buffer)
+    writer = csv_writer(buffer)
     writer.writerow([WORKSHEET_TITLE])
     writer.writerow(["Period from", draft.period_from.isoformat()])
     writer.writerow(["Period to", draft.period_to.isoformat()])

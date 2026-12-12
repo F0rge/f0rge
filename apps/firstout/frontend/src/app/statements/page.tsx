@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Copy, Printer, Renew } from "@carbon/icons-react";
 import { downloadCashSummaryCsv, downloadTrialBalanceCsv } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { safeCell } from "@/lib/csv";
 import { can } from "@/lib/permissions";
 import { rangeLabel, statementTabs } from "@/lib/books-period";
 import { PeriodBar, useBooksPeriod } from "../books/period-bar";
@@ -53,7 +54,7 @@ function Statements() {
     const text = rows
       .map((row) =>
         Array.from(row.cells)
-          .map((cell) => '"' + cell.innerText.trim().replaceAll('"', '""') + '"')
+          .map((cell) => '"' + safeCell(cell.innerText.trim()).replaceAll('"', '""') + '"')
           .join(","),
       )
       .join("\n");
