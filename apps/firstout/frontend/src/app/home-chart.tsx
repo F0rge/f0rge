@@ -1,4 +1,5 @@
 import { ArrowDownRight, ArrowUpRight } from "@carbon/icons-react";
+import { Heading, Section } from "@carbon/react";
 import { useEffect, useId, useState } from "react";
 
 import type { HomePerformance } from "@/lib/api";
@@ -96,9 +97,9 @@ export function Trend({ data, metric }: ChartProps) {
   const dates = Array.from({ length: 7 }, (_, j) => Math.round(j * last / 6));
   const filled = !current.includes(null);
   return (
-    <section className={styles.panel} aria-label={title}>
+    <Section className={styles.panel} aria-label={title}>
       <div className={styles.panelHead}>
-        <h2 className="cds--type-heading-03">{title}</h2>
+        <Heading className="cds--type-heading-03">{title}</Heading>
         <div className={styles.legend}>
           <span>{dateRange(data.current)}</span><span>{dateRange(data.previous)}</span>
         </div>
@@ -149,6 +150,6 @@ export function Trend({ data, metric }: ChartProps) {
           />
         </div>
       ) : <p className={styles.empty}>{activity ? "No daily figures are available for this measure." : "No invoices or credits in either period."}</p>}
-    </section>
+    </Section>
   );
 }

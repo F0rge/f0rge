@@ -8,6 +8,7 @@ import { demoArea, groups, parentOf } from "./demo-data";
 import { recordRows } from "./workspace";
 import { isLanding } from "./route";
 import LandingPage from "./landing-page";
+import { BrandCube } from "./illustrations";
 
 describe("Firstout landing boundary", () => {
   it.each(["firstout.co.za", "www.firstout.co.za", "localhost", "127.0.0.1"])(
@@ -50,6 +51,27 @@ describe("Public examples", () => {
     expect(page).toContain('id="tag"');
     expect(page).toContain('id="receipt"');
   });
+
+  it("uses the landing page cube for the demo Home button", () => {
+    const page = renderToStaticMarkup(createElement(LandingPage));
+    const home = page.split('aria-label="Firstout home in demo"')[1]?.split("</button>")[0];
+    expect(home).toContain(renderToStaticMarkup(createElement(BrandCube)));
+    expect(home).not.toContain("mark-on-dark.png");
+  });
+
+  it("opens on the interactive Performance Home without a staff session or live stock links", () => {
+    const page = renderToStaticMarkup(createElement(LandingPage));
+    for (const label of [
+      "Business overview", "Net sales over time", "Gross margin", "Invoiced by category",
+      "Order and layby locations", "Review stock", "Daily operations", "Export daily figures as CSV",
+    ]) expect(page).toContain(label);
+    expect(page).toContain('aria-label="Low stock"');
+    expect(page).toContain("Product code LIN–03");
+    expect(page).not.toContain("TODAY’S BRIEFING");
+    expect(page).not.toContain('href="/catalogue/');
+    expect(page).not.toContain("/api/v1/");
+  });
+
   it("offers a guided example for every feature and links FAQs to those examples", () => {
     const topics = chapters.flatMap((chapter) => chapter[5].map((example) => example[0]));
     expect(new Set(topics).size).toBe(16);
