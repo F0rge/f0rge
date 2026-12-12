@@ -6,7 +6,7 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.books_period import BooksPeriodStatus
+from app.models.books_period import BooksPeriodEventAction, BooksPeriodStatus
 
 
 class BooksPeriodCreate(BaseModel):
@@ -30,3 +30,16 @@ class BooksPeriodResponse(BaseModel):
     updated_at: datetime.datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class BooksPeriodEventResponse(BaseModel):
+    id: uuid.UUID
+    action: BooksPeriodEventAction
+    actor_user_id: Optional[uuid.UUID]
+    actor: Optional[str]
+    created_at: Optional[datetime.datetime]
+    reason: Optional[str]
+
+
+class BooksPeriodDetailResponse(BooksPeriodResponse):
+    events: list[BooksPeriodEventResponse]

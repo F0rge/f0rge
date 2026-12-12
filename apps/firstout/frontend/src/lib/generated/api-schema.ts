@@ -6368,6 +6368,65 @@ export interface components {
              */
             period_to: string;
         };
+        /** BooksPeriodDetailResponse */
+        BooksPeriodDetailResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Period From
+             * Format: date
+             */
+            period_from: string;
+            /**
+             * Period To
+             * Format: date
+             */
+            period_to: string;
+            status: components["schemas"]["BooksPeriodStatus"];
+            /** Locked At */
+            locked_at: string | null;
+            /** Locked By User Id */
+            locked_by_user_id: string | null;
+            /** Reopen Reason */
+            reopen_reason: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Events */
+            events: components["schemas"]["BooksPeriodEventResponse"][];
+        };
+        /**
+         * BooksPeriodEventAction
+         * @enum {string}
+         */
+        BooksPeriodEventAction: "lock" | "reopen";
+        /** BooksPeriodEventResponse */
+        BooksPeriodEventResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            action: components["schemas"]["BooksPeriodEventAction"];
+            /** Actor User Id */
+            actor_user_id: string | null;
+            /** Actor */
+            actor: string | null;
+            /** Created At */
+            created_at: string | null;
+            /** Reason */
+            reason: string | null;
+        };
         /** BooksPeriodReopen */
         BooksPeriodReopen: {
             /** Reason */
@@ -24134,7 +24193,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BooksPeriodResponse"];
+                    "application/json": components["schemas"]["BooksPeriodDetailResponse"];
                 };
             };
             /** @description Validation Error */

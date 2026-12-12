@@ -11,9 +11,13 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
+from app.models.books_period import BooksPeriod, BooksPeriodEvent, BooksPeriodEventAction
 from app.models.journal import JournalDocumentType, JournalEntry
+from app.models.team import Team
 from app.services.chart_of_accounts import CODE_BANK, CODE_DEPOSITS, LedgerPostingService
 from f0rge_core.exceptions import ConflictError
+from tests.conftest import authenticate_as
 from tests.test_laybys import _create_customer as _create_layby_customer
 from tests.test_laybys import _layby_payload, _stocked_sku_at_bedford
 from tests.test_stock_adjustments import (
@@ -163,6 +167,99 @@ async def test_reopen_requires_reason(owner_client: AsyncClient) -> None:
     assert ok.json()["status"] == "open"
 
 
+async def test_books_period_history_records_each_transition_and_preserves_permissions(
+    owner_client: AsyncClient,
+) -> None:
+    period = await _create_books_period(owner_client, "2026-01-01", "2026-01-31")
+    path = f"/api/v1/books-periods/{period['id']}"
+    assert (await owner_client.get(path)).json()["events"] == []
+
+    assert (await authenticate_as(owner_client, "till@example.com")).status_code == 200
+    assert (await owner_client.post(f"{path}/lock")).status_code == 403
+
+    for reason in ("First correction", "Second correction"):
+        books = (await authenticate_as(owner_client, "books@example.com")).json()
+        locked = await owner_client.post(f"{path}/lock")
+        assert locked.status_code == 200, locked.text
+        assert (await owner_client.post(f"{path}/lock")).status_code == 409
+        assert (
+            await owner_client.post(f"{path}/reopen", json={"reason": reason})
+        ).status_code == 403
+
+        owner = (await authenticate_as(owner_client, settings.seed_owner_email)).json()
+        assert (await owner_client.post(f"{path}/reopen", json={})).status_code == 422
+        assert (
+            await owner_client.post(f"{path}/reopen", json={"reason": "   "})
+        ).status_code == 400
+        reopened = await owner_client.post(f"{path}/reopen", json={"reason": f" {reason} "})
+        assert reopened.status_code == 200, reopened.text
+        assert reopened.json()["locked_at"] is None
+
+    detail = await owner_client.get(path)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["status"] == "open"
+    events = detail.json()["events"]
+    assert [(e["action"], e["actor_user_id"], e["actor"], e["reason"]) for e in events] == [
+        ("reopen", owner["id"], owner["display_name"] or owner["email"], "Second correction"),
+        ("lock", books["id"], books["display_name"] or books["email"], None),
+        ("reopen", owner["id"], owner["display_name"] or owner["email"], "First correction"),
+        ("lock", books["id"], books["display_name"] or books["email"], None),
+    ]
+    assert events[1]["created_at"] == locked.json()["locked_at"]
+    timestamps = [datetime.datetime.fromisoformat(e["created_at"]) for e in events]
+    assert timestamps == sorted(set(timestamps), reverse=True)
+
+
+async def test_books_period_history_is_tenant_scoped(
+    owner_client: AsyncClient, async_db: AsyncSession
+) -> None:
+    other = Team(name="Other", slug="other-books-history")
+    async_db.add(other)
+    await async_db.flush()
+    period = BooksPeriod(
+        team_id=other.id,
+        period_from=datetime.date(2026, 1, 1),
+        period_to=datetime.date(2026, 1, 31),
+    )
+    async_db.add(
+        BooksPeriodEvent(
+            team_id=other.id,
+            period=period,
+            action=BooksPeriodEventAction.REOPEN,
+            reason="Another team's reason",
+            created_at=datetime.datetime(2026, 2, 1),
+        )
+    )
+    await async_db.commit()
+    path = f"/api/v1/books-periods/{period.id}"
+    assert (await owner_client.get(path)).status_code == 404
+    assert (await owner_client.post(f"{path}/lock")).status_code == 404
+    assert (
+        await owner_client.post(f"{path}/reopen", json={"reason": "No access"})
+    ).status_code == 404
+
+
+async def test_lock_through_records_each_new_lock_once(owner_client: AsyncClient) -> None:
+    await _create_books_period(owner_client, "2026-01-01", "2026-01-31")
+    route = "/api/v1/books-periods/lock-through"
+    body = {"period_from": "2026-01-01", "period_to": "2026-03-31"}
+    locked = await owner_client.post(route, json=body)
+    assert locked.status_code == 200, locked.text
+    assert (await owner_client.post(route, json=body)).status_code == 200
+    assert [period["period_from"] for period in locked.json()] == [
+        "2026-01-01",
+        "2026-02-01",
+        "2026-03-01",
+    ]
+    for period in locked.json():
+        detail = await owner_client.get(f"/api/v1/books-periods/{period['id']}")
+        assert detail.status_code == 200, detail.text
+        (event,) = detail.json()["events"]
+        assert event["action"] == "lock"
+        assert event["actor_user_id"] == period["locked_by_user_id"]
+        assert event["created_at"] == period["locked_at"]
+
+
 async def test_vat201_lock_does_not_block_invoice(
     owner_client: AsyncClient,
 ) -> None:
@@ -192,6 +289,12 @@ async def test_vat201_lock_books_blocks_invoice(
         json={"lock_books": True},
     )
     assert locked.status_code == 200
+    (period,) = (await owner_client.get("/api/v1/books-periods")).json()
+    detail = await owner_client.get(f"/api/v1/books-periods/{period['id']}")
+    assert detail.status_code == 200, detail.text
+    (event,) = detail.json()["events"]
+    assert event["action"] == "lock"
+    assert event["actor_user_id"] == locked.json()["locked_by_user_id"]
 
     invoice = await owner_client.post(
         "/api/v1/invoices",

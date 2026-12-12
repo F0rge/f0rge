@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button, Tag, Select, SelectItem } from "@carbon/react";
-import { can, canMutateBooks, lockBooksPeriod, type BooksPeriod } from "@/lib/api";
-import { useQueryClient } from "@tanstack/react-query";
+import { can, canMutateBooks, getBooksPeriod, lockBooksPeriod, type BooksPeriod } from "@/lib/api";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getCurrentQueryData } from "@/lib/query-client";
 import { useAuth } from "@/lib/auth";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
@@ -9,6 +9,7 @@ import { monthLabel, monthAt, rangeLabel, type Range } from "@/lib/books-period"
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { usePreLock, type Period } from "../books/period-bar";
 import { Reopen, lockThrough, usePeriodChange } from "./controls";
+import { History } from "./history";
 const blocks =
   "Locking blocks invoices, credit notes, bills, payments, journals, till sales and layby completion. It also blocks purchase order receipts and transfer dispatches and receipts.";
 export function BooksPeriodPanel({ p, range, period }: { p: Period; range: Range; period?: BooksPeriod }) {
@@ -17,8 +18,13 @@ export function BooksPeriodPanel({ p, range, period }: { p: Period; range: Range
   const { confirm, confirmation } = useActionConfirmation();
   const changed = usePeriodChange();
   const pre = usePreLock(p, range);
+  const history = useQuery({
+    queryKey: ["books-periods", "detail", period?.id],
+    queryFn: period ? () => getBooksPeriod(period.id) : skipToken,
+  });
+  const events = history.data?.events ?? [];
   const locked = period?.status === "locked";
-  const actor = period?.locked_by_user_id === user?.id ? (user?.display_name ?? user?.email) : null;
+  const actor = events.find((e) => e.action === "lock" && e.created_at === period?.locked_at)?.actor;
   const label =
     range.from === monthAt(range.from) && range.to === monthAt(range.from, 1, 0)
       ? monthLabel(range.from)
@@ -32,11 +38,13 @@ export function BooksPeriodPanel({ p, range, period }: { p: Period; range: Range
       <p>{blocks}</p>
       {locked && period?.locked_at && (
         <p>
-          Locked {actor ? "by " + actor + " · " : ""}
+          Locked {actor ? "by " + actor + ", " : ""}
           {formatDateTime(period.locked_at)}
         </p>
       )}
-      {!locked && period?.reopen_reason && <p>Reason for reopening · {period.reopen_reason}</p>}
+      {!locked && period?.reopen_reason && history.isSuccess && !events.some((e) => e.action === "reopen") && (
+        <p>Reason for reopening · {period.reopen_reason}</p>
+      )}
       <h3>Before locking</h3>
       {pre.data ? (
         <>
@@ -101,6 +109,13 @@ export function BooksPeriodPanel({ p, range, period }: { p: Period; range: Range
               </Button>
             )}
       </div>
+      {period && history.isPending ? (
+        <p>Loading period history…</p>
+      ) : period && history.isError ? (
+        <p role="alert">Could not load period history. {history.error.message}</p>
+      ) : (
+        <History events={events} emptyText="No books period events yet." />
+      )}
     </section>
   );
 }

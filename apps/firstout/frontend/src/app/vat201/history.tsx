@@ -1,6 +1,14 @@
 import { formatDateTime } from "@/lib/dates";
+import type { BooksPeriodDetail } from "@/lib/api";
 import type { Sources } from "../books/period-bar";
-export function History({ events }: { events: Sources["events"] }) {
+
+export function History({
+  events,
+  emptyText = "No VAT period events yet.",
+}: {
+  events: Sources["events"] | BooksPeriodDetail["events"];
+  emptyText?: string;
+}) {
   return (
     <section>
       <h3>History</h3>
@@ -9,10 +17,10 @@ export function History({ events }: { events: Sources["events"] }) {
           <table className="book-sheet">
             <thead>
               <tr>
-                <th>When</th>
-                <th>Action</th>
-                <th>Who</th>
-                <th>Reason</th>
+                <th scope="col">When</th>
+                <th scope="col">What</th>
+                <th scope="col">Who</th>
+                <th scope="col">Reason</th>
               </tr>
             </thead>
             <tbody>
@@ -20,7 +28,7 @@ export function History({ events }: { events: Sources["events"] }) {
                 <tr key={e.id}>
                   <td>{formatDateTime(e.created_at)}</td>
                   <td>{e.action === "lock" ? "Locked" : "Reopened"}</td>
-                  <td>{e.actor}</td>
+                  <td>{e.actor ?? "—"}</td>
                   <td>{e.reason ?? "—"}</td>
                 </tr>
               ))}
@@ -28,7 +36,7 @@ export function History({ events }: { events: Sources["events"] }) {
           </table>
         </div>
       ) : (
-        <p>No VAT period events yet.</p>
+        <p>{emptyText}</p>
       )}
     </section>
   );

@@ -27,6 +27,7 @@ from app.schemas.vat201_period import (
     Vat201PeriodReopen,
     Vat201PeriodResponse,
 )
+from app.services.books_periods import BooksPeriodService
 from app.services.reports import ReportsService
 from app.services.vat201_control import visible_worksheet
 from app.services.vat201_export import build_vat201_csv, build_vat201_pdf
@@ -100,7 +101,7 @@ class Vat201PeriodService:
         async with unit_of_work(self.db):
             if body.lock_books:
                 await self._lock_matching_books_period(
-                    period.period_from, period.period_to, user_id, locked_at
+                    period.period_from, period.period_to, user_id
                 )
             period.status = Vat201PeriodStatus.LOCKED
             period.snapshot_json = snapshot
@@ -166,29 +167,25 @@ class Vat201PeriodService:
         period_from: datetime.date,
         period_to: datetime.date,
         user_id: uuid.UUID,
-        locked_at: datetime.datetime,
     ) -> None:
         books_crud = BooksPeriodCRUD(self.db)
-        overlapping = await books_crud.find_overlapping(period_from, period_to)
+        overlapping = await books_crud.find_overlapping(period_from, period_to, for_update=True)
+        books = BooksPeriodService(self.db)
         if overlapping is not None:
             if overlapping.period_from != period_from or overlapping.period_to != period_to:
                 raise ConflictError("Books period overlaps an existing period")
             if overlapping.status == BooksPeriodStatus.LOCKED:
                 return
-            overlapping.status = BooksPeriodStatus.LOCKED
-            overlapping.locked_at = locked_at
-            overlapping.locked_by_user_id = user_id
+            books.apply_lock(overlapping, user_id)
             return
 
         books_period = BooksPeriod(
             period_from=period_from,
             period_to=period_to,
-            status=BooksPeriodStatus.LOCKED,
-            locked_at=locked_at,
-            locked_by_user_id=user_id,
         )
+        books.apply_lock(books_period, user_id)
         try:
-            await books_crud.add_and_flush(books_period)
+            await self.db.flush()
         except IntegrityError as exc:
             raise ConflictError("Books period overlaps an existing period") from exc
 

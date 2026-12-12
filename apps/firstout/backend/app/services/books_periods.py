@@ -4,20 +4,29 @@ import calendar
 import datetime
 import uuid
 
-from sqlalchemy import select
-from f0rge_db.organisation import tenant_id_ctx
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.books_period import BooksPeriodCRUD
-from app.models.books_period import BooksPeriod, BooksPeriodStatus
+from app.models.books_period import (
+    BooksPeriod,
+    BooksPeriodEvent,
+    BooksPeriodEventAction,
+    BooksPeriodStatus,
+)
+from app.models.membership import Membership
+from app.models.user import User
 from app.schemas.books_period import (
     BooksPeriodCreate,
+    BooksPeriodDetailResponse,
+    BooksPeriodEventResponse,
     BooksPeriodReopen,
     BooksPeriodResponse,
 )
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
+from f0rge_db.organisation import tenant_id_ctx
 
 
 class BooksPeriodLockedError(ConflictError):
@@ -56,20 +65,70 @@ class BooksPeriodService:
             raise ConflictError("Books period overlaps an existing period") from exc
         return self._to_response(period)
 
-    async def get(self, period_id: uuid.UUID) -> BooksPeriodResponse:
-        return self._to_response(await self._get_or_404(period_id))
+    async def get(self, period_id: uuid.UUID) -> BooksPeriodDetailResponse:
+        period = await self._get_or_404(period_id)
+        events = await self.db.execute(
+            select(BooksPeriodEvent, func.coalesce(User.display_name, User.email))
+            .outerjoin(
+                Membership,
+                and_(
+                    Membership.user_id == BooksPeriodEvent.actor_user_id,
+                    Membership.team_id == BooksPeriodEvent.team_id,
+                ),
+            )
+            .outerjoin(
+                User,
+                and_(
+                    User.id == BooksPeriodEvent.actor_user_id,
+                    or_(
+                        User.team_id == BooksPeriodEvent.team_id,
+                        Membership.id.is_not(None),
+                    ),
+                ),
+            )
+            .where(
+                BooksPeriodEvent.team_id == period.team_id,
+                BooksPeriodEvent.period_id == period.id,
+            )
+            .order_by(BooksPeriodEvent.created_at.desc().nulls_last(), BooksPeriodEvent.id.desc())
+        )
+        return BooksPeriodDetailResponse(
+            **self._to_response(period).model_dump(),
+            events=[
+                BooksPeriodEventResponse(
+                    id=event.id,
+                    action=event.action,
+                    actor_user_id=event.actor_user_id,
+                    actor=actor,
+                    created_at=event.created_at,
+                    reason=event.reason,
+                )
+                for event, actor in events
+            ],
+        )
 
     async def lock(self, period_id: uuid.UUID, user_id: uuid.UUID) -> BooksPeriodResponse:
-        period = await self._get_or_404(period_id)
-        if period.status == BooksPeriodStatus.LOCKED:
-            raise ConflictError("Books period is already locked")
-
-        locked_at = datetime.datetime.utcnow()
         async with unit_of_work(self.db):
-            period.status = BooksPeriodStatus.LOCKED
-            period.locked_at = locked_at
-            period.locked_by_user_id = user_id
+            period = await self._get_or_404(period_id, for_update=True)
+            if period.status == BooksPeriodStatus.LOCKED:
+                raise ConflictError("Books period is already locked")
+            self.apply_lock(period, user_id)
         return self._to_response(period)
+
+    def apply_lock(self, period: BooksPeriod, user_id: uuid.UUID) -> None:
+        """Stage a lock and its event for a new or row-locked period in the caller's transaction."""
+        locked_at = datetime.datetime.utcnow()
+        period.status = BooksPeriodStatus.LOCKED
+        period.locked_at = locked_at
+        period.locked_by_user_id = user_id
+        self.db.add(
+            BooksPeriodEvent(
+                period=period,
+                action=BooksPeriodEventAction.LOCK,
+                actor_user_id=user_id,
+                created_at=locked_at,
+            )
+        )
 
     async def lock_through(
         self, data: BooksPeriodCreate, user_id: uuid.UUID
@@ -83,7 +142,6 @@ class BooksPeriodService:
             or (end - start).days > 365
         ):
             raise ValidationError("Choose up to twelve complete months")
-        now = datetime.datetime.utcnow()
         locked = []
         try:
             async with unit_of_work(self.db):
@@ -116,9 +174,7 @@ class BooksPeriodService:
                         period = BooksPeriod(period_from=cursor, period_to=stop)
                         self.db.add(period)
                     if period.status != BooksPeriodStatus.LOCKED:
-                        period.status = BooksPeriodStatus.LOCKED
-                        period.locked_at = now
-                        period.locked_by_user_id = user_id
+                        self.apply_lock(period, user_id)
                     locked.append(period)
                     if period.period_to == end:
                         break
@@ -134,19 +190,27 @@ class BooksPeriodService:
         reason = data.reason.strip()
         if not reason:
             raise ValidationError("reason is required")
-        period = await self._get_or_404(period_id)
-        if period.status != BooksPeriodStatus.LOCKED:
-            raise ConflictError("Books period is not locked")
-
         async with unit_of_work(self.db):
+            period = await self._get_or_404(period_id, for_update=True)
+            if period.status != BooksPeriodStatus.LOCKED:
+                raise ConflictError("Books period is not locked")
             period.status = BooksPeriodStatus.OPEN
             period.reopen_reason = reason
             period.locked_at = None
             period.locked_by_user_id = None
+            self.db.add(
+                BooksPeriodEvent(
+                    period=period,
+                    action=BooksPeriodEventAction.REOPEN,
+                    actor_user_id=user_id,
+                    created_at=datetime.datetime.utcnow(),
+                    reason=reason,
+                )
+            )
         return self._to_response(period)
 
-    async def _get_or_404(self, period_id: uuid.UUID) -> BooksPeriod:
-        period = await self.crud.get_by_id(period_id)
+    async def _get_or_404(self, period_id: uuid.UUID, *, for_update: bool = False) -> BooksPeriod:
+        period = await self.crud.get_by_id(period_id, for_update=for_update)
         if period is None:
             raise NotFoundError("Books period not found")
         return period

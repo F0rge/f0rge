@@ -214,7 +214,7 @@ async def test_distinct_runtime_role_can_read_but_cannot_mutate_receipts(
                     "REVOKE ALL ON TABLE held_sales, held_sale_operations, till_baskets, stock_reservations, "
                     "stock_reservation_changes, sales_staff, bill_attachments, "
                     "sku_categories, materials, sku_materials, "
-                    f'mcp_operations, mcp_action_activity FROM "{name}"'
+                    f'mcp_operations, mcp_action_activity, books_period_events FROM "{name}"'
                 )
             )
         assert (await migrate(url, runtime_url, COMMIT))["replayed"] is True
@@ -223,6 +223,11 @@ async def test_distinct_runtime_role_can_read_but_cannot_mutate_receipts(
         assert readiness.status_code == 200
         assert json.loads(readiness.body)["migration_receipt"] is True
         async with runtime.connect() as conn:
+            isolation = await conn.execute(
+                sa.text("""SELECT relrowsecurity, relforcerowsecurity FROM pg_class
+                    WHERE oid IN ('books_periods'::regclass, 'books_period_events'::regclass)""")
+            )
+            assert isolation.all() == [(False, False), (False, False)]
             assert (
                 await conn.scalar(sa.text("SELECT count(*) FROM release_migration_receipts")) == 1
             )
@@ -259,6 +264,7 @@ async def test_distinct_runtime_role_can_read_but_cannot_mutate_receipts(
                 "sku_materials",
                 "mcp_operations",
                 "mcp_action_activity",
+                "books_period_events",
             ):
                 for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
                     assert await conn.scalar(

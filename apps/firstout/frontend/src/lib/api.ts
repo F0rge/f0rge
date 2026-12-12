@@ -2600,10 +2600,16 @@ export type BooksPeriodStatus = Schema["BooksPeriodStatus"];
 
 export type BooksPeriod = Schema["BooksPeriodResponse"];
 
+export type BooksPeriodDetail = Schema["BooksPeriodDetailResponse"];
+
 export type CreateBooksPeriodPayload = Schema["BooksPeriodCreate"];
 
 export function listBooksPeriods(): Promise<BooksPeriod[]> {
   return apiFetch<BooksPeriod[]>("/books-periods");
+}
+
+export function getBooksPeriod(id: string): Promise<BooksPeriodDetail> {
+  return apiFetch<BooksPeriodDetail>(`/books-periods/${id}`);
 }
 
 export function createBooksPeriod(payload: CreateBooksPeriodPayload): Promise<BooksPeriod> {

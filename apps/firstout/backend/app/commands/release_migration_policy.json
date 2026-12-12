@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_revision": "089_merge_record_workspaces",
-  "target_revision": "127_financial_year",
+  "target_revision": "134_books_period_events",
   "revisions": {
     "001_stub": {
       "sha256": "7483762ff30abeded02a2990580a74d21fba5f27f1707d410dd33da803858925",
@@ -513,6 +513,10 @@
     },
     "127_financial_year": {
       "sha256": "8fdbcd7d7d079c9694b0d4c80eed5a072836843dba75edf1335bdafc3f5a6b7b",
+      "automatic": true
+    },
+    "134_books_period_events": {
+      "sha256": "98a2792352d1f344a7057b696522419b90d9d442dc4e9bbe78e7a33cc0857928",
       "automatic": true
     }
   }
