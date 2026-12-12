@@ -145,13 +145,13 @@ const ReturnsTable = createWorkspaceTable<StockReturnListItem, ReturnsContext>({
     { key: "created_at", label: "Date", sortable: true, render: (entry) => formatDate(entry.created_at) },
     {
       key: "actions", label: "Action",
-      render: (entry, { canMutate, busyId, complete, cancel, viewCreditNote }) =>
+      render: (entry, { canMutate, busyId, complete, cancel, viewCreditNote }, { current }) =>
         entry.status === "draft" && canMutate ? (
           <Stack gap={3} orientation="horizontal">
-            <Button kind="ghost" size="sm" disabled={busyId === entry.id} onClick={() => complete(entry.id)}>
+            <Button kind="ghost" size="sm" disabled={!current || busyId === entry.id} onClick={() => complete(entry.id)}>
               {busyId === entry.id ? "Processing…" : "Process"}
             </Button>
-            <Button kind="ghost" size="sm" disabled={busyId === entry.id} onClick={() => cancel(entry.id)}>
+            <Button kind="ghost" size="sm" disabled={!current || busyId === entry.id} onClick={() => cancel(entry.id)}>
               Cancel
             </Button>
           </Stack>

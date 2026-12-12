@@ -6,6 +6,7 @@ export type {
   WorkspaceTableColumn,
   WorkspaceTableDefinition,
   WorkspaceTableProps,
+  WorkspaceTableRowState,
   WorkspaceTableSelection,
   WorkspaceTableSource,
 } from "./workspace-table";

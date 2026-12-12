@@ -21,6 +21,7 @@ import {
   workspaceIdentity,
   workspaceStateForKey,
   type WorkspaceFieldType,
+  type WorkspacePageSize,
 } from "@/lib/record-workspace";
 
 interface SelectionState {
@@ -53,6 +54,8 @@ export interface WorkspaceOptions<T> {
   /** Names the selection context and, for a server source, the queried resource. */
   key: string;
   defaultSort?: string;
+  /** The page size when the URL names none; 25 by default. */
+  defaultPageSize?: WorkspacePageSize;
   /**
    * Where the query lives: "" (the default) is today's unprefixed URL keys, "orders" writes
    * `orders.q`, `orders.sort`… and null keeps it in component state, off the URL.
@@ -86,6 +89,7 @@ export function useWorkspace<T>(options: WorkspaceOptions<T>) {
   const {
     key,
     defaultSort,
+    defaultPageSize,
     urlPrefix = "",
     refreshKey = 0,
     getRowId = rowId,
@@ -107,10 +111,10 @@ export function useWorkspace<T>(options: WorkspaceOptions<T>) {
   const client = useQueryClient();
   const query = useMemo(
     () => ({
-      ...readWorkspaceQuery(params, defaultSort, prefix),
+      ...readWorkspaceQuery(params, defaultSort, prefix, defaultPageSize),
       ...(resource === "price-lists" ? { include_items: false } : {}),
     }),
-    [params, defaultSort, prefix, resource],
+    [params, defaultSort, prefix, defaultPageSize, resource],
   );
   const identity = workspaceIdentity(user);
   const context = selectionContext(query, identity, key);

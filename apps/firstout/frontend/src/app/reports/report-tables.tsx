@@ -16,11 +16,8 @@ import {
 } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import { formatInvoiceBalance } from "@/lib/payment-status";
+import { rowOptions } from "@/lib/record-workspace";
 
-/** A column's distinct values in the loaded report, sorted, as filter options. */
-export function rowOptions<T>(rows: readonly T[] | undefined, read: (row: T) => string | null): WorkspaceOption[] {
-  return [...new Set((rows ?? []).flatMap((row) => read(row) || []))].sort().map((value) => ({ value, label: value }));
-}
 const labelled = (labels: Record<string, string>): WorkspaceOption[] =>
   Object.entries(labels).map(([value, label]) => ({ value, label }));
 

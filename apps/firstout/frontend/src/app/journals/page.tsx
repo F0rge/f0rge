@@ -165,7 +165,7 @@ const JournalsTable = createWorkspaceTable<JournalListItem, JournalsContext>({
     },
     {
       key: "actions", label: "",
-      render: (entry, { canMutate, actionId, view, post, voidEntry }) => (
+      render: (entry, { canMutate, actionId, view, post, voidEntry }, { current }) => (
         <Stack gap={3} orientation="horizontal">
           <Button kind="ghost" size="sm" onClick={() => view(entry.id)}>
             View
@@ -174,14 +174,14 @@ const JournalsTable = createWorkspaceTable<JournalListItem, JournalsContext>({
             <Button
               kind="ghost"
               size="sm"
-              disabled={actionId === entry.id}
+              disabled={!current || actionId === entry.id}
               onClick={(event) => post(entry, event.currentTarget)}
             >
               {actionId === entry.id ? "Posting…" : "Post"}
             </Button>
           ) : null}
           {canMutate && entry.status === "posted" && entry.document_type === "manual" ? (
-            <Button kind="ghost" size="sm" disabled={actionId === entry.id} onClick={() => voidEntry(entry)}>
+            <Button kind="ghost" size="sm" disabled={!current || actionId === entry.id} onClick={() => voidEntry(entry)}>
               Void
             </Button>
           ) : null}
@@ -448,6 +448,8 @@ export default function JournalsPage() {
 
       <JournalsTable
         refreshKey={refreshKey}
+        onRowOpen={(entry) => void openViewJournal(entry.id)}
+        rowOpensDialog
         context={{
           canMutate,
           actionId,

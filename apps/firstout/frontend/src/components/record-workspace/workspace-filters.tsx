@@ -148,15 +148,14 @@ export function WorkspaceFilters({
                 <SelectItem
                   value=""
                   text={
-                    field.type === "number"
-                      ? "Any amount"
-                      : (field.allLabel ?? `All ${field.label.toLowerCase()}s`)
+                    field.allLabel ??
+                    (field.type === "number" ? "Any amount" : `All ${field.label.toLowerCase()}s`)
                   }
                 />
                 {field.type === "number" ? (
                   <>
-                    <SelectItem value="positive" text="Greater than zero" />
-                    <SelectItem value="zero" text="Zero balance" />
+                    <SelectItem value="positive" text={field.quickLabels?.positive ?? "Greater than zero"} />
+                    <SelectItem value="zero" text={field.quickLabels?.zero ?? "Zero balance"} />
                   </>
                 ) : (
                   options(field).map((item) => (

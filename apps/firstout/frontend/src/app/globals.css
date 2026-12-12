@@ -1007,12 +1007,6 @@ html:has(.firstout-shell) {
   width: min(16rem, 100%);
 }
 
-.firstout-catalogue-toolbar__divider {
-  width: 1px;
-  height: 1.5rem;
-  background: var(--cds-border-subtle-02, #c6c6c6);
-}
-
 .firstout-catalogue-chips {
   display: flex;
   flex-wrap: wrap;

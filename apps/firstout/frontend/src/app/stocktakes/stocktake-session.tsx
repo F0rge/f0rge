@@ -18,9 +18,7 @@ import {
   type StocktakeLine,
 } from "@/lib/api";
 import { quantityError } from "@/lib/quantity";
-import { mergeWorkspaceSearch, readWorkspaceQuery } from "@/lib/record-workspace";
-
-import { STOCKTAKE_LINES_PREFIX, StocktakeLinesTable, type DraftQty } from "./stocktake-lines-table";
+import { StocktakeLinesTable, type DraftQty } from "./stocktake-lines-table";
 
 type StocktakeSessionProps = {
   stocktake: Stocktake;
@@ -66,6 +64,8 @@ export function StocktakeSession({
   const pathname = usePathname();
   const [lookingUp, setLookingUp] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The line the last scan found.
+  const [highlightedLineId, setHighlightedLineId] = useState<string | null>(null);
 
   function setDraftValue(lineId: string, value: DraftQty) {
     const next = { ...draftsRef.current, [lineId]: value };
@@ -88,9 +88,7 @@ export function StocktakeSession({
   /** The scanned line is on another page or filtered out: search the list for its ref. */
   function showLine(line: StocktakeLine) {
     if (document.getElementById(`stocktake-counted-${line.id}`)) return;
-    const params = new URLSearchParams(window.location.search);
-    const query = readWorkspaceQuery(params, "our_ref", STOCKTAKE_LINES_PREFIX);
-    const search = mergeWorkspaceSearch(params, { ...query, q: line.our_ref, filters: [], offset: 0 }, STOCKTAKE_LINES_PREFIX);
+    const search = StocktakeLinesTable.search(window.location.search, { q: line.our_ref, filters: [] });
     router.replace(`${pathname}?${search}`, { scroll: false });
   }
 
@@ -175,6 +173,7 @@ export function StocktakeSession({
       const line = await lookupStocktakeBarcode(stocktake.id, { barcode: trimmed });
       setBarcode("");
       showLine(line);
+      setHighlightedLineId(line.id);
       focusCounted(line.id);
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
@@ -303,6 +302,7 @@ export function StocktakeSession({
 
       <StocktakeLinesTable
         rows={stocktake.lines}
+        activeId={highlightedLineId}
         summary={
           <p className="cds--type-body-01">
             {countedCount} counted, {stocktake.lines.length - countedCount} pending

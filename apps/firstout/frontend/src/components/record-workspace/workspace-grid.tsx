@@ -52,11 +52,18 @@ export interface WorkspaceGridProps<T> {
     actions?: ReactNode;
   };
   activeId?: string;
+  /**
+   * A click anywhere on a row opens it; clicks on the row's own links, buttons and inputs do
+   * not. Mouse only: the caller also gives keyboard users a button in the row.
+   */
+  onRowClick?: (row: T) => void;
   /** Shown when nothing matches before any search or filter (e.g. "Nothing to reorder"). */
   empty?: { title: string; description: string };
   scrollRef?: Ref<HTMLDivElement>;
 }
 const LIFECYCLES = ["active", "archived", "all"] as const;
+// A row click inside one of these belongs to the control, not to the row.
+const INTERACTIVE = "a, button, input, select, textarea, label";
 
 /** Load errors and the selection limit, shown above the list. */
 export function WorkspaceNotices({ error, selectionNotice }: {
@@ -109,6 +116,7 @@ export function WorkspaceGrid<T>({
   getRowLabel,
   selection,
   activeId,
+  onRowClick,
   empty,
   scrollRef,
 }: WorkspaceGridProps<T>) {
@@ -298,7 +306,14 @@ export function WorkspaceGrid<T>({
                   <tr
                     key={rowId}
                     data-record-id={rowId}
-                    className={activeId === rowId ? styles.active : undefined}
+                    className={[
+                      activeId === rowId && styles.active,
+                      onRowClick && styles.openable,
+                    ].filter(Boolean).join(" ") || undefined}
+                    onClick={onRowClick && ((event) => {
+                      if ((event.target as Element).closest(INTERACTIVE)) return;
+                      onRowClick(item);
+                    })}
                   >
                     {selection && (
                       <td className={styles.check}>
@@ -371,7 +386,7 @@ export function WorkspaceGrid<T>({
       ) : <Pagination
         page={Math.floor(query.offset / query.limit) + 1}
         pageSize={query.limit}
-        pageSizes={WORKSPACE_PAGE_SIZES}
+        pageSizes={[...WORKSPACE_PAGE_SIZES]}
         totalItems={currentTotal ?? (result.isPending ? previousTotal ?? 0 : 0)}
         onChange={({ page, pageSize }) =>
           workspace.update(

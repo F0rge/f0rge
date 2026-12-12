@@ -13,6 +13,7 @@ import {
   TextArea,
 } from "@carbon/react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -86,6 +87,7 @@ function invoiceToOption(invoice: InvoiceListItem): InvoiceOption {
 
 export default function CreditNotesPage() {
   const { user } = useAuth();
+  const router = useRouter();
   const canMutate = canMutateBooks(user);
   const [refreshKey, setRefreshKey] = useState(0);
   const [createOpen, setCreateOpen] = useState(false);
@@ -177,6 +179,7 @@ export default function CreditNotesPage() {
       <CreditNotesTable
         refreshKey={refreshKey}
         context={{ download: (note) => void handleDownload(note.id, note.credit_note_number) }}
+        onRowOpen={(note) => router.push(`/invoices/${note.invoice_id}`)}
       />
 
       <Modal

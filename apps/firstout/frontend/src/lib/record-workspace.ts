@@ -38,7 +38,11 @@ export function workspaceStateForKey<T extends { key: string }>(
   return state.key === current.key ? state : current;
 }
 
-export const WORKSPACE_PAGE_SIZES = [10, 25, 50, 100];
+export const WORKSPACE_PAGE_SIZES = [10, 25, 50, 100] as const;
+export type WorkspacePageSize = (typeof WORKSPACE_PAGE_SIZES)[number];
+function pageSize(value: number, fallback: WorkspacePageSize): WorkspacePageSize {
+  return (WORKSPACE_PAGE_SIZES as readonly number[]).includes(value) ? (value as WorkspacePageSize) : fallback;
+}
 const OPERATORS: WorkspaceOperator[] = [
   "eq",
   "ne",
@@ -73,10 +77,12 @@ export const WORKSPACE_PARAMS = ["q", "lifecycle", "archived", "match", "filters
 function keyPrefix(prefix: string): string {
   return prefix ? `${prefix}.` : "";
 }
+/** `defaultPageSize` applies when the URL names no (valid) page size. */
 export function readWorkspaceQuery(
   values: SearchValues,
   defaultSort = "name",
   prefix = "",
+  defaultPageSize: WorkspacePageSize = 25,
 ): WorkspaceQuery {
   const params = { get: (key: string) => values.get(keyPrefix(prefix) + key) };
   let filters: WorkspaceFilter[] = [];
@@ -87,7 +93,7 @@ export function readWorkspaceQuery(
   } catch {
     /* Invalid copied URLs start with no filter clauses. */
   }
-  const limit = Number(params.get("size") || 25);
+  const limit = pageSize(Number(params.get("size")), defaultPageSize);
   const page = Math.max(1, Number(params.get("page")) || 1);
   const lifecycle = params.get("lifecycle");
   const sort = params.get("sort");
@@ -111,10 +117,8 @@ export function readWorkspaceQuery(
           field: defaultSort.replace(/^-/, ""),
           direction: defaultSort.startsWith("-") ? "desc" : "asc",
         },
-    limit: WORKSPACE_PAGE_SIZES.includes(limit) ? limit : 25,
-    offset:
-      (Math.min(Math.floor(page), 100000) - 1) *
-      (WORKSPACE_PAGE_SIZES.includes(limit) ? limit : 25),
+    limit,
+    offset: (Math.min(Math.floor(page), 100000) - 1) * limit,
   };
 }
 export function workspaceSearch(
@@ -152,6 +156,26 @@ export function mergeWorkspaceSearch(
   if (record === null) next.delete("record");
   else if (record !== undefined) next.set("record", record);
   return next.toString();
+}
+/** A column's distinct values in rows the page holds, sorted, as enum filter options. */
+export function rowOptions<T>(
+  rows: readonly T[] | undefined,
+  read: (row: T) => string | null,
+): { value: string; label: string }[] {
+  return [...new Set((rows ?? []).flatMap((row) => read(row) || []))].sort().map((value) => ({ value, label: value }));
+}
+/**
+ * A query patch that puts `filters` in place of any on the same fields, keeping the others, with
+ * every condition required (`match: "all"`). For `Table.search` (createWorkspaceTable).
+ */
+export function replaceFilters(filters: readonly WorkspaceFilter[]) {
+  return (query: WorkspaceQuery): Partial<WorkspaceQuery> => {
+    const fields = new Set(filters.map((filter) => filter.field));
+    return {
+      match: "all",
+      filters: [...query.filters.filter((filter) => !fields.has(filter.field)), ...filters],
+    };
+  };
 }
 export function selectionContext(
   query: WorkspaceQuery,

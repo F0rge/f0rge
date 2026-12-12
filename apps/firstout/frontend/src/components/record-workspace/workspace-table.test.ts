@@ -4,10 +4,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createQueryClient } from "@/lib/query-client";
-import { readWorkspaceQuery, workspaceIdentity } from "@/lib/record-workspace";
+import { readWorkspaceQuery, replaceFilters, workspaceIdentity } from "@/lib/record-workspace";
 import { RecordWorkspace } from "./record-workspace";
 import type { RecordWorkspaceAdapter } from "./types";
-import { createWorkspaceTable } from "./workspace-table";
+import { createWorkspaceTable, type WorkspaceTableDefinition } from "./workspace-table";
 
 const url = vi.hoisted(() => ({ search: "" }));
 const user = vi.hoisted(() => ({
@@ -54,6 +54,19 @@ const lines: Line[] = [
   { ref: "L-3", name: "Ash", qty: 5, supplier: "Maker" },
 ];
 const props = { context: { suppliers: ["Maker"] }, rows: lines };
+/** A context-free table definition, to vary one option at a time. */
+const base: WorkspaceTableDefinition<Line, undefined> = {
+  id: "lines",
+  title: "Lines",
+  plural: "lines",
+  singular: "line",
+  source: { kind: "rows" },
+  defaultSort: "ref",
+  getRowId: (row) => row.ref,
+  getRowLabel: (row) => row.ref,
+  fields: [{ key: "ref", label: "Ref", type: "text" }, { key: "qty", label: "Qty", type: "number" }],
+  columns: [{ key: "ref", label: "Ref", sortable: true, render: (row) => row.ref }],
+};
 
 describe("createWorkspaceTable with rows from the page", () => {
   beforeEach(() => { url.search = ""; });
@@ -110,6 +123,99 @@ describe("createWorkspaceTable with rows from the page", () => {
     expect(html).toContain('id="lines-select-page"');
     expect(html).toContain("Select L-1");
     expect(html).toMatch(/id="lines-select-L-2"[^>]*disabled=""|disabled=""[^>]*id="lines-select-L-2"/);
+  });
+});
+
+describe("createWorkspaceTable options", () => {
+  beforeEach(() => { url.search = ""; });
+
+  it("opens rows from the first cell's button and a row click, and marks the active row", () => {
+    const html = render(LinesTable, { ...props, activeId: "L-2", onRowOpen: () => {}, rowOpensDialog: true });
+    // Keyboard: the first cell is a button; the active row's says so.
+    expect(html).toMatch(/<td[^>]*><button type="button" class="[^"]*rowOpen[^"]*" aria-current="true" aria-haspopup="dialog">L-2<\/button>/);
+    expect(html).toMatch(/<button type="button" class="[^"]*rowOpen[^"]*" aria-haspopup="dialog">L-1<\/button>/);
+    expect(html).toMatch(/data-record-id="L-2" class="[^"]*active[^"]*openable/);
+    expect(html).toMatch(/data-record-id="L-1" class="[^"]*openable/);
+  });
+
+  it("highlights the active row without making rows open", () => {
+    const html = render(LinesTable, { ...props, activeId: "L-3" });
+    expect(html).toMatch(/data-record-id="L-3" class="[^"]*active/);
+    expect(html).not.toMatch(/data-record-id="L-1" class=/);
+    expect(html).not.toContain("rowOpen");
+  });
+
+  it("tells column renders whether the rows are current", () => {
+    const Table = createWorkspaceTable<Line>({
+      ...base, id: "state",
+      columns: [{ key: "ref", label: "Ref", render: (row, _, { current }) => `${row.ref} ${current ? "live" : "stale"}` }],
+    });
+    expect(text(render(Table, { rows: lines }))).toContain("L-1 live");
+    // Refetching rows the page still shows: actions must wait.
+    expect(text(render(Table, { rows: lines, loading: true }))).toContain("L-1 stale");
+  });
+
+  it("starts on the definition's page size and keeps a valid one from the URL", () => {
+    const many = Array.from({ length: 30 }, (_, index) => ({ ref: `L-${String(index).padStart(2, "0")}`, name: "Oak", qty: 1, supplier: null }));
+    const Big = createWorkspaceTable<Line>({ ...base, id: "big", defaultPageSize: 100 });
+    expect(render(Big, { rows: many })).toContain('data-record-id="L-29"');
+    expect(render(createWorkspaceTable<Line>({ ...base, id: "small" }), { rows: many })).not.toContain('data-record-id="L-25"');
+    url.search = "big.size=10";
+    expect(render(Big, { rows: many })).not.toContain('data-record-id="L-10"');
+    expect(() => createWorkspaceTable<Line>({ ...base, id: "odd", defaultPageSize: 30 as 25 })).toThrow(/one of 10, 25, 50, 100/);
+  });
+
+  it("labels a number quick filter per field", () => {
+    const Table = createWorkspaceTable<Line>({
+      ...base, id: "skus", fields: [
+        { key: "ref", label: "Ref", type: "text" },
+        { key: "qty", label: "Needs SKUs", type: "number", quick: true, allLabel: "All orders", quickLabels: { positive: "Needs SKUs", zero: "All SKUs matched" } },
+      ],
+    });
+    url.search = `skus.filters=${JSON.stringify([{ field: "qty", operator: "gt", value: 0 }])}`;
+    const html = render(Table, { rows: lines });
+    expect(html).toContain('value="">All orders</option>');
+    expect(html).toContain('value="positive" selected="">Needs SKUs</option>');
+    expect(html).toContain('value="zero">All SKUs matched</option>');
+  });
+});
+
+describe("Table.search: a table's query set from outside", () => {
+  const status = (value: string) => ({ field: "status", operator: "eq" as const, value });
+  const Orders = createWorkspaceTable<Line>({ ...base, id: "orders", defaultSort: "-ref" });
+  const read = (search: string) => readWorkspaceQuery(new URLSearchParams(search), "-ref", "orders");
+  const current = `record=po-1&new=1&orders.q=oak&orders.page=2&orders.match=any&orders.filters=${JSON.stringify([status("open"), { field: "location_id", operator: "eq", value: "l-1" }])}`;
+
+  it("replaces the table's query, back on page one, keeping other parameters and ?record=", () => {
+    const search = Orders.search(current, { q: "", match: "all", filters: [status("landed")] });
+    const params = new URLSearchParams(search);
+    expect(params.get("record")).toBe("po-1");
+    expect(params.get("new")).toBe("1");
+    expect(read(search)).toMatchObject({ q: "", offset: 0, match: "all", filters: [status("landed")] });
+  });
+
+  it("sets or drops ?record=", () => {
+    expect(new URLSearchParams(Orders.search(current, { q: "", filters: [] }, "po-new")).get("record")).toBe("po-new");
+    expect(new URLSearchParams(Orders.search(current, {}, null)).has("record")).toBe(false);
+  });
+
+  it("replaceFilters swaps conditions on the same fields and requires all of them", () => {
+    const overdue = read(Orders.search(current, replaceFilters([status("overdue"), { field: "due", operator: "lt", value: "2026-12-12" }])));
+    // "any" would mix the new view with the other location's rows.
+    expect(overdue).toMatchObject({ q: "oak", offset: 0, match: "all" });
+    expect(overdue.filters).toEqual([
+      { field: "location_id", operator: "eq", value: "l-1" },
+      status("overdue"),
+      { field: "due", operator: "lt", value: "2026-12-12" },
+    ]);
+  });
+
+  it("writes the definition's prefix and page size", () => {
+    const Count = createWorkspaceTable<Line>({ ...base, urlPrefix: "count", defaultPageSize: 100 });
+    const search = Count.search("count.page=3&count.filters=[]", { q: "L-7", filters: [] });
+    expect(new URLSearchParams(search).get("count.size")).toBe("100");
+    expect(readWorkspaceQuery(new URLSearchParams(search), "ref", "count")).toMatchObject({ q: "L-7", offset: 0, limit: 100 });
+    expect(() => createWorkspaceTable<Line>({ ...base, urlPrefix: null }).search("", {})).toThrow();
   });
 });
 

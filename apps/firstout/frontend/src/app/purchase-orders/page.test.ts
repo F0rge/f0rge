@@ -11,7 +11,7 @@ import PurchaseOrdersPage from "./page";
 const user = vi.hoisted(() => ({
   id: "u", role: "owner", display_name: "Owner", team: { id: "t", name: "Team" }, permissions: ["po.raise"],
 }));
-const search = `record=po-2&purchase-orders.filters=${JSON.stringify([{ field: "status", operator: "eq", value: "open" }])}`;
+let search = `record=po-2&purchase-orders.filters=${JSON.stringify([{ field: "status", operator: "eq", value: "open" }])}`;
 vi.mock("next/navigation", () => ({
   usePathname: () => "/purchase-orders",
   useRouter: () => ({ push() {}, replace() {} }),
@@ -40,9 +40,21 @@ it("lists orders on the shared grid with the status filter from the URL and the 
   expect(html.match(/cds--tag--gray/g)).toHaveLength(2);
   expect(html).toContain("2 need SKUs");
   expect(html).toContain("Ref R9");
-  expect(html).toMatch(/aria-label="Select purchase order PO-2" aria-pressed="true"/);
+  // The chosen order's row is the active one; every order number opens its row.
+  expect(html).toMatch(/aria-current="true">PO-2<span/);
+  expect(html).toMatch(/<button type="button" class="[^"]*rowOpen[^"]*">PO-1</);
   expect(html).toMatch(/value="open" selected="">Open<\/option>/);
+  // Needs SKUs is a quick filter, not a heading button.
+  expect(html).toContain('value="positive">Needs SKUs</option>');
+  expect(html).toContain('value="zero">All SKUs matched</option>');
   // ?record= opens that order in the summary pane.
   expect(html).toContain("Loading selected purchase order");
   expect(html).toContain("New purchase order");
+});
+
+it("without ?record= the pane waits for the table's first order", () => {
+  search = "";
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client: createQueryClient() }, createElement(PurchaseOrdersPage)));
+  expect(html).toContain("Loading selected purchase order");
+  expect(html).not.toContain("Select a purchase order to review");
 });

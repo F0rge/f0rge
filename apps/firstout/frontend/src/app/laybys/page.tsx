@@ -60,11 +60,11 @@ import {
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { queryKeys, referenceQueries } from "@/lib/queries";
-import { readWorkspaceQuery } from "@/lib/record-workspace";
+import { readWorkspaceQuery, replaceFilters } from "@/lib/record-workspace";
 import { calendarIsoDate, formatDate, localIsoDate } from "@/lib/dates";
 import { printHtml } from "@/lib/print-html";
 import { anyLineBlocked, mayBePriced } from "@/lib/sale-preview";
-import { DEFAULT_SORT, dueFilters, laybysSearch } from "./laybys-search";
+import { DEFAULT_SORT, dueFilters } from "./laybys-search";
 import {
   lineQuantityNotice,
   quantityInputBounds,
@@ -313,7 +313,9 @@ function LaybysPageContent() {
   // `?customer=` (from a customer page) becomes the table's own customer filter.
   useEffect(() => {
     if (!customerParam) return;
-    router.replace(`/laybys?${laybysSearch(searchParams, [{ field: "customer_id", operator: "eq", value: customerParam }])}`, { scroll: false });
+    const params = new URLSearchParams(searchParams);
+    params.delete("customer");
+    router.replace(`/laybys?${LaybysTable.search(params, replaceFilters([{ field: "customer_id", operator: "eq", value: customerParam }]))}`, { scroll: false });
   }, [customerParam, router, searchParams]);
   // Names the filtered customer in the filter chip.
   const customerFilterQuery = useQuery({
@@ -598,10 +600,10 @@ function LaybysPageContent() {
         }}
         headerActions={(
           <>
-            <Button kind="ghost" size="sm" onClick={() => router.replace(`/laybys?${laybysSearch(searchParams, dueFilters(false))}`, { scroll: false })}>
+            <Button kind="ghost" size="sm" onClick={() => router.replace(`/laybys?${LaybysTable.search(searchParams, replaceFilters(dueFilters(false)))}`, { scroll: false })}>
               Active
             </Button>
-            <Button kind="ghost" size="sm" onClick={() => router.replace(`/laybys?${laybysSearch(searchParams, dueFilters(true))}`, { scroll: false })}>
+            <Button kind="ghost" size="sm" onClick={() => router.replace(`/laybys?${LaybysTable.search(searchParams, replaceFilters(dueFilters(true)))}`, { scroll: false })}>
               Overdue
             </Button>
           </>

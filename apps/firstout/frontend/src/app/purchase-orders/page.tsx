@@ -25,6 +25,7 @@ import { PageLoading } from "@/components/page-loading";
 import { PurchaseOrderComposer } from "@/components/purchase-orders/composer";
 import {
   SelectedOrder,
+  SelectedOrderLoading,
   statusPresentation,
 } from "@/components/purchase-orders/selected-order";
 import { createWorkspaceTable, type WorkspaceOption } from "@/components/record-workspace";
@@ -41,7 +42,6 @@ import { useAuth } from "@/lib/auth";
 import { referenceQueries } from "@/lib/queries";
 import { workspaceIdentity } from "@/lib/record-workspace";
 import { PREFILL_SKU_PARAM } from "@/lib/sku-panel";
-import { NEEDS_SKUS, purchaseOrdersSearch } from "./purchase-orders-search";
 
 const statuses: PurchaseOrderStatus[] = [
   "pending_approval",
@@ -58,12 +58,10 @@ const activeStatuses: PurchaseOrderStatus[] = [
   "landed",
 ];
 
-interface OrdersContext {
-  suppliers: readonly WorkspaceOption[];
-  selectedId: string | null;
-  select: (id: string) => void;
-}
-const PurchaseOrdersTable = createWorkspaceTable<PurchaseOrderListItem, OrdersContext>({
+const PurchaseOrdersTable = createWorkspaceTable<
+  PurchaseOrderListItem,
+  { suppliers: readonly WorkspaceOption[] }
+>({
   id: "purchase-orders",
   title: "Purchase orders",
   plural: "purchase orders",
@@ -88,7 +86,10 @@ const PurchaseOrdersTable = createWorkspaceTable<PurchaseOrderListItem, OrdersCo
     { key: "supplier_name", label: "Supplier name", type: "text" },
     { key: "supplier_ref", label: "Supplier reference", type: "text", nullable: true },
     { key: "line_count", label: "Lines", type: "number" },
-    { key: "needs_sku_count", label: "Lines needing SKUs", type: "number" },
+    {
+      key: "needs_sku_count", label: "Lines needing SKUs", type: "number", quick: true,
+      allLabel: "All orders", quickLabels: { positive: "Needs SKUs", zero: "All SKUs matched" },
+    },
     { key: "ordered_at", label: "Ordered", type: "date", nullable: true },
     { key: "on_water_at", label: "On water", type: "date", nullable: true },
     { key: "landed_at", label: "Landed", type: "date", nullable: true },
@@ -99,17 +100,10 @@ const PurchaseOrdersTable = createWorkspaceTable<PurchaseOrderListItem, OrdersCo
   columns: [
     {
       key: "po_number", label: "Purchase order", sortable: true,
-      render: (order, { selectedId, select }) => (
+      // The row's open button (onRowOpen): plain content only.
+      render: (order) => (
         <>
-          <button
-            type="button"
-            className={styles.poLink}
-            aria-label={`Select purchase order ${order.po_number}`}
-            aria-pressed={selectedId === order.id}
-            onClick={() => select(order.id)}
-          >
-            {order.po_number}
-          </button>
+          {order.po_number}
           {(order.is_archive || order.supplier_ref) && (
             <span className={`cds--type-label-01 ${styles.meta}`}>
               {order.is_archive && (
@@ -313,7 +307,9 @@ function PurchaseOrdersWorkspace({ canRaise }: { canRaise: boolean }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const createRequested = searchParams.get("new") === "1";
-  const selectedId = searchParams.get("record");
+  // Without ?record= the pane shows the first order on the table's page (undefined: still loading).
+  const [firstOnPage, setFirstOnPage] = useState<string | null | undefined>(undefined);
+  const selectedId = searchParams.get("record") ?? firstOnPage;
   const [success, setSuccess] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -330,7 +326,7 @@ function PurchaseOrdersWorkspace({ canRaise }: { canRaise: boolean }) {
     const params = new URLSearchParams(searchParams.toString());
     params.delete("new");
     params.delete(PREFILL_SKU_PARAM);
-    navigate(id ? purchaseOrdersSearch(params, [], { reset: true, record: id }) : params.toString());
+    navigate(id ? PurchaseOrdersTable.search(params, { q: "", filters: [] }, id) : params.toString());
   }
   function created(order: PurchaseOrder) {
     setSuccess(
@@ -388,11 +384,11 @@ function PurchaseOrdersWorkspace({ canRaise }: { canRaise: boolean }) {
       )}
       <OrderOverview
         onFilter={(status) =>
-          navigate(purchaseOrdersSearch(
-            searchParams,
-            [{ field: "status", operator: "eq", value: status }],
-            { reset: true },
-          ))
+          navigate(PurchaseOrdersTable.search(searchParams, {
+            q: "",
+            match: "all",
+            filters: [{ field: "status", operator: "eq", value: status }],
+          }))
         }
       />
       <div className={styles.layout}>
@@ -402,22 +398,16 @@ function PurchaseOrdersWorkspace({ canRaise }: { canRaise: boolean }) {
             refreshKey={refreshKey}
             context={{
               suppliers: (suppliersQuery.data ?? []).map((supplier) => ({ value: supplier.id, label: supplier.name })),
-              selectedId,
-              select,
             }}
-            headerActions={(
-              <Button
-                kind="ghost"
-                size="sm"
-                onClick={() => navigate(purchaseOrdersSearch(searchParams, [NEEDS_SKUS]))}
-              >
-                Needs SKUs
-              </Button>
-            )}
+            activeId={selectedId}
+            onRowOpen={(order) => select(order.id)}
+            onPageItems={(orders) => setFirstOnPage(orders[0]?.id ?? null)}
           />
         </section>
         {selectedId ? (
           <SelectedOrder key={selectedId} id={selectedId} />
+        ) : selectedId === undefined ? (
+          <SelectedOrderLoading announce={false} />
         ) : (
           <Tile>
             <p className="cds--type-body-01">

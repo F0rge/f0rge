@@ -14,7 +14,7 @@ import {
   Tag,
 } from "@carbon/react";
 
-import { rowOptions } from "@/app/reports/report-tables";
+import { rowOptions } from "@/lib/record-workspace";
 import { createWorkspaceTable, type WorkspaceField } from "@/components/record-workspace";
 import {
   downloadSkuCriticalityCsv,

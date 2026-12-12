@@ -2673,10 +2673,6 @@ export const RETURN_DISPOSITION_LABELS: Record<StockReturnDisposition, string> =
 
 export type StockReturnListItem = Schema["StockReturnListItem"];
 
-export function listReturns(params?: ListParams): Promise<Page<StockReturnListItem>> {
-  return apiFetch<Page<StockReturnListItem>>(`/returns?${buildListQuery(params)}`);
-}
-
 export function getReturn(id: string): Promise<StockReturn> {
   return apiFetch<StockReturn>(`/returns/${id}`);
 }

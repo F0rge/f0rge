@@ -64,16 +64,16 @@ function varianceColor(variance: number | null): string | undefined {
   return "var(--cds-link-primary, #0f62fe)";
 }
 
-export const STOCKTAKE_LINES_PREFIX = "count";
-
 export const StocktakeLinesTable = createWorkspaceTable<StocktakeLine, StocktakeLinesContext>({
   id: "stocktake-lines",
   title: "Inventory list",
   plural: "lines",
   singular: "line",
   source: { kind: "rows" },
-  urlPrefix: STOCKTAKE_LINES_PREFIX,
+  urlPrefix: "count",
   defaultSort: "our_ref",
+  // The old count list showed every line; 100 keeps most counts on one page.
+  defaultPageSize: 100,
   getRowId: (line) => line.id,
   getRowLabel: (line) => line.our_ref,
   searchPlaceholder: "Search by reference, name or barcode",

@@ -109,9 +109,9 @@ const OrdersTable = createWorkspaceTable<SalesOrderListItem, OrdersContext>({
     { key: "created_at", label: "Created", sortable: true, render: (order) => formatDate(order.created_at) },
     {
       key: "actions", label: "Action",
-      render: (order, { canMutate, confirm, createPicks }) => order.is_archive ? "Imported history" : canMutate ? (
+      render: (order, { canMutate, confirm, createPicks }, { current }) => order.is_archive ? "Imported history" : canMutate ? (
         <Stack gap={2} orientation="horizontal">
-          {order.status === "draft" ? <Button size="sm" onClick={() => confirm(order)}>Confirm</Button> : null}
+          {order.status === "draft" ? <Button size="sm" disabled={!current} onClick={() => confirm(order)}>Confirm</Button> : null}
           {/* Deposits, invoice and cancel live on the order page, in dialogs. */}
           {order.status === "open" || order.status === "awaiting_stock" ? (
             <Button size="sm" kind="secondary" onClick={() => createPicks(order)}>Create picks</Button>
