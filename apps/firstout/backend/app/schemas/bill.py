@@ -44,8 +44,15 @@ class BillCreate(BaseModel):
 
 
 class BillUpdate(BaseModel):
+    """Due date and notes change on any bill; the other fields only on a bill not yet approved."""
+
+    supplier_ref: Optional[str] = Field(default=None, min_length=1)
+    issue_date: Optional[datetime.date] = None
     due_date: Optional[datetime.date] = None
+    currency: Optional[str] = Field(default=None, min_length=3, max_length=8)
+    fx_to_zar: Optional[Decimal] = None
     notes: Optional[str] = Field(default=None, max_length=4000)
+    lines: Optional[list[BillLineCreate]] = Field(default=None, min_length=1)
 
 
 class BillLineResponse(BaseModel):

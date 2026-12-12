@@ -56,10 +56,19 @@ async def get_bill(
 async def update_bill(
     bill_id: uuid.UUID,
     body: BillUpdate,
-    _: uuid.UUID = Depends(require_books_mutate),
+    user_id: uuid.UUID = Depends(require_books_mutate),
     service: BillService = Depends(get_bill_service),
 ):
-    return await service.update(bill_id, body)
+    return await service.update(bill_id, body, user_id)
+
+
+@bills_router.delete("/{bill_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def discard_draft_bill(
+    bill_id: uuid.UUID,
+    user_id: uuid.UUID = Depends(require_books_mutate),
+    service: BillService = Depends(get_bill_service),
+) -> None:
+    await service.discard_draft(bill_id, user_id)
 
 
 @bills_router.post("/{bill_id}/submit", response_model=BillResponse)

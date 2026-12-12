@@ -1734,14 +1734,19 @@ export function getBillSummary(): Promise<BillSummary> {
   return apiFetch<BillSummary>("/bills/summary");
 }
 
-export function updateBill(
-  id: string,
-  payload: { due_date?: string; notes?: string | null },
-): Promise<Bill> {
+/** Any bill can change its due date and notes; the rest only before approval. */
+export type UpdateBillPayload = Schema["BillUpdate"];
+
+export function updateBill(id: string, payload: UpdateBillPayload): Promise<Bill> {
   return apiFetch<Bill>(`/bills/${id}`, {
     method: "PATCH",
     body: JSON.stringify(payload),
   });
+}
+
+/** Deletes a bill that was never approved. */
+export function discardDraftBill(id: string): Promise<void> {
+  return apiFetch<void>(`/bills/${id}`, { method: "DELETE" });
 }
 
 export function billAction(

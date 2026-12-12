@@ -85,6 +85,7 @@ delete_price_list_item
 delete_quote
 delete_sales_staff
 delete_sku
+discard_draft_bill
 dispatch_transfer
 edit_held_sale_note
 generate_location_bin_grid

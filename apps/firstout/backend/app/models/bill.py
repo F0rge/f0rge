@@ -18,8 +18,10 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    ColumnElement,
     Text,
     UniqueConstraint,
+    and_,
     event,
     func,
     text,
@@ -137,9 +139,18 @@ class Bill(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
             "supplier_id",
             text("lower(supplier_ref)"),
             unique=True,
-            postgresql_where=text("btrim(supplier_ref) <> '' AND NOT is_archive"),
+            # An archived bill that was never approved frees its reference (bill_frees_supplier_ref).
+            postgresql_where=text(
+                "btrim(supplier_ref) <> '' AND NOT is_archive"
+                " AND NOT (archived_at IS NOT NULL AND approval_status <> 'approved')"
+            ),
         ),
     )
+
+
+def bill_frees_supplier_ref() -> ColumnElement[bool]:
+    """An archived bill that never reached the books gives its supplier reference back."""
+    return and_(Bill.archived_at.is_not(None), Bill.approval_status != BillApprovalStatus.APPROVED)
 
 
 class BillLine(TenantOwnedMixin, UUIDPkMixin, Base):

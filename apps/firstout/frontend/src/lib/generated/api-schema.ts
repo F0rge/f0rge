@@ -3554,7 +3554,8 @@ export interface paths {
         get: operations["get_bill_api_v1_bills__bill_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Discard Draft Bill */
+        delete: operations["discard_draft_bill_api_v1_bills__bill_id__delete"];
         options?: never;
         head?: never;
         /** Update Bill */
@@ -6407,12 +6408,25 @@ export interface components {
             /** Draft Count */
             draft_count: number;
         };
-        /** BillUpdate */
+        /**
+         * BillUpdate
+         * @description Due date and notes change on any bill; the other fields only on a bill not yet approved.
+         */
         BillUpdate: {
+            /** Supplier Ref */
+            supplier_ref?: string | null;
+            /** Issue Date */
+            issue_date?: string | null;
             /** Due Date */
             due_date?: string | null;
+            /** Currency */
+            currency?: string | null;
+            /** Fx To Zar */
+            fx_to_zar?: number | string | null;
             /** Notes */
             notes?: string | null;
+            /** Lines */
+            lines?: components["schemas"]["BillLineCreate"][] | null;
         };
         /** BinCreate */
         BinCreate: {
@@ -24037,6 +24051,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["BillResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_draft_bill_api_v1_bills__bill_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

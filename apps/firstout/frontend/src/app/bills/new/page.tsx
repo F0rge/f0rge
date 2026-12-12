@@ -24,6 +24,7 @@ import {
   canMutateBooks,
   createBill,
   getBill,
+  updateBill,
   uploadBillAttachment,
   type BillApprovalStatus,
 } from "@/lib/api";
@@ -45,7 +46,11 @@ export default function NewBillPage() {
 
 function NewBill() {
   const router = useRouter();
-  const duplicateOf = useSearchParams().get("from");
+  const searchParams = useSearchParams();
+  const duplicateOf = searchParams.get("from");
+  // A bill not yet approved reopens in this form; approval locks what it posts.
+  const editing = searchParams.get("edit");
+  const sourceId = editing ?? duplicateOf;
   const { user } = useAuth();
   const canMutate = canMutateBooks(user);
   const suppliersQuery = useQuery({ ...referenceQueries.suppliers, enabled: Boolean(user) });
@@ -66,11 +71,21 @@ function NewBill() {
 
   // Fills the form once, so it stays a plain load: a cached copy that refreshed would overwrite edits.
   useEffect(() => {
-    if (!user || !duplicateOf) return;
+    if (!user || !sourceId) return;
     let cancelled = false;
-    getBill(duplicateOf)
+    getBill(sourceId)
       .then((source) => {
         if (cancelled) return;
+        if (editing) {
+          if (source.approval_status === "approved") {
+            setError("This bill is approved, so only its due date and notes can change. Change them on the bill.");
+            return;
+          }
+          setSupplierRef(source.supplier_ref);
+          setIssueDate(source.issue_date);
+          setDueDate(source.due_date ?? "");
+          setDueTouched(true);
+        }
         // A duplicate copies the supplier and lines; the reference and dates are new.
         setSupplierId(source.supplier_id);
         setCurrency(source.currency);
@@ -90,7 +105,7 @@ function NewBill() {
     return () => {
       cancelled = true;
     };
-  }, [user, duplicateOf, setError]);
+  }, [user, sourceId, editing, setError]);
 
   const foreign = currency.trim().toUpperCase() !== "ZAR";
   const linesValid = lines.every(
@@ -114,21 +129,29 @@ function NewBill() {
     if (!formValid) return;
     setSaving(true);
     setError(null);
+    const fields = {
+      supplier_ref: supplierRef.trim(),
+      issue_date: issueDate,
+      currency: currency.trim(),
+      fx_to_zar: foreign ? fxToZar.trim() : undefined,
+      lines: lines.map((line) => ({
+        description: line.description.trim(),
+        qty: Number(line.qty),
+        unit_amount: line.unit_amount.trim(),
+      })),
+    };
     try {
+      if (editing) {
+        await updateBill(editing, { ...fields, due_date: dueDate || undefined, notes: notes.trim() || null });
+        router.push(`/bills/${editing}`);
+        return;
+      }
       const bill = await createBill({
+        ...fields,
         supplier_id: supplierId,
-        supplier_ref: supplierRef.trim(),
-        issue_date: issueDate,
         due_date: dueDate || undefined,
-        currency: currency.trim(),
-        fx_to_zar: foreign ? fxToZar.trim() : undefined,
         notes: notes.trim() || undefined,
         approval_status: approval,
-        lines: lines.map((line) => ({
-          description: line.description.trim(),
-          qty: Number(line.qty),
-          unit_amount: line.unit_amount.trim(),
-        })),
       });
       const failed: string[] = [];
       for (const file of files) {
@@ -166,8 +189,12 @@ function NewBill() {
   return (
     <Stack gap={6}>
       <div>
-        <h1 className="cds--type-productive-heading-04">Create bill</h1>
-        <p className="cds--type-body-01">Enter a supplier invoice. Approve it when it&apos;s ready to pay.</p>
+        <h1 className="cds--type-productive-heading-04">{editing ? "Edit bill" : "Create bill"}</h1>
+        <p className="cds--type-body-01">
+          {editing
+            ? "Correct the draft. Nothing is in the books until it is approved."
+            : "Enter a supplier invoice. Approve it when it’s ready to pay."}
+        </p>
       </div>
 
       {error ? (
@@ -182,7 +209,14 @@ function NewBill() {
 
       <Stack gap={5}>
         <p className="cds--type-productive-heading-02">Supplier and dates</p>
-        <Select disabled={!currentForWrite(suppliersQuery)} id="bill-supplier" labelText="Supplier" value={supplierId} onChange={(event) => chooseSupplier(event.target.value)}>
+        <Select
+          disabled={!currentForWrite(suppliersQuery) || Boolean(editing)}
+          id="bill-supplier"
+          labelText="Supplier"
+          helperText={editing ? "To change the supplier, discard this draft and create a new bill." : undefined}
+          value={supplierId}
+          onChange={(event) => chooseSupplier(event.target.value)}
+        >
           <SelectItem value="" text="Select a supplier" />
           {suppliers.map((supplier) => (
             <SelectItem key={supplier.id} value={supplier.id} text={supplier.name} />
@@ -276,25 +310,27 @@ function NewBill() {
         </div>
       </Stack>
 
-      <Stack gap={4}>
-        <p className="cds--type-productive-heading-02">Attachments</p>
-        <FileUploaderDropContainer
-          accept={["application/pdf", ".pdf", "image/png", ".png", "image/jpeg", ".jpg", ".jpeg"]}
-          labelText="Drag a PDF or image here, or click to choose. Add as many as you need."
-          multiple
-          onAddFiles={(_, { addedFiles }) =>
-            setFiles((current) => [...current, ...addedFiles.filter((file) => !file.invalidFileType)])
-          }
-        />
-        {files.map((file, index) => (
-          <FileUploaderItem
-            key={`${file.name}-${index}`}
-            name={file.name}
-            status="edit"
-            onDelete={() => setFiles((current) => current.filter((_, i) => i !== index))}
+      {editing ? null : (
+        <Stack gap={4}>
+          <p className="cds--type-productive-heading-02">Attachments</p>
+          <FileUploaderDropContainer
+            accept={["application/pdf", ".pdf", "image/png", ".png", "image/jpeg", ".jpg", ".jpeg"]}
+            labelText="Drag a PDF or image here, or click to choose. Add as many as you need."
+            multiple
+            onAddFiles={(_, { addedFiles }) =>
+              setFiles((current) => [...current, ...addedFiles.filter((file) => !file.invalidFileType)])
+            }
           />
-        ))}
-      </Stack>
+          {files.map((file, index) => (
+            <FileUploaderItem
+              key={`${file.name}-${index}`}
+              name={file.name}
+              status="edit"
+              onDelete={() => setFiles((current) => current.filter((_, i) => i !== index))}
+            />
+          ))}
+        </Stack>
+      )}
 
       <TextArea
         id="bill-notes"
@@ -309,6 +345,15 @@ function NewBill() {
       <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", justifyContent: "flex-end" }}>
         {savedId ? (
           <Button as={Link} href={`/bills/${savedId}`}>Open bill</Button>
+        ) : editing ? (
+          <>
+            <Button as={Link} kind="ghost" href={`/bills/${editing}`}>
+              Cancel
+            </Button>
+            <Button disabled={saving || !formValid} onClick={() => void save("draft")}>
+              {saving ? "Saving…" : "Save changes"}
+            </Button>
+          </>
         ) : (
           <>
             <Button as={Link} kind="ghost" href="/bills">

@@ -8,7 +8,7 @@ from typing import Optional
 
 from fastapi import UploadFile
 from fastapi.responses import Response
-from sqlalchemy import func, select
+from sqlalchemy import func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.shop_dates import shop_today
@@ -16,12 +16,21 @@ from app.crud.bill import BillCRUD
 from app.crud.supplier import SupplierCRUD
 from app.services.party_archive import require_active_supplier
 from app.services.archive_documents import assert_operational_document, bill_display_number
-from app.models.bill import Bill, BillApprovalStatus, BillAttachment, BillLine
+from app.crud.journal import JournalCRUD
+from app.models.bill import (
+    Bill,
+    BillApprovalStatus,
+    BillAttachment,
+    BillLine,
+    bill_frees_supplier_ref,
+)
 from app.models.books_event import BooksDocumentType, BooksEventAction
 from app.models.journal import JournalDocumentType
+from app.models.payment import Payment
 from app.schemas.bill import (
     BillAttachmentResponse,
     BillCreate,
+    BillLineCreate,
     BillLineResponse,
     BillListItem,
     BillResponse,
@@ -47,6 +56,8 @@ from f0rge_db.crud import unit_of_work
 
 DEFAULT_DUE_DAYS = 30
 DUE_SOON_DAYS = 7
+# BillUpdate fields that only a bill not yet approved (so not yet posted) may change.
+DRAFT_ONLY_FIELDS = frozenset({"supplier_ref", "issue_date", "currency", "fx_to_zar", "lines"})
 
 
 def bill_status(bill: Bill, today: datetime.date) -> str:
@@ -127,26 +138,8 @@ class BillService:
         fx_to_zar = self._resolve_fx(currency, data.fx_to_zar)
         await self._reject_duplicate_supplier_ref(data.supplier_id, data.supplier_ref)
 
-        amount_foreign = Decimal(0)
-        line_models: list[BillLine] = []
-        for index, line in enumerate(data.lines):
-            line_amount = (Decimal(line.qty) * line.unit_amount).quantize(
-                CENT, rounding=ROUND_HALF_UP
-            )
-            amount_foreign += line_amount
-            line_models.append(
-                BillLine(
-                    description=line.description,
-                    qty=line.qty,
-                    unit_amount=line.unit_amount,
-                    amount_foreign=line_amount,
-                    sort_order=index,
-                )
-            )
-
-        if amount_foreign <= 0:
-            raise ValidationError("Bill total must be positive")
-
+        line_models = self._line_models(data.lines)
+        amount_foreign = self._total(line_models)
         amount_zar = convert_bill_to_zar(amount_foreign, currency, fx_to_zar)
         bill = Bill(
             bill_number="",
@@ -185,19 +178,94 @@ class BillService:
 
         return await self.get(bill.id)
 
-    async def update(self, bill_id: uuid.UUID, data: BillUpdate) -> BillResponse:
-        bill = await self._load(bill_id, operational=True)
+    async def update(
+        self, bill_id: uuid.UUID, data: BillUpdate, user_id: Optional[uuid.UUID] = None
+    ) -> BillResponse:
+        bill = await self._load(bill_id, operational=True, for_update=True)
         fields = data.model_fields_set
-        if "due_date" in fields:
-            if data.due_date is None:
-                raise ValidationError("A bill needs a due date")
-            if data.due_date < bill.issue_date:
-                raise ValidationError("The due date can't be before the issue date")
-            bill.due_date = data.due_date
+        draft_fields = fields & DRAFT_ONLY_FIELDS
+        if draft_fields and bill.approval_status == BillApprovalStatus.APPROVED:
+            raise ValidationError(
+                "An approved bill can only change its due date and notes. "
+                "Its amounts, dates and reference are already in the books."
+            )
+        for name in draft_fields - {"fx_to_zar"}:
+            if getattr(data, name) is None:
+                raise ValidationError(f"{name.replace('_', ' ').capitalize()} can't be empty")
+
+        # Check everything before changing the bill, so a refusal leaves it as it was.
+        if "supplier_ref" in fields:
+            assert data.supplier_ref is not None
+            await self._reject_duplicate_supplier_ref(
+                bill.supplier_id, data.supplier_ref, exclude_id=bill.id
+            )
+        issue_date = data.issue_date or bill.issue_date
+        due_date = data.due_date if "due_date" in fields else bill.due_date
+        if "due_date" in fields and due_date is None:
+            raise ValidationError("A bill needs a due date")
+        if due_date is not None and due_date < issue_date:
+            raise ValidationError("The due date can't be before the issue date")
+        if fields & {"currency", "fx_to_zar", "lines"}:
+            currency = SupplierService.normalize_currency(data.currency or bill.currency)
+            # A new currency needs its own rate; never carry the old one across.
+            keep_rate = "fx_to_zar" not in fields and currency == bill.currency
+            fx_to_zar = self._resolve_fx(currency, bill.fx_to_zar if keep_rate else data.fx_to_zar)
+            lines = self._line_models(data.lines) if data.lines is not None else None
+            amount_foreign = self._total(lines if lines is not None else bill.lines)
+            bill.currency, bill.fx_to_zar = currency, fx_to_zar
+            if lines is not None:
+                bill.lines = lines
+            bill.amount_foreign = amount_foreign
+            bill.amount_zar = convert_bill_to_zar(amount_foreign, currency, fx_to_zar)
+        if data.supplier_ref is not None:
+            bill.supplier_ref = data.supplier_ref
+        bill.issue_date, bill.due_date = issue_date, due_date
         if "notes" in fields:
             bill.notes = (data.notes or "").strip() or None
-        await self.crud.commit_refresh(bill)
+
+        async with unit_of_work(self.db):
+            if draft_fields:
+                await self.events.record(
+                    BooksDocumentType.BILL,
+                    bill.id,
+                    BooksEventAction.UPDATED,
+                    actor_user_id=user_id,
+                    note="Draft changed",
+                )
         return await self.get(bill.id)
+
+    async def discard_draft(self, bill_id: uuid.UUID, user_id: uuid.UUID) -> None:
+        """Delete a bill that never reached the books; its files go with it."""
+        bill = await self._load(bill_id, for_update=True)
+        assert_operational_document(bill)
+        if bill.approval_status == BillApprovalStatus.APPROVED:
+            raise ValidationError("An approved bill is in the books and can't be discarded.")
+        # Approval comes before any payment or posting, so these are guards, not workflow.
+        paid = await self.db.scalar(select(Payment.id).where(Payment.bill_id == bill.id).limit(1))
+        posted = await JournalCRUD(self.db).list_posted_for_document(
+            JournalDocumentType.BILL, bill.id
+        )
+        if paid is not None or posted:
+            raise ValidationError(
+                "This bill has payments or ledger entries and can't be discarded."
+            )
+        keys = {item.storage_key for item in bill.attachments}
+        if bill.pdf_storage_key:
+            keys.add(bill.pdf_storage_key)
+        async with unit_of_work(self.db):
+            await self.events.record(
+                BooksDocumentType.BILL,
+                bill.id,
+                BooksEventAction.UPDATED,
+                actor_user_id=user_id,
+                note=f"Draft {bill.bill_number} discarded",
+            )
+            await self.db.delete(bill)
+        for key in keys:
+            try:
+                await asyncio.to_thread(delete_object, key)
+            except FileNotFoundError:
+                pass
 
     async def submit(self, bill_id: uuid.UUID) -> BillResponse:
         bill = await self._load(bill_id, operational=True, for_update=True)
@@ -233,6 +301,11 @@ class BillService:
         if (bill.archived_at is not None) == archived:
             raise ValidationError(
                 "This bill is already archived" if archived else "This bill is not archived"
+            )
+        if not archived and bill.approval_status != BillApprovalStatus.APPROVED:
+            # An archived draft gave up its supplier reference; it may be on another bill now.
+            await self._reject_duplicate_supplier_ref(
+                bill.supplier_id, bill.supplier_ref, exclude_id=bill.id
             )
         bill.archived_at = datetime.datetime.now(datetime.timezone.utc) if archived else None
         bill.archived_by_id = user_id if archived else None
@@ -357,22 +430,47 @@ class BillService:
         raise NotFoundError("Bill attachment not found")
 
     async def _reject_duplicate_supplier_ref(
-        self, supplier_id: uuid.UUID, supplier_ref: str
+        self, supplier_id: uuid.UUID, supplier_ref: str, *, exclude_id: Optional[uuid.UUID] = None
     ) -> None:
         ref = supplier_ref.strip()
         if not ref:
             return
-        existing = (
-            await self.db.execute(
-                select(Bill.id).where(
-                    Bill.is_archive.is_(False),
-                    Bill.supplier_id == supplier_id,
-                    func.lower(Bill.supplier_ref) == ref.lower(),
-                )
+        # Same predicate as the uq_bills_supplier_ref_ci index.
+        existing = await self.db.scalar(
+            select(Bill.id)
+            .where(
+                Bill.is_archive.is_(False),
+                ~bill_frees_supplier_ref(),
+                Bill.supplier_id == supplier_id,
+                func.lower(Bill.supplier_ref) == ref.lower(),
+                Bill.id != exclude_id if exclude_id is not None else true(),
             )
-        ).scalar_one_or_none()
+            .limit(1)
+        )
         if existing is not None:
             raise ConflictError("This supplier invoice number is already on a bill.")
+
+    @staticmethod
+    def _line_models(lines: list[BillLineCreate]) -> list[BillLine]:
+        return [
+            BillLine(
+                description=line.description,
+                qty=line.qty,
+                unit_amount=line.unit_amount,
+                amount_foreign=(Decimal(line.qty) * line.unit_amount).quantize(
+                    CENT, rounding=ROUND_HALF_UP
+                ),
+                sort_order=index,
+            )
+            for index, line in enumerate(lines)
+        ]
+
+    @staticmethod
+    def _total(lines: list[BillLine]) -> Decimal:
+        total = sum((line.amount_foreign for line in lines), Decimal(0))
+        if total <= 0:
+            raise ValidationError("Bill total must be positive")
+        return total
 
     @staticmethod
     def _resolve_fx(currency: str, fx_to_zar: Optional[Decimal]) -> Decimal:

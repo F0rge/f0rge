@@ -35,6 +35,7 @@ import {
   billAction,
   canMutateBooks,
   deleteBillAttachment,
+  discardDraftBill,
   downloadBillAttachment,
   formatFxGainLoss,
   formatZarAmount,
@@ -126,11 +127,15 @@ function BillDetail({ id }: { id: string }) {
     }
   }
 
-  async function runConfirmed(action: () => Promise<Bill>, message: string) {
+  function assertCurrent() {
     const latest = getCurrentQueryData<typeof detail.data>(client, detailKey)?.bill;
     if (!latest || latest.updated_at !== bill?.updated_at) {
       throw new Error("The bill is no longer current. Wait for it to reload and review it before continuing.");
     }
+  }
+
+  async function runConfirmed(action: () => Promise<Bill>, message: string) {
+    assertCurrent();
     await run(action, message);
   }
 
@@ -252,6 +257,11 @@ function BillDetail({ id }: { id: string }) {
               Submit for approval
             </Button>
           ) : null}
+          {editable && !approved ? (
+            <Button as={Link} kind="tertiary" href={`/bills/new?edit=${bill.id}`}>
+              Edit
+            </Button>
+          ) : null}
           {payable ? (
             <Button disabled={busy || !current} onClick={() => { setError(null); setPaying(true); }}>
               Record payment
@@ -278,6 +288,26 @@ function BillDetail({ id }: { id: string }) {
           >
             {bill.is_archived ? "Restore" : "Archive"}
           </Button>
+          {!approved ? (
+            <Button
+              kind="danger--ghost"
+              disabled={busy || !current}
+              onClick={(event) => confirm(event.currentTarget, {
+                heading: "Discard draft?",
+                description: `Delete ${bill.bill_number} and its files. It was never approved, so nothing is in the books. This cannot be undone.`,
+                primaryText: "Discard draft",
+                danger: true,
+                onSubmit: async () => {
+                  assertCurrent();
+                  await discardDraftBill(bill.id);
+                  refresh();
+                  router.push("/bills");
+                },
+              })}
+            >
+              Discard draft
+            </Button>
+          ) : null}
         </div>
       ) : null}
 
