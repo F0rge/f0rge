@@ -1,6 +1,6 @@
 # Focused explorer
 
-> **Updated, 26 November 2026.** More routes now use `RecordWorkspace` than the nine listed below: Catalogue, Bills, Invoices, Payments and Quotes as well, since 28 November 2026 Stock on hand (`/stock`), and since 30 November 2026 the Warehouse pages (Receive, Transit, Transfers, Picks and Deliveries, on the read-only `transfers`, `picks`, `deliveries` and `inbound-orders` resources; their stock-moving actions stay in the details pane), twenty route components in all. The catalogue and Stock on hand use a newer mode with no details pane: the table is full width and opening a row docks the SKU panel instead (`openRecord` in `record-workspace/types.ts`; see [`sku-flow.md`](sku-flow.md)). The rest of this page records the original nine-directory rollout.
+> **Updated, 12 December 2026.** Since 12 December 2026 every Firstout data table comes from `createWorkspaceTable` or `RecordWorkspace`, both drawn by `WorkspaceGrid`: see [Data tables](#data-tables) and [ADR 0008](adr/0008-data-tables-come-from-one-factory.md). More routes now use `RecordWorkspace` than the nine listed below: Catalogue, Bills, Invoices, Payments and Quotes as well, since 28 November 2026 Stock on hand (`/stock`), and since 30 November 2026 the Warehouse pages (Receive, Transit, Transfers, Picks and Deliveries, on the read-only `transfers`, `picks`, `deliveries` and `inbound-orders` resources; their stock-moving actions stay in the details pane), twenty route components in all. The catalogue and Stock on hand use a newer mode with no details pane: the table is full width and opening a row docks the SKU panel instead (`openRecord` in `record-workspace/types.ts`; see [`sku-flow.md`](sku-flow.md)). The rest of this page records the original nine-directory rollout.
 
 Nine Firstout directories use one app-local `RecordWorkspace`: Customers,
 Suppliers, Price lists, Locations, Users, Roles, Chart of accounts, Repeating
@@ -186,3 +186,89 @@ Storybook gaps remain explicit. TanStack Query is introduced for this shared
 server state. Conditional C-001/C-002 are not treated as accepted standards.
 Independent domain/security/quality review and local evidence do not waive
 those gaps or authorize release.
+
+## Data tables
+
+Every data table is declared once, at module level, with
+`createWorkspaceTable<T, C>(definition)` from
+`frontend/src/components/record-workspace/` and drawn by `WorkspaceGrid`, the
+grid `RecordWorkspace` also uses. Which tables qualify, which source to pick
+and the scaling ceiling: [ADR 0008](adr/0008-data-tables-come-from-one-factory.md).
+
+**Sources.** `{ kind: "server", resource }` posts the query to
+`/record-workspaces/{resource}/query`; the API filters, sorts and pages.
+`{ kind: "rows" }` takes the rows the page already holds (`rows`, `loading`,
+`error`, `onRetry` props) and runs the same query in the browser with
+`applyWorkspaceQuery` (`lib/record-workspace.ts`), a port of the API's
+`filter_rows`.
+
+**Definition.** `id`, `title`, `plural`, `singular`, `source`, `columns`,
+`fields`, `defaultSort` (a field, `-` first for descending), `getRowId`,
+`getRowLabel`, and optionally:
+
+- `fields` as `(context) => fields`, for enum options only known at runtime;
+  a number quick filter names its options with `quickLabels`.
+- `getValue(row, field)`, rows source only: derived or nested field values.
+- `defaultPageSize`: 10, 25 (default), 50 or 100.
+- `lifecycle`, server source only: the Active / Archived (/ All) switch.
+- `searchPlaceholder`, `empty`, `urlPrefix`.
+
+A column has `key`, `label`, `render(row, context, { current })`, `numeric`
+and `sortable`; a sortable key must be one of the `fields`. `current` is false
+while the rows load, refetch or failed: disable row actions that change a
+record until it is true.
+
+**Props.** `context`, `refreshKey` (reloads in place), `headerActions` (in the
+heading row), `summary` (above the filters, e.g. KPI tiles), `selection`
+(`isSelectable`, `renderActions` receiving ids, rows, the
+`WorkspaceSelection` for `WorkspaceBulkDialog`, `bulkAvailable` and `clear`),
+`selection.enabled({ query, bulkAvailable })` hides the checkboxes and batch
+bar when it returns false; `activeId`, `onRowOpen(row, pageRows)` with
+`rowOpensDialog` and `canOpenRow(row)`; and `onPageItems` (the current page,
+whenever it changes, and `[]` once the list settles empty or failed; never
+during the first load).
+
+**Search.** Free-text search covers the text and enum fields except ids: a
+field named `id` or ending in `_id` stays filterable and sortable but is never
+searched, on the API and in the browser alike. A resource can name ids it
+searches on purpose (`searched_ids`; the audit log's record and operation ids). On report resources, rows that
+tie on the sort keep the endpoint's own order.
+
+**URL.** A table's query keys sit under its prefix, the `id` unless
+`urlPrefix` says otherwise: `?orders.q=`, `orders.filters`, `orders.sort`,
+`orders.size`, `orders.page`. `urlPrefix: null` keeps the query in component
+state. Every other parameter on the page survives (`?record=`, `?section=`,
+the SKU panel, another table's keys), so ids must be unique per route.
+`RecordWorkspace` directories keep unprefixed keys. To link into a table from
+outside it, build the query string with `Table.search(params, patch, record?)`:
+the patch applies on page one, and `record` undefined keeps `?record=`, null
+drops it, a string sets it.
+
+**Adding a table.** Pick the source, declare the table beside its route, render
+it with its `context` (and rows for a rows source), and test it the way
+`app/users/staff-members.test.ts` and `app/reports/report-tables.test.ts` do.
+
+**Adding a server resource** (read-only, in `apps/firstout/`):
+
+1. `backend/app/services/record_workspace_registry.py`: a `DEFINITIONS` entry
+   with the model, the field types, no editable fields or actions, the
+   permission, and `archive_field=""` when the list has no lifecycle.
+2. `backend/app/schemas/record_workspace.py`: the name in `WorkspaceResource`
+   and the row model in the `WorkspaceRow` union; without it the query 500s.
+3. `backend/app/services/record_workspace.py`: the service in `SERVICES`
+   (it needs `list_by_ids`), plus `DERIVED_ROWS` for derived columns; or, for
+   a per-viewer report list, a `REPORTS` entry calling the endpoint's service.
+4. `backend/app/services/record_workspace_index.py`: a `LightIndex` in
+   `INDEXES` (not for `REPORTS`);
+   `test_light_index_matches_filtering_every_full_response` holds it equal to
+   the full rows.
+5. `backend/app/services/record_workspace_filters.py`: `LABEL_FIELDS`, when
+   the row has no name or number field listed there.
+6. `frontend/src/lib/record-workspace-api.ts`: the name in
+   `WorkspaceResource`.
+
+Then add the resource to
+`test_every_workspace_resource_has_a_scoped_query`, prove per-viewer parity
+with the list endpoint (`backend/tests/test_record_workspace_reports.py`), and
+regenerate and commit OpenAPI and the generated schema
+(`npx nx run firstout-frontend:codegen:check` fails until they match).

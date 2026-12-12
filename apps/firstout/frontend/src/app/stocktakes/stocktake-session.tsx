@@ -2,9 +2,10 @@
 
 import { formatDateTime } from "@/lib/dates";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
-import { Button, InlineNotification, Select, SelectItem, Stack, TextInput } from "@carbon/react";
+import { Button, InlineNotification, Stack, TextInput } from "@carbon/react";
 import { Checkmark } from "@carbon/icons-react";
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
 
 import {
@@ -17,7 +18,6 @@ import {
   type StocktakeLine,
 } from "@/lib/api";
 import { quantityError } from "@/lib/quantity";
-
 import { StocktakeLinesTable, type DraftQty } from "./stocktake-lines-table";
 
 type StocktakeSessionProps = {
@@ -28,8 +28,6 @@ type StocktakeSessionProps = {
   onPause: () => void;
   onError: (message: string) => void;
 };
-
-type LineFilter = "all" | "uncounted" | "variance";
 
 function draftsFromLines(lines: StocktakeLine[]): Record<string, DraftQty> {
   const next: Record<string, DraftQty> = {};
@@ -56,16 +54,18 @@ export function StocktakeSession({
 }: StocktakeSessionProps) {
   const { confirm, confirmation } = useActionConfirmation();
   const [barcode, setBarcode] = useState("");
-  const [lineFilter, setLineFilter] = useState<LineFilter>("all");
   const [drafts, setDrafts] = useState<Record<string, DraftQty>>(() =>
     draftsFromLines(stocktake.lines),
   );
   const draftsRef = useRef(drafts);
   const savedDrafts = useRef<Partial<Record<string, DraftQty>>>({ ...drafts });
   const pendingSaves = useRef(new Map<string, Promise<void>>());
-  const [highlightedLineId, setHighlightedLineId] = useState<string | null>(null);
+  const router = useRouter();
+  const pathname = usePathname();
   const [lookingUp, setLookingUp] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The line the last scan found.
+  const [highlightedLineId, setHighlightedLineId] = useState<string | null>(null);
 
   function setDraftValue(lineId: string, value: DraftQty) {
     const next = { ...draftsRef.current, [lineId]: value };
@@ -73,14 +73,23 @@ export function StocktakeSession({
     setDrafts(next);
   }
 
-  function focusCounted(lineId: string) {
-    setHighlightedLineId(lineId);
+  function focusCounted(lineId: string, tries = 30): void {
     const input = document.getElementById(`stocktake-counted-${lineId}`);
     if (input instanceof HTMLInputElement) {
       input.focus();
       input.select();
       input.closest("tr")?.scrollIntoView({ block: "center" });
+    } else if (tries > 0) {
+      // ponytail: waits up to ~30 frames for the table to show the line after a URL write.
+      requestAnimationFrame(() => focusCounted(lineId, tries - 1));
     }
+  }
+
+  /** The scanned line is on another page or filtered out: search the list for its ref. */
+  function showLine(line: StocktakeLine) {
+    if (document.getElementById(`stocktake-counted-${line.id}`)) return;
+    const search = StocktakeLinesTable.search(window.location.search, { q: line.our_ref, filters: [] });
+    router.replace(`${pathname}?${search}`, { scroll: false });
   }
 
   function saveDraft(line: StocktakeLine, draft: DraftQty): Promise<void> {
@@ -144,17 +153,15 @@ export function StocktakeSession({
     }
   }
 
-  const visibleLines = useMemo(() => {
-    return stocktake.lines.filter((line) => {
-      if (lineFilter === "uncounted") {
-        return line.counted_qty === null;
-      }
-      if (lineFilter === "variance") {
-        return line.counted_qty !== null && line.counted_qty !== line.expected_qty;
-      }
-      return true;
-    });
-  }, [lineFilter, stocktake.lines]);
+  const categories = useMemo(
+    () =>
+      [...new Set(stocktake.lines.flatMap((line) => line.category?.trim() || []))]
+        .sort()
+        .map((category) => ({ value: category, label: category })),
+    [stocktake.lines],
+  );
+  const skuIds = useMemo(() => stocktake.lines.map((line) => line.sku_id), [stocktake.lines]);
+  const countedCount = stocktake.lines.filter((line) => drafts[line.id] !== "").length;
 
   async function handleLookup() {
     const trimmed = barcode.trim();
@@ -165,6 +172,8 @@ export function StocktakeSession({
     try {
       const line = await lookupStocktakeBarcode(stocktake.id, { barcode: trimmed });
       setBarcode("");
+      showLine(line);
+      setHighlightedLineId(line.id);
       focusCounted(line.id);
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
@@ -291,37 +300,24 @@ export function StocktakeSession({
         </div>
       ) : null}
 
-      {stocktake.lines.length === 0 ? (
-        <InlineNotification
-          kind="info"
-          title="No SKUs"
-          subtitle="This location has no catalogue lines to count."
-          hideCloseButton
-          lowContrast
-        />
-      ) : (
-        <Stack gap={4}>
-          <Select
-            id="stocktake-line-filter"
-            labelText="Show"
-            value={lineFilter}
-            onChange={(event) => setLineFilter(event.target.value as LineFilter)}
-          >
-            <SelectItem value="all" text="All items" />
-            <SelectItem value="uncounted" text="Uncounted" />
-            <SelectItem value="variance" text="With variances" />
-          </Select>
-          <StocktakeLinesTable
-            lines={visibleLines}
-            drafts={drafts}
-            highlightedLineId={highlightedLineId}
-            canMutate={canMutate}
-            busy={busy}
-            onDraftChange={setDraftValue}
-            onCountedBlur={(lineId) => void saveLine(lineId)}
-          />
-        </Stack>
-      )}
+      <StocktakeLinesTable
+        rows={stocktake.lines}
+        activeId={highlightedLineId}
+        summary={
+          <p className="cds--type-body-01">
+            {countedCount} counted, {stocktake.lines.length - countedCount} pending
+          </p>
+        }
+        context={{
+          drafts,
+          skuIds,
+          categories,
+          canMutate,
+          busy,
+          onDraftChange: setDraftValue,
+          onCountedBlur: (lineId) => void saveLine(lineId),
+        }}
+      />
     </Stack>
   );
 }

@@ -1,57 +1,54 @@
 "use client";
 
-import { Select, SelectItem, Stack, Tag } from "@carbon/react";
+import { Stack, Tag } from "@carbon/react";
 import { SkuLink } from "@/components/sku-link";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 
-import { RecordsTable, type RecordsColumn } from "@/components/records/records-table";
-import {
-  listStockByBin,
-  type StockByBinRow,
-} from "@/lib/api";
+import { createWorkspaceTable, type WorkspaceOption } from "@/components/record-workspace";
+import type { StockByBinRow } from "@/lib/api";
 import { referenceQueries } from "@/lib/queries";
 import { formatQuantity } from "@/lib/quantity";
 
-const COLUMNS: RecordsColumn<StockByBinRow>[] = [
-  { key: "location_name", header: "Location", render: (row) => row.location_name },
-  { key: "bin_code", header: "Bin", render: (row) => row.bin_code },
-  {
-    key: "our_ref",
-    header: "SKU",
-    render: (row) => <SkuLink id={row.sku_id}>{row.our_ref}</SkuLink>,
-  },
-  { key: "sku_name", header: "Product", render: (row) => <>{row.sku_name}{row.is_archived && <Tag type="gray" size="sm">Archived</Tag>}</> },
-  { key: "on_hand", header: "On hand", render: (row) => formatQuantity(row.on_hand) },
-];
+const StockByBinTable = createWorkspaceTable<StockByBinRow, { locations: readonly WorkspaceOption[] }>({
+  id: "bins",
+  title: "On hand by bin",
+  plural: "bin lines",
+  singular: "bin line",
+  source: { kind: "server", resource: "stock-by-bin" },
+  // The endpoint's order: location, bin, then ref.
+  defaultSort: "location_name",
+  getRowId: (row) => row.id,
+  getRowLabel: (row) => `${row.our_ref} in ${row.bin_code}`,
+  searchPlaceholder: "Search SKU, product or bin",
+  empty: { title: "No stock in bins", description: "Stock appears here once it is put away in a bin." },
+  fields: ({ locations }) => [
+    { key: "location_id", label: "Location", type: "enum", quick: true, allLabel: "All locations", options: locations },
+    { key: "location_name", label: "Location name", type: "text" },
+    { key: "bin_code", label: "Bin", type: "text" },
+    { key: "our_ref", label: "SKU", type: "text" },
+    { key: "sku_name", label: "Product", type: "text" },
+    { key: "on_hand", label: "On hand", type: "number" },
+    { key: "is_archived", label: "Archived SKU", type: "boolean" },
+  ],
+  columns: [
+    { key: "location_name", label: "Location", sortable: true, render: (row) => row.location_name },
+    { key: "bin_code", label: "Bin", sortable: true, render: (row) => row.bin_code },
+    { key: "our_ref", label: "SKU", sortable: true, render: (row) => <SkuLink id={row.sku_id}>{row.our_ref}</SkuLink> },
+    {
+      key: "sku_name", label: "Product", sortable: true,
+      render: (row) => <>{row.sku_name}{row.is_archived && <Tag type="gray" size="sm">Archived</Tag>}</>,
+    },
+    { key: "on_hand", label: "On hand", numeric: true, sortable: true, render: (row) => formatQuantity(row.on_hand) },
+  ],
+});
 
 export default function StockByBinPage() {
   const locations = useQuery(referenceQueries.locations).data ?? [];
-  const [locationId, setLocationId] = useState("");
 
   return (
     <Stack gap={6}>
       <h1 className="cds--type-productive-heading-04">Stock by bin</h1>
-      <Select
-        id="stock-by-bin-location"
-        labelText="Location"
-        value={locationId}
-        onChange={(event) => setLocationId(event.target.value)}
-      >
-        <SelectItem value="" text="All locations" />
-        {locations.map((location) => (
-          <SelectItem key={location.id} value={location.id} text={location.name} />
-        ))}
-      </Select>
-      <RecordsTable
-        key={locationId}
-        title="On hand by bin"
-        columns={COLUMNS}
-        queryKey={["stock-by-bin", { locationId }]}
-        load={(params) => listStockByBin(params, { location_id: locationId || undefined })}
-        rowId={(row) => `${row.bin_id}-${row.sku_id}`}
-        searchPlaceholder="Search SKU or product"
-      />
+      <StockByBinTable context={{ locations: locations.map(({ id, name }) => ({ value: id, label: name })) }} />
     </Stack>
   );
 }

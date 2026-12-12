@@ -16,7 +16,10 @@ export interface WorkspaceField {
   options?: readonly WorkspaceOption[];
   nullable?: boolean;
   quick?: boolean;
+  /** The quick filter's "no filter" option: "All {label}s" by default, "Any amount" for a number. */
   allLabel?: string;
+  /** A number quick filter's options: greater than zero and zero ("Greater than zero", "Zero balance"). */
+  quickLabels?: { positive: string; zero: string };
 }
 export interface WorkspaceColumn<T> {
   key: string;

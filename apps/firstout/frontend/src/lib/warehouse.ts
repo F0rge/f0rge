@@ -13,7 +13,7 @@ import {
 import { optionalMovementBinId } from "./bin-helpers";
 import { can, canReceiveTransfer, canTransfer, type PermissionHolder } from "./permissions";
 import { isQuantity } from "./quantity";
-import { readWorkspaceQuery, workspaceSearch } from "./record-workspace";
+import { readWorkspaceQuery, WORKSPACE_PARAMS, workspaceSearch } from "./record-workspace";
 import type { WorkspaceFilter } from "./record-workspace-api";
 import { withSkuPanelParams } from "./sku-panel";
 
@@ -126,8 +126,6 @@ export function inboundStatusOptions(viewingReceived: boolean) {
 }
 
 export const LANDED_FILTER: WorkspaceFilter = { field: "status", operator: "eq", value: "landed" };
-// Everything readWorkspaceQuery reads except `record`: any of them means the URL already chose a view.
-const LIST_PARAMS = ["q", "lifecycle", "archived", "match", "filters", "sort", "direction", "size", "page"];
 
 /** Only Receive's own default filter (status is landed), however the URL spells it. */
 function onlyLandedFilter(params: URLSearchParams): boolean {
@@ -143,7 +141,8 @@ function onlyLandedFilter(params: URLSearchParams): boolean {
  */
 export function receiveLandingSearch(params: URLSearchParams): string | null {
   const po = params.get("po");
-  const bare = !LIST_PARAMS.some((key) => params.has(key));
+  // Any workspace key (not `record`) means the URL already chose a view.
+  const bare = !WORKSPACE_PARAMS.some((key) => params.has(key));
   const staleLanded = params.get("lifecycle") === "archived" && onlyLandedFilter(params);
   if (!po && !bare && !staleLanded) return null;
   const next = new URLSearchParams(params);

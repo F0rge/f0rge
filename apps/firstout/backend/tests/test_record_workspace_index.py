@@ -18,11 +18,14 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.account import Account
 from app.models.bill import Bill, BillApprovalStatus, BillAttachment
 from app.models.catalogue_list import Material, SkuCategory, SkuMaterial
+from app.models.credit_note import CreditNote
 from app.models.customer import Customer
 from app.models.delivery import Delivery, DeliverySourceType, DeliveryStatus
 from app.models.inventory import LocationStock, SkuStock
+from app.models.journal import JournalDocumentType, JournalEntry, JournalLine, JournalStatus
 from app.models.layby import Layby, LaybyLine, LaybyStatus
 from app.models.location import Location, LocationType
 from app.models.payment import Payment, PaymentDirection
@@ -36,6 +39,12 @@ from app.models.sales_order import SalesOrder, SalesOrderLine, SalesOrderStatus
 from app.models.sales_staff import SalesStaff
 from app.models.sku import Sku
 from app.models.sku_bom_line import SkuBomLine
+from app.models.stock_return import (
+    StockReturn,
+    StockReturnDisposition,
+    StockReturnReason,
+    StockReturnStatus,
+)
 from app.models.supplier import Supplier
 from app.models.tax_invoice import TaxInvoice
 from app.models.team import Team
@@ -50,22 +59,27 @@ from app.schemas.record_workspace import (
     WorkspaceTransferRow,
 )
 from app.services.bills import BillService
+from app.services.credit_notes import CreditNoteService
 from app.services.customers_crm import CustomersCrmService
 from app.services.deliveries import DeliveriesService
 from app.services.invoices import InvoiceService
+from app.services.journals import JournalService
+from app.services.laybys import LaybysService
 from app.services.payments import PaymentService
 from app.services.picks import PickService
 from app.services.price_lists import PriceListService
 from app.services.proformas import ProformaService
 from app.services.purchase_orders import PurchaseOrderService
 from app.services.quotes import QuotesService
-from app.services.record_workspace import RecordWorkspaceService
+from app.services.record_workspace import REPORTS, RecordWorkspaceService
 from app.services.record_workspace_filters import archived, filter_rows, revision
 from app.services.record_workspace_index import light_rows
 from app.services.record_workspace_registry import DEFINITIONS
 from app.services.record_workspace_tokens import read_token
 from app.services.repeating_invoices import RepeatingInvoiceService
+from app.services.sales_orders import SalesOrdersService
 from app.services.skus import SkuService
+from app.services.stock_returns import StockReturnsService
 from app.services.suppliers import SupplierService
 from app.services.transfers import TransferService
 from tests.conftest import OWNER_EMAIL, create_test_staff
@@ -313,6 +327,11 @@ async def seed(db: AsyncSession) -> None:
                 customer_id=customers[i % 9].id,
                 quote_id=quotes[i].id if quotes[i].status == QuoteStatus.ACCEPTED else None,
                 status=cycle(list(SalesOrderStatus), i),
+                location_id=cycle([None, locations[0].id, locations[1].id], i),
+                hold_stock=i % 2 == 0,
+                awaiting_stock=i % 3 == 0,
+                is_archive=i % 5 == 4,
+                amount_paid=cycle([0, 1, Decimal("10.01")], i),
                 **money(i),
                 lines=[
                     SalesOrderLine(
@@ -328,14 +347,63 @@ async def seed(db: AsyncSession) -> None:
             Layby(
                 layby_number=f"LAY-IDX-{i:02}",
                 customer_id=customers[i % 9].id,
-                location_id=locations[0].id,
-                due_date=TODAY,
+                location_id=locations[i % 2].id,
+                due_date=TODAY + datetime.timedelta(days=i % 3 - 1),
                 hold_stock=i % 2 == 0,
                 status=cycle(list(LaybyStatus), i),
                 **money(i),
                 amount_paid=i % 3,
                 created_by_user_id=owner,
                 lines=[LaybyLine(sku_id=skus[i].id, qty=1, unit_ex_vat=1)],
+                **stamps(i),
+            )
+            for i in n
+        ]
+    )
+    accounts = list(await db.scalars(select(Account.id).order_by(Account.code).limit(2)))
+    await add(
+        [
+            StockReturn(
+                return_number=f"{cycle(['RET', 'ret'], i)}-IDX-{i:02}",
+                invoice_id=invoices[i].id,
+                location_id=locations[i % 3].id,
+                reason=cycle(list(StockReturnReason), i),
+                disposition=cycle(list(StockReturnDisposition), i),
+                status=cycle(list(StockReturnStatus), i),
+                created_by_user_id=owner,
+                **stamps(i),
+            )
+            for i in n
+        ]
+        + [
+            CreditNote(
+                credit_note_number=f"{cycle(['CN', 'cn'], i)}-IDX-{i:02}",
+                invoice_id=invoices[i].id,
+                reason=cycle([None, "Damaged", "", "wrong colour"], i),
+                issue_date=TODAY - datetime.timedelta(days=i % 4),
+                **money(i),
+                **stamps(i),
+            )
+            for i in n
+        ]
+        + [
+            JournalEntry(
+                document_type=cycle(list(JournalDocumentType), i),
+                document_id=uuid.uuid4(),
+                memo=cycle([None, f"Accrual {i}", "", "rent"], i),
+                status=cycle(list(JournalStatus), i),
+                entry_date=TODAY - datetime.timedelta(days=i % 5),
+                source=cycle([None, "manual", "import:simplepay"], i),
+                journal_number=cycle([None, f"JNL-IDX-{i:02}"], i),
+                created_at=stamps(i)["created_at"],
+                lines=[
+                    JournalLine(
+                        account_id=accounts[j],
+                        debit_zar=Decimal(10 + i) if j == 0 else 0,
+                        credit_zar=Decimal(10 + i) if j else 0,
+                    )
+                    for j in range(i % 3)
+                ],
             )
             for i in n
         ]
@@ -470,12 +538,33 @@ async def seed(db: AsyncSession) -> None:
                 received_at=aware(i + 3, missing=2),
                 received_location_id=cycle([None, locations[0].id, locations[1].id], i),
                 is_archive=i % 12 == 11,
-                lines=[PoLine(sku_id=skus[j].id, qty=2) for j in range(i % 4)],
+                # A third line still needs its SKU.
+                lines=[PoLine(sku_id=None if j == 2 else skus[j].id, qty=2) for j in range(i % 4)],
                 **stamps(i),
             )
             for i in n
         ]
     )
+
+
+# Read-only document lists whose GET endpoint pages through every record.
+DOCUMENTS = {
+    "sales-orders": SalesOrdersService,
+    "laybys": LaybysService,
+    "returns": StockReturnsService,
+    "credit-notes": CreditNoteService,
+    "journals": JournalService,
+}
+
+
+async def _every(service) -> list:
+    """Every page of a list endpoint's service, not just the first hundred."""
+    rows: list = []
+    while True:
+        page = await service.list(PageParams(limit=100, offset=len(rows)))
+        rows += page.items
+        if len(rows) >= page.total:
+            return rows
 
 
 class Reference:
@@ -525,9 +614,14 @@ class Reference:
                 await service.crud.get_by_id(id_) for id_ in await db.scalars(select(TaxInvoice.id))
             ]
             rows = [service._to_list_item(invoice, names) for invoice in invoices]
-        elif resource in {"quotes", "payments", "bills"}:
-            service = {"quotes": QuotesService, "payments": PaymentService, "bills": BillService}
-            rows = (await service[resource](db).list(everything)).items
+        elif resource in {"quotes", "payments", "bills", *DOCUMENTS}:
+            service = {
+                "quotes": QuotesService,
+                "payments": PaymentService,
+                "bills": BillService,
+                **DOCUMENTS,
+            }
+            rows = await _every(service[resource](db))
         elif resource == "transfers":
             listed = await TransferService(db).list(actor)
             rows = [WorkspaceTransferRow(**row.model_dump()) for row in listed]
@@ -537,11 +631,12 @@ class Reference:
             listed = (await DeliveriesService(db).list(everything)).items
             rows = [WorkspaceDeliveryRow(**row.model_dump()) for row in listed]
         else:
-            listed = (await PurchaseOrderService(db).list(everything)).items
+            listed = await _every(PurchaseOrderService(db))
             rows = [
                 WorkspaceInboundOrderRow(**row.model_dump())
                 for row in listed
-                if row.status in {"on_water", "landed", "received"} and not row.is_archive
+                if resource == "purchase-orders"
+                or (row.status in {"on_water", "landed", "received"} and not row.is_archive)
             ]
         return cls(resource, rows, stocked)
 
@@ -611,7 +706,8 @@ def cases(reference: Reference) -> Iterator[dict]:
 
 
 @pytest.mark.parametrize(
-    "resource", [r for r in DEFINITIONS if r not in {"accounts", "locations", "roles", "users"}]
+    "resource",
+    [r for r in DEFINITIONS if r not in {"accounts", "locations", "roles", "users", *REPORTS}],
 )
 async def test_light_index_matches_filtering_every_full_response(
     async_db: AsyncSession, resource: str
@@ -640,10 +736,17 @@ async def test_light_index_matches_filtering_every_full_response(
         assert result.revisions == {
             str(row.id): reference.revisions[str(row.id)] for row in page
         }, case
-        assert (result.selection_ids, result.selection_count) == (ids, len(ids)), case
-        claims = read_token(result.selection_token, "selection", resource, actor)
-        assert claims["ids"] == [str(id_) for id_ in ids], case
-        assert claims["revisions"] == {key: reference.revisions[key] for key in claims["ids"]}, case
+        assert result.selection_count == len(ids), case
+        if not reference.definition.actions:
+            # Nothing to act on: no selection is built, signed or loaded.
+            assert (result.selection_token, result.selection_ids) == (None, []), case
+            assert not result.bulk_available, case
+        else:
+            assert result.selection_ids == ids, case
+            claims = read_token(result.selection_token, "selection", resource, actor)
+            assert claims["ids"] == [str(id_) for id_ in ids], case
+            revisions = {key: reference.revisions[key] for key in claims["ids"]}
+            assert claims["revisions"] == revisions, case
         for item in result.items:
             dump = item.model_dump()
             if resource == "price-lists":
@@ -685,6 +788,24 @@ async def test_only_the_page_and_the_reviewed_records_are_loaded_in_full(
         json={"ids": ids, "action": "archive", "revisions": found["revisions"]},
     )
     assert response.json()["eligible_count"] == 3 and loaded == [10, 3]
+
+
+async def test_a_read_only_workspace_loads_only_the_page(owner_client, async_db, monkeypatch):
+    """Sales orders take no workspace actions, so a query under the 500-row selection limit
+    still loads just its page in full and signs no selection."""
+    await seed(async_db)
+    loaded: list[int] = []
+    original = SalesOrdersService.list_by_ids
+
+    async def counted(self, ids):
+        loaded.append(len(ids))
+        return await original(self, ids)
+
+    monkeypatch.setattr(SalesOrdersService, "list_by_ids", counted)
+    found = await query(owner_client, "sales-orders", lifecycle="all", limit=2)
+    assert 2 < found["total"] <= 500 and loaded == [2]
+    assert (found["selection_token"], found["selection_ids"]) == (None, [])
+    assert (found["selection_count"], found["bulk_available"]) == (found["total"], False)
 
 
 async def test_price_list_rows_count_prices_and_notice_price_changes(

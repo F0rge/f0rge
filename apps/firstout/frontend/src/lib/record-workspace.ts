@@ -5,6 +5,7 @@ import type {
   WorkspaceValue,
 } from "./record-workspace-api";
 import type { AuthUser } from "./api";
+import { localIsoDate } from "./dates";
 
 export function workspaceIdentity(user: AuthUser | null): string {
   return JSON.stringify([
@@ -20,11 +21,12 @@ export function workspaceIdentity(user: AuthUser | null): string {
  * A named record that is not on this page selects nothing, so the pane (and its actions)
  * never falls to another record after paging, a filter or a record leaving the list.
  */
-export function workspaceActiveRecord<T extends { id: string }>(
+export function workspaceActiveRecord<T>(
   items: readonly T[],
   recordId: string | null,
+  getId: (item: T) => string = (item) => (item as { id: string }).id,
 ): T | undefined {
-  return recordId ? items.find((item) => item.id === recordId) : items[0];
+  return recordId ? items.find((item) => getId(item) === recordId) : items[0];
 }
 
 // Persist this reconciliation in component state when the URL key changes.
@@ -36,7 +38,11 @@ export function workspaceStateForKey<T extends { key: string }>(
   return state.key === current.key ? state : current;
 }
 
-export const WORKSPACE_PAGE_SIZES = [10, 25, 50, 100];
+export const WORKSPACE_PAGE_SIZES = [10, 25, 50, 100] as const;
+export type WorkspacePageSize = (typeof WORKSPACE_PAGE_SIZES)[number];
+function pageSize(value: number, fallback: WorkspacePageSize): WorkspacePageSize {
+  return (WORKSPACE_PAGE_SIZES as readonly number[]).includes(value) ? (value as WorkspacePageSize) : fallback;
+}
 const OPERATORS: WorkspaceOperator[] = [
   "eq",
   "ne",
@@ -65,10 +71,20 @@ export function isWorkspaceFilter(value: unknown): value is WorkspaceFilter {
       (typeof item.value === "number" && Number.isFinite(item.value)))
   );
 }
+/** The URL keys one workspace query owns, before its table prefix. `archived` is a legacy spelling. */
+export const WORKSPACE_PARAMS = ["q", "lifecycle", "archived", "match", "filters", "sort", "direction", "size", "page"];
+/** `orders` → `orders.`; the RecordWorkspace pages keep today's unprefixed keys (""). */
+function keyPrefix(prefix: string): string {
+  return prefix ? `${prefix}.` : "";
+}
+/** `defaultPageSize` applies when the URL names no (valid) page size. */
 export function readWorkspaceQuery(
-  params: SearchValues,
+  values: SearchValues,
   defaultSort = "name",
+  prefix = "",
+  defaultPageSize: WorkspacePageSize = 25,
 ): WorkspaceQuery {
+  const params = { get: (key: string) => values.get(keyPrefix(prefix) + key) };
   let filters: WorkspaceFilter[] = [];
   try {
     const parsed: unknown = JSON.parse(params.get("filters") || "[]");
@@ -77,7 +93,7 @@ export function readWorkspaceQuery(
   } catch {
     /* Invalid copied URLs start with no filter clauses. */
   }
-  const limit = Number(params.get("size") || 25);
+  const limit = pageSize(Number(params.get("size")), defaultPageSize);
   const page = Math.max(1, Number(params.get("page")) || 1);
   const lifecycle = params.get("lifecycle");
   const sort = params.get("sort");
@@ -101,10 +117,8 @@ export function readWorkspaceQuery(
           field: defaultSort.replace(/^-/, ""),
           direction: defaultSort.startsWith("-") ? "desc" : "asc",
         },
-    limit: WORKSPACE_PAGE_SIZES.includes(limit) ? limit : 25,
-    offset:
-      (Math.min(Math.floor(page), 100000) - 1) *
-      (WORKSPACE_PAGE_SIZES.includes(limit) ? limit : 25),
+    limit,
+    offset: (Math.min(Math.floor(page), 100000) - 1) * limit,
   };
 }
 export function workspaceSearch(
@@ -123,6 +137,45 @@ export function workspaceSearch(
   values.set("page", String(Math.floor(query.offset / query.limit) + 1));
   if (record) values.set("record", record);
   return values.toString();
+}
+/**
+ * `current` with one table's keys replaced by `query`; every other parameter (another table,
+ * `?section=`, the SKU panel, `?new=1`) is kept. `record`: undefined keeps `?record=` as it is,
+ * null removes it, a string sets it.
+ */
+export function mergeWorkspaceSearch(
+  current: string | URLSearchParams,
+  query: WorkspaceQuery,
+  prefix = "",
+  record?: string | null,
+): string {
+  const next = new URLSearchParams(current);
+  for (const key of WORKSPACE_PARAMS) next.delete(keyPrefix(prefix) + key);
+  for (const [key, value] of new URLSearchParams(workspaceSearch(query)))
+    next.set(keyPrefix(prefix) + key, value);
+  if (record === null) next.delete("record");
+  else if (record !== undefined) next.set("record", record);
+  return next.toString();
+}
+/** A column's distinct values in rows the page holds, sorted, as enum filter options. */
+export function rowOptions<T>(
+  rows: readonly T[] | undefined,
+  read: (row: T) => string | null,
+): { value: string; label: string }[] {
+  return [...new Set((rows ?? []).flatMap((row) => read(row) || []))].sort().map((value) => ({ value, label: value }));
+}
+/**
+ * A query patch that puts `filters` in place of any on the same fields, keeping the others, with
+ * every condition required (`match: "all"`). For `Table.search` (createWorkspaceTable).
+ */
+export function replaceFilters(filters: readonly WorkspaceFilter[]) {
+  return (query: WorkspaceQuery): Partial<WorkspaceQuery> => {
+    const fields = new Set(filters.map((filter) => filter.field));
+    return {
+      match: "all",
+      filters: [...query.filters.filter((filter) => !fields.has(filter.field)), ...filters],
+    };
+  };
 }
 export function selectionContext(
   query: WorkspaceQuery,
@@ -235,4 +288,142 @@ export function bulkPatch(
   if (!Object.keys(patch).length)
     throw new Error("Choose at least one field to change.");
   return patch;
+}
+
+/** A sort or filter field the client engine can read: the `WorkspaceField` key and type. */
+export interface WorkspaceFieldType {
+  key: string;
+  type: string;
+}
+type Scalar = string | number | boolean;
+// An "enum" field is a "text" field to the API (its value is a slug or an id).
+const TEXT_KINDS = ["text", "enum"];
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const ZONE_SUFFIX = /(?:z|[+-]\d{2}:?\d{2})$/i;
+const DECIMAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+/** An instant: Firstout's legacy timestamps without an offset are UTC (as `shop_date`). */
+function instant(text: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}[T ]\d/.test(text)) return null;
+  const date = new Date(ZONE_SUFFIX.test(text) ? text : `${text}Z`);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+function invalid(kind: string): Error {
+  return new Error(`Invalid ${kind} filter value`);
+}
+/** `scalar` in backend/app/services/record_workspace_filters.py. Dates compare by shop day. */
+function scalar(value: unknown, kind: string): Scalar {
+  if (kind === "number") {
+    const text = String(value).trim();
+    if (typeof value === "boolean" || !DECIMAL.test(text)) throw invalid(kind);
+    return Number(text);
+  }
+  if (kind === "boolean") {
+    if (value === true || value === "true") return true;
+    if (value === false || value === "false") return false;
+    throw invalid(kind);
+  }
+  if (kind === "date") {
+    const text = String(value);
+    if (DATE_ONLY.test(text)) return text;
+    const at = instant(text);
+    if (!at) throw invalid(kind);
+    return localIsoDate(at);
+  }
+  // ponytail: toLowerCase, not Python's casefold; they differ only for a few letters such as ß.
+  if (Array.isArray(value)) return value.map(String).join(" ").toLowerCase();
+  return String(value).toLowerCase();
+}
+/** `_sort_scalar`: a timestamp sorts by its full UTC time, after a same-day plain date. */
+function sortScalar(value: unknown, kind: string): Scalar {
+  if (kind === "date") {
+    const at = instant(String(value));
+    if (at) return at.toISOString();
+  }
+  return scalar(value, kind);
+}
+function isEmpty(value: unknown): boolean {
+  return value === null || value === undefined || value === "" || (Array.isArray(value) && !value.length);
+}
+function matches(value: unknown, condition: WorkspaceFilter, kind: string): boolean {
+  if (condition.operator === "empty") return isEmpty(value);
+  if (condition.operator === "not_empty") return !isEmpty(value);
+  if (isEmpty(value)) return condition.operator === "ne";
+  const left = scalar(value, kind);
+  const right = scalar(condition.value, kind);
+  switch (condition.operator) {
+    case "eq": return left === right;
+    case "ne": return left !== right;
+    case "contains": return String(left).includes(String(right));
+    case "gt": return left > right;
+    case "gte": return left >= right;
+    case "lt": return left < right;
+    default: return left <= right;
+  }
+}
+/** `validate_filters`: the same messages the API returns for a bad query. */
+function validate(query: WorkspaceQuery, kinds: Map<string, string>): void {
+  for (const condition of query.filters) {
+    const kind = kinds.get(condition.field);
+    if (!kind) throw new Error(`Unsupported filter field: ${condition.field}`);
+    if (["gt", "gte", "lt", "lte"].includes(condition.operator) && kind !== "number" && kind !== "date")
+      throw new Error("Ranges require a number or date field");
+    if (condition.operator === "contains" && !TEXT_KINDS.includes(kind))
+      throw new Error("Contains requires a text field");
+    if (condition.operator !== "empty" && condition.operator !== "not_empty") {
+      if (condition.value === null) throw new Error("A filter value is required");
+      scalar(condition.value, kind);
+    }
+  }
+  if (!kinds.has(query.sort.field)) throw new Error(`Unsupported sort field: ${query.sort.field}`);
+}
+function compare(a: Scalar, b: Scalar): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+/**
+ * The API's `filter_rows` for rows already in the browser, then one page of them: case-folded
+ * search over text fields other than ids (`id`, `*_id`), typed ALL/ANY conditions, and a stable sort (ties by id, nulls last
+ * ascending and first descending). `getValue` reads a field from a row; by default `row[field]`.
+ * Throws the API's validation message for an unknown field or a bad value.
+ */
+export function applyWorkspaceQuery<T>(
+  rows: readonly T[],
+  fields: readonly WorkspaceFieldType[],
+  query: WorkspaceQuery,
+  getId: (row: T) => string,
+  getValue: (row: T, field: string) => unknown = (row, field) => (row as Record<string, unknown>)[field],
+): { items: T[]; total: number; matching: T[] } {
+  const kinds = new Map(fields.map((field) => [field.key, field.type]));
+  validate(query, kinds);
+  const q = query.q.trim().toLowerCase();
+  // Ids (`id`, `*_id`) stay filterable and sortable but never match free text, as on the API.
+  const textFields = fields
+    .filter((field) => TEXT_KINDS.includes(field.type) && field.key !== "id" && !field.key.endsWith("_id"))
+    .map((field) => field.key);
+  const matching = rows.filter((row) => {
+    if (q && !textFields.some((field) => {
+      const value = getValue(row, field);
+      return (value ? String(value) : "").toLowerCase().includes(q);
+    })) return false;
+    const results = query.filters.map((condition) =>
+      matches(getValue(row, condition.field), condition, kinds.get(condition.field) ?? "text"),
+    );
+    return !results.length || (query.match === "all" ? results.every(Boolean) : results.some(Boolean));
+  });
+  const kind = kinds.get(query.sort.field) ?? "text";
+  const keyed = matching
+    .map((row) => {
+      const value = getValue(row, query.sort.field);
+      const missing = value === null || value === undefined;
+      return { row, id: getId(row), missing, value: missing ? "" : sortScalar(value, kind) };
+    })
+    .sort((a, b) => compare(a.id, b.id));
+  // Python's sort(reverse=True) keeps equal keys in their id order; so does a stable sort on b, a.
+  const direction = query.sort.direction === "desc" ? -1 : 1;
+  keyed.sort((a, b) => direction * (Number(a.missing) - Number(b.missing) || compare(a.value, b.value)));
+  const sorted = keyed.map((entry) => entry.row);
+  return {
+    items: sorted.slice(query.offset, query.offset + query.limit),
+    total: sorted.length,
+    matching: sorted,
+  };
 }

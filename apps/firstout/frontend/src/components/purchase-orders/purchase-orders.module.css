@@ -49,48 +49,13 @@
 .orderTable td {
   height: 3.5rem;
 }
-/* Carbon's td/th text-align: start outranks .numeric alone. */
-.orderTable .numeric {
-  text-align: end;
-}
-/* Supplier takes the leftover width and ends in "…" (max-width: 0 lets the column shrink).
-   Rows never wrap, so a table narrower than its columns scrolls inside .tableScroll. */
-.orderTable .truncate {
-  width: 100%;
-  max-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 /* Line the tag up with the warning line under it. */
 .orderTable .statusTag {
   margin-inline: 0;
 }
-.poLink {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--cds-link-primary);
-  cursor: pointer;
-  font: inherit;
-  text-align: start;
-  white-space: nowrap;
-}
-.poLink:hover {
-  text-decoration: underline;
-}
-/* As Carbon does for links in data tables: link-primary drops below 4.5:1 on hovered and selected rows. */
-.orderTable tr:hover .poLink,
-.orderTable :global(.cds--data-table--selected) .poLink {
-  color: var(--cds-link-secondary);
-}
-/* The g10 grey tag matches the selected row background; lift it so the pill stays visible. */
-.orderTable :global(.cds--data-table--selected) .statusTag:global(.cds--tag--gray) {
+/* The g10 grey tag matches the active row's highlight; lift it so the pill stays visible. */
+.orderTable tr:has([aria-current="true"]) .statusTag:global(.cds--tag--gray) {
   background: var(--cds-layer-01);
-}
-.poLink:focus-visible {
-  outline: 2px solid var(--cds-focus);
-  outline-offset: 2px;
 }
 .meta {
   display: block;
@@ -130,18 +95,6 @@
 .layout > * {
   min-width: 0;
 }
-.filters {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--cds-spacing-05, 1rem);
-  padding: var(--cds-spacing-05, 1rem);
-  flex-wrap: wrap;
-}
-.filter {
-  flex: 1;
-  min-width: 10rem;
-  max-width: 17rem;
-}
 .detailValues {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -161,14 +114,7 @@
 .progress {
   overflow: auto;
 }
-.empty {
-  padding: var(--cds-spacing-07, 2rem);
-}
 @media (max-width: 1200px) {
-  /* The panel stacks below and narrow tables scroll anyway: keep supplier names readable. */
-  .orderTable .truncate {
-    min-width: 10rem;
-  }
   .layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -198,11 +144,5 @@
   }
   .detailActions {
     flex-direction: column;
-  }
-  .filters {
-    align-items: stretch;
-  }
-  .filter {
-    max-width: none;
   }
 }

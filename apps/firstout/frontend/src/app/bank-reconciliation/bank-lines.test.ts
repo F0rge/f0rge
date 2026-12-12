@@ -1,0 +1,27 @@
+import { expect, it } from "vitest";
+
+import type { BankImportLine } from "@/lib/api";
+import { bankLineValue, lineStatusKind } from "./bank-lines";
+
+const line = (patch: Partial<BankImportLine>) => ({
+  id: "l", import_id: "i", transaction_date: "2026-12-01", description: "Deposit", reference: null, amount_zar: "100.00",
+  matched_payment_id: null, matched_journal_id: null, matched_payment_number: null, matched_journal_number: null,
+  suggested_payment_id: null, suggested_payment_number: null, suggested_payment_exact: false, needs_payment_review: false,
+  suggested_rule_id: null, suggested_rule_pattern: null, suggested_account_code: null, suggested_account_name: null,
+  document_suggestions: [], allocations: [], ...patch,
+}) as BankImportLine;
+
+it("groups a line's status for the Status quick filter", () => {
+  expect(lineStatusKind(line({ matched_journal_id: "j" }))).toBe("matched");
+  expect(lineStatusKind(line({ matched_payment_id: "p", suggested_payment_number: "PAY-1" }))).toBe("matched");
+  expect(lineStatusKind(line({ suggested_rule_pattern: "FNB" }))).toBe("suggested");
+  expect(lineStatusKind(line({ suggested_payment_number: "PAY-1" }))).toBe("suggested");
+  expect(lineStatusKind(line({}))).toBe("unmatched");
+});
+
+it("reads derived fields and leaves the rest to the row", () => {
+  expect(bankLineValue(line({}), "suggestion")).toBeNull();
+  expect(bankLineValue(line({ suggested_payment_number: "PAY-1" }), "suggestion")).toBe("Possible payment PAY-1 · amount and date");
+  expect(bankLineValue(line({ matched_journal_id: "j", matched_journal_number: "JNL-9" }), "status_text")).toBe("Matched JNL-9");
+  expect(bankLineValue(line({}), "amount_zar")).toBe("100.00");
+});

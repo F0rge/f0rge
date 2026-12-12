@@ -15,10 +15,14 @@ from pydantic import (
 )
 
 from app.schemas.account import AccountResponse
+from app.schemas.audit import AuditEventItem
 from app.schemas.bill import BillListItem
+from app.schemas.credit_note import CreditNoteResponse
 from app.schemas.customer_crm import CustomerCrmResponse
 from app.schemas.delivery import DeliveryListItem
 from app.schemas.invoice import InvoiceListItem
+from app.schemas.journal import JournalListItem
+from app.schemas.layby import LaybyListItem
 from app.schemas.location import LocationResponse
 from app.schemas.payment import PaymentResponse
 from app.schemas.pick import PickResponse
@@ -27,8 +31,16 @@ from app.schemas.proforma import ProformaResponse
 from app.schemas.purchase_order import PurchaseOrderListItem
 from app.schemas.quantity import quantity_text
 from app.schemas.quote import QuoteListItem
+from app.schemas.records import (
+    PurchaseHistoryRow,
+    SalesHistoryRow,
+    StockByBinRow,
+    SupplierPriceRow,
+)
 from app.schemas.repeating_invoice import RepeatingInvoiceResponse
 from app.schemas.role import RoleResponse
+from app.schemas.sales_order import SalesOrderListItem
+from app.schemas.stock_return import StockReturnListItem
 from app.schemas.supplier import SupplierResponse
 from app.schemas.transfer import TransferResponse
 from app.schemas.user import UserResponse
@@ -53,6 +65,17 @@ WorkspaceResource = Literal[
     "picks",
     "deliveries",
     "inbound-orders",
+    "purchase-orders",
+    "sales-orders",
+    "laybys",
+    "returns",
+    "credit-notes",
+    "journals",
+    "audit-events",
+    "stock-by-bin",
+    "sales-history",
+    "purchase-history",
+    "supplier-prices",
 ]
 WorkspaceAction = Literal[
     "edit",
@@ -204,6 +227,16 @@ WorkspaceRow = Union[
     WorkspacePickRow,
     WorkspaceDeliveryRow,
     WorkspaceInboundOrderRow,
+    SalesOrderListItem,
+    LaybyListItem,
+    StockReturnListItem,
+    CreditNoteResponse,
+    JournalListItem,
+    AuditEventItem,
+    StockByBinRow,
+    SalesHistoryRow,
+    PurchaseHistoryRow,
+    SupplierPriceRow,
 ]
 
 

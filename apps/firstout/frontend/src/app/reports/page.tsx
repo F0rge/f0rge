@@ -23,7 +23,7 @@ import {
   TextInput,
 } from "@carbon/react";
 import { useQuery } from "@tanstack/react-query";
-import { Suspense, useState, type ReactNode } from "react";
+import { Suspense, useMemo, useState, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { CriticalityReport } from "@/components/criticality-report";
@@ -52,75 +52,36 @@ import {
   getStockValuation,
   getSupplierLeadTimes,
   getTrialBalance,
-  type AgedReport,
-  type AgedStockReport,
   type CashSummaryReport,
-  type JournalReport,
-  type SalesBySkuReport,
-  type StockValuationReport,
   type TrialBalanceReport,
 } from "@/lib/api";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { calendarIsoDate, formatDate, localIsoDate } from "@/lib/dates";
-import { formatInvoiceBalance, invoiceBalance } from "@/lib/payment-status";
+import { invoiceBalance } from "@/lib/payment-status";
 import { reportsView, type ReportTabId } from "@/lib/reports-sections";
+import {
+  AgedPayablesTable,
+  AgedReceivablesTable,
+  AgedStockTable,
+  JournalsReportTable,
+  SalesBySkuTable,
+  StockValuationTable,
+  journalReportRows,
+} from "./report-tables";
 
 function monthStartIso(): string {
   return `${localIsoDate().slice(0, 7)}-01`;
 }
 
-const AGED_HEADERS = [
-  { key: "document_number", header: "Document" },
-  { key: "contact_name", header: "Contact" },
-  { key: "issue_date", header: "Issue date" },
-  { key: "days_outstanding", header: "Days" },
-  { key: "bucket", header: "Bucket" },
-  { key: "balance_zar", header: "Balance" },
-] as const;
-
-const STOCK_VALUATION_HEADERS = [
-  { key: "location_name", header: "Location" },
-  { key: "our_ref", header: "Our ref" },
-  { key: "name", header: "Name" },
-  { key: "on_hand", header: "On hand" },
-  { key: "unit_cost_zar", header: "Unit cost" },
-  { key: "value_zar", header: "Value" },
-] as const;
-
-const AGED_STOCK_HEADERS = [
-  { key: "our_ref", header: "Our ref" },
-  { key: "location_name", header: "Location" },
-  { key: "on_hand", header: "On hand" },
-  { key: "days", header: "Days" },
-  { key: "bucket", header: "Bucket" },
-  { key: "value_zar", header: "Value" },
-] as const;
-
-const SALES_BY_SKU_HEADERS = [
-  { key: "our_ref", header: "Our ref" },
-  { key: "name", header: "Name" },
-  { key: "qty", header: "Qty" },
-  { key: "ex_vat_zar", header: "Ex VAT" },
-  { key: "inc_vat_zar", header: "Inc VAT" },
-] as const;
+/** Reports whose rows are a data table (search, filters, sort, pages); the rest are statements. */
+const TABLE_TABS: readonly ReportTabId[] = [
+  "aged-ar", "aged-ap", "journals", "stock-valuation", "aged-stock", "sales-by-sku", "lead-times", "criticality",
+];
 
 const TRIAL_BALANCE_HEADERS = [
   { key: "code", header: "Code" },
   { key: "name", header: "Account" },
-  { key: "debit_zar", header: "Debit" },
-  { key: "credit_zar", header: "Credit" },
-] as const;
-
-const JOURNAL_REPORT_HEADERS = [
-  { key: "entry_date", header: "Date" },
-  { key: "journal_number", header: "Number" },
-  { key: "document_type", header: "Type" },
-  { key: "source", header: "Source" },
-  { key: "memo", header: "Memo" },
-  { key: "status", header: "Status" },
-  { key: "account_code", header: "Account" },
-  { key: "account_name", header: "Name" },
   { key: "debit_zar", header: "Debit" },
   { key: "credit_zar", header: "Credit" },
 ] as const;
@@ -249,12 +210,12 @@ function ReportsScreen() {
   const {
     agedAr, agedAp, profitLoss, balanceSheet, trialBalance, journalsReport, cashSummary, stockValuation, agedStock, salesBySku, salesVat, skuCriticality,
   } = reportsQuery.data ?? {};
-  const leadTimesError = activeTab === "lead-times" ? reportsQuery.error?.message ?? null : null;
-  const criticalityError = activeTab === "criticality" ? reportsQuery.error?.message ?? null : null;
-  const leadTimes = reportsQuery.data?.leadTimes ?? (leadTimesError ? { suppliers: [], skus: [] } : null);
-  const { error, setError } = usePageError(
-    activeTab === "lead-times" || activeTab === "criticality" ? null : reportsQuery.error, "Failed to load reports.",
-  );
+  const leadTimes = reportsQuery.data?.leadTimes;
+  const agedStockLines = useMemo(() => agedStock?.buckets.flatMap((bucket) => bucket.lines), [agedStock]);
+  const journalLines = useMemo(() => journalsReport && journalReportRows(journalsReport), [journalsReport]);
+  // Data tables show their own load failure with Retry; the notice is for the statements and CSV errors.
+  const tableTab = TABLE_TABS.includes(activeTab);
+  const { error, setError } = usePageError(tableTab ? null : reportsQuery.error, "Failed to load reports.");
   const loading = reportsQuery.isFetching;
   function refresh() {
     setError(null);
@@ -262,20 +223,7 @@ function ReportsScreen() {
     else void reportsQuery.refetch();
   }
 
-  // Receivables can be negative (a customer in credit after a credit note); show those as credit.
-  function agedRows(report: AgedReport | null, formatBalance: (amount: string) => string = formatZarAmount) {
-    return (
-      report?.lines.map((line) => ({
-        id: line.document_number,
-        document_number: line.document_number,
-        contact_name: line.contact_name,
-        issue_date: formatDate(line.issue_date),
-        days_outstanding: String(line.days_outstanding),
-        bucket: line.bucket,
-        balance_zar: formatBalance(line.balance_zar),
-      })) ?? []
-    );
-  }
+  const table = { loading, error: reportsQuery.error, onRetry: refresh };
 
   async function handleCsvDownload(download: () => Promise<void>) {
     try {
@@ -283,46 +231,6 @@ function ReportsScreen() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to download CSV.");
     }
-  }
-
-  function stockValuationRows(report: StockValuationReport | null) {
-    return (
-      report?.lines.map((line) => ({
-        id: `${line.location_id}-${line.sku_id}`,
-        location_name: line.location_name,
-        our_ref: line.our_ref,
-        name: line.name,
-        on_hand: String(line.on_hand),
-        unit_cost_zar: formatZarAmount(line.unit_cost_zar),
-        value_zar: formatZarAmount(line.value_zar),
-      })) ?? []
-    );
-  }
-
-  function agedStockRows(report: AgedStockReport | null) {
-    const lines = report?.buckets.flatMap((bucket) => bucket.lines) ?? [];
-    return lines.map((line) => ({
-      id: `${line.sku_id}-${line.location_id}`,
-      our_ref: line.our_ref,
-      location_name: line.location_name,
-      on_hand: String(line.on_hand),
-      days: String(line.days),
-      bucket: line.bucket,
-      value_zar: formatZarAmount(line.value_zar),
-    }));
-  }
-
-  function salesBySkuRows(report: SalesBySkuReport | null) {
-    return (
-      report?.lines.map((line) => ({
-        id: line.sku_id,
-        our_ref: line.our_ref,
-        name: line.name,
-        qty: String(line.qty),
-        ex_vat_zar: formatZarAmount(line.ex_vat_zar),
-        inc_vat_zar: formatZarAmount(line.inc_vat_zar),
-      })) ?? []
-    );
   }
 
   function trialBalanceRows(report: TrialBalanceReport | null) {
@@ -334,26 +242,6 @@ function ReportsScreen() {
         debit_zar: formatZarAmount(line.debit_zar),
         credit_zar: formatZarAmount(line.credit_zar),
       })) ?? []
-    );
-  }
-
-  function journalReportRows(report: JournalReport | null) {
-    return (
-      report?.entries.flatMap((entry, entryIndex) =>
-        entry.lines.map((line, lineIndex) => ({
-          id: `${entry.journal_number ?? "journal"}-${entryIndex}-${lineIndex}`,
-          entry_date: formatDate(entry.entry_date),
-          journal_number: entry.journal_number ?? "",
-          document_type: entry.document_type,
-          source: entry.source ?? "",
-          memo: entry.memo ?? "",
-          status: entry.status,
-          account_code: line.account_code,
-          account_name: line.account_name,
-          debit_zar: formatZarAmount(line.debit_zar),
-          credit_zar: formatZarAmount(line.credit_zar),
-        })),
-      ) ?? []
     );
   }
 
@@ -372,83 +260,21 @@ function ReportsScreen() {
 
   const panels: Record<ReportTabId, ReactNode> = {
     "aged-ar": (
-      <>
-        {agedAr ? (
-          <Stack gap={4}>
-            <p className="cds--type-body-01">
-              {invoiceBalance(agedAr.total_zar).label === "In credit" ? "Customers in credit" : "Total outstanding"}:{" "}
-              {invoiceBalance(agedAr.total_zar).amount}
-            </p>
-            <DataTable rows={agedRows(agedAr, formatInvoiceBalance)} headers={[...AGED_HEADERS]}>
-              {({ rows, headers, getTableProps, getHeaderProps, getRowProps }) => (
-                <TableContainer title="Aged accounts receivable">
-                  <Table {...getTableProps()}>
-                    <TableHead>
-                      <TableRow>
-                        {headers.map((header) => (
-                          <TableHeader {...getHeaderProps({ header })} key={header.key}>
-                            {header.header}
-                          </TableHeader>
-                        ))}
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {rows.map((row) => (
-                        <TableRow {...getRowProps({ row })} key={row.id}>
-                          {row.cells.map((cell) => (
-                            <TableCell key={cell.id}>{cell.value}</TableCell>
-                          ))}
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-              )}
-            </DataTable>
-          </Stack>
-        ) : loading && !error ? (
-          <ReportLoading title="Aged accounts receivable" columns={AGED_HEADERS.map(({ header }) => header)} />
-        ) : null}
-      </>
+      <Stack gap={4}>
+        {agedAr && (
+          <p className="cds--type-body-01">
+            {invoiceBalance(agedAr.total_zar).label === "In credit" ? "Customers in credit" : "Total outstanding"}:{" "}
+            {invoiceBalance(agedAr.total_zar).amount}
+          </p>
+        )}
+        <AgedReceivablesTable context={agedAr?.lines} rows={agedAr?.lines} {...table} />
+      </Stack>
     ),
     "aged-ap": (
-      <>
-        {agedAp ? (
-          <Stack gap={4}>
-            <p className="cds--type-body-01">
-              Total outstanding: {formatZarAmount(agedAp.total_zar)}
-            </p>
-            <DataTable rows={agedRows(agedAp)} headers={[...AGED_HEADERS]}>
-              {({ rows, headers, getTableProps, getHeaderProps, getRowProps }) => (
-                <TableContainer title="Aged accounts payable">
-                  <Table {...getTableProps()}>
-                    <TableHead>
-                      <TableRow>
-                        {headers.map((header) => (
-                          <TableHeader {...getHeaderProps({ header })} key={header.key}>
-                            {header.header}
-                          </TableHeader>
-                        ))}
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {rows.map((row) => (
-                        <TableRow {...getRowProps({ row })} key={row.id}>
-                          {row.cells.map((cell) => (
-                            <TableCell key={cell.id}>{cell.value}</TableCell>
-                          ))}
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-              )}
-            </DataTable>
-          </Stack>
-        ) : loading && !error ? (
-          <ReportLoading title="Aged accounts payable" columns={AGED_HEADERS.map(({ header }) => header)} />
-        ) : null}
-      </>
+      <Stack gap={4}>
+        {agedAp && <p className="cds--type-body-01">Total outstanding: {formatZarAmount(agedAp.total_zar)}</p>}
+        <AgedPayablesTable context={agedAp?.lines} rows={agedAp?.lines} {...table} />
+      </Stack>
     ),
     "profit-loss": (
       <>
@@ -641,9 +467,9 @@ function ReportsScreen() {
       </>
     ),
     "journals": (
-      <>
-        {journalsReport ? (
-          <Stack gap={4}>
+      <Stack gap={4}>
+        {journalsReport && (
+          <>
             <TextInput
               id="journal-source"
               labelText="Source (optional)"
@@ -668,40 +494,10 @@ function ReportsScreen() {
                 Download CSV
               </Button>
             </Stack>
-            <DataTable
-              rows={journalReportRows(journalsReport)}
-              headers={[...JOURNAL_REPORT_HEADERS]}
-            >
-              {({ rows, headers, getTableProps, getHeaderProps, getRowProps }) => (
-                <TableContainer title="Journals">
-                  <Table {...getTableProps()}>
-                    <TableHead>
-                      <TableRow>
-                        {headers.map((header) => (
-                          <TableHeader {...getHeaderProps({ header })} key={header.key}>
-                            {header.header}
-                          </TableHeader>
-                        ))}
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {rows.map((row) => (
-                        <TableRow {...getRowProps({ row })} key={row.id}>
-                          {row.cells.map((cell) => (
-                            <TableCell key={cell.id}>{cell.value}</TableCell>
-                          ))}
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-              )}
-            </DataTable>
-          </Stack>
-        ) : loading && !error ? (
-          <ReportLoading title="Journals" columns={JOURNAL_REPORT_HEADERS.map(({ header }) => header)} />
-        ) : null}
-      </>
+          </>
+        )}
+        <JournalsReportTable context={journalLines} rows={journalLines} {...table} />
+      </Stack>
     ),
     "cash-summary": (
       <>
@@ -756,59 +552,27 @@ function ReportsScreen() {
       </>
     ),
     "stock-valuation": (
-      <>
-        {stockValuation ? (
-          <Stack gap={4}>
-            <Stack gap={4} orientation="horizontal">
-              <p className="cds--type-body-01">
-                Total inventory value: {formatZarAmount(stockValuation.total_value_zar)}
-              </p>
-              <Button
-                kind="tertiary"
-                onClick={() => void handleCsvDownload(downloadStockValuationCsv)}
-              >
-                Download CSV
-              </Button>
-            </Stack>
-            <DataTable
-              rows={stockValuationRows(stockValuation)}
-              headers={[...STOCK_VALUATION_HEADERS]}
+      <Stack gap={4}>
+        {stockValuation && (
+          <Stack gap={4} orientation="horizontal">
+            <p className="cds--type-body-01">
+              Total inventory value: {formatZarAmount(stockValuation.total_value_zar)}
+            </p>
+            <Button
+              kind="tertiary"
+              onClick={() => void handleCsvDownload(downloadStockValuationCsv)}
             >
-              {({ rows, headers, getTableProps, getHeaderProps, getRowProps }) => (
-                <TableContainer title="Stock valuation">
-                  <Table {...getTableProps()}>
-                    <TableHead>
-                      <TableRow>
-                        {headers.map((header) => (
-                          <TableHeader {...getHeaderProps({ header })} key={header.key}>
-                            {header.header}
-                          </TableHeader>
-                        ))}
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {rows.map((row) => (
-                        <TableRow {...getRowProps({ row })} key={row.id}>
-                          {row.cells.map((cell) => (
-                            <TableCell key={cell.id}>{cell.value}</TableCell>
-                          ))}
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-              )}
-            </DataTable>
+              Download CSV
+            </Button>
           </Stack>
-        ) : loading && !error ? (
-          <ReportLoading title="Stock valuation" columns={STOCK_VALUATION_HEADERS.map(({ header }) => header)} />
-        ) : null}
-      </>
+        )}
+        <StockValuationTable context={stockValuation?.lines} rows={stockValuation?.lines} {...table} />
+      </Stack>
     ),
     "aged-stock": (
-      <>
-        {agedStock ? (
-          <Stack gap={4}>
+      <Stack gap={4}>
+        {agedStock && (
+          <>
             <Stack gap={4} orientation="horizontal">
               <p className="cds--type-body-01">Current snapshot by age bucket.</p>
               <Button
@@ -838,125 +602,49 @@ function ReportsScreen() {
                 </TableBody>
               </Table>
             </TableContainer>
-            <DataTable rows={agedStockRows(agedStock)} headers={[...AGED_STOCK_HEADERS]}>
-              {({ rows, headers, getTableProps, getHeaderProps, getRowProps }) => (
-                <TableContainer title="Aged stock detail">
-                  <Table {...getTableProps()}>
-                    <TableHead>
-                      <TableRow>
-                        {headers.map((header) => (
-                          <TableHeader {...getHeaderProps({ header })} key={header.key}>
-                            {header.header}
-                          </TableHeader>
-                        ))}
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {rows.map((row) => (
-                        <TableRow {...getRowProps({ row })} key={row.id}>
-                          {row.cells.map((cell) => (
-                            <TableCell key={cell.id}>{cell.value}</TableCell>
-                          ))}
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-              )}
-            </DataTable>
-          </Stack>
-        ) : loading && !error ? (
-          <ReportLoading title="Aged stock detail" columns={AGED_STOCK_HEADERS.map(({ header }) => header)} />
-        ) : null}
-      </>
+          </>
+        )}
+        <AgedStockTable context={agedStock} rows={agedStockLines} {...table} />
+      </Stack>
     ),
     "sales-by-sku": (
-      <>
-        {salesBySku ? (
-          <Stack gap={4}>
-            <Stack gap={4} orientation="horizontal">
-              <p className="cds--type-body-01">
-                {formatDate(salesBySku.from_date)} to {formatDate(salesBySku.to_date)}
-              </p>
-              <Button
-                kind="tertiary"
-                onClick={() =>
-                  void handleCsvDownload(() =>
-                    downloadSalesBySkuCsv(fromDate, toDate),
-                  )
-                }
-              >
-                Download CSV
-              </Button>
-            </Stack>
-            <DataTable rows={salesBySkuRows(salesBySku)} headers={[...SALES_BY_SKU_HEADERS]}>
-              {({ rows, headers, getTableProps, getHeaderProps, getRowProps }) => (
-                <TableContainer title="Sales by SKU">
-                  <Table {...getTableProps()}>
-                    <TableHead>
-                      <TableRow>
-                        {headers.map((header) => (
-                          <TableHeader {...getHeaderProps({ header })} key={header.key}>
-                            {header.header}
-                          </TableHeader>
-                        ))}
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {rows.map((row) => (
-                        <TableRow {...getRowProps({ row })} key={row.id}>
-                          {row.cells.map((cell) => (
-                            <TableCell key={cell.id}>{cell.value}</TableCell>
-                          ))}
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-              )}
-            </DataTable>
+      <Stack gap={4}>
+        {salesBySku && (
+          <Stack gap={4} orientation="horizontal">
+            <p className="cds--type-body-01">
+              {formatDate(salesBySku.from_date)} to {formatDate(salesBySku.to_date)}
+            </p>
+            <Button
+              kind="tertiary"
+              onClick={() =>
+                void handleCsvDownload(() =>
+                  downloadSalesBySkuCsv(fromDate, toDate),
+                )
+              }
+            >
+              Download CSV
+            </Button>
           </Stack>
-        ) : loading && !error ? (
-          <ReportLoading title="Sales by SKU" columns={SALES_BY_SKU_HEADERS.map(({ header }) => header)} />
-        ) : null}
-      </>
+        )}
+        <SalesBySkuTable rows={salesBySku?.lines} {...table} />
+      </Stack>
     ),
     "lead-times": (
-      <>
-        {leadTimes ? (
-          <LeadTimesReport
-            suppliers={leadTimes.suppliers}
-            skus={leadTimes.skus}
-            error={leadTimesError}
-            onCsvError={setError}
-          />
-        ) : loading && !leadTimesError ? (
-          <ReportLoading title="Supplier lead times" columns={["Supplier", "n", "Median PO→receive", "Last 3", "Water median", "P90"]} />
-        ) : null}
-      </>
+      <LeadTimesReport
+        suppliers={leadTimes?.suppliers}
+        skus={leadTimes?.skus}
+        {...table}
+        onCsvError={setError}
+      />
     ),
     "criticality": (
-      <>
-        {skuCriticality ? (
-          <CriticalityReport
-            report={skuCriticality}
-            fromDate={fromDate}
-            toDate={toDate}
-            error={criticalityError}
-            onCsvError={setError}
-          />
-        ) : criticalityError ? (
-          <InlineNotification
-            kind="error"
-            title="Criticality"
-            subtitle={criticalityError}
-            hideCloseButton
-            lowContrast
-          />
-        ) : loading && !criticalityError ? (
-          <ReportLoading title="SKU criticality" columns={["Our ref", "Name", "Category", "Qty", "Value", "Share %", "Cumulative %", "ABC", "50% band"]} />
-        ) : null}
-      </>
+      <CriticalityReport
+        report={skuCriticality}
+        fromDate={fromDate}
+        toDate={toDate}
+        {...table}
+        onCsvError={setError}
+      />
     ),
     "sales-vat": (
       <>
@@ -1050,7 +738,8 @@ function ReportsScreen() {
           {view.tabs.map((tab) => <Tab key={tab.id}>{tab.label}</Tab>)}
         </TabList>
         <TabPanels>
-          {view.tabs.map((tab) => <TabPanel key={tab.id}>{panels[tab.id]}</TabPanel>)}
+          {/* Only the open report: hidden tables would keep their own URL query in step with no rows. */}
+          {view.tabs.map((tab) => <TabPanel key={tab.id}>{tab.id === activeTab && panels[tab.id]}</TabPanel>)}
         </TabPanels>
       </Tabs>
     </Stack>

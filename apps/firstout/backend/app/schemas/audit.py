@@ -10,6 +10,8 @@ AuditSource = Literal["books", "cost", "mcp"]
 
 
 class AuditEventItem(BaseModel):
+    # The books event, unit cost change or MCP activity row (one table per source).
+    id: uuid.UUID
     at: datetime.datetime
     source: AuditSource
     actor: str

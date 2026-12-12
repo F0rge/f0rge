@@ -39,11 +39,15 @@ from app.schemas.record_workspace import (
     WorkspaceStockLocation,
     WorkspaceTransferRow,
 )
+from app.services.audit_hub import AuditHubService
 from app.services.bills import BillService
+from app.services.credit_notes import CreditNoteService
 from app.services.customers_crm import CustomersCrmService
 from app.services.customer_credit import CREDIT_OVERRIDE_KEYS
 from app.services.deliveries import DeliveriesService
 from app.services.invoices import InvoiceService
+from app.services.journals import JournalService
+from app.services.laybys import LaybysService
 from app.services.payments import PaymentService
 from app.services.permissions import PermissionService
 from app.services.picks import PickService
@@ -58,10 +62,12 @@ from app.services.record_workspace_filters import (
     filter_rows,
     label,
     revision,
+    searched_fields,
     serialized_payload,
 )
 from app.services.record_workspace_index import light_rows
 from app.services.record_workspace_registry import DEFINITIONS
+from app.services.records import RecordsService
 from app.services.record_workspace_tokens import (
     issue_token,
     read_token,
@@ -69,11 +75,13 @@ from app.services.record_workspace_tokens import (
     signing_key,
 )
 from app.services.repeating_invoices import RepeatingInvoiceService
+from app.services.sales_orders import SalesOrdersService
 from app.services.suppliers import SupplierService
 from app.services.users import UserService
 from app.services.skus import SkuService
 from app.services.sku_archive import SkuArchiveService
 from app.services.stock_availability import StockAvailability
+from app.services.stock_returns import StockReturnsService
 from app.services.transfers import TransferService
 from f0rge_core.exceptions import NotFoundError, ValidationError
 
@@ -93,6 +101,12 @@ SERVICES = {
     "picks": PickService,
     "deliveries": DeliveriesService,
     "inbound-orders": PurchaseOrderService,
+    "purchase-orders": PurchaseOrderService,
+    "sales-orders": SalesOrdersService,
+    "laybys": LaybysService,
+    "returns": StockReturnsService,
+    "credit-notes": CreditNoteService,
+    "journals": JournalService,
     "users": UserService,
 }
 # These response models contain only columns and the same derived fields as the index.
@@ -108,6 +122,20 @@ DERIVED_ROWS = {
     "picks": WorkspacePickRow,
     "deliveries": WorkspaceDeliveryRow,
     "inbound-orders": WorkspaceInboundOrderRow,
+    # One row model for both purchase order lists: a second model with the same fields would
+    # tie in the WorkspaceRow union and serialise one list's rows as the other's.
+    "purchase-orders": WorkspaceInboundOrderRow,
+}
+
+# Read-only reports: every row the list endpoint would page through for this viewer, from the
+# endpoint's own service (its visibility rules and cost masking included). No light index:
+# these rows are already flat SQL projections.
+REPORTS = {
+    "audit-events": lambda db, actor: AuditHubService(db).list_events(actor, None),
+    "stock-by-bin": lambda db, actor: RecordsService(db).stock_by_bin(None),
+    "sales-history": lambda db, actor: RecordsService(db).sales_history(None),
+    "purchase-history": lambda db, actor: RecordsService(db).purchase_history(actor, None),
+    "supplier-prices": lambda db, actor: RecordsService(db).supplier_prices(actor, None),
 }
 
 
@@ -177,14 +205,19 @@ class RecordWorkspaceService:
         ):
             raise ForbiddenError("Credit fields require additional permission")
         searched = (
-            {field for field, kind in definition.fields.items() if kind == "text"}
+            searched_fields(definition.fields, definition.searched_ids)
             if query.q.strip()
             else set()
         )
         index_fields = requested_fields | searched
         if query.sort is None:
             index_fields.update(LABEL_FIELDS)
-        rows = await light_rows(self.db, resource, index_fields)
+        report = REPORTS.get(resource)
+        rows = (
+            (await report(self.db, actor)).items
+            if report
+            else await light_rows(self.db, resource, index_fields)
+        )
         active = [row for row in rows if not archived(row, definition.archive_field)]
         past = [row for row in rows if archived(row, definition.archive_field)]
         candidates = (
@@ -197,10 +230,18 @@ class RecordWorkspaceService:
             stock_locations, derived = await self._sku_figures(
                 candidates, requested_fields, catalogue
             )
-        matching = filter_rows(candidates, query, definition.fields, derived)
+        matching = filter_rows(
+            candidates,
+            query,
+            definition.fields,
+            derived,
+            ordered=report is not None,
+            searched_ids=definition.searched_ids,
+        )
         page = matching[query.offset : query.offset + query.limit]
         token = None
-        bulk_available = signing_key() is not None
+        # A read-only resource has nothing to select for: load and sign only the page.
+        bulk_available = bool(definition.actions) and signing_key() is not None
         selectable = len(matching) <= 500 and bulk_available
         # Full responses for the page, and for every match when a token freezes their revisions.
         needed = matching if selectable else page
@@ -208,7 +249,11 @@ class RecordWorkspaceService:
         if resource == "price-lists" and not query.include_items:
             records, revisions = await self._price_summaries(needed_ids)
         else:
-            records = await self._responses(resource, needed_ids, actor)
+            records = (
+                {row.id: row for row in needed}
+                if report
+                else await self._responses(resource, needed_ids, actor)
+            )
             revisions = {str(record_id): revision(record) for record_id, record in records.items()}
         if selectable:
             token = issue_token(

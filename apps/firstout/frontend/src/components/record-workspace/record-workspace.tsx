@@ -1,22 +1,15 @@
 "use client";
 
-import { currentForWrite } from "@/lib/query-client";
 import {
   Add,
   Archive,
-  ArrowDown,
-  ArrowUp,
-  Catalog,
-  Close,
   DocumentExport,
   Edit,
 } from "@carbon/icons-react";
 import {
   Button,
-  Checkbox,
   InlineNotification,
   Modal,
-  Pagination,
   SkeletonPlaceholder,
   SkeletonText,
   Tab,
@@ -29,15 +22,12 @@ import {
 import { Suspense, useEffect, useRef, useState, type PropsWithChildren, type ReactNode } from "react";
 import { LoadingRegion } from "@/components/page-loading";
 import { WorkspaceLoader } from "@/components/workspace-loader";
-import { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import {
-  WORKSPACE_PAGE_SIZES,
-  workspaceIdentity,
-} from "@/lib/record-workspace";
+import { workspaceIdentity } from "@/lib/record-workspace";
 import type { WorkspaceActionDefinition, RecordWorkspaceProps } from "./types";
 import { useWorkspace } from "./use-workspace";
 import { WorkspaceFilters } from "./workspace-filters";
+import { WorkspaceGrid, WorkspaceNotices, type WorkspaceGridColumn } from "./workspace-grid";
 import {
   WorkspaceBulkDialog,
   type WorkspaceOperation,
@@ -104,9 +94,14 @@ function WorkspaceContent<T extends { id: string }>({
   openRecord,
   children,
 }: RecordWorkspaceProps<T>) {
-  const workspace = useWorkspace(adapter, refreshKey);
-  const { query, result, items } = workspace;
-  const current = currentForWrite(result);
+  const workspace = useWorkspace<T>({
+    key: adapter.resource,
+    resource: adapter.resource,
+    projection: adapter.projection,
+    defaultSort: adapter.defaultSort,
+    refreshKey,
+  });
+  const { query, result, items, current } = workspace;
   const activeId = openRecord?.activeId;
   const active = openRecord
     ? items.find((item) => item.id === activeId)
@@ -130,11 +125,6 @@ function WorkspaceContent<T extends { id: string }>({
   const [operation, setOperation] = useState<WorkspaceOperation | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
-  const [previousTotal, setPreviousTotal] = useState<number | null>(null);
-  const currentTotal = result.data?.total;
-  if (currentTotal !== undefined && currentTotal !== previousTotal) {
-    setPreviousTotal(currentTotal);
-  }
   const archived = query.lifecycle === "archived";
   const plural = adapter.plural ?? adapter.title.toLowerCase();
   const bulkAvailable = result.data?.bulk_available === true;
@@ -147,9 +137,6 @@ function WorkspaceContent<T extends { id: string }>({
     actions.some((action) => action.key === "edit") &&
     !!adapter.bulkFields?.length;
   const selectable = actions.length > 0 || !!renderSelectionActions;
-  const allPageChecked =
-    items.length > 0 && items.every((item) => workspace.isChecked(item.id));
-  const somePageChecked = items.some((item) => workspace.isChecked(item.id));
   const start = (action: WorkspaceActionDefinition, single = false) => {
     if (!current) return;
     if (!bulkAvailable) {
@@ -171,7 +158,40 @@ function WorkspaceContent<T extends { id: string }>({
           : workspace.selected,
     });
   };
-  const error = result.error;
+  const initials = (item: T) =>
+    adapter.renderAvatar?.(item) ?? adapter
+      .getTitle(item)
+      .split(" ")
+      .slice(0, 2)
+      .map((part) => part[0])
+      .join("");
+  // The first column is the record's identity: avatar, title and subtitle, opening the record.
+  const columns: WorkspaceGridColumn<T>[] = adapter.columns.map((column, index) => index ? column : {
+    ...column,
+    skeleton: (
+      <div className={styles.record}>
+        <SkeletonPlaceholder style={{ width: "2rem", height: "2rem", flex: "0 0 auto" }} />
+        <div className={styles.loadingIdentity}>
+          <SkeletonText width="65%" />
+          {adapter.getSubtitle && <SkeletonText width="45%" />}
+        </div>
+      </div>
+    ),
+    render: (item) => (
+      <button
+        className={styles.record}
+        aria-current={active?.id === item.id ? "true" : undefined}
+        aria-haspopup={modalDetails ? "dialog" : undefined}
+        onClick={() => (openRecord ? openRecord.onOpen(item, items) : workspace.focus(item.id))}
+      >
+        <span className={styles.avatar} aria-hidden="true">{initials(item)}</span>
+        <span>
+          <strong>{column.render(item)}</strong>
+          {adapter.getSubtitle && <small>{adapter.getSubtitle(item)}</small>}
+        </span>
+      </button>
+    ),
+  });
   return (
     <div className={styles.page}>
       <header className={`${styles.header}${modalDetails ? ` ${styles.modalDetailsHeader}` : ""}`}>
@@ -225,356 +245,55 @@ function WorkspaceContent<T extends { id: string }>({
         onSearch={workspace.setSearch}
         update={workspace.update}
       />
-      {error && (
-        <InlineNotification
-          kind="error"
-          title={
-            error instanceof ApiError && error.status === 403
-              ? "Access denied"
-              : "Could not load records"
-          }
-          subtitle={error.message}
-          hideCloseButton
-          lowContrast
-        />
-      )}
-      {workspace.selectionNotice && (
-        <InlineNotification
-          kind="info"
-          title="Selection limit"
-          subtitle={workspace.selectionNotice}
-          hideCloseButton
-          lowContrast
-        />
-      )}
+      <WorkspaceNotices error={result.error} selectionNotice={workspace.selectionNotice} />
       {result.data && !bulkAvailable && actions.length > 0 && (
         <p className={styles.configurationNotice}>
           Bulk actions unavailable. Contact your administrator.
         </p>
       )}
-      {result.isPending && (
-        <span className="firstout-sr-only" role="status">Loading {plural}…</span>
-      )}
       <div className={singlePane ? styles.singlePane : styles.layout}>
-        <section
-          className={`${styles.list}${result.isPending ? " firstout-loading-motion" : ""}`}
-          aria-label={`${adapter.title} list`}
-          aria-busy={result.isFetching}
-        >
-          <div className={styles.listHeading}>
-            <div>
-              <h2>
-                {listTitle ?? <>{archived ? (adapter.lifecycle?.archivedLabel ?? "Archived") : "All"} {plural}</>}
-              </h2>
-              {result.isPending ? (
-                <SkeletonText width="6rem" aria-hidden="true" />
-              ) : (
-                <p role="status" aria-live="polite">
-                  {!result.data ? "Records unavailable" : `${result.data.total} ${plural}${query.q || query.filters.length ? " match your filters" : ""}`}
-                </p>
-              )}
-            </div>
-          </div>
-          {adapter.lifecycle && (
-            <div
-              className={styles.lifecycle}
-              role="group"
-              aria-label="Record status"
-            >
-              {([false, true] as const).map((inactive) => (
-                <button
-                  key={String(inactive)}
-                  aria-pressed={archived === inactive}
-                  onClick={() =>
-                    workspace.update({
-                      lifecycle: inactive ? "archived" : "active",
-                    })
-                  }
-                >
-                  {inactive
-                    ? adapter.lifecycle?.archivedLabel
-                    : adapter.lifecycle?.activeLabel}
-                  {result.isPending ? (
-                    <SkeletonPlaceholder aria-hidden="true" style={{ width: "1.5rem", height: "1.375rem" }} />
-                  ) : (
-                    <span>
-                      {inactive
-                        ? (result.data?.counts.archived ?? 0)
-                        : (result.data?.counts.active ?? 0)}
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-          )}
-          {workspace.selectedCount > 0 && (bulkAvailable || renderSelectionActions) && (
-            <>
-              <div
-                className={styles.batch}
-                role="region"
-                aria-label="Bulk actions"
-              >
-                <strong>{workspace.selectedCount} selected</strong>
-                {renderSelectionActions?.({ ids: workspace.selectedIds, query })}
-                {canBulkEdit && bulkAvailable && !archived && (
-                  <Button
-                    kind="ghost"
-                    size="sm"
-                    renderIcon={Edit}
-                    disabled={!current}
-                    onClick={() => start({ key: "edit", label: "Edit" })}
-                  >
-                    Edit
-                  </Button>
-                )}
-                {actions
-                  .filter((action) => action.key !== "edit" && bulkAvailable)
-                  .map((action) => (
-                    <Button
-                      key={action.key}
-                      kind="ghost"
-                      size="sm"
-                      disabled={!current}
-                      onClick={() => start(action)}
-                    >
-                      {action.label}
-                    </Button>
-                  ))}
+        <WorkspaceGrid
+          id={adapter.resource}
+          label={`${adapter.title} list`}
+          title={listTitle ?? <>{archived ? (adapter.lifecycle?.archivedLabel ?? "Archived") : "All"} {plural}</>}
+          plural={plural}
+          lifecycle={adapter.lifecycle}
+          columns={columns}
+          workspace={workspace}
+          getRowLabel={adapter.getTitle}
+          activeId={active?.id}
+          scrollRef={tableScroll}
+          selection={selectable ? {
+            enabled: bulkAvailable || !!renderSelectionActions,
+            actions: <>
+              {renderSelectionActions?.({ ids: workspace.selectedIds, query })}
+              {canBulkEdit && bulkAvailable && !archived && (
                 <Button
                   kind="ghost"
                   size="sm"
-                  hasIconOnly
-                  renderIcon={Close}
-                  iconDescription="Clear selection"
-                  onClick={workspace.clearSelection}
-                />
-              </div>
-              <div className={styles.selectionScope}>
-                <span>
-                  {workspace.selected.selection_token
-                    ? "Selection frozen across matching records; newer records are excluded"
-                    : "Selected records across pages"}
-                </span>
-                {!workspace.selected.selection_token &&
-                  workspace.selectedCount < (result.data?.total ?? 0) &&
-                  (result.data?.selection_token ? (
-                    <button onClick={workspace.selectAll}>
-                      Select all {result.data.selection_count} matching
-                    </button>
-                  ) : (
-                    <span>
-                      Refine your filters to select all; maximum 500 records.
-                    </span>
-                  ))}
-              </div>
-            </>
-          )}
-          <div className={styles.tableScroll} ref={tableScroll}>
-            {result.isPending || items.length ? (
-              <table className={styles.table}>
-                <thead>
-                  <tr>
-                    {selectable && (
-                      <th className={styles.check}>
-                        <Checkbox
-                          id={`${adapter.resource}-select-page`}
-                          labelText="Select records on this page"
-                          hideLabel
-                          disabled={(!bulkAvailable && !renderSelectionActions) || !current}
-                          checked={allPageChecked}
-                          indeterminate={somePageChecked && !allPageChecked}
-                          onChange={(_, { checked }) =>
-                            workspace.togglePage(checked)
-                          }
-                        />
-                      </th>
-                    )}
-                    {adapter.columns.map((column) => (
-                      <th
-                        key={column.key}
-                        aria-sort={column.sortable
-                          ? query.sort.field === column.key
-                            ? query.sort.direction === "asc" ? "ascending" : "descending"
-                            : "none"
-                          : undefined}
-                        className={column.numeric ? styles.numeric : undefined}
-                      >
-                        {column.sortable ? (
-                          <button
-                            className={styles.sort}
-                            onClick={() =>
-                              workspace.update({
-                                sort: {
-                                  field: column.key,
-                                  direction:
-                                    query.sort.field === column.key &&
-                                    query.sort.direction === "asc"
-                                      ? "desc"
-                                      : "asc",
-                                },
-                              })
-                            }
-                          >
-                            {column.label}
-                            {query.sort.field === column.key ? (
-                              query.sort.direction === "asc" ? (
-                                <ArrowUp size={12} />
-                              ) : (
-                                <ArrowDown size={12} />
-                              )
-                            ) : null}
-                          </button>
-                        ) : (
-                          column.label
-                        )}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.isPending ? Array.from({ length: 3 }, (_, index) => (
-                    <tr aria-hidden="true" key={index}>
-                      {selectable && (
-                        <td className={styles.check}>
-                          <SkeletonPlaceholder style={{ width: "1rem", height: "1rem" }} />
-                        </td>
-                      )}
-                      {adapter.columns.map((column, columnIndex) => (
-                        <td key={column.key} className={column.numeric ? styles.numeric : undefined}>
-                          {columnIndex === 0 ? (
-                            <div className={styles.record}>
-                              <SkeletonPlaceholder style={{ width: "2rem", height: "2rem", flex: "0 0 auto" }} />
-                              <div className={styles.loadingIdentity}>
-                                <SkeletonText width="65%" />
-                                {adapter.getSubtitle && <SkeletonText width="45%" />}
-                              </div>
-                            </div>
-                          ) : (
-                            <SkeletonText width="65%" />
-                          )}
-                        </td>
-                      ))}
-                    </tr>
-                  )) : items.map((item) => (
-                    <tr
-                      key={item.id}
-                      data-record-id={item.id}
-                      className={
-                        active?.id === item.id ? styles.active : undefined
-                      }
-                    >
-                      {selectable && (
-                        <td className={styles.check}>
-                          <Checkbox
-                            id={`${adapter.resource}-select-${item.id}`}
-                            labelText={`Select ${adapter.getTitle(item)}`}
-                            hideLabel
-                            disabled={
-                              (!bulkAvailable && !renderSelectionActions) || !current || !workspace.canSelect(item.id)
-                            }
-                            checked={workspace.isChecked(item.id)}
-                            onChange={(_, { checked }) =>
-                              workspace.toggle(item.id, checked)
-                            }
-                          />
-                        </td>
-                      )}
-                      {adapter.columns.map((column, index) => (
-                        <td
-                          key={column.key}
-                          className={
-                            column.numeric ? styles.numeric : undefined
-                          }
-                        >
-                          {index === 0 ? (
-                            <button
-                              className={styles.record}
-                              aria-current={
-                                active?.id === item.id ? "true" : undefined
-                              }
-                              aria-haspopup={modalDetails ? "dialog" : undefined}
-                              onClick={() => (openRecord ? openRecord.onOpen(item, items) : workspace.focus(item.id))}
-                            >
-                              <span
-                                className={styles.avatar}
-                                aria-hidden="true"
-                              >
-                                {adapter.renderAvatar?.(item) ?? adapter
-                                  .getTitle(item)
-                                  .split(" ")
-                                  .slice(0, 2)
-                                  .map((part) => part[0])
-                                  .join("")}
-                              </span>
-                              <span>
-                                <strong>{column.render(item)}</strong>
-                                {adapter.getSubtitle && (
-                                  <small>{adapter.getSubtitle(item)}</small>
-                                )}
-                              </span>
-                            </button>
-                          ) : (
-                            column.render(item)
-                          )}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <div className={styles.empty}>
-                <Catalog size={28} aria-hidden="true" />
-                <h3>
-                  {result.isPending
-                    ? "Loading records…"
-                    : error
-                      ? "Records unavailable"
-                      : `No ${plural} found`}
-                </h3>
-                <p>
-                  {error
-                    ? "Retry loading this workspace."
-                    : "Try changing the search or filters."}
-                </p>
-                {error ? (
-                  <Button kind="tertiary" onClick={() => void result.refetch()}>
-                    Retry
+                  renderIcon={Edit}
+                  disabled={!current}
+                  onClick={() => start({ key: "edit", label: "Edit" })}
+                >
+                  Edit
+                </Button>
+              )}
+              {actions
+                .filter((action) => action.key !== "edit" && bulkAvailable)
+                .map((action) => (
+                  <Button
+                    key={action.key}
+                    kind="ghost"
+                    size="sm"
+                    disabled={!current}
+                    onClick={() => start(action)}
+                  >
+                    {action.label}
                   </Button>
-                ) : (
-                  !result.isPending && (
-                    <Button
-                      kind="ghost"
-                      onClick={() => workspace.update({ q: "", filters: [] })}
-                    >
-                      Reset filters
-                    </Button>
-                  )
-                )}
-              </div>
-            )}
-          </div>
-          {result.isPending && previousTotal === null ? (
-            <div className="firstout-loading-pagination" aria-hidden="true">
-              <SkeletonText width="6rem" />
-              <SkeletonText width="5rem" />
-            </div>
-          ) : <Pagination
-            page={Math.floor(query.offset / query.limit) + 1}
-            pageSize={query.limit}
-            pageSizes={WORKSPACE_PAGE_SIZES}
-            totalItems={currentTotal ?? (result.isPending ? previousTotal ?? 0 : 0)}
-            onChange={({ page, pageSize }) =>
-              workspace.update(
-                {
-                  limit: pageSize,
-                  offset: pageSize === query.limit ? (page - 1) * pageSize : 0,
-                },
-                true,
-              )
-            }
-          />}
-        </section>
+                ))}
+            </>,
+          } : undefined}
+        />
         {!singlePane && <WorkspaceInspector
           header={active && renderDetailsHeader?.(active)}
           recordId={active?.id}
@@ -633,14 +352,7 @@ function WorkspaceContent<T extends { id: string }>({
                 </Tag>
               </div>
               <div className={styles.identity}>
-                <span className={styles.avatar} aria-hidden="true">
-                  {adapter.renderAvatar?.(active) ?? adapter
-                    .getTitle(active)
-                    .split(" ")
-                    .slice(0, 2)
-                    .map((part) => part[0])
-                    .join("")}
-                </span>
+                <span className={styles.avatar} aria-hidden="true">{initials(active)}</span>
                 <div>
                   <h2>{adapter.getTitle(active)}</h2>
                   {adapter.getSubtitle && <p>{adapter.getSubtitle(active)}</p>}

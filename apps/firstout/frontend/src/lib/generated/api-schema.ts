@@ -5235,6 +5235,11 @@ export interface components {
         /** AuditEventItem */
         AuditEventItem: {
             /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
              * At
              * Format: date-time
              */
@@ -9808,6 +9813,11 @@ export interface components {
         /** PurchaseHistoryRow */
         PurchaseHistoryRow: {
             /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
              * Bill Id
              * Format: uuid
              */
@@ -10646,6 +10656,11 @@ export interface components {
         };
         /** SalesHistoryRow */
         SalesHistoryRow: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
             /**
              * Kind
              * @enum {string}
@@ -12208,6 +12223,11 @@ export interface components {
         StockAdjustmentStatus: "draft" | "completed" | "cancelled";
         /** StockByBinRow */
         StockByBinRow: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
             /** Is Archived */
             is_archived: boolean;
             /**
@@ -14347,7 +14367,7 @@ export interface components {
         /** WorkspaceQueryResponse */
         WorkspaceQueryResponse: {
             /** Items */
-            items: (components["schemas"]["WorkspaceSkuRow"] | components["schemas"]["WorkspaceCatalogueRow"] | components["schemas"]["CustomerCrmResponse"] | components["schemas"]["SupplierResponse"] | components["schemas"]["WorkspacePriceListRow"] | components["schemas"]["LocationResponse"] | components["schemas"]["UserResponse"] | components["schemas"]["RoleResponse"] | components["schemas"]["AccountResponse"] | components["schemas"]["RepeatingInvoiceResponse"] | components["schemas"]["ProformaResponse"] | components["schemas"]["QuoteListItem"] | components["schemas"]["PaymentResponse"] | components["schemas"]["BillListItem"] | components["schemas"]["InvoiceListItem"] | components["schemas"]["WorkspaceTransferRow"] | components["schemas"]["WorkspacePickRow"] | components["schemas"]["WorkspaceDeliveryRow"] | components["schemas"]["WorkspaceInboundOrderRow"])[];
+            items: (components["schemas"]["WorkspaceSkuRow"] | components["schemas"]["WorkspaceCatalogueRow"] | components["schemas"]["CustomerCrmResponse"] | components["schemas"]["SupplierResponse"] | components["schemas"]["WorkspacePriceListRow"] | components["schemas"]["LocationResponse"] | components["schemas"]["UserResponse"] | components["schemas"]["RoleResponse"] | components["schemas"]["AccountResponse"] | components["schemas"]["RepeatingInvoiceResponse"] | components["schemas"]["ProformaResponse"] | components["schemas"]["QuoteListItem"] | components["schemas"]["PaymentResponse"] | components["schemas"]["BillListItem"] | components["schemas"]["InvoiceListItem"] | components["schemas"]["WorkspaceTransferRow"] | components["schemas"]["WorkspacePickRow"] | components["schemas"]["WorkspaceDeliveryRow"] | components["schemas"]["WorkspaceInboundOrderRow"] | components["schemas"]["SalesOrderListItem"] | components["schemas"]["LaybyListItem"] | components["schemas"]["StockReturnListItem"] | components["schemas"]["CreditNoteResponse"] | components["schemas"]["JournalListItem"] | components["schemas"]["AuditEventItem"] | components["schemas"]["StockByBinRow"] | components["schemas"]["SalesHistoryRow"] | components["schemas"]["PurchaseHistoryRow"] | components["schemas"]["SupplierPriceRow"])[];
             /** Total */
             total: number;
             counts: components["schemas"]["WorkspaceCounts"];
@@ -15380,7 +15400,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                resource: "skus" | "customers" | "suppliers" | "price-lists" | "locations" | "users" | "roles" | "accounts" | "repeating-invoices" | "proformas" | "quotes" | "payments" | "bills" | "invoices" | "transfers" | "picks" | "deliveries" | "inbound-orders";
+                resource: "skus" | "customers" | "suppliers" | "price-lists" | "locations" | "users" | "roles" | "accounts" | "repeating-invoices" | "proformas" | "quotes" | "payments" | "bills" | "invoices" | "transfers" | "picks" | "deliveries" | "inbound-orders" | "purchase-orders" | "sales-orders" | "laybys" | "returns" | "credit-notes" | "journals" | "audit-events" | "stock-by-bin" | "sales-history" | "purchase-history" | "supplier-prices";
             };
             cookie?: never;
         };
@@ -15415,7 +15435,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                resource: "skus" | "customers" | "suppliers" | "price-lists" | "locations" | "users" | "roles" | "accounts" | "repeating-invoices" | "proformas" | "quotes" | "payments" | "bills" | "invoices" | "transfers" | "picks" | "deliveries" | "inbound-orders";
+                resource: "skus" | "customers" | "suppliers" | "price-lists" | "locations" | "users" | "roles" | "accounts" | "repeating-invoices" | "proformas" | "quotes" | "payments" | "bills" | "invoices" | "transfers" | "picks" | "deliveries" | "inbound-orders" | "purchase-orders" | "sales-orders" | "laybys" | "returns" | "credit-notes" | "journals" | "audit-events" | "stock-by-bin" | "sales-history" | "purchase-history" | "supplier-prices";
             };
             cookie?: never;
         };
@@ -15450,7 +15470,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                resource: "skus" | "customers" | "suppliers" | "price-lists" | "locations" | "users" | "roles" | "accounts" | "repeating-invoices" | "proformas" | "quotes" | "payments" | "bills" | "invoices" | "transfers" | "picks" | "deliveries" | "inbound-orders";
+                resource: "skus" | "customers" | "suppliers" | "price-lists" | "locations" | "users" | "roles" | "accounts" | "repeating-invoices" | "proformas" | "quotes" | "payments" | "bills" | "invoices" | "transfers" | "picks" | "deliveries" | "inbound-orders" | "purchase-orders" | "sales-orders" | "laybys" | "returns" | "credit-notes" | "journals" | "audit-events" | "stock-by-bin" | "sales-history" | "purchase-history" | "supplier-prices";
             };
             cookie?: never;
         };

@@ -63,6 +63,9 @@ class CreditNoteService:
             total=total,
         )
 
+    async def list_by_ids(self, credit_note_ids: list[uuid.UUID]) -> list[CreditNoteResponse]:
+        return [self._to_response(row) for row in await self.crud.list_by_ids(credit_note_ids)]
+
     async def get(self, credit_note_id: uuid.UUID) -> CreditNoteResponse:
         credit_note = await self.crud.get_by_id(credit_note_id)
         if credit_note is None:

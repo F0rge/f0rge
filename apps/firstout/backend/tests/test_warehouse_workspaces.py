@@ -87,7 +87,8 @@ async def test_warehouse_workspaces_derive_columns_and_lifecycles(
     assert transfers[draft["id"]]["total_qty"] == "1"
     assert not transfers[draft["id"]]["is_closed"]
     active = await query(owner_client, "transfers")
-    assert draft["id"] in active["selection_ids"] and received["id"] not in active["selection_ids"]
+    listed = [row["id"] for row in active["items"]]
+    assert draft["id"] in listed and received["id"] not in listed
     assert active["counts"] == {"active": 1, "archived": 1}
     # Derived columns filter and sort over HTTP like stored ones.
     by_qty = await query(

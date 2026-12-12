@@ -87,6 +87,9 @@ class LaybysService:
             total=total,
         )
 
+    async def list_by_ids(self, layby_ids: list[uuid.UUID]) -> list[LaybyListItem]:
+        return [self._to_list_item(row) for row in await self.crud.list_by_ids(layby_ids)]
+
     async def get(self, layby_id: uuid.UUID) -> LaybyResponse:
         return self._to_response(await self._get_or_404(layby_id))
 

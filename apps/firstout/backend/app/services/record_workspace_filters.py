@@ -60,7 +60,8 @@ def archived(row: WorkspaceRecord, field: str) -> bool:
     return not value if field == "is_active" else value
 
 
-# In order: a delivery is labelled by its own number before the invoice number it also carries.
+# In order: a delivery, return or credit note is labelled by its own number before the invoice
+# number it also carries, and a quote by its number before its sales order's.
 LABEL_FIELDS = (
     "name",
     "display_name",
@@ -68,8 +69,13 @@ LABEL_FIELDS = (
     "transfer_number",
     "po_number",
     "number",
+    "return_number",
+    "credit_note_number",
+    "journal_number",
     "invoice_number",
     "quote_number",
+    "so_number",
+    "layby_number",
     "bill_number",
     "email",
 )
@@ -169,13 +175,33 @@ def matches(value, condition: WorkspaceFilter, fields: dict[str, str]) -> bool:
     return left <= right
 
 
+def searched_fields(fields: dict[str, str], searched_ids: frozenset[str] = frozenset()) -> set[str]:
+    """The free-text search reads text fields, but not ids (``id`` or ``*_id``): a fragment of a
+    hidden UUID is not a match. Ids stay filterable and sortable. The browser engine keeps the
+    same rule. ``searched_ids`` names the ids a resource shows and searches on purpose (the
+    audit log's record and operation ids, which its list endpoint also searched)."""
+    return {
+        field
+        for field, kind in fields.items()
+        if kind == "text"
+        and (field in searched_ids or (field != "id" and not field.endswith("_id")))
+    }
+
+
 def filter_rows(
     rows: list[WorkspaceRecord],
     query: WorkspaceQuery,
     fields: dict[str, str],
     derived_values: Optional[dict[str, dict[uuid.UUID, Decimal]]] = None,
+    *,
+    ordered: bool = False,
+    searched_ids: frozenset[str] = frozenset(),
 ) -> list[WorkspaceRecord]:
+    """Matching rows, sorted. ``ordered`` rows arrive in their list endpoint's order: rows that
+    tie on the sort keep it (both directions), and without a sort it is the order. Other rows
+    tie-break by id, so pages stay stable."""
     validate_filters(query, fields)
+    searched = searched_fields(fields, searched_ids)
 
     def get_value(row: WorkspaceRecord, field: str):
         if derived_values is not None and field in derived_values:
@@ -185,11 +211,7 @@ def filter_rows(
     q = query.q.strip().casefold()
     result = []
     for row in rows:
-        if q and not any(
-            q in str(get_value(row, field) or "").casefold()
-            for field, kind in fields.items()
-            if kind == "text"
-        ):
+        if q and not any(q in str(get_value(row, field) or "").casefold() for field in searched):
             continue
         values = [
             matches(get_value(row, condition.field), condition, fields)
@@ -198,7 +220,8 @@ def filter_rows(
         if values and not (all(values) if query.match == "all" else any(values)):
             continue
         result.append(row)
-    result.sort(key=lambda row: str(row.id))
+    if not ordered:
+        result.sort(key=lambda row: str(row.id))
     if query.sort:
         field = query.sort.field
 
@@ -206,10 +229,11 @@ def filter_rows(
             value = get_value(row, field)
             return value is None, _sort_scalar(value, fields[field]) if value is not None else ""
 
+        # A reversed Python sort is still stable: ties keep the order above.
         result.sort(
             key=sort_value,
             reverse=query.sort.direction == "desc",
         )
-    else:
+    elif not ordered:
         result.sort(key=lambda row: label(row).casefold())
     return result

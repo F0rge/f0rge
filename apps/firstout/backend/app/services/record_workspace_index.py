@@ -29,8 +29,10 @@ from app.crud.user import require_directory_tenant
 from app.models.account import Account
 from app.models.bill import Bill, BillAttachment
 from app.models.catalogue_list import Material, SkuCategory, SkuMaterial
+from app.models.credit_note import CreditNote
 from app.models.customer import Customer
 from app.models.delivery import Delivery, DeliveryStatus
+from app.models.journal import JournalEntry, JournalLine
 from app.models.layby import Layby
 from app.models.location import Location
 from app.models.membership import Membership
@@ -46,6 +48,7 @@ from app.models.sales_order import SalesOrder
 from app.models.sales_staff import SalesStaff
 from app.models.sku import Sku
 from app.models.sku_bom_line import SkuBomLine
+from app.models.stock_return import StockReturn
 from app.models.supplier import Supplier
 from app.models.tax_invoice import TaxInvoice
 from app.models.transfer import Transfer, TransferLine, TransferStatus
@@ -186,7 +189,7 @@ async def _fill_picks(db: AsyncSession, rows: list[SimpleNamespace]) -> None:
     lines: dict[uuid.UUID, list[tuple[str, str]]] = defaultdict(list)
     for pick_id, our_ref, name in await db.execute(
         select(PickLine.pick_id, Sku.our_ref, Sku.name)
-        .join(Sku, Sku.id == PickLine.sku_id)
+        .join(Sku, _ours(Sku, PickLine.sku_id, PickLine))
         .where(PickLine.team_id == tenant_id_ctx.get())
     ):
         lines[pick_id].append((our_ref, name))
@@ -206,6 +209,32 @@ async def _fill_pick_statuses(db: AsyncSession, rows: list[SimpleNamespace]) -> 
 
 
 _from_location, _to_location = aliased(Location), aliased(Location)
+_purchase_orders = _columns(
+    PurchaseOrder,
+    *("po_number", "supplier_id", "supplier_ref", "ordered_at", "on_water_at"),
+    *("landed_at", "received_at", "received_location_id", "is_archive"),
+    status=type_coerce(PurchaseOrder.status, String),
+    supplier_name=Supplier.name,
+    line_count=_total(func.count(), PoLine.po_id == PurchaseOrder.id),
+    needs_sku_count=_total(
+        func.count(), and_(PoLine.po_id == PurchaseOrder.id, PoLine.sku_id.is_(None))
+    ),
+    is_received=PurchaseOrder.status == PurchaseOrderStatus.RECEIVED,
+)
+
+
+def _ours(target, key: ColumnElement, owner) -> ColumnElement:
+    """Join ``target`` by ``key`` only within the listed record's business: a plain foreign key
+    can point at another business's row, and the test database has no row-level security."""
+    return and_(target.id == key, target.team_id == owner.team_id)
+
+
+def _customer_and_location(model) -> Callable[[Select], Select]:
+    return lambda statement: statement.outerjoin(
+        Customer, _ours(Customer, model.customer_id, model)
+    ).outerjoin(Location, _ours(Location, model.location_id, model))
+
+
 _invoice_customer, _layby_customer, _order_customer = (aliased(Customer) for _ in range(3))
 # BillService._legacy_attachment: a file only the previous release's column points to.
 # Match Python str.strip(), including tabs/newlines in previous-release keys.
@@ -334,7 +363,7 @@ INDEXES: dict[str, LightIndex] = {
             customer_name=Customer.name,
         ),
         lambda statement: statement.outerjoin(
-            Customer, Customer.id == RepeatingInvoice.customer_id
+            Customer, _ours(Customer, RepeatingInvoice.customer_id, RepeatingInvoice)
         ),
     ),
     "proformas": LightIndex(
@@ -343,7 +372,9 @@ INDEXES: dict[str, LightIndex] = {
             *("is_archived", "invoice_number", "currency", "invoice_date"),
             supplier_name=Supplier.name,
         ),
-        lambda statement: statement.outerjoin(Supplier, Supplier.id == Proforma.supplier_id),
+        lambda statement: statement.outerjoin(
+            Supplier, _ours(Supplier, Proforma.supplier_id, Proforma)
+        ),
     ),
     "quotes": LightIndex(
         _columns(
@@ -354,9 +385,9 @@ INDEXES: dict[str, LightIndex] = {
             sales_staff_name=SalesStaff.name,
             item_count=_total(func.sum(QuoteLine.qty), QuoteLine.quote_id == Quote.id),
         ),
-        lambda statement: statement.outerjoin(Customer, Customer.id == Quote.customer_id).outerjoin(
-            SalesStaff, SalesStaff.id == Quote.sales_staff_id
-        ),
+        lambda statement: statement.outerjoin(
+            Customer, _ours(Customer, Quote.customer_id, Quote)
+        ).outerjoin(SalesStaff, _ours(SalesStaff, Quote.sales_staff_id, Quote)),
         derived=(
             DerivedFields(frozenset({"state"}), _fill_quotes, ("status", "valid_until")),
             DerivedFields(frozenset({"issue_date"}), _fill_quote_issue_dates, ("created_at",)),
@@ -378,10 +409,10 @@ INDEXES: dict[str, LightIndex] = {
             is_voided=Payment.voided_at.is_not(None),
         ),
         lambda statement: (
-            statement.outerjoin(TaxInvoice, TaxInvoice.id == Payment.invoice_id)
-            .outerjoin(Customer, Customer.id == TaxInvoice.customer_id)
-            .outerjoin(Bill, Bill.id == Payment.bill_id)
-            .outerjoin(Supplier, Supplier.id == Bill.supplier_id)
+            statement.outerjoin(TaxInvoice, _ours(TaxInvoice, Payment.invoice_id, Payment))
+            .outerjoin(Customer, _ours(Customer, TaxInvoice.customer_id, Payment))
+            .outerjoin(Bill, _ours(Bill, Payment.bill_id, Payment))
+            .outerjoin(Supplier, _ours(Supplier, Bill.supplier_id, Payment))
         ),
     ),
     "bills": LightIndex(
@@ -396,9 +427,9 @@ INDEXES: dict[str, LightIndex] = {
             is_archived=Bill.archived_at.is_not(None),
         ),
         # Live bills only; Cin7 imports stay in Searchable history.
-        lambda statement: statement.outerjoin(Supplier, Supplier.id == Bill.supplier_id).where(
-            Bill.is_archive.is_(False)
-        ),
+        lambda statement: statement.outerjoin(
+            Supplier, _ours(Supplier, Bill.supplier_id, Bill)
+        ).where(Bill.is_archive.is_(False)),
         derived=(
             DerivedFields(
                 frozenset({"status"}),
@@ -419,8 +450,8 @@ INDEXES: dict[str, LightIndex] = {
             is_archived=TaxInvoice.archived_at.is_not(None),
         ),
         lambda statement: statement.outerjoin(
-            Customer, Customer.id == TaxInvoice.customer_id
-        ).outerjoin(SalesStaff, SalesStaff.id == TaxInvoice.sales_staff_id),
+            Customer, _ours(Customer, TaxInvoice.customer_id, TaxInvoice)
+        ).outerjoin(SalesStaff, _ours(SalesStaff, TaxInvoice.sales_staff_id, TaxInvoice)),
         derived=(
             DerivedFields(
                 frozenset({"status", "source", "vat_amount", "total_inc_vat"}),
@@ -453,8 +484,8 @@ INDEXES: dict[str, LightIndex] = {
             is_closed=Transfer.status.in_((TransferStatus.RECEIVED, TransferStatus.CANCELLED)),
         ),
         lambda statement: statement.outerjoin(
-            _from_location, _from_location.id == Transfer.from_location_id
-        ).outerjoin(_to_location, _to_location.id == Transfer.to_location_id),
+            _from_location, _ours(_from_location, Transfer.from_location_id, Transfer)
+        ).outerjoin(_to_location, _ours(_to_location, Transfer.to_location_id, Transfer)),
     ),
     "picks": LightIndex(
         _columns(
@@ -464,8 +495,8 @@ INDEXES: dict[str, LightIndex] = {
             kit_sku_name=Sku.name,
             customer_name=Customer.name,
         ),
-        lambda statement: statement.outerjoin(Sku, Sku.id == Pick.kit_sku_id).outerjoin(
-            Customer, Customer.id == Pick.customer_id
+        lambda statement: statement.outerjoin(Sku, _ours(Sku, Pick.kit_sku_id, Pick)).outerjoin(
+            Customer, _ours(Customer, Pick.customer_id, Pick)
         ),
         derived=(
             DerivedFields(
@@ -493,28 +524,88 @@ INDEXES: dict[str, LightIndex] = {
             is_closed=Delivery.status.in_((DeliveryStatus.DELIVERED, DeliveryStatus.CANCELLED)),
         ),
         lambda statement: (
-            statement.outerjoin(TaxInvoice, TaxInvoice.id == Delivery.invoice_id)
-            .outerjoin(_invoice_customer, _invoice_customer.id == TaxInvoice.customer_id)
-            .outerjoin(Layby, Layby.id == Delivery.layby_id)
-            .outerjoin(_layby_customer, _layby_customer.id == Layby.customer_id)
-            .outerjoin(SalesOrder, SalesOrder.id == Delivery.sales_order_id)
-            .outerjoin(_order_customer, _order_customer.id == SalesOrder.customer_id)
-            .outerjoin(Location, Location.id == Delivery.location_id)
+            statement.outerjoin(TaxInvoice, _ours(TaxInvoice, Delivery.invoice_id, Delivery))
+            .outerjoin(
+                _invoice_customer, _ours(_invoice_customer, TaxInvoice.customer_id, Delivery)
+            )
+            .outerjoin(Layby, _ours(Layby, Delivery.layby_id, Delivery))
+            .outerjoin(_layby_customer, _ours(_layby_customer, Layby.customer_id, Delivery))
+            .outerjoin(SalesOrder, _ours(SalesOrder, Delivery.sales_order_id, Delivery))
+            .outerjoin(_order_customer, _ours(_order_customer, SalesOrder.customer_id, Delivery))
+            .outerjoin(Location, _ours(Location, Delivery.location_id, Delivery))
         ),
     ),
     "inbound-orders": LightIndex(
-        _columns(
-            PurchaseOrder,
-            *("po_number", "supplier_id", "supplier_ref", "ordered_at", "on_water_at"),
-            *("landed_at", "received_at", "received_location_id"),
-            status=type_coerce(PurchaseOrder.status, String),
-            supplier_name=Supplier.name,
-            line_count=_total(func.count(), PoLine.po_id == PurchaseOrder.id),
-            is_received=PurchaseOrder.status == PurchaseOrderStatus.RECEIVED,
-        ),
+        _purchase_orders,
         # On the water, landed or received, without imported history: the Receive page.
         lambda statement: statement.outerjoin(
-            Supplier, Supplier.id == PurchaseOrder.supplier_id
+            Supplier, _ours(Supplier, PurchaseOrder.supplier_id, PurchaseOrder)
         ).where(PurchaseOrder.status.in_(INBOUND_STATUSES), PurchaseOrder.is_archive.is_(False)),
+    ),
+    "purchase-orders": LightIndex(
+        _purchase_orders,
+        lambda statement: statement.outerjoin(
+            Supplier, _ours(Supplier, PurchaseOrder.supplier_id, PurchaseOrder)
+        ),
+    ),
+    "sales-orders": LightIndex(
+        _columns(
+            SalesOrder,
+            *("so_number", "customer_id", "location_id", "status", "total_inc_vat"),
+            *("amount_paid", "hold_stock", "awaiting_stock", "is_archive"),
+            customer_name=Customer.name,
+            location_name=Location.name,
+            balance=SalesOrder.total_inc_vat - SalesOrder.amount_paid,
+        ),
+        _customer_and_location(SalesOrder),
+    ),
+    "laybys": LightIndex(
+        _columns(
+            Layby,
+            *("layby_number", "customer_id", "location_id", "status", "due_date"),
+            *("total_inc_vat", "amount_paid", "hold_stock"),
+            customer_name=Customer.name,
+            location_name=Location.name,
+            balance=Layby.total_inc_vat - Layby.amount_paid,
+        ),
+        _customer_and_location(Layby),
+    ),
+    "returns": LightIndex(
+        _columns(
+            StockReturn,
+            *("return_number", "invoice_id", "location_id", "reason", "disposition", "status"),
+            invoice_number=TaxInvoice.invoice_number,
+            location_name=Location.name,
+        ),
+        lambda statement: statement.outerjoin(
+            TaxInvoice, _ours(TaxInvoice, StockReturn.invoice_id, StockReturn)
+        ).outerjoin(Location, _ours(Location, StockReturn.location_id, StockReturn)),
+    ),
+    "credit-notes": LightIndex(
+        _columns(
+            CreditNote,
+            *("credit_note_number", "invoice_id", "reason", "issue_date", "subtotal_ex_vat"),
+            *("vat_amount", "total_inc_vat"),
+            invoice_number=TaxInvoice.invoice_number,
+        ),
+        lambda statement: statement.outerjoin(
+            TaxInvoice, _ours(TaxInvoice, CreditNote.invoice_id, CreditNote)
+        ),
+    ),
+    # Journal entries have no updated_at.
+    "journals": LightIndex(
+        {
+            **{
+                name: getattr(JournalEntry, name)
+                for name in ("id", "created_at", "entry_date", "journal_number", "memo")
+                + ("source", "status", "document_type")
+            },
+            "debit_total_zar": _total(
+                func.sum(JournalLine.debit_zar), JournalLine.entry_id == JournalEntry.id
+            ),
+            "credit_total_zar": _total(
+                func.sum(JournalLine.credit_zar), JournalLine.entry_id == JournalEntry.id
+            ),
+        }
     ),
 }

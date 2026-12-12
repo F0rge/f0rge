@@ -82,6 +82,15 @@ class JournalCRUD(BaseCRUD):
         result = await self.db.execute(stmt)
         return list(result.scalars().unique().all()), total
 
+    async def list_by_ids(self, journal_ids: list[uuid.UUID]) -> list[JournalEntry]:
+        """Loaded for list items, like ``list_page``."""
+        result = await self.db.execute(
+            select(JournalEntry)
+            .options(selectinload(JournalEntry.lines))
+            .where(JournalEntry.id.in_(journal_ids))
+        )
+        return list(result.scalars().unique().all())
+
     async def get_next_journal_number(self) -> str:
         from app.services.document_numbering import DocumentNumberingService
 

@@ -91,6 +91,15 @@ class CreditNoteCRUD(BaseCRUD):
         result = await self.db.execute(stmt)
         return list(result.scalars().unique().all()), total
 
+    async def list_by_ids(self, credit_note_ids: list[uuid.UUID]) -> list[CreditNote]:
+        """Loaded for list items, like ``list_page``."""
+        result = await self.db.execute(
+            select(CreditNote)
+            .options(selectinload(CreditNote.invoice).selectinload(TaxInvoice.customer))
+            .where(CreditNote.id.in_(credit_note_ids))
+        )
+        return list(result.scalars().all())
+
     async def get_next_credit_note_number(self) -> str:
         from app.services.document_numbering import DocumentNumberingService
 

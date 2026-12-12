@@ -5,6 +5,7 @@ import {
   filterValueLabel,
   isWorkspaceFilter,
   readWorkspaceQuery,
+  rowOptions,
   selectionContext,
   quickFilterValue,
   workspaceActiveRecord,
@@ -90,6 +91,15 @@ describe("record workspace URL state", () => {
     ).toBe(false);
   });
 });
+describe("filter options from loaded rows", () => {
+  it("lists each value once, sorted, skipping blanks", () => {
+    expect(rowOptions([{ c: "Oak" }, { c: null }, { c: "Ash" }, { c: "Oak" }], (row) => row.c)).toEqual([
+      { value: "Ash", label: "Ash" },
+      { value: "Oak", label: "Oak" },
+    ]);
+  });
+});
+
 describe("details pane record", () => {
   const rows = [{ id: "a" }, { id: "b" }];
 

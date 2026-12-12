@@ -217,6 +217,10 @@
   max-height: 650px;
   min-height: 180px;
 }
+.tableScroll:focus-visible {
+  outline: 2px solid var(--cds-focus);
+  outline-offset: -2px;
+}
 .table {
   width: 100%;
   min-width: 500px;
@@ -317,6 +321,33 @@
   background: var(--cds-layer-02);
   color: var(--cds-icon-secondary);
   font-size: 13px;
+}
+.openable {
+  cursor: pointer;
+}
+.openable:hover td {
+  background: var(--cds-layer-hover);
+}
+/* createWorkspaceTable's onRowOpen: the first cell is the row's button. */
+.rowOpen {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.rowOpen:hover,
+.active .rowOpen {
+  color: var(--cds-link-primary);
+}
+.rowOpen:hover {
+  text-decoration: underline;
+}
+.rowOpen:focus-visible {
+  outline: 2px solid var(--cds-focus);
+  outline-offset: 2px;
 }
 .active td {
   background: var(--cds-highlight);

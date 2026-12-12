@@ -2,17 +2,14 @@
 
 import { formatZarCents } from "@/lib/money";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
-import { currentForWrite, getCurrentQueryData } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
-import { PageLoading, StaleRows } from "@/components/page-loading";
+import { createWorkspaceTable } from "@/components/record-workspace";
 import {
   Button,
-  DataTable,
   FileUploaderDropContainer,
   FileUploaderItem,
   InlineNotification,
   Modal,
-  Pagination,
   Select,
   SelectItem,
   Stack,
@@ -26,7 +23,7 @@ import {
   Tag,
   TextInput,
 } from "@carbon/react";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
 
 import { BooksHistory } from "@/components/books-history";
@@ -38,7 +35,6 @@ import {
   formatZarAmount,
   getJournal,
   listAccounts,
-  listJournals,
   parsePriceInput,
   postJournal,
   previewJournalImport,
@@ -46,6 +42,7 @@ import {
   voidJournal,
   type CreateJournalLinePayload,
   type Journal,
+  type JournalDocumentType,
   type JournalImportPreview,
   type JournalListItem,
   type JournalStatus,
@@ -53,29 +50,6 @@ import {
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { formatDate, localIsoDate } from "@/lib/dates";
-
-const TABLE_HEADERS = [
-  { key: "entry_date", header: "Date" },
-  { key: "journal_number", header: "Number" },
-  { key: "narration", header: "Narration" },
-  { key: "source", header: "Source" },
-  { key: "status", header: "Status" },
-  { key: "debit", header: "Debit" },
-  { key: "credit", header: "Credit" },
-  { key: "actions", header: "" },
-] as const;
-
-type JournalRow = {
-  id: string;
-  entry_date: string;
-  journal_number: string;
-  narration: string;
-  source: string;
-  status: string;
-  debit: string;
-  credit: string;
-  actions: string;
-};
 
 type JournalLineForm = {
   account_id: string;
@@ -125,6 +99,98 @@ function statusTagType(status: JournalStatus): "blue" | "green" | "gray" {
   return "gray";
 }
 
+const STATUSES: JournalStatus[] = ["draft", "posted", "voided"];
+const DOCUMENT_TYPES: Record<JournalDocumentType, string> = {
+  manual: "Manual",
+  invoice: "Invoice",
+  credit_note: "Credit note",
+  bill: "Bill",
+  payment: "Payment",
+  stock_adjustment: "Stock adjustment",
+};
+
+interface JournalsContext {
+  canMutate: boolean;
+  actionId: string | null;
+  view: (journalId: string) => void;
+  post: (entry: JournalListItem, launcher: HTMLElement) => void;
+  voidEntry: (entry: JournalListItem) => void;
+}
+
+const JournalsTable = createWorkspaceTable<JournalListItem, JournalsContext>({
+  id: "journals",
+  title: "Journals",
+  plural: "journals",
+  singular: "journal",
+  source: { kind: "server", resource: "journals" },
+  defaultSort: "-entry_date",
+  getRowId: (entry) => entry.id,
+  getRowLabel: (entry) => entry.journal_number ?? "Journal",
+  searchPlaceholder: "Search by number, narration or source",
+  empty: { title: "No journals", description: "No journal entries have been posted yet." },
+  fields: [
+    { key: "entry_date", label: "Date", type: "date" },
+    { key: "journal_number", label: "Number", type: "text", nullable: true },
+    { key: "memo", label: "Narration", type: "text", nullable: true },
+    // Free text: manual, import:simplepay and the system sources.
+    { key: "source", label: "Source", type: "text", nullable: true },
+    {
+      key: "status", label: "Status", type: "enum", quick: true, allLabel: "All statuses",
+      options: STATUSES.map((status) => ({ value: status, label: statusLabel(status) })),
+    },
+    {
+      key: "document_type", label: "Type", type: "enum", quick: true, allLabel: "All types",
+      options: Object.entries(DOCUMENT_TYPES).map(([value, label]) => ({ value, label })),
+    },
+    { key: "debit_total_zar", label: "Debit", type: "number" },
+    { key: "credit_total_zar", label: "Credit", type: "number" },
+    { key: "created_at", label: "Created", type: "date" },
+  ],
+  columns: [
+    { key: "entry_date", label: "Date", sortable: true, render: (entry) => formatDate(entry.entry_date) },
+    { key: "journal_number", label: "Number", sortable: true, render: (entry) => entry.journal_number ?? "—" },
+    { key: "memo", label: "Narration", sortable: true, render: (entry) => entry.memo ?? "—" },
+    { key: "source", label: "Source", sortable: true, render: (entry) => entry.source ?? "—" },
+    {
+      key: "status", label: "Status", sortable: true,
+      render: (entry) => <Tag type={statusTagType(entry.status)}>{statusLabel(entry.status)}</Tag>,
+    },
+    {
+      key: "debit_total_zar", label: "Debit", numeric: true, sortable: true,
+      render: (entry) => formatZarAmount(entry.debit_total_zar),
+    },
+    {
+      key: "credit_total_zar", label: "Credit", numeric: true, sortable: true,
+      render: (entry) => formatZarAmount(entry.credit_total_zar),
+    },
+    {
+      key: "actions", label: "",
+      render: (entry, { canMutate, actionId, view, post, voidEntry }, { current }) => (
+        <Stack gap={3} orientation="horizontal">
+          <Button kind="ghost" size="sm" onClick={() => view(entry.id)}>
+            View
+          </Button>
+          {canMutate && entry.status === "draft" ? (
+            <Button
+              kind="ghost"
+              size="sm"
+              disabled={!current || actionId === entry.id}
+              onClick={(event) => post(entry, event.currentTarget)}
+            >
+              {actionId === entry.id ? "Posting…" : "Post"}
+            </Button>
+          ) : null}
+          {canMutate && entry.status === "posted" && entry.document_type === "manual" ? (
+            <Button kind="ghost" size="sm" disabled={!current || actionId === entry.id} onClick={() => voidEntry(entry)}>
+              Void
+            </Button>
+          ) : null}
+        </Stack>
+      ),
+    },
+  ],
+});
+
 export default function JournalsPage() {
   const { user } = useAuth();
   const canMutate = canMutateBooks(user);
@@ -132,8 +198,7 @@ export default function JournalsPage() {
   const [saving, setSaving] = useState(false);
   const { confirm, confirmation } = useActionConfirmation();
   const [actionId, setActionId] = useState<string | null>(null);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [entryDate, setEntryDate] = useState(localIsoDate());
   const [memo, setMemo] = useState("");
   const [createStatus, setCreateStatus] = useState<CreateStatus>("posted");
@@ -147,30 +212,11 @@ export default function JournalsPage() {
   const [importBusy, setImportBusy] = useState(false);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const client = useQueryClient();
-  const journalsKey = ["journals", { page, pageSize }];
-  const journalsQuery = useQuery({
-    queryKey: journalsKey,
-    queryFn: () => listJournals({ limit: pageSize, offset: (page - 1) * pageSize }),
-    enabled: Boolean(user),
-    placeholderData: keepPreviousData,
-  });
   const accountsQuery = useQuery({ queryKey: ["accounts"], queryFn: listAccounts, enabled: createOpen && canMutate });
-  const journals = useMemo(() => journalsQuery.data?.items ?? [], [journalsQuery.data]);
-  const current = currentForWrite(journalsQuery);
-  const total = journalsQuery.data?.total ?? 0;
   const accounts = useMemo(() => accountsQuery.data ?? [], [accountsQuery.data]);
-  const loading = journalsQuery.isPending;
-  const loadFailure = journalsQuery.error
-    ? { error: journalsQuery.error, fallback: "Failed to load journals." }
-    : accountsQuery.error ? { error: accountsQuery.error, fallback: "Failed to load accounts." } : null;
-  const { error, setError } = usePageError(loadFailure?.error ?? null, loadFailure?.fallback ?? "");
-  const loadJournals = () => client.invalidateQueries({ queryKey: ["journals"] });
-
-  const journalById = useMemo(
-    () => Object.fromEntries(journals.map((entry) => [entry.id, entry])),
-    [journals],
-  );
+  const { error, setError } = usePageError(accountsQuery.error, "Failed to load accounts.");
+  // The table refetches in place; the server rejects posting a non-draft or voiding a non-posted journal.
+  const loadJournals = () => setRefreshKey((key) => key + 1);
 
   const activeAccounts = useMemo(
     () => accounts.filter((account) => !account.is_archived),
@@ -270,10 +316,6 @@ export default function JournalsPage() {
   }
 
   async function handlePost(journalId: string) {
-    const latest = getCurrentQueryData<typeof journalsQuery.data>(client, journalsKey)?.items.find(({ id }) => id === journalId);
-    if (latest?.status !== "draft") {
-      throw new Error("The journal is no longer current. Wait for it to reload and review it before posting.");
-    }
     setActionId(journalId);
     setError(null);
     try {
@@ -325,7 +367,7 @@ export default function JournalsPage() {
   }
 
   async function handleVoid() {
-    if (!current || !voidTarget || !journals.some((entry) => entry.id === voidTarget.id && entry.status === "posted")) {
+    if (!voidTarget) {
       return;
     }
     setActionId(voidTarget.id);
@@ -358,18 +400,6 @@ export default function JournalsPage() {
       setError(err instanceof Error ? err.message : "Failed to load journal.");
     }
   }
-
-  const rows: JournalRow[] = journals.map((entry) => ({
-    id: entry.id,
-    entry_date: formatDate(entry.entry_date),
-    journal_number: entry.journal_number ?? "—",
-    narration: entry.memo ?? "—",
-    source: entry.source ?? "—",
-    status: statusLabel(entry.status),
-    debit: formatZarAmount(entry.debit_total_zar),
-    credit: formatZarAmount(entry.credit_total_zar),
-    actions: entry.id,
-  }));
 
   return (
     <Stack gap={6}>
@@ -416,136 +446,27 @@ export default function JournalsPage() {
         />
       ) : null}
 
-      {loading ? (
-        <PageLoading
-          label="Loading journals…"
-          title="Journals"
-          description="General ledger journal entries"
-          columns={TABLE_HEADERS.map(({ header }) => header)}
-          pagination
-        />
-      ) : total === 0 ? (
-        <InlineNotification
-          kind="info"
-          title="No journals"
-          subtitle="No journal entries have been posted yet."
-          hideCloseButton
-          lowContrast
-        />
-      ) : (
-        <>
-        <StaleRows stale={journalsQuery.isPlaceholderData}>
-        <DataTable rows={rows} headers={[...TABLE_HEADERS]}>
-          {({ rows: tableRows, headers, getTableProps, getHeaderProps, getRowProps }) => (
-            <TableContainer title="Journals" description="General ledger journal entries">
-              <Table {...getTableProps()}>
-                <TableHead>
-                  <TableRow>
-                    {headers.map((header) => (
-                      <TableHeader {...getHeaderProps({ header })} key={header.key}>
-                        {header.header}
-                      </TableHeader>
-                    ))}
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {tableRows.map((row) => {
-                    const entry = journalById[row.id];
-                    const busy = actionId === row.id;
-                    return (
-                      <TableRow
-                        {...getRowProps({ row })}
-                        key={row.id}
-                        onClick={() => {
-                          void openViewJournal(row.id);
-                        }}
-                        style={{ cursor: entry ? "pointer" : undefined }}
-                      >
-                        {row.cells.map((cell) => {
-                          if (cell.info.header === "status" && entry) {
-                            return (
-                              <TableCell key={cell.id}>
-                                <Tag type={statusTagType(entry.status)}>
-                                  {statusLabel(entry.status)}
-                                </Tag>
-                              </TableCell>
-                            );
-                          }
-                          if (cell.info.header === "actions" && entry) {
-                            return (
-                              <TableCell key={cell.id}>
-                                <Stack gap={3} orientation="horizontal">
-                                  <Button
-                                    kind="ghost"
-                                    size="sm"
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      void openViewJournal(entry.id);
-                                    }}
-                                  >
-                                    View
-                                  </Button>
-                                  {canMutate && entry.status === "draft" ? (
-                                    <Button
-                                      kind="ghost"
-                                      size="sm"
-                                      disabled={!current || busy}
-                                      onClick={(event) => {
-                                        event.stopPropagation();
-                                        confirm(event.currentTarget, {
-                                          heading: "Post journal?",
-                                          description: `Post ${entry.journal_number ?? "this journal"} to the ledger. A posted manual journal requires a reversal to undo it.`,
-                                          primaryText: "Post journal",
-                                          onSubmit: () => handlePost(entry.id),
-                                        });
-                                      }}
-                                    >
-                                      {busy ? "Posting…" : "Post"}
-                                    </Button>
-                                  ) : null}
-                                  {canMutate &&
-                                  entry.status === "posted" &&
-                                  entry.document_type === "manual" ? (
-                                    <Button
-                                      kind="ghost"
-                                      size="sm"
-                                      disabled={!current || busy}
-                                      onClick={(event) => {
-                                        event.stopPropagation();
-                                        setError(null);
-                                        setVoidTarget(entry);
-                                      }}
-                                    >
-                                      Void
-                                    </Button>
-                                  ) : null}
-                                </Stack>
-                              </TableCell>
-                            );
-                          }
-                          return <TableCell key={cell.id}>{cell.value}</TableCell>;
-                        })}
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          )}
-        </DataTable>
-        </StaleRows>
-        <Pagination
-          page={page}
-          pageSize={pageSize}
-          pageSizes={[10, 25, 50]}
-          totalItems={total}
-          onChange={({ page: nextPage, pageSize: nextSize }) => {
-            setPage(nextPage);
-            setPageSize(nextSize);
-          }}
-        />
-        </>
-      )}
+      <JournalsTable
+        refreshKey={refreshKey}
+        onRowOpen={(entry) => void openViewJournal(entry.id)}
+        rowOpensDialog
+        context={{
+          canMutate,
+          actionId,
+          view: (journalId) => void openViewJournal(journalId),
+          post: (entry, launcher) =>
+            confirm(launcher, {
+              heading: "Post journal?",
+              description: `Post ${entry.journal_number ?? "this journal"} to the ledger. A posted manual journal requires a reversal to undo it.`,
+              primaryText: "Post journal",
+              onSubmit: () => handlePost(entry.id),
+            }),
+          voidEntry: (entry) => {
+            setError(null);
+            setVoidTarget(entry);
+          },
+        }}
+      />
 
       <Modal
         open={importOpen}
@@ -858,7 +779,7 @@ export default function JournalsPage() {
         primaryButtonText={actionId === voidTarget?.id ? "Voiding…" : "Void"}
         secondaryButtonText="Cancel"
         danger
-        primaryButtonDisabled={!current || actionId !== null}
+        primaryButtonDisabled={actionId !== null}
         onRequestClose={() => setVoidTarget(null)}
         onRequestSubmit={() => void handleVoid()}
       >

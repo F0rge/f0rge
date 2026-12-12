@@ -56,6 +56,8 @@ class SupplierPriceRow(BaseModel):
 
 
 class SalesHistoryRow(BaseModel):
+    # The invoice or credit note line.
+    id: uuid.UUID
     kind: Literal["invoice", "credit_note"]
     document_id: uuid.UUID
     document_number: str
@@ -72,6 +74,8 @@ class SalesHistoryRow(BaseModel):
 
 
 class PurchaseHistoryRow(BaseModel):
+    # The bill line.
+    id: uuid.UUID
     bill_id: uuid.UUID
     bill_number: str
     issue_date: datetime.date
@@ -89,6 +93,8 @@ class PurchaseHistoryRow(BaseModel):
 
 
 class StockByBinRow(BaseModel):
+    # The bin stock row: one SKU in one bin.
+    id: uuid.UUID
     is_archived: bool
     location_id: uuid.UUID
     location_name: str

@@ -4,9 +4,9 @@ import { formatDate } from "@/lib/dates";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
+import { createWorkspaceTable, type WorkspaceField } from "@/components/record-workspace";
 import {
   Button,
-  DataTable,
   FileUploaderDropContainer,
   FileUploaderItem,
   InlineNotification,
@@ -14,13 +14,6 @@ import {
   Select,
   SelectItem,
   Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableHeader,
-  TableRow,
   Tag,
   TextInput,
 } from "@carbon/react";
@@ -54,96 +47,15 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
+import {
+  bankLineValue,
+  exactDocumentSuggestion,
+  isLineMatched,
+  lineStatus,
+  lineSuggestion,
+  STATUS_KINDS,
+} from "./bank-lines";
 import { BankRulesModal } from "./bank-rules-modal";
-
-const LINE_HEADERS = [
-  { key: "transaction_date", header: "Date" },
-  { key: "description", header: "Description" },
-  { key: "reference", header: "Reference" },
-  { key: "amount_zar", header: "Amount" },
-  { key: "status", header: "Status" },
-  { key: "actions", header: "" },
-] as const;
-
-const UNMATCHED_HEADERS = [
-  { key: "transaction_date", header: "Date" },
-  { key: "description", header: "Description" },
-  { key: "reference", header: "Reference" },
-  { key: "amount_zar", header: "Amount" },
-  { key: "suggestion", header: "Suggestion" },
-  { key: "actions", header: "" },
-] as const;
-
-function isLineMatched(line: BankImportLine): boolean {
-  return Boolean(line.matched_payment_id || line.matched_journal_id);
-}
-
-function lineStatus(line: BankImportLine): string {
-  if (line.matched_payment_id) {
-    return `Matched ${line.matched_payment_number ?? ""}`.trim();
-  }
-  if (line.matched_journal_id) {
-    const number = line.matched_journal_number;
-    return number ? `Matched ${number}` : "Matched journal";
-  }
-  if (line.suggested_payment_number) {
-    return `Suggested ${line.suggested_payment_number}`;
-  }
-  if (line.suggested_rule_pattern) {
-    const dest = [line.suggested_account_code, line.suggested_account_name]
-      .filter(Boolean)
-      .join(" ");
-    return dest
-      ? `Suggested ${line.suggested_rule_pattern} → ${dest}`
-      : `Suggested ${line.suggested_rule_pattern}`;
-  }
-  return "Unmatched";
-}
-
-function topDocumentSuggestion(line: BankImportLine): BankDocumentSuggestion | null {
-  return line.document_suggestions?.[0] ?? null;
-}
-
-function exactDocumentSuggestion(line: BankImportLine): BankDocumentSuggestion | null {
-  if (line.suggested_payment_exact || line.needs_payment_review) {
-    return null;
-  }
-  return line.document_suggestions?.find((suggestion) => suggestion.auto_match) ?? null;
-}
-
-function lineSuggestion(line: BankImportLine): string {
-  if (line.suggested_payment_exact && line.suggested_payment_number) {
-    return `Existing payment ${line.suggested_payment_number} · exact number and amount`;
-  }
-  if (line.needs_payment_review) {
-    return line.suggested_payment_number
-      ? `Review nearby payment ${line.suggested_payment_number} before posting`
-      : "Review nearby payments before posting";
-  }
-  const exact = exactDocumentSuggestion(line);
-  if (exact) {
-    return `${exact.document_number} · ${exact.confidence}% · ${exact.reason}`;
-  }
-  if (line.suggested_payment_number) {
-    return `Possible payment ${line.suggested_payment_number} · amount and date`;
-  }
-  if (line.suggested_rule_id) {
-    return ruleSuggestion(line);
-  }
-  const top = topDocumentSuggestion(line);
-  return top ? `Possible ${top.document_number} · ${top.confidence}% · ${top.reason}` : "—";
-}
-
-function ruleSuggestion(line: BankImportLine): string {
-  if (!line.suggested_rule_id) {
-    return "—";
-  }
-  const dest = [line.suggested_account_code, line.suggested_account_name]
-    .filter(Boolean)
-    .join(" ");
-  const pattern = line.suggested_rule_pattern ?? "rule";
-  return dest ? `${pattern} → ${dest}` : pattern;
-}
 
 function accountLabel(account: Pick<AccountOption, "code" | "name">): string {
   return `${account.code} ${account.name}`;
@@ -210,6 +122,96 @@ function LineActions({
   );
 }
 
+interface LineActionsContext {
+  canMutate: boolean;
+  matchingDocumentIds: ReadonlySet<string>;
+  onMatch: (line: BankImportLine) => void;
+  onMatchDocument: (launcher: HTMLElement, line: BankImportLine) => void;
+  onSplit: (line: BankImportLine) => void;
+  onApply: (line: BankImportLine) => void;
+  onRecode: (line: BankImportLine) => void;
+}
+
+const LINE_FIELDS: WorkspaceField[] = [
+  { key: "transaction_date", label: "Date", type: "date" },
+  { key: "description", label: "Description", type: "text" },
+  { key: "reference", label: "Reference", type: "text", nullable: true },
+  { key: "amount_zar", label: "Amount", type: "number" },
+];
+
+const lineColumns = [
+  { key: "transaction_date", label: "Date", sortable: true, render: (line: BankImportLine) => formatDate(line.transaction_date) },
+  { key: "description", label: "Description", sortable: true, render: (line: BankImportLine) => line.description },
+  { key: "reference", label: "Reference", sortable: true, render: (line: BankImportLine) => line.reference ?? "—" },
+  {
+    key: "amount_zar", label: "Amount", numeric: true, sortable: true,
+    render: (line: BankImportLine) => formatZarAmount(line.amount_zar),
+  },
+];
+
+function renderLineActions(line: BankImportLine, context: LineActionsContext) {
+  return (
+    <LineActions
+      line={line}
+      canMutate={context.canMutate}
+      matchingDocument={context.matchingDocumentIds.has(line.id)}
+      onMatch={() => context.onMatch(line)}
+      onMatchDocument={(launcher) => context.onMatchDocument(launcher, line)}
+      onSplit={() => context.onSplit(line)}
+      onApply={() => context.onApply(line)}
+      onRecode={() => context.onRecode(line)}
+    />
+  );
+}
+
+const UnmatchedTable = createWorkspaceTable<BankImportLine, LineActionsContext>({
+  id: "unmatched",
+  title: "Unmatched queue",
+  plural: "unmatched lines",
+  singular: "unmatched line",
+  source: { kind: "rows" },
+  defaultSort: "-transaction_date",
+  getRowId: (line) => line.id,
+  getRowLabel: (line) => line.description,
+  searchPlaceholder: "Search description, reference or suggestion",
+  empty: { title: "All lines matched", description: "No unmatched lines for this account." },
+  getValue: bankLineValue,
+  fields: [...LINE_FIELDS, { key: "suggestion", label: "Suggestion", type: "text" }],
+  columns: [
+    ...lineColumns,
+    { key: "suggestion", label: "Suggestion", sortable: true, render: (line) => lineSuggestion(line) },
+    { key: "actions", label: "", render: renderLineActions },
+  ],
+});
+
+const ImportLinesTable = createWorkspaceTable<BankImportLine, LineActionsContext>({
+  id: "lines",
+  title: "Import lines",
+  plural: "import lines",
+  singular: "import line",
+  source: { kind: "rows" },
+  defaultSort: "transaction_date",
+  getRowId: (line) => line.id,
+  getRowLabel: (line) => line.description,
+  searchPlaceholder: "Search description, reference or status",
+  empty: { title: "No lines", description: "This import has no bank lines." },
+  getValue: bankLineValue,
+  fields: [
+    ...LINE_FIELDS,
+    { key: "status", label: "Status", type: "enum", quick: true, allLabel: "All statuses", options: STATUS_KINDS },
+    // Search reads the status as shown (payment, journal and rule names).
+    { key: "status_text", label: "Status detail", type: "text" },
+  ],
+  columns: [
+    ...lineColumns,
+    {
+      key: "status", label: "Status", sortable: true,
+      render: (line) => <Tag type={isLineMatched(line) ? "green" : "gray"}>{lineStatus(line)}</Tag>,
+    },
+    { key: "actions", label: "", render: renderLineActions },
+  ],
+});
+
 export default function BankReconciliationPage() {
   const { user } = useAuth();
   const canMutate = canMutateBooks(user);
@@ -271,11 +273,6 @@ export default function BankReconciliationPage() {
   const unmatchedById = useMemo(
     () => new Map(unmatchedLines.map((line) => [line.id, line])),
     [unmatchedLines],
-  );
-
-  const importLineById = useMemo(
-    () => new Map((selectedImport?.lines ?? []).map((line) => [line.id, line])),
-    [selectedImport],
   );
 
   const rememberImportLines = useCallback((detail: BankImport) => {
@@ -698,26 +695,15 @@ export default function BankReconciliationPage() {
 
   const canMatch = Boolean(matchPaymentId) !== Boolean(matchJournalId);
 
-  const unmatchedRows = unmatchedLines.map((line) => ({
-    id: line.id,
-    transaction_date: formatDate(line.transaction_date),
-    description: line.description,
-    reference: line.reference ?? "—",
-    amount_zar: formatZarAmount(line.amount_zar),
-    suggestion: lineSuggestion(line),
-    actions: "actions",
-  }));
-
-  const lineRows =
-    selectedImport?.lines.map((line) => ({
-      id: line.id,
-      transaction_date: formatDate(line.transaction_date),
-      description: line.description,
-      reference: line.reference ?? "—",
-      amount_zar: formatZarAmount(line.amount_zar),
-      status: lineStatus(line),
-      actions: "actions",
-    })) ?? [];
+  const lineActions: LineActionsContext = {
+    canMutate,
+    matchingDocumentIds,
+    onMatch: openMatchModal,
+    onMatchDocument: confirmMatchDocument,
+    onSplit: openSplitModal,
+    onApply: (line) => void openApplyModal(line),
+    onRecode: (line) => void openRecodeModal(line),
+  };
 
   return (
     <Stack gap={6}>
@@ -823,169 +809,66 @@ export default function BankReconciliationPage() {
         </div>
       ) : null}
 
-      {loading ? (
-        <Stack gap={4}>
-          <PageLoading
-            label="Loading unmatched bank lines…"
-            title="Unmatched queue"
-            description="Lines for the selected recon account that are not yet matched."
-            columns={UNMATCHED_HEADERS.map(({ header }) => header)}
-          />
-          <PageLoading kind="form" label="Loading imports…" fields={["Import"]} />
-          <PageLoading label="Loading import lines…" title="Import lines" columns={LINE_HEADERS.map(({ header }) => header)} />
-        </Stack>
-      ) : (
-        <Stack gap={4}>
-          {canMutate ? (
+      <UnmatchedTable
+        // The whole page reloads on an account switch; a mutation refreshes the rows in place.
+        rows={loading ? undefined : unmatchedLines}
+        loading={loading}
+        context={lineActions}
+        headerActions={
+          canMutate ? (
             <Button
               kind="tertiary"
-              disabled={autoMatching || unmatchedRows.length === 0}
+              size="sm"
+              disabled={loading || autoMatching || unmatchedLines.length === 0}
               onClick={() => void handlePreviewAutoMatch()}
             >
               {autoMatching ? "Checking…" : "Auto-match exact references"}
             </Button>
-          ) : null}
-          {unmatchedRows.length > 0 ? (
-            <DataTable rows={unmatchedRows} headers={[...UNMATCHED_HEADERS]}>
-              {({ rows: tableRows, headers, getTableProps, getHeaderProps, getRowProps }) => (
-                <TableContainer
-                  title="Unmatched queue"
-                  description="Lines for the selected recon account that are not yet matched."
-                >
-                  <Table {...getTableProps()}>
-                    <TableHead>
-                      <TableRow>
-                        {headers.map((header) => (
-                          <TableHeader {...getHeaderProps({ header })} key={header.key}>
-                            {header.header}
-                          </TableHeader>
-                        ))}
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {tableRows.map((row) => {
-                        const line = unmatchedById.get(row.id);
-                        return (
-                          <TableRow {...getRowProps({ row })} key={row.id}>
-                            {row.cells.map((cell) => (
-                              <TableCell key={cell.id}>
-                                {cell.info.header === "actions" && line ? (
-                                  <LineActions
-                                    line={line}
-                                    canMutate={canMutate}
-                                    matchingDocument={matchingDocumentIds.has(line.id)}
-                                    onMatch={() => openMatchModal(line)}
-                                    onMatchDocument={(launcher) => confirmMatchDocument(launcher, line)}
-                                    onSplit={() => openSplitModal(line)}
-                                    onApply={() => void openApplyModal(line)}
-                                    onRecode={() => void openRecodeModal(line)}
-                                  />
-                                ) : (
-                                  cell.value
-                                )}
-                              </TableCell>
-                            ))}
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-              )}
-            </DataTable>
-          ) : (
-            <InlineNotification
-              kind="info"
-              title="Unmatched queue"
-              subtitle="No unmatched lines for this account."
-              hideCloseButton
-              lowContrast
-            />
-          )}
+          ) : null
+        }
+      />
 
-          {filteredImports.length === 0 ? (
-            <InlineNotification
-              kind="info"
-              title="No imports"
-              subtitle="Upload a bank CSV against this account to begin reconciliation."
-              hideCloseButton
-              lowContrast
+      {loading ? (
+        <PageLoading kind="form" label="Loading imports…" fields={["Import"]} />
+      ) : filteredImports.length === 0 ? (
+        <InlineNotification
+          kind="info"
+          title="No imports"
+          subtitle="Upload a bank CSV against this account to begin reconciliation."
+          hideCloseButton
+          lowContrast
+        />
+      ) : (
+        <Select
+          id="import-select"
+          labelText="Import"
+          value={selectedImport?.id ?? ""}
+          onChange={(event) => void handleSelectImport(event.target.value)}
+        >
+          {filteredImports.map((entry) => (
+            <SelectItem
+              key={entry.id}
+              value={entry.id}
+              text={`${entry.filename} (${entry.matched_count}/${entry.line_count} matched)`}
             />
-          ) : (
-            <>
-              <Select
-                id="import-select"
-                labelText="Import"
-                value={selectedImport?.id ?? ""}
-                onChange={(event) => void handleSelectImport(event.target.value)}
-              >
-                {filteredImports.map((entry) => (
-                  <SelectItem
-                    key={entry.id}
-                    value={entry.id}
-                    text={`${entry.filename} (${entry.matched_count}/${entry.line_count} matched)`}
-                  />
-                ))}
-              </Select>
-
-              {selectedImport ? (
-                <DataTable rows={lineRows} headers={[...LINE_HEADERS]}>
-                  {({ rows: tableRows, headers, getTableProps, getHeaderProps, getRowProps }) => (
-                    <TableContainer
-                      title="Import lines"
-                      description={`${selectedImport.filename} — ${selectedImport.account_code} ${selectedImport.account_name}`}
-                    >
-                      <Table {...getTableProps()}>
-                        <TableHead>
-                          <TableRow>
-                            {headers.map((header) => (
-                              <TableHeader {...getHeaderProps({ header })} key={header.key}>
-                                {header.header}
-                              </TableHeader>
-                            ))}
-                          </TableRow>
-                        </TableHead>
-                        <TableBody>
-                          {tableRows.map((row) => {
-                            const line = importLineById.get(row.id);
-                            const isMatched = line ? isLineMatched(line) : false;
-                            return (
-                              <TableRow {...getRowProps({ row })} key={row.id}>
-                                {row.cells.map((cell) => (
-                                  <TableCell key={cell.id}>
-                                    {cell.info.header === "status" && isMatched ? (
-                                      <Tag type="green">{cell.value}</Tag>
-                                    ) : cell.info.header === "status" && !isMatched ? (
-                                      <Tag type="gray">{cell.value}</Tag>
-                                    ) : cell.info.header === "actions" && line ? (
-                                      <LineActions
-                                        line={line}
-                                        canMutate={canMutate}
-                                        matchingDocument={matchingDocumentIds.has(line.id)}
-                                        onMatch={() => openMatchModal(line)}
-                                        onMatchDocument={(launcher) => confirmMatchDocument(launcher, line)}
-                                        onSplit={() => openSplitModal(line)}
-                                        onApply={() => void openApplyModal(line)}
-                                        onRecode={() => void openRecodeModal(line)}
-                                      />
-                                    ) : (
-                                      cell.value
-                                    )}
-                                  </TableCell>
-                                ))}
-                              </TableRow>
-                            );
-                          })}
-                        </TableBody>
-                      </Table>
-                    </TableContainer>
-                  )}
-                </DataTable>
-              ) : null}
-            </>
-          )}
-        </Stack>
+          ))}
+        </Select>
       )}
+
+      {selectedImport || loading ? (
+        <ImportLinesTable
+          rows={loading ? undefined : selectedImport?.lines}
+          loading={loading}
+          context={lineActions}
+          summary={
+            selectedImport ? (
+              <p className="cds--type-helper-text-01">
+                {selectedImport.filename} — {selectedImport.account_code} {selectedImport.account_name}
+              </p>
+            ) : null
+          }
+        />
+      ) : null}
 
       <BankRulesModal
         open={rulesOpen}

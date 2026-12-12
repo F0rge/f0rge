@@ -3,27 +3,19 @@
 import { formatDate } from "@/lib/dates";
 import { currentForWrite, isAccessDenied } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
-import { PageLoading, StaleRows } from "@/components/page-loading";
+import { createWorkspaceTable } from "@/components/record-workspace";
 import { ServerSearchComboBox } from "@/components/server-search-combo-box";
 import {
   Button,
-  DataTable,
   InlineNotification,
   Modal,
-  Pagination,
   Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableHeader,
-  TableRow,
   TextArea,
 } from "@carbon/react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 
 import {
   canMutateBooks,
@@ -32,35 +24,54 @@ import {
   formatZarAmount,
   listCreditNotes,
   listInvoices,
+  type CreditNote,
   type InvoiceListItem,
 } from "@/lib/api";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 
-const TABLE_HEADERS = [
-  { key: "credit_note_number", header: "Number" },
-  { key: "invoice_number", header: "Invoice" },
-  { key: "issue_date", header: "Issue date" },
-  { key: "reason", header: "Reason" },
-  { key: "subtotal_ex_vat", header: "Ex VAT" },
-  { key: "vat_amount", header: "VAT" },
-  { key: "total_inc_vat", header: "Inc VAT" },
-  { key: "actions", header: "" },
-] as const;
-
-type CreditNoteRow = {
-  id: string;
-  invoice_id: string;
-  credit_note_number: string;
-  invoice_number: string;
-  issue_date: string;
-  reason: string;
-  subtotal_ex_vat: string;
-  vat_amount: string;
-  total_inc_vat: string;
-  actions: string;
-};
+const CreditNotesTable = createWorkspaceTable<CreditNote, { download: (note: CreditNote) => void }>({
+  id: "credit-notes",
+  title: "Credit notes",
+  plural: "credit notes",
+  singular: "credit note",
+  source: { kind: "server", resource: "credit-notes" },
+  defaultSort: "-issue_date",
+  getRowId: (note) => note.id,
+  getRowLabel: (note) => note.credit_note_number,
+  searchPlaceholder: "Search by credit note or invoice number",
+  empty: { title: "No credit notes", description: "No credit notes have been issued yet." },
+  fields: [
+    { key: "credit_note_number", label: "Number", type: "text" },
+    { key: "invoice_number", label: "Invoice", type: "text" },
+    { key: "issue_date", label: "Issue date", type: "date" },
+    { key: "reason", label: "Reason", type: "text", nullable: true },
+    { key: "subtotal_ex_vat", label: "Ex VAT", type: "number" },
+    { key: "vat_amount", label: "VAT", type: "number" },
+    { key: "total_inc_vat", label: "Inc VAT", type: "number" },
+    { key: "created_at", label: "Created", type: "date" },
+    { key: "updated_at", label: "Updated", type: "date" },
+  ],
+  columns: [
+    { key: "credit_note_number", label: "Number", sortable: true, render: (note) => note.credit_note_number },
+    { key: "invoice_number", label: "Invoice", sortable: true, render: (note) => note.invoice_number },
+    { key: "issue_date", label: "Issue date", sortable: true, render: (note) => formatDate(note.issue_date) },
+    { key: "reason", label: "Reason", sortable: true, render: (note) => note.reason?.trim() || "—" },
+    { key: "subtotal_ex_vat", label: "Ex VAT", numeric: true, sortable: true, render: (note) => formatZarAmount(note.subtotal_ex_vat) },
+    { key: "vat_amount", label: "VAT", numeric: true, sortable: true, render: (note) => formatZarAmount(note.vat_amount) },
+    { key: "total_inc_vat", label: "Inc VAT", numeric: true, sortable: true, render: (note) => formatZarAmount(note.total_inc_vat) },
+    {
+      key: "actions", label: "Action",
+      render: (note, { download }) => (
+        <Stack gap={3} orientation="horizontal">
+          <Button as={Link} kind="ghost" size="sm" href={`/invoices/${note.invoice_id}`}>View invoice</Button>
+          <Button kind="ghost" size="sm" onClick={() => download(note)}>Download PDF</Button>
+        </Stack>
+      ),
+    },
+  ],
+});
 
 type InvoiceOption = {
   id: string;
@@ -75,29 +86,16 @@ function invoiceToOption(invoice: InvoiceListItem): InvoiceOption {
 }
 
 export default function CreditNotesPage() {
-  const router = useRouter();
   const { user } = useAuth();
+  const router = useRouter();
   const canMutate = canMutateBooks(user);
-  const client = useQueryClient();
+  const [refreshKey, setRefreshKey] = useState(0);
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [invoiceId, setInvoiceId] = useState("");
   const [invoiceQuery, setInvoiceQuery] = useState("");
   const debouncedInvoiceQuery = useDebouncedValue(invoiceQuery);
   const [reason, setReason] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
-
-  const creditNotesQuery = useQuery({
-    queryKey: ["credit-notes", { page, pageSize }],
-    queryFn: () => listCreditNotes({ limit: pageSize, offset: (page - 1) * pageSize }),
-    enabled: Boolean(user),
-    placeholderData: keepPreviousData,
-  });
-  const creditNotes = useMemo(() => creditNotesQuery.data?.items ?? [], [creditNotesQuery.data]);
-  const total = creditNotesQuery.data?.total ?? 0;
-  const loading = creditNotesQuery.isPending;
-
   const optionsQuery = useQuery({
     queryKey: ["credit-notes", "invoice-options", debouncedInvoiceQuery],
     queryFn: async () => {
@@ -112,10 +110,7 @@ export default function CreditNotesPage() {
   });
   const availableInvoices = optionsQuery.data ?? [];
 
-  const { error, setError } = usePageError(
-    creditNotesQuery.error ?? optionsQuery.error,
-    creditNotesQuery.error ? "Failed to load credit notes." : "Failed to load invoices.",
-  );
+  const { error, setError } = usePageError(optionsQuery.error, "Failed to load invoices.");
 
   const formValid = createOpen && canMutate && currentForWrite(optionsQuery) && availableInvoices.some((invoice) => invoice.id === invoiceId);
 
@@ -139,7 +134,8 @@ export default function CreditNotesPage() {
       });
       setCreateOpen(false);
       resetCreateForm();
-      await client.invalidateQueries({ queryKey: ["credit-notes"] });
+      // Reloads the table and, through the "credit-notes" key, the invoice choices.
+      setRefreshKey((key) => key + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to issue credit note.");
     } finally {
@@ -156,24 +152,6 @@ export default function CreditNotesPage() {
     }
   }
 
-
-  const invoiceIdByCreditNoteId = useMemo(
-    () => Object.fromEntries(creditNotes.map((entry) => [entry.id, entry.invoice_id])),
-    [creditNotes],
-  );
-
-  const rows: CreditNoteRow[] = creditNotes.map((entry) => ({
-    id: entry.id,
-    invoice_id: entry.invoice_id,
-    credit_note_number: entry.credit_note_number,
-    invoice_number: entry.invoice_number,
-    issue_date: formatDate(entry.issue_date),
-    reason: entry.reason?.trim() || "—",
-    subtotal_ex_vat: formatZarAmount(entry.subtotal_ex_vat),
-    vat_amount: formatZarAmount(entry.vat_amount),
-    total_inc_vat: formatZarAmount(entry.total_inc_vat),
-    actions: entry.invoice_id,
-  }));
 
   return (
     <Stack gap={6}>
@@ -198,112 +176,11 @@ export default function CreditNotesPage() {
 
       <ErrorNotice error={error} onClose={() => setError(null)} />
 
-      {loading ? (
-        <PageLoading
-          label="Loading credit notes…"
-          title="Credit notes"
-          description="All Firstout credit notes"
-          columns={TABLE_HEADERS.map(({ header }) => header)}
-          pagination
-        />
-      ) : total === 0 ? (
-        <InlineNotification
-          kind="info"
-          title="No credit notes"
-          subtitle="No credit notes have been issued yet."
-          hideCloseButton
-          lowContrast
-        />
-      ) : (
-        <>
-          <StaleRows stale={creditNotesQuery.isPlaceholderData}>
-          <DataTable rows={rows} headers={[...TABLE_HEADERS]}>
-            {({ rows: tableRows, headers, getTableProps, getHeaderProps, getRowProps }) => (
-              <TableContainer title="Credit notes" description="All Firstout credit notes">
-                <Table {...getTableProps()}>
-                  <TableHead>
-                    <TableRow>
-                      {headers.map((header) => (
-                        <TableHeader {...getHeaderProps({ header })} key={header.key}>
-                          {header.header}
-                        </TableHeader>
-                      ))}
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {tableRows.map((row) => {
-                      const invoiceIdForRow = invoiceIdByCreditNoteId[row.id];
-                      const creditNote = creditNotes.find((entry) => entry.id === row.id);
-                      return (
-                        <TableRow
-                          {...getRowProps({ row })}
-                          key={row.id}
-                          onClick={() => {
-                            if (invoiceIdForRow) {
-                              router.push(`/invoices/${invoiceIdForRow}`);
-                            }
-                          }}
-                          style={{ cursor: invoiceIdForRow ? "pointer" : undefined }}
-                        >
-                          {row.cells.map((cell) => {
-                            if (cell.info.header === "actions") {
-                              return (
-                                <TableCell key={cell.id}>
-                                  <Stack gap={3} orientation="horizontal">
-                                    <Button
-                                      kind="ghost"
-                                      size="sm"
-                                      onClick={(event) => {
-                                        event.stopPropagation();
-                                        if (invoiceIdForRow) {
-                                          router.push(`/invoices/${invoiceIdForRow}`);
-                                        }
-                                      }}
-                                    >
-                                      View invoice
-                                    </Button>
-                                    <Button
-                                      kind="ghost"
-                                      size="sm"
-                                      onClick={(event) => {
-                                        event.stopPropagation();
-                                        if (creditNote) {
-                                          void handleDownload(
-                                            creditNote.id,
-                                            creditNote.credit_note_number,
-                                          );
-                                        }
-                                      }}
-                                    >
-                                      Download PDF
-                                    </Button>
-                                  </Stack>
-                                </TableCell>
-                              );
-                            }
-                            return <TableCell key={cell.id}>{cell.value}</TableCell>;
-                          })}
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            )}
-          </DataTable>
-          </StaleRows>
-          <Pagination
-            page={page}
-            pageSize={pageSize}
-            pageSizes={[10, 25, 50]}
-            totalItems={total}
-            onChange={({ page: nextPage, pageSize: nextSize }) => {
-              setPage(nextPage);
-              setPageSize(nextSize);
-            }}
-          />
-        </>
-      )}
+      <CreditNotesTable
+        refreshKey={refreshKey}
+        context={{ download: (note) => void handleDownload(note.id, note.credit_note_number) }}
+        onRowOpen={(note) => router.push(`/invoices/${note.invoice_id}`)}
+      />
 
       <Modal
         open={createOpen}

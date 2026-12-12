@@ -21,7 +21,18 @@ export type WorkspaceResource =
   | "transfers"
   | "picks"
   | "deliveries"
-  | "inbound-orders";
+  | "inbound-orders"
+  | "purchase-orders"
+  | "sales-orders"
+  | "laybys"
+  | "returns"
+  | "credit-notes"
+  | "journals"
+  | "audit-events"
+  | "stock-by-bin"
+  | "sales-history"
+  | "purchase-history"
+  | "supplier-prices";
 export type WorkspaceValue = string | number | boolean | null;
 export type WorkspaceOperator =
   | "eq"

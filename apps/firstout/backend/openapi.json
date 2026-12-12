@@ -949,7 +949,18 @@
                 "transfers",
                 "picks",
                 "deliveries",
-                "inbound-orders"
+                "inbound-orders",
+                "purchase-orders",
+                "sales-orders",
+                "laybys",
+                "returns",
+                "credit-notes",
+                "journals",
+                "audit-events",
+                "stock-by-bin",
+                "sales-history",
+                "purchase-history",
+                "supplier-prices"
               ],
               "type": "string",
               "title": "Resource"
@@ -1021,7 +1032,18 @@
                 "transfers",
                 "picks",
                 "deliveries",
-                "inbound-orders"
+                "inbound-orders",
+                "purchase-orders",
+                "sales-orders",
+                "laybys",
+                "returns",
+                "credit-notes",
+                "journals",
+                "audit-events",
+                "stock-by-bin",
+                "sales-history",
+                "purchase-history",
+                "supplier-prices"
               ],
               "type": "string",
               "title": "Resource"
@@ -1093,7 +1115,18 @@
                 "transfers",
                 "picks",
                 "deliveries",
-                "inbound-orders"
+                "inbound-orders",
+                "purchase-orders",
+                "sales-orders",
+                "laybys",
+                "returns",
+                "credit-notes",
+                "journals",
+                "audit-events",
+                "stock-by-bin",
+                "sales-history",
+                "purchase-history",
+                "supplier-prices"
               ],
               "type": "string",
               "title": "Resource"
@@ -18032,6 +18065,11 @@
       },
       "AuditEventItem": {
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
           "at": {
             "type": "string",
             "format": "date-time",
@@ -18119,6 +18157,7 @@
         },
         "type": "object",
         "required": [
+          "id",
           "at",
           "source",
           "actor",
@@ -30481,6 +30520,11 @@
       },
       "PurchaseHistoryRow": {
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
           "bill_id": {
             "type": "string",
             "format": "uuid",
@@ -30559,6 +30603,7 @@
         },
         "type": "object",
         "required": [
+          "id",
           "bill_id",
           "bill_number",
           "issue_date",
@@ -33024,6 +33069,11 @@
       },
       "SalesHistoryRow": {
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
           "kind": {
             "type": "string",
             "enum": [
@@ -33119,6 +33169,7 @@
         },
         "type": "object",
         "required": [
+          "id",
           "kind",
           "document_id",
           "document_number",
@@ -38214,6 +38265,11 @@
       },
       "StockByBinRow": {
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
           "is_archived": {
             "type": "boolean",
             "title": "Is Archived"
@@ -38256,6 +38312,7 @@
         },
         "type": "object",
         "required": [
+          "id",
           "is_archived",
           "location_id",
           "location_name",
@@ -44150,6 +44207,36 @@
                 },
                 {
                   "$ref": "#/components/schemas/WorkspaceInboundOrderRow"
+                },
+                {
+                  "$ref": "#/components/schemas/SalesOrderListItem"
+                },
+                {
+                  "$ref": "#/components/schemas/LaybyListItem"
+                },
+                {
+                  "$ref": "#/components/schemas/StockReturnListItem"
+                },
+                {
+                  "$ref": "#/components/schemas/CreditNoteResponse"
+                },
+                {
+                  "$ref": "#/components/schemas/JournalListItem"
+                },
+                {
+                  "$ref": "#/components/schemas/AuditEventItem"
+                },
+                {
+                  "$ref": "#/components/schemas/StockByBinRow"
+                },
+                {
+                  "$ref": "#/components/schemas/SalesHistoryRow"
+                },
+                {
+                  "$ref": "#/components/schemas/PurchaseHistoryRow"
+                },
+                {
+                  "$ref": "#/components/schemas/SupplierPriceRow"
                 }
               ]
             },

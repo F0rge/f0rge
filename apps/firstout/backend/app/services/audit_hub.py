@@ -29,8 +29,10 @@ class AuditHubService:
         self.db = db
 
     async def list_events(
-        self, user_id: uuid.UUID, params: PageParams, source: AuditSource | None = None
+        self, user_id: uuid.UUID, params: PageParams | None, source: AuditSource | None = None
     ) -> Page[AuditEventItem]:
+        """The events this user may see, newest first. ``params=None`` returns every one for the
+        record workspace, which searches, sorts and pages them itself (ties keep this order)."""
         actor = func.coalesce(func.nullif(User.display_name, ""), User.email, "system").label(
             "actor"
         )
@@ -158,8 +160,8 @@ class AuditHubService:
         if not queries:
             return Page(items=[], total=0)
         events = union_all(*queries).subquery()
-        query = select(events)
-        if params.q:
+        query = select(events).order_by(events.c.at.desc(), events.c.source, events.c.id)
+        if params is not None and params.q:
             query = query.where(
                 or_(
                     *(
@@ -174,14 +176,14 @@ class AuditHubService:
                     )
                 )
             )
-        total = await self.db.scalar(select(func.count()).select_from(query.subquery()))
-        rows = (
-            await self.db.execute(
-                query.order_by(events.c.at.desc(), events.c.source, events.c.id)
-                .offset(params.offset)
-                .limit(params.limit)
-            )
-        ).mappings()
+        if params is None:
+            rows = (await self.db.execute(query)).mappings().all()
+            total = len(rows)
+        else:
+            total = await self.db.scalar(select(func.count()).select_from(query.subquery()))
+            rows = (
+                await self.db.execute(query.offset(params.offset).limit(params.limit))
+            ).mappings()
         return Page(
             items=[AuditEventItem(**{**row, "at": _as_utc(row["at"])}) for row in rows],
             total=total or 0,

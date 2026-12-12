@@ -85,6 +85,9 @@ class StockReturnsService:
             total=total,
         )
 
+    async def list_by_ids(self, return_ids: list[uuid.UUID]) -> list[StockReturnListItem]:
+        return [self._to_list_item(row) for row in await self.crud.list_by_ids(return_ids)]
+
     async def get(self, return_id: uuid.UUID) -> StockReturnResponse:
         return self._to_response(await self._get_or_404(return_id))
 
