@@ -557,11 +557,11 @@ DOCUMENTS = {
 }
 
 
-async def _every(service) -> list:
+async def _every(service, *viewer: uuid.UUID) -> list:
     """Every page of a list endpoint's service, not just the first hundred."""
     rows: list = []
     while True:
-        page = await service.list(PageParams(limit=100, offset=len(rows)))
+        page = await service.list(PageParams(limit=100, offset=len(rows)), *viewer)
         rows += page.items
         if len(rows) >= page.total:
             return rows
@@ -621,7 +621,7 @@ class Reference:
                 "bills": BillService,
                 **DOCUMENTS,
             }
-            rows = await _every(service[resource](db))
+            rows = await _every(service[resource](db), *([actor] if resource == "journals" else []))
         elif resource == "transfers":
             listed = await TransferService(db).list(actor)
             rows = [WorkspaceTransferRow(**row.model_dump()) for row in listed]

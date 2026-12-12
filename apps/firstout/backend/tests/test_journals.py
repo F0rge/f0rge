@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from tests.conftest import authenticate_as, create_test_staff
+from tests.test_purchase_orders import _relogin_owner
 
 from httpx import AsyncClient
 
@@ -196,3 +197,44 @@ async def test_invoice_still_posts_after_journals(owner_client: AsyncClient) -> 
     assert resp.status_code == 201
     balances = await _account_balances(owner_client)
     assert balances["1200"] == "1150.00"
+
+
+async def test_journals_with_stock_cost_need_cost_access_to_post_or_void(
+    owner_client: AsyncClient,
+) -> None:
+    """A Books role without stock.cost.view cannot reach a journal on Inventory by id, so it
+    cannot post or void one either; other journals work as before."""
+    accounts = await _account_ids(owner_client)
+
+    async def journal(status: str, debit_code: str) -> str:
+        body = _manual_body(accounts, status=status)
+        body["lines"][0]["account_id"] = accounts[debit_code]
+        resp = await owner_client.post("/api/v1/journals", json=body)
+        assert resp.status_code == 201, resp.text
+        return resp.json()["id"]
+
+    stock_draft, stock_posted = await journal("draft", "1300"), await journal("posted", "1300")
+    rent_draft = await journal("draft", "5000")
+    role = await owner_client.post(
+        "/api/v1/roles", json={"name": "Journal clerk", "permissions": ["books.mutate"]}
+    )
+    assert role.status_code == 201, role.text
+    email = "journal-clerk@example.com"
+    await create_test_staff(owner_client, email=email, role=role.json()["slug"])
+
+    owner_client.headers.pop("Authorization", None)
+    assert (await authenticate_as(owner_client, email)).status_code == 200
+    for request in (
+        owner_client.get(f"/api/v1/journals/{stock_draft}"),
+        owner_client.post(f"/api/v1/journals/{stock_draft}/post"),
+        owner_client.post(f"/api/v1/journals/{stock_posted}/void"),
+    ):
+        resp = await request
+        assert (resp.status_code, resp.json()["detail"]) == (404, "Journal not found")
+    assert (await owner_client.post(f"/api/v1/journals/{rent_draft}/post")).status_code == 200
+
+    await _relogin_owner(owner_client)
+    posted = await owner_client.post(f"/api/v1/journals/{stock_draft}/post")
+    voided = await owner_client.post(f"/api/v1/journals/{stock_posted}/void")
+    assert (posted.status_code, posted.json()["status"]) == (200, "posted")
+    assert (voided.status_code, voided.json()["status"]) == (200, "voided")

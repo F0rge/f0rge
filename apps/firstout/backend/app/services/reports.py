@@ -66,6 +66,7 @@ from app.services.abc import (
     check_report_date_range,
     resolve_report_date_range,
 )
+from app.services.journals import journals_visible_to
 from app.services.lead_times import build_sku_lead_times, build_supplier_lead_times
 
 AGED_STOCK_BUCKET_SPECS: tuple[tuple[str, str], ...] = (
@@ -664,6 +665,7 @@ class ReportsService:
         self,
         from_date: datetime.date,
         to_date: datetime.date,
+        viewer_id: uuid.UUID,
         source: Optional[str] = None,
     ) -> JournalReport:
         check_report_date_range(from_date, to_date)
@@ -672,6 +674,7 @@ class ReportsService:
             JournalEntry.status != JournalStatus.DRAFT,
             JournalEntry.entry_date >= from_date,
             JournalEntry.entry_date <= to_date,
+            *await journals_visible_to(self.db, viewer_id),
         ]
         if source is not None:
             filters.append(JournalEntry.source == source)

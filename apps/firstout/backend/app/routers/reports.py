@@ -347,10 +347,10 @@ async def journal_report(
     from_date: datetime.date = Query(..., alias="from"),
     to_date: datetime.date = Query(..., alias="to"),
     source: Optional[str] = Query(default=None),
-    _: uuid.UUID = Depends(get_current_user_id),
+    user_id: uuid.UUID = Depends(get_current_user_id),
     service: ReportsService = Depends(get_reports_service),
 ):
-    return await service.journal_report(from_date, to_date, source)
+    return await service.journal_report(from_date, to_date, user_id, source)
 
 
 @reports_router.get("/journals/csv")
@@ -358,10 +358,10 @@ async def journal_report_csv(
     from_date: datetime.date = Query(..., alias="from"),
     to_date: datetime.date = Query(..., alias="to"),
     source: Optional[str] = Query(default=None),
-    _: uuid.UUID = Depends(get_current_user_id),
+    user_id: uuid.UUID = Depends(get_current_user_id),
     service: ReportsService = Depends(get_reports_service),
 ):
-    report = await service.journal_report(from_date, to_date, source)
+    report = await service.journal_report(from_date, to_date, user_id, source)
     content = build_journals_csv(report)
     filename = f"journals-{from_date.isoformat()}-to-{to_date.isoformat()}.csv"
     return Response(

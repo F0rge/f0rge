@@ -19,10 +19,10 @@ journals_router = APIRouter(prefix="/api/v1/journals", tags=["journals"])
 @journals_router.get("", response_model=Page[JournalListItem])
 async def list_journals(
     params: PageParams = Depends(get_page_params),
-    _: uuid.UUID = Depends(get_current_user_id),
+    user_id: uuid.UUID = Depends(get_current_user_id),
     service: JournalService = Depends(get_journal_service),
 ):
-    return await service.list(params)
+    return await service.list(params, user_id)
 
 
 @journals_router.post("", response_model=JournalResponse, status_code=status.HTTP_201_CREATED)
@@ -37,10 +37,10 @@ async def create_journal(
 @journals_router.get("/{journal_id}", response_model=JournalResponse)
 async def get_journal(
     journal_id: uuid.UUID,
-    _: uuid.UUID = Depends(get_current_user_id),
+    user_id: uuid.UUID = Depends(get_current_user_id),
     service: JournalService = Depends(get_journal_service),
 ):
-    return await service.get(journal_id)
+    return await service.get(journal_id, user_id)
 
 
 @journals_router.post("/{journal_id}/post", response_model=JournalResponse)

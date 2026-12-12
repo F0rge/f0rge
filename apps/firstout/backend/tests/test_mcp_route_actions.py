@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import hashlib
 import json
 import uuid
 from contextlib import asynccontextmanager
+from decimal import Decimal
 from types import SimpleNamespace
 
 import httpx
@@ -19,6 +21,7 @@ from app.crud.mcp_operation import McpOperationCRUD
 from app.database import tenant_session
 from app.mcp_server import ACTIONS_URI, INSTRUCTIONS
 from app.middleware.auth import mcp_actor
+from app.models.journal import JournalDocumentType
 from app.models.mcp_operation import McpOperation
 from app.models.mcp_token import McpToken
 from app.models.membership import Membership
@@ -26,6 +29,13 @@ from app.models.supplier import Supplier
 from app.models.team import Team
 from app.models.user import User
 from app.schemas.transfer import TransferCreate
+from app.services.chart_of_accounts import (
+    CODE_AP,
+    CODE_COGS,
+    CODE_INVENTORY,
+    ChartOfAccountsSeedService,
+    LedgerPostingService,
+)
 from app.services.clerk_api import ClerkAPI
 from app.services.locations import LocationSeedService
 from app.services.mcp_actions import ACTIONS
@@ -339,6 +349,47 @@ async def test_list_transfers_hides_line_cost_without_stock_cost_view(
         assert await costs() == ["40.0000"]
         await mcp.set_role("warehouse")  # No stock.cost.view.
         assert await costs() == [None]
+
+
+async def test_journal_reads_follow_cost_visibility(second_postgres_url, monkeypatch):
+    async with _staff_connection(second_postgres_url, monkeypatch) as mcp:
+        async with mcp.maker() as db:
+            await ChartOfAccountsSeedService(db).seed_if_empty()
+            async with unit_of_work(db):
+                posting = LedgerPostingService(db)
+                for kind, memo, debit, credit in (
+                    (JournalDocumentType.INVOICE, "MCP cost of sales", CODE_COGS, CODE_INVENTORY),
+                    (JournalDocumentType.BILL, "MCP supplier bill", CODE_INVENTORY, CODE_AP),
+                ):
+                    lines = [(debit, Decimal("12.00"), Decimal(0))]
+                    entry = await posting.post(
+                        kind, uuid.uuid4(), memo, lines + [(credit, Decimal(0), Decimal("12.00"))]
+                    )
+                    if kind is JournalDocumentType.INVOICE:
+                        cost_id = str(entry.id)
+        today = datetime.date.today().isoformat()
+
+        async def reads(**hidden):
+            listed = await mcp.call("run_read", action="list_journals", arguments={})
+            window = {"from": today, "to": today}
+            report = await mcp.call("run_read", action="journal_report", arguments=window)
+            one = {"action": "get_journal", "arguments": {"journal_id": cost_id}}
+            await mcp.call("run_read", **one, **hidden)
+            found = await mcp.call("run_read", action="journals_find", arguments={})
+            return (
+                sorted(item["memo"] for item in listed["items"]),
+                sorted(entry["memo"] for entry in report["entries"]),
+                cost_id in {item["id"] for item in found["items"]},
+                len(found["items"]),
+            )
+
+        both = ["MCP cost of sales", "MCP supplier bill"]
+        assert await reads() == (both, both, True, 2)
+        await mcp.set_role("warehouse")  # No stock.cost.view.
+        bill = ["MCP supplier bill"]
+        assert await reads(expected_error="Journal not found") == (bill, bill, False, 1)
+        await mcp.set_role("buyer")  # stock.cost.view without any Books key.
+        assert await reads() == (both, both, True, 2)
 
 
 async def test_route_refusals_are_reported_and_saved_as_failed(second_postgres_url, monkeypatch):

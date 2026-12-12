@@ -37,6 +37,7 @@ from app.models.stocktake import Stocktake
 from app.models.supplier import Supplier
 from app.models.tax_invoice import TaxInvoice
 from app.services.invoices import payment_status_sql
+from app.services.journals import journals_visible_to
 from app.models.transfer import Transfer, TransferLine, TransferStatus
 from app.permissions import TILL_SELL, USERS_MANAGE
 from app.schemas.till import TillPriceRequest, TillSaleLineCreate
@@ -233,7 +234,16 @@ async def _my_access(db: AsyncSession, token: McpToken, args: Arguments) -> dict
 
 
 def _directory(
-    name, tab, description, model, columns, search_columns, *, permissions=(), active_only=True
+    name,
+    tab,
+    description,
+    model,
+    columns,
+    search_columns,
+    *,
+    permissions=(),
+    active_only=True,
+    scope=None,
 ):
     # Columns and search keys come exclusively from this file. No caller-supplied
     # field, ORM class, order expression or permission is accepted.
@@ -241,6 +251,9 @@ def _directory(
         stmt = select(model.id, *columns).where(model.team_id == token.team_id)
         if active_only:
             stmt = stmt.where(model.is_archived.is_(False))
+        if scope is not None:
+            # The same per-viewer rows as the screen's list endpoint.
+            stmt = stmt.where(*await scope(db, token.user_id))
         if args.query is not None:
             stmt = stmt.where(
                 or_(*(column.icontains(args.query, autoescape=True) for column in search_columns))
@@ -250,11 +263,18 @@ def _directory(
     return Action(name, tab, description, FindRecords, permissions, lookup)
 
 
-def _documents(name, tab, description, model, reference, fields):
+def _documents(name, tab, description, model, reference, fields, *, scope=None):
     # These lookups search the declared reference, name or status. Never search free-text
     # notes, addresses or contacts, even when only a document count is returned.
     return _directory(
-        name, tab, description, model, (reference, *fields), (reference,), active_only=False
+        name,
+        tab,
+        description,
+        model,
+        (reference, *fields),
+        (reference,),
+        active_only=False,
+        scope=scope,
     )
 
 
@@ -461,6 +481,7 @@ READ_ACTIONS: tuple[Action, ...] = (
         JournalEntry,
         JournalEntry.journal_number,
         (JournalEntry.entry_date, JournalEntry.status),
+        scope=journals_visible_to,
     ),
     _documents(
         "invoices_find",
