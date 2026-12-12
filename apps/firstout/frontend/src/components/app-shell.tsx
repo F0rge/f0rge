@@ -6,6 +6,7 @@ import {
   HeaderGlobalBar,
   HeaderMenuButton,
   HeaderName,
+  InlineNotification,
   SideNav,
   SideNavItems,
   SideNavLink,
@@ -95,6 +96,8 @@ export function AppShell({ children }: AppShellProps) {
   const isPublic = isPublicAuthPath(pathname);
   const isAdministration = !loading && isAdminPath(pathname);
   const [adminNavExpanded, setAdminNavExpanded] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutFailed, setLogoutFailed] = useState(false);
   const expanded = isAdministration ? adminNavExpanded : workspaceNavExpanded;
 
   function closeNav() {
@@ -137,9 +140,26 @@ export function AppShell({ children }: AppShellProps) {
 
   if (!loading && !user) return null;
 
+  const logoutNotice = logoutFailed && (
+    <InlineNotification
+      kind="error"
+      title="Firstout couldn’t sign you out."
+      subtitle="Try signing out again."
+      onCloseButtonClick={() => setLogoutFailed(false)}
+    />
+  );
+
   async function handleLogout() {
-    await logout();
-    router.push("/clerk-login");
+    if (loggingOut) return;
+    setLoggingOut(true);
+    setLogoutFailed(false);
+    try {
+      await logout();
+    } catch {
+      setLogoutFailed(true);
+    } finally {
+      setLoggingOut(false);
+    }
   }
 
   const shell = (
@@ -200,6 +220,7 @@ export function AppShell({ children }: AppShellProps) {
                 </span>
                 <HeaderGlobalAction
                   aria-label="Log out"
+                  aria-disabled={loggingOut}
                   tooltipAlignment="end"
                   onClick={() => void handleLogout()}
                 >
@@ -250,6 +271,7 @@ export function AppShell({ children }: AppShellProps) {
             </Suspense>
             <main id="main-content" className={`firstout-main ${adminStyles.main}`}>
               <div className={adminStyles.content}>
+                {logoutNotice}
                 <Suspense>
                   <AdminBreadcrumb />
                   <AdminNavigation mobile />
@@ -260,6 +282,7 @@ export function AppShell({ children }: AppShellProps) {
           </div>
         ) : (
           <main id="main-content" className="firstout-main">
+            {logoutNotice}
             <Suspense>
               <AppBreadcrumb />
             </Suspense>

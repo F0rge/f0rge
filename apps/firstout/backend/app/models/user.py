@@ -31,6 +31,8 @@ class User(UUIDPkMixin, TimestampMixin, Base):
         index=True,
     )
     clerk_user_id: Mapped[Optional[str]] = mapped_column(String(255), unique=True, nullable=True)
+    staff_tab_session_id: Mapped[Optional[str]] = mapped_column(String(255))
+    staff_tab_digest: Mapped[Optional[str]] = mapped_column(String(64))
     email: Mapped[str] = mapped_column(CITEXT, unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String, nullable=False)
     display_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)

@@ -9,6 +9,11 @@ from typing import Iterator, Optional
 from fastapi import Depends, Header, HTTPException
 from app.services.clerk import verify_clerk_token
 from app.services.staff_identity import StaffIdentity, staff_identity_ctx, resolve_membership
+from app.services.staff_tab import (
+    STAFF_TAB_HEADER,
+    STAFF_TAB_STATUS_HEADER,
+    StaffTabCredential,
+)
 from app.services.tenant_host import request_tenant_slug, require_matching_host
 from f0rge_db.organisation import tenant_id_ctx, apply_tenant_context
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -112,6 +117,67 @@ async def _enter_staff_context(db: AsyncSession, identity: StaffIdentity) -> uui
     return identity.user_id
 
 
+@dataclass(frozen=True)
+class VerifiedStaffSession:
+    identity: StaffIdentity
+    session_id: str
+    tab_session_id: Optional[str]
+    tab_digest: Optional[str]
+
+
+async def verify_staff_session(
+    request: Request,
+    authorization: Optional[str] = Header(default=None, include_in_schema=False),
+    db: AsyncSession = Depends(get_db),
+) -> VerifiedStaffSession:
+    bearer = _bearer_token(authorization)
+    if not bearer:
+        raise HTTPException(401, "A Clerk sign-in is required")
+    host_slug = request_tenant_slug(request)
+    claims = await verify_clerk_token(bearer)
+    user = await IdentityLookup(db).by_clerk_subject(claims.user_id)
+    if user is None:
+        raise HTTPException(401, "Invalid session")
+    identity = await _staff_identity(db, user, claims.org_id)
+    if claims.org_slug != identity.team_slug:
+        raise HTTPException(403, "Organisation slug mismatch")
+    require_matching_host(host_slug, identity.team_slug)
+    return VerifiedStaffSession(
+        identity, claims.session_id, user.staff_tab_session_id, user.staff_tab_digest
+    )
+
+
+def staff_tab_conflict() -> HTTPException:
+    return HTTPException(
+        409,
+        "Firstout is open in another tab",
+        headers={STAFF_TAB_STATUS_HEADER: "blocked"},
+    )
+
+
+def _staff_tab_credential(request: Request, session: VerifiedStaffSession) -> StaffTabCredential:
+    credential = StaffTabCredential.from_header(
+        session.identity.user_id, session.session_id, request.headers.get(STAFF_TAB_HEADER)
+    )
+    if credential is None:
+        raise HTTPException(428, "Reload Firstout to claim your active tab")
+    return credential
+
+
+def get_staff_tab_credential(
+    request: Request, session: VerifiedStaffSession = Depends(verify_staff_session)
+) -> StaffTabCredential:
+    return _staff_tab_credential(request, session)
+
+
+def require_active_staff_tab(
+    request: Request, session: VerifiedStaffSession = Depends(verify_staff_session)
+) -> None:
+    credential = _staff_tab_credential(request, session)
+    if not credential.matches(session.tab_session_id, session.tab_digest):
+        raise staff_tab_conflict()
+
+
 async def get_current_user_id(
     request: Request,
     authorization: Optional[str] = Header(default=None, include_in_schema=False),
@@ -131,14 +197,9 @@ async def get_current_user_id(
             # The organisation now resolves to another business than the token's.
             raise HTTPException(401, "Invalid session")
         return await _enter_staff_context(db, identity)
-    bearer = _bearer_token(authorization)
-    if not bearer:
-        raise HTTPException(401, "A Clerk sign-in is required")
-    host_slug = request_tenant_slug(request)
-    claims = await verify_clerk_token(bearer)
-    user = await IdentityLookup(db).by_clerk_subject(claims.user_id)
-    identity = await _staff_identity(db, user, claims.org_id)
-    if claims.org_slug != identity.team_slug:
-        raise HTTPException(403, "Organisation slug mismatch")
-    require_matching_host(host_slug, identity.team_slug)
-    return await _enter_staff_context(db, identity)
+    session = await verify_staff_session(request, authorization, db)
+    # The backend deploys before the frontend. A headerless older bundle can
+    # continue only until this account first claims a tab, including after logout.
+    if session.tab_session_id is not None or STAFF_TAB_HEADER in request.headers:
+        require_active_staff_tab(request, session)
+    return await _enter_staff_context(db, session.identity)

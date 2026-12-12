@@ -65,6 +65,17 @@ class ClerkAPI:
                 return items
         raise ExternalServiceError("Clerk result exceeds the supported directory size")
 
+    async def session_active(self, session_id: str) -> bool:
+        session = await self.request("GET", f"/sessions/{quote(session_id, safe='')}", missing=True)
+        return (
+            isinstance(session, dict)
+            and session.get("id") == session_id
+            and session.get("status") == "active"
+        )
+
+    async def revoke_session(self, session_id: str) -> None:
+        await self.request("POST", f"/sessions/{quote(session_id, safe='')}/revoke", missing=True)
+
     async def user(self, subject: str) -> dict:
         return await self.request("GET", "/users/" + quote(subject, safe=""))
 

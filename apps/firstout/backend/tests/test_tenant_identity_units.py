@@ -95,6 +95,7 @@ async def test_signed_clerk_jwt_and_bad_signature(monkeypatch, session_status):
     claims = {
         "iss": settings.clerk_issuer,
         "sub": "user_synthetic",
+        "sid": "sess_synthetic",
         "exp": now + 60,
         "iat": now,
         "nbf": now,
@@ -105,6 +106,10 @@ async def test_signed_clerk_jwt_and_bad_signature(monkeypatch, session_status):
         claims["sts"] = session_status
     identity = await verify_clerk_token(jwt.encode(claims, private, algorithm="RS256"))
     assert identity.org_id == "org_synthetic"
+    assert identity.session_id == "sess_synthetic"
+    without_session = {key: value for key, value in claims.items() if key != "sid"}
+    with pytest.raises(HTTPException, match="Clerk session ID required"):
+        await verify_clerk_token(jwt.encode(without_session, private, algorithm="RS256"))
     claims["azp"] = "https://firstout.app.firstout.co.za"
     assert (
         await verify_clerk_token(jwt.encode(claims, private, algorithm="RS256"))

@@ -1,5 +1,16 @@
+export const staffTabHeader = "X-Firstout-Tab";
+export const staffTabStatusHeader = "X-Firstout-Tab-Status";
+
 type TokenGetter = (options?: { skipCache?: boolean }) => Promise<string | null>;
 let getStaffToken: TokenGetter | null = null;
+type TabAccess = { id: string; onBlocked: () => void };
+let staffTab: TabAccess | null = null;
+
+export function bindStaffTab(id: string, onBlocked: () => void): () => void {
+  const access = { id, onBlocked };
+  staffTab = access;
+  return () => { if (staffTab === access) staffTab = null; };
+}
 const listeners = new Set<() => void>();
 export function subscribeStaffTransport(listener: () => void) {
   listeners.add(listener);
@@ -41,10 +52,17 @@ export async function staffFetch(
   path: string,
   options: RequestInit = {},
 ): Promise<Response> {
-  const send = (token: string | null) => {
+  const access = staffTab;
+  const send = async (token: string | null) => {
     const headers = new Headers(options.headers);
     if (token) headers.set("Authorization", `Bearer ${token}`);
-    return fetch(path, { ...options, credentials: "include", headers });
+    if (access && !headers.has(staffTabHeader)) headers.set(staffTabHeader, access.id);
+    const response = await fetch(path, { ...options, credentials: "include", headers });
+    if (access && staffTab === access && headers.get(staffTabHeader) === access.id &&
+        response.status === 409 && response.headers.get(staffTabStatusHeader) === "blocked") {
+      access.onBlocked();
+    }
+    return response;
   };
   const token = getStaffToken ? await getStaffToken() : null;
   const response = await send(token);

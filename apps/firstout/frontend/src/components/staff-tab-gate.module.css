@@ -1,0 +1,57 @@
+.gate {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-rows: 3rem 1fr;
+  background: var(--cds-background, #f4f4f4);
+  color: var(--cds-text-primary, #161616);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03, 0.5rem);
+  padding-inline: var(--cds-spacing-05, 1rem);
+  background: #161616;
+  color: #f4f4f4;
+}
+
+.content {
+  display: grid;
+  place-items: center;
+  padding: var(--cds-spacing-05, 1rem);
+}
+
+.panel:global(.cds--tile) {
+  display: grid;
+  gap: var(--cds-spacing-05, 1rem);
+  width: min(100%, 30rem);
+  padding: var(--cds-spacing-06, 1.5rem);
+  border-top: 3px solid var(--cds-border-interactive, #0f62fe);
+}
+
+.icon {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  background: var(--cds-layer-accent-01, #e0e0e0);
+  color: var(--cds-icon-primary, #161616);
+}
+
+.message {
+  color: var(--cds-text-secondary, #525252);
+}
+
+.panel :global(.cds--inline-notification) {
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+}
+
+.panel :global(.cds--btn) {
+  justify-self: start;
+}
+
+.workspace:not([hidden]) {
+  display: contents;
+}

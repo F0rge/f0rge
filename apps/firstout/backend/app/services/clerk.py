@@ -17,6 +17,7 @@ class ClerkSession:
     org_id: str = ""
     org_slug: str = ""
     org_role: str = ""
+    session_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,7 @@ class ClerkIdentity:
     org_id: str
     org_slug: str
     org_role: str
+    session_id: str
 
 
 @lru_cache(maxsize=4)
@@ -78,11 +80,18 @@ async def verify_clerk_session(
             or (canonical_tenant_origin is not None and authorized_party == canonical_tenant_origin)
         ):
             raise ValueError("Unauthorized party")
-        return ClerkSession(claims["sub"], org_id or "", slug or "", role)
+        session_id = claims.get("sid") or ""
+        if not isinstance(session_id, str) or len(session_id) > 255:
+            raise ValueError("Invalid session ID")
+        return ClerkSession(claims["sub"], org_id or "", slug or "", role, session_id)
     except (jwt.PyJWTError, ValueError, TypeError, KeyError) as exc:
         raise HTTPException(401, "Invalid Clerk session") from exc
 
 
 async def verify_clerk_token(token: str) -> ClerkIdentity:
     session = await verify_clerk_session(token, require_org=True)
-    return ClerkIdentity(session.user_id, session.org_id, session.org_slug, session.org_role)
+    if not session.session_id:
+        raise HTTPException(401, "Clerk session ID required")
+    return ClerkIdentity(
+        session.user_id, session.org_id, session.org_slug, session.org_role, session.session_id
+    )
