@@ -3,13 +3,17 @@
 import Image from "next/image";
 import { Button, cn } from "@f0rge/ui";
 import { Box, ChevronLeft, ChevronRight, Maximize, X } from "lucide-react";
-import { useEffect, useRef, useState, type TouchEvent } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref, type TouchEvent } from "react";
 import { FilmTiles, ProductFilm } from "../product-film";
 import type { Film } from "../product-films";
 import type { Entry, Room } from "./room-data";
 import { RoomDialog } from "./room-dialog";
 
+export type RoomLauncher = { open: (button: HTMLButtonElement) => void };
+
 type GalleryProps = {
+  ref?: Ref<RoomLauncher>;
+  children?: ReactNode;
   title: string;
   room?: { entry: Entry; listings: Room["listings"] };
   film?: Film;
@@ -18,7 +22,7 @@ type GalleryProps = {
   select: (index: number) => void;
 };
 
-export function RoomGallery({ title, room, film, images, index: photo, select }: GalleryProps) {
+export function RoomGallery({ ref, children, title, room, film, images, index: photo, select }: GalleryProps) {
   const entry = room?.entry;
   const [exploring, setExploring] = useState(false);
   const [enlarged, setEnlarged] = useState(false);
@@ -29,6 +33,13 @@ export function RoomGallery({ title, room, film, images, index: photo, select }:
   const index = ribbon ? 3 : photo;
   const thumbnails = useRef<HTMLDivElement>(null);
   const launcher = useRef<HTMLButtonElement>(null);
+  function open(button: HTMLButtonElement) {
+    if (!entry) return;
+    launcher.current = button;
+    window.history.pushState({ room: entry.id }, "", "#lounge");
+    setExploring(true);
+  }
+  useImperativeHandle(ref, () => ({ open }));
   useEffect(() => {
     if (!entry) return;
     // Back and Forward should follow the same path as the visible controls.
@@ -124,11 +135,7 @@ export function RoomGallery({ title, room, film, images, index: photo, select }:
               "absolute left-3 h-11 gap-1.5 rounded-full bg-[#fffcf6]/95 px-3 text-[13px] font-semibold tracking-tight text-[#1b1916] shadow-lg backdrop-blur-lg hover:bg-white lg:left-4 lg:h-12 lg:gap-2.5 lg:px-5 lg:text-[15px]",
               ribbon ? "top-2.5" : "bottom-3 lg:bottom-4",
             )}
-            ref={launcher}
-            onClick={() => {
-              window.history.pushState({ room: entry.id }, "", "#lounge");
-              setExploring(true);
-            }}
+            onClick={(event) => open(event.currentTarget)}
           >
             <Box className="size-5" strokeWidth={1.6} aria-hidden="true" />
             Explore {entry.name} in 3D
@@ -190,6 +197,7 @@ export function RoomGallery({ title, room, film, images, index: photo, select }:
           </Button>
         ))}
       </div>
+      {children}
       {entry?.notice && <p className="mt-2 text-sm text-muted-foreground">{entry.notice}</p>}
       <dialog
         ref={photos}
