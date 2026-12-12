@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import datetime
+import uuid
 from decimal import Decimal
+from typing import Optional
 
 from pydantic import BaseModel
 
@@ -37,3 +39,62 @@ class HomeSummaryResponse(BaseModel):
     open_returns_count: int
     needs_attention: list[HomeAttentionItem]
     recent_movements: list[HomeRecentMovement]
+
+
+class HomePerformanceMetrics(BaseModel):
+    net_sales_zar: Decimal
+    orders: int
+    average_order_zar: Optional[Decimal]
+    gross_margin_percent: Optional[Decimal]
+
+
+class HomePerformanceDay(HomePerformanceMetrics):
+    date: datetime.date
+
+
+class HomePerformancePeriod(BaseModel):
+    totals: HomePerformanceMetrics
+    daily: list[HomePerformanceDay]
+
+
+class HomePerformanceLocation(BaseModel):
+    location_id: Optional[uuid.UUID]
+    name: str
+    net_sales_zar: Decimal
+    previous_net_sales_zar: Decimal
+    orders: int
+
+
+class HomePerformanceCategoryLocation(BaseModel):
+    location_id: Optional[uuid.UUID]
+    sales_zar: Decimal
+
+
+class HomePerformanceCategory(BaseModel):
+    name: str
+    sales_zar: Decimal
+    locations: list[HomePerformanceCategoryLocation]
+
+
+class HomeLowStockItem(BaseModel):
+    sku_id: uuid.UUID
+    our_ref: str
+    name: str
+    on_hand: QuantityTotal
+    location_name: Optional[str]
+    photo_version: Optional[str]
+
+
+class HomeLowStockResponse(BaseModel):
+    low_stock_count: int
+    low_stock: list[HomeLowStockItem]
+
+
+class HomePerformanceResponse(BaseModel):
+    current: HomePerformancePeriod
+    previous: HomePerformancePeriod
+    locations: list[HomePerformanceLocation]
+    categories: list[HomePerformanceCategory]
+    low_stock_count: int
+    low_stock: list[HomeLowStockItem]
+    can_view_margin: bool

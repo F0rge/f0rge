@@ -4678,6 +4678,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/home/performance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home Performance
+         * @description Compare complete shop days, excluding VAT. Orders count invoices only.
+         *
+         *     Branch comes from the linked sales order or layby. For online sales this
+         *     can be the fulfilment location. Direct till and manual invoices without
+         *     those links are unassigned, as are conflicting or inactive locations.
+         */
+        get: operations["home_performance_api_v1_home_performance_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/home/low-stock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home Low Stock
+         * @description List ten low-stock products at a time, starting at the zero-based offset.
+         */
+        get: operations["home_low_stock_api_v1_home_low_stock_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -7612,6 +7656,108 @@ export interface components {
             status: string;
             /** Href */
             href: string;
+        };
+        /** HomeLowStockItem */
+        HomeLowStockItem: {
+            /**
+             * Sku Id
+             * Format: uuid
+             */
+            sku_id: string;
+            /** Our Ref */
+            our_ref: string;
+            /** Name */
+            name: string;
+            /** On Hand */
+            on_hand: number;
+            /** Location Name */
+            location_name: string | null;
+            /** Photo Version */
+            photo_version: string | null;
+        };
+        /** HomeLowStockResponse */
+        HomeLowStockResponse: {
+            /** Low Stock Count */
+            low_stock_count: number;
+            /** Low Stock */
+            low_stock: components["schemas"]["HomeLowStockItem"][];
+        };
+        /** HomePerformanceCategory */
+        HomePerformanceCategory: {
+            /** Name */
+            name: string;
+            /** Sales Zar */
+            sales_zar: string;
+            /** Locations */
+            locations: components["schemas"]["HomePerformanceCategoryLocation"][];
+        };
+        /** HomePerformanceCategoryLocation */
+        HomePerformanceCategoryLocation: {
+            /** Location Id */
+            location_id: string | null;
+            /** Sales Zar */
+            sales_zar: string;
+        };
+        /** HomePerformanceDay */
+        HomePerformanceDay: {
+            /** Net Sales Zar */
+            net_sales_zar: string;
+            /** Orders */
+            orders: number;
+            /** Average Order Zar */
+            average_order_zar: string | null;
+            /** Gross Margin Percent */
+            gross_margin_percent: string | null;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+        };
+        /** HomePerformanceLocation */
+        HomePerformanceLocation: {
+            /** Location Id */
+            location_id: string | null;
+            /** Name */
+            name: string;
+            /** Net Sales Zar */
+            net_sales_zar: string;
+            /** Previous Net Sales Zar */
+            previous_net_sales_zar: string;
+            /** Orders */
+            orders: number;
+        };
+        /** HomePerformanceMetrics */
+        HomePerformanceMetrics: {
+            /** Net Sales Zar */
+            net_sales_zar: string;
+            /** Orders */
+            orders: number;
+            /** Average Order Zar */
+            average_order_zar: string | null;
+            /** Gross Margin Percent */
+            gross_margin_percent: string | null;
+        };
+        /** HomePerformancePeriod */
+        HomePerformancePeriod: {
+            totals: components["schemas"]["HomePerformanceMetrics"];
+            /** Daily */
+            daily: components["schemas"]["HomePerformanceDay"][];
+        };
+        /** HomePerformanceResponse */
+        HomePerformanceResponse: {
+            current: components["schemas"]["HomePerformancePeriod"];
+            previous: components["schemas"]["HomePerformancePeriod"];
+            /** Locations */
+            locations: components["schemas"]["HomePerformanceLocation"][];
+            /** Categories */
+            categories: components["schemas"]["HomePerformanceCategory"][];
+            /** Low Stock Count */
+            low_stock_count: number;
+            /** Low Stock */
+            low_stock: components["schemas"]["HomeLowStockItem"][];
+            /** Can View Margin */
+            can_view_margin: boolean;
         };
         /** HomeRecentMovement */
         HomeRecentMovement: {
@@ -25410,6 +25556,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HomeSummaryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    home_performance_api_v1_home_performance_get: {
+        parameters: {
+            query?: {
+                days?: "7" | "30";
+                location_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomePerformanceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    home_low_stock_api_v1_home_low_stock_get: {
+        parameters: {
+            query?: {
+                location_id?: string | null;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeLowStockResponse"];
                 };
             };
             /** @description Validation Error */

@@ -36,6 +36,7 @@ from app.services.customers_crm import CustomersCrmService
 from app.services.accounts import AccountService
 from app.services.cost_audit import CostAuditService
 from app.services.home import HomeService
+from app.services.home_performance import HomePerformanceService
 from app.services.inventory import InventoryService
 from app.services.invoices import InvoiceService
 from app.services.repeating_invoices import RepeatingInvoiceService
@@ -144,6 +145,10 @@ def get_inventory_service(db: AsyncSession = Depends(get_db)) -> InventoryServic
 
 def get_home_service(db: AsyncSession = Depends(get_db)) -> HomeService:
     return HomeService(db)
+
+
+def get_home_performance_service(db: AsyncSession = Depends(get_db)) -> HomePerformanceService:
+    return HomePerformanceService(db)
 
 
 def get_search_service(db: AsyncSession = Depends(get_db)) -> SearchService:
@@ -339,6 +344,7 @@ require_transfer_receive = _require(STOCK_TRANSFER, TILL_SELL)
 require_books_mutate = _require(BOOKS_MUTATE)
 require_customers_mutate = _require(SALES_CUSTOMERS)
 require_customers_patch = _require(SALES_CUSTOMERS, USERS_MANAGE, PO_RAISE)
+require_home_performance = _require(BOOKS_MUTATE, CATALOGUE_MUTATE, PO_RAISE)
 require_cost_audit_view = _require(STOCK_COST_VIEW)
 require_picks_mutate = _require(STOCK_TRANSFER, TILL_SELL, SALES_DELIVERIES)
 # Commission amounts are pay information: books or staff managers only.

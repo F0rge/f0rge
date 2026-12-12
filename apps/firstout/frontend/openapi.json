@@ -16268,6 +16268,134 @@
         }
       }
     },
+    "/api/v1/home/performance": {
+      "get": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Home Performance",
+        "description": "Compare complete shop days, excluding VAT. Orders count invoices only.\n\nBranch comes from the linked sales order or layby. For online sales this\ncan be the fulfilment location. Direct till and manual invoices without\nthose links are unassigned, as are conflicting or inactive locations.",
+        "operationId": "home_performance_api_v1_home_performance_get",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "7",
+                "30"
+              ],
+              "type": "string",
+              "default": "7",
+              "title": "Days"
+            }
+          },
+          {
+            "name": "location_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Location Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePerformanceResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/home/low-stock": {
+      "get": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Home Low Stock",
+        "description": "List ten low-stock products at a time, starting at the zero-based offset.",
+        "operationId": "home_low_stock_api_v1_home_low_stock_get",
+        "parameters": [
+          {
+            "name": "location_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Location Id"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeLowStockResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings": {
       "get": {
         "tags": [
@@ -24416,6 +24544,343 @@
           "href"
         ],
         "title": "HomeAttentionItem"
+      },
+      "HomeLowStockItem": {
+        "properties": {
+          "sku_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Sku Id"
+          },
+          "our_ref": {
+            "type": "string",
+            "title": "Our Ref"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "on_hand": {
+            "type": "number",
+            "title": "On Hand"
+          },
+          "location_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Name"
+          },
+          "photo_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sku_id",
+          "our_ref",
+          "name",
+          "on_hand",
+          "location_name",
+          "photo_version"
+        ],
+        "title": "HomeLowStockItem"
+      },
+      "HomeLowStockResponse": {
+        "properties": {
+          "low_stock_count": {
+            "type": "integer",
+            "title": "Low Stock Count"
+          },
+          "low_stock": {
+            "items": {
+              "$ref": "#/components/schemas/HomeLowStockItem"
+            },
+            "type": "array",
+            "title": "Low Stock"
+          }
+        },
+        "type": "object",
+        "required": [
+          "low_stock_count",
+          "low_stock"
+        ],
+        "title": "HomeLowStockResponse"
+      },
+      "HomePerformanceCategory": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "sales_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Sales Zar"
+          },
+          "locations": {
+            "items": {
+              "$ref": "#/components/schemas/HomePerformanceCategoryLocation"
+            },
+            "type": "array",
+            "title": "Locations"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "sales_zar",
+          "locations"
+        ],
+        "title": "HomePerformanceCategory"
+      },
+      "HomePerformanceCategoryLocation": {
+        "properties": {
+          "location_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Id"
+          },
+          "sales_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Sales Zar"
+          }
+        },
+        "type": "object",
+        "required": [
+          "location_id",
+          "sales_zar"
+        ],
+        "title": "HomePerformanceCategoryLocation"
+      },
+      "HomePerformanceDay": {
+        "properties": {
+          "net_sales_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Net Sales Zar"
+          },
+          "orders": {
+            "type": "integer",
+            "title": "Orders"
+          },
+          "average_order_zar": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Order Zar"
+          },
+          "gross_margin_percent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross Margin Percent"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "net_sales_zar",
+          "orders",
+          "average_order_zar",
+          "gross_margin_percent",
+          "date"
+        ],
+        "title": "HomePerformanceDay"
+      },
+      "HomePerformanceLocation": {
+        "properties": {
+          "location_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "net_sales_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Net Sales Zar"
+          },
+          "previous_net_sales_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Previous Net Sales Zar"
+          },
+          "orders": {
+            "type": "integer",
+            "title": "Orders"
+          }
+        },
+        "type": "object",
+        "required": [
+          "location_id",
+          "name",
+          "net_sales_zar",
+          "previous_net_sales_zar",
+          "orders"
+        ],
+        "title": "HomePerformanceLocation"
+      },
+      "HomePerformanceMetrics": {
+        "properties": {
+          "net_sales_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Net Sales Zar"
+          },
+          "orders": {
+            "type": "integer",
+            "title": "Orders"
+          },
+          "average_order_zar": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Order Zar"
+          },
+          "gross_margin_percent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross Margin Percent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "net_sales_zar",
+          "orders",
+          "average_order_zar",
+          "gross_margin_percent"
+        ],
+        "title": "HomePerformanceMetrics"
+      },
+      "HomePerformancePeriod": {
+        "properties": {
+          "totals": {
+            "$ref": "#/components/schemas/HomePerformanceMetrics"
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/HomePerformanceDay"
+            },
+            "type": "array",
+            "title": "Daily"
+          }
+        },
+        "type": "object",
+        "required": [
+          "totals",
+          "daily"
+        ],
+        "title": "HomePerformancePeriod"
+      },
+      "HomePerformanceResponse": {
+        "properties": {
+          "current": {
+            "$ref": "#/components/schemas/HomePerformancePeriod"
+          },
+          "previous": {
+            "$ref": "#/components/schemas/HomePerformancePeriod"
+          },
+          "locations": {
+            "items": {
+              "$ref": "#/components/schemas/HomePerformanceLocation"
+            },
+            "type": "array",
+            "title": "Locations"
+          },
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/HomePerformanceCategory"
+            },
+            "type": "array",
+            "title": "Categories"
+          },
+          "low_stock_count": {
+            "type": "integer",
+            "title": "Low Stock Count"
+          },
+          "low_stock": {
+            "items": {
+              "$ref": "#/components/schemas/HomeLowStockItem"
+            },
+            "type": "array",
+            "title": "Low Stock"
+          },
+          "can_view_margin": {
+            "type": "boolean",
+            "title": "Can View Margin"
+          }
+        },
+        "type": "object",
+        "required": [
+          "current",
+          "previous",
+          "locations",
+          "categories",
+          "low_stock_count",
+          "low_stock",
+          "can_view_margin"
+        ],
+        "title": "HomePerformanceResponse"
       },
       "HomeRecentMovement": {
         "properties": {

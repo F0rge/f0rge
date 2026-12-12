@@ -2488,6 +2488,20 @@ export function getHomeSummary(): Promise<HomeSummary> {
   return apiFetch<HomeSummary>("/home");
 }
 
+export type HomePerformance = Schema["HomePerformanceResponse"];
+
+export function getHomePerformance(days: 7 | 30, locationId: string, signal?: AbortSignal): Promise<HomePerformance> {
+  const params = new URLSearchParams({ days: String(days) });
+  if (locationId) params.set("location_id", locationId);
+  return apiFetch<HomePerformance>(`/home/performance?${params}`, { signal });
+}
+
+export function getHomeLowStock(locationId: string, offset: number, signal?: AbortSignal) {
+  const params = new URLSearchParams({ offset: String(offset) });
+  if (locationId) params.set("location_id", locationId);
+  return apiFetch<Schema["HomeLowStockResponse"]>(`/home/low-stock?${params}`, { signal });
+}
+
 export function searchAll(q: string, signal?: AbortSignal): Promise<SearchResponse> {
   return apiFetch<SearchResponse>(`/search?q=${encodeURIComponent(q)}`, { signal });
 }

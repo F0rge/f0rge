@@ -172,6 +172,8 @@ class HomeService:
                 LocationStock.sku_id,
                 func.sum(LocationStock.on_hand).label("total_on_hand"),
             )
+            # Match the positive location balances shown in Stock on hand.
+            .where(LocationStock.on_hand > 0)
             .group_by(LocationStock.sku_id)
             .subquery()
         )
