@@ -89,6 +89,17 @@ describe("screens with data from an earlier visit", () => {
     expect(html()).toContain(text);
   });
 
+  it("lists purchase orders with one status tag and quiet second lines", () => {
+    const html = paint(PurchaseOrdersPage, [[["purchase-orders", "list", { ...firstPage, status: "all", needsSkus: false, q: "" }], list(
+      { ...order, id: "2", po_number: "PO-2", is_archive: true, supplier_ref: "R-9", needs_sku_count: 2 },
+      { ...order, needs_sku_count: 3 },
+    )]]);
+    expect(html).toContain('Imported<span class="firstout-sr-only"> history</span> · Ref R-9');
+    expect(html).toContain("3 need SKUs");
+    expect(html).not.toContain("2 need SKUs");
+    expect(html).not.toMatch(/cds--tag[^>]*>Imported history/);
+  });
+
   it("does not take a payment on an invoice balance that is still being refreshed", () => {
     const html = paint(InvoiceDetailPage, [[["invoices", "detail", "1"], { invoice }]]);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Record payment in/);

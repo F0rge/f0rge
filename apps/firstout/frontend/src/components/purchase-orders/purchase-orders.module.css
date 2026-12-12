@@ -79,6 +79,15 @@
 .poLink:hover {
   text-decoration: underline;
 }
+/* As Carbon does for links in data tables: link-primary drops below 4.5:1 on hovered and selected rows. */
+.orderTable tr:hover .poLink,
+.orderTable :global(.cds--data-table--selected) .poLink {
+  color: var(--cds-link-secondary);
+}
+/* The g10 grey tag matches the selected row background; lift it so the pill stays visible. */
+.orderTable :global(.cds--data-table--selected) .statusTag:global(.cds--tag--gray) {
+  background: var(--cds-layer-01);
+}
 .poLink:focus-visible {
   outline: 2px solid var(--cds-focus);
   outline-offset: 2px;
@@ -156,6 +165,10 @@
   padding: var(--cds-spacing-07, 2rem);
 }
 @media (max-width: 1200px) {
+  /* The panel stacks below and narrow tables scroll anyway: keep supplier names readable. */
+  .orderTable .truncate {
+    min-width: 10rem;
+  }
   .layout {
     grid-template-columns: minmax(0, 1fr);
   }
