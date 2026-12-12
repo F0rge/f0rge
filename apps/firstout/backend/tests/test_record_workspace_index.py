@@ -446,6 +446,7 @@ async def seed(db: AsyncSession) -> None:
         [
             Payment(
                 payment_number=f"PAY-IDX-{i:02}",
+                bank_account_code=cycle([None, "1100", "1110", "1120"], i),
                 direction=cycle(list(PaymentDirection), i),
                 invoice_id=invoices[i].id if i % 2 == 0 else None,
                 # Odd bills include an imported one, shown by its supplier's number.

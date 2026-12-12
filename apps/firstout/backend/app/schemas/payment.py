@@ -20,6 +20,7 @@ class PaymentCreate(BaseModel):
     direction: Literal["in", "out"]
     invoice_id: Optional[uuid.UUID] = None
     bill_id: Optional[uuid.UUID] = None
+    bank_account_id: Optional[uuid.UUID] = None
     amount: Decimal
     currency: str = Field(min_length=3, max_length=8)
     fx_to_zar: Optional[Decimal] = None
@@ -80,6 +81,7 @@ class PaymentResponse(BaseModel):
     paid_on: datetime.date
     tender: Optional[Literal["cash", "card", "deposit", "eft", "other"]] = None
     reference: Optional[str] = None
+    bank_account_code: Optional[str] = None
     party_name: Optional[str] = None
     document_number: Optional[str] = None
     is_reconciled: bool = False

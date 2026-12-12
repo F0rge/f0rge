@@ -56,6 +56,7 @@ class Payment(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
         nullable=True,
         index=True,
     )
+    bank_account_code: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     currency: Mapped[str] = mapped_column(String(8), nullable=False)
     fx_to_zar: Mapped[Decimal] = mapped_column(Numeric(14, 6), nullable=False, default=1)

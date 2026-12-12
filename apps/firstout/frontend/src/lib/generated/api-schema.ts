@@ -9949,6 +9949,8 @@ export interface components {
             invoice_id?: string | null;
             /** Bill Id */
             bill_id?: string | null;
+            /** Bank Account Id */
+            bank_account_id?: string | null;
             /** Amount */
             amount: number | string;
             /** Currency */
@@ -10035,6 +10037,8 @@ export interface components {
             tender: ("cash" | "card" | "deposit" | "eft" | "other") | null;
             /** Reference */
             reference: string | null;
+            /** Bank Account Code */
+            bank_account_code: string | null;
             /** Party Name */
             party_name: string | null;
             /** Document Number */

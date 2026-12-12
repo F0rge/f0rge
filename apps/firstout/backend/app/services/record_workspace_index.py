@@ -400,7 +400,7 @@ INDEXES: dict[str, LightIndex] = {
         _columns(
             Payment,
             *("payment_number", "tender", "reference", "currency", "amount", "amount_zar"),
-            *("fx_gain_loss_zar", "paid_on", "is_reconciled"),
+            *("fx_gain_loss_zar", "paid_on", "is_reconciled", "bank_account_code"),
             direction=type_coerce(Payment.direction, String),
             party_name=func.coalesce(Customer.name, Supplier.name),
             # An imported bill shows its supplier's own number (bill_display_number).

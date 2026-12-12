@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.shop_dates import shop_today
+from app.crud.account import AccountCRUD
 from app.crud.bill import BillCRUD
 from app.crud.journal import JournalCRUD
 from app.crud.payment import PaymentCRUD
@@ -96,7 +97,16 @@ class PaymentService:
         self, data: PaymentCreate, user_id: Optional[uuid.UUID] = None
     ) -> PaymentResponse:
         async with unit_of_work(self.db):
-            payment = await self.stage_payment(data, user_id)
+            bank_account_code = CODE_BANK
+            if data.bank_account_id is not None:
+                accounts = await AccountCRUD(self.db).lock_posting_accounts_by_id(
+                    {data.bank_account_id}
+                )
+                account = accounts.get(data.bank_account_id)
+                if account is None or not account.is_bank or account.is_archived:
+                    raise ValidationError("Choose an active bank or cash account.")
+                bank_account_code = account.code
+            payment = await self.stage_payment(data, user_id, bank_account_code=bank_account_code)
 
         # Preserve the database's decimal scale in the payment response.
         await self.crud.refresh(payment)
@@ -134,6 +144,7 @@ class PaymentService:
         """Validate and flush a payment in without committing, so a caller can make it
         part of a larger transaction (an invoice issued already paid)."""
         payment, invoice = await self._prepare_payment_in(data)
+        payment.bank_account_code = bank_account_code
         amount = payment.amount
         payment.payment_number = await self.crud.get_next_payment_number()
         await self.crud.add_and_flush(payment)
@@ -295,6 +306,7 @@ class PaymentService:
             payment_number="",
             direction=PaymentDirection.OUT,
             bill_id=bill.id,
+            bank_account_code=bank_account_code,
             amount=amount,
             currency=currency,
             fx_to_zar=fx_to_zar,
@@ -499,6 +511,7 @@ class PaymentService:
             paid_on=payment.paid_on,
             tender=payment.tender,
             reference=payment.reference,
+            bank_account_code=payment.bank_account_code,
             party_name=party_name,
             document_number=document_number,
             is_reconciled=payment.is_reconciled,

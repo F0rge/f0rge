@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_revision": "089_merge_record_workspaces",
-  "target_revision": "145_bill_line_account_vat",
+  "target_revision": "150_payment_bank_account",
   "revisions": {
     "001_stub": {
       "sha256": "7483762ff30abeded02a2990580a74d21fba5f27f1707d410dd33da803858925",
@@ -537,6 +537,10 @@
     },
     "145_bill_line_account_vat": {
       "sha256": "ad4af4a7c22cb1f1c514a2201f359286e625612229365264005a9f1f306a6ad0",
+      "automatic": true
+    },
+    "150_payment_bank_account": {
+      "sha256": "26beb608d5ce948c6fa75efeaac233433e865b38a07672bd6abf590cc571889a",
       "automatic": true
     }
   }

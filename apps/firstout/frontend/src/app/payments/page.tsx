@@ -35,6 +35,7 @@ import {
   formatFxGainLoss,
   formatZarAmount,
   getPaymentSummary,
+  listAccountOptions,
   listOpenPaymentDocuments,
   voidPayment,
   type Payment,
@@ -88,6 +89,7 @@ const adapter = {
     { key: "amount_zar", label: "ZAR", numeric: true, sortable: true, render: (item) => formatZarAmount(item.amount_zar) },
     { key: "fx_gain_loss_zar", label: "FX gain/loss", numeric: true, render: (item) => formatFxGainLoss(item.fx_gain_loss_zar) },
     { key: "paid_on", label: "Paid on", sortable: true, render: (item) => formatDate(item.paid_on) },
+    { key: "bank_account_code", label: "Bank account", render: (item) => item.bank_account_code ?? "—" },
     { key: "tender", label: "Method", render: (item) => paymentMethodLabel(item.tender) },
     { key: "reference", label: "Reference", render: (item) => item.reference ?? "—" },
     { key: "is_reconciled", label: "Reconciled", render: (item) => <PaymentStatusTag payment={item} /> },
@@ -221,6 +223,7 @@ function PaymentsContent() {
                 <RecordDetail label={item.direction === "in" ? "Customer" : "Supplier"}>{item.party_name}</RecordDetail>
                 <RecordDetail label="Against"><AgainstLink payment={item} /></RecordDetail>
                 <RecordDetail label="Paid on">{formatDate(item.paid_on)}</RecordDetail>
+                <RecordDetail label={item.direction === "in" ? "Paid into" : "Paid from"}>{item.bank_account_code ?? "—"}</RecordDetail>
                 <RecordDetail label="Method">{paymentMethodLabel(item.tender)}</RecordDetail>
                 <RecordDetail label="Reference">{item.reference}</RecordDetail>
                 <RecordDetail label="Amount">
@@ -287,6 +290,7 @@ function RecordPaymentModal({
   onRecorded: (payment: Payment) => void;
 }) {
   const [direction, setDirection] = useState<PaymentDirection>("in");
+  const [accountId, setAccountId] = useState("");
   const [documentId, setDocumentId] = useState("");
   const [amount, setAmount] = useState("");
   const [fx, setFx] = useState("");
@@ -298,8 +302,11 @@ function RecordPaymentModal({
     queryKey: ["payments", "open-documents", direction],
     queryFn: () => listOpenPaymentDocuments(direction),
   });
+  const accountsQuery = useQuery({ queryKey: ["accounts", "options"], queryFn: listAccountOptions });
+  const accounts = (accountsQuery.data ?? []).filter((entry) => entry.is_bank && !entry.is_archived);
+  const selectedAccount = accountId || accounts.find((entry) => entry.code === "1100")?.id || "";
   const documents: PaymentOpenDocument[] | null = documentsQuery.data ?? null;
-  const { error, setError } = usePageError(documentsQuery.error, "Failed to load open documents.");
+  const { error, setError } = usePageError(documentsQuery.error ?? accountsQuery.error, "Failed to load payment options.");
 
   const selected = documents?.find((item) => item.document_id === documentId);
   const foreign = !!selected && selected.currency !== "ZAR";
@@ -318,7 +325,7 @@ function RecordPaymentModal({
   }
 
   async function submit() {
-    if (!selected || !currentForWrite(documentsQuery)) return;
+    if (!selected || !selectedAccount || !currentForWrite(documentsQuery)) return;
     const invalid = partialPaymentError({
       amount,
       balance: selected.outstanding_foreign,
@@ -335,7 +342,7 @@ function RecordPaymentModal({
     }
     setSaving(true);
     setError(null);
-    const methodFields = { tender: method, reference: reference.trim() || undefined };
+    const methodFields = { bank_account_id: selectedAccount, tender: method, reference: reference.trim() || undefined };
     try {
       const payment = await createPayment(
         direction === "in"
@@ -370,7 +377,7 @@ function RecordPaymentModal({
       modalHeading="Record payment"
       primaryButtonText={saving ? "Recording…" : "Record payment"}
       secondaryButtonText="Cancel"
-      primaryButtonDisabled={!currentForWrite(documentsQuery) || saving || !selected || !amount.trim() || !paidOn}
+      primaryButtonDisabled={!currentForWrite(documentsQuery) || saving || !selected || !selectedAccount || !amount.trim() || !paidOn}
       onRequestClose={() => {
         if (!saving) onClose();
       }}
@@ -424,6 +431,17 @@ function RecordPaymentModal({
             onChange={(event) => setFx(event.target.value)}
           />
         ) : null}
+        <Select
+          id="payment-bank-account"
+          labelText={direction === "in" ? "Paid into" : "Paid from"}
+          value={selectedAccount}
+          onChange={(event) => setAccountId(event.target.value)}
+        >
+          <SelectItem value="" text="Choose a bank or cash account" />
+          {accounts.map((entry) => (
+            <SelectItem key={entry.id} value={entry.id} text={`${entry.code} ${entry.name}`} />
+          ))}
+        </Select>
         <TextInput
           id="payment-date"
           labelText="Paid on"

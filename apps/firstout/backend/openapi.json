@@ -31134,6 +31134,18 @@
             ],
             "title": "Bill Id"
           },
+          "bank_account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Account Id"
+          },
           "amount": {
             "anyOf": [
               {
@@ -31375,6 +31387,17 @@
             ],
             "title": "Reference"
           },
+          "bank_account_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Account Code"
+          },
           "party_name": {
             "anyOf": [
               {
@@ -31468,6 +31491,7 @@
           "paid_on",
           "tender",
           "reference",
+          "bank_account_code",
           "party_name",
           "document_number",
           "is_reconciled",
