@@ -1,8 +1,8 @@
 "use client";
 
 import { formatDate } from "@/lib/dates";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Suspense, useDeferredValue, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Suspense, useRef, useState } from "react";
 import {
   Add,
   CheckmarkFilled,
@@ -15,32 +15,19 @@ import {
   Button,
   ClickableTile,
   InlineNotification,
-  Pagination,
-  Select,
-  SelectItem,
   SkeletonText,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableHeader,
-  TableRow,
-  TableToolbar,
-  TableToolbarContent,
-  TableToolbarSearch,
   Tag,
   Tile,
 } from "@carbon/react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
-import { PageLoading, StaleRows } from "@/components/page-loading";
+import { PageLoading } from "@/components/page-loading";
 import { PurchaseOrderComposer } from "@/components/purchase-orders/composer";
 import {
   SelectedOrder,
-  SelectedOrderLoading,
   statusPresentation,
 } from "@/components/purchase-orders/selected-order";
+import { createWorkspaceTable, type WorkspaceOption } from "@/components/record-workspace";
 import styles from "@/components/purchase-orders/purchase-orders.module.css";
 import {
   canRaisePo,
@@ -51,10 +38,11 @@ import {
   type PurchaseOrderStatus,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { referenceQueries } from "@/lib/queries";
 import { workspaceIdentity } from "@/lib/record-workspace";
 import { PREFILL_SKU_PARAM } from "@/lib/sku-panel";
+import { NEEDS_SKUS, purchaseOrdersSearch } from "./purchase-orders-search";
 
-type StatusFilter = "all" | PurchaseOrderStatus;
 const statuses: PurchaseOrderStatus[] = [
   "pending_approval",
   "rejected",
@@ -69,13 +57,98 @@ const activeStatuses: PurchaseOrderStatus[] = [
   "on_water",
   "landed",
 ];
-const purchaseOrderColumns = [
-  "Purchase order",
-  "Supplier",
-  "Status",
-  "Lines",
-  "Ordered",
-];
+
+interface OrdersContext {
+  suppliers: readonly WorkspaceOption[];
+  selectedId: string | null;
+  select: (id: string) => void;
+}
+const PurchaseOrdersTable = createWorkspaceTable<PurchaseOrderListItem, OrdersContext>({
+  id: "purchase-orders",
+  title: "Purchase orders",
+  plural: "purchase orders",
+  singular: "purchase order",
+  source: { kind: "server", resource: "purchase-orders" },
+  defaultSort: "-created_at",
+  getRowId: (order) => order.id,
+  getRowLabel: (order) => order.po_number,
+  searchPlaceholder: "Search PO number, supplier or reference",
+  empty: {
+    title: "No purchase orders",
+    description: "Create a purchase order to start ordering from a supplier.",
+  },
+  fields: ({ suppliers }) => [
+    { key: "po_number", label: "Purchase order", type: "text" },
+    {
+      key: "status", label: "Status", type: "enum", quick: true, allLabel: "All orders",
+      options: statuses.map((value) => ({ value, label: PO_STATUS_LABELS[value] })),
+    },
+    { key: "supplier_id", label: "Supplier", type: "enum", quick: true, allLabel: "All suppliers", options: suppliers },
+    { key: "is_archive", label: "Imported history", type: "boolean", quick: true, allLabel: "All orders" },
+    { key: "supplier_name", label: "Supplier name", type: "text" },
+    { key: "supplier_ref", label: "Supplier reference", type: "text", nullable: true },
+    { key: "line_count", label: "Lines", type: "number" },
+    { key: "needs_sku_count", label: "Lines needing SKUs", type: "number" },
+    { key: "ordered_at", label: "Ordered", type: "date", nullable: true },
+    { key: "on_water_at", label: "On water", type: "date", nullable: true },
+    { key: "landed_at", label: "Landed", type: "date", nullable: true },
+    { key: "received_at", label: "Received", type: "date", nullable: true },
+    { key: "created_at", label: "Created", type: "date" },
+    { key: "updated_at", label: "Updated", type: "date" },
+  ],
+  columns: [
+    {
+      key: "po_number", label: "Purchase order", sortable: true,
+      render: (order, { selectedId, select }) => (
+        <>
+          <button
+            type="button"
+            className={styles.poLink}
+            aria-label={`Select purchase order ${order.po_number}`}
+            aria-pressed={selectedId === order.id}
+            onClick={() => select(order.id)}
+          >
+            {order.po_number}
+          </button>
+          {(order.is_archive || order.supplier_ref) && (
+            <span className={`cds--type-label-01 ${styles.meta}`}>
+              {order.is_archive && (
+                <>
+                  Imported
+                  <span className="firstout-sr-only"> history</span>
+                </>
+              )}
+              {order.is_archive && order.supplier_ref && " · "}
+              {order.supplier_ref && `Ref ${order.supplier_ref}`}
+            </span>
+          )}
+        </>
+      ),
+    },
+    { key: "supplier_name", label: "Supplier", sortable: true, render: (order) => order.supplier_name },
+    {
+      key: "status", label: "Status", sortable: true,
+      render: (order) => (
+        <>
+          <Tag size="sm" type={statusPresentation(order.status).tag} className={styles.statusTag}>
+            {PO_STATUS_LABELS[order.status]}
+          </Tag>
+          {!order.is_archive && order.needs_sku_count > 0 && (
+            <span className={`cds--type-label-01 ${styles.meta} ${styles.warning}`}>
+              <WarningAltFilled size={12} aria-hidden="true" />
+              {order.needs_sku_count} need SKUs
+            </span>
+          )}
+        </>
+      ),
+    },
+    { key: "line_count", label: "Lines", numeric: true, sortable: true, render: (order) => order.line_count },
+    {
+      key: "ordered_at", label: "Ordered", sortable: true,
+      render: (order) => <span className={styles.nowrap}>{formatDate(order.ordered_at || order.created_at)}</span>,
+    },
+  ],
+});
 
 type Counts = Record<
   "pending_approval" | "open" | "on_water" | "landed",
@@ -84,7 +157,7 @@ type Counts = Record<
 function OrderOverview({
   onFilter,
 }: {
-  onFilter: (status: StatusFilter) => void;
+  onFilter: (status: PurchaseOrderStatus) => void;
 }) {
   const countsQuery = useQuery({
     queryKey: ["purchase-orders", "counts"],
@@ -240,56 +313,24 @@ function PurchaseOrdersWorkspace({ canRaise }: { canRaise: boolean }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const createRequested = searchParams.get("new") === "1";
+  const selectedId = searchParams.get("record");
   const [success, setSuccess] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
-  const [status, setStatus] = useState<StatusFilter>("all");
-  const [needsSkus, setNeedsSkus] = useState(false);
-  const [query, setQuery] = useState("");
-  const deferredQuery = useDeferredValue(query);
-  const [chosenId, setSelectedId] = useState<string | null>(null);
-  const client = useQueryClient();
-  const ordersQuery = useQuery({
-    queryKey: ["purchase-orders", "list", { page, pageSize, status, needsSkus, q: deferredQuery }],
-    queryFn: () =>
-      listPurchaseOrders({
-        limit: pageSize,
-        offset: (page - 1) * pageSize,
-        status: status === "all" ? undefined : status,
-        needs_skus: needsSkus,
-        q: deferredQuery,
-      }),
-    placeholderData: keepPreviousData,
-  });
-  const loading = ordersQuery.isPending;
-  const error = ordersQuery.error
-    ? ordersQuery.error.message || "Could not load purchase orders."
-    : null;
-  const orders: PurchaseOrderListItem[] = ordersQuery.data?.items ?? [];
-  const total = ordersQuery.data?.total ?? null;
-  // Keep the chosen order while the list loads, afterwards fall back to the first row. The
-  // fallback is stored, so a refresh that brings a new first row never swaps the open order.
-  const selectable = ordersQuery.isFetching || orders.some((order) => order.id === chosenId);
-  if (orders.length && (chosenId === null || !selectable)) setSelectedId(orders[0].id);
-  const selectedId = selectable ? chosenId : null;
-  const refresh = () => void client.invalidateQueries({ queryKey: ["purchase-orders"] });
-  function filter(next: StatusFilter) {
-    setStatus(next);
-    setQuery("");
-    setNeedsSkus(false);
-    setPage(1);
-  }
+  const [refreshKey, setRefreshKey] = useState(0);
+  // The order just created: closing the composer selects it in the reset list.
+  const createdId = useRef<string | null>(null);
+  const suppliersQuery = useQuery(referenceQueries.suppliers);
+  const navigate = (search: string) =>
+    router.replace(search ? `${pathname}?${search}` : pathname, { scroll: false });
   function closeComposer() {
     setCreateOpen(false);
-    if (createRequested) {
-      const params = new URLSearchParams(searchParams.toString());
-      params.delete("new");
-      params.delete(PREFILL_SKU_PARAM);
-      router.replace(`${pathname}${params.size ? `?${params}` : ""}`, {
-        scroll: false,
-      });
-    }
+    const id = createdId.current;
+    createdId.current = null;
+    if (!createRequested && !id) return;
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("new");
+    params.delete(PREFILL_SKU_PARAM);
+    navigate(id ? purchaseOrdersSearch(params, [], { reset: true, record: id }) : params.toString());
   }
   function created(order: PurchaseOrder) {
     setSuccess(
@@ -297,13 +338,15 @@ function PurchaseOrdersWorkspace({ canRaise }: { canRaise: boolean }) {
         ? `Purchase order ${order.po_number} is waiting for owner approval.`
         : `Purchase order ${order.po_number} created.`,
     );
-    setStatus("all");
-    setQuery("");
-    setNeedsSkus(false);
-    setPage(1);
-    setSelectedId(order.id);
-    refresh();
+    createdId.current = order.id;
+    // Reloads the list, and the status totals with it (both read the "purchase-orders" keys).
+    setRefreshKey((key) => key + 1);
   }
+  const select = (id: string) => {
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("record", id);
+    navigate(params.toString());
+  };
   return (
     <div className={styles.stack}>
       <div className="firstout-page-header">
@@ -343,206 +386,38 @@ function PurchaseOrdersWorkspace({ canRaise }: { canRaise: boolean }) {
           onCloseButtonClick={() => setSuccess(null)}
         />
       )}
-      <OrderOverview onFilter={filter} />
-      {error && (
-        <div className={styles.stack}>
-          <InlineNotification
-            kind="error"
-            lowContrast
-            title="Purchase orders unavailable"
-            subtitle={error}
-            hideCloseButton
-          />
-          <Button
-            kind="tertiary"
-            onClick={refresh}
-          >
-            Try again
-          </Button>
-        </div>
-      )}
+      <OrderOverview
+        onFilter={(status) =>
+          navigate(purchaseOrdersSearch(
+            searchParams,
+            [{ field: "status", operator: "eq", value: status }],
+            { reset: true },
+          ))
+        }
+      />
       <div className={styles.layout}>
-        <section className="firstout-section-accent firstout-tone-info">
-          <TableContainer
-            title="Purchase orders"
-            description="Searchable orders and imported history"
-          >
-            <TableToolbar>
-              <TableToolbarContent>
-                <TableToolbarSearch
-                  expanded
-                  persistent
-                  labelText="Search purchase orders"
-                  placeholder="Search PO number, supplier or reference"
-                  value={query}
-                  onChange={(event) => {
-                    setQuery(
-                      typeof event === "string" ? event : event.target.value,
-                    );
-                    setPage(1);
-                  }}
-                  onClear={() => {
-                    setQuery("");
-                    setPage(1);
-                  }}
-                />
-              </TableToolbarContent>
-            </TableToolbar>
-            <div className={styles.filters}>
-              <div className={styles.filter}>
-                <Select
-                  id="po-status-filter"
-                  labelText="Status"
-                  value={status}
-                  onChange={(event) => {
-                    setStatus(
-                      statuses.find((item) => item === event.target.value) ||
-                        "all",
-                    );
-                    setPage(1);
-                  }}
-                >
-                  <SelectItem value="all" text="All orders" />
-                  {statuses.map((item) => (
-                    <SelectItem
-                      key={item}
-                      value={item}
-                      text={PO_STATUS_LABELS[item]}
-                    />
-                  ))}
-                </Select>
-              </div>
-              <div className={styles.filter}>
-                <Select
-                  id="po-needs-skus-filter"
-                  labelText="Needs SKUs"
-                  value={needsSkus ? "yes" : "all"}
-                  onChange={(event) => {
-                    setNeedsSkus(event.target.value === "yes");
-                    setPage(1);
-                  }}
-                >
-                  <SelectItem value="all" text="All" />
-                  <SelectItem value="yes" text="Needs SKUs" />
-                </Select>
-              </div>
-            </div>
-            {loading ? (
-              <div className={styles.tableScroll}>
-                <PageLoading label="Loading purchase order list…" columns={purchaseOrderColumns} size="lg" />
-              </div>
-            ) : orders.length ? (
-              <StaleRows stale={ordersQuery.isPlaceholderData}>
-              <div className={styles.tableScroll}>
-                <Table aria-label="Purchase orders" size="lg" className={styles.orderTable}>
-                  <TableHead>
-                    <TableRow>
-                      {purchaseOrderColumns.map((label) => (
-                        <TableHeader key={label} className={label === "Lines" ? styles.numeric : undefined}>
-                          {label}
-                        </TableHeader>
-                      ))}
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {orders.map((order) => (
-                      <TableRow
-                        key={order.id}
-                        isSelected={selectedId === order.id}
-                        onClick={() => setSelectedId(order.id)}
-                      >
-                        <TableCell>
-                          <button
-                            type="button"
-                            className={styles.poLink}
-                            aria-label={`Select purchase order ${order.po_number}`}
-                            aria-pressed={selectedId === order.id}
-                            onClick={() => setSelectedId(order.id)}
-                          >
-                            {order.po_number}
-                          </button>
-                          {(order.is_archive || order.supplier_ref) && (
-                            <span className={`cds--type-label-01 ${styles.meta}`}>
-                              {order.is_archive && (
-                                <>
-                                  Imported
-                                  <span className="firstout-sr-only"> history</span>
-                                </>
-                              )}
-                              {order.is_archive && order.supplier_ref && " · "}
-                              {order.supplier_ref && `Ref ${order.supplier_ref}`}
-                            </span>
-                          )}
-                        </TableCell>
-                        <TableCell className={styles.truncate} title={order.supplier_name}>
-                          {order.supplier_name}
-                        </TableCell>
-                        <TableCell>
-                          <Tag size="sm" type={statusPresentation(order.status).tag} className={styles.statusTag}>
-                            {PO_STATUS_LABELS[order.status]}
-                          </Tag>
-                          {!order.is_archive && order.needs_sku_count > 0 && (
-                            <span className={`cds--type-label-01 ${styles.meta} ${styles.warning}`}>
-                              <WarningAltFilled size={12} aria-hidden="true" />
-                              {order.needs_sku_count} need SKUs
-                            </span>
-                          )}
-                        </TableCell>
-                        <TableCell className={styles.numeric}>
-                          {order.line_count}
-                        </TableCell>
-                        <TableCell className={styles.nowrap}>
-                          {formatDate(order.ordered_at || order.created_at)}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-              </StaleRows>
-            ) : (
-              !error && (
-                <div className={`${styles.empty} ${styles.stack}`}>
-                  <h2 className="cds--type-heading-03">
-                    No matching purchase orders
-                  </h2>
-                  <p className="cds--type-body-01">
-                    {query || status !== "all" || needsSkus
-                      ? "Try another search or clear the filters."
-                      : "Create a purchase order to start ordering from a supplier."}
-                  </p>
-                  {(query || status !== "all" || needsSkus) && (
-                    <Button kind="ghost" onClick={() => filter("all")}>
-                      Clear filters
-                    </Button>
-                  )}
-                </div>
-              )
+        {/* .orderTable keeps the order table's row height, tag and link styles on the shared grid. */}
+        <section className={`firstout-section-accent firstout-tone-info ${styles.orderTable}`}>
+          <PurchaseOrdersTable
+            refreshKey={refreshKey}
+            context={{
+              suppliers: (suppliersQuery.data ?? []).map((supplier) => ({ value: supplier.id, label: supplier.name })),
+              selectedId,
+              select,
+            }}
+            headerActions={(
+              <Button
+                kind="ghost"
+                size="sm"
+                onClick={() => navigate(purchaseOrdersSearch(searchParams, [NEEDS_SKUS]))}
+              >
+                Needs SKUs
+              </Button>
             )}
-            {loading && total === null ? (
-              <div className="firstout-loading-pagination firstout-loading-motion" aria-hidden="true">
-                <SkeletonText width="6rem" />
-                <SkeletonText width="5rem" />
-              </div>
-            ) : <Pagination
-              page={page}
-              pageSize={pageSize}
-              pageSizes={[10, 25, 50]}
-              totalItems={total ?? 0}
-              onChange={({ page: nextPage, pageSize: nextSize }) => {
-                setPage(nextSize === pageSize ? nextPage : 1);
-                setPageSize(nextSize);
-              }}
-              backwardText="Previous page"
-              forwardText="Next page"
-              itemsPerPageText="Orders per page:"
-            />}
-          </TableContainer>
+          />
         </section>
         {selectedId ? (
           <SelectedOrder key={selectedId} id={selectedId} />
-        ) : loading ? (
-          <SelectedOrderLoading announce={false} />
         ) : (
           <Tile>
             <p className="cds--type-body-01">

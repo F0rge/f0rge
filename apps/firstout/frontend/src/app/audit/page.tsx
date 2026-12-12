@@ -1,79 +1,80 @@
 "use client";
 
 import { formatDateTime } from "@/lib/dates";
-import {
-  Button,
-  InlineNotification,
-  Pagination,
-  Search,
-  Select,
-  SelectItem,
-  Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableHeader,
-  TableRow,
-  Tag,
-} from "@carbon/react";
-import { useQuery } from "@tanstack/react-query";
+import { Stack, Tag } from "@carbon/react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { PageLoading } from "@/components/page-loading";
-import {
-  canViewCostAudit,
-  listAuditEvents,
-  type AuditEvent,
-  type AuditSource,
-} from "@/lib/api";
+import { useState } from "react";
+import { createWorkspaceTable, type WorkspaceField } from "@/components/record-workspace";
+import { canViewCostAudit, type AuditEvent } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
 import { AdminPageHeader } from "@/components/administration";
 import styles from "./audit.module.css";
 
-const headers = ["When (SAST)", "Event", "Source", "Changed by"];
+interface AuditContext {
+  canViewCost: boolean;
+  selectedId: string | null;
+  toggle: (event: AuditEvent) => void;
+}
+
+/** The Source column: MCP events carry their origin (Firstout's own agent or an MCP token). */
+function auditSourceLabel(event: Pick<AuditEvent, "source" | "origin">): string {
+  if (event.source === "mcp") return event.origin === "firstout" ? "Firstout" : "MCP";
+  return event.source === "cost" ? "Cost" : "Books";
+}
+
+const AuditTable = createWorkspaceTable<AuditEvent, AuditContext>({
+  id: "audit",
+  title: "Activity register",
+  plural: "events",
+  singular: "event",
+  source: { kind: "server", resource: "audit-events" },
+  defaultSort: "-at",
+  getRowId: (event) => event.id,
+  getRowLabel: (event) => event.summary,
+  searchPlaceholder: "Search by event, person or record ID",
+  empty: { title: "No activity yet", description: "Activity will appear here when records change." },
+  fields: ({ canViewCost }): WorkspaceField[] => [
+    { key: "at", label: "When", type: "date" },
+    { key: "summary", label: "Event", type: "text" },
+    {
+      key: "source", label: "Source", type: "enum", quick: true, allLabel: "All sources",
+      // Cost events are only listed for viewers with stock.cost.view.
+      options: [
+        { value: "mcp", label: "MCP tokens" },
+        { value: "books", label: "Books" },
+        ...(canViewCost ? [{ value: "cost", label: "Cost" }] : []),
+      ],
+    },
+    {
+      key: "origin", label: "Origin", type: "enum", nullable: true,
+      options: [{ value: "firstout", label: "Firstout" }, { value: "mcp", label: "MCP" }],
+    },
+    { key: "actor", label: "Changed by", type: "text" },
+    { key: "record_id", label: "Record ID", type: "text", nullable: true },
+    { key: "operation_id", label: "Operation ID", type: "text", nullable: true },
+  ],
+  columns: [
+    { key: "at", label: "When (SAST)", sortable: true, render: (event) => formatDateTime(event.at) },
+    {
+      key: "summary", label: "Event", sortable: true,
+      render: (event, { selectedId, toggle }) => (
+        <button className={styles.link} aria-expanded={selectedId === event.id} onClick={() => toggle(event)}>
+          {event.summary}
+        </button>
+      ),
+    },
+    {
+      key: "source", label: "Source", sortable: true,
+      render: (event) => <Tag type={event.source === "cost" ? "purple" : "gray"}>{auditSourceLabel(event)}</Tag>,
+    },
+    { key: "actor", label: "Changed by", sortable: true, render: (event) => event.actor },
+  ],
+});
 
 export default function AuditPage() {
   const { user } = useAuth();
-  const [source, setSource] = useState<AuditSource | "">("");
-  const [input, setInput] = useState("");
-  const [query, setQuery] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
   const [selected, setSelected] = useState<AuditEvent | null>(null);
-  const activity = useQuery(
-    {
-      queryKey: [
-        "audit",
-        user?.team.id,
-        user?.id,
-        canViewCostAudit(user),
-        page,
-        pageSize,
-        source,
-        query,
-      ],
-      queryFn: () =>
-        listAuditEvents({
-          limit: pageSize,
-          offset: (page - 1) * pageSize,
-          source: source || undefined,
-          q: query,
-        }),
-      enabled: Boolean(user),
-    },
-  );
-  const events = activity.data?.items ?? [];
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setQuery(input.trim());
-      setPage(1);
-    }, 200);
-    return () => window.clearTimeout(timer);
-  }, [input]);
 
   return (
     <Stack gap={5}>
@@ -81,108 +82,14 @@ export default function AuditPage() {
         title="Audit log"
         description="Look up who changed a record or used an MCP token."
       />
-      <TableContainer title="Activity register">
-        <div className={styles.controls}>
-          <Search
-            labelText="Search activity"
-            placeholder="Search by event, person or record ID"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onClear={() => setInput("")}
-          />
-          <Select
-            id="audit-source"
-            labelText="Source"
-            value={source}
-            onChange={(e) => {
-              setSource(e.target.value as AuditSource | "");
-              setPage(1);
-            }}
-          >
-            <SelectItem value="" text="All sources" />
-            <SelectItem value="mcp" text="MCP tokens" />
-            <SelectItem value="books" text="Books" />
-            {canViewCostAudit(user) && <SelectItem value="cost" text="Cost" />}
-          </Select>
-        </div>
-        {activity.isError && (
-          <>
-            <InlineNotification
-              kind="error"
-              title="Could not load activity"
-              subtitle={activity.error.message}
-              hideCloseButton
-            />
-            <Button kind="ghost" onClick={() => void activity.refetch()}>
-              Try again
-            </Button>
-          </>
-        )}
-        {activity.isPending ? (
-          <PageLoading
-            label="Loading audit events…"
-            title="Audit events"
-            columns={headers}
-          />
-        ) : events.length ? (
-          <>
-            <div className={styles.overflow}>
-              <Table aria-label="Audit events">
-                <TableHead>
-                  <TableRow>
-                    {headers.map((h) => (
-                      <TableHeader key={h}>{h}</TableHeader>
-                    ))}
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {events.map((event, index) => (
-                    <TableRow key={(event.href ?? "") + event.at + index}>
-                      <TableCell>
-                        {formatDateTime(event.at)}
-                      </TableCell>
-                      <TableCell>
-                        <button
-                          className={styles.link}
-                          aria-expanded={selected === event}
-                          onClick={() =>
-                            setSelected(selected === event ? null : event)
-                          }
-                        >
-                          {event.summary}
-                        </button>
-                      </TableCell>
-                      <TableCell>
-                        <Tag type={event.source === "cost" ? "purple" : "gray"}>
-                          {event.source === "mcp" ? (event.origin === "firstout" ? "Firstout" : "MCP") : event.source === "cost" ? "Cost" : "Books"}
-                        </Tag>
-                      </TableCell>
-                      <TableCell>{event.actor}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-            <Pagination
-              page={page}
-              pageSize={pageSize}
-              pageSizes={[10, 25, 50]}
-              totalItems={activity.data?.total ?? 0}
-              onChange={({ page: next, pageSize: size }) => {
-                setPage(size === pageSize ? next : 1);
-                setPageSize(size);
-              }}
-            />
-          </>
-        ) : !activity.isError && (
-          <p className={styles.padding}>
-            {query || source
-              ? "No events match these filters."
-              : "Activity will appear here when records change."}
-          </p>
-        )}
-      </TableContainer>
-      {selected && events.includes(selected) && (
+      <AuditTable
+        context={{
+          canViewCost: canViewCostAudit(user),
+          selectedId: selected?.id ?? null,
+          toggle: (event) => setSelected(selected?.id === event.id ? null : event),
+        }}
+      />
+      {selected && (
         <section className={styles.panel}>
           <Stack gap={3}>
             <h2 className="cds--type-heading-03">{selected.summary}</h2>

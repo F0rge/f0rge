@@ -9,8 +9,9 @@ import { PurchaseOrderComposer } from "@/components/purchase-orders/composer";
 import { SelectedOrder } from "@/components/purchase-orders/selected-order";
 import { SalesHistoryTable } from "@/components/records/history-tables";
 import { createQueryClient, getCurrentQueryData } from "@/lib/query-client";
-import { ApiError, updateCustomer } from "@/lib/api";
+import { ApiError, updateCustomer, type AuthUser } from "@/lib/api";
 import { queryKeys } from "@/lib/queries";
+import { readWorkspaceQuery, workspaceIdentity } from "@/lib/record-workspace";
 import BillDetailPage from "./bills/[id]/page";
 import BooksPeriodsPage from "./books-periods/page";
 import CreditNotesPage from "./credit-notes/page";
@@ -55,8 +56,17 @@ function render<P extends object>(client: QueryClient, screen: ComponentType<P>,
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(screen, props)));
 }
 
-const firstPage = { page: 1, pageSize: 10 };
 const list = (...items: object[]) => ({ items, total: items.length });
+// The mocked user's workspace identity (record-workspace query keys).
+const owner = workspaceIdentity({
+  id: "u", role: "owner", team: { id: "t" },
+  permissions: ["users.manage", "books.mutate", "books.journals", "catalogue.mutate", "po.raise", "stock.cost.view"],
+} as unknown as AuthUser);
+/** A createWorkspaceTable page cached for its default query (`prefix` is the table id). */
+const workspacePage = (resource: string, sort: string, prefix: string, ...items: object[]): Cached[number] => [
+  ["record-workspace", owner, resource, readWorkspaceQuery(new URLSearchParams(), sort, prefix), 0],
+  { ...list(...items), counts: { active: items.length, archived: 0 }, revisions: {}, selection_token: null, selection_count: 0, selection_ids: [], bulk_available: false },
+];
 const order = { id: "1", po_number: "PO-1", supplier_id: "s", supplier_name: "Maker", status: "open", lines: [], bills: [], needs_sku_count: 0, created_at: "2026-12-01", source_amounts_known: true, source_currency_known: true };
 const supplier = { id: "s", name: "Maker", default_currency: "EUR" };
 const purchaseOrder = (status: string): Cached => [
@@ -69,14 +79,14 @@ describe("screens with data from an earlier visit", () => {
   it.each<[string, string, () => string]>([
     ["home", "5 low-stock", () => paint(HomePage, [[["home-summary"], { on_hand_qty: 1, on_order_qty: 1, low_stock_count: 5, open_laybys_count: 0, needs_attention: [], recent_movements: [], open_returns_count: 0, home_currency: "ZAR" }]])],
     ["reorder", "SKU-1", () => paint(ReorderPage, [[["reorder"], [{ sku_id: "1", our_ref: "SKU-1", name: "Table", order_up_to: null, min_order_qty: null, pack_multiple: null }]]])],
-    ["journals", "JNL-1", () => paint(JournalsPage, [[["journals", firstPage], list({ id: "1", journal_number: "JNL-1", status: "posted" })]])],
-    ["returns", "RET-1", () => paint(ReturnsPage, [[["returns", firstPage], list({ id: "1", return_number: "RET-1", status: "draft", reason: "damaged", created_at: "2026-12-01" })]])],
-    ["credit notes", "CN-1", () => paint(CreditNotesPage, [[["credit-notes", firstPage], list({ id: "1", credit_note_number: "CN-1", invoice_id: "1" })]])],
-    ["laybys", "LAY-1", () => paint(LaybysPage, [[["laybys", { ...firstPage, q: undefined, statusFilter: "all" }], list({ id: "1", layby_number: "LAY-1", status: "open", due_date: "2027-01-01" })]])],
-    ["sales orders", "SO-1", () => paint(OrdersPage, [[["sales-orders", "list", { page: 1, pageSize: 25 }], list({ id: "1", so_number: "SO-1", status: "open", balance: "0", amount_paid: "0", total_inc_vat: "0" })]])],
+    ["journals", "JNL-1", () => paint(JournalsPage, [[["record-workspace", owner, "journals", readWorkspaceQuery(new URLSearchParams(), "-entry_date", "journals"), 0], { ...list({ id: "1", journal_number: "JNL-1", status: "posted", document_type: "manual", entry_date: "2026-12-01", debit_total_zar: "1", credit_total_zar: "1" }), counts: { active: 1, archived: 0 }, revisions: {}, selection_token: null, selection_count: 0, selection_ids: [], bulk_available: false }]])],
+    ["returns", "RET-1", () => paint(ReturnsPage, [workspacePage("returns", "-created_at", "returns", { id: "1", return_number: "RET-1", status: "draft", reason: "damaged", created_at: "2026-12-01" })])],
+    ["credit notes", "CN-1", () => paint(CreditNotesPage, [workspacePage("credit-notes", "-issue_date", "credit-notes", { id: "1", credit_note_number: "CN-1", invoice_id: "1" })])],
+    ["laybys", "LAY-1", () => paint(LaybysPage, [workspacePage("laybys", "-created_at", "laybys", { id: "1", layby_number: "LAY-1", status: "open", due_date: "2027-01-01" })])],
+    ["sales orders", "SO-1", () => paint(OrdersPage, [workspacePage("sales-orders", "-created_at", "orders", { id: "1", so_number: "SO-1", status: "open", balance: "0", amount_paid: "0", total_inc_vat: "0" })])],
     ["books periods", "29 Feb 2024", () => paint(BooksPeriodsPage, [[["books-periods"], [{ id: "1", period_from: "2024-02-01", period_to: "2024-02-29", status: "open" }]]])],
     ["VAT201", "29 Feb 2024", () => paint(Vat201Page, [[["vat201-periods"], [{ id: "1", period_from: "2024-01-01", period_to: "2024-02-29", status: "open" }]]])],
-    ["purchase orders", "Select purchase order PO-1", () => paint(PurchaseOrdersPage, [[["purchase-orders", "list", { ...firstPage, status: "all", needsSkus: false, q: "" }], list(order)]])],
+    ["purchase orders", "Select purchase order PO-1", () => paint(PurchaseOrdersPage, [workspacePage("purchase-orders", "-created_at", "purchase-orders", order)])],
     ["the order beside the list", "PO-1", () => paint(SelectedOrder, purchaseOrder("open"), { id: "1" })],
     ["a purchase order", "PO-1", () => paint(PurchaseOrderDetailPage, purchaseOrder("open"))],
     ["an invoice", "INV-1", () => paint(InvoiceDetailPage, [[["invoices", "detail", "1"], { invoice }]])],
@@ -90,10 +100,10 @@ describe("screens with data from an earlier visit", () => {
   });
 
   it("lists purchase orders with one status tag and quiet second lines", () => {
-    const html = paint(PurchaseOrdersPage, [[["purchase-orders", "list", { ...firstPage, status: "all", needsSkus: false, q: "" }], list(
+    const html = paint(PurchaseOrdersPage, [workspacePage("purchase-orders", "-created_at", "purchase-orders",
       { ...order, id: "2", po_number: "PO-2", is_archive: true, supplier_ref: "R-9", needs_sku_count: 2 },
       { ...order, needs_sku_count: 3 },
-    )]]);
+    )]);
     expect(html).toContain('Imported<span class="firstout-sr-only"> history</span> · Ref R-9');
     expect(html).toContain("3 need SKUs");
     expect(html).not.toContain("2 need SKUs");

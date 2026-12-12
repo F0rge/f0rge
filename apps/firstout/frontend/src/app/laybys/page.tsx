@@ -1,16 +1,14 @@
 "use client";
 
 import { ErrorNotice } from "@/components/error-notice";
-import { PageLoading, StaleRows } from "@/components/page-loading";
+import { PageLoading } from "@/components/page-loading";
 import { Printer } from "@carbon/icons-react";
 import {
   Button,
   Checkbox,
-  DataTable,
   InlineNotification,
   Modal,
   NumberInput,
-  Pagination,
   Select,
   SelectItem,
   Stack,
@@ -34,6 +32,7 @@ import {
   DUPLICATE_NAME_TAKEN,
 } from "@/components/customer-duplicate-modal";
 import { CustomerPicker } from "@/components/customer-picker";
+import { createWorkspaceTable, type WorkspaceField, type WorkspaceOption } from "@/components/record-workspace";
 import {
   ApiError,
   addLaybyPayment,
@@ -50,7 +49,6 @@ import {
   getCustomer,
   getLayby,
   isActiveLocation,
-  listLaybys,
   previewLaybyPrices,
   roundHalfUp,
   type CustomerDuplicateMatch,
@@ -62,9 +60,11 @@ import {
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { queryKeys, referenceQueries } from "@/lib/queries";
+import { readWorkspaceQuery } from "@/lib/record-workspace";
 import { calendarIsoDate, formatDate, localIsoDate } from "@/lib/dates";
 import { printHtml } from "@/lib/print-html";
 import { anyLineBlocked, mayBePriced } from "@/lib/sale-preview";
+import { DEFAULT_SORT, dueFilters, laybysSearch } from "./laybys-search";
 import {
   lineQuantityNotice,
   quantityInputBounds,
@@ -74,35 +74,17 @@ import {
   type QuantityRuleRefusal,
 } from "@/lib/sale-quantity-rule";
 
-const TABLE_HEADERS = [
-  { key: "layby_number", header: "Reference" },
-  { key: "customer_name", header: "Customer" },
-  { key: "items", header: "Items" },
-  { key: "total_inc_vat", header: "Total" },
-  { key: "amount_paid", header: "Paid" },
-  { key: "balance", header: "Balance" },
-  { key: "due_date", header: "Due Date" },
-  { key: "status", header: "Status" },
-  { key: "actions", header: "Action" },
-] as const;
+const COLUMN_LABELS = ["Reference", "Customer", "Items", "Total", "Paid", "Balance", "Due date", "Status", "Action"];
+const STATUS_OPTIONS: { value: LaybyListItem["status"]; label: string }[] = [
+  { value: "open", label: "Open" },
+  { value: "ready", label: "Ready for collection" },
+  { value: "completed", label: "Completed" },
+  { value: "cancelled", label: "Cancelled" },
+];
 
 const SUGGESTED_DEPOSIT_RATE = 0.2;
 
-type StatusFilter = "all" | "active" | "overdue" | "ready";
 type LaybyAction = "cancel" | "complete";
-
-type LaybyRow = {
-  id: string;
-  layby_number: string;
-  customer_name: string;
-  items: string;
-  total_inc_vat: string;
-  amount_paid: string;
-  balance: string;
-  due_date: string;
-  status: string;
-  actions: string;
-};
 
 type LineForm = {
   sku_id: string;
@@ -171,28 +153,68 @@ function escapeHtml(value: string): string {
     .replaceAll('"', "&quot;");
 }
 
-function laybyListStatus(filter: StatusFilter): string | undefined {
-  if (filter === "ready") {
-    return "ready";
-  }
-  if (filter === "active" || filter === "overdue") {
-    return "open";
-  }
-  return undefined;
+interface LaybysContext {
+  locations: readonly WorkspaceOption[];
+  /** The customer a `customer_id` filter names, once loaded; null without that filter. */
+  customer: readonly WorkspaceOption[] | null;
+  canMutate: boolean;
+  manage: (id: string) => void;
 }
 
-function matchesStatusFilter(layby: LaybyListItem, filter: StatusFilter): boolean {
-  if (filter === "all") {
-    return true;
-  }
-  if (filter === "overdue") {
-    return isOverdue(layby);
-  }
-  if (filter === "ready") {
-    return layby.status === "ready";
-  }
-  return layby.status === "open" && !isOverdue(layby);
-}
+const LaybysTable = createWorkspaceTable<LaybyListItem, LaybysContext>({
+  id: "laybys",
+  title: "Laybys",
+  plural: "laybys",
+  singular: "layby",
+  source: { kind: "server", resource: "laybys" },
+  defaultSort: DEFAULT_SORT,
+  getRowId: (layby) => layby.id,
+  getRowLabel: (layby) => layby.layby_number,
+  searchPlaceholder: "Search by number or customer",
+  empty: { title: "No laybys", description: "No laybys have been recorded yet." },
+  fields: ({ locations, customer }): WorkspaceField[] => [
+    { key: "layby_number", label: "Reference", type: "text" },
+    { key: "customer_name", label: "Customer name", type: "text" },
+    ...(customer ? [{ key: "customer_id", label: "Customer", type: "enum", options: customer } as const] : []),
+    { key: "status", label: "Status", type: "enum", quick: true, allLabel: "All statuses", options: STATUS_OPTIONS },
+    { key: "location_id", label: "Location", type: "enum", quick: true, allLabel: "All locations", options: locations },
+    { key: "due_date", label: "Due date", type: "date" },
+    { key: "total_inc_vat", label: "Total", type: "number" },
+    { key: "amount_paid", label: "Paid", type: "number" },
+    { key: "balance", label: "Balance", type: "number" },
+    { key: "hold_stock", label: "Holds stock", type: "boolean" },
+    { key: "created_at", label: "Created", type: "date" },
+    { key: "updated_at", label: "Updated", type: "date" },
+  ],
+  columns: [
+    { key: "layby_number", label: "Reference", sortable: true, render: (layby) => layby.layby_number },
+    {
+      key: "customer_name", label: "Customer", sortable: true,
+      render: (layby) => (
+        <>
+          <div className="cds--type-body-compact-01">{layby.customer_name}</div>
+          <div className="firstout-muted-text">{layby.location_name}</div>
+        </>
+      ),
+    },
+    { key: "items_label", label: "Items", render: (layby) => layby.items_label },
+    { key: "total_inc_vat", label: "Total", numeric: true, sortable: true, render: (layby) => formatZarAmount(layby.total_inc_vat) },
+    { key: "amount_paid", label: "Paid", numeric: true, sortable: true, render: (layby) => formatZarAmount(layby.amount_paid) },
+    { key: "balance", label: "Balance", numeric: true, sortable: true, render: (layby) => formatZarAmount(layby.balance) },
+    { key: "due_date", label: "Due date", sortable: true, render: (layby) => formatDate(layby.due_date) },
+    {
+      key: "status", label: "Status", sortable: true,
+      render: (layby) => <Tag type={statusTagType(layby)}>{statusLabel(layby)}</Tag>,
+    },
+    {
+      key: "actions", label: "Action",
+      render: (layby, { canMutate, manage }) =>
+        canMutate && layby.status !== "completed" && layby.status !== "cancelled" ? (
+          <Button kind="ghost" size="sm" onClick={() => manage(layby.id)}>Manage</Button>
+        ) : "—",
+    },
+  ],
+});
 
 function printLaybyReceipt(layby: Layby): void {
   const itemsHtml =
@@ -232,7 +254,7 @@ function LaybysLoading({ route = false }: { route?: boolean }) {
       label="Loading laybys…"
       title="Laybys"
       description="Open laybys and payment progress"
-      columns={TABLE_HEADERS.map(({ header }) => header)}
+      columns={COLUMN_LABELS}
       pagination
     />
   );
@@ -259,7 +281,9 @@ function LaybysPageContent() {
   const { user } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const customerFilter = searchParams.get("customer")?.trim() ?? "";
+  const customerParam = searchParams.get("customer")?.trim() ?? "";
+  const customerFilter = readWorkspaceQuery(searchParams, DEFAULT_SORT, "laybys").filters
+    .find((filter) => filter.field === "customer_id" && filter.operator === "eq")?.value;
   const canMutate = canMutateLaybys(user);
   const client = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
@@ -284,41 +308,20 @@ function LaybysPageContent() {
   const [tender, setTender] = useState<LaybyTender>("cash");
   const [paymentAmount, setPaymentAmount] = useState<number | "">("");
   const [paymentTender, setPaymentTender] = useState<LaybyTender>("cash");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const [refreshKey, setRefreshKey] = useState(0);
 
+  // `?customer=` (from a customer page) becomes the table's own customer filter.
+  useEffect(() => {
+    if (!customerParam) return;
+    router.replace(`/laybys?${laybysSearch(searchParams, [{ field: "customer_id", operator: "eq", value: customerParam }])}`, { scroll: false });
+  }, [customerParam, router, searchParams]);
+  // Names the filtered customer in the filter chip.
   const customerFilterQuery = useQuery({
     queryKey: [...queryKeys.customers, "detail", customerFilter],
-    queryFn: () => getCustomer(customerFilter),
-    enabled: Boolean(customerFilter),
+    queryFn: () => getCustomer(String(customerFilter)),
+    enabled: typeof customerFilter === "string" && Boolean(customerFilter),
   });
-  const customerSearchQ = customerFilter ? customerFilterQuery.data?.name : undefined;
-
-  const laybysQuery = useQuery({
-    queryKey: ["laybys", { page, pageSize, q: searchQuery.trim() || customerSearchQ, statusFilter }],
-    queryFn: async () => {
-      const q = searchQuery.trim() || customerSearchQ;
-      const data = await listLaybys({
-        limit: pageSize,
-        offset: (page - 1) * pageSize,
-        q: q || undefined,
-        status: laybyListStatus(statusFilter),
-      });
-      let items = data.items;
-      if (statusFilter === "overdue" || statusFilter === "active") {
-        items = items.filter((entry) => matchesStatusFilter(entry, statusFilter));
-      }
-      return { items, total: data.total };
-    },
-    enabled: Boolean(user && (!customerFilter || customerSearchQ || searchQuery.trim())),
-    placeholderData: keepPreviousData,
-  });
-  const laybys = useMemo(() => customerFilter && !customerSearchQ && !searchQuery.trim() ? [] : laybysQuery.data?.items ?? [], [customerFilter, customerSearchQ, searchQuery, laybysQuery.data]);
-  const total = laybysQuery.data?.total ?? 0;
-  // Without the customer's name the list is everyone's, so `?customer=` waits for it.
-  const loading = (laybysQuery.isPending && !customerFilterQuery.isError) || customerFilterQuery.isLoading;
+  const locationsListQuery = useQuery({ ...referenceQueries.locations, enabled: Boolean(user) });
 
   const formDataEnabled = createOpen && canMutate;
   const customersQuery = useQuery({ ...referenceQueries.customers, enabled: formDataEnabled });
@@ -336,13 +339,9 @@ function LaybysPageContent() {
   );
 
   const loadFailure =
-    customerFilterQuery.error ?? laybysQuery.error ?? customersQuery.error ?? locationsQuery.error ?? skusQuery.error ?? priceListsQuery.error;
-  const { error, setError } = usePageError(loadFailure, laybysQuery.error ? "Failed to load laybys." : "Failed to load layby form data.");
-  const loadLaybys = () => client.invalidateQueries({ queryKey: ["laybys"] });
-
-  useEffect(() => {
-    setPage(1);
-  }, [searchQuery, statusFilter, customerFilter]);
+    customersQuery.error ?? locationsQuery.error ?? skusQuery.error ?? priceListsQuery.error;
+  const { error, setError } = usePageError(loadFailure, "Failed to load layby form data.");
+  const loadLaybys = () => setRefreshKey((key) => key + 1);
 
   const skusById = useMemo(() => new Map(skus.map((sku) => [sku.id, sku])), [skus]);
 
@@ -415,7 +414,9 @@ function LaybysPageContent() {
     }
     resetCreateForm();
     setCreateOpen(true);
-    router.replace("/laybys", { scroll: false });
+    const next = new URLSearchParams(searchParams);
+    next.delete("new");
+    router.replace(next.size ? `/laybys?${next}` : "/laybys", { scroll: false });
   }, [canMutate, searchParams, router, locations.length, resetCreateForm]);
 
   function resetManageForm() {
@@ -555,24 +556,6 @@ function LaybysPageContent() {
     await loadLaybys();
   }
 
-  const laybyById = useMemo(
-    () => Object.fromEntries(laybys.map((entry) => [entry.id, entry])),
-    [laybys],
-  );
-
-  const rows: LaybyRow[] = laybys.map((entry) => ({
-    id: entry.id,
-    layby_number: entry.layby_number,
-    customer_name: entry.customer_name,
-    items: entry.items_label,
-    total_inc_vat: formatZarAmount(entry.total_inc_vat),
-    amount_paid: formatZarAmount(entry.amount_paid),
-    balance: formatZarAmount(entry.balance),
-    due_date: formatDate(entry.due_date),
-    status: entry.status,
-    actions: entry.id,
-  }));
-
   const paymentFormValid =
     selectedLayby &&
     typeof paymentAmount === "number" &&
@@ -603,146 +586,27 @@ function LaybysPageContent() {
 
       <ErrorNotice error={error} onClose={() => setError(null)} />
 
-      {customerFilter ? (
-        <div className="firstout-catalogue-actions">
-          <p className="cds--type-body-01">Showing laybys for the selected customer.</p>
-          <Button kind="ghost" size="sm" onClick={() => router.replace("/laybys")}>
-            Clear customer filter
-          </Button>
-        </div>
-      ) : null}
-
-      <div className="firstout-catalogue-panel">
-          <div className="firstout-catalogue-toolbar">
-            <div className="firstout-catalogue-toolbar__left">
-              <TextInput
-                id="laybys-search"
-                labelText="Search laybys"
-                hideLabel
-                placeholder="Search by number or customer…"
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                size="md"
-              />
-              <span className="firstout-catalogue-toolbar__divider" aria-hidden />
-              <Select
-                id="laybys-status-filter"
-                labelText="Status"
-                hideLabel
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
-                style={{ width: "min(14rem, 100%)" }}
-              >
-                <SelectItem value="all" text="All" />
-                <SelectItem value="active" text="Active" />
-                <SelectItem value="overdue" text="Overdue" />
-                <SelectItem value="ready" text="Ready for collection" />
-              </Select>
-            </div>
-          </div>
-
-          {loading ? (
-            <LaybysLoading />
-          ) : total === 0 ? (
-            <InlineNotification
-              kind="info"
-              title="No laybys"
-              subtitle="No laybys have been recorded yet."
-              hideCloseButton
-              lowContrast
-              style={{ margin: "1rem" }}
-            />
-          ) : (
-            <>
-            <StaleRows stale={laybysQuery.isPlaceholderData}>
-            <DataTable rows={rows} headers={[...TABLE_HEADERS]}>
-              {({ rows: tableRows, headers, getTableProps, getHeaderProps, getRowProps }) => (
-                <TableContainer title="Laybys" description="Open laybys and payment progress">
-                  <Table {...getTableProps()}>
-                    <TableHead>
-                      <TableRow>
-                        {headers.map((header) => (
-                          <TableHeader {...getHeaderProps({ header })} key={header.key}>
-                            {header.header}
-                          </TableHeader>
-                        ))}
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {tableRows.length === 0 ? (
-                        <TableRow>
-                          <TableCell colSpan={headers.length}>
-                            No laybys match the current filters.
-                          </TableCell>
-                        </TableRow>
-                      ) : (
-                        tableRows.map((row) => {
-                          const entry = laybyById[row.id];
-                          return (
-                            <TableRow {...getRowProps({ row })} key={row.id}>
-                              {row.cells.map((cell) => {
-                                if (cell.info.header === "customer_name" && entry) {
-                                  return (
-                                    <TableCell key={cell.id}>
-                                      <div className="cds--type-body-compact-01">
-                                        {entry.customer_name}
-                                      </div>
-                                      <div className="firstout-muted-text">{entry.location_name}</div>
-                                    </TableCell>
-                                  );
-                                }
-                                if (cell.info.header === "status" && entry) {
-                                  return (
-                                    <TableCell key={cell.id}>
-                                      <Tag type={statusTagType(entry)}>{statusLabel(entry)}</Tag>
-                                    </TableCell>
-                                  );
-                                }
-                                if (cell.info.header === "actions" && entry) {
-                                  if (
-                                    canMutate &&
-                                    entry.status !== "completed" &&
-                                    entry.status !== "cancelled"
-                                  ) {
-                                    return (
-                                      <TableCell key={cell.id}>
-                                        <Button
-                                          kind="ghost"
-                                          size="sm"
-                                          onClick={() => void openManage(entry.id)}
-                                        >
-                                          Manage
-                                        </Button>
-                                      </TableCell>
-                                    );
-                                  }
-                                  return <TableCell key={cell.id}>—</TableCell>;
-                                }
-                                return <TableCell key={cell.id}>{cell.value}</TableCell>;
-                              })}
-                            </TableRow>
-                          );
-                        })
-                      )}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-              )}
-            </DataTable>
-            </StaleRows>
-            <Pagination
-              page={page}
-              pageSize={pageSize}
-              pageSizes={[10, 25, 50]}
-              totalItems={total}
-              onChange={({ page: nextPage, pageSize: nextSize }) => {
-                setPage(nextPage);
-                setPageSize(nextSize);
-              }}
-            />
-            </>
-          )}
-      </div>
+      <LaybysTable
+        refreshKey={refreshKey}
+        context={{
+          locations: (locationsListQuery.data ?? []).map((location) => ({ value: location.id, label: location.name })),
+          customer: customerFilter === undefined ? null : customerFilterQuery.data
+            ? [{ value: customerFilterQuery.data.id, label: customerFilterQuery.data.name }]
+            : [],
+          canMutate,
+          manage: (id) => void openManage(id),
+        }}
+        headerActions={(
+          <>
+            <Button kind="ghost" size="sm" onClick={() => router.replace(`/laybys?${laybysSearch(searchParams, dueFilters(false))}`, { scroll: false })}>
+              Active
+            </Button>
+            <Button kind="ghost" size="sm" onClick={() => router.replace(`/laybys?${laybysSearch(searchParams, dueFilters(true))}`, { scroll: false })}>
+              Overdue
+            </Button>
+          </>
+        )}
+      />
 
       <Modal
         open={createOpen && !duplicateOpen}

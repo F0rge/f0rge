@@ -1874,10 +1874,6 @@ export type CreateJournalPayload = Schema["JournalCreate"];
 
 export type JournalListItem = Schema["JournalListItem"];
 
-export function listJournals(params?: ListParams): Promise<Page<JournalListItem>> {
-  return apiFetch<Page<JournalListItem>>(`/journals?${buildListQuery(params)}`);
-}
-
 export function getJournal(id: string): Promise<Journal> {
   return apiFetch<Journal>(`/journals/${id}`);
 }
@@ -2622,23 +2618,7 @@ export function reopenBooksPeriod(id: string, reason: string): Promise<BooksPeri
   });
 }
 
-export type AuditSource = "books" | "cost" | "mcp";
-
 export type AuditEvent = Schema["AuditEventItem"];
-
-export function listAuditEvents(params?: {
-  limit?: number;
-  offset?: number;
-  source?: AuditSource;
-  q?: string;
-}): Promise<Page<AuditEvent>> {
-  const search = new URLSearchParams();
-  search.set("limit", String(params?.limit ?? 50));
-  search.set("offset", String(params?.offset ?? 0));
-  if (params?.source) search.set("source", params.source);
-  if (params?.q) search.set("q", params.q);
-  return apiFetch<Page<AuditEvent>>(`/audit/events?${search.toString()}`);
-}
 
 export function listCostAudit(
   skuId: string,
@@ -3432,13 +3412,6 @@ export function listPurchaseHistory(
   filters?: { supplier_id?: string; from?: string; to?: string },
 ): Promise<Page<PurchaseHistoryRow>> {
   return apiFetch<Page<PurchaseHistoryRow>>(`/history/purchases?${recordsQuery(params, filters)}`);
-}
-
-export function listStockByBin(
-  params?: ListParams,
-  filters?: { location_id?: string },
-): Promise<Page<StockByBinRow>> {
-  return apiFetch<Page<StockByBinRow>>(`/stock/by-bin?${recordsQuery(params, filters)}`);
 }
 
 export function getSupplier(id: string): Promise<Supplier> {

@@ -1,33 +1,23 @@
 "use client";
 
 import { formatDate } from "@/lib/dates";
-import { currentForWrite } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
-import { PageLoading, StaleRows } from "@/components/page-loading";
+import { PageLoading } from "@/components/page-loading";
+import { createWorkspaceTable, type WorkspaceOption } from "@/components/record-workspace";
 import { ServerSearchComboBox } from "@/components/server-search-combo-box";
 import {
   Button,
-  DataTable,
-  InlineNotification,
   Modal,
   NumberInput,
-  Pagination,
   Select,
   SelectItem,
   Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableHeader,
-  TableRow,
   Tag,
   TextArea,
 } from "@carbon/react";
 import { DocumentExport } from "@carbon/icons-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -42,12 +32,12 @@ import {
   getInvoice,
   isActiveLocation,
   listInvoices,
-  listReturns,
   type Invoice,
   type InvoiceLine,
   type InvoiceListItem,
   type Location,
   type StockReturnDisposition,
+  type StockReturnListItem,
   type StockReturnReason,
   type StockReturnStatus,
 } from "@/lib/api";
@@ -56,25 +46,12 @@ import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { referenceQueries } from "@/lib/queries";
 import { downloadCsv } from "@/lib/csv";
+import { readWorkspaceQuery } from "@/lib/record-workspace";
+import { queryWorkspace } from "@/lib/record-workspace-api";
 
-const TABLE_HEADERS = [
-  { key: "return_number", header: "Return ID" },
-  { key: "invoice_number", header: "Original Sale" },
-  { key: "customer_name", header: "Customer" },
-  { key: "status", header: "Status" },
-  { key: "created_at", header: "Date" },
-  { key: "actions", header: "Action" },
-] as const;
-
-type ReturnRow = {
-  id: string;
-  return_number: string;
-  invoice_number: string;
-  customer_name: string;
-  status: string;
-  created_at: string;
-  actions: string;
-};
+const DEFAULT_SORT = "-created_at";
+const COLUMN_LABELS = ["Return ID", "Original sale", "Location", "Status", "Date", "Action"];
+const STATUSES: StockReturnStatus[] = ["draft", "completed", "cancelled"];
 
 type InvoiceOption = {
   id: string;
@@ -108,6 +85,83 @@ function statusTagType(status: StockReturnStatus): "blue" | "green" | "gray" {
   return "gray";
 }
 
+interface ReturnsContext {
+  locations: readonly WorkspaceOption[];
+  canMutate: boolean;
+  /** The return an action is running on. */
+  busyId: string | null;
+  complete: (id: string) => void;
+  cancel: (id: string) => void;
+  viewCreditNote: () => void;
+}
+
+const ReturnsTable = createWorkspaceTable<StockReturnListItem, ReturnsContext>({
+  id: "returns",
+  title: "Returns",
+  plural: "returns",
+  singular: "return",
+  source: { kind: "server", resource: "returns" },
+  defaultSort: DEFAULT_SORT,
+  getRowId: (entry) => entry.id,
+  getRowLabel: (entry) => entry.return_number,
+  searchPlaceholder: "Search by return or invoice number",
+  empty: { title: "No returns", description: "No returns have been recorded yet." },
+  fields: ({ locations }) => [
+    { key: "return_number", label: "Return ID", type: "text" },
+    { key: "invoice_number", label: "Original sale", type: "text" },
+    {
+      key: "status", label: "Status", type: "enum", quick: true, allLabel: "All statuses",
+      options: STATUSES.map((value) => ({ value, label: statusLabel(value) })),
+    },
+    {
+      key: "reason", label: "Reason", type: "enum", quick: true, allLabel: "All reasons",
+      options: RETURN_REASONS.map((value) => ({ value, label: RETURN_REASON_LABELS[value] })),
+    },
+    { key: "location_id", label: "Location", type: "enum", quick: true, allLabel: "All locations", options: locations },
+    {
+      key: "disposition", label: "Disposition", type: "enum",
+      options: Object.entries(RETURN_DISPOSITION_LABELS).map(([value, label]) => ({ value, label })),
+    },
+    { key: "location_name", label: "Location name", type: "text" },
+    { key: "created_at", label: "Date", type: "date" },
+    { key: "updated_at", label: "Updated", type: "date" },
+  ],
+  columns: [
+    {
+      key: "return_number", label: "Return ID", sortable: true,
+      render: (entry) => (
+        <>
+          <div className="cds--type-body-compact-01">{entry.return_number}</div>
+          <div className="firstout-muted-text">{RETURN_REASON_LABELS[entry.reason]}</div>
+        </>
+      ),
+    },
+    { key: "invoice_number", label: "Original sale", sortable: true, render: (entry) => entry.invoice_number },
+    { key: "location_name", label: "Location", sortable: true, render: (entry) => entry.location_name },
+    {
+      key: "status", label: "Status", sortable: true,
+      render: (entry) => <Tag type={statusTagType(entry.status)}>{statusLabel(entry.status)}</Tag>,
+    },
+    { key: "created_at", label: "Date", sortable: true, render: (entry) => formatDate(entry.created_at) },
+    {
+      key: "actions", label: "Action",
+      render: (entry, { canMutate, busyId, complete, cancel, viewCreditNote }) =>
+        entry.status === "draft" && canMutate ? (
+          <Stack gap={3} orientation="horizontal">
+            <Button kind="ghost" size="sm" disabled={busyId === entry.id} onClick={() => complete(entry.id)}>
+              {busyId === entry.id ? "Processing…" : "Process"}
+            </Button>
+            <Button kind="ghost" size="sm" disabled={busyId === entry.id} onClick={() => cancel(entry.id)}>
+              Cancel
+            </Button>
+          </Stack>
+        ) : entry.status === "completed" && entry.credit_note_id ? (
+          <Button kind="ghost" size="sm" onClick={viewCreditNote}>View CN</Button>
+        ) : "—",
+    },
+  ],
+});
+
 function defaultLocationId(locations: Location[]): string {
   const bedfordview = locations.find((entry) => entry.name.toLowerCase() === "bedfordview");
   return bedfordview?.id ?? locations[0]?.id ?? "";
@@ -122,7 +176,6 @@ function ReturnsPageContent() {
   const searchParams = useSearchParams();
   const { user } = useAuth();
   const canMutate = canMutateReturns(user);
-  const client = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
@@ -137,21 +190,12 @@ function ReturnsPageContent() {
   const [notes, setNotes] = useState("");
   const [lineQtys, setLineQtys] = useState<Record<string, number | "">>({});
   const [invoiceLoading, setInvoiceLoading] = useState(false);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [exporting, setExporting] = useState(false);
   const invoicePrefillConsumed = useRef(false);
 
-  const returnsQuery = useQuery({
-    queryKey: ["returns", { page, pageSize }],
-    queryFn: () => listReturns({ limit: pageSize, offset: (page - 1) * pageSize }),
-    enabled: Boolean(user),
-    placeholderData: keepPreviousData,
-  });
-  const returns = useMemo(() => returnsQuery.data?.items ?? [], [returnsQuery.data]);
-  const total = returnsQuery.data?.total ?? 0;
-  const loading = returnsQuery.isPending;
-
-  const locationsQuery = useQuery({ ...referenceQueries.locations, enabled: createOpen && canMutate });
+  // The location filter and the new return form.
+  const locationsQuery = useQuery({ ...referenceQueries.locations, enabled: Boolean(user) });
   const locations = useMemo(() => (locationsQuery.data ?? []).filter(isActiveLocation), [locationsQuery.data]);
   const locationId = locationChoice ?? defaultLocationId(locations);
 
@@ -166,9 +210,8 @@ function ReturnsPageContent() {
     [invoiceOptionsQuery.data],
   );
 
-  const loadFailure = returnsQuery.error ?? locationsQuery.error;
-  const { error, setError } = usePageError(loadFailure, returnsQuery.error ? "Failed to load returns." : "Failed to load locations.");
-  const loadReturns = () => client.invalidateQueries({ queryKey: ["returns"] });
+  const { error, setError } = usePageError(locationsQuery.error, "Failed to load locations.");
+  const loadReturns = () => setRefreshKey((key) => key + 1);
 
   useEffect(() => {
     const prefilled = searchParams.get("invoice");
@@ -297,7 +340,6 @@ function ReturnsPageContent() {
   }
 
   async function handleComplete(returnId: string) {
-    if (!currentForWrite(returnsQuery)) return;
     setActionId(returnId);
     setError(null);
     try {
@@ -311,7 +353,6 @@ function ReturnsPageContent() {
   }
 
   async function handleCancel(returnId: string) {
-    if (!currentForWrite(returnsQuery)) return;
     setActionId(returnId);
     setError(null);
     try {
@@ -328,20 +369,37 @@ function ReturnsPageContent() {
     }
   }
 
-  const returnById = useMemo(
-    () => Object.fromEntries(returns.map((entry) => [entry.id, entry])),
-    [returns],
-  );
-
-  const rows: ReturnRow[] = returns.map((entry) => ({
-    id: entry.id,
-    return_number: entry.return_number,
-    invoice_number: entry.invoice_number,
-    customer_name: "—",
-    status: entry.status,
-    created_at: formatDate(entry.created_at),
-    actions: entry.id,
-  }));
+  /** Every return the table's search and filters match, in its order. */
+  async function exportList() {
+    setExporting(true);
+    setError(null);
+    try {
+      const query = readWorkspaceQuery(searchParams, DEFAULT_SORT, "returns");
+      const returns: StockReturnListItem[] = [];
+      // ponytail: pages of 100 until the total; a server-side CSV export if returns grow large.
+      for (let offset = 0; ; offset += 100) {
+        const page = await queryWorkspace<StockReturnListItem>("returns", { ...query, limit: 100, offset });
+        returns.push(...page.items);
+        if (!page.items.length || returns.length >= page.total) break;
+      }
+      downloadCsv(
+        "firstout-returns.csv",
+        ["Return ID", "Original Sale", "Customer", "Status", "Date", "Location"],
+        returns.map((entry) => [
+          entry.return_number,
+          entry.invoice_number,
+          "",
+          statusLabel(entry.status),
+          formatDate(entry.created_at),
+          entry.location_name,
+        ]),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to export returns.");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   return (
     <Stack gap={6}>
@@ -356,23 +414,10 @@ function ReturnsPageContent() {
           <Button
             kind="secondary"
             renderIcon={DocumentExport}
-            disabled={total === 0}
-            onClick={() => {
-              downloadCsv(
-                "firstout-returns.csv",
-                ["Return ID", "Original Sale", "Customer", "Status", "Date", "Location"],
-                returns.map((entry) => [
-                  entry.return_number,
-                  entry.invoice_number,
-                  "",
-                  statusLabel(entry.status),
-                  formatDate(entry.created_at),
-                  entry.location_name,
-                ]),
-              );
-            }}
+            disabled={exporting}
+            onClick={() => void exportList()}
           >
-            Export List
+            {exporting ? "Exporting…" : "Export List"}
           </Button>
           {canMutate ? (
             <Button
@@ -389,121 +434,17 @@ function ReturnsPageContent() {
 
       <ErrorNotice error={error} onClose={() => setError(null)} />
 
-      {loading ? (
-        <ReturnsLoading />
-      ) : total === 0 ? (
-        <InlineNotification
-          kind="info"
-          title="No returns"
-          subtitle="No returns have been recorded yet."
-          hideCloseButton
-          lowContrast
-        />
-      ) : (
-        <>
-        <StaleRows stale={returnsQuery.isPlaceholderData}>
-        <DataTable rows={rows} headers={[...TABLE_HEADERS]}>
-          {({ rows: tableRows, headers, getTableProps, getHeaderProps, getRowProps }) => (
-            <TableContainer title="Returns" description="Customer returns and RMA requests">
-              <Table {...getTableProps()}>
-                <TableHead>
-                  <TableRow>
-                    {headers.map((header) => (
-                      <TableHeader {...getHeaderProps({ header })} key={header.key}>
-                        {header.header}
-                      </TableHeader>
-                    ))}
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {tableRows.map((row) => {
-                    const entry = returnById[row.id];
-                    const busy = actionId === row.id;
-                    return (
-                      <TableRow {...getRowProps({ row })} key={row.id}>
-                        {row.cells.map((cell) => {
-                          if (cell.info.header === "return_number" && entry) {
-                            return (
-                              <TableCell key={cell.id}>
-                                <div className="cds--type-body-compact-01">{entry.return_number}</div>
-                                <div className="firstout-muted-text">
-                                  {RETURN_REASON_LABELS[entry.reason]}
-                                </div>
-                              </TableCell>
-                            );
-                          }
-                          if (cell.info.header === "status" && entry) {
-                            return (
-                              <TableCell key={cell.id}>
-                                <Tag type={statusTagType(entry.status)}>
-                                  {statusLabel(entry.status)}
-                                </Tag>
-                              </TableCell>
-                            );
-                          }
-                          if (cell.info.header === "actions" && entry) {
-                            if (entry.status === "draft" && canMutate) {
-                              return (
-                                <TableCell key={cell.id}>
-                                  <Stack gap={3} orientation="horizontal">
-                                    <Button
-                                      kind="ghost"
-                                      size="sm"
-                                      disabled={!currentForWrite(returnsQuery) || busy}
-                                      onClick={() => void handleComplete(entry.id)}
-                                    >
-                                      {busy ? "Processing…" : "Process"}
-                                    </Button>
-                                    <Button
-                                      kind="ghost"
-                                      size="sm"
-                                      disabled={!currentForWrite(returnsQuery) || busy}
-                                      onClick={() => void handleCancel(entry.id)}
-                                    >
-                                      Cancel
-                                    </Button>
-                                  </Stack>
-                                </TableCell>
-                              );
-                            }
-                            if (entry.status === "completed" && entry.credit_note_id) {
-                              return (
-                                <TableCell key={cell.id}>
-                                  <Button
-                                    kind="ghost"
-                                    size="sm"
-                                    onClick={() => router.push("/credit-notes")}
-                                  >
-                                    View CN
-                                  </Button>
-                                </TableCell>
-                              );
-                            }
-                            return <TableCell key={cell.id}>—</TableCell>;
-                          }
-                          return <TableCell key={cell.id}>{cell.value}</TableCell>;
-                        })}
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          )}
-        </DataTable>
-        </StaleRows>
-        <Pagination
-          page={page}
-          pageSize={pageSize}
-          pageSizes={[10, 25, 50]}
-          totalItems={total}
-          onChange={({ page: nextPage, pageSize: nextSize }) => {
-            setPage(nextPage);
-            setPageSize(nextSize);
-          }}
-        />
-        </>
-      )}
+      <ReturnsTable
+        refreshKey={refreshKey}
+        context={{
+          locations: (locationsQuery.data ?? []).map((location) => ({ value: location.id, label: location.name })),
+          canMutate,
+          busyId: actionId,
+          complete: (id) => void handleComplete(id),
+          cancel: (id) => void handleCancel(id),
+          viewCreditNote: () => router.push("/credit-notes"),
+        }}
+      />
 
       <Modal
         open={createOpen}
@@ -613,7 +554,7 @@ function ReturnsLoading({ route = false }: { route?: boolean }) {
       label="Loading returns…"
       title="Returns"
       description="Customer returns and RMA requests"
-      columns={TABLE_HEADERS.map(({ header }) => header)}
+      columns={COLUMN_LABELS}
       pagination
     />
   );

@@ -1,32 +1,23 @@
 "use client";
 
-import { formatDateTime } from "@/lib/dates";
+import { formatDate, formatDateTime } from "@/lib/dates";
 import { currentForWrite } from "@/lib/query-client";
-import { LoadingRegion, PageLoading, StaleRows } from "@/components/page-loading";
+import { LoadingRegion } from "@/components/page-loading";
 import {
   Button,
   Checkbox,
-  DataTable,
   InlineNotification,
   Modal,
-  Pagination,
   Select,
   SelectItem,
   SkeletonText,
   Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableHeader,
-  TableRow,
   Tag,
   TextInput,
 } from "@carbon/react";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import {
   ApiError,
@@ -37,7 +28,6 @@ import {
   getSalesOrder,
   getStorefrontRefundStatus,
   listStorefrontHandoffs,
-  listSalesOrders,
   retryStorefrontHandoff,
   requestStorefrontRefund,
   updateStorefrontCollectionStatus,
@@ -47,23 +37,90 @@ import {
   type StorefrontRefundStatus,
 } from "@/lib/api";
 import { ErrorNotice } from "@/components/error-notice";
-import { usePageError } from "@/hooks/use-page-error";
+import { createWorkspaceTable, type WorkspaceOption } from "@/components/record-workspace";
 import { useAuth } from "@/lib/auth";
+import { referenceQueries } from "@/lib/queries";
 import { remainingOnOrder, SALES_ORDER_STATUS, zarToMinorUnits } from "@/lib/sales-order-state";
 import { formatSourceAmount } from "@/lib/source-history";
 
 import { ConfirmOrderModal } from "./order-dialogs";
 
-const TABLE_HEADERS = [
-  { key: "so_number", header: "Reference" },
-  { key: "customer_name", header: "Customer" },
-  { key: "items", header: "Items" },
-  { key: "total_inc_vat", header: "Total" },
-  { key: "amount_paid", header: "Paid" },
-  { key: "balance", header: "Balance" },
-  { key: "status", header: "Status" },
-  { key: "actions", header: "Action" },
-] as const;
+interface OrdersContext {
+  locations: readonly WorkspaceOption[];
+  canMutate: boolean;
+  confirm: (order: SalesOrderListItem) => void;
+  createPicks: (order: SalesOrderListItem) => void;
+}
+
+const amount = (order: SalesOrderListItem, value: string | null) => formatSourceAmount(value, order);
+
+const OrdersTable = createWorkspaceTable<SalesOrderListItem, OrdersContext>({
+  id: "orders",
+  title: "Sales orders",
+  plural: "orders",
+  singular: "order",
+  source: { kind: "server", resource: "sales-orders" },
+  defaultSort: "-created_at",
+  getRowId: (order) => order.id,
+  getRowLabel: (order) => order.so_number,
+  searchPlaceholder: "Search by reference or customer",
+  empty: { title: "No sales orders", description: "No sales orders have been recorded yet." },
+  fields: ({ locations }) => [
+    { key: "so_number", label: "Reference", type: "text" },
+    { key: "customer_name", label: "Customer", type: "text" },
+    {
+      key: "status", label: "Status", type: "enum", quick: true, allLabel: "All statuses",
+      options: Object.entries(SALES_ORDER_STATUS).map(([value, { label }]) => ({ value, label })),
+    },
+    { key: "location_id", label: "Location", type: "enum", quick: true, allLabel: "All locations", options: locations },
+    { key: "is_archive", label: "Imported history", type: "boolean", quick: true, allLabel: "All orders" },
+    { key: "total_inc_vat", label: "Total", type: "number" },
+    { key: "amount_paid", label: "Paid", type: "number" },
+    { key: "balance", label: "Balance", type: "number" },
+    { key: "hold_stock", label: "Holds stock", type: "boolean" },
+    { key: "awaiting_stock", label: "Awaiting stock", type: "boolean" },
+    { key: "created_at", label: "Created", type: "date" },
+    { key: "updated_at", label: "Updated", type: "date" },
+  ],
+  columns: [
+    {
+      key: "so_number", label: "Reference", sortable: true,
+      render: (order) => <Link className="cds--link" href={`/orders/${order.id}`}>{order.so_number}</Link>,
+    },
+    { key: "customer_name", label: "Customer", sortable: true, render: (order) => order.customer_name },
+    { key: "items_label", label: "Items", render: (order) => order.items_label },
+    { key: "total_inc_vat", label: "Total", numeric: true, sortable: true, render: (order) => amount(order, order.total_inc_vat) },
+    { key: "amount_paid", label: "Paid", numeric: true, sortable: true, render: (order) => amount(order, order.amount_paid) },
+    {
+      key: "balance", label: "Balance", numeric: true, sortable: true,
+      render: (order) => order.status === "invoiced"
+        ? "On the invoice"
+        : remainingOnOrder(order) === null ? "—" : amount(order, order.balance),
+    },
+    {
+      key: "status", label: "Status", sortable: true,
+      render: (order) => (
+        <>
+          <Tag size="sm" type={SALES_ORDER_STATUS[order.status].tag}>{SALES_ORDER_STATUS[order.status].label}</Tag>
+          {order.is_archive ? " Imported history" : null}
+        </>
+      ),
+    },
+    { key: "created_at", label: "Created", sortable: true, render: (order) => formatDate(order.created_at) },
+    {
+      key: "actions", label: "Action",
+      render: (order, { canMutate, confirm, createPicks }) => order.is_archive ? "Imported history" : canMutate ? (
+        <Stack gap={2} orientation="horizontal">
+          {order.status === "draft" ? <Button size="sm" onClick={() => confirm(order)}>Confirm</Button> : null}
+          {/* Deposits, invoice and cancel live on the order page, in dialogs. */}
+          {order.status === "open" || order.status === "awaiting_stock" ? (
+            <Button size="sm" kind="secondary" onClick={() => createPicks(order)}>Create picks</Button>
+          ) : null}
+        </Stack>
+      ) : null,
+    },
+  ],
+});
 
 function selectedLineRefund(status: StorefrontRefundStatus, quantities: Record<string, string>): {
   valid: boolean;
@@ -94,8 +151,6 @@ export default function OrdersPage() {
   const canRefund = user?.permissions.includes("sales.refunds") === true;
   const canCollect = canMutateDeliveries(user);
   const canReadHandoffs = canMutate || canRefund || canCollect;
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
   const [confirmRow, setConfirmRow] = useState<SalesOrderListItem | null>(null);
   const [retryingHandoffId, setRetryingHandoffId] = useState<string | null>(null);
   const [collectingHandoffId, setCollectingHandoffId] = useState<string | null>(null);
@@ -111,29 +166,38 @@ export default function OrdersPage() {
   const activeRefundHandoffId = useRef<string | null>(null);
 
   const client = useQueryClient();
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [error, setError] = useState<string | null>(null);
   // Staff orders and Storefront handoffs load separately: a failing handoff call must
   // not hide the sales orders.
-  const ordersQuery = useQuery({
-    queryKey: ["sales-orders", "list", { page, pageSize }],
-    queryFn: () => listSalesOrders({ limit: pageSize, offset: (page - 1) * pageSize }),
-    enabled: Boolean(user),
-    placeholderData: keepPreviousData,
-  });
   const handoffsQuery = useQuery({
     queryKey: ["sales-orders", "storefront-handoffs"],
     queryFn: async () => (await listStorefrontHandoffs()).items,
     enabled: Boolean(user) && canReadHandoffs,
   });
-  const orders = useMemo(() => ordersQuery.data?.items ?? [], [ordersQuery.data]);
-  const total = ordersQuery.data?.total ?? 0;
+  const locationsQuery = useQuery({ ...referenceQueries.locations, enabled: Boolean(user) });
   const handoffsCurrent = currentForWrite(handoffsQuery);
-  const ordersCurrent = currentForWrite(ordersQuery);
   const handoffs = handoffsQuery.data ?? [];
-  const { error, setError } = usePageError(ordersQuery.error, "Failed to load orders");
   const loadOrders = async () => {
     setError(null);
+    setRefreshKey((key) => key + 1);
     await client.invalidateQueries({ queryKey: ["sales-orders"] });
   };
+  const createPicks = (order: SalesOrderListItem) =>
+    void getSalesOrder(order.id)
+      .then(async (detail) => {
+        for (const line of detail.lines) {
+          try {
+            await createPick({ sales_order_line_id: line.id });
+          } catch (err) {
+            if (!(err instanceof ApiError) || !err.message.toLowerCase().includes("already")) {
+              throw err;
+            }
+          }
+        }
+        await loadOrders();
+      })
+      .catch((err) => setError(err instanceof ApiError ? err.message : "Pick failed"));
 
   const openRefund = (handoff: StorefrontHandoff) => {
     const sequence = ++refundViewSequence.current;
@@ -241,37 +305,13 @@ export default function OrdersPage() {
     (!refundCancelOrder || selectedAmountMinor === availableRefundMinor) &&
     (refundMethod !== "lines" || selectedRefund?.valid === true);
 
-  const rows = useMemo(
-    () =>
-      orders.map((order) => ({
-        id: order.id,
-        so_number: order.so_number,
-        customer_name: order.customer_name,
-        items: order.items_label,
-        total_inc_vat: formatSourceAmount(order.total_inc_vat, order),
-        amount_paid: formatSourceAmount(order.amount_paid, order),
-        balance: order.status === "invoiced"
-          ? "On the invoice"
-          : remainingOnOrder(order) === null ? "—" : formatSourceAmount(order.balance, order),
-        status: order.status,
-        actions: "",
-      })),
-    [orders],
-  );
-
   return (
     <Stack gap={5}>
       <ErrorNotice error={error} onClose={() => setError(null)} />
       <h1>Sales orders</h1>
-      {orders.some((order) => order.is_archive) ? (
-        <InlineNotification
-          kind="info"
-          title="This is imported history"
-          subtitle="Orders marked Imported history are read-only. Missing amounts and currency are shown as not provided in the source."
-          hideCloseButton
-          lowContrast
-        />
-      ) : null}
+      <p className="cds--type-helper-text-01">
+        Orders marked Imported history are read-only. Missing amounts and currency are shown as not provided in the source.
+      </p>
       {canReadHandoffs ? (
         <section aria-labelledby="storefront-handoffs-heading">
           <Stack gap={3}>
@@ -372,114 +412,17 @@ export default function OrdersPage() {
           </Stack>
         </section>
       ) : null}
-      {ordersQuery.isPending ? (
-        <PageLoading label="Loading orders…" columns={TABLE_HEADERS.map(({ header }) => header)} pagination />
-      ) : <>
-      <StaleRows stale={ordersQuery.isPlaceholderData}>
-      <DataTable rows={rows} headers={[...TABLE_HEADERS]}>
-        {({ rows: tableRows, headers, getHeaderProps, getRowProps, getTableProps }) => (
-          <TableContainer aria-busy={ordersQuery.isFetching}>
-            <Table {...getTableProps()}>
-              <TableHead>
-                <TableRow>
-                  {headers.map((header) => {
-                    const { key, ...rest } = getHeaderProps({ header });
-                    return (
-                      <TableHeader key={key} {...rest}>
-                        {header.header}
-                      </TableHeader>
-                    );
-                  })}
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {tableRows.map((row) => {
-                  const order = orders.find((item) => item.id === row.id);
-                  const { key, ...rowProps } = getRowProps({ row });
-                  return (
-                    <TableRow key={key} {...rowProps}>
-                      {row.cells.map((cell) => (
-                        <TableCell key={cell.id}>
-                          {cell.info.header === "so_number" ? (
-                            <Link className="cds--link" href={`/orders/${row.id}`}>{cell.value}</Link>
-                          ) : cell.info.header === "status" && order ? (
-                            <>
-                              <Tag size="sm" type={SALES_ORDER_STATUS[order.status].tag}>
-                                {SALES_ORDER_STATUS[order.status].label}
-                              </Tag>
-                              {order.is_archive ? " Imported history" : null}
-                            </>
-                          ) : cell.info.header === "actions" && order?.is_archive ? (
-                            "Imported history"
-                          ) : cell.info.header === "actions" && order && canMutate ? (
-                            <Stack gap={2} orientation="horizontal">
-                              {order.status === "draft" ? (
-                                <Button size="sm" disabled={!ordersCurrent} onClick={() => { setError(null); setConfirmRow(order); }}>
-                                  Confirm
-                                </Button>
-                              ) : null}
-                              {/* Deposits, invoice and cancel live on the order page, in dialogs. */}
-                              {order.status === "open" || order.status === "awaiting_stock" ? (
-                                <>
-                                  <Button
-                                    size="sm"
-                                    kind="secondary"
-                                    onClick={() =>
-                                      void getSalesOrder(order.id)
-                                        .then(async (detail) => {
-                                          for (const line of detail.lines) {
-                                            try {
-                                              await createPick({ sales_order_line_id: line.id });
-                                            } catch (err) {
-                                              if (
-                                                !(err instanceof ApiError) ||
-                                                !err.message.toLowerCase().includes("already")
-                                              ) {
-                                                throw err;
-                                              }
-                                            }
-                                          }
-                                          await loadOrders();
-                                        })
-                                        .catch((err) =>
-                                          setError(
-                                            err instanceof ApiError ? err.message : "Pick failed",
-                                          ),
-                                        )
-                                    }
-                                  >
-                                    Create picks
-                                  </Button>
-                                </>
-                              ) : null}
-                            </Stack>
-                          ) : (
-                            cell.value
-                          )}
-                        </TableCell>
-                      ))}
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </TableContainer>
-        )}
-      </DataTable>
-      </StaleRows>
-      <Pagination
-        page={page}
-        pageSize={pageSize}
-        pageSizes={[10, 25, 50]}
-        totalItems={total}
-        onChange={({ page: nextPage, pageSize: nextSize }) => {
-          setPage(nextPage);
-          setPageSize(nextSize);
+      <OrdersTable
+        refreshKey={refreshKey}
+        context={{
+          locations: (locationsQuery.data ?? []).map((location) => ({ value: location.id, label: location.name })),
+          canMutate,
+          confirm: (order) => { setError(null); setConfirmRow(order); },
+          createPicks,
         }}
       />
-      </>}
       <ConfirmOrderModal
-        order={ordersCurrent ? orders.find((row) => row.id === confirmRow?.id && row.status === "draft") ?? null : null}
+        order={confirmRow}
         onClose={() => setConfirmRow(null)}
         onConfirmed={async () => {
           setConfirmRow(null);
