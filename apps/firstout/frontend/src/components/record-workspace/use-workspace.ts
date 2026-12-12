@@ -70,6 +70,11 @@ export interface WorkspaceOptions<T> {
   projection?: WorkspaceQuery["projection"];
   /** Browser source: ignored when `resource` is set. */
   rows?: WorkspaceRows<T>;
+  /**
+   * The fields this list can sort by. A URL naming any other (a stale bookmark, a typo) uses
+   * `defaultSort` instead, so the list never gets stuck on an "Unsupported sort field" error.
+   */
+  sortFields?: readonly string[];
 }
 /** What the list shows, from the API or from the browser engine. */
 export interface WorkspaceResult<T> {
@@ -96,6 +101,7 @@ export function useWorkspace<T>(options: WorkspaceOptions<T>) {
     isSelectable,
     resource,
     projection,
+    sortFields,
   } = options;
   const source = resource ? undefined : options.rows;
   const { user } = useAuth();
@@ -109,13 +115,20 @@ export function useWorkspace<T>(options: WorkspaceOptions<T>) {
   const pathname = usePathname();
   const router = useRouter();
   const client = useQueryClient();
-  const query = useMemo(
-    () => ({
-      ...readWorkspaceQuery(params, defaultSort, prefix, defaultPageSize),
+  const sortKey = sortFields?.join("\n");
+  const query = useMemo(() => {
+    const read = readWorkspaceQuery(params, defaultSort, prefix, defaultPageSize);
+    const allowed = sortKey?.split("\n");
+    const sort =
+      allowed && !allowed.includes(read.sort.field)
+        ? readWorkspaceQuery(new URLSearchParams(), defaultSort, prefix, defaultPageSize).sort
+        : read.sort;
+    return {
+      ...read,
+      sort,
       ...(resource === "price-lists" ? { include_items: false } : {}),
-    }),
-    [params, defaultSort, prefix, defaultPageSize, resource],
-  );
+    };
+  }, [params, defaultSort, prefix, defaultPageSize, resource, sortKey]);
   const identity = workspaceIdentity(user);
   const context = selectionContext(query, identity, key);
   const [selectionState, setSelection] = useState<SelectionState>(() =>

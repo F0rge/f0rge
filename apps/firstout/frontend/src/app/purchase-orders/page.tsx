@@ -307,9 +307,17 @@ function PurchaseOrdersWorkspace({ canRaise }: { canRaise: boolean }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const createRequested = searchParams.get("new") === "1";
-  // Without ?record= the pane shows the first order on the table's page (undefined: still loading).
-  const [firstOnPage, setFirstOnPage] = useState<string | null | undefined>(undefined);
-  const selectedId = searchParams.get("record") ?? firstOnPage;
+  // The pane shows ?record= while that order is on the table's page, else the page's first
+  // order, so a filter that hides the chosen order never leaves its pane on screen.
+  // undefined: the page has not loaded yet.
+  const [pageIds, setPageIds] = useState<readonly string[] | undefined>(undefined);
+  const record = searchParams.get("record");
+  const selectedId =
+    pageIds === undefined
+      ? (record ?? undefined)
+      : record && pageIds.includes(record)
+        ? record
+        : (pageIds[0] ?? null);
   const [success, setSuccess] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -401,7 +409,7 @@ function PurchaseOrdersWorkspace({ canRaise }: { canRaise: boolean }) {
             }}
             activeId={selectedId}
             onRowOpen={(order) => select(order.id)}
-            onPageItems={(orders) => setFirstOnPage(orders[0]?.id ?? null)}
+            onPageItems={(orders) => setPageIds(orders.map((order) => order.id))}
           />
         </section>
         {selectedId ? (

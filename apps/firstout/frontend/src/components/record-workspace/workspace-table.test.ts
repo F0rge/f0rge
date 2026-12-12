@@ -115,6 +115,14 @@ describe("createWorkspaceTable with rows from the page", () => {
     expect(text(render(LinesTable, props))).toContain("Invalid number filter value");
   });
 
+  it("sorts by the default when the URL names a field it cannot sort by", () => {
+    url.search = "lines.sort=nope&lines.direction=desc";
+    const html = render(LinesTable, props);
+    expect(text(html)).not.toContain("Unsupported sort field");
+    expect(html).toMatch(/<th aria-sort="ascending"[^>]*><button[^>]*>Ref/);
+    expect(text(html).indexOf("L-1")).toBeLessThan(text(html).indexOf("L-3"));
+  });
+
   it("labels every row checkbox and leaves unselectable rows disabled", () => {
     const html = render(LinesTable, {
       ...props,

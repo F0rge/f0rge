@@ -142,6 +142,11 @@ export function createWorkspaceTable<T, C = undefined>(
   // The type allows only these; a cast or plain JS could still pass another number.
   if (defaultPageSize !== undefined && !WORKSPACE_PAGE_SIZES.includes(defaultPageSize))
     throw new Error(`${definition.id}: defaultPageSize must be one of ${WORKSPACE_PAGE_SIZES.join(", ")}`);
+  // Sortable columns plus the default sort, which need not be a column.
+  const sortFields = [
+    ...definition.columns.filter((column) => column.sortable).map((column) => column.key),
+    ...(definition.defaultSort ? [definition.defaultSort.replace(/^-/, "")] : []),
+  ];
 
   function Content(props: WorkspaceTableProps<T, C>) {
     const context = props.context as C;
@@ -157,6 +162,7 @@ export function createWorkspaceTable<T, C = undefined>(
       urlPrefix,
       getRowId: definition.getRowId,
       isSelectable: props.selection?.isSelectable,
+      sortFields,
       rows: resource
         ? undefined
         : {
