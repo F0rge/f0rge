@@ -68,7 +68,10 @@ export function WorkspaceFieldValue({
   );
 }
 interface FilterProps {
+  /** DOM id prefix (the resource or table id). */
   resource: string;
+  searchLabel?: string;
+  searchPlaceholder?: string;
   fields: readonly WorkspaceField[];
   query: WorkspaceQuery;
   search: string;
@@ -77,6 +80,8 @@ interface FilterProps {
 }
 export function WorkspaceFilters({
   resource,
+  searchLabel,
+  searchPlaceholder = "Search by name or reference",
   fields,
   query,
   search,
@@ -119,8 +124,8 @@ export function WorkspaceFilters({
         <div className={styles.search}>
           <Search
             id={`${resource}-search`}
-            labelText={`Search ${resource}`}
-            placeholder="Search by name or reference"
+            labelText={searchLabel ?? `Search ${resource}`}
+            placeholder={searchPlaceholder}
             value={search}
             onChange={(event) => onSearch(event.target.value)}
           />

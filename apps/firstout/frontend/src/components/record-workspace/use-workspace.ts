@@ -4,21 +4,24 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth";
+import { currentForWrite } from "@/lib/query-client";
 import {
   queryWorkspace,
+  type WorkspacePage,
   type WorkspaceQuery,
+  type WorkspaceResource,
   type WorkspaceSelection,
 } from "@/lib/record-workspace-api";
 import {
+  applyWorkspaceQuery,
+  mergeWorkspaceSearch,
   readWorkspaceQuery,
   selectionContext,
   workspaceActiveRecord,
   workspaceIdentity,
-  workspaceSearch,
   workspaceStateForKey,
+  type WorkspaceFieldType,
 } from "@/lib/record-workspace";
-import { withSkuPanelParams } from "@/lib/sku-panel";
-import type { RecordWorkspaceAdapter } from "./types";
 
 interface SelectionState {
   context: string;
@@ -37,24 +40,80 @@ function emptySelection(context: string): SelectionState {
     excluded: new Set(),
   };
 }
-export function useWorkspace<T extends { id: string }>(
-  adapter: RecordWorkspaceAdapter<T>,
-  refreshKey: number,
-) {
+/** Rows the page already holds; the workspace query runs on them in the browser. */
+export interface WorkspaceRows<T> {
+  rows: readonly T[] | undefined;
+  loading: boolean;
+  error: Error | null | undefined;
+  onRetry: () => void;
+  fields: readonly WorkspaceFieldType[];
+  getValue?: (row: T, field: string) => unknown;
+}
+export interface WorkspaceOptions<T> {
+  /** Names the selection context and, for a server source, the queried resource. */
+  key: string;
+  defaultSort?: string;
+  /**
+   * Where the query lives: "" (the default) is today's unprefixed URL keys, "orders" writes
+   * `orders.q`, `orders.sort`… and null keeps it in component state, off the URL.
+   */
+  urlPrefix?: string | null;
+  refreshKey?: number;
+  /** Defaults to `row.id`. */
+  getRowId?: (row: T) => string;
+  isSelectable?: (row: T) => boolean;
+  /** Server source: POST /record-workspaces/{resource}/query. */
+  resource?: WorkspaceResource;
+  projection?: WorkspaceQuery["projection"];
+  /** Browser source: ignored when `resource` is set. */
+  rows?: WorkspaceRows<T>;
+}
+/** What the list shows, from the API or from the browser engine. */
+export interface WorkspaceResult<T> {
+  data?: WorkspacePage<T>;
+  isPending: boolean;
+  isFetching: boolean;
+  error: Error | null;
+  refetch: () => unknown;
+}
+// Server selections are signed batches, capped by the API.
+const SERVER_SELECTION_LIMIT = 500;
+const rowId = (row: unknown) => (row as { id: string }).id;
+
+export type Workspace<T> = ReturnType<typeof useWorkspace<T>>;
+
+export function useWorkspace<T>(options: WorkspaceOptions<T>) {
+  const {
+    key,
+    defaultSort,
+    urlPrefix = "",
+    refreshKey = 0,
+    getRowId = rowId,
+    isSelectable,
+    resource,
+    projection,
+  } = options;
+  const source = resource ? undefined : options.rows;
   const { user } = useAuth();
-  const params = useSearchParams();
+  const urlParams = useSearchParams();
+  const [localSearch, setLocalSearch] = useState("");
+  const params = useMemo(
+    () => (urlPrefix === null ? new URLSearchParams(localSearch) : urlParams),
+    [urlPrefix, localSearch, urlParams],
+  );
+  const prefix = urlPrefix ?? "";
   const pathname = usePathname();
   const router = useRouter();
   const client = useQueryClient();
   const query = useMemo(
     () => ({
-      ...readWorkspaceQuery(params, adapter.defaultSort),
-      ...(adapter.resource === "price-lists" ? { include_items: false } : {}),
+      ...readWorkspaceQuery(params, defaultSort, prefix),
+      ...(resource === "price-lists" ? { include_items: false } : {}),
     }),
-    [params, adapter.defaultSort, adapter.resource],
+    [params, defaultSort, prefix, resource],
   );
   const identity = workspaceIdentity(user);
-  const context = selectionContext(query, identity, adapter.resource);
+  const context = selectionContext(query, identity, key);
   const [selectionState, setSelection] = useState<SelectionState>(() =>
     emptySelection(context),
   );
@@ -79,6 +138,15 @@ export function useWorkspace<T extends { id: string }>(
   });
   if (searchState.key !== query.q) setSearchState(currentSearch);
   const search = currentSearch.value;
+  const write = useCallback(
+    (next: WorkspaceQuery, record?: string | null) => {
+      const search = mergeWorkspaceSearch(params, next, prefix, record);
+      if (urlPrefix === null) setLocalSearch(search);
+      // Other tables' keys, the shell SKU panel (?sku, &skuView) and page params stay as they are.
+      else router.replace(`${pathname}?${search}`, { scroll: false });
+    },
+    [params, prefix, urlPrefix, pathname, router],
+  );
   const update = useCallback(
     (patch: Partial<WorkspaceQuery>, keepPage = false) => {
       const next = {
@@ -86,10 +154,10 @@ export function useWorkspace<T extends { id: string }>(
         ...patch,
         offset: keepPage ? (patch.offset ?? query.offset) : 0,
       };
-      // The shell SKU panel (?sku, &skuView) stays open while the list changes underneath it.
-      router.replace(`${pathname}?${withSkuPanelParams(workspaceSearch(next), params)}`, { scroll: false });
+      // On the unprefixed RecordWorkspace URL, `?record=` belongs to the list and a new view drops it.
+      write(next, prefix ? undefined : null);
     },
-    [query, pathname, router, params],
+    [query, write, prefix],
   );
   useEffect(() => {
     if (search.trim() === query.q) return;
@@ -97,19 +165,49 @@ export function useWorkspace<T extends { id: string }>(
     return () => window.clearTimeout(timer);
   }, [query.q, search, update]);
   // Exports and label printing still use the full workspace query.
-  const rowQuery = adapter.projection ? { ...query, projection: adapter.projection } : query;
-  const result = useQuery({
-    queryKey: [
-      "record-workspace",
-      identity,
-      adapter.resource,
-      rowQuery,
-      refreshKey,
-    ],
-    queryFn: ({ signal }) => queryWorkspace<T>(adapter.resource, rowQuery, signal),
-    enabled: !!user,
+  const rowQuery = projection ? { ...query, projection } : query;
+  const server = useQuery({
+    queryKey: ["record-workspace", identity, resource, rowQuery, refreshKey],
+    queryFn: ({ signal }) => queryWorkspace<T>(resource!, rowQuery, signal),
+    enabled: !!user && !!resource,
     retry: false,
   });
+  const local = useMemo(() => {
+    if (!source?.rows) return null;
+    try {
+      const page = applyWorkspaceQuery(source.rows, source.fields, query, getRowId, source.getValue);
+      return { page, error: null };
+    } catch (error) {
+      return { page: null, error: error instanceof Error ? error : new Error(String(error)) };
+    }
+  }, [source?.rows, source?.fields, source?.getValue, query, getRowId]);
+  const localData = useMemo((): WorkspacePage<T> | undefined => {
+    if (!local?.page) return undefined;
+    const { items, total, matching } = local.page;
+    const ids = (isSelectable ? matching.filter(isSelectable) : matching).map(getRowId);
+    return {
+      items,
+      total,
+      counts: { active: total, archived: 0 },
+      revisions: {},
+      selection_token: null,
+      selection_count: ids.length,
+      selection_ids: ids,
+      bulk_available: false,
+    };
+  }, [local, isSelectable, getRowId]);
+  const result: WorkspaceResult<T> = source
+    ? {
+        data: localData,
+        isPending: source.loading && !source.rows,
+        isFetching: source.loading,
+        error: source.error ?? local?.error ?? null,
+        refetch: source.onRetry,
+      }
+    : server;
+  const current = source
+    ? Boolean(localData) && !source.loading && !source.error
+    : currentForWrite(server);
   useEffect(() => {
     if (!result.data || query.offset < result.data.total || query.offset === 0)
       return;
@@ -123,15 +221,14 @@ export function useWorkspace<T extends { id: string }>(
     );
   }, [result.data, query.offset, query.limit, update]);
   const items = result.data?.items ?? [];
-  const recordId = params.get("record");
-  const requestedRecord = items.find((item) => item.id === recordId);
-  const active = workspaceActiveRecord(items, recordId);
+  const recordId = prefix ? null : params.get("record");
+  const requestedRecord = items.find((item) => getRowId(item) === recordId);
+  const active = workspaceActiveRecord(items, recordId, getRowId);
   // `?record=` names a record the loaded page does not hold.
   const missingRecord = Boolean(recordId && result.data && !requestedRecord);
-  const focus = (id?: string) =>
-    router.replace(`${pathname}?${withSkuPanelParams(workspaceSearch(query, id), params)}`, {
-      scroll: false,
-    });
+  /** RecordWorkspace's selected row (`?record=`); unprefixed URLs only. */
+  const focus = (id?: string) => write(query, id ?? null);
+  const limit = source ? Infinity : SERVER_SELECTION_LIMIT;
   const isChecked = (id: string) =>
     selection.token
       ? selection.ids.has(id) && !selection.excluded.has(id)
@@ -156,7 +253,7 @@ export function useWorkspace<T extends { id: string }>(
       if (checked) next.excluded.delete(id);
       else next.excluded.add(id);
     } else if (checked) {
-      if (next.ids.size >= 500 && !next.ids.has(id)) {
+      if (next.ids.size >= limit && !next.ids.has(id)) {
         setSelectionNotice({
           context,
           message:
@@ -172,7 +269,7 @@ export function useWorkspace<T extends { id: string }>(
     }
     setSelection(next);
   };
-  const togglePage = (checked: boolean, ids = items.map((item) => item.id)) => {
+  const togglePage = (checked: boolean, ids = items.map(getRowId)) => {
     const next = {
       ...selection,
       ids: new Set(selection.ids),
@@ -185,7 +282,7 @@ export function useWorkspace<T extends { id: string }>(
         if (checked) next.excluded.delete(id);
         else next.excluded.add(id);
       } else if (checked) {
-        if (next.ids.size >= 500 && !next.ids.has(id)) {
+        if (next.ids.size >= limit && !next.ids.has(id)) {
           setSelectionNotice({
             context,
             message:
@@ -202,6 +299,8 @@ export function useWorkspace<T extends { id: string }>(
     }
     setSelection(next);
   };
+  // The API freezes a signed snapshot of the matches; rows in the browser are simply all selected.
+  const canSelectAll = Boolean(result.data?.selection_token) || (!!source && !!result.data);
   const selectAll = () => {
     if (result.data?.selection_token)
       setSelection({
@@ -210,6 +309,8 @@ export function useWorkspace<T extends { id: string }>(
         count: result.data.selection_count,
         ids: new Set(result.data.selection_ids),
       });
+    else if (source && result.data)
+      setSelection({ ...emptySelection(context), ids: new Set(result.data.selection_ids) });
   };
   const selected: WorkspaceSelection = selection.token
     ? {
@@ -217,14 +318,18 @@ export function useWorkspace<T extends { id: string }>(
         excluded_ids: [...selection.excluded],
       }
     : { ids: [...selection.ids], revisions: selection.revisions };
+  const selectedIds = [...selection.ids].filter((id) => !selection.excluded.has(id));
+  /** Selected rows the page holds: every one for rows in the browser, this page's for the API. */
+  const selectedRows = (source?.rows ?? items).filter((row) => isChecked(getRowId(row)));
   const reload = () => {
     clearSelection();
+    if (!resource) return;
     void client.invalidateQueries({
-      queryKey: ["record-workspace", identity, adapter.resource],
+      queryKey: ["record-workspace", identity, resource],
     });
     // Resource names match the reference keys in lib/queries ("skus", "customers", ...),
     // so editors stop showing an archived or edited record.
-    void client.invalidateQueries({ queryKey: [adapter.resource] });
+    void client.invalidateQueries({ queryKey: [resource] });
   };
   return {
     query,
@@ -236,18 +341,22 @@ export function useWorkspace<T extends { id: string }>(
     search,
     setSearch: (value: string) => setSearchState({ key: query.q, value }),
     result,
+    current,
     items,
+    getRowId,
     active,
     requestedRecord,
     missingRecord,
     focus,
     selected,
     selectedCount,
-    selectedIds: [...selection.ids].filter((id) => !selection.excluded.has(id)),
+    selectedIds,
+    selectedRows,
     isChecked,
     canSelect,
     toggle,
     togglePage,
+    canSelectAll,
     selectAll,
     clearSelection,
     reload,
