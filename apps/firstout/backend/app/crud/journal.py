@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import datetime
 import uuid
+from collections.abc import Sequence
 from typing import Optional
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -53,8 +54,9 @@ class JournalCRUD(BaseCRUD):
         limit: int,
         offset: int,
         q: Optional[str] = None,
+        where: Sequence[ColumnElement[bool]] = (),
     ) -> tuple[list[JournalEntry], int]:
-        filters = []
+        filters = list(where)
         if q:
             pattern = f"%{q}%"
             filters.append(

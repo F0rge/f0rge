@@ -5,10 +5,12 @@ from collections.abc import Collection
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
+from sqlalchemy import ColumnElement, and_, exists, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.account import AccountCRUD
 from app.crud.journal import JournalCRUD
+from app.models.account import Account
 from app.models.books_event import BooksDocumentType, BooksEventAction
 from app.models.journal import (
     JournalDocumentType,
@@ -16,6 +18,7 @@ from app.models.journal import (
     JournalLine,
     JournalStatus,
 )
+from app.permissions import STOCK_COST_VIEW
 from app.services.accounts import require_postable_account
 from app.services.books_events import BooksEventService
 from app.services.books_periods import assert_date_postable
@@ -27,9 +30,35 @@ from app.schemas.journal import (
     JournalResponse,
 )
 from app.schemas.page import Page, PageParams
+from app.services.chart_of_accounts import CODE_INVENTORY
+from app.services.permissions import PermissionService
 from app.services.vat import CENT
 from f0rge_core.exceptions import NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
+from f0rge_db.organisation import tenant_id_ctx
+
+
+def moves_stock_at_cost() -> ColumnElement[bool]:
+    """A journal with a line on Inventory: cost of sales, stock adjustments, returns to stock
+    and their reversals. Supplier bills are left out, as their amounts are readable anyway."""
+    return and_(
+        JournalEntry.document_type != JournalDocumentType.BILL,
+        exists().where(
+            JournalLine.entry_id == JournalEntry.id,
+            JournalLine.team_id == JournalEntry.team_id,
+            Account.id == JournalLine.account_id,
+            Account.team_id == JournalEntry.team_id,
+            Account.code == CODE_INVENTORY,
+        ),
+    )
+
+
+async def journals_visible_to(db: AsyncSession, viewer_id: uuid.UUID) -> list[ColumnElement[bool]]:
+    """Journals follow cost visibility: without stock.cost.view, journals that move stock at
+    cost are left out. Every journal read (list, get, report, workspace) filters with this."""
+    if await PermissionService(db).has_permission(viewer_id, STOCK_COST_VIEW):
+        return []
+    return [not_(moves_stock_at_cost())]
 
 
 class JournalService:
@@ -39,11 +68,12 @@ class JournalService:
         self.account_crud = AccountCRUD(db)
         self.events = BooksEventService(db)
 
-    async def list(self, params: PageParams) -> Page[JournalListItem]:
+    async def list(self, params: PageParams, viewer_id: uuid.UUID) -> Page[JournalListItem]:
         entries, total = await self.crud.list_page(
             limit=params.limit,
             offset=params.offset,
             q=params.q,
+            where=await journals_visible_to(self.db, viewer_id),
         )
         return Page(
             items=[self._to_list_item(entry) for entry in entries],
@@ -53,8 +83,23 @@ class JournalService:
     async def list_by_ids(self, journal_ids: list[uuid.UUID]) -> list[JournalListItem]:
         return [self._to_list_item(row) for row in await self.crud.list_by_ids(journal_ids)]
 
-    async def get(self, journal_id: uuid.UUID) -> JournalResponse:
+    async def get(self, journal_id: uuid.UUID, viewer_id: uuid.UUID) -> JournalResponse:
+        await self._require_visible(journal_id, viewer_id)
         return self._to_response(await self._get_or_404(journal_id))
+
+    async def _require_visible(self, journal_id: uuid.UUID, viewer_id: uuid.UUID) -> None:
+        """404 for a journal this viewer may not read, before any route loads or changes it."""
+        scope = await journals_visible_to(self.db, viewer_id)
+        if scope and not await self.db.scalar(
+            select(
+                exists().where(
+                    JournalEntry.id == journal_id,
+                    JournalEntry.team_id == tenant_id_ctx.get(),
+                    *scope,
+                )
+            )
+        ):
+            raise NotFoundError("Journal not found")
 
     async def create(
         self, data: JournalCreate, user_id: Optional[uuid.UUID] = None
@@ -115,9 +160,8 @@ class JournalService:
 
         return entry
 
-    async def post(
-        self, journal_id: uuid.UUID, user_id: Optional[uuid.UUID] = None
-    ) -> JournalResponse:
+    async def post(self, journal_id: uuid.UUID, user_id: uuid.UUID) -> JournalResponse:
+        await self._require_visible(journal_id, user_id)
         entry = await self._get_or_404(journal_id, for_update=True)
         if entry.status != JournalStatus.DRAFT:
             raise ValidationError("Journal is not a draft")
@@ -140,9 +184,8 @@ class JournalService:
         for account in accounts.values():
             require_postable_account(account)
 
-    async def void(
-        self, journal_id: uuid.UUID, user_id: Optional[uuid.UUID] = None
-    ) -> JournalResponse:
+    async def void(self, journal_id: uuid.UUID, user_id: uuid.UUID) -> JournalResponse:
+        await self._require_visible(journal_id, user_id)
         entry = await self._get_or_404(journal_id, for_update=True)
         if entry.document_type != JournalDocumentType.MANUAL:
             raise ValidationError("Only manual journals can be voided")

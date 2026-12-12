@@ -46,7 +46,7 @@ from app.services.customers_crm import CustomersCrmService
 from app.services.customer_credit import CREDIT_OVERRIDE_KEYS
 from app.services.deliveries import DeliveriesService
 from app.services.invoices import InvoiceService
-from app.services.journals import JournalService
+from app.services.journals import JournalService, journals_visible_to
 from app.services.laybys import LaybysService
 from app.services.payments import PaymentService
 from app.services.permissions import PermissionService
@@ -138,6 +138,9 @@ REPORTS = {
     "supplier-prices": lambda db, actor: RecordsService(db).supplier_prices(actor, None),
 }
 
+# Indexed resources whose rows depend on the viewer, as their list endpoint's do.
+VIEWER_SCOPES = {"journals": journals_visible_to}
+
 
 class RecordWorkspaceService:
     def __init__(self, db: AsyncSession) -> None:
@@ -160,8 +163,14 @@ class RecordWorkspaceService:
     ) -> dict[uuid.UUID, BaseModel]:
         """Full responses by id, for reviewing and executing. Ids that are not records of this
         resource in this business are left out."""
-        found = await light_rows(self.db, resource, ids=ids)
+        found = await light_rows(
+            self.db, resource, ids=ids, where=await self._viewer_scope(resource, actor)
+        )
         return await self._responses(resource, [row.id for row in found], actor)
+
+    async def _viewer_scope(self, resource: str, actor: uuid.UUID) -> list:
+        scope = VIEWER_SCOPES.get(resource)
+        return await scope(self.db, actor) if scope else []
 
     async def _responses(
         self, resource: str, ids: list[uuid.UUID], actor: uuid.UUID
@@ -216,7 +225,9 @@ class RecordWorkspaceService:
         rows = (
             (await report(self.db, actor)).items
             if report
-            else await light_rows(self.db, resource, index_fields)
+            else await light_rows(
+                self.db, resource, index_fields, where=await self._viewer_scope(resource, actor)
+            )
         )
         active = [row for row in rows if not archived(row, definition.archive_field)]
         past = [row for row in rows if archived(row, definition.archive_field)]

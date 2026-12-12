@@ -15,12 +15,13 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.account import Account, AccountType
 from app.models.archive_credit_note import ArchiveCreditNote, ArchiveCreditNoteLine
 from app.models.bill import Bill, BillLine
 from app.models.books_event import BooksDocumentType, BooksEvent, BooksEventAction
 from app.models.credit_note import CreditNote
 from app.models.customer import Customer
-from app.models.journal import JournalDocumentType, JournalEntry
+from app.models.journal import JournalDocumentType, JournalEntry, JournalLine
 from app.models.layby import Layby, LaybyStatus
 from app.models.location import Location, LocationType
 from app.models.location_bin import BinStock, LocationBin
@@ -40,6 +41,8 @@ from app.models.tax_invoice import InvoiceLine, TaxInvoice
 from app.models.team import Team
 from app.models.unit_cost_audit import UnitCostAudit, UnitCostAuditSource
 from app.models.user import User
+from app.services.chart_of_accounts import CODE_AP, CODE_BANK, CODE_COGS, CODE_INVENTORY
+from app.services.journals import moves_stock_at_cost
 from app.services.record_workspace import REPORTS
 from app.services.record_workspace_filters import searched_fields
 from app.services.record_workspace_index import light_rows
@@ -250,6 +253,7 @@ async def seed_reports(db: AsyncSession, n: int, members: list[uuid.UUID]) -> No
             for i in range(max(1, n // 4))
         ]
     )
+    await add(stock_journals(*await db.scalars(select(Account).order_by(Account.code))))
     for user_id in [owner, *members]:
         token = (
             await add(
@@ -291,6 +295,33 @@ async def seed_reports(db: AsyncSession, n: int, members: list[uuid.UUID]) -> No
                 for i in range(max(1, n // 8))
             ]
         )
+
+
+# Journals follow cost visibility: these memos mark the two journals that touch Inventory.
+COST_JOURNAL, BILL_JOURNAL = "Report cost of sales", "Report supplier bill"
+
+
+def stock_journals(*accounts: Account) -> list[JournalEntry]:
+    """A cost-of-sales journal, which needs stock.cost.view, and a supplier bill's journal,
+    which does not, both posted today."""
+    ids = {account.code: account.id for account in accounts}
+
+    def journal(kind: JournalDocumentType, memo: str, debit: str, credit: str) -> JournalEntry:
+        return JournalEntry(
+            document_type=kind,
+            document_id=uuid.uuid4(),
+            memo=memo,
+            entry_date=datetime.date.today(),
+            lines=[
+                JournalLine(account_id=ids[debit], debit_zar=Decimal("41.30"), credit_zar=0),
+                JournalLine(account_id=ids[credit], debit_zar=0, credit_zar=Decimal("41.30")),
+            ],
+        )
+
+    return [
+        journal(JournalDocumentType.INVOICE, COST_JOURNAL, CODE_COGS, CODE_INVENTORY),
+        journal(JournalDocumentType.BILL, BILL_JOURNAL, CODE_INVENTORY, CODE_AP),
+    ]
 
 
 async def _endpoint_rows(client: AsyncClient, resource: str) -> dict[str, dict]:
@@ -373,6 +404,9 @@ async def test_each_read_only_workspace_lists_its_endpoint_rows_per_viewer(
         for role, masked in (("owner", False), ("buyer", False), ("warehouse", True)):
             values = [row[f] for row in seen[role, resource].values() for f in fields]
             assert all(v is None for v in values) == masked, (role, resource)
+    memos = {role: {row["memo"] for row in seen[role, "journals"].values()} for role in ROLES}
+    assert {COST_JOURNAL, BILL_JOURNAL} <= memos["owner"] == memos["buyer"]
+    assert memos["warehouse"] == memos["owner"] - {COST_JOURNAL}
     sources = {
         role: {row["source"] for row in seen[role, "audit-events"].values()} for role in ROLES
     }
@@ -407,6 +441,110 @@ async def test_masked_costs_and_hidden_events_cannot_be_filtered_for(
     sort = {"field": "latest_price", "direction": "desc"}
     page = await query(owner_client, "supplier-prices", sort=sort, limit=100)
     assert {row["latest_price"] for row in page["items"]} == {None}
+    await _relogin_owner(owner_client)
+
+
+async def test_journals_follow_cost_visibility_on_every_read(
+    owner_client: AsyncClient, reports: dict[str, uuid.UUID]
+) -> None:
+    """Without stock.cost.view a journal that moves stock at cost is left out of the list, the
+    report and its CSV, the workspace and its search, and is not found by id."""
+    today = datetime.date.today().isoformat()
+    window = {"from": today, "to": today}
+    listed = await _endpoint_rows(owner_client, "journals")
+    ids = {row["memo"]: row["id"] for row in listed.values()}
+    cost, bill = ids[COST_JOURNAL], ids[BILL_JOURNAL]
+
+    async def reads() -> dict[str, object]:
+        report = await owner_client.get("/api/v1/reports/journals", params=window)
+        csv = await owner_client.get("/api/v1/reports/journals/csv", params=window)
+        assert report.status_code == csv.status_code == 200, (report.text, csv.text)
+        return {
+            "list": cost in await _endpoint_rows(owner_client, "journals"),
+            "get": (await owner_client.get(f"/api/v1/journals/{cost}")).status_code,
+            "bill": (await owner_client.get(f"/api/v1/journals/{bill}")).status_code,
+            "report": COST_JOURNAL in {entry["memo"] for entry in report.json()["entries"]},
+            "csv": COST_JOURNAL in csv.text,
+            "workspace": cost in await _workspace_rows(owner_client, "journals"),
+            "search": (await query(owner_client, "journals", q=COST_JOURNAL))["total"],
+        }
+
+    visible = {"list": True, "get": 200, "bill": 200, "report": True, "csv": True}
+    visible |= {"workspace": True, "search": 1}
+    hidden = {"list": False, "get": 404, "bill": 200, "report": False, "csv": False}
+    hidden |= {"workspace": False, "search": 0}
+    for role, expected in (("owner", visible), ("buyer", visible), ("warehouse", hidden)):
+        await _sign_in(owner_client, role)
+        assert await reads() == expected, role
+    await _relogin_owner(owner_client)
+
+
+async def test_another_business_journals_do_not_change_which_journals_are_hidden(
+    owner_client: AsyncClient, async_db: AsyncSession, reports: dict[str, uuid.UUID]
+) -> None:
+    """The test database has no row-level security, so this holds the explicit tenant terms in
+    ``moves_stock_at_cost``: only this business's Inventory lines make a journal need cost access."""
+    other = Team(name="Journals other organisation", slug="journals-other-org")
+    async_db.add(other)
+    await async_db.flush()
+    team = {"team_id": other.id}
+    theirs = Account(**team, code=CODE_INVENTORY, name="Their inventory", type=AccountType.ASSET)
+    async_db.add(theirs)
+    ours = {
+        account.code: account.id
+        for account in await async_db.scalars(
+            select(Account).where(
+                Account.team_id != other.id, Account.code.in_([CODE_COGS, CODE_BANK])
+            )
+        )
+    }
+    await async_db.flush()
+    today = datetime.date.today()
+
+    def line(account_id: uuid.UUID, debit: bool, **extra) -> JournalLine:
+        amount = Decimal("7.00")
+        return JournalLine(
+            account_id=account_id,
+            debit_zar=amount if debit else 0,
+            credit_zar=0 if debit else amount,
+            **extra,
+        )
+
+    plain = JournalEntry(
+        document_type=JournalDocumentType.MANUAL,
+        document_id=uuid.uuid4(),
+        memo="Report plain journal",
+        entry_date=today,
+        lines=[line(ours[CODE_COGS], True), line(ours[CODE_BANK], False)],
+    )
+    foreign = JournalEntry(
+        **team,
+        document_type=JournalDocumentType.MANUAL,
+        document_id=uuid.uuid4(),
+        memo="Their stock journal",
+        entry_date=today,
+        lines=[line(theirs.id, True, **team), line(theirs.id, False, **team)],
+    )
+    async_db.add_all([plain, foreign])
+    await async_db.flush()
+    # A stray line of theirs on our journal, on their Inventory account: a plain foreign key
+    # allows it, and it must not make our journal need cost access.
+    async_db.add(line(theirs.id, True, entry_id=plain.id, **team))
+    await async_db.flush()
+
+    memos = [plain.memo, foreign.memo]
+    flagged = await async_db.scalars(
+        select(JournalEntry.memo).where(JournalEntry.memo.in_(memos), moves_stock_at_cost())
+    )
+    assert list(flagged) == [foreign.memo]
+    await _sign_in(owner_client, "warehouse")
+    workspace = {row["memo"] for row in (await _workspace_rows(owner_client, "journals")).values()}
+    assert plain.memo in workspace and foreign.memo not in workspace
+    assert plain.memo in {
+        row["memo"] for row in (await _endpoint_rows(owner_client, "journals")).values()
+    }
+    assert (await owner_client.get(f"/api/v1/journals/{plain.id}")).status_code == 200
+    assert (await owner_client.get(f"/api/v1/journals/{foreign.id}")).status_code == 404
     await _relogin_owner(owner_client)
 
 

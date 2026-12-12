@@ -86,9 +86,10 @@ async def light_rows(
     resource: str,
     fields: Collection[str] = (),
     ids: Optional[Collection[uuid.UUID]] = None,
+    where: Collection[ColumnElement[bool]] = (),
 ) -> list[SimpleNamespace]:
-    """Every record of the resource in this tenant (or those of ``ids``), carrying ``fields``
-    plus its id and lifecycle."""
+    """Every record of the resource in this tenant (or those of ``ids``) that passes ``where``,
+    carrying ``fields`` plus its id and lifecycle."""
     index, definition = INDEXES[resource], DEFINITIONS[resource]
     wanted = {"id", definition.archive_field, *fields}
     derived = [group for group in index.derived if wanted & group.fields]
@@ -103,6 +104,8 @@ async def light_rows(
         statement = statement.where(definition.model.team_id == tenant_id_ctx.get())
     if ids is not None:
         statement = statement.where(definition.model.id.in_(ids))
+    if where:
+        statement = statement.where(*where)
     result = await db.execute(statement)
     names = tuple(result.keys())
     # Not SQLAlchemy rows: label() probes names a row lacks, which those answer slowly.
