@@ -26,9 +26,10 @@ def check_motion(frames):
         "Check frame count or dark tail",
     )
     for start, stop in zip(CUTS, CUTS[1:]):
-        # A cut to a still and the final exposure fade can each look like
-        # motion. Count changes between neighbours inside the shot instead.
-        shot = frames[start : min(stop, 164)]
+        # Check disjoint intervals so one jump to a still cannot pass.
+        # Sample at 12 Hz to see slow arcs even after scaling to 80 px.
+        # Exclude the final exposure fade.
+        shot = frames[start : min(stop, 164) : 2]
         changes = (
             sum(abs(x - y) for x, y in zip(a, b)) / 3600 for a, b in zip(shot, shot[1:])
         )
@@ -184,16 +185,6 @@ def finish(folder, audio, out, stills):
             "aq-mode=3:aq-strength=0.85:deblock=-1,-1",
             "-force_key_frames",
             keyframes,
-            "-bsf:v",
-            tags,
-            "-color_primaries",
-            "bt709",
-            "-color_trc",
-            "bt709",
-            "-colorspace",
-            "bt709",
-            "-movflags",
-            "+faststart+write_colr",
             "-c:a",
             "aac",
             "-b:a",
@@ -202,7 +193,7 @@ def finish(folder, audio, out, stills):
             "48000",
             "-t",
             "7.25",
-            movie,
+            Path(work) / "encoded.mp4",
         ]
         with sp.Popen(decode, stdout=sp.PIPE) as src:
             with sp.Popen([grade], stdin=src.stdout, stdout=sp.PIPE) as effect:
@@ -211,6 +202,30 @@ def finish(folder, audio, out, stills):
                     effect.stdout.close()
                     for proc in (dest, effect, src):
                         fail_if(proc.wait() != 0, f"Failed at {proc.args[0]}")
+        # Some FFmpeg versions drop colour tags when converting RGB48
+        # and encoding H.264 in one pass. Tag the completed bitstream and
+        # MP4 container together without a second lossy encode.
+        sp.run(
+            FF
+            + [
+                "-i",
+                Path(work) / "encoded.mp4",
+                "-c",
+                "copy",
+                "-bsf:v",
+                tags,
+                "-color_primaries",
+                "bt709",
+                "-color_trc",
+                "bt709",
+                "-colorspace",
+                "bt709",
+                "-movflags",
+                "+faststart+write_colr",
+                movie,
+            ],
+            check=True,
+        )
     inspect(movie)
 
     def grab(indices, scale, path, extra):

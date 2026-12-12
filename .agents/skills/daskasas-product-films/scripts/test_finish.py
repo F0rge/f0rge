@@ -16,6 +16,14 @@ class MotionTest(unittest.TestCase):
     def test_motion_and_dark_loop(self):
         check_motion(frames())
 
+    def test_slow_profile_arc(self):
+        samples = frames()
+        for i in range(149, 164):
+            low = 50 + (i - 149) // 3
+            split = (i - 149) % 3 * 1200
+            samples[i] = bytes([low + 1]) * split + bytes([low]) * (3600 - split)
+        check_motion(samples)
+
     def test_single_cut_to_a_still(self):
         samples = frames()
         samples[57:77] = [samples[57]] * 20
