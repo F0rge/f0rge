@@ -5,7 +5,10 @@ import Link from "next/link";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { MedusaVariant, StoreProduct } from "@/lib/medusa";
 import type { Room } from "@/components/room/room-data";
-import { RoomGallery } from "@/components/room/room-gallery";
+import dynamic from "next/dynamic";
+import Image from "next/image";
+import { ArrowDown } from "lucide-react";
+import { RoomGallery, type RoomLauncher } from "@/components/room/room-gallery";
 import { PieceImage } from "@/components/piece-image";
 import { bagRequest, useBag } from "@/components/bag";
 import { useProductAttention } from "@/components/analytics/use-product-attention";
@@ -21,6 +24,8 @@ import { SHOP_CATEGORIES } from "@/lib/shop-categories";
 import { DimensionsFit } from "./dimensions-fit";
 import { StockAlert } from "./stock-alert";
 import { VariantSelector } from "./variant-selector";
+
+const DelphineFlow = dynamic(() => import("@/components/delphine/flow").then((module) => module.DelphineFlow));
 
 const assurances = [
   { title: "Delivery", description: "Selected areas in Johannesburg and Pretoria" },
@@ -40,6 +45,8 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured, room
   const variant = product.variants.find((candidate) => candidate.id === variantId) ?? product.variants[0];
   const gallery = selectedImages(product, variant);
   const entry = variant && room?.entries[variant.id];
+  const roomLauncher = useRef<RoomLauncher>(null);
+  const delphine = entry?.id === "delphine";
   const [activeAngle, setActiveAngle] = useState(entry && gallery.length >= 4 ? 3 : 0);
   const [requested, setRequested] = useState(1);
   const [adding, setAdding] = useState(false);
@@ -106,10 +113,50 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured, room
     capture({ name: "storefront_product_media_selected", properties: { product_id: product.id, media_index: index } });
   }
 
+  async function addSelected() {
+    if (!variant) return;
+    setAdding(true); setBagMessage("");
+    try {
+      setBag(await bagRequest("POST", "/api/bag", { variant_id: variant.id, quantity: chosenQuantity }));
+      setRequested(1);
+      const valueMinor = zarMinorUnits((variant.calculated_price?.calculated_amount ?? NaN) * chosenQuantity);
+      if (valueMinor !== null) capture({
+        name: "storefront_cart_item_added",
+        properties: {
+          variant_id: variant.id,
+          product_id: product.id,
+          product_title: product.title,
+          quantity: chosenQuantity,
+          value_minor: valueMinor,
+        },
+      });
+      openBag(true);
+    } catch (error) {
+      setBagMessage(error instanceof Error ? error.message : "Could not add this piece");
+    }
+    finally { setAdding(false); }
+  }
+
   return <article aria-labelledby="product-title" className={cn("relative mx-auto w-full max-w-7xl p-6", entry && "max-lg:p-4")}>
     <div ref={attentionRef} className="product-attention-region" aria-hidden="true" />
     <div className={cn("grid grid-cols-1 gap-12 lg:grid-cols-2", entry && "gap-5 lg:gap-12")}>
-      {room && entry && image ? <RoomGallery entry={entry} listings={room.listings} title={product.title} images={gallery} index={imagePosition - 1} select={selectPhoto} /> :
+      {room && entry && image ? <RoomGallery ref={roomLauncher} entry={entry} listings={room.listings} title={product.title} images={gallery} index={imagePosition - 1} select={selectPhoto}>
+        {delphine && <Button
+          variant="outline"
+          aria-label="Inside Delphine"
+          className="mt-3 h-auto w-full justify-start gap-3 rounded-xl bg-[var(--glass-solid)] p-2 text-left"
+          onClick={() => {
+            const tour = document.getElementById("inside-delphine");
+            tour?.focus({ preventScroll: true });
+            tour?.scrollIntoView({ block: "start", behavior: "instant" });
+          }}
+        >
+          <Image unoptimized src="/delphine-flow/preview.webp" width={60} height={60} alt="" className="size-14 rounded-lg" />
+          <span><span className="block text-base font-semibold">Inside Delphine</span>
+            <span className="text-sm font-normal text-muted-foreground">Explore all six sections</span></span>
+          <ArrowDown className="mr-2 ml-auto size-5" aria-hidden />
+        </Button>}
+      </RoomGallery> :
       <div className="min-w-0 space-y-4">
         <div data-main-image className="relative aspect-square overflow-hidden rounded-xl bg-muted">
           {image
@@ -129,7 +176,7 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured, room
               ? <Link href={collection.href} className="underline underline-offset-4">{collection.name}</Link>
               : category.name}
           </p>}
-          <h1 id="product-title" className="text-3xl font-bold">{product.title}</h1>
+          <h1 id="product-title" tabIndex={-1} className="text-3xl font-bold">{product.title}</h1>
         </div>
 
         <div className="space-y-2">
@@ -167,29 +214,7 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured, room
           {canAdd && <div className="flex justify-start"><Stepper label="Quantity" value={chosenQuantity} min={leastToAdd} max={maxQuantity} step={rules.multiple} onChange={setRequested} /></div>}
           {/* Mantine's unlayered button reset makes buttons inherit their font, so the wrapper carries it. */}
           {canRequestAlert ? <StockAlert key={variant.id} variant={variant} productTitle={product.title} clerkConfigured={clerkConfigured} availability={availability} /> : <div className="text-sm font-medium">
-            <Button size="lg" type="button" className="h-12 w-full" disabled={!canAdd || adding} onClick={async () => {
-              if (!variant) return;
-              setAdding(true); setBagMessage("");
-              try {
-                setBag(await bagRequest("POST", "/api/bag", { variant_id: variant.id, quantity: chosenQuantity }));
-                setRequested(1);
-                const valueMinor = zarMinorUnits((variant.calculated_price?.calculated_amount ?? NaN) * chosenQuantity);
-                if (valueMinor !== null) capture({
-                  name: "storefront_cart_item_added",
-                  properties: {
-                    variant_id: variant.id,
-                    product_id: product.id,
-                    product_title: product.title,
-                    quantity: chosenQuantity,
-                    value_minor: valueMinor,
-                  },
-                });
-                openBag(true);
-              } catch (error) {
-                setBagMessage(error instanceof Error ? error.message : "Could not add this piece");
-              }
-              finally { setAdding(false); }
-            }}>{adding ? "Adding…" : "Add to bag"}</Button>
+            <Button size="lg" type="button" className="h-12 w-full" disabled={!canAdd || adding} onClick={addSelected}>{adding ? "Adding…" : "Add to bag"}</Button>
           </div>}
           {feedback && <p ref={feedbackRef} role={feedback.role} tabIndex={feedback.tabIndex} className="rounded-lg border border-destructive p-4 text-sm text-destructive outline-none focus-visible:ring-2 focus-visible:ring-ring">{feedback.message}</p>}
         </div>
@@ -202,5 +227,13 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured, room
         </div>
       </div>
     </div>
+    {delphine && image && <DelphineFlow
+      title={product.title}
+      price={formatPrice(variant)}
+      onRoom={(button) => roomLauncher.current?.open(button)}
+      purchase={canAdd && <Button type="button" className="h-10 px-4" disabled={adding} onClick={addSelected}>
+        {adding ? "Adding…" : chosenQuantity === 1 ? "Add to bag" : `Add ${chosenQuantity} to bag`}
+      </Button>}
+    />}
   </article>;
 }

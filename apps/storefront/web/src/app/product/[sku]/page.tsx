@@ -47,7 +47,7 @@ function relatedPieces(product: StoreProduct, catalogue: StoreProduct[]): StoreP
 }
 
 function DeliveryAndReturns() {
-  return <section aria-label="Delivery and returns" className="px-4 py-8 md:py-12">
+  return <section id="product-delivery" tabIndex={-1} aria-label="Delivery and returns" className="px-4 py-8 md:py-12">
     <div className="mx-auto grid max-w-4xl gap-8 md:grid-cols-2 md:gap-12">
       <div className="flex flex-col items-center text-center md:items-start md:text-left">
         <div className="mb-4 flex size-12 items-center justify-center rounded-lg bg-primary/10"><Truck aria-hidden="true" className="size-6 text-primary" /></div>

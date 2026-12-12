@@ -3,11 +3,15 @@
 import Image from "next/image";
 import { Button, cn } from "@f0rge/ui";
 import { Box, ChevronLeft, ChevronRight, Maximize, X } from "lucide-react";
-import { useEffect, useRef, useState, type TouchEvent } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref, type TouchEvent } from "react";
 import type { Entry, Room } from "./room-data";
 import { RoomDialog } from "./room-dialog";
 
+export type RoomLauncher = { open: (button: HTMLButtonElement) => void };
+
 type GalleryProps = {
+  ref?: Ref<RoomLauncher>;
+  children?: ReactNode;
   title: string;
   entry: Entry;
   listings: Room["listings"];
@@ -16,9 +20,15 @@ type GalleryProps = {
   select: (index: number) => void;
 };
 
-export function RoomGallery({ title, entry, listings, images, index, select }: GalleryProps) {
+export function RoomGallery({ ref, children, title, entry, listings, images, index, select }: GalleryProps) {
   const [exploring, setExploring] = useState(false);
   const launcher = useRef<HTMLButtonElement>(null);
+  function open(button: HTMLButtonElement) {
+    launcher.current = button;
+    window.history.pushState({ room: entry.id }, "", "#lounge");
+    setExploring(true);
+  }
+  useImperativeHandle(ref, () => ({ open }));
   useEffect(() => {
     // Back and Forward should follow the same path as the visible controls.
     function restore(event: PopStateEvent) {
@@ -81,11 +91,7 @@ export function RoomGallery({ title, entry, listings, images, index, select }: G
           type="button"
           aria-haspopup="dialog"
           className="absolute bottom-3 left-3 h-11 gap-1.5 rounded-full bg-[#fffcf6]/95 px-3 text-[13px] font-semibold tracking-tight text-[#1b1916] shadow-lg backdrop-blur-lg hover:bg-white lg:bottom-4 lg:left-4 lg:h-12 lg:gap-2.5 lg:px-5 lg:text-[15px]"
-          ref={launcher}
-          onClick={() => {
-            window.history.pushState({ room: entry.id }, "", "#lounge");
-            setExploring(true);
-          }}
+          onClick={(event) => open(event.currentTarget)}
         >
           <Box className="size-5" strokeWidth={1.6} aria-hidden="true" />
           Explore {entry.name} in 3D
@@ -129,6 +135,7 @@ export function RoomGallery({ title, entry, listings, images, index, select }: G
           </Button>
         ))}
       </div>
+      {children}
       {entry.notice && <p className="mt-2 text-sm text-muted-foreground">{entry.notice}</p>}
       <dialog
         ref={photos}
