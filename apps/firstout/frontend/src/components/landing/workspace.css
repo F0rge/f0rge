@@ -122,10 +122,9 @@
   #demo .homeMark {
     padding-inline: 4px 12px;
   }
-  #demo .mini img,
-  #demo .mini svg {
-    width: 32px;
-    height: 32px;
+  #demo .homeMark svg {
+    width: 100%;
+    height: 30px;
   }
   #demo .organisation {
     font-weight: 500;
@@ -714,11 +713,6 @@
     }
     #demo .organisation {
       font-size: 12px;
-    }
-    #demo .mini img,
-    #demo .mini svg {
-      width: 26px;
-      height: 26px;
     }
     #demo .tablebox :is(td, th),
     #demo #priorities :is(td, th) {

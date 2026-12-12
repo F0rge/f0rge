@@ -8,6 +8,7 @@ import { demoArea, groups, parentOf } from "./demo-data";
 import { recordRows } from "./workspace";
 import { isLanding } from "./route";
 import LandingPage from "./landing-page";
+import { BrandCube } from "./illustrations";
 
 describe("Firstout landing boundary", () => {
   it.each(["firstout.co.za", "www.firstout.co.za", "localhost", "127.0.0.1"])(
@@ -49,6 +50,13 @@ describe("Public examples", () => {
     expect(page).toContain('href="https://app.firstout.co.za/sign-up"');
     expect(page).toContain('id="tag"');
     expect(page).toContain('id="receipt"');
+  });
+
+  it("uses the landing page cube for the demo Home button", () => {
+    const page = renderToStaticMarkup(createElement(LandingPage));
+    const home = page.split('aria-label="Firstout home in demo"')[1]?.split("</button>")[0];
+    expect(home).toContain(renderToStaticMarkup(createElement(BrandCube)));
+    expect(home).not.toContain("mark-on-dark.png");
   });
 
   it("opens on the interactive Performance Home without a staff session or live stock links", () => {

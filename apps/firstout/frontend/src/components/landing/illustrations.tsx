@@ -1,3 +1,15 @@
+export function BrandCube() {
+  return (
+    <g>
+      <path d="M.4 25.4L44 .2 87.6 25.4 44 51Z" fill="#76b6ff" />
+      <path d="M44 50.3L87.6 25.4V75.8L44 101Z" fill="#0f62fe" />
+      <path d="M.4 25.4L44 50.3V101L.4 75.8Z" fill="#092766" />
+      <path d="M13 46.5L31.5 57.1V78.7L13 68Z" fill="white" />
+      <path d="M50 68L67.5 57.9V49.1L83 53.6 67.5 76V67.2L50 77.3Z" fill="white" />
+    </g>
+  );
+}
+
 export function Brand() {
   return (
     <a href="#top" className="brand" aria-label="Firstout home">
@@ -9,11 +21,7 @@ export function Brand() {
         role="img"
         aria-label="Firstout"
       >
-        <path d="M.4 25.4L44 .2 87.6 25.4 44 51Z" fill="#76b6ff" />
-        <path d="M44 50.3L87.6 25.4V75.8L44 101Z" fill="#0f62fe" />
-        <path d="M.4 25.4L44 50.3V101L.4 75.8Z" fill="#092766" />
-        <path d="M13 46.5L31.5 57.1V78.7L13 68Z" fill="white" />
-        <path d="M50 68L67.5 57.9V49.1L83 53.6 67.5 76V67.2L50 77.3Z" fill="white" />
+        <BrandCube />
         <g fill="#0c1730" fillRule="evenodd" transform="translate(107 11)">
           <path transform="translate(0 0)" d="M0 6H49V19H15V34H44V47H15V74H0Z" />
           <path transform="translate(54 0)" d="M0 23H14V74H0ZM0 5H14V17H0Z" />

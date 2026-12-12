@@ -1,5 +1,4 @@
 import { Fragment, useState, useRef, useEffect, useSyncExternalStore } from "react";
-import Image from "next/image";
 import { Button, Tag } from "@carbon/react";
 import {
   ArrowRight,
@@ -32,6 +31,7 @@ import homeStyles from "@/app/home-performance.module.css";
 import pageStyles from "@/app/page.module.css";
 import { demoBranch, demoLowStock, demoPerformance, type DemoBranch } from "./demo-performance";
 import { Actor, Shelf } from "./actors";
+import { BrandCube } from "./illustrations";
 import { actors, chapters, money, type Feature } from "./content";
 import { demoArea, groups, locations, views, steps, products, parentOf, detailText } from "./demo-data";
 
@@ -675,9 +675,9 @@ export function Workspace({ visit, stage, run, transfer, reset, following }: Wor
             {visible ? <Close size={20} /> : <Menu size={20} />}
           </button>
           <button className="homeMark" onClick={() => open(demoArea.home)} aria-label="Firstout home in demo">
-            <span className="mini">
-              <Image unoptimized width={32} height={32} alt="Firstout" src="/brand/mark-on-dark.png" />
-            </span>
+            <svg viewBox="0 0 88 102" aria-hidden="true">
+              <BrandCube />
+            </svg>
           </button>
           <span className="organisation">Oak &amp; Loom</span>
           <span className="demoBadge">Demo</span>
