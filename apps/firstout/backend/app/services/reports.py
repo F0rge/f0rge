@@ -260,20 +260,27 @@ class ReportsService:
                 continue
             balance = balances[account.id]
 
-            line = BalanceSheetLine(
-                code=account.code,
-                name=account.name,
-                type=account.type.value,
-                balance_zar=balance,
-            )
-
+            # Equity, income and expense accounts have no line here: their net is
+            # what equity_zar captures below.
             if account.type == AccountType.ASSET:
-                assets.append(line)
+                assets.append(
+                    BalanceSheetLine(
+                        code=account.code, name=account.name, type="asset", balance_zar=balance
+                    )
+                )
                 total_assets += balance
             elif account.type == AccountType.LIABILITY:
-                liabilities.append(line)
-                total_liabilities += abs(balance)
+                # Liabilities read credit-positive; a debit balance (e.g. VAT refund due)
+                # is negative and reduces the total.
+                liabilities.append(
+                    BalanceSheetLine(
+                        code=account.code, name=account.name, type="liability", balance_zar=-balance
+                    )
+                )
+                total_liabilities -= balance
 
+        # Double entry keeps assets - liabilities equal to equity accounts plus
+        # unclosed income less expenses, so this is total equity.
         equity = total_assets - total_liabilities
         return BalanceSheetReport(
             as_of=as_of,
