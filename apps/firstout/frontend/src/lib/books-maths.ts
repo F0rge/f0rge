@@ -31,3 +31,20 @@ export function categoryMargins(profit: Profit, maps: CategoryMap[]) {
   });
 }
 export const isClearing = (code: string) => ["1130", "1140", "1150"].includes(code);
+export type BalanceSide = "Dr" | "Cr";
+/**
+ * A debit-minus-credit balance as a bookkeeper reads it: liability, equity and income
+ * accounts count credits as positive, assets and expenses count debits. A balance on the
+ * unusual side keeps a minus and names the side it is on. Display only: compute with the
+ * debit-minus-credit figure.
+ */
+export function naturalBalance(
+  balance: string | number,
+  type: string,
+): { amount: string; side: BalanceSide | null } {
+  const credit = ["liability", "equity", "income"].includes(type);
+  const raw = String(balance).trim();
+  const flipped = raw.startsWith("-") ? raw.slice(1) : "-" + raw;
+  const amount = credit && Number(raw) !== 0 ? flipped : raw;
+  return { amount, side: Number(amount) < 0 ? (credit ? "Dr" : "Cr") : null };
+}

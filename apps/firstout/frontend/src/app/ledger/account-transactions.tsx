@@ -10,6 +10,7 @@ import { formatZarCents as money } from "@/lib/money";
 import type { components } from "@/lib/generated/api-schema";
 import type { Period, LedgerAccount } from "../books/period-bar";
 import { DOCUMENT_TYPES } from "./journals-table";
+import { Natural } from "./natural";
 
 type AccountLedger = components["schemas"]["AccountLedger"];
 type Row = AccountLedger["items"][number];
@@ -74,7 +75,16 @@ export function AccountTransactions({
     const all: Row[] = [];
     for (let offset = 0; offset < total; offset += 100)
       all.push(...(await apiFetch<AccountLedger>(ledgerPath(a.id, p.range, q, filter, 100, offset))).items);
-    const head = ["Date", "Number", "Source", "Party", "Narration", "Debit", "Credit", "Balance"];
+    const head = [
+      "Date",
+      "Number",
+      "Source",
+      "Party",
+      "Narration",
+      "Debit",
+      "Credit",
+      "Balance (debit minus credit)",
+    ];
     const body = all.map((r) => [
       r.entry_date,
       r.document_number ?? r.journal_number ?? "",
@@ -100,7 +110,7 @@ export function AccountTransactions({
       <td>{label}</td>
       <td>{debit}</td>
       <td>{credit}</td>
-      <td>{balance === undefined ? "" : money(balance)}</td>
+      <td>{balance === undefined ? "" : <Natural value={balance} type={a.type} />}</td>
       {bank && <td />}
     </tr>
   );
@@ -212,7 +222,9 @@ export function AccountTransactions({
                 </td>
                 <td>{amount(r.debit_zar)}</td>
                 <td>{amount(r.credit_zar)}</td>
-                <td>{money(r.balance_zar)}</td>
+                <td>
+                  <Natural value={r.balance_zar} type={a.type} />
+                </td>
                 {bank && <td>{r.reconciled ? "Reconciled" : "Not yet"}</td>}
               </tr>
             ))}

@@ -106,3 +106,7 @@
   min-width: 0;
   white-space: nowrap;
 }
+.book-side {
+  font-size: 0.75rem;
+  color: var(--cds-text-secondary);
+}

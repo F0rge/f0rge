@@ -1,18 +1,21 @@
 import { useState, useEffect, useRef } from "react";
 import { Search, Toggle } from "@carbon/react";
 import { ChevronRight, ChevronDown } from "@carbon/icons-react";
-import { formatZarCents as money } from "@/lib/money";
+import { sum } from "@/lib/books-maths";
 import { formatDate } from "@/lib/dates";
 import { ACCOUNT_TYPES } from "@/lib/api";
 import type { Period, LedgerAccount } from "../books/period-bar";
+import { Natural } from "./natural";
 import "./ledger.css";
 
 function Total({ rows }: { rows: LedgerAccount[] }) {
   return (
     <span className="book-numeric">
-      {rows.some((row) => row.closing === null)
-        ? "—"
-        : money(rows.reduce((n, row) => n + Math.round(Number(row.closing) * 100), 0) / 100)}
+      {rows.some((row) => row.closing === null) ? (
+        "—"
+      ) : (
+        <Natural value={sum(rows.map((row) => row.closing))} type={rows[0].type} />
+      )}
     </span>
   );
 }
@@ -53,7 +56,9 @@ function AccountGroup({
                 {a.name}
                 {a.is_archived ? " (Archived)" : ""}
               </span>
-              <span className="book-numeric">{money(a.closing)}</span>
+              <span className="book-numeric">
+                {a.closing === null ? "—" : <Natural value={a.closing} type={a.type} />}
+              </span>
             </a>
           ))}
           {!fold &&

@@ -5,9 +5,14 @@ import { useAuth } from "@/lib/auth";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { formatZarCents as money } from "@/lib/money";
 import { formatDateTime } from "@/lib/dates";
+import { naturalBalance } from "@/lib/books-maths";
 import { ErrorNotice } from "@/components/error-notice";
 import type { Period, LedgerAccount } from "../books/period-bar";
 import { AccountTransactions } from "./account-transactions";
+import { Natural } from "./natural";
+
+/** Movement on the account's own side: up is plus, down is minus. */
+const signed = (n: string) => (Number(n) > 0 ? money(n).replace("R ", "R +") : money(n));
 import { useJournalActions } from "./journals-table";
 
 export function AccountPane({
@@ -26,7 +31,7 @@ export function AccountPane({
   const journals = useJournalActions(p);
   const hidden = a.closing === null;
   const action = a.is_archived ? "Restore" : "Archive";
-  const history = a.month_ends.map(Number),
+  const history = a.month_ends.map((n) => Number(naturalBalance(n, a.type).amount)),
     hi = Math.max(...history),
     lo = Math.min(...history);
   return (
@@ -52,13 +57,20 @@ export function AccountPane({
         <>
           <div className="book-figures">
             <div>
-              Opening balance<strong>{money(a.opening)}</strong>
+              Opening balance
+              <strong>
+                <Natural value={a.opening ?? 0} type={a.type} />
+              </strong>
             </div>
             <div>
-              Movement<strong>{money(a.movement)}</strong>
+              Movement
+              <strong>{signed(naturalBalance(a.movement ?? 0, a.type).amount)}</strong>
             </div>
             <div>
-              Closing balance<strong>{money(a.closing)}</strong>
+              Closing balance
+              <strong>
+                <Natural value={a.closing ?? 0} type={a.type} />
+              </strong>
             </div>
           </div>
           <div className="book-between">

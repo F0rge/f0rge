@@ -9,7 +9,7 @@ import {
   statementTabs,
   vatRange,
 } from "./books-period";
-import { change, percent, sum, categoryMargins } from "./books-maths";
+import { change, percent, sum, categoryMargins, naturalBalance } from "./books-maths";
 import type { BooksPeriod, Vat201Period } from "./api";
 
 describe("Journal lines", () => {
@@ -122,6 +122,20 @@ describe("Books periods", () => {
         legacyBooksUrl("/reports", new URLSearchParams("section=books&tab=" + tab + "&record=abc")),
       ).toBe("/statements?tab=" + tab + "&record=abc");
     expect(legacyBooksUrl("/reports", new URLSearchParams("section=sales"))).toBeNull();
+  });
+});
+describe("Natural balances", () => {
+  it("shows each account type positive on its normal side", () => {
+    expect(naturalBalance("-250000.00", "income")).toEqual({ amount: "250000.00", side: null });
+    expect(naturalBalance("-12000.00", "liability")).toEqual({ amount: "12000.00", side: null });
+    expect(naturalBalance("-500", "equity")).toEqual({ amount: "500", side: null });
+    expect(naturalBalance("1500.00", "asset")).toEqual({ amount: "1500.00", side: null });
+    expect(naturalBalance(80, "expense")).toEqual({ amount: "80", side: null });
+  });
+  it("keeps a minus and names the side for a balance on the unusual side", () => {
+    expect(naturalBalance("-40.00", "asset")).toEqual({ amount: "-40.00", side: "Cr" });
+    expect(naturalBalance("150.00", "liability")).toEqual({ amount: "-150.00", side: "Dr" });
+    expect(naturalBalance("0.00", "income")).toEqual({ amount: "0.00", side: null });
   });
 });
 describe("Statement figures", () => {
