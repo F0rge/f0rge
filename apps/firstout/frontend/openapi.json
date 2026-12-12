@@ -19400,6 +19400,7 @@
             "enum": [
               "asset",
               "liability",
+              "equity",
               "income",
               "expense"
             ],
@@ -19455,6 +19456,38 @@
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Total Liabilities Zar"
+          },
+          "equity": {
+            "items": {
+              "$ref": "#/components/schemas/BalanceSheetLine"
+            },
+            "type": "array",
+            "title": "Equity",
+            "default": []
+          },
+          "financial_year_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Financial Year Start"
+          },
+          "profit_this_year_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Profit This Year Zar",
+            "default": "0"
+          },
+          "profit_earlier_years_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Profit Earlier Years Zar",
+            "default": "0"
           }
         },
         "type": "object",
@@ -19464,7 +19497,11 @@
           "liabilities",
           "equity_zar",
           "total_assets_zar",
-          "total_liabilities_zar"
+          "total_liabilities_zar",
+          "equity",
+          "financial_year_start",
+          "profit_this_year_zar",
+          "profit_earlier_years_zar"
         ],
         "title": "BalanceSheetReport"
       },

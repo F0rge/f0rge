@@ -5690,7 +5690,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "asset" | "liability" | "income" | "expense";
+            type: "asset" | "liability" | "equity" | "income" | "expense";
             /** Balance Zar */
             balance_zar: string;
         };
@@ -5711,6 +5711,23 @@ export interface components {
             total_assets_zar: string;
             /** Total Liabilities Zar */
             total_liabilities_zar: string;
+            /**
+             * Equity
+             * @default []
+             */
+            equity: components["schemas"]["BalanceSheetLine"][];
+            /** Financial Year Start */
+            financial_year_start: string | null;
+            /**
+             * Profit This Year Zar
+             * @default 0
+             */
+            profit_this_year_zar: string;
+            /**
+             * Profit Earlier Years Zar
+             * @default 0
+             */
+            profit_earlier_years_zar: string;
         };
         /** BankApplyRuleRequest */
         BankApplyRuleRequest: {

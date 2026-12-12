@@ -50,6 +50,29 @@ export function BalanceSheet({ p }: { p: Period }) {
       </tr>
     );
   }
+  // Income less expenses: never closed into an equity account, so worked out to the date.
+  function profit(
+    label: string,
+    key: "profit_this_year_zar" | "profit_earlier_years_zar",
+    href?: string | null,
+  ) {
+    const now = a![key],
+      before = b?.[key];
+    return (
+      <tr key={key}>
+        <th>{href ? <a href={href}>{label}</a> : label}</th>
+        <td>{money(now)}</td>
+        {b && (
+          <>
+            <td>{money(before ?? "0")}</td>
+            <td>
+              <Change now={Number(now)} before={Number(before ?? 0)} />
+            </td>
+          </>
+        )}
+      </tr>
+    );
+  }
   return (
     <div className="book-stack">
       <div className="book-scroll">
@@ -86,10 +109,31 @@ export function BalanceSheet({ p }: { p: Period }) {
                 {row("Total " + k, a[`total_${k}_zar`], b?.[`total_${k}_zar`])}
               </Fragment>
             ))}
-            {row("Equity", a.equity_zar, b?.equity_zar)}
+            <tr className="book-group">
+              <th colSpan={b ? 4 : 2}>Equity</th>
+            </tr>
+            {[...new Set([...a.equity, ...(b?.equity ?? [])].map((l) => l.code))].sort().map((code) => {
+              const now = a.equity.find((l) => l.code === code),
+                prior = b?.equity.find((l) => l.code === code);
+              return row((now ?? prior)!.name, now?.balance_zar ?? "0", prior?.balance_zar, code, "Dr");
+            })}
+            {profit(
+              "Profit this financial year",
+              "profit_this_year_zar",
+              a.financial_year_start &&
+                p.href("/statements?tab=profit-loss", { from: a.financial_year_start, to: a.as_of }),
+            )}
+            {profit("Profit from earlier years", "profit_earlier_years_zar")}
+            {row("Total equity", a.equity_zar, b?.equity_zar)}
           </tbody>
         </table>
       </div>
+      {a.financial_year_start && (
+        <p className="book-muted">
+          Financial year from {formatDate(a.financial_year_start)}. Profit is worked out from income and
+          expenses; no year-end close moves it into an equity account.
+        </p>
+      )}
       <strong>
         {cents(a.total_assets_zar) === cents(a.total_liabilities_zar) + cents(a.equity_zar) && (
           <Checkmark aria-label="Balanced" />

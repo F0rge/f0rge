@@ -267,18 +267,26 @@ class ReportsService:
     async def balance_sheet(self, as_of: datetime.date) -> BalanceSheetReport:
         balances = await self.account_crud.get_balances(as_of=as_of)
         accounts = await self.account_crud.list_all()
+        settings = await TeamSettingsCRUD(self.db).get_by_team_id(tenant_id_ctx.get())
+        start_month = settings.financial_year_start_month if settings else 3
+        year = as_of.year if as_of.month >= start_month else as_of.year - 1
+        year_start = datetime.date(year, start_month, 1)
+        earlier = await self.account_crud.get_balances(
+            as_of=year_start - datetime.timedelta(days=1)
+        )
         assets: list[BalanceSheetLine] = []
         liabilities: list[BalanceSheetLine] = []
+        equity: list[BalanceSheetLine] = []
         total_assets = Decimal(0)
         total_liabilities = Decimal(0)
+        profit_total = Decimal(0)
+        profit_earlier = Decimal(0)
 
         for account in accounts:
             if account.id not in balances:
                 continue
             balance = balances[account.id]
 
-            # Equity, income and expense accounts have no line here: their net is
-            # what equity_zar captures below.
             if account.type == AccountType.ASSET:
                 assets.append(
                     BalanceSheetLine(
@@ -295,17 +303,32 @@ class ReportsService:
                     )
                 )
                 total_liabilities -= balance
+            elif account.type == AccountType.EQUITY:
+                equity.append(
+                    BalanceSheetLine(
+                        code=account.code, name=account.name, type="equity", balance_zar=-balance
+                    )
+                )
+            else:
+                # Income and expenses are never closed into equity, so profit to date
+                # is their credit-positive net, split at the financial year start.
+                profit_total -= balance
+                profit_earlier -= earlier.get(account.id, Decimal(0))
 
-        # Double entry keeps assets - liabilities equal to equity accounts plus
-        # unclosed income less expenses, so this is total equity.
-        equity = total_assets - total_liabilities
+        # Worked from the equity side, so the closing check compares two independent
+        # sums: they agree because every journal balances.
+        equity_total = sum((line.balance_zar for line in equity), Decimal(0)) + profit_total
         return BalanceSheetReport(
             as_of=as_of,
             assets=assets,
             liabilities=liabilities,
-            equity_zar=equity,
+            equity_zar=equity_total,
             total_assets_zar=total_assets,
             total_liabilities_zar=total_liabilities,
+            equity=equity,
+            financial_year_start=year_start,
+            profit_this_year_zar=profit_total - profit_earlier,
+            profit_earlier_years_zar=profit_earlier,
         )
 
     async def vat201_draft(

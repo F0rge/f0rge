@@ -246,7 +246,7 @@ class ProfitLossReport(BaseModel):
 class BalanceSheetLine(BaseModel):
     code: str
     name: str
-    type: Literal["asset", "liability", "income", "expense"]
+    type: Literal["asset", "liability", "equity", "income", "expense"]
     balance_zar: Decimal
 
 
@@ -254,9 +254,17 @@ class BalanceSheetReport(BaseModel):
     as_of: datetime.date
     assets: list[BalanceSheetLine]
     liabilities: list[BalanceSheetLine]
+    # Total equity: the equity lines plus profit this year and from earlier years.
     equity_zar: Decimal
     total_assets_zar: Decimal
     total_liabilities_zar: Decimal
+    # Credit-positive equity accounts (3000 Opening balances and any others).
+    equity: list[BalanceSheetLine] = []
+    financial_year_start: Optional[datetime.date] = None
+    # Income less expenses from the financial year start to as_of, and before it.
+    # No year-end close moves these into an equity account.
+    profit_this_year_zar: Decimal = Decimal(0)
+    profit_earlier_years_zar: Decimal = Decimal(0)
 
 
 VAT201_WORKSHEET_GUIDANCE = "Reconcile these totals before completing your return in SARS eFiling."
