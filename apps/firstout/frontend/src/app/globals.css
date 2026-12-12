@@ -685,7 +685,7 @@ html:has(.firstout-shell) {
 @media (max-width: 42rem) {
   .firstout-onboarding-page { padding: 2rem 1rem; }
   .firstout-onboarding-header { align-items: flex-start; gap: 1rem; }
-  .firstout-onboarding-header > img { width: 40px; height: 40px; }
+  .firstout-onboarding-header > svg { width: 40px; height: 40px; }
   .firstout-onboarding-account { align-items: flex-start; }
   .firstout-onboarding-account-label { display: block; }
   .firstout-organisation-form-grid,
@@ -704,7 +704,7 @@ html:has(.firstout-shell) {
   display: none;
 }
 
-.firstout-brand img {
+.firstout-brand svg {
   display: block;
   height: 2rem;
   width: auto;

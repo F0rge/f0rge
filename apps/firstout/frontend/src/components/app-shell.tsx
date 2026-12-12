@@ -44,6 +44,7 @@ import { AdminBreadcrumb, AdminNavigation } from "@/components/administration";
 import adminStyles from "@/components/administration.module.css";
 import { administrationHome, isAdminPath } from "@/lib/admin-navigation";
 import navStyles from "@/components/workspace-nav.module.css";
+import { FirstoutMark } from "@/components/firstout-mark";
 import { WorkspaceLoader } from "@/components/workspace-loader";
 import loadingStyles from "@/components/auth-loading.module.css";
 import { HeaderSearch } from "@/components/header-search";
@@ -192,7 +193,7 @@ export function AppShell({ children }: AppShellProps) {
               router.push("/");
             }}
           >
-            <img src="/brand/mark-on-dark.png" alt="Firstout" width={32} height={32} />
+            <FirstoutMark size={32} />
           </HeaderName>
           <div className="firstout-header-organisation">
             {loading

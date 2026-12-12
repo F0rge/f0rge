@@ -2,8 +2,8 @@
 
 import { Button, InlineNotification, Theme, Tile } from "@carbon/react";
 import { Application, ArrowRight } from "@carbon/icons-react";
-import Image from "next/image";
 import { useEffect, useId, useRef } from "react";
+import { FirstoutMark } from "./firstout-mark";
 import styles from "./staff-tab-gate.module.css";
 
 interface StaffTabNoticeProps {
@@ -22,7 +22,7 @@ export function StaffTabNotice({ blocked, working, error, onContinue }: StaffTab
   return (
     <Theme theme="g10" className={styles.gate}>
       <header className={styles.brand}>
-        <Image src="/brand/mark-on-dark.png" alt="" width={28} height={28} unoptimized />
+        <FirstoutMark size={28} decorative />
         <span className="cds--type-heading-compact-01">Firstout</span>
       </header>
       <main className={styles.content} aria-labelledby={heading}>
