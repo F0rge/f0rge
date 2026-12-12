@@ -9,6 +9,8 @@ import dynamic from "next/dynamic";
 import Image from "next/image";
 import { ArrowDown } from "lucide-react";
 import { RoomGallery, type RoomLauncher } from "@/components/room/room-gallery";
+import { productFilm } from "@/components/product-films";
+import filmStyles from "@/components/product-film.module.css";
 import { PieceImage } from "@/components/piece-image";
 import { bagRequest, useBag } from "@/components/bag";
 import { useProductAttention } from "@/components/analytics/use-product-attention";
@@ -47,6 +49,7 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured, room
   const entry = variant && room?.entries[variant.id];
   const roomLauncher = useRef<RoomLauncher>(null);
   const delphine = entry?.id === "delphine";
+  const film = productFilm(variant?.sku, gallery);
   const [activeAngle, setActiveAngle] = useState(entry && gallery.length >= 4 ? 3 : 0);
   const [requested, setRequested] = useState(1);
   const [adding, setAdding] = useState(false);
@@ -137,10 +140,11 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured, room
     finally { setAdding(false); }
   }
 
-  return <article aria-labelledby="product-title" className={cn("relative mx-auto w-full max-w-7xl p-6", entry && "max-lg:p-4")}>
+  return <article aria-labelledby="product-title" className={cn("relative mx-auto w-full max-w-7xl p-6", (entry || film) && "max-lg:p-4", film && "max-[370px]:p-3")}>
     <div ref={attentionRef} className="product-attention-region" aria-hidden="true" />
-    <div className={cn("grid grid-cols-1 gap-12 lg:grid-cols-2", entry && "gap-5 lg:gap-12")}>
-      {room && entry && image ? <RoomGallery ref={roomLauncher} entry={entry} listings={room.listings} title={product.title} images={gallery} index={imagePosition - 1} select={selectPhoto}>
+    <div className={cn("grid grid-cols-1 gap-12 lg:grid-cols-2", (entry || film) && "gap-5 lg:gap-12", film && filmStyles.layout)}>
+      {image && (entry || film) ? <RoomGallery key={variant?.id} ref={roomLauncher} room={room && entry ? { entry, listings: room.listings } : undefined}
+        film={film} title={product.title} images={gallery} index={imagePosition - 1} select={selectPhoto}>
         {delphine && <Button
           variant="outline"
           aria-label="Inside Delphine"
@@ -169,7 +173,7 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured, room
         </Button>)}</div>}
       </div>}
 
-      <div className={cn("min-w-0 space-y-8 self-start lg:sticky lg:top-20", entry && "max-lg:space-y-5")}>
+      <div className={cn("min-w-0 space-y-8 self-start lg:sticky lg:top-20", (entry || film) && "max-lg:space-y-5")}>
         <div className="space-y-1">
           {category && <p className="text-sm font-medium text-primary">
             {collection

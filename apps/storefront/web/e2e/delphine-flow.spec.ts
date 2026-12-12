@@ -169,6 +169,8 @@ test("the keyboard can reach the finale in landscape and zoom cancels automatic 
 test("returning to the product mid-assembly releases the clip and permits a fresh visit", async ({ page }) => {
   await visitSofa(page);
   await button(page, "Inside Delphine").click();
+  const galleryFilm = page.locator("[data-main-image] video");
+  await expect(galleryFilm).toHaveJSProperty("paused", true);
   const flow = tour(page);
   const clip = flow.locator("video");
   await expect.poll(() => clip.evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(1);
@@ -176,6 +178,8 @@ test("returning to the product mid-assembly releases the clip and permits a fres
   await expect(clip).toHaveCSS("opacity", "1");
   await button(flow, "Delphine Sofa product details").click();
   await expect(clip).toHaveCount(0);
+  await expect(button(page, "Show the Delphine film")).toHaveAttribute("aria-pressed", "true");
+  await expect(galleryFilm).toHaveJSProperty("paused", false);
   await button(page, "Inside Delphine").click();
   await expect(button(flow, "Show Bolster")).toBeVisible();
   await expect(clip).toHaveCSS("opacity", "0");
