@@ -86,6 +86,16 @@ class LandingBillResponse(BaseModel):
     invoice_number: str
     amount: Decimal
     currency: str
+    # The Books bill linked to this PO whose supplier reference is this invoice number.
+    bill_id: Optional[uuid.UUID] = None
+
+
+class PurchaseOrderBillLink(BaseModel):
+    id: uuid.UUID
+    bill_number: str
+    supplier_name: str
+    supplier_ref: str
+    status: str
 
 
 class PurchaseOrderListItem(BaseModel):
@@ -128,6 +138,8 @@ class PurchaseOrderResponse(BaseModel):
     needs_sku_count: int = 0
     lines: list[PoLineResponse]
     bills: list[LandingBillResponse]
+    # Books bills linked to this PO (GET only), not void and not freed archived drafts.
+    linked_bills: list[PurchaseOrderBillLink] = []
     received_location_id: Optional[uuid.UUID] = None
     ordered_at: Optional[datetime.datetime] = None
     on_water_at: Optional[datetime.datetime] = None

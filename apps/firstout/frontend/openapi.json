@@ -20885,6 +20885,18 @@
             "title": "Approval Status",
             "default": "approved"
           },
+          "purchase_order_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Order Id"
+          },
           "lines": {
             "items": {
               "$ref": "#/components/schemas/BillLineCreate"
@@ -21618,6 +21630,18 @@
               }
             ],
             "title": "Lines"
+          },
+          "purchase_order_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Order Id"
           }
         },
         "type": "object",
@@ -28633,6 +28657,18 @@
           "currency": {
             "type": "string",
             "title": "Currency"
+          },
+          "bill_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bill Id"
           }
         },
         "type": "object",
@@ -28640,7 +28676,8 @@
           "kind",
           "invoice_number",
           "amount",
-          "currency"
+          "currency",
+          "bill_id"
         ],
         "title": "LandingBillResponse"
       },
@@ -33372,6 +33409,40 @@
         ],
         "title": "PurchaseHistoryRow"
       },
+      "PurchaseOrderBillLink": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "bill_number": {
+            "type": "string",
+            "title": "Bill Number"
+          },
+          "supplier_name": {
+            "type": "string",
+            "title": "Supplier Name"
+          },
+          "supplier_ref": {
+            "type": "string",
+            "title": "Supplier Ref"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "bill_number",
+          "supplier_name",
+          "supplier_ref",
+          "status"
+        ],
+        "title": "PurchaseOrderBillLink"
+      },
       "PurchaseOrderCreate": {
         "properties": {
           "supplier_id": {
@@ -33770,6 +33841,14 @@
             "type": "array",
             "title": "Bills"
           },
+          "linked_bills": {
+            "items": {
+              "$ref": "#/components/schemas/PurchaseOrderBillLink"
+            },
+            "type": "array",
+            "title": "Linked Bills",
+            "default": []
+          },
           "received_location_id": {
             "anyOf": [
               {
@@ -33858,6 +33937,7 @@
           "needs_sku_count",
           "lines",
           "bills",
+          "linked_bills",
           "received_location_id",
           "ordered_at",
           "on_water_at",

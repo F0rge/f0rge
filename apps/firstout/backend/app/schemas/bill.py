@@ -38,6 +38,7 @@ class BillCreate(BaseModel):
     notes: Optional[str] = Field(default=None, max_length=4000)
     # Only an approved bill posts to the ledger; drafts are posted when approved.
     approval_status: BillApproval = "approved"
+    purchase_order_id: Optional[uuid.UUID] = None
     lines: list[BillLineCreate] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -57,6 +58,8 @@ class BillUpdate(BaseModel):
     fx_to_zar: Optional[Decimal] = None
     notes: Optional[str] = Field(default=None, max_length=4000)
     lines: Optional[list[BillLineCreate]] = Field(default=None, min_length=1)
+    # Null unlinks.
+    purchase_order_id: Optional[uuid.UUID] = None
 
 
 class BillLineResponse(BaseModel):

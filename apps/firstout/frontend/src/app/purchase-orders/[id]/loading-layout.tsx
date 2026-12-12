@@ -15,7 +15,7 @@ export const purchaseOrderLineColumns = [
   "Factory unit",
   "Unit cost ZAR",
 ];
-export const landingBillColumns = ["Kind", "Invoice number", "Amount", "Currency"];
+export const landingBillColumns = ["Kind", "Invoice number", "Amount", "Currency", "Books bill"];
 
 export function PurchaseOrderDetailLoading() {
   return (

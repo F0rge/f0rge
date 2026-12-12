@@ -40,6 +40,7 @@ import {
   formatFxGainLoss,
   formatZarAmount,
   getBill,
+  getPurchaseOrder,
   listBooksPeriods,
   listPayments,
   updateBill,
@@ -91,6 +92,11 @@ function BillDetail({ id }: { id: string }) {
   const { bill, payments = [] } = detail.data ?? {};
   // Approval posts on the issue date, which a locked books period refuses.
   const unposted = Boolean(bill && !bill.is_archive && bill.approval_status !== "approved");
+  const order = useQuery({
+    queryKey: ["purchase-orders", "detail", bill?.purchase_order_id],
+    queryFn: () => getPurchaseOrder(bill!.purchase_order_id!),
+    enabled: Boolean(bill?.purchase_order_id),
+  });
   const periods = useQuery({ queryKey: ["books-periods"], queryFn: listBooksPeriods, enabled: unposted });
   const lockedPeriod = unposted
     ? periods.data?.find(
@@ -412,6 +418,12 @@ function BillDetail({ id }: { id: string }) {
           {formatSettlementAmount(bill.balance_foreign, imported, (value) => formatCurrencyAmount(value, bill.currency))}
           {bill.currency !== "ZAR" && !imported ? ` · ${formatZarAmount(bill.balance_zar)}` : ""}
         </p>
+        {bill.purchase_order_id ? (
+          <p className="cds--type-body-01">
+            Purchase order:{" "}
+            <Link href={`/purchase-orders/${bill.purchase_order_id}`}>{order.data?.po_number ?? "Open order"}</Link>
+          </p>
+        ) : null}
         <p className="cds--type-body-01">Issue date: {formatDate(bill.issue_date)}</p>
         <p className="cds--type-body-01">
           Due date: {formatDate(bill.due_date)}

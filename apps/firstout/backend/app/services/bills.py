@@ -10,6 +10,7 @@ from fastapi import UploadFile
 from fastapi.responses import Response
 from sqlalchemy import func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.shop_dates import shop_today
 from app.crud.account import AccountCRUD
@@ -30,6 +31,7 @@ from app.models.books_event import BooksDocumentType, BooksEventAction
 from app.models.account import Account, AccountType
 from app.models.journal import JournalDocumentType
 from app.models.payment import Payment
+from app.models.purchase_order import PurchaseOrder
 from app.schemas.bill import (
     BillAttachmentResponse,
     BillCreate,
@@ -42,6 +44,7 @@ from app.schemas.bill import (
 )
 from app.schemas.account import AccountOption
 from app.schemas.page import Page, PageParams
+from app.schemas.purchase_order import PurchaseOrderBillLink
 from app.services.books_events import BooksEventService
 from app.services.books_periods import BooksPeriodLockedError, assert_date_postable
 from app.services.chart_of_accounts import (
@@ -68,7 +71,9 @@ from f0rge_db.crud import unit_of_work
 DEFAULT_DUE_DAYS = 30
 DUE_SOON_DAYS = 7
 # BillUpdate fields that only a bill not yet approved (so not yet posted) may change.
-DRAFT_ONLY_FIELDS = frozenset({"supplier_ref", "issue_date", "currency", "fx_to_zar", "lines"})
+DRAFT_ONLY_FIELDS = frozenset(
+    {"supplier_ref", "issue_date", "currency", "fx_to_zar", "lines", "purchase_order_id"}
+)
 
 
 def _day(value: datetime.date) -> str:
@@ -96,6 +101,31 @@ def bill_account_refusal(account: Account) -> Optional[str]:
     ):
         return f"Account {account.code} {account.name} can't be used on a bill line."
     return None
+
+
+async def linked_bills(db: AsyncSession, po_id: uuid.UUID) -> list[PurchaseOrderBillLink]:
+    """Bills linked to a purchase order that still stand: not void, not a freed archived draft."""
+    bills = await db.scalars(
+        select(Bill)
+        .options(selectinload(Bill.supplier))
+        .where(
+            Bill.purchase_order_id == po_id,
+            Bill.voided_at.is_(None),
+            ~bill_frees_supplier_ref(),
+        )
+        .order_by(Bill.bill_number)
+    )
+    today = shop_today()
+    return [
+        PurchaseOrderBillLink(
+            id=bill.id,
+            bill_number=bill.bill_number,
+            supplier_name=bill.supplier.name,
+            supplier_ref=bill.supplier_ref,
+            status=bill_status(bill, today),
+        )
+        for bill in bills
+    ]
 
 
 def bill_status(bill: Bill, today: datetime.date) -> str:
@@ -177,6 +207,10 @@ class BillService:
         currency = SupplierService.normalize_currency(data.currency)
         fx_to_zar = self._resolve_fx(currency, data.fx_to_zar)
         await self._reject_duplicate_supplier_ref(data.supplier_id, data.supplier_ref)
+        if data.purchase_order_id is not None:
+            await self._check_purchase_order(
+                data.purchase_order_id, data.supplier_id, data.supplier_ref
+            )
 
         line_models = await self._line_models(data.lines)
         amount_foreign = self._total(line_models)
@@ -194,6 +228,7 @@ class BillService:
             amount_paid_zar=Decimal(0),
             approval_status=BillApprovalStatus(data.approval_status),
             notes=(data.notes or "").strip() or None,
+            purchase_order_id=data.purchase_order_id,
             lines=line_models,
             attachments=[],
         )
@@ -229,7 +264,7 @@ class BillService:
                 "An approved bill can only change its due date and notes. "
                 "Its amounts, dates and reference are already in the books."
             )
-        for name in draft_fields - {"fx_to_zar"}:
+        for name in draft_fields - {"fx_to_zar", "purchase_order_id"}:
             if getattr(data, name) is None:
                 raise ValidationError(f"{name.replace('_', ' ').capitalize()} can't be empty")
 
@@ -238,6 +273,11 @@ class BillService:
             assert data.supplier_ref is not None
             await self._reject_duplicate_supplier_ref(
                 bill.supplier_id, data.supplier_ref, exclude_id=bill.id
+            )
+        po_id = data.purchase_order_id if "purchase_order_id" in fields else bill.purchase_order_id
+        if po_id is not None and fields & {"purchase_order_id", "supplier_ref"}:
+            await self._check_purchase_order(
+                po_id, bill.supplier_id, data.supplier_ref or bill.supplier_ref
             )
         issue_date = data.issue_date or bill.issue_date
         due_date = data.due_date if "due_date" in fields else bill.due_date
@@ -260,6 +300,8 @@ class BillService:
         if data.supplier_ref is not None:
             bill.supplier_ref = data.supplier_ref
         bill.issue_date, bill.due_date = issue_date, due_date
+        if "purchase_order_id" in fields:
+            bill.purchase_order_id = data.purchase_order_id
         if "notes" in fields:
             bill.notes = (data.notes or "").strip() or None
 
@@ -628,6 +670,28 @@ class BillService:
         if total <= 0:
             raise ValidationError("Bill total must be positive")
         return total
+
+    async def _check_purchase_order(
+        self, po_id: uuid.UUID, supplier_id: uuid.UUID, supplier_ref: str
+    ) -> None:
+        """A bill links to its supplier's PO, or to a PO whose landing invoice it is.
+
+        Freight and clearance invoices come from other suppliers (the shipping line,
+        the clearing agent); their link is proved by the landing invoice number.
+        """
+        po = await self.db.scalar(
+            select(PurchaseOrder)
+            .options(selectinload(PurchaseOrder.bills))
+            .where(PurchaseOrder.id == po_id)
+        )
+        if po is None:
+            raise NotFoundError("Purchase order not found")
+        landing_refs = {landing.invoice_number.strip().lower() for landing in po.bills}
+        if po.supplier_id != supplier_id and supplier_ref.strip().lower() not in landing_refs:
+            raise ValidationError(
+                f"{po.po_number} is for another supplier, and this bill's reference is not "
+                "one of its landing invoices."
+            )
 
     @staticmethod
     def _resolve_fx(currency: str, fx_to_zar: Optional[Decimal]) -> Decimal:

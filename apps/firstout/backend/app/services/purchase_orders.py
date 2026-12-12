@@ -128,7 +128,15 @@ class PurchaseOrderService:
 
     async def get(self, po_id: uuid.UUID) -> PurchaseOrderResponse:
         po = await self._get_po_or_404(po_id)
-        return self._to_response(po)
+        response = self._to_response(po)
+        # Imported lazily: bills import purchase-order models.
+        from app.services.bills import linked_bills
+
+        response.linked_bills = await linked_bills(self.db, po.id)
+        billed = {link.supplier_ref.strip().lower(): link.id for link in response.linked_bills}
+        for landing in response.bills:
+            landing.bill_id = billed.get(landing.invoice_number.strip().lower())
+        return response
 
     async def create(self, data: PurchaseOrderCreate, user_id: uuid.UUID) -> PurchaseOrderResponse:
         user = await self.user_crud.get_by_id(user_id)

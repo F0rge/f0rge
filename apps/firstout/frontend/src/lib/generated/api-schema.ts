@@ -6227,6 +6227,8 @@ export interface components {
              * @enum {string}
              */
             approval_status?: "draft" | "awaiting_approval" | "approved";
+            /** Purchase Order Id */
+            purchase_order_id?: string | null;
             /** Lines */
             lines: components["schemas"]["BillLineCreate"][];
         };
@@ -6482,6 +6484,8 @@ export interface components {
             notes?: string | null;
             /** Lines */
             lines?: components["schemas"]["BillLineCreate"][] | null;
+            /** Purchase Order Id */
+            purchase_order_id?: string | null;
         };
         /** BinCreate */
         BinCreate: {
@@ -9044,6 +9048,8 @@ export interface components {
             amount: string;
             /** Currency */
             currency: string;
+            /** Bill Id */
+            bill_id: string | null;
         };
         /** LateVatDocument */
         LateVatDocument: {
@@ -10726,6 +10732,22 @@ export interface components {
             /** Bill Amount Zar */
             bill_amount_zar: string | null;
         };
+        /** PurchaseOrderBillLink */
+        PurchaseOrderBillLink: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Bill Number */
+            bill_number: string;
+            /** Supplier Name */
+            supplier_name: string;
+            /** Supplier Ref */
+            supplier_ref: string;
+            /** Status */
+            status: string;
+        };
         /** PurchaseOrderCreate */
         PurchaseOrderCreate: {
             /**
@@ -10875,6 +10897,11 @@ export interface components {
             lines: components["schemas"]["PoLineResponse"][];
             /** Bills */
             bills: components["schemas"]["LandingBillResponse"][];
+            /**
+             * Linked Bills
+             * @default []
+             */
+            linked_bills: components["schemas"]["PurchaseOrderBillLink"][];
             /** Received Location Id */
             received_location_id: string | null;
             /** Ordered At */

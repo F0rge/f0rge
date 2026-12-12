@@ -24,6 +24,7 @@ import {
   canMutateBooks,
   createBill,
   getBill,
+  getPurchaseOrder,
   listBillAccounts,
   updateBill,
   uploadBillAttachment,
@@ -34,6 +35,7 @@ import { useAuth } from "@/lib/auth";
 import { billLineAmount, billLineVat, billTotals, type BillLineInput } from "@/lib/bill-totals";
 import { addIsoDays, localIsoDate } from "@/lib/dates";
 import { formatCurrencyAmount, formatZarAmount, vatPercentLabel } from "@/lib/money";
+import { queryWorkspace } from "@/lib/record-workspace-api";
 
 type LineForm = BillLineInput & { description: string; account_code: string; vat: "none" | "standard" };
 
@@ -60,6 +62,9 @@ function NewBill() {
   // A bill not yet approved reopens in this form; approval locks what it posts.
   const editing = searchParams.get("edit");
   const sourceId = editing ?? duplicateOf;
+  // From a purchase order's landing invoice: ?po=<id>&landing=factory|freight|clearance.
+  const fromPo = searchParams.get("po");
+  const landingKind = searchParams.get("landing");
   const { user } = useAuth();
   const canMutate = canMutateBooks(user);
   const suppliersQuery = useQuery({ ...referenceQueries.suppliers, enabled: Boolean(user) });
@@ -75,11 +80,37 @@ function NewBill() {
   const [currency, setCurrency] = useState("ZAR");
   const [fxToZar, setFxToZar] = useState("");
   const [notes, setNotes] = useState("");
+  const [purchaseOrderId, setPurchaseOrderId] = useState(fromPo ?? "");
+  // The order the form opened with (landing invoice or the edited draft's link), shown even
+  // when it belongs to another supplier: freight and clearance bills link through the order.
+  const [openedOrderId, setOpenedOrderId] = useState(fromPo ?? "");
   const [lines, setLines] = useState<LineForm[]>([emptyLine()]);
   const [files, setFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
   const { error, setError } = usePageError(suppliersQuery.error, "Failed to load suppliers.");
   const [savedId, setSavedId] = useState<string | null>(null);
+  const ordersQuery = useQuery({
+    queryKey: ["purchase-orders", "for-bill", supplierId],
+    queryFn: () =>
+      queryWorkspace<{ id: string; po_number: string }>("purchase-orders", {
+        q: "",
+        lifecycle: "all",
+        match: "all",
+        filters: [{ field: "supplier_id", operator: "eq", value: supplierId }],
+        sort: { field: "po_number", direction: "desc" },
+        limit: 100,
+        offset: 0,
+      }),
+    enabled: Boolean(user && supplierId),
+  });
+  const openedOrderQuery = useQuery({
+    queryKey: ["purchase-orders", "detail", openedOrderId],
+    queryFn: () => getPurchaseOrder(openedOrderId),
+    enabled: Boolean(user && openedOrderId),
+  });
+  const openedOrder = openedOrderQuery.data;
+  const landingOrder = fromPo && openedOrder?.id === fromPo ? openedOrder : undefined;
+  const orders = ordersQuery.data?.items ?? [];
 
   // Fills the form once, so it stays a plain load: a cached copy that refreshed would overwrite edits.
   useEffect(() => {
@@ -104,6 +135,10 @@ function NewBill() {
         // A copied rate is weeks old: a duplicate needs today's rate typed in.
         setFxToZar(editing && source.currency !== "ZAR" ? source.fx_to_zar : "");
         setNotes(source.notes ?? "");
+        if (editing) {
+          setPurchaseOrderId(source.purchase_order_id ?? "");
+          setOpenedOrderId(source.purchase_order_id ?? "");
+        }
         setLines(
           source.lines.map((line) => ({
             description: line.description,
@@ -122,6 +157,30 @@ function NewBill() {
     };
   }, [user, sourceId, editing, setError]);
 
+  // Fills the form from the landing invoice once, like a duplicate: a draft for the bookkeeper to check.
+  useEffect(() => {
+    if (!landingOrder || sourceId) return;
+    const landing = landingOrder.bills.find((bill) => bill.kind === landingKind);
+    if (!landing) return;
+    // The factory invoice is the order's supplier; freight and clearance come from others.
+    if (landing.kind === "factory") setSupplierId(landingOrder.supplier_id);
+    setSupplierRef(landing.invoice_number);
+    setCurrency(landing.currency);
+    setFxToZar(landing.currency !== "ZAR" && landingOrder.fx_to_zar ? landingOrder.fx_to_zar : "");
+    if (landingOrder.landed_at) {
+      const landed = localIsoDate(new Date(landingOrder.landed_at));
+      setIssueDate(landed);
+      setDueDate(addIsoDays(landed, 30));
+    }
+    setLines([
+      {
+        ...emptyLine(),
+        description: `${landing.kind[0].toUpperCase()}${landing.kind.slice(1)} invoice for ${landingOrder.po_number}`,
+        unit_amount: landing.amount,
+      },
+    ]);
+  }, [landingOrder, landingKind, sourceId]);
+
   const foreign = currency.trim().toUpperCase() !== "ZAR";
   const code = currency.trim().toUpperCase() || "ZAR";
   const totals = billTotals(lines, foreign ? fxToZar : null, vatRate);
@@ -135,6 +194,8 @@ function NewBill() {
 
   function chooseSupplier(id: string) {
     setSupplierId(id);
+    // Another supplier's own orders no longer apply; a landing invoice's order still does.
+    if (purchaseOrderId !== openedOrderId) setPurchaseOrderId("");
     const supplier = suppliers.find((entry) => entry.id === id);
     if (supplier) setCurrency(supplier.default_currency || "ZAR");
   }
@@ -159,6 +220,7 @@ function NewBill() {
         account_code: line.account_code,
         vat: line.vat,
       })),
+      purchase_order_id: purchaseOrderId || null,
     };
     try {
       if (editing) {
@@ -272,6 +334,22 @@ function NewBill() {
             setDueTouched(true);
           }}
         />
+        <Select
+          id="bill-purchase-order"
+          labelText="Purchase order (optional)"
+          helperText="Link the order this bill is for."
+          disabled={!supplierId && !purchaseOrderId}
+          value={purchaseOrderId}
+          onChange={(event) => setPurchaseOrderId(event.target.value)}
+        >
+          <SelectItem value="" text="No purchase order" />
+          {openedOrder && !orders.some((order) => order.id === openedOrder.id) ? (
+            <SelectItem value={openedOrder.id} text={`${openedOrder.po_number} · ${openedOrder.supplier_name}`} />
+          ) : null}
+          {orders.map((order) => (
+            <SelectItem key={order.id} value={order.id} text={order.po_number} />
+          ))}
+        </Select>
         <TextInput id="bill-currency" labelText="Currency" value={currency} onChange={(event) => setCurrency(event.target.value)} />
         {foreign ? (
           <TextInput
