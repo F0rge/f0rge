@@ -17,6 +17,9 @@ class BankDocumentSuggestion(BaseModel):
     confidence: int
     reason: str
     auto_match: bool = False
+    currency: str = "ZAR"
+    outstanding_foreign: Optional[Decimal] = None
+    fx_to_zar: Optional[Decimal] = None
 
 
 class BankLineAllocationResponse(BaseModel):
@@ -119,6 +122,8 @@ class BankMatchCandidate(BaseModel):
 class BankMatchCandidates(BaseModel):
     payments: list[BankMatchCandidate]
     journals: list[BankMatchCandidate]
+    # Every open invoice (money in) or bill (money out), best match first.
+    documents: list[BankDocumentSuggestion] = Field(default_factory=list)
 
 
 class BankImportMatchRequest(BaseModel):
@@ -136,6 +141,11 @@ class BankApplyRuleRequest(BaseModel):
     rule_id: uuid.UUID
 
 
+class BankLineJournalRequest(BaseModel):
+    account_id: uuid.UUID
+    memo: Optional[str] = Field(default=None, max_length=512)
+
+
 class BankLineExclusionRequest(BaseModel):
     excluded: bool
 
@@ -147,6 +157,8 @@ class BankRecodeRequest(BaseModel):
 class BankMatchDocumentRequest(BaseModel):
     invoice_id: Optional[uuid.UUID] = None
     bill_id: Optional[uuid.UUID] = None
+    # Settle the document in full and post the bank line's difference here (a bank fee).
+    difference_account_id: Optional[uuid.UUID] = None
 
     @model_validator(mode="after")
     def exactly_one_document(self) -> BankMatchDocumentRequest:

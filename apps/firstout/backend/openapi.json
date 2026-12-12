@@ -14789,6 +14789,69 @@
         }
       }
     },
+    "/api/v1/bank-imports/{import_id}/lines/{line_id}/journal": {
+      "post": {
+        "tags": [
+          "bank-imports"
+        ],
+        "summary": "Create Bank Line Journal",
+        "operationId": "create_bank_line_journal_api_v1_bank_imports__import_id__lines__line_id__journal_post",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "line_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Line Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankLineJournalRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankImportLineResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/bank-imports/{import_id}/lines/{line_id}/recode": {
       "post": {
         "tags": [
@@ -19612,6 +19675,35 @@
             "type": "boolean",
             "title": "Auto Match",
             "default": false
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "ZAR"
+          },
+          "outstanding_foreign": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outstanding Foreign"
+          },
+          "fx_to_zar": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx To Zar"
           }
         },
         "type": "object",
@@ -19623,7 +19715,10 @@
           "outstanding_zar",
           "confidence",
           "reason",
-          "auto_match"
+          "auto_match",
+          "currency",
+          "outstanding_foreign",
+          "fx_to_zar"
         ],
         "title": "BankDocumentSuggestion"
       },
@@ -20100,6 +20195,32 @@
         ],
         "title": "BankLineExclusionRequest"
       },
+      "BankLineJournalRequest": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id"
+          },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id"
+        ],
+        "title": "BankLineJournalRequest"
+      },
       "BankMatchCandidate": {
         "properties": {
           "id": {
@@ -20165,12 +20286,20 @@
             },
             "type": "array",
             "title": "Journals"
+          },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/BankDocumentSuggestion"
+            },
+            "type": "array",
+            "title": "Documents"
           }
         },
         "type": "object",
         "required": [
           "payments",
-          "journals"
+          "journals",
+          "documents"
         ],
         "title": "BankMatchCandidates"
       },
@@ -20199,6 +20328,18 @@
               }
             ],
             "title": "Bill Id"
+          },
+          "difference_account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Difference Account Id"
           }
         },
         "type": "object",

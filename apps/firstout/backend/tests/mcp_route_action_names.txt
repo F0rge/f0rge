@@ -42,6 +42,7 @@ confirm_sales_order
 correct_unit_cost
 create_account
 create_adjustment
+create_bank_line_journal
 create_bank_rule
 create_bill
 create_books_period

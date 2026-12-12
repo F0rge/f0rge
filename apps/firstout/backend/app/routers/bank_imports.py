@@ -22,6 +22,7 @@ from app.schemas.bank_import import (
     BankImportResponse,
     BankImportSummary,
     BankLineExclusionRequest,
+    BankLineJournalRequest,
     BankMatchCandidates,
     BankMatchDocumentRequest,
     BankRecodeRequest,
@@ -210,10 +211,24 @@ async def apply_bank_rule(
     import_id: uuid.UUID,
     line_id: uuid.UUID,
     body: BankApplyRuleRequest,
-    _: uuid.UUID = Depends(require_books_mutate),
+    user_id: uuid.UUID = Depends(require_books_mutate),
     service: BankImportService = Depends(get_bank_import_service),
 ):
-    return await service.apply_rule(import_id, line_id, body)
+    return await service.apply_rule(import_id, line_id, body, user_id)
+
+
+@bank_imports_router.post(
+    "/{import_id}/lines/{line_id}/journal",
+    response_model=BankImportLineResponse,
+)
+async def create_bank_line_journal(
+    import_id: uuid.UUID,
+    line_id: uuid.UUID,
+    body: BankLineJournalRequest,
+    user_id: uuid.UUID = Depends(require_books_mutate),
+    service: BankImportService = Depends(get_bank_import_service),
+):
+    return await service.create_journal(import_id, line_id, body, user_id)
 
 
 @bank_imports_router.post(

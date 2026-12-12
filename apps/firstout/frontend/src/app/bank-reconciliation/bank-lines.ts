@@ -141,3 +141,41 @@ export function unmatchDescription(line: BankImportLine): string {
     ? `${journal}, posted from this bank line, is voided. ${back}`
     : `${journal} existed before this match and is kept. ${back}`;
 }
+
+const toCents = (value: string) => Math.round(Number(value) * 100);
+const fromCents = (cents: number) => (cents / 100).toFixed(2);
+
+export type DocumentMatchPlan =
+  | { kind: "exact" }
+  /** The line pays part of the document; `remaining` stays owing unless settled in full. */
+  | { kind: "part"; remaining: string }
+  /** The line is more than the document owes: post `difference` to an account, or Split. */
+  | { kind: "over"; difference: string }
+  | { kind: "foreign" };
+
+export function documentMatchPlan(
+  line: Pick<BankImportLine, "amount_zar">,
+  document: Pick<BankDocumentSuggestion, "outstanding_zar" | "currency">,
+): DocumentMatchPlan {
+  if (document.currency && document.currency !== "ZAR") return { kind: "foreign" };
+  const bank = Math.abs(toCents(line.amount_zar));
+  const owing = toCents(document.outstanding_zar);
+  if (bank === owing) return { kind: "exact" };
+  return bank < owing
+    ? { kind: "part", remaining: fromCents(owing - bank) }
+    : { kind: "over", difference: fromCents(bank - owing) };
+}
+
+/** What a split still has to place: the bank line less the amounts typed so far. */
+export function splitLeftToAllocate(line: Pick<BankImportLine, "amount_zar">, amounts: readonly string[]): string {
+  const typed = amounts.reduce((total, value) => total + (value.trim() ? toCents(value) : 0), 0);
+  return fromCents(Math.abs(toCents(line.amount_zar)) - typed);
+}
+
+/** Split pays several documents from one line: offered when a suggested document owes less
+ * than the line and there is more than one to choose from. */
+export function offersSplit(line: Pick<BankImportLine, "amount_zar" | "document_suggestions">): boolean {
+  const suggestions = line.document_suggestions ?? [];
+  const bank = Math.abs(toCents(line.amount_zar));
+  return suggestions.length > 1 && suggestions.some((item) => toCents(item.outstanding_zar) < bank);
+}

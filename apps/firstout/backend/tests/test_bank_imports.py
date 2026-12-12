@@ -25,6 +25,11 @@ SAMPLE_CSV = """Date,Description,Reference,Amount
 """
 
 
+def _payments_and_journals(candidates: dict) -> dict:
+    """Open invoices and bills are listed too (BR6); these tests are about the other two."""
+    return {key: candidates[key] for key in ("payments", "journals")}
+
+
 async def _create_customer_invoice(owner_client: AsyncClient) -> dict:
     customer_resp = await owner_client.post(
         "/api/v1/customers",
@@ -309,10 +314,8 @@ async def test_manual_match_candidates_find_entries_older_than_the_list_page(
     candidates = response.json()
     assert [row["id"] for row in candidates["payments"]] == [old_payment["id"]]
     assert [row["id"] for row in candidates["journals"]] == [old_journal["id"]]
-    assert (await owner_client.get(f"{paths['Outgoing']}/match-candidates")).json() == {
-        "payments": [],
-        "journals": [],
-    }
+    outgoing = (await owner_client.get(f"{paths['Outgoing']}/match-candidates")).json()
+    assert _payments_and_journals(outgoing) == {"payments": [], "journals": []}
 
     other = paths["Other settlement"]
     payment_journal_id = await async_db.scalar(
@@ -392,7 +395,7 @@ async def test_manual_match_candidates_use_posted_bank_account_and_zar_value(
     for path in (card, foreign_amount, reversal_amount):
         response = await owner_client.get(f"{path}/match-candidates")
         assert response.status_code == 200
-        assert response.json() == {"payments": [], "journals": []}
+        assert _payments_and_journals(response.json()) == {"payments": [], "journals": []}
 
     wrong_import_line = card.split("/lines/")[0] + "/lines/" + bank.split("/lines/")[1]
     assert (await owner_client.get(f"{wrong_import_line}/match-candidates")).status_code == 404
@@ -404,7 +407,7 @@ async def test_manual_match_candidates_use_posted_bank_account_and_zar_value(
     for path in (bank, reversal_amount):
         response = await owner_client.get(f"{path}/match-candidates")
         assert response.status_code == 200
-        assert response.json() == {"payments": [], "journals": []}
+        assert _payments_and_journals(response.json()) == {"payments": [], "journals": []}
 
     await create_test_staff(
         owner_client,
@@ -497,7 +500,7 @@ async def test_payment_candidate_cannot_reuse_a_legacy_journal_match(
     path = f"/api/v1/bank-imports/{statement['id']}/lines/{new_line['id']}"
     candidates = await owner_client.get(f"{path}/match-candidates")
     assert candidates.status_code == 200
-    assert candidates.json() == {"payments": [], "journals": []}
+    assert _payments_and_journals(candidates.json()) == {"payments": [], "journals": []}
     assert (
         await owner_client.post(f"{path}/match", json={"payment_id": payment_id})
     ).status_code == 400

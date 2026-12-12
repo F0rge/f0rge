@@ -25,7 +25,7 @@ from app.models.bill import Bill, BillApprovalStatus
 from app.models.books_event import BooksDocumentType, BooksEventAction
 from app.models.payment import Payment
 from app.models.tax_invoice import TaxInvoice
-from app.models.journal import JournalDocumentType, JournalStatus
+from app.models.journal import JournalDocumentType, JournalLine, JournalStatus
 from app.schemas.bank_import import (
     AutoMatchConfirmRequest,
     AutoMatchConfirmResult,
@@ -38,6 +38,7 @@ from app.schemas.bank_import import (
     BankImportResponse,
     BankImportSummary,
     BankLineAllocationResponse,
+    BankLineJournalRequest,
     BankMatchCandidate,
     BankMatchCandidates,
     BankMatchDocumentRequest,
@@ -73,7 +74,7 @@ from f0rge_db.crud import unit_of_work
 
 
 # Journals that only exist because a bank line was coded: unmatching voids them.
-JOURNALS_POSTED_BY_MATCH = frozenset({"bank-rule"})
+JOURNALS_POSTED_BY_MATCH = frozenset({"bank-rule", "bank-line"})
 
 
 @dataclass(frozen=True)
@@ -198,9 +199,11 @@ class BankImportService:
         if line.excluded_at is not None:
             raise ValidationError("Restore the excluded line before matching it.")
         payments, journals = await self.line_crud.match_candidates(account_id, line.amount_zar)
+        ranked = self._rank_documents(line, await self.open_documents(), limit=None)
         return BankMatchCandidates(
             payments=[BankMatchCandidate(**row, amount_zar=line.amount_zar) for row in payments],
             journals=[BankMatchCandidate(**row, amount_zar=line.amount_zar) for row in journals],
+            documents=[self._suggestion(item, auto_match=False) for item in ranked],
         )
 
     async def create_from_csv(
@@ -267,6 +270,7 @@ class BankImportService:
         import_id: uuid.UUID,
         line_id: uuid.UUID,
         data: BankApplyRuleRequest,
+        user_id: Optional[uuid.UUID] = None,
     ) -> BankImportLineResponse:
         bank_import = await self._require_import(import_id)
         async with unit_of_work(self.db):
@@ -280,44 +284,70 @@ class BankImportService:
                 raise ValidationError("Bank rule does not belong to this bank account")
             # A rule saved before control accounts were refused stops posting.
             require_bank_coding_account(rule.target_account)
-            if line.amount_zar == 0:
-                raise ValidationError("Bank line amount cannot be zero")
-
-            amount = abs(line.amount_zar)
-            zero = Decimal("0")
-            if line.amount_zar > 0:
-                journal_lines = [
-                    JournalLineCreate(
-                        account_id=bank_import.account_id, debit_zar=amount, credit_zar=zero
-                    ),
-                    JournalLineCreate(
-                        account_id=rule.target_account_id, debit_zar=zero, credit_zar=amount
-                    ),
-                ]
-            else:
-                journal_lines = [
-                    JournalLineCreate(
-                        account_id=rule.target_account_id, debit_zar=amount, credit_zar=zero
-                    ),
-                    JournalLineCreate(
-                        account_id=bank_import.account_id, debit_zar=zero, credit_zar=amount
-                    ),
-                ]
-
-            data_to_post = JournalCreate(
-                entry_date=line.transaction_date,
-                memo=line.description,
-                source="bank-rule",
-                status=JournalStatus.POSTED,
-                lines=journal_lines,
+            await self._post_line_journal(
+                bank_import, line, rule.target_account_id, line.description, "bank-rule", user_id
             )
-            amounts = await self.journals.validate_create(data_to_post)
-            journal = await self.journals.stage_create(data_to_post, None, amounts)
-            line.matched_journal_id = journal.id
 
         reloaded = await self.line_crud.get_by_id(line_id)
         assert reloaded is not None
         return await self._line_to_response(reloaded)
+
+    async def create_journal(
+        self,
+        import_id: uuid.UUID,
+        line_id: uuid.UUID,
+        data: BankLineJournalRequest,
+        user_id: uuid.UUID,
+    ) -> BankImportLineResponse:
+        """Code a line with no document (a bank fee, interest) to one account, as a rule would."""
+        bank_import = await self._require_import(import_id)
+        async with unit_of_work(self.db):
+            line = await self._lock_unmatched_line(import_id, line_id)
+            account = await self.account_crud.get_by_id(data.account_id)
+            if account is None:
+                raise NotFoundError("Account not found")
+            require_bank_coding_account(account)
+            memo = (data.memo or "").strip() or line.description
+            await self._post_line_journal(bank_import, line, account.id, memo, "bank-line", user_id)
+        reloaded = await self.line_crud.get_by_id(line_id)
+        assert reloaded is not None
+        return await self._line_to_response(reloaded)
+
+    async def _post_line_journal(
+        self,
+        bank_import: BankImport,
+        line: BankImportLine,
+        account_id: uuid.UUID,
+        memo: str,
+        source: str,
+        user_id: Optional[uuid.UUID],
+    ) -> None:
+        """Post the whole bank line against one account and match the line to the journal."""
+        if line.amount_zar == 0:
+            raise ValidationError("Bank line amount cannot be zero")
+        if account_id == bank_import.account_id:
+            raise ValidationError("Target account cannot be the bank account")
+        amount = abs(line.amount_zar)
+        zero = Decimal("0")
+        bank_side = (amount, zero) if line.amount_zar > 0 else (zero, amount)
+        journal_lines = [
+            JournalLineCreate(
+                account_id=bank_import.account_id, debit_zar=bank_side[0], credit_zar=bank_side[1]
+            ),
+            JournalLineCreate(
+                account_id=account_id, debit_zar=bank_side[1], credit_zar=bank_side[0]
+            ),
+        ]
+        data_to_post = JournalCreate(
+            entry_date=line.transaction_date,
+            memo=memo,
+            source=source,
+            status=JournalStatus.POSTED,
+            lines=journal_lines,
+        )
+        amounts = await self.journals.validate_create(data_to_post)
+        journal = await self.journals.stage_create(data_to_post, user_id, amounts)
+        line.matched_journal_id = journal.id
 
     async def recode(
         self,
@@ -780,14 +810,82 @@ class BankImportService:
         bank_import = await self._require_import(import_id)
         async with unit_of_work(self.db):
             line = await self._lock_unmatched_line(bank_import.id, line_id)
+            bank_abs = cents(abs(line.amount_zar))
+            difference_account = None
+            amount = bank_abs
+            if data.difference_account_id is not None:
+                difference_account = await self._difference_account(
+                    bank_import, data.difference_account_id
+                )
+                amount = await self._outstanding_zar(data.invoice_id, data.bill_id)
             payment = await self._prepare_document_payment(
-                line,
-                invoice_id=data.invoice_id,
-                bill_id=data.bill_id,
-                amount=cents(abs(line.amount_zar)),
+                line, invoice_id=data.invoice_id, bill_id=data.bill_id, amount=amount
             )
             await self._stage_reconciliation(line, [payment], user_id)
+            if difference_account is not None and amount != bank_abs:
+                await self._post_bank_difference(
+                    line.matched_payment, bank_import.account_id, bank_abs, difference_account
+                )
         return await self._line_to_response(line)
+
+    async def _difference_account(self, bank_import: BankImport, account_id: uuid.UUID) -> Account:
+        account = await self.account_crud.get_by_id(account_id)
+        if account is None:
+            raise NotFoundError("Account not found")
+        if account.id == bank_import.account_id:
+            raise ValidationError("Post the difference to an account other than this bank account.")
+        require_bank_coding_account(account)
+        return account
+
+    async def _outstanding_zar(
+        self, invoice_id: Optional[uuid.UUID], bill_id: Optional[uuid.UUID]
+    ) -> Decimal:
+        """What settles the document in full, in rand."""
+        if invoice_id is not None:
+            invoice = await self.db.get(TaxInvoice, invoice_id, with_for_update=True)
+            if invoice is None:
+                raise NotFoundError("Invoice not found")
+            return await self.payments.assert_invoice_owing(invoice)
+        bill = await self.db.get(Bill, bill_id, with_for_update=True)
+        if bill is None:
+            raise NotFoundError("Bill not found")
+        if bill.currency.upper() != "ZAR":
+            raise ValidationError(
+                "A foreign bill settles at the statement's rate, without a difference."
+            )
+        return cents(bill.amount_foreign - bill.amount_paid_foreign)
+
+    async def _post_bank_difference(
+        self,
+        payment: Optional[Payment],
+        bank_account_id: uuid.UUID,
+        bank_abs: Decimal,
+        account: Account,
+    ) -> None:
+        """Make the payment's journal move the bank by the statement amount: the document is
+        settled in full and the gap (a fee the bank kept, say) goes to ``account`` in the
+        same entry. Voiding the payment reverses every line of it."""
+        assert payment is not None
+        entries = await self.journal_crud.list_posted_for_document(
+            JournalDocumentType.PAYMENT, payment.id
+        )
+        entry = entries[0]
+        bank_line = next(item for item in entry.lines if item.account_id == bank_account_id)
+        if bank_line.debit_zar > 0:
+            bank_line.debit_zar = bank_abs
+        else:
+            bank_line.credit_zar = bank_abs
+        locked = await self.account_crud.lock_posting_accounts_by_id({account.id})
+        require_postable_account(locked[account.id])
+        imbalance = sum((item.debit_zar - item.credit_zar for item in entry.lines), Decimal(0))
+        await self.journal_crud.add_line(
+            JournalLine(
+                entry_id=entry.id,
+                account_id=account.id,
+                debit_zar=max(-imbalance, Decimal(0)),
+                credit_zar=max(imbalance, Decimal(0)),
+            )
+        )
 
     async def split_line(
         self,
@@ -1095,14 +1193,8 @@ class BankImportService:
         if suggestion.referenced or needs_payment_review:
             auto = None
         suggestions = [
-            BankDocumentSuggestion(
-                kind=item.document.kind,  # type: ignore[arg-type]
-                document_id=item.document.document_id,
-                document_number=item.document.number,
-                contact_name=item.document.contact_name,
-                outstanding_zar=item.document.outstanding_zar,
-                confidence=item.confidence,
-                reason=item.reason,
+            self._suggestion(
+                item,
                 auto_match=auto is not None
                 and auto.document.document_id == item.document.document_id,
             )
@@ -1111,13 +1203,32 @@ class BankImportService:
         return suggestions, needs_payment_review
 
     @staticmethod
-    def _rank_documents(line: BankImportLine, documents: list[OpenDocument]) -> list[RankedMatch]:
+    def _suggestion(item: RankedMatch, *, auto_match: bool) -> BankDocumentSuggestion:
+        return BankDocumentSuggestion(
+            kind=item.document.kind,  # type: ignore[arg-type]
+            document_id=item.document.document_id,
+            document_number=item.document.number,
+            contact_name=item.document.contact_name,
+            outstanding_zar=item.document.outstanding_zar,
+            confidence=item.confidence,
+            reason=item.reason,
+            auto_match=auto_match,
+            currency=item.document.currency,
+            outstanding_foreign=item.document.outstanding_foreign,
+            fx_to_zar=item.document.fx_to_zar,
+        )
+
+    @staticmethod
+    def _rank_documents(
+        line: BankImportLine, documents: list[OpenDocument], limit: Optional[int] = 5
+    ) -> list[RankedMatch]:
         return rank_documents(
             amount_zar=line.amount_zar,
             transaction_date=line.transaction_date,
             description=line.description,
             reference=line.reference,
             documents=documents,
+            limit=limit,
         )
 
     async def open_documents(self) -> list[OpenDocument]:

@@ -2078,7 +2078,7 @@ export function matchBankLine(
 export function matchBankDocument(
   importId: string,
   lineId: string,
-  target: { invoice_id: string } | { bill_id: string },
+  target: ({ invoice_id: string } | { bill_id: string }) & { difference_account_id?: string },
 ): Promise<BankImportLine> {
   return apiFetch<BankImportLine>(`/bank-imports/${importId}/lines/${lineId}/match-document`, {
     method: "POST",
@@ -2166,6 +2166,17 @@ export function recodeLine(
   return apiFetch<BankImportLine>(`/bank-imports/${importId}/lines/${lineId}/recode`, {
     method: "POST",
     body: JSON.stringify({ account_id: accountId }),
+  });
+}
+
+export function createBankLineJournal(
+  importId: string,
+  lineId: string,
+  body: { account_id: string; memo: string },
+): Promise<BankImportLine> {
+  return apiFetch<BankImportLine>(`/bank-imports/${importId}/lines/${lineId}/journal`, {
+    method: "POST",
+    body: JSON.stringify(body),
   });
 }
 

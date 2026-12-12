@@ -1,7 +1,10 @@
 import { expect, it } from "vitest";
 
 import type { BankImportLine } from "@/lib/api";
-import { bankCodingAccounts, bankLineValue, lineStatusKind, unmatchDescription, unmatchedQueueStatus } from "./bank-lines";
+import {
+  bankCodingAccounts, bankLineValue, documentMatchPlan, lineStatusKind, offersSplit, splitLeftToAllocate, unmatchDescription,
+  unmatchedQueueStatus,
+} from "./bank-lines";
 
 const line = (patch: Partial<BankImportLine>) => ({
   id: "l", import_id: "i", transaction_date: "2026-12-01", description: "Deposit", reference: null, amount_zar: "100.00",
@@ -75,4 +78,20 @@ it("says what Unmatch voids and what it keeps", () => {
   expect(unmatchDescription(line({ matched_journal_id: "j", matched_journal_number: "JE-0003", match_created: true }))).toBe(
     "JE-0003, posted from this bank line, is voided. The line goes back to the unmatched queue.",
   );
+});
+
+it("plans a document match when the amounts differ", () => {
+  const doc = (outstanding_zar: string, currency = "ZAR") => ({ outstanding_zar, currency });
+  expect(documentMatchPlan(line({ amount_zar: "1150.00" }), doc("1150.00"))).toEqual({ kind: "exact" });
+  expect(documentMatchPlan(line({ amount_zar: "1145.00" }), doc("1150.00"))).toEqual({ kind: "part", remaining: "5.00" });
+  expect(documentMatchPlan(line({ amount_zar: "-1005.00" }), doc("1000.00"))).toEqual({ kind: "over", difference: "5.00" });
+  expect(documentMatchPlan(line({ amount_zar: "-1850.00" }), doc("1800.00", "USD"))).toEqual({ kind: "foreign" });
+  expect(splitLeftToAllocate(line({ amount_zar: "1725.00" }), ["1150.00", "", "100.10"])).toBe("474.90");
+});
+
+it("offers Split only when the line is more than a suggested document owes", () => {
+  const suggestion = (outstanding_zar: string) => ({ outstanding_zar }) as BankImportLine["document_suggestions"][number];
+  expect(offersSplit(line({ amount_zar: "1725.00", document_suggestions: [suggestion("1150.00"), suggestion("575.00")] }))).toBe(true);
+  expect(offersSplit(line({ amount_zar: "-700.00", document_suggestions: [suggestion("1150.00"), suggestion("900.00")] }))).toBe(false);
+  expect(offersSplit(line({ amount_zar: "1725.00", document_suggestions: [suggestion("1150.00")] }))).toBe(false);
 });

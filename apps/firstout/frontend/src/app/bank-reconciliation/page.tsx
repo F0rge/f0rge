@@ -8,6 +8,7 @@ import { PageLoading } from "@/components/page-loading";
 import { createWorkspaceTable, type WorkspaceField } from "@/components/record-workspace";
 import {
   Button,
+  Checkbox,
   FileUploaderDropContainer,
   FileUploaderItem,
   InlineNotification,
@@ -33,6 +34,7 @@ import {
   listUnmatchedCounts,
   listUnmatchedLines,
   confirmAutoMatch,
+  createBankLineJournal,
   matchBankDocument,
   matchBankLine,
   previewAutoMatch,
@@ -58,10 +60,13 @@ import { useAuth } from "@/lib/auth";
 import {
   bankCodingAccounts,
   bankLineValue,
+  documentMatchPlan,
   exactDocumentSuggestion,
+  offersSplit,
   isLineMatched,
   lineStatus,
   lineSuggestion,
+  splitLeftToAllocate,
   STATUS_KINDS,
   unmatchDescription,
   unmatchedQueueStatus,
@@ -81,6 +86,7 @@ function LineActions({
   onMatchDocument,
   onSplit,
   onApply,
+  onCreateJournal,
   onRecode,
   onUnmatch,
   onToggleExclusion,
@@ -93,6 +99,7 @@ function LineActions({
   onMatchDocument: (launcher: HTMLElement) => void;
   onSplit: () => void;
   onApply: () => void;
+  onCreateJournal: () => void;
   onRecode: () => void;
   onUnmatch: (launcher: HTMLElement) => void;
   onToggleExclusion: (launcher: HTMLElement) => void;
@@ -116,7 +123,7 @@ function LineActions({
           {matchingDocument ? "Matching…" : `Match to ${suggestion.document_number}`}
         </Button>
       ) : null}
-      {unmatched && (line.document_suggestions?.length ?? 0) > 1 ? (
+      {unmatched && offersSplit(line) ? (
         <Button kind="tertiary" size="sm" onClick={onSplit}>
           Split
         </Button>
@@ -129,6 +136,11 @@ function LineActions({
       {unmatched && !paymentNumber ? (
         <Button kind="ghost" size="sm" onClick={onMatch}>
           Match
+        </Button>
+      ) : null}
+      {unmatched ? (
+        <Button kind="ghost" size="sm" title="Post this line to one account, for a fee or interest" onClick={onCreateJournal}>
+          Create journal
         </Button>
       ) : null}
       {line.matched_journal_id && !line.matched_payment_id ? (
@@ -164,6 +176,7 @@ interface LineActionsContext {
   onMatchDocument: (launcher: HTMLElement, line: BankImportLine) => void;
   onSplit: (line: BankImportLine) => void;
   onApply: (line: BankImportLine) => void;
+  onCreateJournal: (line: BankImportLine) => void;
   onRecode: (line: BankImportLine) => void;
   onUnmatch: (launcher: HTMLElement, line: BankImportLine) => void;
   onToggleExclusion: (launcher: HTMLElement, line: BankImportLine) => void;
@@ -196,6 +209,7 @@ function renderLineActions(line: BankImportLine, context: LineActionsContext) {
       onMatchDocument={(launcher) => context.onMatchDocument(launcher, line)}
       onSplit={() => context.onSplit(line)}
       onApply={() => context.onApply(line)}
+      onCreateJournal={() => context.onCreateJournal(line)}
       onRecode={() => context.onRecode(line)}
       onUnmatch={(launcher) => context.onUnmatch(launcher, line)}
       changingExclusion={context.changingExclusionId === line.id}
@@ -284,6 +298,13 @@ export default function BankReconciliationPage() {
   const [candidateError, setCandidateError] = useState<string | null>(null);
   const [matchPaymentId, setMatchPaymentId] = useState("");
   const [matchJournalId, setMatchJournalId] = useState("");
+  const [matchDocumentId, setMatchDocumentId] = useState("");
+  const [settleInFull, setSettleInFull] = useState(false);
+  const [differenceAccountId, setDifferenceAccountId] = useState("");
+  const [journalLine, setJournalLine] = useState<BankImportLine | null>(null);
+  const [journalAccountId, setJournalAccountId] = useState("");
+  const [journalMemo, setJournalMemo] = useState("");
+  const [postingJournal, setPostingJournal] = useState(false);
   const [matching, setMatching] = useState(false);
   const [matchingDocumentIds, setMatchingDocumentIds] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -466,6 +487,10 @@ export default function BankReconciliationPage() {
           (payment) => payment.id === matchLine.suggested_payment_id,
         );
         setMatchPaymentId(suggestion?.id ?? "");
+        const top = matchLine.document_suggestions?.[0];
+        if (!suggestion && top && candidates.documents?.some((document) => document.document_id === top.document_id)) {
+          setMatchDocumentId(top.document_id);
+        }
       })
       .catch((err: unknown) => {
         if (!controller.signal.aborted) {
@@ -734,20 +759,28 @@ export default function BankReconciliationPage() {
   }
 
   async function handleMatch() {
-    const hasPayment = Boolean(matchPaymentId);
-    const hasJournal = Boolean(matchJournalId);
-    if (!matchLine || hasPayment === hasJournal) {
+    if (!matchLine || !canMatch) {
       return;
     }
     setMatching(true);
     setError(null);
     try {
-      await matchBankLine(
-        matchLine.import_id,
-        matchLine.id,
-        hasPayment ? { payment_id: matchPaymentId } : { journal_id: matchJournalId },
-      );
-      setSuccess(hasPayment ? "Payment matched and reconciled." : "Journal matched.");
+      if (matchDocument) {
+        const target = matchDocument.kind === "invoice"
+          ? { invoice_id: matchDocument.document_id }
+          : { bill_id: matchDocument.document_id };
+        await matchBankDocument(matchLine.import_id, matchLine.id, needsDifferenceAccount
+          ? { ...target, difference_account_id: differenceAccountId }
+          : target);
+        setSuccess(`Matched to ${matchDocument.document_number}.`);
+      } else {
+        await matchBankLine(
+          matchLine.import_id,
+          matchLine.id,
+          matchPaymentId ? { payment_id: matchPaymentId } : { journal_id: matchJournalId },
+        );
+        setSuccess(matchPaymentId ? "Payment matched and reconciled." : "Journal matched.");
+      }
       setMatchLine(null);
       await refreshAfterMutation(matchLine.import_id);
     } catch (err) {
@@ -763,7 +796,36 @@ export default function BankReconciliationPage() {
     setCandidateError(null);
     setMatchPaymentId("");
     setMatchJournalId("");
+    setMatchDocumentId("");
+    setSettleInFull(false);
+    setDifferenceAccountId("");
     setMatchLine(line);
+  }
+
+  function openJournalModal(line: BankImportLine) {
+    setError(null);
+    setJournalAccountId("");
+    setJournalMemo(line.description);
+    setJournalLine(line);
+  }
+
+  async function handleCreateJournal() {
+    if (!journalLine || !journalAccountId) return;
+    setPostingJournal(true);
+    setError(null);
+    try {
+      await createBankLineJournal(journalLine.import_id, journalLine.id, {
+        account_id: journalAccountId,
+        memo: journalMemo,
+      });
+      setSuccess("Journal posted and the line matched.");
+      setJournalLine(null);
+      await refreshAfterMutation(journalLine.import_id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not post the journal.");
+    } finally {
+      setPostingJournal(false);
+    }
   }
 
   async function openApplyModal(line: BankImportLine) {
@@ -835,7 +897,12 @@ export default function BankReconciliationPage() {
     }
   }
 
-  const canMatch = Boolean(matchPaymentId) !== Boolean(matchJournalId);
+  const matchDocument = matchCandidates?.documents?.find((document) => document.document_id === matchDocumentId) ?? null;
+  const matchPlan = matchLine && matchDocument ? documentMatchPlan(matchLine, matchDocument) : null;
+  const needsDifferenceAccount = matchPlan?.kind === "over" || (matchPlan?.kind === "part" && settleInFull);
+  const canMatch =
+    [matchPaymentId, matchJournalId, matchDocumentId].filter(Boolean).length === 1 &&
+    (!needsDifferenceAccount || Boolean(differenceAccountId));
 
   const lineActions: LineActionsContext = {
     canMutate,
@@ -845,6 +912,7 @@ export default function BankReconciliationPage() {
     onMatchDocument: confirmMatchDocument,
     onSplit: openSplitModal,
     onApply: (line) => void openApplyModal(line),
+    onCreateJournal: openJournalModal,
     onRecode: (line) => void openRecodeModal(line),
     onUnmatch: confirmUnmatch,
     onToggleExclusion: (launcher, line) => void handleToggleExclusion(launcher, line),
@@ -1126,6 +1194,44 @@ export default function BankReconciliationPage() {
       </Modal>
 
       <Modal
+        open={journalLine !== null}
+        modalHeading="Create journal"
+        primaryButtonText={postingJournal ? "Posting…" : "Post and match"}
+        secondaryButtonText="Cancel"
+        primaryButtonDisabled={!journalAccountId || postingJournal}
+        onRequestClose={() => {
+          if (!postingJournal) setJournalLine(null);
+        }}
+        onRequestSubmit={() => void handleCreateJournal()}
+      >
+        <Stack gap={4}>
+          <p className="cds--type-body-01">
+            {journalLine
+              ? `Posts ${formatZarAmount(journalLine.amount_zar)} on ${formatDate(journalLine.transaction_date)} against one account and matches the line. For a bank fee, interest or anything with no invoice or bill.`
+              : null}
+          </p>
+          <Select
+            id="journal-account-select"
+            labelText="Account"
+            value={journalAccountId}
+            onChange={(event) => setJournalAccountId(event.target.value)}
+          >
+            <SelectItem value="" text="Select account" />
+            {recodeAccounts.map((account) => (
+              <SelectItem key={account.id} value={account.id} text={accountLabel(account)} />
+            ))}
+          </Select>
+          <TextInput
+            id="journal-memo"
+            labelText="Memo"
+            maxLength={512}
+            value={journalMemo}
+            onChange={(event) => setJournalMemo(event.target.value)}
+          />
+        </Stack>
+      </Modal>
+
+      <Modal
         open={matchLine !== null}
         modalHeading="Match line"
         primaryButtonText={matching ? "Matching…" : "Match"}
@@ -1145,8 +1251,9 @@ export default function BankReconciliationPage() {
           />
         ) : !matchCandidates ? (
           <PageLoading kind="status" label="Finding matches…" />
-        ) : matchCandidates.payments.length === 0 && matchCandidates.journals.length === 0 ? (
-          <p>No eligible payments or journals for this bank line.</p>
+        ) : matchCandidates.payments.length === 0 && matchCandidates.journals.length === 0 &&
+          (matchCandidates.documents?.length ?? 0) === 0 ? (
+          <p>No payments, journals or open documents for this bank line. Use Create journal for a fee or interest.</p>
         ) : (
           <Stack gap={4}>
             <Select
@@ -1157,7 +1264,10 @@ export default function BankReconciliationPage() {
               onChange={(event) => {
                 const value = event.target.value;
                 setMatchPaymentId(value);
-                if (value) setMatchJournalId("");
+                if (value) {
+                  setMatchJournalId("");
+                  setMatchDocumentId("");
+                }
               }}
             >
               <SelectItem
@@ -1180,7 +1290,10 @@ export default function BankReconciliationPage() {
               onChange={(event) => {
                 const value = event.target.value;
                 setMatchJournalId(value);
-                if (value) setMatchPaymentId("");
+                if (value) {
+                  setMatchPaymentId("");
+                  setMatchDocumentId("");
+                }
               }}
             >
               <SelectItem
@@ -1195,6 +1308,74 @@ export default function BankReconciliationPage() {
                 />
               ))}
             </Select>
+            <Select
+              id="document-select"
+              labelText={matchLine && Number(matchLine.amount_zar) < 0 ? "Bill" : "Invoice"}
+              helperText="Records a payment against the document and reconciles this line."
+              value={matchDocumentId}
+              disabled={matching || (matchCandidates.documents?.length ?? 0) === 0}
+              onChange={(event) => {
+                const value = event.target.value;
+                setMatchDocumentId(value);
+                setSettleInFull(false);
+                setDifferenceAccountId("");
+                if (value) {
+                  setMatchPaymentId("");
+                  setMatchJournalId("");
+                }
+              }}
+            >
+              <SelectItem
+                value=""
+                text={matchCandidates.documents?.length ? "Select document" : "No open documents"}
+              />
+              {(matchCandidates.documents ?? []).map((document) => (
+                <SelectItem
+                  key={document.document_id}
+                  value={document.document_id}
+                  text={`${document.document_number} · ${document.contact_name} · owing ${formatZarAmount(document.outstanding_zar)}`}
+                />
+              ))}
+            </Select>
+            {matchLine && matchDocument && matchPlan ? (
+              <Stack gap={3}>
+                {matchPlan.kind === "exact" ? (
+                  <p className="cds--helper-text">Settles {matchDocument.document_number} in full.</p>
+                ) : matchPlan.kind === "part" ? (
+                  <>
+                    <p className="cds--helper-text">
+                      Part-payment of {formatZarAmount(matchLine.amount_zar.replace(/^-/, ""))}.{" "}
+                      {formatZarAmount(matchPlan.remaining)} stays owing on {matchDocument.document_number}.
+                    </p>
+                    <Checkbox
+                      id="settle-in-full"
+                      labelText={`Settle ${matchDocument.document_number} in full and post the ${formatZarAmount(matchPlan.remaining)} difference to an account`}
+                      checked={settleInFull}
+                      onChange={(_, { checked }) => setSettleInFull(checked)}
+                    />
+                  </>
+                ) : matchPlan.kind === "over" ? (
+                  <p className="cds--helper-text">
+                    The bank line is {formatZarAmount(matchPlan.difference)} more than {matchDocument.document_number} owes.
+                    Post the difference to an account, or use Split to pay several documents.
+                  </p>
+                ) : null}
+                {needsDifferenceAccount ? (
+                  <Select
+                    id="difference-account-select"
+                    labelText="Difference account"
+                    helperText="For example bank charges. Posted in the same entry as the payment."
+                    value={differenceAccountId}
+                    onChange={(event) => setDifferenceAccountId(event.target.value)}
+                  >
+                    <SelectItem value="" text="Select account" />
+                    {recodeAccounts.map((account) => (
+                      <SelectItem key={account.id} value={account.id} text={accountLabel(account)} />
+                    ))}
+                  </Select>
+                ) : null}
+              </Stack>
+            ) : null}
           </Stack>
         )}
       </Modal>
@@ -1211,6 +1392,9 @@ export default function BankReconciliationPage() {
         <Stack gap={4}>
           <p className="cds--helper-text">
             Amounts must add up to the bank line. Leave a document blank to leave it out.
+            {splitLineRow
+              ? ` Left to allocate: ${formatZarAmount(splitLeftToAllocate(splitLineRow, Object.values(splitAmounts)))}.`
+              : ""}
           </p>
           {(splitLineRow?.document_suggestions ?? []).map((suggestion) => (
             <TextInput

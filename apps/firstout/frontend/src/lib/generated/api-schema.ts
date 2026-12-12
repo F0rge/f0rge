@@ -4110,6 +4110,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bank-imports/{import_id}/lines/{line_id}/journal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Bank Line Journal */
+        post: operations["create_bank_line_journal_api_v1_bank_imports__import_id__lines__line_id__journal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bank-imports/{import_id}/lines/{line_id}/recode": {
         parameters: {
             query?: never;
@@ -5781,6 +5798,15 @@ export interface components {
              * @default false
              */
             auto_match: boolean;
+            /**
+             * Currency
+             * @default ZAR
+             */
+            currency: string;
+            /** Outstanding Foreign */
+            outstanding_foreign: string | null;
+            /** Fx To Zar */
+            fx_to_zar: string | null;
         };
         /** BankImportLineResponse */
         BankImportLineResponse: {
@@ -5952,6 +5978,16 @@ export interface components {
             /** Excluded */
             excluded: boolean;
         };
+        /** BankLineJournalRequest */
+        BankLineJournalRequest: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Memo */
+            memo?: string | null;
+        };
         /** BankMatchCandidate */
         BankMatchCandidate: {
             /**
@@ -5977,6 +6013,8 @@ export interface components {
             payments: components["schemas"]["BankMatchCandidate"][];
             /** Journals */
             journals: components["schemas"]["BankMatchCandidate"][];
+            /** Documents */
+            documents: components["schemas"]["BankDocumentSuggestion"][];
         };
         /** BankMatchDocumentRequest */
         BankMatchDocumentRequest: {
@@ -5984,6 +6022,8 @@ export interface components {
             invoice_id?: string | null;
             /** Bill Id */
             bill_id?: string | null;
+            /** Difference Account Id */
+            difference_account_id?: string | null;
         };
         /** BankRecodeRequest */
         BankRecodeRequest: {
@@ -25214,6 +25254,42 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["BankApplyRuleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankImportLineResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_bank_line_journal_api_v1_bank_imports__import_id__lines__line_id__journal_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BankLineJournalRequest"];
             };
         };
         responses: {

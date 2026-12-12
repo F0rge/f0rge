@@ -51,6 +51,7 @@ def rank_documents(
     description: str,
     reference: str | None,
     documents: list[OpenDocument],
+    limit: int | None = 5,
 ) -> list[RankedMatch]:
     bank_abs = cents(abs(amount_zar))
     if bank_abs <= 0:
@@ -64,15 +65,20 @@ def rank_documents(
         if not money_in and document.kind != "bill":
             continue
         outstanding = cents(document.outstanding_zar)
-        if outstanding <= 0 or bank_abs > outstanding:
+        if outstanding <= 0:
             continue
-        if document.currency.upper() != "ZAR" and bank_abs != outstanding:
-            continue
+        # Any open document can be chosen: the exact amount ranks first and is the only
+        # automatic match; a part-payment, a split or a difference is the user's call.
         exact = bank_abs == outstanding
-        score = 60 if exact else 35
-        reasons = [
-            "exact outstanding balance" if exact else "part of the outstanding balance",
-        ]
+        if exact:
+            score, amount_reason = 60, "exact outstanding balance"
+        elif document.currency.upper() != "ZAR":
+            score, amount_reason = 35, "foreign bill paid at the statement's rate"
+        elif bank_abs < outstanding:
+            score, amount_reason = 35, "part of the outstanding balance"
+        else:
+            score, amount_reason = 25, "less than the bank line"
+        reasons = [amount_reason]
         number = document.number.strip()
         number_hit = has_document_number(haystack, number)
         if number_hit:
@@ -106,7 +112,7 @@ def rank_documents(
             item.document.number,
         )
     )
-    return ranked[:5]
+    return ranked[:limit]
 
 
 def unique_auto_match(ranked: list[RankedMatch]) -> RankedMatch | None:
