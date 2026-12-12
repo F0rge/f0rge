@@ -24,7 +24,8 @@ const memberTitle = (member: StaffMember) => member.display_name || member.email
 
 const MembersTable = createWorkspaceTable<StaffMember, MembersContext>({
   id: "members",
-  title: "Team members",
+  // The page heading already says "Team members".
+  title: "Members",
   plural: "members",
   singular: "member",
   source: { kind: "server", resource: "users" },
@@ -117,22 +118,21 @@ export function StaffMembers({
         }}
         refreshKey={refreshKey}
         selection={{
+          // Access changes in bulk need the server's signing key and one direction (not All).
+          enabled: ({ query, bulkAvailable }) => bulkAvailable && query.lifecycle !== "all",
           // Owners stay protected from non-owners, and nobody disables their own access here.
           isSelectable: (item) => item.id !== user.id && mayManage(item),
-          renderActions: ({ count, selection, query, bulkAvailable }) =>
-            !bulkAvailable ? <span>Bulk actions unavailable. Contact your administrator.</span>
-              : query.lifecycle === "all" ? <span>Choose Active or Disabled to change access.</span>
-                : (
-                  <Button
-                    size="sm" kind="ghost"
-                    onClick={() => setOperation({
-                      action: query.lifecycle === "archived" ? "enable" : "disable",
-                      label: query.lifecycle === "archived" ? "Enable access to" : "Disable access to",
-                      count,
-                      selection,
-                    })}
-                  >{query.lifecycle === "archived" ? "Enable access" : "Disable access"}</Button>
-                ),
+          renderActions: ({ count, selection, query }) => (
+            <Button
+              size="sm" kind="ghost"
+              onClick={() => setOperation({
+                action: query.lifecycle === "archived" ? "enable" : "disable",
+                label: query.lifecycle === "archived" ? "Enable access to" : "Disable access to",
+                count,
+                selection,
+              })}
+            >{query.lifecycle === "archived" ? "Enable access" : "Disable access"}</Button>
+          ),
         }}
       />
       {member && (

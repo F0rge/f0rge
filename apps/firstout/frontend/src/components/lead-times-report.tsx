@@ -39,7 +39,7 @@ const DAY_FIELDS: WorkspaceField[] = [
   { key: "n", label: "n", type: "number" },
   { key: "median_days", label: "Median PO→receive", type: "number" },
   { key: "median_last_3_days", label: "Last 3", type: "number" },
-  { key: "weak", label: "Weak sample (n < 3)", type: "boolean", quick: true },
+  { key: "weak", label: "Weak sample (n < 3)", type: "boolean", quick: true, allLabel: "Any sample size" },
   { key: "median_water_days", label: "Water median", type: "number", nullable: true },
   { key: "p90_days", label: "P90", type: "number", nullable: true },
 ];

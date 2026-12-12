@@ -57,7 +57,8 @@ function agedTable(id: string, title: string, plural: string, singular: string, 
       { key: "contact_name", label: "Contact", sortable: true, render: (row) => row.contact_name },
       { key: "issue_date", label: "Issue date", sortable: true, render: (row) => formatDate(row.issue_date) },
       { key: "days_outstanding", label: "Days", numeric: true, sortable: true, render: (row) => row.days_outstanding },
-      { key: "bucket", label: "Bucket", sortable: true, render: (row) => AGED_BUCKET_LABELS[row.bucket] ?? row.bucket },
+      // Not sortable: slugs sort as text (90+ before current); Days sorts in bucket order.
+      { key: "bucket", label: "Bucket", render: (row) => AGED_BUCKET_LABELS[row.bucket] ?? row.bucket },
       { key: "balance_zar", label: "Balance", numeric: true, sortable: true, render: (row) => formatBalance(row.balance_zar) },
     ],
   });
@@ -132,7 +133,8 @@ export const AgedStockTable = createWorkspaceTable<AgedStockLine, AgedStockRepor
     { key: "on_hand", label: "On hand", numeric: true, sortable: true, render: (row) => row.on_hand },
     { key: "days", label: "Days", numeric: true, sortable: true, render: (row) => row.days },
     {
-      key: "bucket", label: "Bucket", sortable: true,
+      // Not sortable: slugs sort as text (0-90, 180+, 91-180); Days sorts in bucket order.
+      key: "bucket", label: "Bucket",
       render: (row, report) => report?.buckets.find((bucket) => bucket.bucket === row.bucket)?.label ?? row.bucket,
     },
     { key: "value_zar", label: "Value", numeric: true, sortable: true, render: (row) => formatZarAmount(row.value_zar) },

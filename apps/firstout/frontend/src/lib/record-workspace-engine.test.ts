@@ -40,6 +40,21 @@ describe("applyWorkspaceQuery: the API's filter_rows in the browser", () => {
     expect(ids(rows, { q: "100" })).toEqual([]);
   });
 
+  it("never matches free text on id fields, which stay filterable and sortable", () => {
+    const fields = [...FIELDS, { key: "id", type: "text" }, { key: "supplier_id", type: "enum" }];
+    const people = [
+      { id: "abc-1", name: "Oak", supplier_id: "sup-9" },
+      { id: "abc-2", name: "Ash", supplier_id: "sup-8" },
+    ];
+    const run = (patch: Partial<WorkspaceQuery>) =>
+      applyWorkspaceQuery(people, fields, query(patch), (row) => row.id).items.map((row) => row.id);
+    expect(run({ q: "abc" })).toEqual([]);
+    expect(run({ q: "sup-9" })).toEqual([]);
+    expect(run({ q: "oak" })).toEqual(["abc-1"]);
+    expect(run(where({ field: "supplier_id", operator: "eq", value: "sup-9" }))).toEqual(["abc-1"]);
+    expect(run({ sort: { field: "supplier_id", direction: "asc" } })).toEqual(["abc-2", "abc-1"]);
+  });
+
   it("matches enums case-folded and contains on text", () => {
     expect(ids(rows, where({ field: "status", operator: "eq", value: "open" }))).toEqual(["c", "b"]);
     expect(ids(rows, where({ field: "name", operator: "contains", value: "TAB" }))).toEqual(["a"]);

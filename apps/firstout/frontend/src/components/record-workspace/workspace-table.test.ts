@@ -146,6 +146,22 @@ describe("createWorkspaceTable options", () => {
     expect(html).toMatch(/data-record-id="L-1" class="[^"]*openable/);
   });
 
+  it("opens only the rows canOpenRow allows: no button, no row click on the others", () => {
+    const html = render(LinesTable, { ...props, onRowOpen: () => {}, canOpenRow: (row: Line) => row.supplier !== null });
+    expect(html).toMatch(/class="[^"]*rowOpen[^"]*">L-1<\/button>/);
+    expect(html).not.toMatch(/rowOpen[^"]*">L-2</);
+    expect(html).toMatch(/data-record-id="L-1" class="[^"]*openable/);
+    expect(html).not.toMatch(/data-record-id="L-2" class=/);
+  });
+
+  it("drops the checkbox column when selection.enabled says so for this query", () => {
+    const selection = (enabled: boolean) => ({ enabled: () => enabled, renderActions: () => "Raise POs" });
+    expect(render(LinesTable, { ...props, selection: selection(true) })).toContain('id="lines-select-page"');
+    const off = render(LinesTable, { ...props, selection: selection(false) });
+    expect(off).not.toContain("lines-select-");
+    expect(off).not.toContain("Raise POs");
+  });
+
   it("highlights the active row without making rows open", () => {
     const html = render(LinesTable, { ...props, activeId: "L-3" });
     expect(html).toMatch(/data-record-id="L-3" class="[^"]*active/);

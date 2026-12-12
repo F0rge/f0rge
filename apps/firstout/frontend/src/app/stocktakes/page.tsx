@@ -3,20 +3,7 @@
 import { formatDateTime } from "@/lib/dates";
 import { isAccessDenied } from "@/lib/query-client";
 import { PageLoading } from "@/components/page-loading";
-import {
-  Button,
-  InlineNotification,
-  Select,
-  SelectItem,
-  Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@carbon/react";
+import { Button, InlineNotification, Select, SelectItem, Stack } from "@carbon/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -36,8 +23,45 @@ import {
 import { useAuth } from "@/lib/auth";
 import { referenceQueries } from "@/lib/queries";
 import { useCategories } from "@/components/catalogue-lists/hooks";
+import { createWorkspaceTable, type WorkspaceField } from "@/components/record-workspace";
+import { rowOptions } from "@/lib/record-workspace";
 
 import { StocktakeSession } from "./stocktake-session";
+
+/** Completed and cancelled stocktakes. Context: the same rows, for the location options. */
+const HistoryTable = createWorkspaceTable<StocktakeSummary, readonly StocktakeSummary[]>({
+  // The count table on this page uses `count.`.
+  id: "stocktake-history",
+  title: "History",
+  plural: "stocktakes",
+  singular: "stocktake",
+  source: { kind: "rows" },
+  defaultSort: "-started_at",
+  getRowId: (entry) => entry.id,
+  getRowLabel: (entry) => `${entry.location_name} ${formatDateTime(entry.started_at)}`,
+  searchPlaceholder: "Search by location or category",
+  empty: { title: "No stocktakes", description: "No completed or cancelled stocktakes yet." },
+  fields: (rows): WorkspaceField[] => [
+    {
+      key: "location_name", label: "Location", type: "enum", quick: true, allLabel: "All locations",
+      options: rowOptions(rows, (entry) => entry.location_name),
+    },
+    { key: "category", label: "Category", type: "text", nullable: true },
+    {
+      key: "status", label: "Status", type: "enum", quick: true, allLabel: "All statuses",
+      options: (["completed", "cancelled"] as const).map((value) => ({ value, label: STOCKTAKE_STATUS_LABELS[value] })),
+    },
+    { key: "started_at", label: "Started", type: "date" },
+    { key: "completed_at", label: "Completed", type: "date", nullable: true },
+  ],
+  columns: [
+    { key: "location_name", label: "Location", sortable: true, render: (entry) => entry.location_name },
+    { key: "category", label: "Category", sortable: true, render: (entry) => entry.category ?? "All" },
+    { key: "status", label: "Status", sortable: true, render: (entry) => STOCKTAKE_STATUS_LABELS[entry.status] },
+    { key: "started_at", label: "Started", sortable: true, render: (entry) => formatDateTime(entry.started_at) },
+    { key: "completed_at", label: "Completed", sortable: true, render: (entry) => formatDateTime(entry.completed_at) },
+  ],
+});
 
 export default function StocktakesPage() {
   const { user, refreshUser } = useAuth();
@@ -94,10 +118,9 @@ export default function StocktakesPage() {
   }, [signedIn, load]);
 
   const inProgress = stocktakes.filter((entry) => entry.status === "in_progress");
-  const history = stocktakes
-    .filter((entry) => entry.status !== "in_progress")
-    .slice()
-    .sort((a, b) => b.started_at.localeCompare(a.started_at));
+  const history = stocktakes.filter((entry) => entry.status !== "in_progress");
+  // The last load failed (not a failed start): the history table shows the error, not "No stocktakes".
+  const loadError = !loading && !current && error ? new Error(error) : null;
 
   async function handleStart() {
     if (!current || !canMutate || !locationId) {
@@ -160,12 +183,6 @@ export default function StocktakesPage() {
           {canMutate ? (
             <PageLoading kind="form" label="Loading count options…" fields={["Location", "Category"]} />
           ) : null}
-          <PageLoading
-            label="Loading stocktakes…"
-            title="History"
-            description="Completed and cancelled stocktakes"
-            columns={["Location", "Category", "Status", "Started", "Completed"]}
-          />
         </Stack>
       ) : active ? (
         <StocktakeSession
@@ -261,41 +278,14 @@ export default function StocktakesPage() {
         </Stack>
       )}
 
-      {!loading && !active && history.length === 0 ? (
-        <InlineNotification
-          kind="info"
-          title="No stocktakes"
-          subtitle="No completed or cancelled stocktakes yet."
-          hideCloseButton
-          lowContrast
+      {!active || history.length > 0 ? (
+        <HistoryTable
+          context={history}
+          rows={loading || loadError ? undefined : history}
+          loading={loading}
+          error={loadError}
+          onRetry={() => void load()}
         />
-      ) : null}
-
-      {!loading && history.length > 0 ? (
-        <TableContainer title="History" description="Completed and cancelled stocktakes">
-          <Table>
-            <TableHead>
-              <TableRow>
-                <TableHeader>Location</TableHeader>
-                <TableHeader>Category</TableHeader>
-                <TableHeader>Status</TableHeader>
-                <TableHeader>Started</TableHeader>
-                <TableHeader>Completed</TableHeader>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {history.map((entry) => (
-                <TableRow key={entry.id}>
-                  <TableCell>{entry.location_name}</TableCell>
-                  <TableCell>{entry.category ?? "All"}</TableCell>
-                  <TableCell>{STOCKTAKE_STATUS_LABELS[entry.status]}</TableCell>
-                  <TableCell>{formatDateTime(entry.started_at)}</TableCell>
-                  <TableCell>{formatDateTime(entry.completed_at)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </TableContainer>
       ) : null}
     </Stack>
   );

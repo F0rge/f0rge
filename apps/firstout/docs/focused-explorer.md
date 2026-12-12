@@ -1,6 +1,6 @@
 # Focused explorer
 
-> **Updated, 12 December 2026.** Since 12 December 2026 every Firstout data table, inside `RecordWorkspace` or not, comes from `createWorkspaceTable` and the same grid: see [Data tables](#data-tables) and [ADR 0008](adr/0008-data-tables-come-from-one-factory.md). More routes now use `RecordWorkspace` than the nine listed below: Catalogue, Bills, Invoices, Payments and Quotes as well, since 28 November 2026 Stock on hand (`/stock`), and since 30 November 2026 the Warehouse pages (Receive, Transit, Transfers, Picks and Deliveries, on the read-only `transfers`, `picks`, `deliveries` and `inbound-orders` resources; their stock-moving actions stay in the details pane), twenty route components in all. The catalogue and Stock on hand use a newer mode with no details pane: the table is full width and opening a row docks the SKU panel instead (`openRecord` in `record-workspace/types.ts`; see [`sku-flow.md`](sku-flow.md)). The rest of this page records the original nine-directory rollout.
+> **Updated, 12 December 2026.** Since 12 December 2026 every Firstout data table comes from `createWorkspaceTable` or `RecordWorkspace`, both drawn by `WorkspaceGrid`: see [Data tables](#data-tables) and [ADR 0008](adr/0008-data-tables-come-from-one-factory.md). More routes now use `RecordWorkspace` than the nine listed below: Catalogue, Bills, Invoices, Payments and Quotes as well, since 28 November 2026 Stock on hand (`/stock`), and since 30 November 2026 the Warehouse pages (Receive, Transit, Transfers, Picks and Deliveries, on the read-only `transfers`, `picks`, `deliveries` and `inbound-orders` resources; their stock-moving actions stay in the details pane), twenty route components in all. The catalogue and Stock on hand use a newer mode with no details pane: the table is full width and opening a row docks the SKU panel instead (`openRecord` in `record-workspace/types.ts`; see [`sku-flow.md`](sku-flow.md)). The rest of this page records the original nine-directory rollout.
 
 Nine Firstout directories use one app-local `RecordWorkspace`: Customers,
 Suppliers, Price lists, Locations, Users, Roles, Chart of accounts, Repeating
@@ -222,8 +222,16 @@ record until it is true.
 heading row), `summary` (above the filters, e.g. KPI tiles), `selection`
 (`isSelectable`, `renderActions` receiving ids, rows, the
 `WorkspaceSelection` for `WorkspaceBulkDialog`, `bulkAvailable` and `clear`),
-`activeId`, `onRowOpen(row, pageRows)` with `rowOpensDialog`, and
-`onPageItems` (the current page, whenever it changes).
+`selection.enabled({ query, bulkAvailable })` hides the checkboxes and batch
+bar when it returns false; `activeId`, `onRowOpen(row, pageRows)` with
+`rowOpensDialog` and `canOpenRow(row)`; and `onPageItems` (the current page,
+whenever it changes, and `[]` once the list settles empty or failed; never
+during the first load).
+
+**Search.** Free-text search covers the text and enum fields except ids: a
+field named `id` or ending in `_id` stays filterable and sortable but is never
+searched, on the API and in the browser alike. On report resources, rows that
+tie on the sort keep the endpoint's own order.
 
 **URL.** A table's query keys sit under its prefix, the `id` unless
 `urlPrefix` says otherwise: `?orders.q=`, `orders.filters`, `orders.sort`,

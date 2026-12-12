@@ -381,7 +381,7 @@ function compare(a: Scalar, b: Scalar): number {
 }
 /**
  * The API's `filter_rows` for rows already in the browser, then one page of them: case-folded
- * search over text fields, typed ALL/ANY conditions, and a stable sort (ties by id, nulls last
+ * search over text fields other than ids (`id`, `*_id`), typed ALL/ANY conditions, and a stable sort (ties by id, nulls last
  * ascending and first descending). `getValue` reads a field from a row; by default `row[field]`.
  * Throws the API's validation message for an unknown field or a bad value.
  */
@@ -395,7 +395,10 @@ export function applyWorkspaceQuery<T>(
   const kinds = new Map(fields.map((field) => [field.key, field.type]));
   validate(query, kinds);
   const q = query.q.trim().toLowerCase();
-  const textFields = fields.filter((field) => TEXT_KINDS.includes(field.type)).map((field) => field.key);
+  // Ids (`id`, `*_id`) stay filterable and sortable but never match free text, as on the API.
+  const textFields = fields
+    .filter((field) => TEXT_KINDS.includes(field.type) && field.key !== "id" && !field.key.endsWith("_id"))
+    .map((field) => field.key);
   const matching = rows.filter((row) => {
     if (q && !textFields.some((field) => {
       const value = getValue(row, field);

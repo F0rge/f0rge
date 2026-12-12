@@ -57,6 +57,8 @@ export interface WorkspaceGridProps<T> {
    * not. Mouse only: the caller also gives keyboard users a button in the row.
    */
   onRowClick?: (row: T) => void;
+  /** Rows `onRowClick` applies to; every row by default. */
+  canOpenRow?: (row: T) => boolean;
   /** Shown when nothing matches before any search or filter (e.g. "Nothing to reorder"). */
   empty?: { title: string; description: string };
   scrollRef?: Ref<HTMLDivElement>;
@@ -117,6 +119,7 @@ export function WorkspaceGrid<T>({
   selection,
   activeId,
   onRowClick,
+  canOpenRow,
   empty,
   scrollRef,
 }: WorkspaceGridProps<T>) {
@@ -302,18 +305,19 @@ export function WorkspaceGrid<T>({
                 </tr>
               )) : items.map((item) => {
                 const rowId = getRowId(item);
+                const opens = onRowClick && (canOpenRow?.(item) ?? true);
                 return (
                   <tr
                     key={rowId}
                     data-record-id={rowId}
                     className={[
                       activeId === rowId && styles.active,
-                      onRowClick && styles.openable,
+                      opens && styles.openable,
                     ].filter(Boolean).join(" ") || undefined}
-                    onClick={onRowClick && ((event) => {
+                    onClick={opens ? (event) => {
                       if ((event.target as Element).closest(INTERACTIVE)) return;
-                      onRowClick(item);
-                    })}
+                      onRowClick?.(item);
+                    } : undefined}
                   >
                     {selection && (
                       <td className={styles.check}>

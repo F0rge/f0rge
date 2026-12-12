@@ -3,21 +3,7 @@
 import { formatDateTime } from "@/lib/dates";
 import { isAccessDenied } from "@/lib/query-client";
 import { PageLoading } from "@/components/page-loading";
-import {
-  Button,
-  InlineNotification,
-  Select,
-  SelectItem,
-  Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableHeader,
-  TableRow,
-  TextInput,
-} from "@carbon/react";
+import { Button, InlineNotification, Select, SelectItem, Stack, TextInput } from "@carbon/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
@@ -42,8 +28,10 @@ import {
   type Location,
   type SkuOption,
 } from "@/lib/api";
+import { createWorkspaceTable, type WorkspaceField } from "@/components/record-workspace";
 import { useAuth } from "@/lib/auth";
 import { referenceQueries } from "@/lib/queries";
+import { rowOptions } from "@/lib/record-workspace";
 import { PREFILL_SKU_PARAM } from "@/lib/sku-panel";
 
 import { AdjustmentDraft } from "./adjustment-draft";
@@ -57,9 +45,42 @@ function locationLabel(entry: AdjustmentSummary, locations: Location[]): string 
   return entry.location_name ?? locations.find((loc) => loc.id === entry.location_id)?.name ?? "—";
 }
 
-function historyDate(entry: AdjustmentSummary): string {
-  return entry.created_at;
-}
+/** Completed and cancelled adjustments. Context: the same rows, for the location options. */
+const HistoryTable = createWorkspaceTable<AdjustmentSummary, readonly AdjustmentSummary[]>({
+  id: "adjustment-history",
+  title: "History",
+  plural: "adjustments",
+  singular: "adjustment",
+  source: { kind: "rows" },
+  defaultSort: "-created_at",
+  getRowId: (entry) => entry.id,
+  getRowLabel: (entry) => `${entry.location_name} ${formatDateTime(entry.created_at)}`,
+  searchPlaceholder: "Search by location or notes",
+  empty: { title: "No adjustments", description: "No completed or cancelled adjustments yet." },
+  fields: (rows): WorkspaceField[] => [
+    {
+      key: "location_name", label: "Location", type: "enum", quick: true, allLabel: "All locations",
+      options: rowOptions(rows, (entry) => entry.location_name),
+    },
+    {
+      key: "reason", label: "Reason", type: "enum", quick: true, allLabel: "All reasons",
+      options: ADJUSTMENT_REASONS.map((value) => ({ value, label: ADJUSTMENT_REASON_LABELS[value] })),
+    },
+    {
+      key: "status", label: "Status", type: "enum", quick: true, allLabel: "All statuses",
+      options: (["completed", "cancelled"] as const).map((value) => ({ value, label: ADJUSTMENT_STATUS_LABELS[value] })),
+    },
+    { key: "notes", label: "Notes", type: "text", nullable: true },
+    { key: "created_at", label: "Date", type: "date" },
+  ],
+  columns: [
+    // The row's open button (onRowOpen) for completed adjustments: plain content only.
+    { key: "location_name", label: "Location", sortable: true, render: (entry) => entry.location_name },
+    { key: "reason", label: "Reason", sortable: true, render: (entry) => ADJUSTMENT_REASON_LABELS[entry.reason] },
+    { key: "status", label: "Status", sortable: true, render: (entry) => ADJUSTMENT_STATUS_LABELS[entry.status] },
+    { key: "created_at", label: "Date", sortable: true, render: (entry) => formatDateTime(entry.created_at) },
+  ],
+});
 
 export default function AdjustmentsPage() {
   return (
@@ -151,10 +172,9 @@ function AdjustmentsContent() {
     }
   }, [signedIn, load]);
 
-  const history = summaries
-    .filter((entry) => entry.status !== "draft")
-    .slice()
-    .sort((a, b) => (historyDate(b) ?? "").localeCompare(historyDate(a) ?? ""));
+  const history = summaries.filter((entry) => entry.status !== "draft");
+  // The last load failed (not a failed draft start): the history table shows the error.
+  const loadError = !loading && !current && error ? new Error(error) : null;
 
   async function handleStart() {
     if (!current || !canMutate || !locationId || !reason) {
@@ -241,12 +261,6 @@ function AdjustmentsContent() {
           {canMutate ? (
             <PageLoading kind="form" label="Loading adjustment options…" fields={["Location", "Reason", "Notes"]} />
           ) : null}
-          <PageLoading
-            label="Loading adjustments…"
-            title="History"
-            description="Completed and cancelled adjustments"
-            columns={["Location", "Reason", "Status", "Date"]}
-          />
         </Stack>
       ) : active ? (
         <AdjustmentDraft
@@ -339,46 +353,17 @@ function AdjustmentsContent() {
         </Stack>
       )}
 
-      {!loading && !active && !viewing && history.length === 0 ? (
-        <InlineNotification
-          kind="info"
-          title="No adjustments"
-          subtitle="No completed or cancelled adjustments yet."
-          hideCloseButton
-          lowContrast
+      {!(active || viewing) || history.length > 0 ? (
+        <HistoryTable
+          context={history}
+          rows={loading || loadError ? undefined : history}
+          loading={loading}
+          error={loadError}
+          onRetry={() => void load()}
+          // A completed adjustment opens read-only; none opens while a draft is in progress.
+          canOpenRow={(entry) => current && entry.status === "completed" && !active}
+          onRowOpen={(entry) => void handleOpenCompleted(entry)}
         />
-      ) : null}
-
-      {!loading && history.length > 0 ? (
-        <TableContainer title="History" description="Completed and cancelled adjustments">
-          <Table>
-            <TableHead>
-              <TableRow>
-                <TableHeader>Location</TableHeader>
-                <TableHeader>Reason</TableHeader>
-                <TableHeader>Status</TableHeader>
-                <TableHeader>Date</TableHeader>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {history.map((entry) => {
-                const clickable = current && entry.status === "completed" && !active;
-                return (
-                  <TableRow
-                    key={entry.id}
-                    onClick={clickable ? () => void handleOpenCompleted(entry) : undefined}
-                    style={clickable ? { cursor: "pointer" } : undefined}
-                  >
-                    <TableCell>{locationLabel(entry, locations)}</TableCell>
-                    <TableCell>{ADJUSTMENT_REASON_LABELS[entry.reason]}</TableCell>
-                    <TableCell>{ADJUSTMENT_STATUS_LABELS[entry.status]}</TableCell>
-                    <TableCell>{formatDateTime(historyDate(entry))}</TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </TableContainer>
       ) : null}
     </Stack>
   );

@@ -92,7 +92,7 @@ const SkuCriticalityTable = createWorkspaceTable<SkuCriticalityLine, readonly Sk
       key: "abc_class", label: "ABC", type: "enum", quick: true, allLabel: "All classes",
       options: ABC_CLASSES.map((value) => ({ value, label: value })),
     },
-    { key: "hits_50pct_band", label: "50% band", type: "boolean", quick: true },
+    { key: "hits_50pct_band", label: "50% band", type: "boolean", quick: true, allLabel: "All SKUs" },
   ],
   columns: [
     { key: "our_ref", label: "Our ref", sortable: true, render: (row) => row.our_ref },

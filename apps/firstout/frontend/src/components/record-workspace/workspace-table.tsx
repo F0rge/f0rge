@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useRef, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useAuth } from "@/lib/auth";
 import {
   mergeWorkspaceSearch,
@@ -100,6 +100,8 @@ export type WorkspaceTableProps<T, C> = (undefined extends C
   summary?: ReactNode;
   /** Checkboxes, "select all matching" and the batch bar. */
   selection?: {
+    /** Whether the checkbox column shows at all for this query; always by default. */
+    enabled?: (state: { query: WorkspaceQuery; bulkAvailable: boolean }) => boolean;
     isSelectable?: (row: T) => boolean;
     renderActions: (selection: WorkspaceTableSelection<T>) => ReactNode;
   };
@@ -111,9 +113,15 @@ export type WorkspaceTableProps<T, C> = (undefined extends C
    * plain content (no links or buttons). `pageRows` is the current page, in order.
    */
   onRowOpen?: (row: T, pageRows: readonly T[]) => void;
+  /** Rows that open with `onRowOpen`; every row by default. Others get no button or row click. */
+  canOpenRow?: (row: T) => boolean;
   /** Opening a row shows a dialog (the first-cell button says so). */
   rowOpensDialog?: boolean;
-  /** The current page of rows changed: first load, paging, sorting, filters or a reload. */
+  /**
+   * The current page of rows changed: first load, paging, sorting, filters or a reload. Once the
+   * list settles with nothing to show, empty or failed to load, it receives `[]`; it is not
+   * called while the first page is still loading.
+   */
   onPageItems?: (rows: readonly T[]) => void;
   /** Rows source only. */
   rows?: readonly T[];
@@ -150,10 +158,15 @@ export function createWorkspaceTable<T, C = undefined>(
 
   function Content(props: WorkspaceTableProps<T, C>) {
     const context = props.context as C;
-    const fields =
+    const built =
       typeof definition.fields === "function"
         ? definition.fields(context)
         : definition.fields;
+    // Pages pass a new context each render; keep the fields' identity while their content is the
+    // same, so a rows table does not re-run its query on every keystroke.
+    const fieldsKey = JSON.stringify(built);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const fields = useMemo(() => built, [fieldsKey]);
     const workspace = useWorkspace<T>({
       key: resource ?? definition.id,
       resource,
@@ -192,7 +205,8 @@ export function createWorkspaceTable<T, C = undefined>(
     });
     // Rows tables rebuild the page on every render; tell the page only when its rows change.
     const pageItems = useRef<readonly T[] | null>(null);
-    const items = workspace.result.data?.items;
+    // A failed load settles on no rows, so the page never waits on rows that will not come.
+    const items = workspace.result.data?.items ?? (workspace.result.error ? NO_ROWS : undefined);
     useEffect(() => {
       if (!items) return;
       const seen = pageItems.current;
@@ -200,9 +214,11 @@ export function createWorkspaceTable<T, C = undefined>(
       pageItems.current = items;
       onPageItems.current?.(items);
     }, [items]);
-    const { selection, onRowOpen, activeId } = props;
+    const { selection, onRowOpen, canOpenRow, activeId } = props;
     const state: WorkspaceTableRowState = { current: workspace.current };
     const open = onRowOpen && ((row: T) => onRowOpen(row, workspace.items));
+    const bulkAvailable = workspace.result.data?.bulk_available === true;
+    const selecting = selection?.enabled?.({ query: workspace.query, bulkAvailable }) ?? true;
     return (
       <div className={styles.page}>
         {props.summary}
@@ -232,7 +248,7 @@ export function createWorkspaceTable<T, C = undefined>(
             ...column,
             render: (row: T) => {
               const content = column.render(row, context, state);
-              if (index || !open) return content;
+              if (index || !open || (canOpenRow && !canOpenRow(row))) return content;
               return (
                 <button
                   type="button"
@@ -248,11 +264,12 @@ export function createWorkspaceTable<T, C = undefined>(
           }))}
           activeId={activeId ?? undefined}
           onRowClick={open}
+          canOpenRow={canOpenRow}
           workspace={workspace}
           getRowLabel={definition.getRowLabel}
           empty={definition.empty}
           selection={
-            selection && {
+            selection && selecting ? {
               enabled: true,
               isSelectable: selection.isSelectable,
               actions: selection.renderActions({
@@ -261,10 +278,10 @@ export function createWorkspaceTable<T, C = undefined>(
                 count: workspace.selectedCount,
                 selection: workspace.selected,
                 query: workspace.query,
-                bulkAvailable: workspace.result.data?.bulk_available === true,
+                bulkAvailable,
                 clear: workspace.clearSelection,
               }),
-            }
+            } : undefined
           }
         />
       </div>

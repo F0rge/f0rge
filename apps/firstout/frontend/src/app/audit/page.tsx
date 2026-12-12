@@ -32,7 +32,7 @@ const AuditTable = createWorkspaceTable<AuditEvent, AuditContext>({
   defaultSort: "-at",
   getRowId: (event) => event.id,
   getRowLabel: (event) => event.summary,
-  searchPlaceholder: "Search by event, person or record ID",
+  searchPlaceholder: "Search by event or person",
   empty: { title: "No activity yet", description: "Activity will appear here when records change." },
   fields: ({ canViewCost }): WorkspaceField[] => [
     { key: "at", label: "When", type: "date" },

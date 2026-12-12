@@ -42,6 +42,7 @@ import { useAuth } from "@/lib/auth";
 import { referenceQueries } from "@/lib/queries";
 import { workspaceIdentity } from "@/lib/record-workspace";
 import { PREFILL_SKU_PARAM } from "@/lib/sku-panel";
+import { selectedOrderId } from "./selected-order-id";
 
 const statuses: PurchaseOrderStatus[] = [
   "pending_approval",
@@ -78,17 +79,17 @@ const PurchaseOrdersTable = createWorkspaceTable<
   fields: ({ suppliers }) => [
     { key: "po_number", label: "Purchase order", type: "text" },
     {
-      key: "status", label: "Status", type: "enum", quick: true, allLabel: "All orders",
+      key: "status", label: "Status", type: "enum", quick: true, allLabel: "All statuses",
       options: statuses.map((value) => ({ value, label: PO_STATUS_LABELS[value] })),
     },
     { key: "supplier_id", label: "Supplier", type: "enum", quick: true, allLabel: "All suppliers", options: suppliers },
-    { key: "is_archive", label: "Imported history", type: "boolean", quick: true, allLabel: "All orders" },
+    { key: "is_archive", label: "Imported history", type: "boolean", quick: true, allLabel: "Imported or not" },
     { key: "supplier_name", label: "Supplier name", type: "text" },
     { key: "supplier_ref", label: "Supplier reference", type: "text", nullable: true },
     { key: "line_count", label: "Lines", type: "number" },
     {
       key: "needs_sku_count", label: "Lines needing SKUs", type: "number", quick: true,
-      allLabel: "All orders", quickLabels: { positive: "Needs SKUs", zero: "All SKUs matched" },
+      allLabel: "Any SKU match", quickLabels: { positive: "Needs SKUs", zero: "All SKUs matched" },
     },
     { key: "ordered_at", label: "Ordered", type: "date", nullable: true },
     { key: "on_water_at", label: "On water", type: "date", nullable: true },
@@ -307,17 +308,9 @@ function PurchaseOrdersWorkspace({ canRaise }: { canRaise: boolean }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const createRequested = searchParams.get("new") === "1";
-  // The pane shows ?record= while that order is on the table's page, else the page's first
-  // order, so a filter that hides the chosen order never leaves its pane on screen.
-  // undefined: the page has not loaded yet.
+  // The table's current page; undefined until it first settles.
   const [pageIds, setPageIds] = useState<readonly string[] | undefined>(undefined);
-  const record = searchParams.get("record");
-  const selectedId =
-    pageIds === undefined
-      ? (record ?? undefined)
-      : record && pageIds.includes(record)
-        ? record
-        : (pageIds[0] ?? null);
+  const selectedId = selectedOrderId(pageIds, searchParams.get("record"));
   const [success, setSuccess] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
