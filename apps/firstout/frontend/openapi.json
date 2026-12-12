@@ -18007,6 +18007,9 @@
             "type": "boolean",
             "title": "Is Bank"
           },
+          "tax_treatment": {
+            "$ref": "#/components/schemas/TaxTreatment"
+          },
           "is_archived": {
             "type": "boolean",
             "title": "Is Archived"
@@ -18019,6 +18022,7 @@
           "name",
           "type",
           "is_bank",
+          "tax_treatment",
           "is_archived"
         ],
         "title": "AccountOption"
@@ -27616,6 +27620,9 @@
             "type": "boolean",
             "title": "Is Bank"
           },
+          "tax_treatment": {
+            "$ref": "#/components/schemas/TaxTreatment"
+          },
           "is_archived": {
             "type": "boolean",
             "title": "Is Archived"
@@ -27623,9 +27630,6 @@
           "is_system": {
             "type": "boolean",
             "title": "Is System"
-          },
-          "tax_treatment": {
-            "$ref": "#/components/schemas/TaxTreatment"
           },
           "created_at": {
             "type": "string",
@@ -27729,9 +27733,9 @@
           "name",
           "type",
           "is_bank",
+          "tax_treatment",
           "is_archived",
           "is_system",
-          "tax_treatment",
           "created_at",
           "updated_at",
           "opening",
@@ -43890,6 +43894,16 @@
             "type": "string",
             "title": "Disclaimer",
             "default": "Reconcile these totals before completing your return in SARS eFiling."
+          },
+          "control": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VatControl"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -43904,7 +43918,8 @@
           "net_vat_payable",
           "invoice_count",
           "credit_note_count",
-          "disclaimer"
+          "disclaimer",
+          "control"
         ],
         "title": "Vat201Draft"
       },
@@ -44134,6 +44149,122 @@
           "locked"
         ],
         "title": "Vat201PeriodStatus"
+      },
+      "VatControl": {
+        "properties": {
+          "opening": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Opening"
+          },
+          "closing": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Closing"
+          },
+          "difference": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Difference"
+          },
+          "settlements": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Settlements"
+          },
+          "sales_difference": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Sales Difference"
+          },
+          "purchases": {
+            "items": {
+              "$ref": "#/components/schemas/VatControlEntry"
+            },
+            "type": "array",
+            "title": "Purchases"
+          },
+          "other": {
+            "items": {
+              "$ref": "#/components/schemas/VatControlEntry"
+            },
+            "type": "array",
+            "title": "Other"
+          },
+          "other_total": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Other Total"
+          },
+          "restricted": {
+            "type": "boolean",
+            "title": "Restricted",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "opening",
+          "closing",
+          "difference",
+          "settlements",
+          "sales_difference",
+          "purchases",
+          "other",
+          "other_total",
+          "restricted"
+        ],
+        "title": "VatControl"
+      },
+      "VatControlEntry": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memo"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "memo",
+          "date",
+          "amount"
+        ],
+        "title": "VatControlEntry"
       },
       "VatDocument": {
         "properties": {

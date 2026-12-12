@@ -23,6 +23,7 @@ import {
   type Line,
   blankLine,
   copiedLines,
+  selectJournalAccount,
   journalCents,
   journalPayload,
   lineAmounts,
@@ -147,7 +148,14 @@ function Editor({
         status,
         lines: totals.lines,
       });
-      for (const key of ["books-ledger", "books-pre-lock", "recent-journals", "record-workspace", "reports"])
+      for (const key of [
+        "books-ledger",
+        "books-pre-lock",
+        "vat201-detail",
+        "recent-journals",
+        "record-workspace",
+        "reports",
+      ])
         void client.invalidateQueries({ queryKey: [key] });
       router.push(p.href("/ledger?record=" + created.id + "&success=" + created.id));
     } catch (err) {
@@ -245,7 +253,7 @@ function Editor({
                   }
                   invalid={!!l.account && !account}
                   invalidText="Choose an active account."
-                  onChange={({ selectedItem }) => patch(l.key, { account: selectedItem?.id ?? "" })}
+                  onChange={({ selectedItem }) => patch(l.key, selectJournalAccount(selectedItem))}
                 />
                 {(["debit", "credit"] as const).map((side) => {
                   const amount = journalCents(l[side]);

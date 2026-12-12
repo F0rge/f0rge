@@ -31,6 +31,7 @@ class AccountOption(BaseModel):
     name: str
     type: AccountType
     is_bank: bool
+    tax_treatment: TaxTreatment
     is_archived: bool
 
 

@@ -9,13 +9,11 @@ from pydantic import BaseModel
 
 from app.models.vat201_period import Vat201PeriodEventAction
 from app.schemas.account import AccountOption
-from app.models.account import TaxTreatment
 from app.schemas.bank_import import ProfitLossLine
 
 
 class LedgerAccount(AccountOption):
     is_system: bool
-    tax_treatment: TaxTreatment
     created_at: datetime.datetime
     updated_at: datetime.datetime
     opening: Optional[Decimal]

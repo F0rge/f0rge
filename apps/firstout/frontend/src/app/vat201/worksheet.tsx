@@ -23,6 +23,7 @@ import type { Sources, Period } from "../books/period-bar";
 import { Reopen, usePeriodChange } from "./controls";
 import { CreditNotesTable } from "../credit-notes/table";
 import { History } from "./history";
+import { Purchases, Reconciliation } from "./reconciliation";
 const WORKSHEET_ROWS = [
   { key: "standard_rated_supplies_ex_vat", label: "Net invoiced sales (excl. VAT)" },
   { key: "output_tax", label: "Output VAT on net invoiced sales" },
@@ -157,13 +158,15 @@ export function Worksheet({ p, period }: { p: Period; period: Vat201Period }) {
               {expanded === key && (
                 <tr>
                   <td colSpan={2}>
-                    {key === "input_tax" ? (
-                      "This worksheet does not include purchases."
-                    ) : sources.data ? (
-                      <Documents documents={sources.data.documents} locked={locked} />
-                    ) : (
-                      (sources.error?.message ?? "Loading documents…")
-                    )}
+                    <div className="book-stack">
+                      {key !== "input_tax" &&
+                        (sources.data ? (
+                          <Documents documents={sources.data.documents} locked={locked} />
+                        ) : (
+                          (sources.error?.message ?? "Loading documents…")
+                        ))}
+                      {(key === "input_tax" || key === "net_vat_payable") && <Purchases draft={draft} />}
+                    </div>
                   </td>
                 </tr>
               )}
@@ -171,6 +174,7 @@ export function Worksheet({ p, period }: { p: Period; period: Vat201Period }) {
           ))}
         </tbody>
       </table>
+      <Reconciliation draft={draft} href={p.account("2200", range)} />
       <div className="book-row">
         <Button
           size="sm"

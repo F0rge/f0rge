@@ -1,8 +1,13 @@
-import type { CreateJournalLinePayload, Journal } from "./api";
+import type { AccountOption, CreateJournalLinePayload, Journal } from "./api";
 import { formatZarCents, incVatToExVat, normalizeMoneyInput } from "./money";
 
 export type Line = { key: number; account: string; debit: string; credit: string; vat: boolean };
 export const blankLine = (key: number): Line => ({ key, account: "", debit: "", credit: "", vat: false });
+export function selectJournalAccount(
+  account: Pick<AccountOption, "id" | "tax_treatment"> | null | undefined,
+) {
+  return { account: account?.id ?? "", vat: account?.tax_treatment === "vat15" };
+}
 export function copiedLines(source: Journal): Line[] {
   return source.lines.map((l, key) => ({
     key,

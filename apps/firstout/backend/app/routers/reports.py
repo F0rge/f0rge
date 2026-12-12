@@ -39,6 +39,7 @@ from app.services.reports_export import (
     build_supplier_lead_times_csv,
     build_trial_balance_csv,
 )
+from app.services.vat201_control import visible_worksheet
 from app.services.vat201_export import build_vat201_csv, build_vat201_pdf
 from app.schemas.reports_books import (
     CashSummaryReport,
@@ -107,10 +108,11 @@ async def balance_sheet(
 async def vat201_draft(
     from_date: datetime.date = Query(..., alias="from"),
     to_date: datetime.date = Query(..., alias="to"),
-    _: uuid.UUID = Depends(get_current_user_id),
+    viewer: uuid.UUID = Depends(get_current_user_id),
     service: ReportsService = Depends(get_reports_service),
 ):
-    return await service.vat201_draft(from_date, to_date)
+    draft = await service.vat201_draft(from_date, to_date)
+    return await visible_worksheet(service.db, draft, viewer)
 
 
 @reports_router.get("/vat201/csv")

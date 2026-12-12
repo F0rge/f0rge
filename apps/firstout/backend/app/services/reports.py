@@ -67,6 +67,7 @@ from app.services.abc import (
     resolve_report_date_range,
 )
 from app.services.journals import journals_visible_to
+from app.services.vat201_control import reconcile_vat
 from app.services.lead_times import build_sku_lead_times, build_supplier_lead_times
 
 AGED_STOCK_BUCKET_SPECS: tuple[tuple[str, str], ...] = (
@@ -354,7 +355,7 @@ class ReportsService:
 
         standard_rated = Decimal(invoice_ex) - Decimal(cn_ex)
         output_tax = (Decimal(invoice_vat) - Decimal(cn_vat)).quantize(Decimal("0.01"))
-        input_tax = Decimal(0)
+        input_tax, control = await reconcile_vat(self.db, period_from, period_to, output_tax)
 
         team = await TeamCRUD(self.db).get_first()
         vendor_name = "Firstout"
@@ -372,6 +373,7 @@ class ReportsService:
             standard_rated_supplies_ex_vat=standard_rated,
             output_tax=output_tax,
             input_tax=input_tax,
+            control=control,
             net_vat_payable=output_tax - input_tax,
             invoice_count=int(invoice_count),
             credit_note_count=int(cn_count),

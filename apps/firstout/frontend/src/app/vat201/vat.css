@@ -62,3 +62,11 @@
   padding-block: 0.5rem;
   font-weight: 600;
 }
+.vat-entry {
+  overflow-wrap: anywhere;
+  padding-block: 0.25rem;
+  font-variant-numeric: tabular-nums;
+}
+.vat-worksheet .book-stack {
+  overflow-wrap: anywhere;
+}

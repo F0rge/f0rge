@@ -68,6 +68,7 @@ class AccountCRUD(BaseCRUD):
                 Account.name,
                 Account.type,
                 Account.is_bank,
+                Account.tax_treatment,
                 Account.is_archived,
             )
             .where(Account.team_id == tenant_id_ctx.get())

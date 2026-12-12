@@ -525,7 +525,10 @@ async def test_account_options_include_archived_and_omit_balances(owner_client, 
     rows = await _get(owner_client, "/api/v1/accounts")
     options = await _get(owner_client, "/api/v1/accounts/options")
     assert options == [
-        {key: row[key] for key in ("id", "code", "name", "type", "is_bank", "is_archived")}
+        {
+            key: row[key]
+            for key in ("id", "code", "name", "type", "is_bank", "tax_treatment", "is_archived")
+        }
         for row in rows
     ]
     assert any(row["id"] == str(account.id) and row["is_archived"] for row in options)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blankLine, journalCents, journalPayload } from "./journal-lines";
+import { blankLine, journalCents, journalPayload, selectJournalAccount } from "./journal-lines";
 import {
   booksHref,
   booksPeriod,
@@ -25,6 +25,24 @@ describe("Journal lines", () => {
     "rejects %s instead of counting zero",
     (text) => expect(journalCents(text)).toBeNull(),
   );
+  it("defaults the VAT split when selecting an account and allows opting out", () => {
+    const rent = {
+      ...blankLine(1),
+      debit: "115",
+      ...selectJournalAccount({ id: "rent", tax_treatment: "vat15" }),
+    };
+    const bank = {
+      ...blankLine(2),
+      credit: "115",
+      ...selectJournalAccount({ id: "bank", tax_treatment: "none" }),
+    };
+    expect(journalPayload([rent, bank], "0.15", "control").lines).toContainEqual({
+      account_id: "control",
+      debit_zar: "15.00",
+    });
+    expect(journalPayload([{ ...rent, vat: false }, bank], "0.15", "control").lines).toHaveLength(2);
+    expect(selectJournalAccount(null)).toEqual({ account: "", vat: false });
+  });
   const lines = [
     { ...blankLine(1), account: "rent", debit: "4 600,00", vat: true },
     { ...blankLine(2), account: "bank", credit: "R4600" },

@@ -5223,6 +5223,7 @@ export interface components {
             type: components["schemas"]["AccountType"];
             /** Is Bank */
             is_bank: boolean;
+            tax_treatment: components["schemas"]["TaxTreatment"];
             /** Is Archived */
             is_archived: boolean;
         };
@@ -8814,11 +8815,11 @@ export interface components {
             type: components["schemas"]["AccountType"];
             /** Is Bank */
             is_bank: boolean;
+            tax_treatment: components["schemas"]["TaxTreatment"];
             /** Is Archived */
             is_archived: boolean;
             /** Is System */
             is_system: boolean;
-            tax_treatment: components["schemas"]["TaxTreatment"];
             /**
              * Created At
              * Format: date-time
@@ -14234,6 +14235,7 @@ export interface components {
              * @default Reconcile these totals before completing your return in SARS eFiling.
              */
             disclaimer: string;
+            control: components["schemas"]["VatControl"] | null;
         };
         /** Vat201PeriodCreate */
         Vat201PeriodCreate: {
@@ -14342,6 +14344,49 @@ export interface components {
          * @enum {string}
          */
         Vat201PeriodStatus: "draft" | "due" | "locked";
+        /** VatControl */
+        VatControl: {
+            /** Opening */
+            opening: string;
+            /** Closing */
+            closing: string;
+            /** Difference */
+            difference: string;
+            /** Settlements */
+            settlements: string;
+            /** Sales Difference */
+            sales_difference: string;
+            /** Purchases */
+            purchases: components["schemas"]["VatControlEntry"][];
+            /** Other */
+            other: components["schemas"]["VatControlEntry"][];
+            /** Other Total */
+            other_total: string;
+            /**
+             * Restricted
+             * @default false
+             */
+            restricted: boolean;
+        };
+        /** VatControlEntry */
+        VatControlEntry: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string | null;
+            /** Memo */
+            memo: string | null;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Amount */
+            amount: string;
+        };
         /** VatDocument */
         VatDocument: {
             /**

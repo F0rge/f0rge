@@ -28,6 +28,7 @@ from app.schemas.vat201_period import (
     Vat201PeriodResponse,
 )
 from app.services.reports import ReportsService
+from app.services.vat201_control import visible_worksheet
 from app.services.vat201_export import build_vat201_csv, build_vat201_pdf
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
@@ -51,7 +52,9 @@ class Vat201PeriodService:
     async def list(self) -> list[Vat201PeriodResponse]:
         return [self._to_list_response(period) for period in await self.crud.list_all()]
 
-    async def create(self, data: Vat201PeriodCreate) -> Vat201PeriodDetailResponse:
+    async def create(
+        self, data: Vat201PeriodCreate, user_id: uuid.UUID
+    ) -> Vat201PeriodDetailResponse:
         self._validate_range(data.period_from, data.period_to)
         existing = await self.crud.find_overlapping(data.period_from, data.period_to)
         if existing is not None:
@@ -67,11 +70,11 @@ class Vat201PeriodService:
                 await self.crud.add_and_flush(period)
         except IntegrityError as exc:
             raise ConflictError("VAT201 period overlaps an existing period") from exc
-        return await self.get(period.id)
+        return await self.get(period.id, user_id)
 
-    async def get(self, period_id: uuid.UUID) -> Vat201PeriodDetailResponse:
+    async def get(self, period_id: uuid.UUID, user_id: uuid.UUID) -> Vat201PeriodDetailResponse:
         period = await self._get_or_404(period_id)
-        return self._to_detail_response(period, await self._draft_for(period))
+        return await self._to_detail_response(period, await self._draft_for(period), user_id)
 
     async def lock(
         self, period_id: uuid.UUID, user_id: uuid.UUID, body: Vat201PeriodLock
@@ -109,7 +112,7 @@ class Vat201PeriodService:
                     actor_user_id=user_id,
                 )
             )
-        return self._to_detail_response(period, draft)
+        return await self._to_detail_response(period, draft, user_id)
 
     async def reopen(
         self, period_id: uuid.UUID, user_id: uuid.UUID, data: Vat201PeriodReopen
@@ -133,7 +136,7 @@ class Vat201PeriodService:
                     reason=reason,
                 )
             )
-        return await self.get(period.id)
+        return await self.get(period.id, user_id)
 
     async def serve_csv(self, period_id: uuid.UUID) -> Response:
         period = await self._get_or_404(period_id)
@@ -210,8 +213,8 @@ class Vat201PeriodService:
             updated_at=period.updated_at,
         )
 
-    def _to_detail_response(
-        self, period: Vat201Period, draft: Vat201Draft
+    async def _to_detail_response(
+        self, period: Vat201Period, draft: Vat201Draft, user_id: uuid.UUID
     ) -> Vat201PeriodDetailResponse:
         return Vat201PeriodDetailResponse(
             id=period.id,
@@ -223,7 +226,7 @@ class Vat201PeriodService:
             reopen_reason=period.reopen_reason,
             created_at=period.created_at,
             updated_at=period.updated_at,
-            draft=draft,
+            draft=await visible_worksheet(self.db, draft, user_id),
         )
 
     @staticmethod

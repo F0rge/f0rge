@@ -36,19 +36,19 @@ async def list_periods(
 )
 async def create_period(
     body: Vat201PeriodCreate,
-    _: uuid.UUID = Depends(require_books_mutate),
+    user_id: uuid.UUID = Depends(require_books_mutate),
     service: Vat201PeriodService = Depends(get_vat201_period_service),
 ):
-    return await service.create(body)
+    return await service.create(body, user_id)
 
 
 @vat201_periods_router.get("/{period_id}", response_model=Vat201PeriodDetailResponse)
 async def get_period(
     period_id: uuid.UUID,
-    _: uuid.UUID = Depends(get_current_user_id),
+    user_id: uuid.UUID = Depends(get_current_user_id),
     service: Vat201PeriodService = Depends(get_vat201_period_service),
 ):
-    return await service.get(period_id)
+    return await service.get(period_id, user_id)
 
 
 @vat201_periods_router.post("/{period_id}/lock", response_model=Vat201PeriodDetailResponse)
