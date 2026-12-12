@@ -5,6 +5,7 @@ import { Expand, Maximize, Minimize, Pause, Play, Shrink, Volume2, VolumeX, X } 
 import Image from "next/image";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { filmShot, type Film } from "./product-films";
+import { useFilmPlayback } from "./use-film-playback";
 import styles from "./product-film.module.css";
 
 type Props = {
@@ -22,79 +23,6 @@ export function FilmTiles({ film, onFailure }: Pick<Props, "film" | "onFailure">
   ));
 }
 
-function useFilmPlayback(src: string, active: boolean, full: boolean) {
-  const band = useRef<HTMLDivElement>(null);
-  const video = useRef<HTMLVideoElement>(null);
-  const [visible, setVisible] = useState(false);
-  const [paused, setPaused] = useState<boolean | null>(null);
-  const [muted, setMuted] = useState(true);
-  const [shot, setShot] = useState(0);
-
-  useEffect(() => {
-    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const followPreference = () => setPaused(preference.matches);
-    followPreference();
-    preference.addEventListener("change", followPreference);
-    return () => preference.removeEventListener("change", followPreference);
-  }, []);
-
-  useEffect(() => {
-    let inView = false;
-    const sync = () => setVisible((inView || full) && !document.hidden);
-    const hide = () => setVisible(false);
-    const observer = new IntersectionObserver((entries) => {
-      inView = entries[entries.length - 1].isIntersecting;
-      sync();
-    });
-    observer.observe(band.current!);
-    document.addEventListener("visibilitychange", sync);
-    window.addEventListener("pagehide", hide);
-    window.addEventListener("pageshow", sync);
-    return () => {
-      observer.disconnect();
-      document.removeEventListener("visibilitychange", sync);
-      window.removeEventListener("pagehide", hide);
-      window.removeEventListener("pageshow", sync);
-    };
-  }, [full]);
-
-  useEffect(() => {
-    const player = video.current!;
-    if (!active || !visible) player.muted = true;
-    if (!active || !visible || paused !== false) {
-      player.pause();
-      return;
-    }
-    // Leave the MP4 untouched until the strip can actually play.
-    if (!player.src) player.src = src;
-    player.play().catch((error) => {
-      if (error.name === "AbortError") return;
-      player.muted = true;
-      setPaused(true);
-    });
-    if (!player.requestVideoFrameCallback) {
-      const update = () => setShot(filmShot(player.currentTime));
-      player.addEventListener("timeupdate", update);
-      return () => player.removeEventListener("timeupdate", update);
-    }
-
-    function paint(_: number, { mediaTime }: VideoFrameCallbackMetadata) {
-      setShot(filmShot(mediaTime));
-      frame = player.requestVideoFrameCallback(paint);
-    }
-    let frame = player.requestVideoFrameCallback(paint);
-    return () => player.cancelVideoFrameCallback(frame);
-  }, [active, visible, paused, src]);
-
-  function sound() {
-    const player = video.current!;
-    player.muted = !player.muted;
-    if (!player.muted) setPaused(false);
-  }
-
-  return { band, video, shot, muted, setMuted, paused, sound, toggle: () => setPaused(!paused) };
-}
-
 export function ProductFilm({ film, title, shown, obscured, onFailure }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
@@ -102,7 +30,7 @@ export function ProductFilm({ film, title, shown, obscured, onFailure }: Props) 
   const [full, setFull] = useState(false);
   const [fill, setFill] = useState(false);
   const [fullscreen, setFullscreen] = useState<"enter" | "exit" | null>(null);
-  const playback = useFilmPlayback(film.src, shown && !obscured, full);
+  const playback = useFilmPlayback({ src: film.src, active: shown && !obscured, full, shotAt: filmShot });
   const { band, video, shot, muted, paused, sound, toggle } = playback;
   const slot = shot < 2 ? 0 : shot < 5 ? 1 : 2;
   const Audio = muted ? VolumeX : Volume2;

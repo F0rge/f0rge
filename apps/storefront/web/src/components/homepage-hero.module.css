@@ -289,9 +289,12 @@
   .intro { margin: 0 4.5%; padding-bottom: 15px; }
   .title h1 { max-width: 16ch; font-size: clamp(37px, 9.9vw, 60px); }
   .title p { max-width: 43ch; margin-top: 7px; }
-  .action { min-height: 58px; }
-  .actionLabel { font-size: clamp(20px, 5.75vw, 27px); }
-  .actionMark { font-size: 22px; }
+  .actions { grid-template-columns: .73fr 1fr; gap: 7px; }
+  .action { grid-template-columns: 1fr; min-height: 50px; }
+  .actionPhoto { display: none; }
+  .action::after { right: 0; }
+  .actionLabel { padding-inline: clamp(8px, 3vw, 13px); font-size: clamp(14px, 4.3vw, 22px); gap: 4px; }
+  .actionMark { width: 16px; font-size: 18px; }
   .roomLinks:not([hidden]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .roomPhoto { aspect-ratio: 2.1; }
   .roomLabel { font-size: 12px; }
