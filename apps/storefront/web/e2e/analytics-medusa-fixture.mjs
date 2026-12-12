@@ -3,6 +3,7 @@ import { createServer } from 'node:http'
 const port = Number(process.env.STOREFRONT_ANALYTICS_MEDUSA_PORT || 9011)
 const includeAvanzi = process.env.STOREFRONT_TEST_AVANZI_GUIDANCE === 'true'
 const includeHomepageHero = process.env.STOREFRONT_TEST_HOMEPAGE_HERO === 'true'
+const includeFilms = process.env.STOREFRONT_TEST_PRODUCT_FILMS === 'true'
 // Dining Room gets two sub-category shelves (5 chairs, 2 tables); every other category stays without one.
 const includeSubcategories = process.env.STOREFRONT_TEST_SUBCATEGORIES === 'true'
 const category = (handle, name) => [{ id: `cat_${handle}`, name, handle }]
@@ -68,11 +69,11 @@ function products() {
         thumbnail: index ? '/demo/arc-detail.jpg' : '/demo/arc-front.jpg',
       })) }),
   ]
-  if (process.env.STOREFRONT_TEST_ROOM === 'true') catalogue.push(...roomPieces())
+  if (process.env.STOREFRONT_TEST_ROOM === 'true' || includeFilms) catalogue.push(...roomPieces())
   if (includeAvanzi) {
     catalogue.push(piece({ uuid: '7d36b7b6-9871-44c5-b330-b808221f8005', id: 'prod_avanzi', title: 'Avanzi L-Shaped Sofa', image: '/hero-sofas.jpg', categories: category('sofas-armchairs', 'Sofas & Armchairs'), variants: [variant('variant_avanzi', 'FIXTURE-AVANZI', 12000, 1)] }))
   }
-  if (includeHomepageHero) catalogue.push(...homepagePieces())
+  if (includeHomepageHero) catalogue.push(...homepagePieces().filter((item) => !catalogue.some((p) => p.handle === item.handle)))
   if (includeSubcategories) catalogue.push(...subcategoryPieces())
   return catalogue
 }
@@ -91,6 +92,12 @@ function roomPieces() {
   })
   return [
     roomPiece('delphine', 'Delphine Sofa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', [['P20254PC6', 'Grey leather', 20000]]),
+    ...includeFilms ? [
+      roomPiece('hamilton', 'Hamilton Dining Table', '455a6170-43a3-4808-b3d2-1681d70a3782', [['P62698PC2', 'Marble', 29980]]),
+      roomPiece('parks', 'Parks Console Table', '853f5295-1d16-4e50-b9af-96116c9e89dd', [['P62683PC2', 'Marble', 8990]]),
+      roomPiece('maya', 'Maya Dining Chair', 'e0b625e6-494b-4b0c-96e8-04524f742258',
+        [['P62668X2', 'Grey', 4400], ['OTHER-CHAIR', 'Cream', 4400]]),
+    ] : [],
     roomPiece('biles', 'Biles Swivel Chair', 'group-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
       [['P62673', 'Grey Faux Leather', 5400], ['P62674', 'Grey Textured Fabric', 5100]]),
     roomPiece('kinita', 'Kinita Coffee Table', 'group-cccccccc-cccc-4ccc-8ccc-cccccccccccc',

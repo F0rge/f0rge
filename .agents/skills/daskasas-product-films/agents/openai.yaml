@@ -1,0 +1,4 @@
+interface:
+  display_name: "DasKasas Product Films"
+  short_description: "Direct and finish cinematic furniture teasers"
+  default_prompt: "Use $daskasas-product-films to create a teaser for this DasKasas product, inspect the material close-ups and show me the finished film."
