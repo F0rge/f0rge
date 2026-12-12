@@ -13,7 +13,7 @@ from app.schemas.quantity import Quantity
 BillApproval = Literal["draft", "awaiting_approval", "approved"]
 # Approval first, then settlement; ``overdue`` is an approved, unpaid bill past its due date.
 BillStatus = Literal[
-    "draft", "awaiting_approval", "unpaid", "partially_paid", "overdue", "paid", "unknown"
+    "draft", "awaiting_approval", "unpaid", "partially_paid", "overdue", "paid", "void", "unknown"
 ]
 
 
@@ -101,6 +101,7 @@ class BillListItem(BaseModel):
     status: BillStatus
     is_archived: bool
     archived_at: Optional[datetime.datetime]
+    voided_at: Optional[datetime.datetime] = None
     notes: Optional[str]
     attachment_count: int
     purchase_order_id: Optional[uuid.UUID] = None

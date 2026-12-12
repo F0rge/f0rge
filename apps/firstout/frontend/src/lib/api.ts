@@ -1705,6 +1705,7 @@ export type BillStatus =
   | "partially_paid"
   | "overdue"
   | "paid"
+  | "void"
   | "unknown";
 
 export type BillAttachment = Schema["BillAttachmentResponse"];
@@ -1751,7 +1752,7 @@ export function discardDraftBill(id: string): Promise<void> {
 
 export function billAction(
   id: string,
-  action: "submit" | "approve" | "archive" | "restore",
+  action: "submit" | "approve" | "archive" | "restore" | "void",
 ): Promise<Bill> {
   return apiFetch<Bill>(`/bills/${id}/${action}`, { method: "POST" });
 }

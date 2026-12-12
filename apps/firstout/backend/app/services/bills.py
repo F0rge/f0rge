@@ -40,7 +40,7 @@ from app.schemas.bill import (
 )
 from app.schemas.page import Page, PageParams
 from app.services.books_events import BooksEventService
-from app.services.books_periods import BooksPeriodLockedError
+from app.services.books_periods import BooksPeriodLockedError, assert_date_postable
 from app.services.chart_of_accounts import CODE_AP, CODE_INVENTORY, LedgerPostingService
 from app.services.document_intake.extract import (
     MAX_UPLOAD_BYTES,
@@ -49,7 +49,8 @@ from app.services.document_intake.extract import (
 )
 from app.services.object_storage import delete_object, save_bytes
 from app.services.packing_sheet import convert_bill_to_zar
-from app.services.settlement import SettlementStatus, cents
+from app.services.journals import JournalService
+from app.services.settlement import SettlementStatus, cents, format_money
 from app.services.stored_pdf import media_type_for_storage_key, serve_stored_pdf
 from app.services.suppliers import SupplierService
 from app.services.vat import CENT
@@ -67,9 +68,15 @@ def _day(value: datetime.date) -> str:
     return f"{value.day} {value:%b %Y}"
 
 
+def void_or(bill: Bill, balance: Decimal) -> Decimal:
+    return Decimal(0) if bill.voided_at is not None else balance
+
+
 def bill_status(bill: Bill, today: datetime.date) -> str:
     if bill.is_archive:
         return "unknown"
+    if bill.voided_at is not None:
+        return "void"
     if bill.approval_status != BillApprovalStatus.APPROVED:
         return bill.approval_status.value
     if bill.payment_status == SettlementStatus.PAID:
@@ -314,9 +321,18 @@ class BillService:
         """Hide a bill from the active list. Its ledger entries and payments stay."""
         bill = await self._load(bill_id, for_update=True)
         assert_operational_document(bill)
+        if bill.voided_at is not None:
+            raise ValidationError("A void bill stays archived. Capture a new bill if one is owed.")
         if (bill.archived_at is not None) == archived:
             raise ValidationError(
                 "This bill is already archived" if archived else "This bill is not archived"
+            )
+        owing = bill.amount_foreign - bill.amount_paid_foreign
+        if archived and bill.approval_status == BillApprovalStatus.APPROVED and owing > 0:
+            # Archiving hides it from Owing and payments, but Accounts payable still holds it.
+            raise ValidationError(
+                f"This bill still owes {format_money(owing, bill.currency)}. "
+                "Void it or pay it first."
             )
         if not archived and bill.approval_status != BillApprovalStatus.APPROVED:
             # An archived draft gave up its supplier reference; it may be on another bill now.
@@ -326,6 +342,46 @@ class BillService:
         bill.archived_at = datetime.datetime.now(datetime.timezone.utc) if archived else None
         bill.archived_by_id = user_id if archived else None
         await self.crud.commit_refresh(bill)
+        return await self.get(bill.id)
+
+    async def void(self, bill_id: uuid.UUID, user_id: uuid.UUID) -> BillResponse:
+        """Reverse an approved bill's posting and archive it; nothing may be paid on it."""
+        bill = await self._load(bill_id, operational=True, for_update=True)
+        if bill.approval_status != BillApprovalStatus.APPROVED:
+            raise ValidationError("This bill was never approved. Discard the draft instead.")
+        paid = await self.db.scalar(
+            select(Payment.id)
+            .where(Payment.bill_id == bill.id, Payment.voided_at.is_(None))
+            .limit(1)
+        )
+        if paid is not None or bill.amount_paid_foreign != 0:
+            raise ValidationError(
+                "This bill has payments. Void its payments first, then void the bill."
+            )
+        entries = await JournalCRUD(self.db).list_posted_for_document(
+            JournalDocumentType.BILL, bill.id
+        )
+        # The reversal is dated like the posting, as a journal or payment void is.
+        for entry in entries:
+            await assert_date_postable(self.db, entry.entry_date)
+        journals = JournalService(self.db)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        async with unit_of_work(self.db):
+            for entry in entries:
+                await journals.stage_reversal(
+                    entry,
+                    memo=f"Void of bill {bill.bill_number}",
+                    document_type=JournalDocumentType.BILL,
+                    document_id=bill.id,
+                )
+            bill.voided_at = bill.archived_at = now
+            bill.voided_by_id = bill.archived_by_id = user_id
+            await self.events.record(
+                BooksDocumentType.BILL,
+                bill.id,
+                BooksEventAction.VOIDED,
+                actor_user_id=user_id,
+            )
         return await self.get(bill.id)
 
     async def add_attachment(
@@ -514,13 +570,15 @@ class BillService:
             amount_zar=bill.amount_zar,
             amount_paid_zar=bill.amount_paid_zar,
             amount_paid_foreign=bill.amount_paid_foreign,
-            balance_zar=bill.amount_zar - bill.amount_paid_zar,
-            balance_foreign=bill.amount_foreign - bill.amount_paid_foreign,
+            # A void bill's posting is reversed: nothing is owed on it.
+            balance_zar=void_or(bill, bill.amount_zar - bill.amount_paid_zar),
+            balance_foreign=void_or(bill, bill.amount_foreign - bill.amount_paid_foreign),
             payment_status="unknown" if bill.is_archive else bill.payment_status.value,
             approval_status=bill.approval_status.value,
             status=bill_status(bill, shop_today()),
             is_archived=bill.archived_at is not None,
             archived_at=bill.archived_at,
+            voided_at=bill.voided_at,
             notes=bill.notes,
             attachment_count=len(cls._attachment_views(bill)),
             purchase_order_id=bill.purchase_order_id,

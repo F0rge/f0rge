@@ -219,6 +219,10 @@ function BillDetail({ id }: { id: string }) {
   const editable = canMutate && !imported && !bill.is_archived;
   const approved = bill.approval_status === "approved";
   const payable = editable && approved && Number(bill.balance_foreign) > 0;
+  const voided = bill.status === "void";
+  // Archiving an owing bill would hide a debt that stays in Accounts payable.
+  const archivable = bill.is_archived ? !voided : !(approved && Number(bill.balance_foreign) > 0);
+  const voidable = editable && approved && Number(bill.amount_paid_foreign) === 0;
   const status = BILL_STATUS[bill.status];
   const due = dueNote(bill);
   const detailsChanged = dueDate !== (bill.due_date ?? "") || notes.trim() !== (bill.notes ?? "");
@@ -280,24 +284,41 @@ function BillDetail({ id }: { id: string }) {
           <Button as={Link} kind="tertiary" href={`/bills/new?from=${bill.id}`}>
             Duplicate
           </Button>
-          <Button
-            kind="ghost"
-            disabled={busy || !current}
-            onClick={(event) => {
-              if (bill.is_archived) {
-                void run(() => billAction(bill.id, "restore"), "Bill restored.", "Failed to restore bill.");
-                return;
-              }
-              confirm(event.currentTarget, {
-                heading: "Archive bill?",
-                description: `Move ${bill.bill_number} to Archived. Any ledger entries already posted for this bill stay in the books.`,
-                primaryText: "Archive bill",
-                onSubmit: () => runConfirmed(() => billAction(bill.id, "archive"), "Bill archived. Find it under Archived."),
-              });
-            }}
-          >
-            {bill.is_archived ? "Restore" : "Archive"}
-          </Button>
+          {voidable ? (
+            <Button
+              kind="danger--ghost"
+              disabled={busy || !current}
+              onClick={(event) => confirm(event.currentTarget, {
+                heading: "Void bill?",
+                description: `Reverse ${bill.bill_number} in the books on its issue date, ${formatDate(bill.issue_date)}. It leaves Owing and can't be paid. This cannot be undone.`,
+                primaryText: "Void bill",
+                danger: true,
+                onSubmit: () => runConfirmed(() => billAction(bill.id, "void"), "Bill voided. Its posting is reversed."),
+              })}
+            >
+              Void bill
+            </Button>
+          ) : null}
+          {archivable ? (
+            <Button
+              kind="ghost"
+              disabled={busy || !current}
+              onClick={(event) => {
+                if (bill.is_archived) {
+                  void run(() => billAction(bill.id, "restore"), "Bill restored.", "Failed to restore bill.");
+                  return;
+                }
+                confirm(event.currentTarget, {
+                  heading: "Archive bill?",
+                  description: `Move ${bill.bill_number} to Archived. Any ledger entries already posted for this bill stay in the books.`,
+                  primaryText: "Archive bill",
+                  onSubmit: () => runConfirmed(() => billAction(bill.id, "archive"), "Bill archived. Find it under Archived."),
+                });
+              }}
+            >
+              {bill.is_archived ? "Restore" : "Archive"}
+            </Button>
+          ) : null}
           {!approved ? (
             <Button
               kind="danger--ghost"
@@ -330,7 +351,15 @@ function BillDetail({ id }: { id: string }) {
           lowContrast
         />
       ) : null}
-      {bill.is_archived ? (
+      {voided ? (
+        <InlineNotification
+          kind="info"
+          title="This bill is void."
+          subtitle={`Its posting was reversed${bill.voided_at ? ` on ${formatDate(bill.voided_at)}` : ""}. It stays archived and can't be paid.`}
+          hideCloseButton
+          lowContrast
+        />
+      ) : bill.is_archived ? (
         <InlineNotification
           kind="info"
           title="This bill is archived."

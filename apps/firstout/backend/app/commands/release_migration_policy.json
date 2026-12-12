@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_revision": "089_merge_record_workspaces",
-  "target_revision": "143_bill_draft_ref_index",
+  "target_revision": "144_bill_void",
   "revisions": {
     "001_stub": {
       "sha256": "7483762ff30abeded02a2990580a74d21fba5f27f1707d410dd33da803858925",
@@ -529,6 +529,10 @@
     },
     "143_bill_draft_ref_index": {
       "sha256": "00cafa3640d0b53d036cdfbe5797cc3a16acef3b2b3073b25276baa9d4b19c2e",
+      "automatic": true
+    },
+    "144_bill_void": {
+      "sha256": "80f23a63c928eaff8c27c9b7f80f37b093886aa7f054343d61c4097b668b6190",
       "automatic": true
     }
   }

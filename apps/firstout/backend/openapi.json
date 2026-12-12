@@ -13067,6 +13067,49 @@
         }
       }
     },
+    "/api/v1/bills/{bill_id}/void": {
+      "post": {
+        "tags": [
+          "bills"
+        ],
+        "summary": "Void Bill",
+        "operationId": "void_bill_api_v1_bills__bill_id__void_post",
+        "parameters": [
+          {
+            "name": "bill_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Bill Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/bills/{bill_id}/archive": {
       "post": {
         "tags": [
@@ -21017,6 +21060,7 @@
               "partially_paid",
               "overdue",
               "paid",
+              "void",
               "unknown"
             ],
             "title": "Status"
@@ -21036,6 +21080,18 @@
               }
             ],
             "title": "Archived At"
+          },
+          "voided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided At"
           },
           "notes": {
             "anyOf": [
@@ -21099,6 +21155,7 @@
           "status",
           "is_archived",
           "archived_at",
+          "voided_at",
           "notes",
           "attachment_count",
           "purchase_order_id",
@@ -21223,6 +21280,7 @@
               "partially_paid",
               "overdue",
               "paid",
+              "void",
               "unknown"
             ],
             "title": "Status"
@@ -21242,6 +21300,18 @@
               }
             ],
             "title": "Archived At"
+          },
+          "voided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided At"
           },
           "notes": {
             "anyOf": [
@@ -21319,6 +21389,7 @@
           "status",
           "is_archived",
           "archived_at",
+          "voided_at",
           "notes",
           "attachment_count",
           "purchase_order_id",

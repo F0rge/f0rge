@@ -424,10 +424,13 @@ INDEXES: dict[str, LightIndex] = {
             *("bill_number", "supplier_id", "supplier_ref", "issue_date", "due_date", "currency"),
             *("amount_foreign", "amount_zar", "is_archive", "approval_status", "payment_status"),
             supplier_name=Supplier.name,
-            balance_zar=Bill.amount_zar - Bill.amount_paid_zar,
+            balance_zar=case(
+                (Bill.voided_at.is_not(None), 0), else_=Bill.amount_zar - Bill.amount_paid_zar
+            ),
             attachment_count=_total(func.count(), BillAttachment.bill_id == Bill.id)
             + case((_legacy_bill_file, 1), else_=0),
             is_archived=Bill.archived_at.is_not(None),
+            voided_at=Bill.voided_at,
         ),
         # Live bills only; Cin7 imports stay in Searchable history.
         lambda statement: statement.outerjoin(
@@ -437,7 +440,7 @@ INDEXES: dict[str, LightIndex] = {
             DerivedFields(
                 frozenset({"status"}),
                 _fill_bills,
-                ("is_archive", "approval_status", "payment_status", "due_date"),
+                ("is_archive", "approval_status", "payment_status", "due_date", "voided_at"),
             ),
         ),
     ),

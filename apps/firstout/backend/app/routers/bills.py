@@ -89,6 +89,15 @@ async def approve_bill(
     return await service.approve(bill_id, user_id)
 
 
+@bills_router.post("/{bill_id}/void", response_model=BillResponse)
+async def void_bill(
+    bill_id: uuid.UUID,
+    user_id: uuid.UUID = Depends(require_books_mutate),
+    service: BillService = Depends(get_bill_service),
+):
+    return await service.void(bill_id, user_id)
+
+
 @bills_router.post("/{bill_id}/archive", response_model=BillResponse)
 async def archive_bill(
     bill_id: uuid.UUID,

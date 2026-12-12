@@ -3596,6 +3596,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bills/{bill_id}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Void Bill */
+        post: operations["void_bill_api_v1_bills__bill_id__void_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bills/{bill_id}/archive": {
         parameters: {
             query?: never;
@@ -6282,11 +6299,13 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "draft" | "awaiting_approval" | "unpaid" | "partially_paid" | "overdue" | "paid" | "unknown";
+            status: "draft" | "awaiting_approval" | "unpaid" | "partially_paid" | "overdue" | "paid" | "void" | "unknown";
             /** Is Archived */
             is_archived: boolean;
             /** Archived At */
             archived_at: string | null;
+            /** Voided At */
+            voided_at: string | null;
             /** Notes */
             notes: string | null;
             /** Attachment Count */
@@ -6363,11 +6382,13 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "draft" | "awaiting_approval" | "unpaid" | "partially_paid" | "overdue" | "paid" | "unknown";
+            status: "draft" | "awaiting_approval" | "unpaid" | "partially_paid" | "overdue" | "paid" | "void" | "unknown";
             /** Is Archived */
             is_archived: boolean;
             /** Archived At */
             archived_at: string | null;
+            /** Voided At */
+            voided_at: string | null;
             /** Notes */
             notes: string | null;
             /** Attachment Count */
@@ -24159,6 +24180,37 @@ export interface operations {
         };
     };
     approve_bill_api_v1_bills__bill_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    void_bill_api_v1_bills__bill_id__void_post: {
         parameters: {
             query?: never;
             header?: never;
