@@ -31,6 +31,7 @@ from app.services.password_reset import PasswordResetService
 from app.services.permissions import PermissionService
 from app.services.bills import BillService
 from app.services.books_events import BooksEventService
+from app.services.books_reports import BooksReports
 from app.services.credit_notes import CreditNoteService
 from app.services.customers_crm import CustomersCrmService
 from app.services.accounts import AccountService
@@ -227,6 +228,10 @@ def get_catalogue_import_service(
 
 def get_reports_service(db: AsyncSession = Depends(get_db)) -> ReportsService:
     return ReportsService(db)
+
+
+def get_books_reports(db: AsyncSession = Depends(get_db)) -> BooksReports:
+    return BooksReports(db)
 
 
 def get_vat201_period_service(db: AsyncSession = Depends(get_db)) -> Vat201PeriodService:

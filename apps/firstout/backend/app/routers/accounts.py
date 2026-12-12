@@ -6,11 +6,11 @@ import uuid
 from fastapi import APIRouter, Depends, Query, status
 
 from app.dependencies.auth import (
+    get_books_reports,
     get_account_service,
     get_current_user_id,
     require_books_mutate,
 )
-from app.routers.reports import get_books_reports
 from app.schemas.account import AccountCreate, AccountOption, AccountResponse, AccountUpdate
 from app.schemas.books import AccountLedger
 from app.services.accounts import AccountService

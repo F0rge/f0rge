@@ -6,13 +6,12 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import get_db
 from app.services.books_reports import BooksReports
 from app.schemas.books import BooksLedger, PreLockSummary, VatSources
 from app.shop_dates import shop_today
 from app.dependencies.auth import (
+    get_books_reports,
     get_current_user_id,
     get_reports_service,
     get_sales_staff_service,
@@ -400,10 +399,6 @@ async def cash_summary_csv(
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
-
-
-def get_books_reports(db: AsyncSession = Depends(get_db)) -> BooksReports:
-    return BooksReports(db)
 
 
 @reports_router.get("/ledger")
