@@ -30,11 +30,19 @@ import {
 } from "@/lib/api";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
+import { billLineAmount, billTotals, type BillLineInput } from "@/lib/bill-totals";
 import { addIsoDays, localIsoDate } from "@/lib/dates";
+import { formatCurrencyAmount, formatZarAmount } from "@/lib/money";
 
-type LineForm = { description: string; qty: number | ""; unit_amount: string };
+type LineForm = BillLineInput & { description: string };
+
+const amountCell = { textAlign: "right", fontVariantNumeric: "tabular-nums" } as const;
 
 const emptyLine = (): LineForm => ({ description: "", qty: 1, unit_amount: "" });
+
+function formatLineAmount(amount: number | null, currency: string): string {
+  return amount === null ? "—" : formatCurrencyAmount(amount, currency);
+}
 
 export default function NewBillPage() {
   return (
@@ -89,7 +97,8 @@ function NewBill() {
         // A duplicate copies the supplier and lines; the reference and dates are new.
         setSupplierId(source.supplier_id);
         setCurrency(source.currency);
-        setFxToZar(source.currency === "ZAR" ? "" : source.fx_to_zar);
+        // A copied rate is weeks old: a duplicate needs today's rate typed in.
+        setFxToZar(editing && source.currency !== "ZAR" ? source.fx_to_zar : "");
         setNotes(source.notes ?? "");
         setLines(
           source.lines.map((line) => ({
@@ -108,6 +117,8 @@ function NewBill() {
   }, [user, sourceId, editing, setError]);
 
   const foreign = currency.trim().toUpperCase() !== "ZAR";
+  const code = currency.trim().toUpperCase() || "ZAR";
+  const totals = billTotals(lines, foreign ? fxToZar : null);
   const linesValid = lines.every(
     (line) => line.description.trim() && typeof line.qty === "number" && line.qty > 0 && Number(line.unit_amount) > 0,
   );
@@ -256,8 +267,10 @@ function NewBill() {
         {foreign ? (
           <TextInput
             id="bill-fx"
-            labelText={`FX rate, ${currency.trim().toUpperCase()} to ZAR`}
+            labelText={`FX rate, ${currency.trim().toUpperCase()} to ZAR (required)`}
             helperText="Use the rate on the issue date."
+            invalid={Boolean(duplicateOf) && !fxToZar.trim()}
+            invalidText="Enter the rate on this bill's issue date. A copied bill's rate is not carried over."
             value={fxToZar}
             onChange={(event) => setFxToZar(event.target.value)}
           />
@@ -269,7 +282,7 @@ function NewBill() {
         {lines.map((line, index) => (
           <div
             key={`line-${index}`}
-            style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr auto", gap: "0.5rem", alignItems: "end" }}
+            style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 1fr auto", gap: "0.5rem", alignItems: "end" }}
           >
             <TextInput
               id={`bill-line-desc-${index}`}
@@ -293,6 +306,12 @@ function NewBill() {
               value={line.unit_amount}
               onChange={(event) => updateLine(index, { unit_amount: event.target.value })}
             />
+            <div>
+              {index === 0 ? <p className="cds--label" style={amountCell}>Amount</p> : null}
+              <p className="cds--type-body-01" style={{ ...amountCell, lineHeight: "2.5rem" }}>
+                {formatLineAmount(billLineAmount(line), code)}
+              </p>
+            </div>
             <Button
               kind="ghost"
               size="sm"
@@ -307,6 +326,16 @@ function NewBill() {
           <Button kind="ghost" size="sm" onClick={() => setLines((current) => [...current, emptyLine()])}>
             Add line
           </Button>
+        </div>
+        <div aria-live="polite" style={{ ...amountCell, display: "grid", gap: "0.25rem" }}>
+          <p className="cds--type-productive-heading-02">Total {formatCurrencyAmount(totals.total, code)}</p>
+          {foreign ? (
+            <p className="cds--type-body-01">
+              {totals.totalZar === null
+                ? "Enter the FX rate to see the total in ZAR."
+                : `${formatZarAmount(totals.totalZar)} at ${fxToZar.trim()}`}
+            </p>
+          ) : null}
         </div>
       </Stack>
 
