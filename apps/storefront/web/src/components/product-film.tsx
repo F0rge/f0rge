@@ -4,7 +4,7 @@ import { Button, cn } from "@f0rge/ui";
 import { Expand, Maximize, Minimize, Pause, Play, Shrink, Volume2, VolumeX, X } from "lucide-react";
 import Image from "next/image";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { filmShot, type Film } from "./product-films";
+import type { Film } from "./product-films";
 import { useFilmPlayback } from "./use-film-playback";
 import styles from "./product-film.module.css";
 
@@ -30,7 +30,9 @@ export function ProductFilm({ film, title, shown, obscured, onFailure }: Props) 
   const [full, setFull] = useState(false);
   const [fill, setFill] = useState(false);
   const [fullscreen, setFullscreen] = useState<"enter" | "exit" | null>(null);
-  const playback = useFilmPlayback({ src: film.src, active: shown && !obscured, full, shotAt: filmShot });
+  const playback = useFilmPlayback({
+    src: film.src, mobileSrc: film.mobileSrc, active: shown && !obscured, full, shotAt: film.shotAt,
+  });
   const { band, video, shot, muted, paused, sound, toggle } = playback;
   const slot = shot < 2 ? 0 : shot < 5 ? 1 : 2;
   const Audio = muted ? VolumeX : Volume2;
@@ -63,7 +65,7 @@ export function ProductFilm({ film, title, shown, obscured, onFailure }: Props) 
       <div className={styles.tiles}><FilmTiles film={film} onFailure={onFailure} /></div>
 
       {/* The same media element stays mounted when the browser promotes its window
-          to a modal, keeping playback time, audio and the buffered 1440p source. */}
+          to a modal, keeping playback time, audio and the buffered source. */}
       <dialog ref={dialog} className={styles.viewer} aria-label={`${title} full view`} aria-hidden={!full}
         onClose={() => {
           setFull(false);
@@ -90,7 +92,9 @@ export function ProductFilm({ film, title, shown, obscured, onFailure }: Props) 
           <div className={styles.head}>
             <div className="flex items-baseline gap-3 portrait:grid portrait:gap-1">
               <strong className="font-serif text-4xl leading-none font-normal portrait:text-[clamp(42px,11vw,72px)]">{film.name}</strong>
-              <span className="text-sm text-white/80">{title.replace(film.name, "").trim()}</span>
+              <span className="text-sm text-white/80">
+                {title.replace(film.name, "").trim()}{film.finish && ` · ${film.finish}`}
+              </span>
             </div>
             <Button type="button" aria-label="Close full view" onClick={() => dialog.current?.close()}>
               <span><X /></span>

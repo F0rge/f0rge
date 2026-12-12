@@ -4,6 +4,7 @@ const port = Number(process.env.STOREFRONT_ANALYTICS_MEDUSA_PORT || 9011)
 const includeAvanzi = process.env.STOREFRONT_TEST_AVANZI_GUIDANCE === 'true'
 const includeHomepageHero = process.env.STOREFRONT_TEST_HOMEPAGE_HERO === 'true'
 const includeFilms = process.env.STOREFRONT_TEST_PRODUCT_FILMS === 'true'
+const includeFlow = process.env.STOREFRONT_TEST_FLOW === 'true'
 // Dining Room gets two sub-category shelves (5 chairs, 2 tables); every other category stays without one.
 const includeSubcategories = process.env.STOREFRONT_TEST_SUBCATEGORIES === 'true'
 const category = (handle, name) => [{ id: `cat_${handle}`, name, handle }]
@@ -92,15 +93,25 @@ function roomPieces() {
   })
   return [
     roomPiece('delphine', 'Delphine Sofa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', [['P20254PC6', 'Grey leather', 20000]]),
-    ...process.env.STOREFRONT_TEST_FLOW === 'true' ? [
+    ...includeFlow ? [
       roomPiece('scarlett', 'Scarlett Sofa', 'c8d4e8d0-fbab-41fc-aea3-f2532ab4a7e3', [['P20301PC3', 'Milan 104', 49990]]),
       roomPiece('kidman', 'Kidman Corner Sofa', 'group-d61c4b39-c9bc-5bbb-8997-f66d71f8dbb5',
         [['P20307PC3', 'Sand', 47990], ['P20302PC3', 'Taupe', 47990]]),
+    ] : [],
+    ...(includeFilms || includeFlow) ? [
       roomPiece('simone', 'Simone King Bed', 'group-51632a5c-8dfc-55d5-9d12-b1e05f4ac5ee',
         [['P62687PC4', 'Graphite Grey', 29600], ['P62686PC4', 'Antique Gold', 29600]]),
     ] : [],
     ...includeFilms ? [
       roomPiece('hamilton', 'Hamilton Dining Table', '455a6170-43a3-4808-b3d2-1681d70a3782', [['P62698PC2', 'Marble', 29980]]),
+      roomPiece('eva', 'Eva Headboard with Bed Base K/S Xtra Length - Grey Velvet', 'bca90658-de12-4937-9f14-16a53588174a', [['P36410PC2', 'Grey velvet', 22000]]),
+      roomPiece('hayden', 'Hayden Round Dining Table', 'c02d0c9c-cfc0-44d1-884c-de20cfc781c6', [['P62699PC3', 'Marble', 25000]]),
+      roomPiece('chela_round', 'Chela Round Dining Table', '3ae5238e-4882-4ca2-8817-fcfc6fe18afc', [['P61601', 'Gold', 23000]]),
+      roomPiece('chela_rect', 'Chela Dining Table', 'a32f7a15-f21b-492c-bfd7-405d9e3eec1e', [['P61602', 'Gold', 24000]]),
+      roomPiece('glass_top', 'Glass-Top Dining Table', 'f2862f06-6712-4f6a-8098-9baec5e4361b', [['P35043PC2', 'Glass', 21000]]),
+      roomPiece('saturn', 'Saturn Dining Table', 'b1ed80f4-2351-40f6-afdc-df30e3f6ce7a', [['P61399', 'Stainless steel', 20000]]),
+      roomPiece('cassia', 'Cassia Dining Table', '00f93cc1-a900-4275-82b1-5797b4c2b470', [['P62721PC2', 'Gold', 23000]]),
+      roomPiece('chrome', 'Chrome X-Base for Dining Table', 'f762a48b-7115-4c93-a541-f68c411b214c', [['P35067', 'Chrome', 8500]]),
       roomPiece('parks', 'Parks Console Table', '853f5295-1d16-4e50-b9af-96116c9e89dd', [['P62683PC2', 'Marble', 8990]]),
       roomPiece('maya', 'Maya Dining Chair', 'e0b625e6-494b-4b0c-96e8-04524f742258',
         [['P62668X2', 'Grey', 4400], ['OTHER-CHAIR', 'Cream', 4400]]),
