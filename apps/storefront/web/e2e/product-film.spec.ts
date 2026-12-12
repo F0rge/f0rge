@@ -1,11 +1,26 @@
 import { expect, test, type Page } from "@playwright/test";
 
-const products = {
-  Hamilton: "/product/455a6170-43a3-4808-b3d2-1681d70a3782",
-  Maya: "/product/e0b625e6-494b-4b0c-96e8-04524f742258",
-  Parks: "/product/853f5295-1d16-4e50-b9af-96116c9e89dd",
-  Delphine: "/product/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-};
+const hamilton = "/product/455a6170-43a3-4808-b3d2-1681d70a3782";
+const maya = "/product/e0b625e6-494b-4b0c-96e8-04524f742258";
+const parks = "/product/853f5295-1d16-4e50-b9af-96116c9e89dd";
+const delphine = "/product/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const simone = "/product/firstout-group-51632a5c-8dfc-55d5-9d12-b1e05f4ac5ee";
+const products = [
+  ["Hamilton", "hamilton", hamilton],
+  ["Maya", "maya", maya],
+  ["Parks", "parks", parks],
+  ["Delphine", "delphine", delphine],
+  ["Simone", "simone-graphite", simone],
+  ["Simone", "simone-antique", simone + "?variant=variant_P62686PC4"],
+  ["Eva", "eva", "/product/bca90658-de12-4937-9f14-16a53588174a"],
+  ["Hayden", "hayden", "/product/c02d0c9c-cfc0-44d1-884c-de20cfc781c6"],
+  ["Chela", "chela-round", "/product/3ae5238e-4882-4ca2-8817-fcfc6fe18afc"],
+  ["Chela", "chela-rect", "/product/a32f7a15-f21b-492c-bfd7-405d9e3eec1e"],
+  ["Glass-Top", "glass-top", "/product/f2862f06-6712-4f6a-8098-9baec5e4361b"],
+  ["Saturn", "saturn", "/product/b1ed80f4-2351-40f6-afdc-df30e3f6ce7a"],
+  ["Cassia", "cassia", "/product/00f93cc1-a900-4275-82b1-5797b4c2b470"],
+  ["Chrome", "chrome", "/product/f762a48b-7115-4c93-a541-f68c411b214c"],
+];
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const film = (page: Page) => page.locator("[data-main-image] video");
@@ -16,18 +31,20 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("storefront-analytics-consent-v1", "rejected"));
 });
 
-for (const [name, path] of Object.entries(products)) {
-  test(`${name} plays only its own muted 1440p film and keeps the original six photographs`, async ({ page }) => {
+for (const [name, key, path] of products) {
+  test(`${key} plays only its own muted film and keeps the original six photographs`, async ({ page }) => {
     await page.goto(path);
     const video = film(page);
     await expect(video).toHaveCount(1);
-    await expect(video).toHaveAttribute("src", "/films/" + name.toLowerCase() + ".mp4");
+    await expect(video).toHaveAttribute("src", "/films/" + key + ".mp4");
     await expect(video).toHaveJSProperty("muted", true);
     await expect(video).toHaveJSProperty("playsInline", true);
     await expect(video).toHaveJSProperty("loop", true);
     await expect(video).toHaveJSProperty("controls", false);
-    await expect(video).toHaveJSProperty("videoWidth", 2560, { timeout: 15000 });
-    await expect(video).toHaveJSProperty("videoHeight", 1440);
+    const original = name === "Parks" || name === "Maya";
+    await expect(video).toHaveJSProperty("videoWidth", original ? 2560 : 3840, { timeout: 15000 });
+    await expect(video).toHaveJSProperty("videoHeight", original ? 1440 : 2160);
+    if (!original) await expect(video).toHaveJSProperty("duration", 10);
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0);
     await expect(page.getByRole("button", { name: /Explore .* in 3D/ })).toHaveCount(name === "Delphine" ? 1 : 0);
 
@@ -55,12 +72,31 @@ for (const [name, path] of Object.entries(products)) {
   });
 }
 
+test("switching Simone finishes replaces the film and restores muted playback", async ({ page }) => {
+  await page.goto(simone);
+  const video = film(page);
+  await expect(video).toHaveAttribute("src", "/films/simone-graphite.mp4");
+  await button(page, "Unmute film").click();
+  await expect(video).toHaveJSProperty("muted", false);
+  await button(page, "Antique Gold").click();
+  await expect(page.locator("#product-sku")).toHaveText("SKU P62686PC4");
+  await expect(video).toHaveAttribute("src", "/films/simone-antique.mp4");
+  await expect(video).toHaveJSProperty("muted", true);
+  await button(page, "Open full view").click();
+  await expect(page.getByRole("dialog")).toContainText("King Bed · Antique Gold");
+  await button(page, "Close full view").click();
+  await button(page, "Graphite Grey").click();
+  await expect(page.locator("#product-sku")).toHaveText("SKU P62687PC4");
+  await expect(video).toHaveAttribute("src", "/films/simone-graphite.mp4");
+  await expect(video).toHaveJSProperty("muted", true);
+});
+
 test.describe("Touch gallery", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
   test("both outside panels pause and resume on a tablet", async ({ page }) => {
     await page.setViewportSize({ width: 768, height: 1024 });
-    await page.goto(products.Parks);
+    await page.goto(parks);
     const video = film(page);
     const band = page.getByRole("group", { name: /Parks .* detail film/ });
     await expect(video).toHaveJSProperty("paused", false);
@@ -72,8 +108,11 @@ test.describe("Touch gallery", () => {
   });
 
   test("motion visits all three positions and opens the same video in portrait full view", async ({ page }) => {
-    await page.goto(products.Hamilton);
+    await page.goto(hamilton);
     const video = film(page);
+    await expect(video).toHaveAttribute("src", "/films/hamilton-mobile.mp4");
+    await expect(video).toHaveJSProperty("videoWidth", 1920, { timeout: 15000 });
+    await expect(video).toHaveJSProperty("videoHeight", 1080);
     const band = page.getByRole("group", { name: /Hamilton .* detail film/ });
     for (const slot of [0, 1, 2, 0]) {
       await expect(band).toHaveAttribute("data-slot", String(slot), { timeout: 10000 });
@@ -118,7 +157,7 @@ test.describe("Touch gallery", () => {
         return Promise.reject(new DOMException("Autoplay blocked", "NotAllowedError"));
       };
     });
-    await page.goto(products.Parks);
+    await page.goto(parks);
     const video = film(page);
     await expect(button(page, "Resume motion")).toBeVisible();
     await button(page, "Unmute film").tap();
@@ -135,7 +174,7 @@ test.describe("Touch gallery", () => {
 
 test("reduced motion waits for a decision and switching to another finish removes the film", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto(products.Maya);
+  await page.goto(maya);
   const video = film(page);
   await expect(video).toHaveJSProperty("paused", true);
   await expect(video).not.toHaveAttribute("src", /.+/);
@@ -153,7 +192,7 @@ test("reduced motion waits for a decision and switching to another finish remove
 test("a missing film leaves zoom, photographs and buying controls intact", async ({ page }) => {
   await page.route("**/films/parks.mp4", (route) => route.abort());
   const failed = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/films/parks.mp4"));
-  await page.goto(products.Parks);
+  await page.goto(parks);
   await failed;
   await expect(button(page, "Show the Parks film")).toHaveCount(0);
   await expect(button(page, "Show image 1 of 6")).toHaveAttribute("aria-pressed", "true");
@@ -166,7 +205,7 @@ test("a missing film leaves zoom, photographs and buying controls intact", async
 });
 
 test("zoom pauses Delphine without losing the film, and stepping selects the original photo index", async ({ page }) => {
-  await page.goto(products.Delphine);
+  await page.goto(delphine);
   const video = film(page);
   await expect(video).toHaveJSProperty("paused", false);
   await button(page, "Enlarge Delphine Sofa photograph").click();
