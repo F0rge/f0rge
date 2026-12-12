@@ -15,6 +15,7 @@ from sqlalchemy import Row, delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.crud.location import LocationCRUD
 from app.crud.sku import SkuCRUD
 from app.crud.sku_bom_line import SkuBomLineCRUD
@@ -475,7 +476,7 @@ class SkuService:
                 if data.opening_location_id is not None:
                     assert data.opening_qty is not None
                     assert data.opening_unit_cost_zar is not None
-                    opening_date = data.opening_date or datetime.date.today()
+                    opening_date = data.opening_date or shop_today()
                     await self.stock_movements.apply_incoming_qty(
                         sku_id=sku.id,
                         location_id=data.opening_location_id,

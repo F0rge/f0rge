@@ -127,6 +127,21 @@ export default function ReadProformaPage() {
   const materials = useMaterials("all", skuOpen);
   const [skuSaving, setSkuSaving] = useState(false);
   const [submitForApproval, setSubmitForApproval] = useState(false);
+  const documentCurrency = currency.trim().toUpperCase();
+  const selectedSupplier = suppliers.find((supplier) => supplier.id === supplierId);
+  const supplierCurrency = selectedSupplier
+    ? selectedSupplier.default_currency.trim().toUpperCase() || "USD"
+    : null;
+  const currencyMismatch =
+    !createNewSupplier && supplierCurrency !== null && documentCurrency !== supplierCurrency;
+  const keptWithoutSku = lines.some((line) => !line.skip && !line.sku_id);
+  const canConfirm =
+    review != null &&
+    documentCurrency.length === 3 &&
+    documentNumber.trim() &&
+    documentDate &&
+    (createNewSupplier ? supplierName.trim() : selectedSupplier && !currencyMismatch) &&
+    lines.some((line) => !line.skip);
 
   useEffect(() => {
     return () => {
@@ -196,7 +211,7 @@ export default function ReadProformaPage() {
     try {
       const created = await createSupplier({
         name: supplierName.trim(),
-        default_currency: currency,
+        default_currency: documentCurrency,
         vat_number: supplierVat.trim() || null,
         address: supplierAddress.trim() || null,
       });
@@ -296,7 +311,7 @@ export default function ReadProformaPage() {
   }
 
   async function confirm() {
-    if (!file || !review) {
+    if (!file || !review || !canConfirm) {
       return;
     }
     setSaving(true);
@@ -309,12 +324,12 @@ export default function ReadProformaPage() {
               name: supplierName.trim(),
               vat_number: supplierVat.trim() || null,
               address: supplierAddress.trim() || null,
-              default_currency: currency,
+              default_currency: documentCurrency,
             }
           : null,
         document_number: documentNumber.trim(),
         document_date: documentDate,
-        currency: currency.trim(),
+        currency: documentCurrency,
         payment_terms: paymentTerms.trim() || null,
         deposit: deposit.trim() || null,
         vat_total: review.vat_total,
@@ -338,14 +353,6 @@ export default function ReadProformaPage() {
       setSaving(false);
     }
   }
-
-  const keptWithoutSku = lines.some((line) => !line.skip && !line.sku_id);
-  const canConfirm =
-    review != null &&
-    documentNumber.trim() &&
-    documentDate &&
-    (createNewSupplier ? supplierName.trim() : supplierId) &&
-    lines.some((line) => !line.skip);
 
   if (!canMutate) {
     return (
@@ -476,7 +483,11 @@ export default function ReadProformaPage() {
               >
                 <SelectItem value="" text="Choose a supplier" />
                 {suppliers.map((row) => (
-                  <SelectItem key={row.id} value={row.id} text={row.name} />
+                  <SelectItem
+                    key={row.id}
+                    value={row.id}
+                    text={`${row.name} (${row.default_currency || "USD"})`}
+                  />
                 ))}
               </Select>
             )}
@@ -504,7 +515,18 @@ export default function ReadProformaPage() {
               labelText="Currency"
               value={currency}
               onChange={(event) => setCurrency(event.target.value.toUpperCase())}
+              invalid={documentCurrency.length !== 3}
+              invalidText="Enter the three-letter currency code from the proforma."
             />
+            {currencyMismatch && documentCurrency.length === 3 ? (
+              <InlineNotification
+                kind="error"
+                title={`Proforma currency ${documentCurrency} does not match supplier currency ${supplierCurrency}.`}
+                subtitle="Check the proforma currency or choose a supplier that uses it."
+                hideCloseButton
+                lowContrast
+              />
+            ) : null}
             <TextInput
               id="payment-terms"
               labelText="Payment terms"

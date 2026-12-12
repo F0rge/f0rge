@@ -22,4 +22,9 @@ describe("staff invitation capacity", () => {
     expect(staffInvitationFor([invitation], " Staff@EXAMPLE.com ")).toEqual(invitation);
     expect(staffInvitationFor([{ ...invitation, status: "accepted" }, { ...invitation, status: "revoked" }], invitation.email)).toBeUndefined();
   });
+  it("finds withdrawn invitations for reissue only for the matching email", () => {
+    const revoked = { id: "1", email: "staff@example.com", role: "buyer", status: "revoked", delivery_confirmed: false };
+    expect(staffInvitationFor([revoked], " Staff@EXAMPLE.com ", "revoked")).toEqual(revoked);
+    expect(staffInvitationFor([revoked], "other@example.com", "revoked")).toBeUndefined();
+  });
 });

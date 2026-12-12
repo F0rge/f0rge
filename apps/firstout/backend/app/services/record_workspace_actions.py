@@ -21,7 +21,7 @@ from app.schemas.price_list import PriceListUpdate
 from app.schemas.repeating_invoice import RepeatingInvoiceUpdate
 from app.schemas.supplier import SupplierUpdate
 from app.schemas.user import UserUpdate
-from app.services.accounts import AccountService
+from app.services.accounts import AccountService, archive_block_reason
 from app.services.bills import BillService
 from app.services.customers_crm import CustomersCrmService
 from app.services.invoices import InvoiceService
@@ -103,8 +103,8 @@ async def blocked_reason(
         identity = await UserCRUD(db).get_by_id(row.id)
         if identity is not None and identity.is_disabled:
             return "Global identity access must be managed separately"
-    if resource == "accounts" and action == "archive" and row.is_system:
-        return "System posting accounts are protected"
+    if resource == "accounts" and action == "archive":
+        return archive_block_reason(row.is_system, row.balance_zar)
     if resource == "price-lists" and action == "delete":
         assigned = await db.scalar(
             select(func.count()).select_from(Customer).where(Customer.price_list_id == row.id)
@@ -183,4 +183,4 @@ async def apply_action(
     elif resource == "users":
         await UserService(db).update(record_id, UserUpdate(is_disabled=action == "disable"))
     else:
-        await RoleService(db).delete(record_id)
+        await RoleService(db).delete(record_id, actor)

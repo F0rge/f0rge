@@ -1,5 +1,6 @@
 "use client";
 
+import { formatCurrencyAmount, normalizeMoneyInput } from "@/lib/money";
 import { currentForWrite } from "@/lib/query-client";
 import {
   Button,
@@ -46,7 +47,7 @@ import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { partialPaymentError } from "@/lib/payment-status";
 import { workspaceIdentity } from "@/lib/record-workspace";
-import { localIsoDate } from "@/lib/dates";
+import { formatDate, localIsoDate } from "@/lib/dates";
 
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -82,11 +83,11 @@ const adapter = {
     { key: "direction", label: "Direction", render: (item) => (item.direction === "in" ? "In" : "Out") },
     { key: "party_name", label: "Party", sortable: true, render: (item) => item.party_name ?? "—" },
     { key: "document_number", label: "Against", sortable: true, render: (item) => <AgainstLink payment={item} /> },
-    { key: "amount", label: "Amount", numeric: true, sortable: true, render: (item) => item.amount },
+    { key: "amount", label: "Amount", numeric: true, sortable: true, render: (item) => formatCurrencyAmount(item.amount, item.currency) },
     { key: "currency", label: "Currency", render: (item) => item.currency },
     { key: "amount_zar", label: "ZAR", numeric: true, sortable: true, render: (item) => formatZarAmount(item.amount_zar) },
     { key: "fx_gain_loss_zar", label: "FX gain/loss", numeric: true, render: (item) => formatFxGainLoss(item.fx_gain_loss_zar) },
-    { key: "paid_on", label: "Paid on", sortable: true, render: (item) => item.paid_on },
+    { key: "paid_on", label: "Paid on", sortable: true, render: (item) => formatDate(item.paid_on) },
     { key: "tender", label: "Method", render: (item) => paymentMethodLabel(item.tender) },
     { key: "reference", label: "Reference", render: (item) => item.reference ?? "—" },
     { key: "is_reconciled", label: "Reconciled", render: (item) => <PaymentStatusTag payment={item} /> },
@@ -208,7 +209,7 @@ function PaymentsContent() {
                 <InlineNotification
                   kind="warning"
                   title="Voided"
-                  subtitle={`${item.voided_at?.slice(0, 10) ?? ""}. ${item.void_reason ?? ""}`}
+                  subtitle={`${item.voided_at ? formatDate(item.voided_at) : ""}. ${item.void_reason ?? ""}`}
                   hideCloseButton
                   lowContrast
                 />
@@ -219,11 +220,11 @@ function PaymentsContent() {
                 </RecordDetail>
                 <RecordDetail label={item.direction === "in" ? "Customer" : "Supplier"}>{item.party_name}</RecordDetail>
                 <RecordDetail label="Against"><AgainstLink payment={item} /></RecordDetail>
-                <RecordDetail label="Paid on">{item.paid_on}</RecordDetail>
+                <RecordDetail label="Paid on">{formatDate(item.paid_on)}</RecordDetail>
                 <RecordDetail label="Method">{paymentMethodLabel(item.tender)}</RecordDetail>
                 <RecordDetail label="Reference">{item.reference}</RecordDetail>
                 <RecordDetail label="Amount">
-                  {item.currency} {item.amount}
+                  {formatCurrencyAmount(item.amount, item.currency)}
                   {item.currency !== "ZAR" ? ` (${formatZarAmount(item.amount_zar)} at ${item.fx_to_zar})` : ""}
                 </RecordDetail>
                 <RecordDetail label="Status"><PaymentStatusTag payment={item} /></RecordDetail>
@@ -341,7 +342,7 @@ function RecordPaymentModal({
           ? {
               direction: "in",
               invoice_id: selected.document_id,
-              amount: amount.trim(),
+              amount: normalizeMoneyInput(amount) ?? amount.trim(),
               currency: "ZAR",
               paid_on: paidOn,
               ...methodFields,
@@ -349,7 +350,7 @@ function RecordPaymentModal({
           : {
               direction: "out",
               bill_id: selected.document_id,
-              amount: amount.trim(),
+              amount: normalizeMoneyInput(amount) ?? amount.trim(),
               currency: selected.currency,
               fx_to_zar: foreign ? fx.trim() : undefined,
               paid_on: paidOn,
@@ -402,14 +403,15 @@ function RecordPaymentModal({
             <SelectItem
               key={item.document_id}
               value={item.document_id}
-              text={`${item.number} · ${item.contact_name} · ${item.currency} ${item.outstanding_foreign} owing`}
+              text={`${item.number} · ${item.contact_name} · ${formatCurrencyAmount(item.outstanding_foreign, item.currency)} owing`}
             />
           ))}
         </Select>
         <TextInput
           id="payment-amount"
+          inputMode="decimal"
           labelText={`Amount (${selected?.currency ?? "ZAR"})`}
-          helperText={selected ? `Up to ${selected.currency} ${selected.outstanding_foreign} still owing.` : undefined}
+          helperText={selected ? `Up to ${formatCurrencyAmount(selected.outstanding_foreign, selected.currency)} still owing.` : undefined}
           value={amount}
           onChange={(event) => setAmount(event.target.value)}
         />

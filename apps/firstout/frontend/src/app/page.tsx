@@ -1,5 +1,7 @@
 "use client";
 
+import { formatCurrencyAmount } from "@/lib/money";
+import { formatDateTime } from "@/lib/dates";
 import {
   Button,
   ClickableTile,
@@ -50,12 +52,6 @@ import { useAuth } from "@/lib/auth";
 import { formatQuantity } from "@/lib/quantity";
 import styles from "./page.module.css";
 
-function formatZar(value: string, currency: string): string {
-  const amount = Number(value);
-  if (!Number.isFinite(amount)) return value;
-  return `${amount.toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
-}
-
 function formatRelativeTime(iso: string): string {
   const then = new Date(iso).getTime();
   if (!Number.isFinite(then)) return iso;
@@ -66,7 +62,7 @@ function formatRelativeTime(iso: string): string {
   if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
   const days = Math.round(hours / 24);
   if (days === 1) return "Yesterday";
-  return days < 7 ? `${days} days ago` : new Date(iso).toLocaleString("en-ZA");
+  return days < 7 ? `${days} days ago` : formatDateTime(iso);
 }
 
 const attentionActions: Record<
@@ -208,7 +204,7 @@ export default function HomePage() {
           value: formatQuantity(summary.on_hand_qty),
           unit: "units",
           detail: canViewCost
-            ? `${formatZar(summary.on_hand_value_zar, summary.home_currency)} landed cost`
+            ? `${formatCurrencyAmount(summary.on_hand_value_zar, summary.home_currency, { roundToCents: true })} landed cost`
             : "Across your locations",
           icon: InventoryManagement,
           attention: false,
@@ -218,7 +214,7 @@ export default function HomePage() {
           value: formatQuantity(summary.on_order_qty),
           unit: "units",
           detail: canViewCost
-            ? `${formatZar(summary.on_order_value_zar, summary.home_currency)} estimated`
+            ? `${formatCurrencyAmount(summary.on_order_value_zar, summary.home_currency, { roundToCents: true })} estimated`
             : "Awaiting stock receipt",
           icon: Delivery,
           attention: false,
@@ -235,7 +231,7 @@ export default function HomePage() {
           label: "Open laybys",
           value: summary.open_laybys_count.toLocaleString("en-ZA"),
           unit: "active",
-          detail: `${formatZar(summary.open_laybys_balance_zar, summary.home_currency)} outstanding`,
+          detail: `${formatCurrencyAmount(summary.open_laybys_balance_zar, summary.home_currency, { roundToCents: true })} outstanding`,
           icon: Receipt,
           attention: false,
         },
@@ -508,9 +504,10 @@ export default function HomePage() {
                     Aged stock value
                   </h2>
                   <p className="cds--type-heading-03">
-                    {formatZar(
+                    {formatCurrencyAmount(
                       summary.aged_stock_value_zar,
                       summary.home_currency,
+                      { roundToCents: true },
                     )}
                   </p>
                   <p className="cds--type-label-01">

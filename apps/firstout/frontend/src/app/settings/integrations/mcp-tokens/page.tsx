@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate, formatDateTime } from "@/lib/dates";
 import { Add, Password, Renew } from "@carbon/icons-react";
 import {
   Accordion, AccordionItem, Button, CodeSnippet, InlineNotification, Layer,
@@ -33,13 +34,10 @@ const statusLabels = {
   expired: { text: "Expired", type: "warm-gray" },
   revoked: { text: "Revoked", type: "gray" },
 } as const;
-const dateFormat = new Intl.DateTimeFormat("en-ZA", { dateStyle: "medium" });
-const dateTimeFormat = new Intl.DateTimeFormat("en-ZA", { dateStyle: "medium", timeStyle: "short" });
 
 function TokenDate({ value, showTime = false }: { value: string | null; showTime?: boolean }) {
   if (!value) return <>Never</>;
-  const date = new Date(value);
-  return <time dateTime={value} title={dateTimeFormat.format(date)}>{(showTime ? dateTimeFormat : dateFormat).format(date)}</time>;
+  return <time dateTime={value} title={formatDateTime(value)}>{showTime ? formatDateTime(value) : formatDate(value)}</time>;
 }
 
 function TokenDirectory({ organisation }: { organisation: string }) {

@@ -7,13 +7,13 @@ the stock at its sources and books the cost of sales there.
 
 from __future__ import annotations
 
-import datetime
 import uuid
 from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.crud.purchase_order import LocationStockCRUD
 from app.crud.stock_reservation import StockReservationCRUD
 from app.models.journal import JournalDocumentType
@@ -84,7 +84,7 @@ class TillInvoicePick:
         a source with no unit cost.
         """
         assert pick.invoice is not None
-        today = datetime.date.today()
+        today = shop_today()
         # post() only runs when cost of goods > 0; this also stops zero-cost stock moving.
         await assert_date_postable(self.db, today)
         stocks = LocationStockCRUD(self.db)

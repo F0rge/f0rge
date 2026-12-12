@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/dates";
 import { currentForWrite } from "@/lib/query-client";
 import { LoadingRegion } from "@/components/page-loading";
 import { Button, InlineNotification, SkeletonText, Stack, Tag, Tile } from "@carbon/react";
@@ -33,7 +34,6 @@ import {
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { queryKeys, referenceQueries } from "@/lib/queries";
-import { formatIsoDate } from "@/lib/customer-crm";
 import { isCin7GeneratedPriceList } from "@/lib/price-lists";
 
 function DetailRow({ label, value }: { label: string; value: string }) {
@@ -276,7 +276,7 @@ function CustomerDetail({ id }: { id: string }) {
                       : "—"
                   }
                 />
-                <DetailRow label="Last purchase" value={formatIsoDate(customer.last_purchase_date)} />
+                <DetailRow label="Last purchase" value={formatDate(customer.last_purchase_date)} />
                 <DetailRow label="Price list" value={priceListLabel(customer, priceLists.data ?? [])} />
                 <DetailRow label="Phone" value={customer.phone ?? "—"} />
                 <DetailRow label="Email" value={customer.email ?? "—"} />

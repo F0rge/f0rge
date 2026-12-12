@@ -1,5 +1,6 @@
 "use client";
 
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { PageLoading } from "@/components/page-loading";
 import {
   Button,
@@ -16,7 +17,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys, referenceQueries } from "@/lib/queries";
 import { pickDefaultsQuery, pickDetailQuery } from "@/lib/pick-queries";
 import { workspaceIdentity } from "@/lib/record-workspace";
-import { currentForWrite, isAccessDenied } from "@/lib/query-client";
+import { currentForWrite, getCurrentQueryData, isAccessDenied } from "@/lib/query-client";
 import { SkuLink } from "@/components/sku-link";
 
 import { PickMatrix } from "@/components/pick-matrix";
@@ -76,13 +77,16 @@ function PickDetail({ id }: { id: string }) {
   const [collectEdit, setCollectEdit] = useState<boolean>();
   const [ackSplit, setAckSplit] = useState(false);
   const [confirmSplitRequired, setConfirmSplitRequired] = useState(false);
+  const { confirm, confirmation } = useActionConfirmation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const activeLocations = (locations.data ?? []).filter(isActiveLocation);
-  const stagingLocationId = stagingEdit ?? (pick?.staging_location_id || firstWarehouseId(activeLocations));
-  const collectFromShowroom = collectEdit ?? pick?.collect_from_showroom ?? false;
+  const retryingStaging = pick?.status === "picking";
+  const originalStagingId = retryingStaging ? pick.staging_location_id : null;
+  const stagingLocationId = originalStagingId ?? stagingEdit ?? (pick?.staging_location_id || firstWarehouseId(activeLocations));
+  const collectFromShowroom = (retryingStaging ? undefined : collectEdit) ?? pick?.collect_from_showroom ?? false;
   const qty = qtyMapFromAllocations(wantsDefaults && defaults.data ? defaults.data.lines : lines);
   for (const [skuId, amounts] of Object.entries(edits)) {
     qty[skuId] = { ...qty[skuId], ...amounts };
@@ -169,7 +173,8 @@ function PickDetail({ id }: { id: string }) {
         collect_from_showroom: collectFromShowroom,
       });
       applyPick(updated);
-      setNotice(`${updated.pick_number || "Pick"} completed.`);
+      const number = updated.pick_number || "Pick";
+      setNotice(updated.status === "staged" ? `${number} staged.` : `${number} is awaiting transfer receipt.`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to complete pick.");
     } finally {
@@ -181,14 +186,15 @@ function PickDetail({ id }: { id: string }) {
     if (!pick || !canMutate || !current || !canCancelPick(pick.status)) {
       return;
     }
+    if (getCurrentQueryData<PickDocument>(client, detailOptions.queryKey) !== pick) {
+      throw new Error("The pick has changed or is still refreshing. Check the pick and try again.");
+    }
     setBusy(true);
     setError(null);
     try {
       const updated = await cancelPick(pick.id);
       applyPick(updated);
       setNotice(`${updated.pick_number || "Pick"} cancelled.`);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to cancel pick.");
     } finally {
       setBusy(false);
     }
@@ -209,7 +215,8 @@ function PickDetail({ id }: { id: string }) {
     }
   }
 
-  const showSplitBanner = needsConfirm || confirmSplitRequired;
+  const showSplitBanner = pick?.status === "draft" && (needsConfirm || confirmSplitRequired);
+  const fixedStagingLocation = Boolean(originalStagingId);
 
   const readFailure = readError ? (
     <Stack gap={3}>
@@ -223,6 +230,7 @@ function PickDetail({ id }: { id: string }) {
 
   return (
     <Stack gap={6}>
+      {confirmation}
       <div className="firstout-page-header">
         <div>
           <Button kind="ghost" size="sm" onClick={() => router.push("/picks")}>
@@ -334,7 +342,14 @@ function PickDetail({ id }: { id: string }) {
                 Print slip
               </Button>
               {canMutate && canCancelPick(pick.status) ? (
-                <Button kind="danger--tertiary" disabled={busy || !current} onClick={() => void handleCancel()}>
+                <Button kind="danger--tertiary" disabled={busy || !current} onClick={(event) => confirm(event.currentTarget, {
+                  heading: "Cancel pick?",
+                  description: `${pick.pick_number || "This pick"} will close and can no longer be completed.`,
+                  primaryText: "Cancel pick",
+                  danger: true,
+                  secondaryText: "Keep pick",
+                  onSubmit: handleCancel,
+                })}>
                   Cancel
                 </Button>
               ) : null}
@@ -344,7 +359,12 @@ function PickDetail({ id }: { id: string }) {
                 <Select
                   id="pick-staging"
                   labelText="Staging location"
-                  helperText="Defaults to the first warehouse location."
+                  helperText={
+                    fixedStagingLocation
+                      ? "Retry sends missing stock to the original staging location."
+                      : "Defaults to the first warehouse location."
+                  }
+                  disabled={fixedStagingLocation}
                   value={stagingLocationId}
                   onChange={(event) => setStagingEdit(event.target.value)}
                 >
@@ -353,14 +373,16 @@ function PickDetail({ id }: { id: string }) {
                     <SelectItem key={location.id} value={location.id} text={location.name} />
                   ))}
                 </Select>
-                <Checkbox
-                  id="pick-collect-showroom"
-                  labelText="Collect from showroom"
-                  checked={collectFromShowroom}
-                  onChange={() => setCollectEdit(!collectFromShowroom)}
-                />
+                {!retryingStaging ? (
+                  <Checkbox
+                    id="pick-collect-showroom"
+                    labelText="Collect from showroom"
+                    checked={collectFromShowroom}
+                    onChange={() => setCollectEdit(!collectFromShowroom)}
+                  />
+                ) : null}
                 <Button kind="primary" disabled={busy || !current || !currentForWrite(locations)} onClick={() => void handleComplete()}>
-                  Complete
+                  {retryingStaging ? "Retry staging" : "Complete"}
                 </Button>
               </Stack>
             ) : null}

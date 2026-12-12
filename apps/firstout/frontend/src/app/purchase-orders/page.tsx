@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/dates";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Suspense, useDeferredValue, useState } from "react";
 import {
@@ -37,7 +38,6 @@ import { PurchaseOrderComposer } from "@/components/purchase-orders/composer";
 import {
   SelectedOrder,
   SelectedOrderLoading,
-  orderDate,
   statusPresentation,
 } from "@/components/purchase-orders/selected-order";
 import styles from "@/components/purchase-orders/purchase-orders.module.css";
@@ -483,7 +483,7 @@ function PurchaseOrdersWorkspace({ canRaise }: { canRaise: boolean }) {
                           {order.line_count}
                         </TableCell>
                         <TableCell>
-                          {orderDate(order.ordered_at || order.created_at)}
+                          {formatDate(order.ordered_at || order.created_at)}
                         </TableCell>
                       </TableRow>
                     ))}

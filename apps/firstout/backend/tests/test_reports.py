@@ -121,7 +121,7 @@ async def test_vat201_csv_download(owner_client: AsyncClient) -> None:
     )
     assert resp.status_code == 200
     assert "text/csv" in resp.headers["content-type"]
-    assert b"VAT201 Draft" in resp.content
+    assert b"VAT201 worksheet" in resp.content
 
 
 async def test_vat201_pdf_download(owner_client: AsyncClient) -> None:

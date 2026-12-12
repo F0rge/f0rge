@@ -64,25 +64,72 @@ export function displayPrice(value: string | null | undefined): string {
   return value ?? "—";
 }
 
-export function formatZarAmount(value: string | null | undefined): string {
-  if (!value) {
-    return "—";
+/** Accept a decimal point or decimal comma and unambiguous three-digit grouping. */
+export function normalizeMoneyInput(value: string): string | null {
+  const text = value.trim().replace(/[\u00a0\u202f]/g, " ");
+  if (
+    /^[+-]?\d{1,3}(?:,\d{3})+\.\d+$/.test(text) ||
+    /^[+-]?\d{1,3}(?:,\d{3}){2,}$/.test(text)
+  ) {
+    return text.replace(/,/g, "");
   }
-  return `R ${value}`;
+
+  const match = /^([+-]?)(\d{1,3}(?: \d{3})+|\d*)(?:(\.\d*|,\d{1,2}))?$/.exec(text);
+  if (!match) return null;
+  const [, sign, whole, decimals = ""] = match;
+  const fraction = decimals.slice(1);
+  if (!whole && !fraction) return null;
+  return `${sign}${whole.replace(/ /g, "") || "0"}${fraction ? `.${fraction}` : ""}`;
+}
+
+function decimalParts(value: string | number | null | undefined) {
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(String(value ?? "").trim());
+  if (!match) return null;
+  const [, sign, digits, fraction = ""] = match;
+  const whole = digits.replace(/^0+(?=\d)/, "");
+  const negative = sign === "-" && (whole !== "0" || /[1-9]/.test(fraction));
+  return { negative, whole, fraction };
+}
+
+/** Return a plain decimal suitable for a cents field, using Decimal's HALF_UP rule. */
+export function roundDecimalToCents(value: string | number | null | undefined): string | null {
+  const parts = decimalParts(value);
+  if (!parts) return null;
+  const { negative, whole, fraction } = parts;
+  const padded = fraction.padEnd(3, "0");
+  const cents = BigInt(whole + padded.slice(0, 2)) + BigInt(Number(padded[2]) >= 5 ? 1 : 0);
+  const digits = cents.toString().padStart(3, "0");
+  return `${negative && cents !== BigInt(0) ? "-" : ""}${digits.slice(0, -2)}.${digits.slice(-2)}`;
+}
+
+/** Keep significant decimal places from the API, including four-place source amounts. */
+export function formatCurrencyAmount(
+  value: string | number | null | undefined,
+  currency = "ZAR",
+  options?: { roundToCents: boolean },
+): string {
+  const parts = decimalParts(options?.roundToCents ? roundDecimalToCents(value) : value);
+  if (!parts) return "—";
+
+  const { negative, whole, fraction } = parts;
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  const decimals = fraction.replace(/0+$/, "").padEnd(2, "0");
+  const code = currency.toUpperCase();
+  return `${code === "ZAR" ? "R" : code} ${negative ? "-" : ""}${grouped}.${decimals}`;
+}
+
+export function formatZarAmount(value: string | number | null | undefined): string {
+  return formatCurrencyAmount(value);
 }
 
 export function formatFxGainLoss(value: string): string {
-  const amount = Number(value);
-  if (!Number.isFinite(amount) || amount === 0) {
-    return "R 0.00";
-  }
-  const prefix = amount > 0 ? "Gain " : "Loss ";
-  return `${prefix}R ${Math.abs(amount).toFixed(2)}`;
+  const rounded = roundDecimalToCents(value);
+  if (!rounded || rounded === "0.00") return formatZarAmount("0");
+  return rounded.startsWith("-")
+    ? `Loss ${formatZarAmount(rounded.slice(1))}`
+    : `Gain ${formatZarAmount(rounded)}`;
 }
 
-/** "R 3812.61" from a stored amount such as "3812.6058" (unit costs carry four decimals). */
 export function formatZarCents(value: string | number | null | undefined): string {
-  if (value === null || value === undefined || value === "") return "—";
-  const amount = Number(value);
-  return Number.isFinite(amount) ? `R ${formatPriceAmount(roundHalfUp(amount))}` : "—";
+  return formatCurrencyAmount(value, "ZAR", { roundToCents: true });
 }

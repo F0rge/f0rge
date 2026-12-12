@@ -19,8 +19,10 @@ from app.models.inventory import SkuStock
 from app.models.purchase_order import PurchaseOrder, PurchaseOrderStatus
 from app.models.sku import Sku
 from app.models.sku_supplier_price import SkuSupplierPrice
+from app.models.unit_cost_audit import UnitCostAudit, UnitCostAuditSource
+from app.permissions import STOCK_COST_VIEW
 
-from tests.test_purchase_orders import _create_supplier, _relogin_owner
+from tests.test_purchase_orders import _create_supplier, _pdf_text, _relogin_owner
 
 
 async def _kramerville_id(client: AsyncClient) -> str:
@@ -195,8 +197,63 @@ async def test_open_po_qty_counts_as_on_order(owner_client: AsyncClient) -> None
     assert after_item["suggested_qty"] == 3
 
 
-async def test_draft_po_creates_open_po_with_suggested_qty_and_unit_one(
+async def test_reorder_landed_cost_requires_stock_cost_view(
     owner_client: AsyncClient,
+    async_db: AsyncSession,
+) -> None:
+    supplier = await _create_supplier(owner_client, "Reorder Cost Supplier")
+    sku = await _sku_with_opening(
+        owner_client,
+        our_ref="RO-S12-COST",
+        opening_qty=3,
+        reorder_min=10,
+        preferred_supplier_id=supplier,
+    )
+    owner = await owner_client.get("/api/v1/auth/me")
+    assert owner.status_code == 200
+    landed_cost = Decimal("123.45")
+    async_db.add(
+        UnitCostAudit(
+            sku_id=UUID(sku["id"]),
+            changed_by_user_id=UUID(owner.json()["id"]),
+            source=UnitCostAuditSource.LAND,
+            new_cost_zar=landed_cost,
+        )
+    )
+    await async_db.flush()
+
+    cost_role = await owner_client.post(
+        "/api/v1/roles", json={"name": "Reorder cost reader", "permissions": [STOCK_COST_VIEW]}
+    )
+    assert cost_role.status_code == 201
+    cost_role_slug = cost_role.json()["slug"]
+    restricted_roles = ("warehouse", "till")
+    for role in (cost_role_slug, *restricted_roles):
+        await create_test_staff(owner_client, email=f"{role}-reorder@example.com", role=role)
+
+    authorised = await authenticate_as(owner_client, f"{cost_role_slug}-reorder@example.com")
+    assert authorised.status_code == 200
+    assert STOCK_COST_VIEW in authorised.json()["permissions"]
+    visible = await _reorder_item(owner_client, sku["id"])
+    assert visible is not None
+    assert Decimal(visible["last_landed_cost_zar"]) == landed_cost
+    assert visible["suggested_qty"] == 7
+    assert visible["preferred_supplier_name"] == "Reorder Cost Supplier"
+
+    for role in restricted_roles:
+        restricted = await authenticate_as(owner_client, f"{role}-reorder@example.com")
+        assert restricted.status_code == 200
+        assert STOCK_COST_VIEW not in restricted.json()["permissions"]
+        assert await _reorder_item(owner_client, sku["id"]) == {
+            **visible,
+            "last_landed_cost_zar": None,
+        }
+
+
+@pytest.mark.parametrize("legacy_placeholder", [False, True])
+async def test_reorder_requires_explicit_factory_amount_without_trustworthy_history(
+    owner_client: AsyncClient,
+    legacy_placeholder: bool,
 ) -> None:
     supplier = await _create_supplier(owner_client, "Reorder Supplier D")
     sku = await _sku_with_opening(
@@ -206,10 +263,30 @@ async def test_draft_po_creates_open_po_with_suggested_qty_and_unit_one(
         reorder_min=10,
         preferred_supplier_id=supplier,
     )
+    if legacy_placeholder:
+        prior = await owner_client.post(
+            "/api/v1/purchase-orders",
+            json={
+                "supplier_id": supplier,
+                "lines": [{"sku_id": sku["id"], "qty": 1, "factory_unit_amount": "1"}],
+            },
+        )
+        assert prior.status_code == 201
+
+    payload = {"sku_ids": [sku["id"]]}
+    missing = await owner_client.post("/api/v1/reorder/draft-po", json=payload)
+    assert missing.status_code == 400
+    assert "RO-S12-DRAFT" in missing.json()["detail"]
+    item = await _reorder_item(owner_client, sku["id"])
+    assert item["on_order"] == int(legacy_placeholder)
+    assert item["requires_factory_unit_amount"] is True
 
     resp = await owner_client.post(
         "/api/v1/reorder/draft-po",
-        json={"sku_ids": [sku["id"]]},
+        json={
+            **payload,
+            "factory_unit_amounts": {sku["id"]: {"supplier_id": supplier, "amount": "74.25"}},
+        },
     )
     assert resp.status_code == 201
     body = resp.json()
@@ -220,8 +297,90 @@ async def test_draft_po_creates_open_po_with_suggested_qty_and_unit_one(
     assert len(po["lines"]) == 1
     line = po["lines"][0]
     assert line["sku_id"] == sku["id"]
-    assert line["qty"] == 6
-    assert line["factory_unit_amount"] == "1"
+    assert line["qty"] == 6 - int(legacy_placeholder)
+    assert Decimal(line["factory_unit_amount"]) == Decimal("74.25")
+    pdf = await owner_client.get(f"/api/v1/purchase-orders/{po['id']}/pdf")
+    assert pdf.status_code == 200
+    assert "74.25" in _pdf_text(pdf.content)
+
+
+async def test_reorder_only_reuses_history_from_the_preferred_supplier(
+    owner_client: AsyncClient, async_client: AsyncClient
+) -> None:
+    preferred = await owner_client.post(
+        "/api/v1/suppliers", json={"name": "Preferred Factory", "default_currency": "ZAR"}
+    )
+    assert preferred.status_code == 201
+    preferred_id = preferred.json()["id"]
+    other = await owner_client.post(
+        "/api/v1/suppliers", json={"name": "Other Factory", "default_currency": "ZAR"}
+    )
+    assert other.status_code == 201
+    other_id = other.json()["id"]
+    known = await _sku_with_opening(
+        owner_client,
+        our_ref="RO-KNOWN",
+        opening_qty=1,
+        reorder_min=5,
+        preferred_supplier_id=other_id,
+    )
+    unknown = await _sku_with_opening(
+        owner_client,
+        our_ref="RO-OTHER-PRICE",
+        opening_qty=1,
+        reorder_min=5,
+        preferred_supplier_id=preferred_id,
+    )
+    prior = await owner_client.post(
+        "/api/v1/purchase-orders",
+        json={
+            "supplier_id": other_id,
+            "lines": [
+                {"sku_id": known["id"], "qty": 1, "factory_unit_amount": "27.20"},
+                {"sku_id": unknown["id"], "qty": 1, "factory_unit_amount": "2.50"},
+            ],
+        },
+    )
+    assert prior.status_code == 201
+    assert (await _reorder_item(owner_client, known["id"]))["requires_factory_unit_amount"] is False
+    assert (await _reorder_item(owner_client, unknown["id"]))[
+        "requires_factory_unit_amount"
+    ] is True
+
+    payload = {"sku_ids": [known["id"], unknown["id"]]}
+    missing = await owner_client.post("/api/v1/reorder/draft-po", json=payload)
+    assert missing.status_code == 400
+    assert "RO-OTHER-PRICE" in missing.json()["detail"]
+    assert (await _reorder_item(owner_client, known["id"]))["on_order"] == 1
+
+    stale = await owner_client.post(
+        "/api/v1/reorder/draft-po",
+        json={
+            **payload,
+            "factory_unit_amounts": {unknown["id"]: {"supplier_id": other_id, "amount": "55"}},
+        },
+    )
+    assert stale.status_code == 400
+    assert "preferred supplier" in stale.json()["detail"]
+
+    settings = await owner_client.patch(
+        "/api/v1/settings", json={"po_approval_threshold_zar": "100"}
+    )
+    assert settings.status_code == 200
+    buyer = await _create_buyer_s12(async_client, owner_client)
+    created = await buyer.post(
+        "/api/v1/reorder/draft-po",
+        json={
+            **payload,
+            "factory_unit_amounts": {unknown["id"]: {"supplier_id": preferred_id, "amount": "55"}},
+        },
+    )
+    assert created.status_code == 201, created.text
+    orders = {po["supplier_id"]: po for po in created.json()["purchase_orders"]}
+    assert Decimal(orders[other_id]["lines"][0]["factory_unit_amount"]) == Decimal("27.20")
+    assert orders[other_id]["status"] == "open"
+    assert Decimal(orders[preferred_id]["lines"][0]["factory_unit_amount"]) == Decimal("55")
+    assert orders[preferred_id]["status"] == "pending_approval"
 
 
 async def test_draft_po_missing_preferred_supplier_returns_400(
@@ -366,7 +525,14 @@ async def test_order_up_to_and_supplier_rounding_shape_the_suggestion(
     assert await _reorder_item(owner_client, stopped) is None
 
     resp = await owner_client.post(
-        "/api/v1/reorder/draft-po", json={"sku_ids": [plain, up_to, packed, minimum, both]}
+        "/api/v1/reorder/draft-po",
+        json={
+            "sku_ids": [plain, up_to, packed, minimum, both],
+            "factory_unit_amounts": {
+                sku_id: {"supplier_id": supplier, "amount": "50"}
+                for sku_id in [plain, up_to, packed, minimum, both]
+            },
+        },
     )
     assert resp.status_code == 201, resp.text
     [po] = resp.json()["purchase_orders"]

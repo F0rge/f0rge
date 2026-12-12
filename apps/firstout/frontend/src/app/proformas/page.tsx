@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/dates";
 import { referenceQueries } from "@/lib/queries";
 
 import { ErrorNotice } from "@/components/error-notice";
@@ -117,7 +118,7 @@ function ProformasContent() {
           lifecycle: { activeLabel: "Active", archivedLabel: "Archived" },
           columns: [
             { key: "invoice_number", label: "Proforma", render: (item) => item.invoice_number },
-            { key: "invoice_date", label: "Invoice date", render: (item) => item.invoice_date },
+            { key: "invoice_date", label: "Invoice date", render: (item) => formatDate(item.invoice_date) },
             { key: "currency", label: "Currency", render: (item) => item.currency },
           ],
           filters: [
@@ -135,7 +136,7 @@ function ProformasContent() {
         renderDetails={(item) => <Stack gap={5}>
           <RecordDetails>
             <RecordDetail label="Supplier">{item.supplier_name}</RecordDetail>
-            <RecordDetail label="Invoice date">{item.invoice_date}</RecordDetail>
+            <RecordDetail label="Invoice date">{formatDate(item.invoice_date)}</RecordDetail>
             <RecordDetail label="Currency">{item.currency}</RecordDetail>
             <RecordDetail label="Status">{item.is_archived ? "Archived" : "Active"}</RecordDetail>
           </RecordDetails>

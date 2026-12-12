@@ -168,7 +168,7 @@ async def test_overpayment_zero_and_subcent_are_rejected(owner_client: AsyncClie
     over = await _pay(owner_client, invoice["id"], "1150.01")
     assert over.status_code == 400
     assert over.json()["detail"] == (
-        f"Payment is more than the R 1,150.00 still owing on {number}."
+        f"Payment is more than the R 1 150.00 still owing on {number}."
     )
 
     zero = await _pay(owner_client, invoice["id"], "0")
@@ -188,7 +188,7 @@ async def test_overpayment_zero_and_subcent_are_rejected(owner_client: AsyncClie
     still_over = await _pay(owner_client, invoice["id"], "2000.00")
     assert still_over.status_code == 400
     assert still_over.json()["detail"] == (
-        f"Payment is more than the R 1,050.00 still owing on {number}."
+        f"Payment is more than the R 1 050.00 still owing on {number}."
     )
 
 

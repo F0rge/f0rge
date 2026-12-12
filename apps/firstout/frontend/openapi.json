@@ -13989,6 +13989,59 @@
         }
       }
     },
+    "/api/v1/bank-imports/{import_id}/lines/{line_id}/match-candidates": {
+      "get": {
+        "tags": [
+          "bank-imports"
+        ],
+        "summary": "List Bank Match Candidates",
+        "operationId": "list_bank_match_candidates_api_v1_bank_imports__import_id__lines__line_id__match_candidates_get",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "line_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Line Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankMatchCandidates"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/bank-imports/{import_id}/lines/{line_id}/match-document": {
       "post": {
         "tags": [
@@ -18088,6 +18141,16 @@
             "type": "array",
             "minItems": 1,
             "title": "Line Ids"
+          },
+          "expected_targets": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AutoMatchExpectedTarget"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "type": "object",
+            "title": "Expected Targets"
           }
         },
         "type": "object",
@@ -18119,6 +18182,30 @@
           "skipped"
         ],
         "title": "AutoMatchConfirmResult"
+      },
+      "AutoMatchExpectedTarget": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "invoice",
+              "bill",
+              "payment"
+            ],
+            "title": "Kind"
+          },
+          "document_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Document Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "document_id"
+        ],
+        "title": "AutoMatchExpectedTarget"
       },
       "AutoMatchPreview": {
         "properties": {
@@ -18166,7 +18253,8 @@
             "type": "string",
             "enum": [
               "invoice",
-              "bill"
+              "bill",
+              "payment"
             ],
             "title": "Kind"
           },
@@ -18432,6 +18520,17 @@
             ],
             "title": "Matched Payment Number"
           },
+          "matched_journal_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Journal Number"
+          },
           "suggested_payment_id": {
             "anyOf": [
               {
@@ -18454,6 +18553,16 @@
               }
             ],
             "title": "Suggested Payment Number"
+          },
+          "suggested_payment_exact": {
+            "type": "boolean",
+            "title": "Suggested Payment Exact",
+            "default": false
+          },
+          "needs_payment_review": {
+            "type": "boolean",
+            "title": "Needs Payment Review",
+            "default": false
           },
           "suggested_rule_id": {
             "anyOf": [
@@ -18526,8 +18635,11 @@
           "matched_payment_id",
           "matched_journal_id",
           "matched_payment_number",
+          "matched_journal_number",
           "suggested_payment_id",
           "suggested_payment_number",
+          "suggested_payment_exact",
+          "needs_payment_review",
           "suggested_rule_id",
           "suggested_rule_pattern",
           "suggested_account_code",
@@ -18726,6 +18838,80 @@
           "document_number"
         ],
         "title": "BankLineAllocationResponse"
+      },
+      "BankMatchCandidate": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "posted_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Posted On"
+          },
+          "amount_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount Zar"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "description",
+          "posted_on",
+          "amount_zar"
+        ],
+        "title": "BankMatchCandidate"
+      },
+      "BankMatchCandidates": {
+        "properties": {
+          "payments": {
+            "items": {
+              "$ref": "#/components/schemas/BankMatchCandidate"
+            },
+            "type": "array",
+            "title": "Payments"
+          },
+          "journals": {
+            "items": {
+              "$ref": "#/components/schemas/BankMatchCandidate"
+            },
+            "type": "array",
+            "title": "Journals"
+          }
+        },
+        "type": "object",
+        "required": [
+          "payments",
+          "journals"
+        ],
+        "title": "BankMatchCandidates"
       },
       "BankMatchDocumentRequest": {
         "properties": {
@@ -31830,6 +32016,16 @@
             "type": "array",
             "minItems": 1,
             "title": "Sku Ids"
+          },
+          "factory_unit_amounts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ReorderFactoryUnitAmount"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "type": "object",
+            "title": "Factory Unit Amounts"
           }
         },
         "type": "object",
@@ -31853,6 +32049,34 @@
           "purchase_orders"
         ],
         "title": "ReorderDraftPoResponse"
+      },
+      "ReorderFactoryUnitAmount": {
+        "properties": {
+          "supplier_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Supplier Id"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,14}|(?=[\\d.]{1,19}0*$)\\d{0,14}\\.\\d{0,4}0*$)"
+              }
+            ],
+            "title": "Amount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "supplier_id",
+          "amount"
+        ],
+        "title": "ReorderFactoryUnitAmount"
       },
       "ReorderItemResponse": {
         "properties": {
@@ -31945,6 +32169,10 @@
             ],
             "title": "Preferred Supplier Name"
           },
+          "requires_factory_unit_amount": {
+            "type": "boolean",
+            "title": "Requires Factory Unit Amount"
+          },
           "last_landed_cost_zar": {
             "anyOf": [
               {
@@ -31973,6 +32201,7 @@
           "pack_multiple",
           "preferred_supplier_id",
           "preferred_supplier_name",
+          "requires_factory_unit_amount",
           "last_landed_cost_zar"
         ],
         "title": "ReorderItemResponse"
@@ -38506,6 +38735,9 @@
               {
                 "type": "string",
                 "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,15}0*$)\\d{0,10}\\.\\d{0,4}0*$)"
+              },
+              {
+                "type": "null"
               }
             ],
             "title": "Counted Qty"
@@ -41582,7 +41814,8 @@
                 "type": "null"
               }
             ],
-            "title": "Pick Id"
+            "title": "Pick Id",
+            "description": "Omit when creating a standalone transfer. Complete the pick to create its linked transfers."
           },
           "lines": {
             "items": {
@@ -42409,25 +42642,25 @@
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Standard Rated Supplies Ex Vat",
-            "description": "Field 1 \u2014 standard rated supplies (excl VAT)"
+            "description": "Net invoiced sales (excl. VAT)"
           },
           "output_tax": {
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Output Tax",
-            "description": "Field 2 \u2014 output tax at 15%"
+            "description": "Output VAT on net invoiced sales"
           },
           "input_tax": {
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Input Tax",
-            "description": "Field 3 \u2014 input tax"
+            "description": "Input VAT in this worksheet"
           },
           "net_vat_payable": {
             "type": "string",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Net Vat Payable",
-            "description": "Field 4 \u2014 net VAT payable (output \u2212 input)"
+            "description": "Worksheet VAT balance (output VAT less input VAT)"
           },
           "invoice_count": {
             "type": "integer",
@@ -42440,7 +42673,7 @@
           "disclaimer": {
             "type": "string",
             "title": "Disclaimer",
-            "default": "Draft for manual entry into SARS eFiling only. This application does not file VAT returns or contact SARS."
+            "default": "Reconcile these totals before completing your return in SARS eFiling."
           }
         },
         "type": "object",

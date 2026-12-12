@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDateTime } from "@/lib/dates";
 import {
   DataTable,
   InlineNotification,
@@ -61,7 +62,7 @@ export function CostAuditPanel({ skuOptions = [], pinnedSkuId = null }: CostAudi
 
   const rows = entries.map((entry) => ({
     id: entry.id,
-    created_at: new Date(entry.created_at).toLocaleString("en-ZA"),
+    created_at: formatDateTime(entry.created_at),
     source: entry.source,
     old_cost_zar: entry.old_cost_zar ?? "—",
     new_cost_zar: entry.new_cost_zar,

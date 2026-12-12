@@ -10,6 +10,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.shop_dates import shop_today
 from app.crud.tax_invoice import TaxInvoiceCRUD
 from app.models.credit_note import CreditNote
 from app.models.journal import JournalDocumentType
@@ -559,7 +560,7 @@ class StorefrontRefundWorkflowService:
                             # post() refuses a locked date too, but raising would roll back the
                             # verified provider event; route it to review instead.
                             try:
-                                await assert_date_postable(self.db, datetime.date.today())
+                                await assert_date_postable(self.db, shop_today())
                             except ConflictError:
                                 ledger_error = "refund_date_requires_reconciliation"
                         if ledger_error is not None:

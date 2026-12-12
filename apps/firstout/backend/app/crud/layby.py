@@ -16,19 +16,20 @@ class LaybyCRUD(BaseCRUD):
     def __init__(self, db: AsyncSession) -> None:
         super().__init__(db)
 
-    async def get_by_id(self, layby_id: uuid.UUID) -> Optional[Layby]:
-        return (
-            await self.db.execute(
-                select(Layby)
-                .options(
-                    selectinload(Layby.customer),
-                    selectinload(Layby.location),
-                    selectinload(Layby.lines).selectinload(LaybyLine.sku),
-                    selectinload(Layby.payments),
-                )
-                .where(Layby.id == layby_id)
+    async def get_by_id(self, layby_id: uuid.UUID, *, for_update: bool = False) -> Optional[Layby]:
+        stmt = (
+            select(Layby)
+            .options(
+                selectinload(Layby.customer),
+                selectinload(Layby.location),
+                selectinload(Layby.lines).selectinload(LaybyLine.sku),
+                selectinload(Layby.payments),
             )
-        ).scalar_one_or_none()
+            .where(Layby.id == layby_id)
+        )
+        if for_update:
+            stmt = stmt.execution_options(populate_existing=True).with_for_update()
+        return (await self.db.execute(stmt)).scalar_one_or_none()
 
     async def list_for_customer(self, customer_id: uuid.UUID) -> list[Layby]:
         result = await self.db.execute(

@@ -4,7 +4,7 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import Row, Select, any_, bindparam, func, or_, select, text
+from sqlalchemy import Row, Select, any_, bindparam, func, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
@@ -22,18 +22,21 @@ class PurchaseOrderCRUD(BaseCRUD):
     def __init__(self, db: AsyncSession) -> None:
         super().__init__(db)
 
-    async def get_by_id(self, po_id: uuid.UUID) -> Optional[PurchaseOrder]:
-        return (
-            await self.db.execute(
-                select(PurchaseOrder)
-                .options(
-                    selectinload(PurchaseOrder.supplier),
-                    selectinload(PurchaseOrder.lines).selectinload(PoLine.sku),
-                    selectinload(PurchaseOrder.bills),
-                )
-                .where(PurchaseOrder.id == po_id)
+    async def get_by_id(
+        self, po_id: uuid.UUID, *, for_update: bool = False
+    ) -> Optional[PurchaseOrder]:
+        stmt = (
+            select(PurchaseOrder)
+            .options(
+                selectinload(PurchaseOrder.supplier),
+                selectinload(PurchaseOrder.lines).selectinload(PoLine.sku),
+                selectinload(PurchaseOrder.bills),
             )
-        ).scalar_one_or_none()
+            .where(PurchaseOrder.id == po_id)
+        )
+        if for_update:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        return (await self.db.execute(stmt)).scalar_one_or_none()
 
     async def list_by_ids(self, po_ids: list[uuid.UUID]) -> list[PurchaseOrder]:
         """Loaded for list items (supplier and lines), like ``list_page``."""
@@ -158,24 +161,46 @@ class PurchaseOrderCRUD(BaseCRUD):
         )
         return result.scalar_one_or_none()
 
-    async def latest_factory_unit_amounts_by_sku_ids(
+    async def latest_factory_unit_amounts_by_sku_and_supplier(
         self,
-        sku_ids: list[uuid.UUID],
-    ) -> dict[uuid.UUID, Decimal]:
-        if not sku_ids:
+        sku_suppliers: list[tuple[uuid.UUID, uuid.UUID]],
+    ) -> dict[tuple[uuid.UUID, uuid.UUID], Decimal]:
+        if not sku_suppliers:
             return {}
+        team_id = current_tenant_id()
         result = await self.db.execute(
-            select(PoLine.sku_id, PoLine.factory_unit_amount)
+            select(
+                PoLine.sku_id,
+                PurchaseOrder.supplier_id,
+                PoLine.factory_unit_amount,
+                PurchaseOrder.proforma_id,
+            )
             .join(PurchaseOrder, PoLine.po_id == PurchaseOrder.id)
             .where(
-                PoLine.sku_id.in_(sku_ids),
-                PoLine.factory_unit_amount.isnot(None),
+                PoLine.team_id == team_id,
+                PurchaseOrder.team_id == team_id,
+                tuple_(PoLine.sku_id, PurchaseOrder.supplier_id).in_(sku_suppliers),
+                PoLine.factory_unit_amount > 0,
                 PurchaseOrder.is_archive.is_(False),
+                PurchaseOrder.status.not_in(
+                    (PurchaseOrderStatus.PENDING_APPROVAL, PurchaseOrderStatus.REJECTED)
+                ),
             )
-            .distinct(PoLine.sku_id)
-            .order_by(PoLine.sku_id, PurchaseOrder.created_at.desc())
+            .distinct(PoLine.sku_id, PurchaseOrder.supplier_id)
+            .order_by(
+                PoLine.sku_id,
+                PurchaseOrder.supplier_id,
+                PurchaseOrder.created_at.desc(),
+                PoLine.id,
+            )
         )
-        return {row[0]: row[1] for row in result.all()}
+        # Older reorders wrote 1 without a proforma when the factory price was missing.
+        # These lines have no provenance distinguishing the fallback from a quoted 1.
+        return {
+            (sku_id, supplier_id): amount
+            for sku_id, supplier_id, amount, proforma_id in result.all()
+            if amount != 1 or proforma_id is not None
+        }
 
 
 class SkuStockCRUD(BaseCRUD):

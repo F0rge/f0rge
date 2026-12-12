@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 from io import BytesIO
 from typing import Optional
 
+import pytest
 from httpx import AsyncClient
 from pypdf import PdfReader
-from sqlalchemy import event
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy import event, select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from tests.pdf_fixture import assert_pdf_openable
 
+from app.models.pick import Pick, PickStatus
+from app.models.tax_invoice import InvoiceLine
 from app.services.pick_allocator import (
     ComponentNeed,
     LocationStockRow,
@@ -366,6 +370,7 @@ async def test_till_kit_blocks_list_each_kit_split_and_missing(
 async def test_till_two_confirmed_picks_sell_both_kits(
     async_client: AsyncClient,
     owner_client: AsyncClient,
+    async_db: AsyncSession,
 ) -> None:
     kramerville_id = await _location_id_by_name(owner_client, "Kramerville")
     bedford_id = await _location_id_by_name(owner_client, "Bedfordview")
@@ -384,6 +389,14 @@ async def test_till_two_confirmed_picks_sell_both_kits(
         table_qty=1,
         chair_location_id=kramerville_id,
         chair_qty=4,
+    )
+    lamp = await _sku(
+        owner_client,
+        "PCK-TWO-LAMP",
+        opening_location_id=bedford_id,
+        opening_qty=3,
+        opening_cost="30.00",
+        retail_ex_vat="100.00",
     )
     pick_ids = []
     for kit in (first, second):
@@ -406,17 +419,76 @@ async def test_till_two_confirmed_picks_sell_both_kits(
             "lines": [
                 {"sku_id": first["parent"]["id"], "qty": 1},
                 {"sku_id": second["parent"]["id"], "qty": 1},
+                {"sku_id": lamp["id"], "qty": 2},
             ],
             "tender": "cash",
             "pick_ids": pick_ids,
         },
     )
     assert sale.status_code == 201, sale.text
-    assert {line["sku_id"] for line in sale.json()["lines"]} == {
-        first["parent"]["id"],
-        second["parent"]["id"],
+    assert {
+        line["sku_id"]: (line["qty"], Decimal(line["unit_ex_vat"])) for line in sale.json()["lines"]
+    } == {
+        first["parent"]["id"]: (1, Decimal("5000.00")),
+        second["parent"]["id"]: (1, Decimal("5000.00")),
+        lamp["id"]: (2, Decimal("100.00")),
     }
-    assert await _on_hand_or_zero(owner_client, first["table"]["id"], kramerville_id) == 1
+    assert await _on_hand_or_zero(owner_client, lamp["id"], bedford_id) == 1
+    for kit in (first, second):
+        assert await _on_hand_or_zero(owner_client, kit["table"]["id"], kramerville_id) == 0
+        assert await _on_hand_or_zero(owner_client, kit["chairs"]["id"], kramerville_id) == 0
+
+    # Completing a confirmed pick after sale still stages it for delivery, without
+    # taking more stock or treating its original allocation as an available transfer.
+    wrong_location = await till.post(
+        f"/api/v1/picks/{pick_ids[0]}/complete", json={"staging_location_id": bedford_id}
+    )
+    assert wrong_location.status_code == 409, wrong_location.text
+
+    # Sales written by the earlier implementation could contain a sold split pick.
+    invoice_line = await async_db.scalar(
+        select(InvoiceLine).where(
+            InvoiceLine.invoice_id == uuid.UUID(sale.json()["invoice_id"]),
+            InvoiceLine.sku_id == uuid.UUID(first["parent"]["id"]),
+        )
+    )
+    assert invoice_line is not None
+    original = invoice_line.kit_fulfillment
+    assert original is not None
+    invoice_line.kit_fulfillment = {
+        **original,
+        "components": [
+            {
+                **component,
+                "location_id": (
+                    bedford_id if component["sku_id"] == first["chairs"]["id"] else kramerville_id
+                ),
+            }
+            for component in original["components"]
+        ],
+    }
+    await async_db.flush()
+    split = await till.post(f"/api/v1/picks/{pick_ids[0]}/complete", json={})
+    assert split.status_code == 409, split.text
+    assert "no single staging location" in split.text
+    persisted = await owner_client.get(f"/api/v1/picks/{pick_ids[0]}")
+    assert persisted.status_code == 200, persisted.text
+    assert persisted.json()["staging_location_id"] is None
+    invoice_line.kit_fulfillment = original
+    await async_db.flush()
+
+    completed = await till.post(f"/api/v1/picks/{pick_ids[0]}/complete", json={})
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["status"] == "staged"
+    assert completed.json()["staging_location_id"] == kramerville_id
+    assert completed.json()["invoice_id"] == sale.json()["invoice_id"]
+    assert (
+        sum(item["qty"] for item in completed.json()["lines"][0]["allocations"])
+        == completed.json()["lines"][0]["qty_needed"]
+    )
+    transfers = await owner_client.get("/api/v1/transfers")
+    assert transfers.status_code == 200, transfers.text
+    assert all(row.get("pick_id") != pick_ids[0] for row in transfers.json())
 
 
 async def test_till_kit_100_percent_showroom_still_sells(
@@ -497,6 +569,279 @@ async def test_complete_creates_f2_then_receive_stages(
     staged = await owner_client.get(f"/api/v1/picks/{pick_id}")
     assert staged.status_code == 200
     assert staged.json()["status"] == "staged"
+
+
+async def test_till_staged_kit_uses_staging_quantity_and_cost(
+    owner_client: AsyncClient,
+    async_db: AsyncSession,
+) -> None:
+    warehouse_id = await _location_id_by_name(owner_client, "Kramerville")
+    showroom_id = await _location_id_by_name(owner_client, "Bedfordview")
+    kit = await _kit(
+        owner_client,
+        "PCK-STAGED-SALE",
+        table_location_id=warehouse_id,
+        chair_location_id=showroom_id,
+    )
+    pick = await owner_client.post("/api/v1/picks", json={"sku_id": kit["parent"]["id"], "qty": 1})
+    assert pick.status_code == 201, pick.text
+    pick_id = pick.json()["id"]
+    confirmation = await owner_client.post(
+        f"/api/v1/picks/{pick_id}/confirm", json={"confirm_split": True}
+    )
+    assert confirmation.status_code == 200, confirmation.text
+
+    # Source chairs cost R100. Add four R150 chairs at staging after allocation
+    # so receipt blends them to R125, which is the value of the stock sold.
+    adjustment = await owner_client.post(
+        "/api/v1/adjustments", json={"location_id": warehouse_id, "reason": "opening"}
+    )
+    assert adjustment.status_code == 201, adjustment.text
+    adjustment_path = f"/api/v1/adjustments/{adjustment.json()['id']}"
+    added = await owner_client.post(
+        f"{adjustment_path}/lines",
+        json={"sku_id": kit["chairs"]["id"], "qty_delta": 4, "unit_cost_zar": "150.00"},
+    )
+    assert added.status_code == 201, added.text
+    applied = await owner_client.post(f"{adjustment_path}/complete")
+    assert applied.status_code == 200, applied.text
+
+    payload = {
+        "location_id": showroom_id,
+        "lines": [{"sku_id": kit["parent"]["id"], "qty": 1}],
+        "tender": "cash",
+        "pick_id": pick_id,
+    }
+    not_staged = await owner_client.post("/api/v1/till/sales", json=payload)
+    assert not_staged.status_code == 409, not_staged.text
+    assert "Stage split pick" in not_staged.text
+    still_confirmed = await owner_client.get(f"/api/v1/picks/{pick_id}")
+    assert still_confirmed.status_code == 200, still_confirmed.text
+    assert still_confirmed.json()["status"] == "confirmed"
+    assert still_confirmed.json()["invoice_id"] is None
+    assert await _on_hand_or_zero(owner_client, kit["chairs"]["id"], showroom_id) == 4
+
+    completed = await owner_client.post(f"/api/v1/picks/{pick_id}/complete", json={})
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["status"] == "picking"
+    transfers = await owner_client.get("/api/v1/transfers")
+    assert transfers.status_code == 200, transfers.text
+    transfer = next(row for row in transfers.json() if row.get("pick_id") == pick_id)
+
+    denied = await owner_client.post("/api/v1/till/sales", json=payload)
+    assert denied.status_code == 409, denied.text
+    assert "Receive the staging transfers" in denied.text
+    assert await _on_hand_or_zero(owner_client, kit["chairs"]["id"], warehouse_id) == 4
+
+    received = await owner_client.post(
+        f"/api/v1/transfers/{transfer['id']}/receive",
+        json={
+            "lines": [
+                {"line_id": line["id"], "qty_received": line["qty_dispatched"]}
+                for line in transfer["lines"]
+            ]
+        },
+    )
+    assert received.status_code == 200, received.text
+    sale = await owner_client.post("/api/v1/till/sales", json=payload)
+    assert sale.status_code == 201, sale.text
+    invoice_id = sale.json()["invoice_id"]
+    assert await _on_hand_or_zero(owner_client, kit["table"]["id"], warehouse_id) == 0
+    assert await _on_hand_or_zero(owner_client, kit["chairs"]["id"], warehouse_id) == 4
+    assert await _on_hand_or_zero(owner_client, kit["chairs"]["id"], showroom_id) == 0
+    deliveries = await owner_client.get("/api/v1/deliveries")
+    assert deliveries.status_code == 200, deliveries.text
+    delivery = next(row for row in deliveries.json()["items"] if row["invoice_id"] == invoice_id)
+    assert delivery["location_id"] == warehouse_id
+
+    replay = await owner_client.post("/api/v1/till/sales", json=payload)
+    assert replay.status_code == 409, replay.text
+    assert "already linked to an invoice" in replay.text
+    assert await _on_hand_or_zero(owner_client, kit["chairs"]["id"], warehouse_id) == 4
+
+    journals = await owner_client.get("/api/v1/journals")
+    assert journals.status_code == 200, journals.text
+    cogs = next(
+        entry
+        for entry in journals.json()["items"]
+        if entry["document_id"] == invoice_id and entry["memo"].startswith("COGS for till sale")
+    )
+    journal = await owner_client.get(f"/api/v1/journals/{cogs['id']}")
+    assert journal.status_code == 200, journal.text
+    credit = next(row for row in journal.json()["lines"] if row["account_code"] == "1300")
+    assert Decimal(credit["credit_zar"]) == Decimal("1300.00")
+
+    line = await async_db.scalar(
+        select(InvoiceLine).where(InvoiceLine.invoice_id == uuid.UUID(invoice_id))
+    )
+    assert line is not None
+    history = line.kit_fulfillment
+    assert history is not None
+    assert history["pick_id"] == pick_id
+    debit = next(row for row in journal.json()["lines"] if Decimal(row["debit_zar"]) > 0)
+    assert history["cogs_account_code"] == debit["account_code"]
+    assert {
+        row["sku_id"]: (
+            row["location_id"],
+            row["qty"],
+            Decimal(row["unit_cost_zar"]),
+            Decimal(row["total_zar"]),
+        )
+        for row in history["components"]
+    } == {
+        kit["table"]["id"]: (warehouse_id, 1, Decimal("800"), Decimal("800")),
+        kit["chairs"]["id"]: (warehouse_id, 4, Decimal("125"), Decimal("500")),
+    }
+
+
+@pytest.mark.parametrize("legacy_false_staged", [False, True])
+async def test_cancelled_split_transfer_requires_only_missing_stock_to_be_retried(
+    owner_client: AsyncClient, async_db: AsyncSession, legacy_false_staged: bool
+) -> None:
+    from tests.test_record_workspace import query
+    from tests.test_sale_document_kit_stock import _document_pick, _open_sale
+
+    warehouse = await _location_id_by_name(owner_client, "Kramerville")
+    showroom = await _location_id_by_name(owner_client, "Bedfordview")
+    staging = await owner_client.post(
+        "/api/v1/locations", json={"name": "Synthetic staging", "type": "warehouse"}
+    )
+    assert staging.status_code == 201, staging.text
+    staging_id = staging.json()["id"]
+    kit = await _kit(
+        owner_client,
+        "PCK-CANCEL-RETRY",
+        table_location_id=warehouse,
+        table_qty=2,
+        chair_location_id=showroom,
+    )
+    fixture = await _sku(
+        owner_client,
+        "PCK-CANCEL-RETRY-FIXTURE",
+        opening_location_id=staging_id,
+        opening_qty=1,
+        opening_cost="30.00",
+    )
+    table_id, chair_id = kit["table"]["id"], kit["chairs"]["id"]
+    parent_id = kit["parent"]["id"]
+    await _put_bom(owner_client, parent_id, [(table_id, 1), (chair_id, 4), (fixture["id"], 1)])
+    layby_url, sale_action, layby = await _open_sale(
+        owner_client, "layby", parent_id, showroom, held=False
+    )
+    pick = await _document_pick(owner_client, "layby", layby)
+    pick_url = f"/api/v1/picks/{pick['id']}"
+
+    async def transfers():
+        listing = await owner_client.get("/api/v1/transfers")
+        assert listing.status_code == 200, listing.text
+        return [row for row in listing.json() if row["pick_id"] == pick["id"]]
+
+    async def receive(transfer):
+        received = await owner_client.post(
+            f"/api/v1/transfers/{transfer['id']}/receive",
+            json={
+                "lines": [
+                    {"line_id": line["id"], "qty_received": line["qty_dispatched"]}
+                    for line in transfer["lines"]
+                ],
+            },
+        )
+        assert received.status_code == 200, received.text
+
+    initial = await owner_client.post(
+        f"{pick_url}/complete", json={"staging_location_id": staging_id}
+    )
+    assert initial.status_code == 200, initial.text
+    assert initial.json()["status"] == "picking"
+    dispatched = {row["from_location_id"]: row for row in await transfers()}
+    assert set(dispatched) == {warehouse, showroom}
+
+    # Separate stock happens to fill the missing SKU at staging but is not part of this pick.
+    adjustment = await owner_client.post(
+        "/api/v1/adjustments", json={"location_id": staging_id, "reason": "opening"}
+    )
+    assert adjustment.status_code == 201, adjustment.text
+    adjustment_url = f"/api/v1/adjustments/{adjustment.json()['id']}"
+    line = await owner_client.post(
+        f"{adjustment_url}/lines",
+        json={"sku_id": chair_id, "qty_delta": 4, "unit_cost_zar": "200"},
+    )
+    assert line.status_code == 201, line.text
+    posted = await owner_client.post(f"{adjustment_url}/complete")
+    assert posted.status_code == 200, posted.text
+
+    cancelled = await owner_client.post(f"/api/v1/transfers/{dispatched[showroom]['id']}/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    await receive(dispatched[warehouse])
+    still_picking = await owner_client.get(pick_url)
+    assert still_picking.json()["status"] == "picking"
+    deliveries = await owner_client.get("/api/v1/deliveries")
+    assert deliveries.status_code == 200, deliveries.text
+    assert all(row["layby_id"] != layby["id"] for row in deliveries.json()["items"])
+
+    if legacy_false_staged:
+        legacy = await async_db.get(Pick, uuid.UUID(pick["id"]))
+        assert legacy is not None
+        legacy.status = PickStatus.STAGED
+        await async_db.commit()
+        fallback = await owner_client.get(pick_url)
+        assert fallback.status_code == 200, fallback.text
+        assert fallback.json()["status"] == "picking"
+        active = await owner_client.get("/api/v1/picks?source_type=layby&exclude_status=staged")
+        assert active.status_code == 200, active.text
+        assert next(row for row in active.json() if row["id"] == pick["id"])["status"] == "picking"
+        excluded = await owner_client.get("/api/v1/picks?source_type=layby&exclude_status=picking")
+        assert excluded.status_code == 200, excluded.text
+        assert all(row["id"] != pick["id"] for row in excluded.json())
+        workspace = await query(
+            owner_client,
+            "picks",
+            q=pick["number"],
+            filters=[{"field": "status", "operator": "eq", "value": "picking"}],
+        )
+        assert workspace["counts"] == {"active": 1, "archived": 0}
+        assert len(workspace["items"]) == 1
+        assert workspace["items"][0]["id"] == pick["id"]
+        assert workspace["items"][0]["status"] == "picking"
+
+    denied = await owner_client.post(f"{layby_url}/{sale_action}")
+    assert denied.status_code == 409, denied.text
+    assert await _on_hand_or_zero(owner_client, chair_id, showroom) == 4
+    assert await _on_hand_or_zero(owner_client, chair_id, staging_id) == 4
+    assert await _on_hand_or_zero(owner_client, table_id, warehouse) == 1
+    assert await _on_hand_or_zero(owner_client, table_id, staging_id) == 1
+
+    wrong = await owner_client.post(f"{pick_url}/complete", json={"staging_location_id": warehouse})
+    assert wrong.status_code == 409, wrong.text
+    retried = await owner_client.post(f"{pick_url}/complete", json={})
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["status"] == "picking"
+    pending = [row for row in await transfers() if row["status"] == "in_transit"]
+    assert len(pending) == 1
+    replacement = pending[0]
+    assert replacement["from_location_id"] == showroom
+    assert replacement["to_location_id"] == staging_id
+    assert [(row["sku_id"], Decimal(row["qty_dispatched"])) for row in replacement["lines"]] == [
+        (chair_id, Decimal(4)),
+    ]
+    again = await owner_client.post(f"{pick_url}/complete", json={})
+    assert again.status_code == 409, again.text
+    assert len(await transfers()) == 3
+
+    await receive(replacement)
+    ready = await owner_client.get(pick_url)
+    assert ready.json()["status"] == "staged"
+    assert ready.json()["staging_location_id"] == staging_id
+    deliveries = await owner_client.get("/api/v1/deliveries")
+    delivery = next(row for row in deliveries.json()["items"] if row["layby_id"] == layby["id"])
+    assert delivery["location_id"] == staging_id
+    issued = await owner_client.post(f"{layby_url}/{sale_action}")
+    assert issued.status_code == 200, issued.text
+    assert await _on_hand_or_zero(owner_client, chair_id, showroom) == 0
+    assert await _on_hand_or_zero(owner_client, chair_id, staging_id) == 4
+    assert await _on_hand_or_zero(owner_client, table_id, warehouse) == 1
+    assert await _on_hand_or_zero(owner_client, table_id, staging_id) == 0
+    assert await _on_hand_or_zero(owner_client, fixture["id"], staging_id) == 0
 
 
 async def test_in_transit_qty_not_allocatable(

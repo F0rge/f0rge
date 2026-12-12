@@ -8,7 +8,6 @@ unchanged. ``tests/test_record_workspace_index.py`` holds both equal, field by f
 
 from __future__ import annotations
 
-import datetime
 import uuid
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Collection
@@ -19,7 +18,7 @@ from typing import Optional
 
 from f0rge_db.organisation import tenant_id_ctx
 from pydantic import EmailStr, TypeAdapter
-from sqlalchemy import Date, Select, String, and_, case, cast, exists, func, select, type_coerce
+from sqlalchemy import Select, String, and_, case, exists, func, select, type_coerce
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql import ColumnElement
@@ -54,10 +53,12 @@ from app.models.user import User
 from app.schemas.record_workspace import pick_item_label
 from app.services.bills import bill_status
 from app.services.invoices import lifecycle_fields, response_money
+from app.services.picks import PickService
 from app.services.purchase_orders import INBOUND_STATUSES
 from app.services.quotes import quote_state
 from app.services.record_workspace_registry import DEFINITIONS
 from app.services.vat import CENT, current_vat_rate, inc_vat_or_none
+from app.shop_dates import shop_date, shop_today
 
 
 @dataclass(frozen=True)
@@ -142,7 +143,7 @@ async def _fill_retail_prices(db: AsyncSession, rows: list[SimpleNamespace]) -> 
 
 async def _fill_customer_invoices(db: AsyncSession, rows: list[SimpleNamespace]) -> None:
     ids, crud = [row.id for row in rows], CustomerCRUD(db)
-    invoices = await crud.invoice_aggregates_for_customers(ids, datetime.date.today())
+    invoices = await crud.invoice_aggregates_for_customers(ids, shop_today())
     for row in rows:
         owing = invoices.get(row.id, CustomerInvoiceAgg())
         row.open_invoices_zar = owing.open_zar.quantize(CENT)
@@ -157,13 +158,18 @@ async def _fill_customer_laybys(db: AsyncSession, rows: list[SimpleNamespace]) -
 
 
 async def _fill_quotes(_db: AsyncSession, rows: list[SimpleNamespace]) -> None:
-    today = datetime.date.today()
+    today = shop_today()
     for row in rows:
         row.state = quote_state(row, today)
 
 
+async def _fill_quote_issue_dates(_db: AsyncSession, rows: list[SimpleNamespace]) -> None:
+    for row in rows:
+        row.issue_date = shop_date(row.created_at)
+
+
 async def _fill_bills(_db: AsyncSession, rows: list[SimpleNamespace]) -> None:
-    today = datetime.date.today()
+    today = shop_today()
     for row in rows:
         row.status = bill_status(row, today)
 
@@ -188,6 +194,15 @@ async def _fill_picks(db: AsyncSession, rows: list[SimpleNamespace]) -> None:
         row.item_label = pick_item_label(
             row.number, row.kit_sku_our_ref, row.kit_sku_name, lines.get(row.id, [])
         )
+
+
+async def _fill_pick_statuses(db: AsyncSession, rows: list[SimpleNamespace]) -> None:
+    statuses = await PickService(db).reported_staged_statuses(
+        [row.id for row in rows if row.status == PickStatus.STAGED]
+    )
+    for row in rows:
+        row.status = statuses.get(row.id, row.status)
+        row.is_closed = row.status in (PickStatus.STAGED, PickStatus.CANCELLED)
 
 
 _from_location, _to_location = aliased(Location), aliased(Location)
@@ -337,13 +352,15 @@ INDEXES: dict[str, LightIndex] = {
             is_converted=Quote.status.in_((QuoteStatus.CONVERTED, QuoteStatus.ACCEPTED)),
             customer_name=Customer.name,
             sales_staff_name=SalesStaff.name,
-            issue_date=cast(Quote.created_at, Date),
             item_count=_total(func.sum(QuoteLine.qty), QuoteLine.quote_id == Quote.id),
         ),
         lambda statement: statement.outerjoin(Customer, Customer.id == Quote.customer_id).outerjoin(
             SalesStaff, SalesStaff.id == Quote.sales_staff_id
         ),
-        derived=(DerivedFields(frozenset({"state"}), _fill_quotes, ("status", "valid_until")),),
+        derived=(
+            DerivedFields(frozenset({"state"}), _fill_quotes, ("status", "valid_until")),
+            DerivedFields(frozenset({"issue_date"}), _fill_quote_issue_dates, ("created_at",)),
+        ),
     ),
     "payments": LightIndex(
         _columns(
@@ -446,7 +463,6 @@ INDEXES: dict[str, LightIndex] = {
             kit_sku_our_ref=Sku.our_ref,
             kit_sku_name=Sku.name,
             customer_name=Customer.name,
-            is_closed=Pick.status.in_((PickStatus.STAGED, PickStatus.CANCELLED)),
         ),
         lambda statement: statement.outerjoin(Sku, Sku.id == Pick.kit_sku_id).outerjoin(
             Customer, Customer.id == Pick.customer_id
@@ -457,6 +473,7 @@ INDEXES: dict[str, LightIndex] = {
                 _fill_picks,
                 ("number", "kit_sku_our_ref", "kit_sku_name"),
             ),
+            DerivedFields(frozenset({"status", "is_closed"}), _fill_pick_statuses, ("status",)),
         ),
     ),
     "deliveries": LightIndex(

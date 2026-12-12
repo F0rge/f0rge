@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import Optional
 
-from sqlalchemy import func, select, or_, and_
+from sqlalchemy import func, select, or_, and_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -19,12 +19,13 @@ class RoleCRUD(BaseCRUD):
     def __init__(self, db: AsyncSession) -> None:
         super().__init__(db)
 
-    async def get_by_id(self, role_id: uuid.UUID) -> Optional[Role]:
+    async def get_by_id(self, role_id: uuid.UUID, *, refresh: bool = False) -> Optional[Role]:
         return (
             await self.db.execute(
                 select(Role)
                 .options(selectinload(Role.permissions))
                 .where(Role.id == role_id, Role.team_id == tenant_id_ctx.get())
+                .execution_options(populate_existing=refresh)
             )
         ).scalar_one_or_none()
 
@@ -88,3 +89,14 @@ class RoleCRUD(BaseCRUD):
             TenantInvitation.status == "pending",
         )
         return bool(await self.db.scalar(select(invitations.exists())))
+
+    async def invalidate_pending_invitations(self, slug: str) -> None:
+        await self.db.execute(
+            update(TenantInvitation)
+            .where(
+                TenantInvitation.team_id == tenant_id_ctx.get(),
+                TenantInvitation.role == slug,
+                TenantInvitation.status == "pending",
+            )
+            .values(status="revoked")
+        )

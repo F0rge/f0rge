@@ -19,6 +19,7 @@ from app.crud.sku_stock_figures import (
 )
 from app.models.location import Location
 from app.models.sku import Sku
+from app.shop_dates import shop_date
 from app.models.sku_bom_line import SkuBomLine
 from app.models.unit_cost_audit import UnitCostAudit, UnitCostAuditSource
 from app.permissions import STOCK_COST_VIEW
@@ -127,7 +128,7 @@ class SkuOverviewService:
         expected: Optional[datetime.date] = None
         # A planned date only before the goods ship; once on water or landed no ETA is stored.
         if first.status == "open" and first.ordered_at is not None and sku.lead_time_days:
-            expected = first.ordered_at.date() + datetime.timedelta(days=sku.lead_time_days)
+            expected = shop_date(first.ordered_at) + datetime.timedelta(days=sku.lead_time_days)
         return SkuNextArrival(
             purchase_order_id=first.id,
             po_number=first.po_number,

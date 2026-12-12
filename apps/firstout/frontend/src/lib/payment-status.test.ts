@@ -37,7 +37,7 @@ describe("invoice balance", () => {
   it("reads zero and positive balances as owing", () => {
     expect(invoiceBalance("0.00")).toEqual({ label: "Balance owing", amount: "R 0.00" });
     expect(invoiceBalance("-0.00")).toEqual({ label: "Balance owing", amount: "R 0.00" });
-    expect(formatInvoiceBalance("1150.50")).toBe("R 1150.50");
+    expect(formatInvoiceBalance("1150.50")).toBe("R 1 150.50");
   });
 });
 
@@ -92,8 +92,17 @@ describe("partialPaymentError", () => {
       "Payment amount must be in cents.",
     );
     expect(partialPaymentError({ ...input, amount: "1150.01" })).toBe(
-      "Payment is more than the R 1,150.00 still owing on INV-0004.",
+      "Payment is more than the R 1 150.00 still owing on INV-0004.",
     );
+  });
+
+  it("accepts comma decimals and checks cents beyond Number's exact range", () => {
+    expect(partialPaymentError({
+      amount: "1 150,00", balance, documentNumber: "INV-0001",
+    })).toBeNull();
+    expect(partialPaymentError({
+      amount: "90071992547409.93", balance: "90071992547409.92", documentNumber: "INV-0001",
+    })).toBe("Payment is more than the R 90 071 992 547 409.92 still owing on INV-0001.");
   });
 
   it("uses the bill currency when the payment is not rand", () => {

@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import datetime
 import uuid
-from typing import Optional
+from typing import Annotated, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.stocktake import StocktakeStatus
-
-
 from app.schemas.quantity import Quantity
 
 
@@ -18,7 +16,7 @@ class StocktakeCreate(BaseModel):
 
 
 class StocktakeLineCountUpdate(BaseModel):
-    counted_qty: Quantity = Field(ge=0)
+    counted_qty: Optional[Annotated[Quantity, Field(ge=0)]]
 
 
 class StocktakeLookupRequest(BaseModel):

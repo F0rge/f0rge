@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_revision": "089_merge_record_workspaces",
-  "target_revision": "121_invoice_amount_credited",
+  "target_revision": "125_invitation_approval",
   "revisions": {
     "001_stub": {
       "sha256": "7483762ff30abeded02a2990580a74d21fba5f27f1707d410dd33da803858925",
@@ -489,6 +489,22 @@
     },
     "121_invoice_amount_credited": {
       "sha256": "46e44eac577927220dfda9f3fe36644967fcf0487663af5cc6b4e3b7a70fa65b",
+      "automatic": true
+    },
+    "122_invoice_kit_fulfillment": {
+      "sha256": "add408ec60087cd61dcad3b0954242199496cef4f9d41d53d624fee2984dda68",
+      "automatic": true
+    },
+    "123_sale_kit_holds": {
+      "sha256": "df1ff613fccd7ad51cfff9f55069482edf9a01a4d43bc44652d201695b5b1e5e",
+      "automatic": true
+    },
+    "124_kit_rollback_guard": {
+      "sha256": "9f237a3aa61311c72d4d2e52f1ffe969a6edbebbdcba2059930879c27112b81c",
+      "automatic": true
+    },
+    "125_invitation_approval": {
+      "sha256": "4056c4519f0cc64690e3b34095a8793ca5808644b3148faa81ec8f67cbe2f9c3",
       "automatic": true
     }
   }

@@ -1,3 +1,4 @@
+import { formatDateTime } from "@/lib/dates";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Button, InlineNotification, Modal, Search, Table, TableBody, TableCell, TableHead,
@@ -12,13 +13,6 @@ import { formatQuantity } from "@/lib/quantity";
 import { heldExpiryNotice, heldSalesExplainer, heldTimeLeft, tillClock } from "@/lib/till-reservations";
 
 import "./held-sales.css";
-
-function savedTime(value: string): string {
-  const timestamp = new Date(/(?:z|[+-]\d{2}:?\d{2})$/i.test(value) ? value : `${value}Z`);
-  return new Intl.DateTimeFormat("en-ZA", {
-    day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  }).format(timestamp);
-}
 
 export function useHeldSales(locationId: string) {
   const [revision, setRevision] = useState(0);
@@ -176,7 +170,7 @@ export function HeldSalesWorkspace({
               <TableCell><button type="button" className="held-table-link" aria-pressed={entry.id === draft?.id}
                 onClick={() => setSelected(entry.id)}>{entry.reference}</button></TableCell>
               <TableCell>{entry.customer_name}</TableCell>
-              <TableCell className="held-table-time">{savedTime(entry.held_at)}</TableCell>
+              <TableCell className="held-table-time">{formatDateTime(entry.held_at)}</TableCell>
               <TableCell className="held-table-time">{left.urgent
                 ? <Tag size="sm" type="warm-gray" className="held-expiry-urgent" renderIcon={WarningAltFilled}>
                   <span className="cds--visually-hidden">Expiring soon: </span>{left.label}</Tag>
@@ -191,7 +185,7 @@ export function HeldSalesWorkspace({
           <span className="held-code">{draft.reference}</span><Tag size="sm" type="warm-gray">On hold</Tag>
         </div>
         <h2>{draft.customer_name}</h2>
-        <p className="held-detail-meta">Held {savedTime(draft.held_at)} · {draft.held_by_name}</p>
+        <p className="held-detail-meta">Held {formatDateTime(draft.held_at)} · {draft.held_by_name}</p>
         {draftWarning
           ? <InlineNotification kind="warning" lowContrast hideCloseButton title={draftWarning.title} subtitle={draftWarning.subtitle} />
           : <p className="held-detail-meta">Expires at {tillClock(draft.expires_at)} · {draftLeft?.duration} left</p>}

@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/dates";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 import { ArrowRight, Document } from "@carbon/icons-react";
@@ -44,18 +45,6 @@ export function statusPresentation(status: PurchaseOrderStatus): {
       return { tone: "neutral", tag: "gray" };
   }
 }
-export function orderDate(value: string | null): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? value
-    : date.toLocaleDateString("en-ZA", {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-      });
-}
-
 export function SelectedOrderLoading({ announce = true }: { announce?: boolean }) {
   return (
     <LoadingRegion label="Loading selected purchase order…" announce={announce}>
@@ -203,7 +192,7 @@ export function SelectedOrder({ id }: { id: string }) {
           <dl className={styles.detailValues}>
             <dt className="cds--type-label-01">Ordered / created</dt>
             <dd className="cds--type-body-01">
-              {orderDate(order.ordered_at || order.created_at)}
+              {formatDate(order.ordered_at || order.created_at)}
             </dd>
             <dt className="cds--type-label-01">Order quantity</dt>
             <dd className="cds--type-body-01">
@@ -226,7 +215,7 @@ export function SelectedOrder({ id }: { id: string }) {
               <>
                 <dt className="cds--type-label-01">On water</dt>
                 <dd className="cds--type-body-01">
-                  {orderDate(order.on_water_at)}
+                  {formatDate(order.on_water_at)}
                 </dd>
               </>
             )}
@@ -234,7 +223,7 @@ export function SelectedOrder({ id }: { id: string }) {
               <>
                 <dt className="cds--type-label-01">Landed</dt>
                 <dd className="cds--type-body-01">
-                  {orderDate(order.landed_at)}
+                  {formatDate(order.landed_at)}
                 </dd>
               </>
             )}
@@ -242,7 +231,7 @@ export function SelectedOrder({ id }: { id: string }) {
               <>
                 <dt className="cds--type-label-01">Received</dt>
                 <dd className="cds--type-body-01">
-                  {orderDate(order.received_at)}
+                  {formatDate(order.received_at)}
                 </dd>
               </>
             )}

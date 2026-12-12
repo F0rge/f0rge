@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import uuid
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Optional
 
@@ -18,6 +19,7 @@ from app.models.account import Account
 from app.models.bank_import import BankImport, BankImportLine, BankImportLineAllocation
 from app.models.bank_rule import BankRule
 from app.models.bill import Bill, BillApprovalStatus
+from app.models.payment import Payment
 from app.models.tax_invoice import TaxInvoice
 from app.models.journal import JournalDocumentType, JournalStatus
 from app.schemas.bank_import import (
@@ -32,22 +34,39 @@ from app.schemas.bank_import import (
     BankImportResponse,
     BankImportSummary,
     BankLineAllocationResponse,
+    BankMatchCandidate,
+    BankMatchCandidates,
     BankMatchDocumentRequest,
     BankRecodeRequest,
     BankSplitRequest,
     BankUnmatchedCount,
 )
 from app.schemas.journal import JournalCreate, JournalLineCreate
-from app.schemas.payment import PaymentCreate, PaymentResponse
-from app.services.bank_match_rank import OpenDocument, rank_documents, unique_auto_match
-from app.services.settlement import cents
+from app.schemas.payment import PaymentCreate
+from app.services.bank_match_rank import (
+    OpenDocument,
+    RankedMatch,
+    has_document_number,
+    rank_documents,
+    unique_auto_match,
+)
+from app.services.settlement import cents, format_money
 from app.services.bank_csv import parse_bank_csv
 from app.services.chart_of_accounts import CODE_BANK
+from app.services.accounts import require_postable_account
 from app.services.journals import JournalService
 from app.services.books_periods import assert_date_postable
+from app.services.packing_sheet import convert_bill_to_zar
 from app.services.payments import PaymentService
 from f0rge_core.exceptions import NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
+
+
+@dataclass(frozen=True)
+class PaymentSuggestion:
+    payment: Optional[Payment] = None
+    referenced: bool = False
+    has_nearby_payment: bool = False
 
 
 class BankImportService:
@@ -56,6 +75,7 @@ class BankImportService:
         self.crud = BankImportCRUD(db)
         self.line_crud = BankImportLineCRUD(db)
         self.payment_crud = PaymentCRUD(db)
+        self.payments = PaymentService(db)
         self.account_crud = AccountCRUD(db)
         self.journal_crud = JournalCRUD(db)
         self.rule_crud = BankRuleCRUD(db)
@@ -67,6 +87,21 @@ class BankImportService:
 
     async def get(self, import_id: uuid.UUID) -> BankImportResponse:
         return await self._to_response(await self._require_import(import_id))
+
+    async def match_candidates(
+        self, import_id: uuid.UUID, line_id: uuid.UUID
+    ) -> BankMatchCandidates:
+        target = await self.line_crud.get_for_matching(import_id, line_id)
+        if target is None:
+            raise NotFoundError("Bank import line not found")
+        line, account_id = target
+        if self._is_matched(line):
+            raise ValidationError("Line is already matched")
+        payments, journals = await self.line_crud.match_candidates(account_id, line.amount_zar)
+        return BankMatchCandidates(
+            payments=[BankMatchCandidate(**row, amount_zar=line.amount_zar) for row in payments],
+            journals=[BankMatchCandidate(**row, amount_zar=line.amount_zar) for row in journals],
+        )
 
     async def create_from_csv(
         self,
@@ -106,13 +141,13 @@ class BankImportService:
         data: BankImportMatchRequest,
     ) -> BankImportLineResponse:
         bank_import = await self._require_import(import_id)
-        line = self._require_unmatched_line(bank_import, line_id)
-
-        if data.payment_id is not None:
-            await self._match_payment(line, data.payment_id)
-        else:
-            assert data.journal_id is not None
-            await self._match_journal(bank_import, line, data.journal_id)
+        async with unit_of_work(self.db):
+            line = await self._lock_unmatched_line(import_id, line_id)
+            if data.payment_id is not None:
+                await self._match_payment(line, data.payment_id)
+            else:
+                assert data.journal_id is not None
+                await self._match_journal(bank_import, line, data.journal_id)
 
         reloaded = await self.line_crud.get_by_id(line_id)
         assert reloaded is not None
@@ -125,48 +160,50 @@ class BankImportService:
         data: BankApplyRuleRequest,
     ) -> BankImportLineResponse:
         bank_import = await self._require_import(import_id)
-        line = self._require_unmatched_line(bank_import, line_id)
-        rule = await self.rule_crud.get_by_id(data.rule_id)
-        if rule is None:
-            raise NotFoundError("Bank rule not found")
-        if not rule.is_active:
-            raise ValidationError("Bank rule is not active")
-        if rule.bank_account_id != bank_import.account_id:
-            raise ValidationError("Bank rule does not belong to this bank account")
-        if line.amount_zar == 0:
-            raise ValidationError("Bank line amount cannot be zero")
+        async with unit_of_work(self.db):
+            line = await self._lock_unmatched_line(import_id, line_id)
+            rule = await self.rule_crud.get_by_id(data.rule_id)
+            if rule is None:
+                raise NotFoundError("Bank rule not found")
+            if not rule.is_active:
+                raise ValidationError("Bank rule is not active")
+            if rule.bank_account_id != bank_import.account_id:
+                raise ValidationError("Bank rule does not belong to this bank account")
+            if line.amount_zar == 0:
+                raise ValidationError("Bank line amount cannot be zero")
 
-        amount = abs(line.amount_zar)
-        zero = Decimal("0")
-        if line.amount_zar > 0:
-            journal_lines = [
-                JournalLineCreate(
-                    account_id=bank_import.account_id, debit_zar=amount, credit_zar=zero
-                ),
-                JournalLineCreate(
-                    account_id=rule.target_account_id, debit_zar=zero, credit_zar=amount
-                ),
-            ]
-        else:
-            journal_lines = [
-                JournalLineCreate(
-                    account_id=rule.target_account_id, debit_zar=amount, credit_zar=zero
-                ),
-                JournalLineCreate(
-                    account_id=bank_import.account_id, debit_zar=zero, credit_zar=amount
-                ),
-            ]
+            amount = abs(line.amount_zar)
+            zero = Decimal("0")
+            if line.amount_zar > 0:
+                journal_lines = [
+                    JournalLineCreate(
+                        account_id=bank_import.account_id, debit_zar=amount, credit_zar=zero
+                    ),
+                    JournalLineCreate(
+                        account_id=rule.target_account_id, debit_zar=zero, credit_zar=amount
+                    ),
+                ]
+            else:
+                journal_lines = [
+                    JournalLineCreate(
+                        account_id=rule.target_account_id, debit_zar=amount, credit_zar=zero
+                    ),
+                    JournalLineCreate(
+                        account_id=bank_import.account_id, debit_zar=zero, credit_zar=amount
+                    ),
+                ]
 
-        journal = await self.journals.create(
-            JournalCreate(
+            data_to_post = JournalCreate(
                 entry_date=line.transaction_date,
                 memo=line.description,
                 source="bank-rule",
                 status=JournalStatus.POSTED,
                 lines=journal_lines,
             )
-        )
-        await self._match_journal(bank_import, line, journal.id)
+            amounts = await self.journals.validate_create(data_to_post)
+            journal = await self.journals.stage_create(data_to_post, None, amounts)
+            line.matched_journal_id = journal.id
+
         reloaded = await self.line_crud.get_by_id(line_id)
         assert reloaded is not None
         return await self._line_to_response(reloaded)
@@ -184,7 +221,7 @@ class BankImportService:
         if line.matched_journal_id is None:
             raise ValidationError("Line is not matched to a journal")
 
-        journal = await self.journal_crud.get_entry_by_id(line.matched_journal_id)
+        journal = await self.journal_crud.get_entry_by_id(line.matched_journal_id, for_update=True)
         if journal is None:
             raise NotFoundError("Journal not found")
         if journal.document_type != JournalDocumentType.MANUAL:
@@ -203,9 +240,14 @@ class BankImportService:
         if len(counterparties) != 1:
             raise ValidationError("Journal must have exactly one non-bank line")
 
-        target = await self.account_crud.get_by_id(data.account_id)
+        accounts = await self.account_crud.lock_posting_accounts_by_id(
+            {counterparties[0].account_id, data.account_id}
+        )
+        target = accounts.get(data.account_id)
         if target is None:
             raise NotFoundError("Account not found")
+        require_postable_account(target)
+        require_postable_account(accounts[counterparties[0].account_id])
         if target.id == bank_import.account_id:
             raise ValidationError("Target account cannot be the bank account")
 
@@ -243,7 +285,7 @@ class BankImportService:
         ]
 
     async def _match_payment(self, line: BankImportLine, payment_id: uuid.UUID) -> None:
-        payment = await self.payment_crud.get_by_id(payment_id)
+        payment = await self.payment_crud.get_by_id(payment_id, for_update=True)
         if payment is None:
             raise NotFoundError("Payment not found")
         if payment.voided_at is not None:
@@ -259,12 +301,21 @@ class BankImportService:
                 f"Amount mismatch: bank line {line.amount_zar} vs payment {expected_amount}"
             )
 
+        if not await self._posted_to_statement(line, payment.id):
+            raise ValidationError("Payment is not posted to this bank account")
+
         now = datetime.datetime.utcnow()
-        async with unit_of_work(self.db):
-            line.matched_payment_id = payment.id
-            payment.is_reconciled = True
-            payment.reconciled_at = now
-            await self.crud.commit_refresh(line)
+        line.matched_payment_id = payment.id
+        payment.is_reconciled = True
+        payment.reconciled_at = now
+
+    async def _posted_to_statement(self, line: BankImportLine, payment_id: uuid.UUID) -> bool:
+        bank_import = await self.db.get(BankImport, line.import_id)
+        if bank_import is None:
+            raise NotFoundError("Bank import not found")
+        return await self.line_crud.payment_posted_to_statement(
+            payment_id, bank_import.account_id, line.amount_zar
+        )
 
     async def _match_journal(
         self,
@@ -272,17 +323,20 @@ class BankImportService:
         line: BankImportLine,
         journal_id: uuid.UUID,
     ) -> None:
-        journal = await self.journal_crud.get_entry_by_id(journal_id)
-        if journal is None:
+        target = await self.line_crud.get_journal_match_target(journal_id)
+        if target is None:
             raise NotFoundError("Journal not found")
-        if journal.status != JournalStatus.POSTED:
-            raise ValidationError("Journal is not posted")
-        if not any(jl.account_id == bank_import.account_id for jl in journal.lines):
-            raise ValidationError("Journal has no line on this bank account")
+        journal_id, payment_id = target
+        if payment_id is not None:
+            # Payment voiding acquires the payment lock before changing journals.
+            await self._match_payment(line, payment_id)
 
-        async with unit_of_work(self.db):
-            line.matched_journal_id = journal.id
-            await self.crud.commit_refresh(line)
+        if not await self.line_crud.lock_eligible_journal_side(
+            journal_id, bank_import.account_id, line.amount_zar
+        ):
+            raise ValidationError("Journal has no eligible unmatched movement for this bank line")
+        if payment_id is None:
+            line.matched_journal_id = journal_id
 
     async def _resolve_bank_account(self, account_id: Optional[uuid.UUID]) -> Account:
         if account_id is None:
@@ -313,6 +367,17 @@ class BankImportService:
         self, bank_import: BankImport, line_id: uuid.UUID
     ) -> BankImportLine:
         line = self._require_line(bank_import, line_id)
+        if self._is_matched(line):
+            raise ValidationError("Line is already matched")
+        return line
+
+    async def _lock_unmatched_line(
+        self, import_id: uuid.UUID, line_id: uuid.UUID
+    ) -> BankImportLine:
+        """Lock and recheck the line within the transaction that will match it."""
+        line = await self.line_crud.get_by_id(line_id, import_id=import_id, for_update=True)
+        if line is None:
+            raise NotFoundError("Bank import line not found")
         if self._is_matched(line):
             raise ValidationError("Line is already matched")
         return line
@@ -357,10 +422,14 @@ class BankImportService:
         matched_payment_number = None
         if line.matched_payment is not None:
             matched_payment_number = line.matched_payment.payment_number
+        matched_journal = line.matched_journal if line.matched_journal_id else None
 
-        suggested = await self._suggest_payment(line)
+        payment_suggestion = await self._suggest_payment(line)
+        suggested = payment_suggestion.payment
         rule = await self._suggest_rule(line, rules)
-        suggestions = await self._document_suggestions(line)
+        suggestions, needs_payment_review = await self._document_suggestions(
+            line, payment_suggestion
+        )
         return BankImportLineResponse(
             id=line.id,
             import_id=line.import_id,
@@ -371,8 +440,11 @@ class BankImportService:
             matched_payment_id=line.matched_payment_id,
             matched_journal_id=line.matched_journal_id,
             matched_payment_number=matched_payment_number,
+            matched_journal_number=matched_journal.journal_number if matched_journal else None,
             suggested_payment_id=suggested.id if suggested else None,
             suggested_payment_number=suggested.payment_number if suggested else None,
+            suggested_payment_exact=suggested is not None and payment_suggestion.referenced,
+            needs_payment_review=needs_payment_review,
             suggested_rule_id=rule.id if rule else None,
             suggested_rule_pattern=rule.pattern if rule else None,
             suggested_account_code=rule.target_account.code if rule else None,
@@ -410,22 +482,46 @@ class BankImportService:
                 return rule
         return None
 
-    async def _suggest_payment(self, line: BankImportLine) -> Optional[PaymentResponse]:
+    async def _suggest_payment(self, line: BankImportLine) -> PaymentSuggestion:
         if self._is_matched(line):
-            return None
+            return PaymentSuggestion()
 
-        payments = await self.payment_crud.list_all()
-        for payment in payments:
-            if payment.is_reconciled or payment.voided_at is not None:
-                continue
-            expected = (
-                payment.amount_zar if payment.direction.value == "in" else -payment.amount_zar
-            )
-            if expected != line.amount_zar:
-                continue
-            if abs((payment.paid_on - line.transaction_date).days) <= 3:
-                return PaymentService._to_response(payment)
-        return None
+        payments = getattr(self, "_payment_cache", None)
+        if payments is None:
+            payments = await self.payment_crud.list_all()
+            self._payment_cache = payments
+        text = f"{line.description} {line.reference or ''}"
+        referenced = [
+            payment for payment in payments if has_document_number(text, payment.payment_number)
+        ]
+        if referenced:
+            # A voided, reconciled, ambiguous or wrong-amount reference needs manual
+            # review. Falling through to an invoice could book the cash again.
+            if (
+                len(referenced) == 1
+                and self._payment_fits(line, referenced[0])
+                and await self._posted_to_statement(line, referenced[0].id)
+            ):
+                return PaymentSuggestion(payment=referenced[0], referenced=True)
+            return PaymentSuggestion(referenced=True)
+        nearby = [
+            payment
+            for payment in payments
+            if self._payment_fits(line, payment)
+            and abs((payment.paid_on - line.transaction_date).days) <= 3
+            and await self._posted_to_statement(line, payment.id)
+        ]
+        return PaymentSuggestion(
+            payment=nearby[0] if len(nearby) == 1 else None,
+            has_nearby_payment=bool(nearby),
+        )
+
+    @staticmethod
+    def _payment_fits(line: BankImportLine, payment: Payment) -> bool:
+        expected = payment.amount_zar if payment.direction.value == "in" else -payment.amount_zar
+        return (
+            expected == line.amount_zar and not payment.is_reconciled and payment.voided_at is None
+        )
 
     @staticmethod
     def _is_matched(line: BankImportLine) -> bool:
@@ -439,18 +535,16 @@ class BankImportService:
         user_id: uuid.UUID,
     ) -> BankImportLineResponse:
         bank_import = await self._require_import(import_id)
-        line = self._require_unmatched_line(bank_import, line_id)
-        payment, number = await self._create_document_payment(
-            line,
-            invoice_id=data.invoice_id,
-            bill_id=data.bill_id,
-            amount=cents(abs(line.amount_zar)),
-            user_id=user_id,
-        )
-        await self._reconcile_payments(line, [(payment.id, payment.amount_zar, number)])
-        reloaded = await self.line_crud.get_by_id(line_id)
-        assert reloaded is not None
-        return await self._line_to_response(reloaded)
+        async with unit_of_work(self.db):
+            line = await self._lock_unmatched_line(bank_import.id, line_id)
+            payment = await self._prepare_document_payment(
+                line,
+                invoice_id=data.invoice_id,
+                bill_id=data.bill_id,
+                amount=cents(abs(line.amount_zar)),
+            )
+            await self._stage_reconciliation(line, [payment], user_id)
+        return await self._line_to_response(line)
 
     async def split_line(
         self,
@@ -460,48 +554,47 @@ class BankImportService:
         user_id: uuid.UUID,
     ) -> BankImportLineResponse:
         bank_import = await self._require_import(import_id)
-        line = self._require_unmatched_line(bank_import, line_id)
-        bank_abs = cents(abs(line.amount_zar))
-        total = cents(sum((cents(item.amount) for item in data.allocations), Decimal(0)))
-        if total != bank_abs:
-            raise ValidationError(f"Split amounts must add up to the bank line of {bank_abs}.")
-        money_in = line.amount_zar > 0
-        await self._assert_split_fits(data, money_in=money_in)
-        created: list[tuple[uuid.UUID, Decimal, str]] = []
-        for item in data.allocations:
-            if money_in and item.invoice_id is None:
-                raise ValidationError("Money in can only be split across customer invoices.")
-            if not money_in and item.bill_id is None:
-                raise ValidationError("Money out can only be split across supplier bills.")
-            payment, number = await self._create_document_payment(
-                line,
-                invoice_id=item.invoice_id,
-                bill_id=item.bill_id,
-                amount=cents(item.amount),
-                user_id=user_id,
+        async with unit_of_work(self.db):
+            line = await self._lock_unmatched_line(bank_import.id, line_id)
+            bank_abs = cents(abs(line.amount_zar))
+            total = cents(sum((cents(item.amount) for item in data.allocations), Decimal(0)))
+            if total != bank_abs:
+                raise ValidationError(f"Split amounts must add up to the bank line of {bank_abs}.")
+            money_in = line.amount_zar > 0
+            await self._lock_reconciliation_targets(
+                invoice_ids={
+                    item.invoice_id for item in data.allocations if money_in and item.invoice_id
+                },
+                bill_ids={
+                    item.bill_id for item in data.allocations if not money_in and item.bill_id
+                },
             )
-            created.append((payment.id, payment.amount_zar, number))
-        await self._reconcile_payments(line, created)
-        reloaded = await self.line_crud.get_by_id(line_id)
-        assert reloaded is not None
-        return await self._line_to_response(reloaded)
+            await self._assert_split_fits(data, money_in=money_in)
+            payments = []
+            for item in data.allocations:
+                if money_in and item.invoice_id is None:
+                    raise ValidationError("Money in can only be split across customer invoices.")
+                if not money_in and item.bill_id is None:
+                    raise ValidationError("Money out can only be split across supplier bills.")
+                payment = await self._prepare_document_payment(
+                    line,
+                    invoice_id=item.invoice_id,
+                    bill_id=item.bill_id,
+                    amount=cents(item.amount),
+                )
+                await self.payments.validate_payment(payment[0])
+                payments.append(payment)
+            await self._stage_reconciliation(line, payments, user_id)
+        return await self._line_to_response(line)
 
     async def auto_match_preview(self, account_id: Optional[uuid.UUID] = None) -> AutoMatchPreview:
         lines = await self.line_crud.list_unmatched(account_id)
         documents = await self.open_documents()
         matches: list[AutoMatchPreviewItem] = []
         for line in lines:
-            ranked = rank_documents(
-                amount_zar=line.amount_zar,
-                transaction_date=line.transaction_date,
-                description=line.description,
-                reference=line.reference,
-                documents=documents,
-            )
-            chosen = unique_auto_match(ranked)
-            if chosen is None:
-                continue
-            matches.append(self._preview_item(line, chosen))
+            chosen = self._auto_match_candidate(line, documents, await self._suggest_payment(line))
+            if chosen is not None:
+                matches.append(chosen)
         return AutoMatchPreview(matches=matches)
 
     async def auto_match_confirm(
@@ -509,53 +602,138 @@ class BankImportService:
         data: AutoMatchConfirmRequest,
         user_id: uuid.UUID,
     ) -> AutoMatchConfirmResult:
-        applied: list[AutoMatchPreviewItem] = []
+        planned: list[tuple[BankImportLine, AutoMatchPreviewItem]] = []
+        selected_line_ids: set[uuid.UUID] = set()
+        selected_payment_ids: set[uuid.UUID] = set()
         skipped: list[str] = []
-        documents = await self.open_documents()
-        for line_id in data.line_ids:
-            line = await self.line_crud.get_by_id(line_id)
-            if line is None or self._is_matched(line):
-                skipped.append(f"{line_id} is no longer unmatched")
-                continue
-            ranked = rank_documents(
-                amount_zar=line.amount_zar,
+        async with unit_of_work(self.db):
+            locked = {
+                line_id: await self.line_crud.get_by_id(line_id, for_update=True)
+                for line_id in sorted(set(data.line_ids))
+                if line_id in data.expected_targets
+            }
+            documents = await self.open_documents() if locked else []
+            for line_id in data.line_ids:
+                expected = data.expected_targets.get(line_id)
+                if expected is None:
+                    skipped.append(
+                        f"{line_id}: A previewed target is required. Refresh the preview."
+                    )
+                    continue
+                line = locked[line_id]
+                if line is None or self._is_matched(line) or line_id in selected_line_ids:
+                    skipped.append(f"{line_id} is no longer unmatched")
+                    continue
+                suggestion = await self._suggest_payment(line)
+                chosen = self._auto_match_candidate(line, documents, suggestion)
+                if chosen is None:
+                    if suggestion.has_nearby_payment:
+                        skipped.append(
+                            f"{line.description}: Match skipped. Manually review the nearby payments."
+                        )
+                    else:
+                        skipped.append(
+                            f"{line.description}: The previewed target is no longer eligible."
+                        )
+                    continue
+                if (chosen.kind, chosen.document_id) != (expected.kind, expected.document_id):
+                    skipped.append(
+                        f"{line.description}: The match target changed. Refresh the preview."
+                    )
+                    continue
+                if chosen.kind == "payment":
+                    if chosen.document_id in selected_payment_ids:
+                        skipped.append(f"{line_id} references a payment already selected")
+                        continue
+                    selected_payment_ids.add(chosen.document_id)
+                else:
+                    documents = [doc for doc in documents if doc.document_id != chosen.document_id]
+                planned.append((line, chosen))
+                selected_line_ids.add(line_id)
+            await self._lock_reconciliation_targets(
+                payment_ids=selected_payment_ids,
+                invoice_ids={
+                    target.document_id for _, target in planned if target.kind == "invoice"
+                },
+                bill_ids={target.document_id for _, target in planned if target.kind == "bill"},
+            )
+            payments: dict[uuid.UUID, tuple[PaymentCreate, str]] = {}
+            for line, chosen in planned:
+                if chosen.kind != "payment":
+                    payment_data, document_number = await self._prepare_document_payment(
+                        line,
+                        invoice_id=chosen.document_id if chosen.kind == "invoice" else None,
+                        bill_id=chosen.document_id if chosen.kind == "bill" else None,
+                        amount=cents(abs(line.amount_zar)),
+                    )
+                    await self.payments.validate_payment(payment_data)
+                    payments[line.id] = (payment_data, document_number)
+            for line, chosen in planned:
+                if chosen.kind == "payment":
+                    await self._match_payment(line, chosen.document_id)
+                else:
+                    await self._stage_reconciliation(line, [payments[line.id]], user_id)
+        return AutoMatchConfirmResult(applied=[item for _, item in planned], skipped=skipped)
+
+    async def _lock_reconciliation_targets(
+        self,
+        *,
+        invoice_ids: set[uuid.UUID],
+        bill_ids: set[uuid.UUID],
+        payment_ids: Optional[set[uuid.UUID]] = None,
+    ) -> None:
+        # Payment voiding takes the payment lock before its invoice or bill lock.
+        # Batches follow that order and lock rows by ID within each table.
+        for model, ids in ((Payment, payment_ids), (TaxInvoice, invoice_ids), (Bill, bill_ids)):
+            if ids:
+                await self.db.execute(
+                    select(model)
+                    .where(model.id.in_(ids))
+                    .order_by(model.id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+
+    def _auto_match_candidate(
+        self, line: BankImportLine, documents: list[OpenDocument], suggestion: PaymentSuggestion
+    ) -> Optional[AutoMatchPreviewItem]:
+        if suggestion.referenced:
+            payment = suggestion.payment
+            if payment is None:
+                return None
+            return AutoMatchPreviewItem(
+                import_id=line.import_id,
+                line_id=line.id,
                 transaction_date=line.transaction_date,
                 description=line.description,
-                reference=line.reference,
-                documents=documents,
+                amount_zar=line.amount_zar,
+                kind="payment",
+                document_id=payment.id,
+                document_number=payment.payment_number,
+                contact_name=PaymentService._to_response(payment).party_name or "",
+                confidence=100,
+                reason="exact payment number and amount",
             )
-            chosen = unique_auto_match(ranked)
-            if chosen is None:
-                skipped.append(f"{line_id} is not an exact reference match")
-                continue
-            invoice_id = chosen.document.document_id if chosen.document.kind == "invoice" else None
-            bill_id = chosen.document.document_id if chosen.document.kind == "bill" else None
-            payment, number = await self._create_document_payment(
-                line,
-                invoice_id=invoice_id,
-                bill_id=bill_id,
-                amount=cents(abs(line.amount_zar)),
-                user_id=user_id,
-            )
-            await self._reconcile_payments(line, [(payment.id, payment.amount_zar, number)])
-            applied.append(self._preview_item(line, chosen))
-            documents = [doc for doc in documents if doc.document_id != chosen.document.document_id]
-        return AutoMatchConfirmResult(applied=applied, skipped=skipped)
+        if suggestion.has_nearby_payment:
+            return None
+        chosen = unique_auto_match(self._rank_documents(line, documents))
+        return self._preview_item(line, chosen) if chosen is not None else None
 
-    async def _create_document_payment(
+    async def _prepare_document_payment(
         self,
         line: BankImportLine,
         *,
         invoice_id: Optional[uuid.UUID],
         bill_id: Optional[uuid.UUID],
         amount: Decimal,
-        user_id: uuid.UUID,
-    ):
-        payments = PaymentService(self.db)
+    ) -> tuple[PaymentCreate, str]:
         if invoice_id is not None:
             if line.amount_zar <= 0:
                 raise ValidationError("A customer invoice can only match money in.")
-            payment = await payments.create(
+            invoice = await self.db.get(TaxInvoice, invoice_id)
+            if invoice is None:
+                raise NotFoundError("Invoice not found")
+            return (
                 PaymentCreate(
                     direction="in",
                     invoice_id=invoice_id,
@@ -563,11 +741,8 @@ class BankImportService:
                     currency="ZAR",
                     paid_on=line.transaction_date,
                 ),
-                user_id,
+                invoice.invoice_number,
             )
-            invoice = await self.db.get(TaxInvoice, invoice_id)
-            number = invoice.invoice_number if invoice is not None else payment.payment_number
-            return payment, number
         if bill_id is None:
             raise ValidationError("Choose an invoice or a bill.")
         if line.amount_zar >= 0:
@@ -583,7 +758,13 @@ class BankImportService:
                     "A foreign bill can only be matched when the bank line equals the rand still owing."
                 )
             pay_amount = cents(bill.amount_foreign - bill.amount_paid_foreign)
-        payment = await payments.create(
+            cash_zar = cents(convert_bill_to_zar(pay_amount, bill.currency, bill.fx_to_zar))
+            if cash_zar != amount:
+                raise ValidationError(
+                    f"The foreign payment would post {format_money(cash_zar, 'ZAR')}, "
+                    "which does not match the statement amount."
+                )
+        return (
             PaymentCreate(
                 direction="out",
                 bill_id=bill.id,
@@ -592,33 +773,38 @@ class BankImportService:
                 fx_to_zar=bill.fx_to_zar,
                 paid_on=line.transaction_date,
             ),
-            user_id,
+            bill.bill_number,
         )
-        return payment, bill.bill_number
 
-    async def _reconcile_payments(
+    async def _stage_reconciliation(
         self,
         line: BankImportLine,
-        created: list[tuple[uuid.UUID, Decimal, str]],
+        payments: list[tuple[PaymentCreate, str]],
+        user_id: uuid.UUID,
     ) -> None:
+        bank_account_code = await self.db.scalar(
+            select(Account.code)
+            .join(BankImport, BankImport.account_id == Account.id)
+            .where(BankImport.id == line.import_id)
+        )
+        if bank_account_code is None:
+            raise NotFoundError("Bank import account not found")
         now = datetime.datetime.utcnow()
-        async with unit_of_work(self.db):
-            line.matched_payment_id = created[0][0]
-            for payment_id, amount_zar, number in created:
-                payment = await self.payment_crud.get_by_id(payment_id)
-                if payment is None:
-                    raise NotFoundError("Payment not found")
-                payment.is_reconciled = True
-                payment.reconciled_at = now
-                self.db.add(
-                    BankImportLineAllocation(
-                        line_id=line.id,
-                        payment_id=payment_id,
-                        amount_zar=amount_zar,
-                        document_number=number,
-                    )
+        for index, (data, number) in enumerate(payments):
+            payment = await self.payments.stage_payment(
+                data, user_id, bank_account_code=bank_account_code
+            )
+            if index == 0:
+                line.matched_payment = payment
+            payment.is_reconciled = True
+            payment.reconciled_at = now
+            line.allocations.append(
+                BankImportLineAllocation(
+                    payment_id=payment.id,
+                    amount_zar=payment.amount_zar,
+                    document_number=number,
                 )
-            await self.crud.commit_refresh(line)
+            )
 
     async def _assert_split_fits(self, data: BankSplitRequest, *, money_in: bool) -> None:
         totals: dict[uuid.UUID, Decimal] = {}
@@ -632,7 +818,7 @@ class BankImportService:
                 invoice = await self.db.get(TaxInvoice, document_id)
                 if invoice is None:
                     raise NotFoundError("Invoice not found")
-                remaining = await PaymentService(self.db).assert_invoice_owing(invoice)
+                remaining = await self.payments.assert_invoice_owing(invoice)
             else:
                 bill = await self.db.get(Bill, document_id)
                 if bill is None:
@@ -646,18 +832,17 @@ class BankImportService:
                 label = invoice.invoice_number if money_in else bill.bill_number
                 raise ValidationError(f"Split is more than the {remaining} still owing on {label}.")
 
-    async def _document_suggestions(self, line: BankImportLine) -> list[BankDocumentSuggestion]:
+    async def _document_suggestions(
+        self, line: BankImportLine, suggestion: PaymentSuggestion
+    ) -> tuple[list[BankDocumentSuggestion], bool]:
         if self._is_matched(line):
-            return []
-        ranked = rank_documents(
-            amount_zar=line.amount_zar,
-            transaction_date=line.transaction_date,
-            description=line.description,
-            reference=line.reference,
-            documents=await self.open_documents(),
-        )
+            return [], False
+        ranked = self._rank_documents(line, await self.open_documents())
         auto = unique_auto_match(ranked)
-        return [
+        needs_payment_review = auto is not None and suggestion.has_nearby_payment
+        if suggestion.referenced or needs_payment_review:
+            auto = None
+        suggestions = [
             BankDocumentSuggestion(
                 kind=item.document.kind,  # type: ignore[arg-type]
                 document_id=item.document.document_id,
@@ -671,6 +856,17 @@ class BankImportService:
             )
             for item in ranked
         ]
+        return suggestions, needs_payment_review
+
+    @staticmethod
+    def _rank_documents(line: BankImportLine, documents: list[OpenDocument]) -> list[RankedMatch]:
+        return rank_documents(
+            amount_zar=line.amount_zar,
+            transaction_date=line.transaction_date,
+            description=line.description,
+            reference=line.reference,
+            documents=documents,
+        )
 
     async def open_documents(self) -> list[OpenDocument]:
         cached = getattr(self, "_open_document_cache", None)
@@ -735,7 +931,7 @@ class BankImportService:
         return documents
 
     @staticmethod
-    def _preview_item(line: BankImportLine, chosen) -> AutoMatchPreviewItem:
+    def _preview_item(line: BankImportLine, chosen: RankedMatch) -> AutoMatchPreviewItem:
         return AutoMatchPreviewItem(
             import_id=line.import_id,
             line_id=line.id,

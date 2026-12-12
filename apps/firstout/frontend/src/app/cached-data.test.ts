@@ -8,7 +8,7 @@ import { CostAuditPanel } from "@/components/cost-audit-panel";
 import { PurchaseOrderComposer } from "@/components/purchase-orders/composer";
 import { SelectedOrder } from "@/components/purchase-orders/selected-order";
 import { SalesHistoryTable } from "@/components/records/history-tables";
-import { createQueryClient } from "@/lib/query-client";
+import { createQueryClient, getCurrentQueryData } from "@/lib/query-client";
 import { ApiError, updateCustomer } from "@/lib/api";
 import { queryKeys } from "@/lib/queries";
 import BillDetailPage from "./bills/[id]/page";
@@ -74,8 +74,8 @@ describe("screens with data from an earlier visit", () => {
     ["credit notes", "CN-1", () => paint(CreditNotesPage, [[["credit-notes", firstPage], list({ id: "1", credit_note_number: "CN-1", invoice_id: "1" })]])],
     ["laybys", "LAY-1", () => paint(LaybysPage, [[["laybys", { ...firstPage, q: undefined, statusFilter: "all" }], list({ id: "1", layby_number: "LAY-1", status: "open", due_date: "2027-01-01" })]])],
     ["sales orders", "SO-1", () => paint(OrdersPage, [[["sales-orders", "list", { page: 1, pageSize: 25 }], list({ id: "1", so_number: "SO-1", status: "open", balance: "0", amount_paid: "0", total_inc_vat: "0" })]])],
-    ["books periods", "2024-02-29", () => paint(BooksPeriodsPage, [[["books-periods"], [{ id: "1", period_from: "2024-02-01", period_to: "2024-02-29", status: "open" }]]])],
-    ["VAT201", "2024-02-29", () => paint(Vat201Page, [[["vat201-periods"], [{ id: "1", period_from: "2024-01-01", period_to: "2024-02-29", status: "open" }]]])],
+    ["books periods", "29 Feb 2024", () => paint(BooksPeriodsPage, [[["books-periods"], [{ id: "1", period_from: "2024-02-01", period_to: "2024-02-29", status: "open" }]]])],
+    ["VAT201", "29 Feb 2024", () => paint(Vat201Page, [[["vat201-periods"], [{ id: "1", period_from: "2024-01-01", period_to: "2024-02-29", status: "open" }]]])],
     ["purchase orders", "Select purchase order PO-1", () => paint(PurchaseOrdersPage, [[["purchase-orders", "list", { ...firstPage, status: "all", needsSkus: false, q: "" }], list(order)]])],
     ["the order beside the list", "PO-1", () => paint(SelectedOrder, purchaseOrder("open"), { id: "1" })],
     ["a purchase order", "PO-1", () => paint(PurchaseOrderDetailPage, purchaseOrder("open"))],
@@ -112,6 +112,28 @@ describe("refreshing retained records", () => {
     client.setDefaultOptions({ queries: { retry: false, refetchOnMount: false, retryOnMount: false } });
     return client;
   }
+
+  it("uses the current cache state when submitting a confirmation opened before a refresh", async () => {
+    const client = mountedClient();
+    const key = ["bills", "detail", "1"];
+    const original = { approval_status: "awaiting_approval" };
+    const updated = { approval_status: "approved" };
+    const readAtSubmit = () => getCurrentQueryData<typeof original>(client, key);
+    try {
+      client.setQueryData(key, original);
+      expect(readAtSubmit()).toEqual(original);
+
+      await client.invalidateQueries({ queryKey: key, refetchType: "none" });
+      expect(readAtSubmit()).toBeUndefined();
+
+      const refresh = client.fetchQuery({ queryKey: key, queryFn: async () => updated });
+      expect(readAtSubmit()).toBeUndefined();
+      await refresh;
+      expect(readAtSubmit()).toEqual(updated);
+    } finally {
+      client.clear();
+    }
+  });
 
   it.each(["invoice", "purchase order"] as const)("keeps a %s readable but locks writes through failure and an offline retry", async (kind) => {
     const client = mountedClient();

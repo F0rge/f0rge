@@ -201,8 +201,8 @@ describe("factory totals", () => {
       factoryTotal([{ qty: 2, factory_unit_amount: "9007199254740.9999" }]),
     ).toBe("18014398509481.9998");
     expect(formatFactoryAmount("246.9000", "EUR")).toBe("EUR 246.90");
-    expect(formatFactoryAmount("18014398509481.9998", "ZAR")).toContain(
-      ".9998",
+    expect(formatFactoryAmount("18014398509481.9998", "ZAR")).toBe(
+      "R 18 014 398 509 481.9998",
     );
   });
   it("never presents missing costs or unknown currency as known money", () => {

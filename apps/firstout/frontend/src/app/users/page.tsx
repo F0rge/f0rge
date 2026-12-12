@@ -16,7 +16,7 @@ import { useAuth } from "@/lib/auth";
 import { referenceQueries } from "@/lib/queries";
 import { getOrganisationInvitations, type OrganisationInvitation } from "@/lib/organisations";
 import { workspaceIdentity } from "@/lib/record-workspace";
-import { adminError, getStaffCapacity, isOwnerRole } from "@/lib/staff-administration";
+import { adminError, getStaffCapacity, invitationNotice, isOwnerRole } from "@/lib/staff-administration";
 import { StaffInvitations } from "./staff-invitations";
 import { StaffMembers } from "./staff-members";
 import styles from "./users.module.css";
@@ -51,7 +51,7 @@ function UsersScreen({ user }: { user: AuthUser }) {
       invitation, ...previous.filter((item) => item.id !== invitation.id),
     ]);
     setTab(1);
-    setNotice("Invitation sent to " + invitation.email + ".");
+    setNotice(invitationNotice(invitation));
     closeInvitation();
     refreshInvitations();
   }

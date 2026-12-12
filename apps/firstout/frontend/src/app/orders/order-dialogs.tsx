@@ -1,69 +1,15 @@
 "use client";
 
-import { Checkbox, InlineNotification, Modal, Select, SelectItem, Stack } from "@carbon/react";
+import { Checkbox, Select, SelectItem, Stack } from "@carbon/react";
 import { useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 
 import { confirmSalesOrder, isActiveLocation, type SalesOrder } from "@/lib/api";
 import { referenceQueries } from "@/lib/queries";
 
-/**
- * A confirm dialog whose failure shows inside the dialog, not behind it.
- * ponytail: local on purpose; swap for the shared dialog-error seam once it lands.
- */
-export function ActionModal({
-  open, heading, primaryText, secondaryText = "Cancel", danger, primaryDisabled, onClose, onSubmit, children,
-}: {
-  open: boolean;
-  heading: string;
-  primaryText: string;
-  secondaryText?: string;
-  danger?: boolean;
-  primaryDisabled?: boolean;
-  onClose: () => void;
-  /** Throw to keep the dialog open with the message; close it yourself on success. */
-  onSubmit: () => Promise<void>;
-  children?: ReactNode;
-}) {
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+import { ActionModal } from "@/components/action-modal";
 
-  async function submit() {
-    setBusy(true);
-    setError(null);
-    try {
-      await onSubmit();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Modal
-      open={open}
-      danger={danger}
-      modalHeading={heading}
-      primaryButtonText={busy ? "Working…" : primaryText}
-      secondaryButtonText={secondaryText}
-      primaryButtonDisabled={busy || primaryDisabled}
-      onRequestClose={() => {
-        if (busy) return;
-        setError(null);
-        onClose();
-      }}
-      onRequestSubmit={() => void submit()}
-    >
-      <Stack gap={5}>
-        {error && (
-          <InlineNotification kind="error" title="Not done" subtitle={error} hideCloseButton lowContrast role="alert" />
-        )}
-        {children}
-      </Stack>
-    </Modal>
-  );
-}
+export { ActionModal } from "@/components/action-modal";
 
 export type StockChoice = { holdStock: boolean; locationId: string };
 

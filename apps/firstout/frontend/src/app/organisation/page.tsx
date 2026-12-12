@@ -14,7 +14,7 @@ import { useAuth } from "@/lib/auth";
 import { referenceQueries } from "@/lib/queries";
 import { ADMIN_DESTINATIONS, adminDestination, canOpenAdminDestination } from "@/lib/admin-navigation";
 import { getCurrentOrganisation, getOrganisationInvitations } from "@/lib/organisations";
-import { adminError, getStaffCapacity } from "@/lib/staff-administration";
+import { adminError, getStaffCapacity, invitationNotice } from "@/lib/staff-administration";
 import styles from "./organisation.module.css";
 
 const activeLocations = (items: Location[]) => items.filter(isActiveLocation);
@@ -77,7 +77,7 @@ function OrganisationOverview() {
                 capacity={capacity.data ?? null}
                 invitations={invitations.data ?? null}
                 onInvited={(invitation) => {
-                  setNotice(`Invitation sent to ${invitation.email}.`);
+                  setNotice(invitationNotice(invitation));
                   closeInvitation();
                   refreshStaff();
                 }}

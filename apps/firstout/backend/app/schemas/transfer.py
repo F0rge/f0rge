@@ -24,7 +24,10 @@ class TransferCreate(BaseModel):
     from_location_id: uuid.UUID
     to_location_id: uuid.UUID
     notes: Optional[str] = None
-    pick_id: Optional[uuid.UUID] = None
+    pick_id: Optional[uuid.UUID] = Field(
+        default=None,
+        description="Omit when creating a standalone transfer. Complete the pick to create its linked transfers.",
+    )
     lines: list[TransferLineCreate] = Field(min_length=1)
 
 

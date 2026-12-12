@@ -3909,6 +3909,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bank-imports/{import_id}/lines/{line_id}/match-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Bank Match Candidates */
+        get: operations["list_bank_match_candidates_api_v1_bank_imports__import_id__lines__line_id__match_candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bank-imports/{import_id}/lines/{line_id}/match-document": {
         parameters: {
             query?: never;
@@ -5246,6 +5263,10 @@ export interface components {
         AutoMatchConfirmRequest: {
             /** Line Ids */
             line_ids: string[];
+            /** Expected Targets */
+            expected_targets?: {
+                [key: string]: components["schemas"]["AutoMatchExpectedTarget"];
+            };
         };
         /** AutoMatchConfirmResult */
         AutoMatchConfirmResult: {
@@ -5253,6 +5274,19 @@ export interface components {
             applied: components["schemas"]["AutoMatchPreviewItem"][];
             /** Skipped */
             skipped: string[];
+        };
+        /** AutoMatchExpectedTarget */
+        AutoMatchExpectedTarget: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "invoice" | "bill" | "payment";
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
         };
         /** AutoMatchPreview */
         AutoMatchPreview: {
@@ -5284,7 +5318,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "invoice" | "bill";
+            kind: "invoice" | "bill" | "payment";
             /**
              * Document Id
              * Format: uuid
@@ -5396,10 +5430,22 @@ export interface components {
             matched_journal_id: string | null;
             /** Matched Payment Number */
             matched_payment_number: string | null;
+            /** Matched Journal Number */
+            matched_journal_number: string | null;
             /** Suggested Payment Id */
             suggested_payment_id: string | null;
             /** Suggested Payment Number */
             suggested_payment_number: string | null;
+            /**
+             * Suggested Payment Exact
+             * @default false
+             */
+            suggested_payment_exact: boolean;
+            /**
+             * Needs Payment Review
+             * @default false
+             */
+            needs_payment_review: boolean;
             /** Suggested Rule Id */
             suggested_rule_id: string | null;
             /** Suggested Rule Pattern */
@@ -5496,6 +5542,32 @@ export interface components {
             amount_zar: string;
             /** Document Number */
             document_number: string | null;
+        };
+        /** BankMatchCandidate */
+        BankMatchCandidate: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string | null;
+            /** Description */
+            description: string | null;
+            /**
+             * Posted On
+             * Format: date
+             */
+            posted_on: string;
+            /** Amount Zar */
+            amount_zar: string;
+        };
+        /** BankMatchCandidates */
+        BankMatchCandidates: {
+            /** Payments */
+            payments: components["schemas"]["BankMatchCandidate"][];
+            /** Journals */
+            journals: components["schemas"]["BankMatchCandidate"][];
         };
         /** BankMatchDocumentRequest */
         BankMatchDocumentRequest: {
@@ -10249,11 +10321,25 @@ export interface components {
         ReorderDraftPoCreate: {
             /** Sku Ids */
             sku_ids: string[];
+            /** Factory Unit Amounts */
+            factory_unit_amounts?: {
+                [key: string]: components["schemas"]["ReorderFactoryUnitAmount"];
+            };
         };
         /** ReorderDraftPoResponse */
         ReorderDraftPoResponse: {
             /** Purchase Orders */
             purchase_orders: components["schemas"]["PurchaseOrderResponse"][];
+        };
+        /** ReorderFactoryUnitAmount */
+        ReorderFactoryUnitAmount: {
+            /**
+             * Supplier Id
+             * Format: uuid
+             */
+            supplier_id: string;
+            /** Amount */
+            amount: number | string;
         };
         /** ReorderItemResponse */
         ReorderItemResponse: {
@@ -10286,6 +10372,8 @@ export interface components {
             preferred_supplier_id: string | null;
             /** Preferred Supplier Name */
             preferred_supplier_name: string | null;
+            /** Requires Factory Unit Amount */
+            requires_factory_unit_amount: boolean;
             /** Last Landed Cost Zar */
             last_landed_cost_zar: string | null;
         };
@@ -12346,7 +12434,7 @@ export interface components {
         /** StocktakeLineCountUpdate */
         StocktakeLineCountUpdate: {
             /** Counted Qty */
-            counted_qty: number | string;
+            counted_qty: number | string | null;
         };
         /** StocktakeLineResponse */
         StocktakeLineResponse: {
@@ -13422,7 +13510,10 @@ export interface components {
             to_location_id: string;
             /** Notes */
             notes?: string | null;
-            /** Pick Id */
+            /**
+             * Pick Id
+             * @description Omit when creating a standalone transfer. Complete the pick to create its linked transfers.
+             */
             pick_id?: string | null;
             /** Lines */
             lines: components["schemas"]["TransferLineCreate"][];
@@ -13716,22 +13807,22 @@ export interface components {
             vendor_vat_number: string;
             /**
              * Standard Rated Supplies Ex Vat
-             * @description Field 1 — standard rated supplies (excl VAT)
+             * @description Net invoiced sales (excl. VAT)
              */
             standard_rated_supplies_ex_vat: string;
             /**
              * Output Tax
-             * @description Field 2 — output tax at 15%
+             * @description Output VAT on net invoiced sales
              */
             output_tax: string;
             /**
              * Input Tax
-             * @description Field 3 — input tax
+             * @description Input VAT in this worksheet
              */
             input_tax: string;
             /**
              * Net Vat Payable
-             * @description Field 4 — net VAT payable (output − input)
+             * @description Worksheet VAT balance (output VAT less input VAT)
              */
             net_vat_payable: string;
             /** Invoice Count */
@@ -13740,7 +13831,7 @@ export interface components {
             credit_note_count: number;
             /**
              * Disclaimer
-             * @default Draft for manual entry into SARS eFiling only. This application does not file VAT returns or contact SARS.
+             * @default Reconcile these totals before completing your return in SARS eFiling.
              */
             disclaimer: string;
         };
@@ -23712,6 +23803,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BankImportLineResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_bank_match_candidates_api_v1_bank_imports__import_id__lines__line_id__match_candidates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankMatchCandidates"];
                 };
             };
             /** @description Validation Error */

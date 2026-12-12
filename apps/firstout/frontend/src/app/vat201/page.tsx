@@ -1,6 +1,8 @@
 "use client";
 
-import { currentForWrite } from "@/lib/query-client";
+import { calendarIsoDate, formatDate, localIsoDate } from "@/lib/dates";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
+import { currentForWrite, getCurrentQueryData } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import {
@@ -22,15 +24,15 @@ import {
   TextInput,
 } from "@carbon/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ClipboardEvent } from "react";
 
 import {
   can,
+  formatZarAmount,
   canMutateBooks,
   createVat201Period,
   downloadVat201PeriodCsv,
   downloadVat201PeriodPdf,
-  formatZarAmount,
   getVat201Period,
   listVat201Periods,
   lockVat201Period,
@@ -49,6 +51,13 @@ const TABLE_HEADERS = [
   { key: "status", header: "Status" },
 ] as const;
 
+const WORKSHEET_ROWS = [
+  { key: "standard_rated_supplies_ex_vat", label: "Net invoiced sales (excl. VAT)" },
+  { key: "output_tax", label: "Output VAT on net invoiced sales" },
+  { key: "input_tax", label: "Input VAT in this worksheet" },
+  { key: "net_vat_payable", label: "Worksheet VAT balance" },
+] as const;
+
 type PeriodRow = {
   id: string;
   period_from: string;
@@ -56,18 +65,9 @@ type PeriodRow = {
   status: string;
 };
 
-function pad2(value: number): string {
-  return String(value).padStart(2, "0");
-}
-
 function defaultBimonthly(): { from: string; to: string } {
-  const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth() - 2, 1);
-  const end = new Date(start.getFullYear(), start.getMonth() + 2, 0);
-  return {
-    from: `${start.getFullYear()}-${pad2(start.getMonth() + 1)}-01`,
-    to: `${end.getFullYear()}-${pad2(end.getMonth() + 1)}-${pad2(end.getDate())}`,
-  };
+  const [year, month] = localIsoDate().split("-").map(Number);
+  return { from: calendarIsoDate(year, month - 3, 1), to: calendarIsoDate(year, month - 1, 0) };
 }
 
 function statusLabel(status: Vat201PeriodStatus): string {
@@ -90,7 +90,20 @@ function statusTagType(status: Vat201PeriodStatus): "blue" | "red" | "gray" {
   return "blue";
 }
 
-function DraftFields({ draft }: { draft: Vat201Draft }) {
+/** Copy the full field as a plain decimal without display formatting. */
+function draftAmount(value: string) {
+  return {
+    value: formatZarAmount(value),
+    onCopy(event: ClipboardEvent<HTMLInputElement>) {
+      const field = event.currentTarget;
+      if (field.selectionStart !== 0 || field.selectionEnd !== field.value.length) return;
+      event.clipboardData.setData("text/plain", value);
+      event.preventDefault();
+    },
+  };
+}
+
+function DraftWorksheet({ draft }: { draft: Vat201Draft }) {
   return (
     <Stack gap={6}>
       <Stack gap={4} orientation="horizontal">
@@ -102,66 +115,29 @@ function DraftFields({ draft }: { draft: Vat201Draft }) {
           readOnly
         />
       </Stack>
-      <TableContainer
-        title="VAT201 fields"
-        description="Copy into eFiling — Field numbers match common VAT201 layout"
-      >
+      <TableContainer title="VAT201 worksheet">
         <Table>
           <TableHead>
             <TableRow>
-              <TableHeader>Field</TableHeader>
               <TableHeader>Description</TableHeader>
               <TableHeader>Amount (ZAR)</TableHeader>
             </TableRow>
           </TableHead>
           <TableBody>
-            <TableRow>
-              <TableCell>1</TableCell>
-              <TableCell>Standard rated supplies (excl VAT)</TableCell>
-              <TableCell>
-                <TextInput
-                  id="field-1"
-                  labelText=""
-                  hideLabel
-                  value={draft.standard_rated_supplies_ex_vat}
-                  readOnly
-                />
-              </TableCell>
-            </TableRow>
-            <TableRow>
-              <TableCell>2</TableCell>
-              <TableCell>Output tax</TableCell>
-              <TableCell>
-                <TextInput id="field-2" labelText="" hideLabel value={draft.output_tax} readOnly />
-              </TableCell>
-            </TableRow>
-            <TableRow>
-              <TableCell>3</TableCell>
-              <TableCell>Input tax</TableCell>
-              <TableCell>
-                <TextInput id="field-3" labelText="" hideLabel value={draft.input_tax} readOnly />
-              </TableCell>
-            </TableRow>
-            <TableRow>
-              <TableCell>4</TableCell>
-              <TableCell>Net VAT payable</TableCell>
-              <TableCell>
-                <TextInput
-                  id="field-4"
-                  labelText=""
-                  hideLabel
-                  value={draft.net_vat_payable}
-                  readOnly
-                />
-              </TableCell>
-            </TableRow>
+            {WORKSHEET_ROWS.map(({ key, label }) => (
+              <TableRow key={key}>
+                <TableCell>{label}</TableCell>
+                <TableCell>
+                  <TextInput id={key} labelText={label} hideLabel {...draftAmount(draft[key])} readOnly />
+                </TableCell>
+              </TableRow>
+            ))}
           </TableBody>
         </Table>
       </TableContainer>
       <p className="cds--type-body-01">
-        Period: {draft.period_from} to {draft.period_to} — {draft.invoice_count} invoice(s),{" "}
-        {draft.credit_note_count} credit note(s). Net payable:{" "}
-        {formatZarAmount(draft.net_vat_payable)}
+        Period: {formatDate(draft.period_from)} to {formatDate(draft.period_to)} — {draft.invoice_count} invoice(s),{" "}
+        {draft.credit_note_count} credit note(s).
       </p>
     </Stack>
   );
@@ -176,13 +152,15 @@ export default function Vat201Page() {
   const [toDate, setToDate] = useState(() => defaultBimonthly().to);
   const [detailLoading, setDetailLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const { confirm, confirmation } = useActionConfirmation();
   const [locking, setLocking] = useState(false);
   const [lockBooks, setLockBooks] = useState(false);
   const [reopenOpen, setReopenOpen] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
   const [reopening, setReopening] = useState(false);
   const client = useQueryClient();
-  const periodsQuery = useQuery({ queryKey: ["vat201-periods"], queryFn: listVat201Periods, enabled: Boolean(user) });
+  const periodsKey = ["vat201-periods"];
+  const periodsQuery = useQuery({ queryKey: periodsKey, queryFn: listVat201Periods, enabled: Boolean(user) });
   const periods = useMemo(() => periodsQuery.data ?? [], [periodsQuery.data]);
   const loading = periodsQuery.isPending;
   const { error, setError } = usePageError(periodsQuery.error, "Failed to load VAT201 periods.");
@@ -201,8 +179,8 @@ export default function Vat201Page() {
     () =>
       periods.map((period) => ({
         id: period.id,
-        period_from: period.period_from,
-        period_to: period.period_to,
+        period_from: formatDate(period.period_from),
+        period_to: formatDate(period.period_to),
         status: statusLabel(period.status),
       })),
     [periods],
@@ -250,8 +228,10 @@ export default function Vat201Page() {
   }
 
   async function handleLock() {
-    if (!selectedCurrent || !selected || selected.status === "locked") {
-      return;
+    const latest = getCurrentQueryData<Vat201Period[]>(client, periodsKey)?.find(({ id }) => id === selected?.id);
+    if (!selected || !latest || latest.status === "locked" ||
+      latest.status !== selected.status || latest.updated_at !== selected.updated_at) {
+      throw new Error("The VAT201 period is no longer current. Wait for it to reload and review it before locking.");
     }
     setLocking(true);
     setError(null);
@@ -261,8 +241,6 @@ export default function Vat201Page() {
       setPeriods((current) =>
         current.map((period) => (period.id === locked.id ? { ...period, ...locked } : period)),
       );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to lock VAT201 period.");
     } finally {
       setLocking(false);
     }
@@ -315,11 +293,11 @@ export default function Vat201Page() {
 
   return (
     <Stack gap={6}>
+      {confirmation}
       <div>
         <h1 className="cds--type-productive-heading-04">VAT201</h1>
         <p className="cds--type-body-01">
-          Bi-monthly periods for manual entry into SARS eFiling. This app never files VAT or
-          contacts SARS.
+          Review VAT totals by bi-monthly period.
         </p>
       </div>
 
@@ -327,8 +305,8 @@ export default function Vat201Page() {
 
       <InlineNotification
         kind="warning"
-        title="Draft only"
-        subtitle="Copy these values into eFiling manually. No submission to SARS occurs from this application."
+        title="Worksheet only"
+        subtitle="Reconcile these totals before completing your return in SARS eFiling."
         hideCloseButton
         lowContrast
       />
@@ -428,7 +406,7 @@ export default function Vat201Page() {
 
       {selected && periodById[selected.id] ? (
         <Stack gap={6}>
-          <DraftFields draft={selected.draft} />
+          <DraftWorksheet draft={selected.draft} />
           <Stack gap={4} orientation="horizontal">
             <Button kind="secondary" onClick={() => void handleDownloadCsv()}>
               Download CSV
@@ -444,7 +422,12 @@ export default function Vat201Page() {
                   checked={lockBooks}
                   onChange={(_, { checked }) => setLockBooks(checked)}
                 />
-                <Button kind="primary" disabled={!selectedCurrent || locking} onClick={() => void handleLock()}>
+                <Button kind="primary" disabled={!selectedCurrent || locking} onClick={(event) => confirm(event.currentTarget, {
+                  heading: "Lock VAT201 period?",
+                  description: `Save the VAT201 figures for ${selected.period_from} to ${selected.period_to} as a locked snapshot.${lockBooks ? " This also locks the matching books period." : ""}`,
+                  primaryText: "Lock period",
+                  onSubmit: handleLock,
+                })}>
                   {locking ? "Locking…" : "Lock"}
                 </Button>
               </>

@@ -1,19 +1,11 @@
 import { conflictCode, type ApiError, type InventoryLevel, type TillBasket, type TillBlockingReservation, type TillReservation } from "./api";
 
-const clock = new Intl.DateTimeFormat("en-ZA", {
-  hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Africa/Johannesburg",
-});
-const showroomDate = new Intl.DateTimeFormat("en-ZA", {
-  day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Johannesburg",
-});
+import { formatDate, formatTime as tillClock } from "./dates";
 
-/** 24-hour showroom time (Africa/Johannesburg) for an ISO timestamp. */
-export function tillClock(iso: string): string {
-  return clock.format(new Date(iso));
-}
+export { formatTime as tillClock } from "./dates";
 
 function expiryDateTime(iso: string): string {
-  return `${showroomDate.format(new Date(iso))} at ${tillClock(iso)}`;
+  return `${formatDate(iso)} at ${tillClock(iso)}`;
 }
 
 // A basket ID belongs to a single cashier and showroom. Keep only its last displayed expiry.

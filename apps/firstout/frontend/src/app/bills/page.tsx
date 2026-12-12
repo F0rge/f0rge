@@ -1,5 +1,8 @@
 "use client";
 
+import { formatCurrencyAmount } from "@/lib/money";
+import { formatDate } from "@/lib/dates";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { Button, InlineNotification, Stack, Tag } from "@carbon/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -27,7 +30,9 @@ import {
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { BILL_STATUS } from "@/lib/payment-status";
+import { getCurrentQueryData } from "@/lib/query-client";
 import { workspaceIdentity } from "@/lib/record-workspace";
+import type { WorkspacePage } from "@/lib/record-workspace-api";
 
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -55,15 +60,15 @@ function billsAdapter(suppliers: readonly SupplierOption[]) {
       { key: "bill_number", label: "Number", sortable: true, render: (item) => item.bill_number },
       { key: "supplier_name", label: "Supplier", sortable: true, render: (item) => item.supplier_name },
       { key: "supplier_ref", label: "Supplier ref", sortable: true, render: (item) => item.supplier_ref || "—" },
-      { key: "issue_date", label: "Issue date", sortable: true, render: (item) => item.issue_date },
-      { key: "due_date", label: "Due date", sortable: true, render: (item) => item.due_date ?? "—" },
+      { key: "issue_date", label: "Issue date", sortable: true, render: (item) => formatDate(item.issue_date) },
+      { key: "due_date", label: "Due date", sortable: true, render: (item) => formatDate(item.due_date) },
       { key: "currency", label: "Currency", render: (item) => item.currency },
       {
         key: "amount_foreign",
         label: "Amount",
         numeric: true,
         sortable: true,
-        render: (item) => `${item.currency} ${item.amount_foreign}`,
+        render: (item) => formatCurrencyAmount(item.amount_foreign, item.currency),
       },
       { key: "amount_zar", label: "ZAR", numeric: true, sortable: true, render: (item) => formatZarAmount(item.amount_zar) },
       {
@@ -133,6 +138,7 @@ function BillsContent() {
   const canMutate = canMutateBooks(user);
   const [refreshKey, setRefreshKey] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  const { confirm, confirmation } = useActionConfirmation();
   const [busy, setBusy] = useState(false);
   const [payingId, setPayingId] = useState<string | null>(null);
   const client = useQueryClient();
@@ -158,13 +164,23 @@ function BillsContent() {
   }
 
   async function approve(bill: BillListItem) {
+    const pages = client.getQueryCache().findAll({
+      queryKey: ["record-workspace", workspaceIdentity(user), "bills"],
+      type: "active",
+    });
+    const current = pages.some(({ queryKey }) =>
+      getCurrentQueryData<WorkspacePage<BillListItem>>(client, queryKey)?.items.some(
+        (item) => item.id === bill.id && item.updated_at === bill.updated_at && !item.is_archived && item.approval_status !== "approved",
+      ),
+    );
+    if (!current) {
+      throw new Error("The bill is no longer current. Wait for it to reload and review it before approving.");
+    }
     setBusy(true);
     setError(null);
     try {
       await billAction(bill.id, "approve");
       changed(`${bill.bill_number} approved and posted. It's ready to pay.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to approve bill.");
     } finally {
       setBusy(false);
     }
@@ -172,6 +188,7 @@ function BillsContent() {
 
   return (
     <Stack gap={6}>
+      {confirmation}
       {error ? (
         <InlineNotification kind="error" title="Error" subtitle={error} onCloseButtonClick={() => setError(null)} lowContrast />
       ) : null}
@@ -220,14 +237,14 @@ function BillsContent() {
             <RecordDetails>
               <RecordDetail label="Supplier">{item.supplier_name}</RecordDetail>
               <RecordDetail label="Supplier ref">{item.supplier_ref}</RecordDetail>
-              <RecordDetail label="Issue date">{item.issue_date}</RecordDetail>
-              <RecordDetail label="Due date">{item.due_date}</RecordDetail>
+              <RecordDetail label="Issue date">{formatDate(item.issue_date)}</RecordDetail>
+              <RecordDetail label="Due date">{formatDate(item.due_date)}</RecordDetail>
               <RecordDetail label="Amount">
-                {item.currency} {item.amount_foreign}
+                {formatCurrencyAmount(item.amount_foreign, item.currency)}
                 {item.currency !== "ZAR" ? ` (${formatZarAmount(item.amount_zar)} at ${item.fx_to_zar})` : ""}
               </RecordDetail>
               <RecordDetail label="Balance owing">
-                {item.currency !== "ZAR" ? `${item.currency} ${item.balance_foreign} · ` : ""}
+                {item.currency !== "ZAR" ? `${formatCurrencyAmount(item.balance_foreign, item.currency)} · ` : ""}
                 {formatZarAmount(item.balance_zar)}
               </RecordDetail>
               <RecordDetail label="Status"><BillStatusTag bill={item} /></RecordDetail>
@@ -238,7 +255,12 @@ function BillsContent() {
                 Open
               </Button>
               {canMutate && !archived && item.approval_status !== "approved" ? (
-                <Button kind="primary" size="sm" disabled={!current || busy} onClick={() => void approve(item)}>
+                <Button kind="primary" size="sm" disabled={!current || busy} onClick={(event) => confirm(event.currentTarget, {
+                  heading: "Approve bill?",
+                  description: `Post ${item.bill_number} to the ledger and make it available for payment.`,
+                  primaryText: "Approve bill",
+                  onSubmit: () => approve(item),
+                })}>
                   Approve
                 </Button>
               ) : null}

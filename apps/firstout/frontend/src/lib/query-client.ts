@@ -1,4 +1,4 @@
-import { QueryCache, QueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { QueryCache, QueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
 
 import { ApiError } from "@/lib/api";
 
@@ -16,6 +16,14 @@ export function isAccessDenied(error: unknown): error is ApiError {
 /** A cached result stays readable after a failed or offline-paused refresh. */
 export function currentForWrite(query: Pick<UseQueryResult, "isSuccess" | "fetchStatus" | "isPlaceholderData">): boolean {
   return query.isSuccess && query.fetchStatus === "idle" && !query.isPlaceholderData;
+}
+
+/** Recheck a query at submission time when a confirmation holds the original click handler. */
+export function getCurrentQueryData<T>(client: QueryClient, queryKey: QueryKey): T | undefined {
+  const state = client.getQueryState<T>(queryKey);
+  if (state?.status === "success" && state.fetchStatus === "idle" && !state.isInvalidated) {
+    return state.data;
+  }
 }
 
 /**

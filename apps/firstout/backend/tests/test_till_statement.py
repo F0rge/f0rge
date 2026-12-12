@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 
 from app.models.journal import JournalDocumentType, JournalEntry
 from app.models.payment import Payment
+from app.shop_dates import shop_today
 from tests.test_purchase_orders import _create_till, _relogin_owner
 from tests.test_till import _ready_showroom_sale
 
@@ -55,7 +56,7 @@ async def test_statement_sale_issues_unpaid_invoice_without_payment(
     )
     assert sale.status_code == 201, sale.text
     body = sale.json()
-    today = datetime.date.today()
+    today = shop_today()
     assert body["tender"] == "statement"
     assert body["on_account"] is True
     assert body["payment_id"] is None
@@ -104,7 +105,7 @@ async def test_statement_sale_takes_due_date_and_rejects_one_before_issue(
 ) -> None:
     sku_id, bedford_id = await _ready_showroom_sale(async_client, owner_client, "TILL-STMT-2")
     till = await _create_till(async_client, owner_client)
-    today = datetime.date.today()
+    today = shop_today()
     sale = {
         "location_id": bedford_id,
         "lines": [{"sku_id": sku_id, "qty": 1}],

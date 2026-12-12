@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/dates";
 import {
   Button,
   InlineNotification,
@@ -56,7 +57,6 @@ import { useAuth } from "@/lib/auth";
 import { queryKeys } from "@/lib/queries";
 import { workspaceIdentity } from "@/lib/record-workspace";
 import {
-  formatIsoDate,
   laybyActiveBadgeLabel,
   overdueBadgeLabel,
 } from "@/lib/customer-crm";
@@ -235,7 +235,7 @@ function CustomersScreen() {
         item.active_laybys_count > 0 ? currency(item.active_laybys_zar) : "",
         item.overdue_invoices_count > 0 ? overdueBadgeLabel(item) : "",
         item.active_laybys_count > 0 ? laybyActiveBadgeLabel(item) : "",
-        formatIsoDate(item.last_purchase_date),
+        formatDate(item.last_purchase_date),
       ]),
     );
   }
@@ -420,7 +420,7 @@ function CustomersScreen() {
                       </RecordDetail>
                     )}
                     <RecordDetail label="Last purchase">
-                      {formatIsoDate(item.last_purchase_date)}
+                      {formatDate(item.last_purchase_date)}
                     </RecordDetail>
                   </RecordDetails>
                   <div className="firstout-catalogue-actions">

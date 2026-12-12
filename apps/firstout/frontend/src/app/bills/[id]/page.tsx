@@ -1,7 +1,9 @@
 "use client";
 
+import { formatCurrencyAmount } from "@/lib/money";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import Link from "next/link";
-import { currentForWrite } from "@/lib/query-client";
+import { currentForWrite, getCurrentQueryData } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
 import { LoadingField, LoadingRegion, LoadingTableRows } from "@/components/page-loading";
 import {
@@ -47,7 +49,7 @@ import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { formatSettlementAmount } from "@/lib/source-history";
 import { BILL_STATUS } from "@/lib/payment-status";
-import { localIsoDate } from "@/lib/dates";
+import { formatDate, localIsoDate } from "@/lib/dates";
 
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -85,6 +87,7 @@ function BillDetail({ id }: { id: string }) {
   });
   const current = currentForWrite(detail);
   const { bill, payments = [] } = detail.data ?? {};
+  const { confirm, confirmation } = useActionConfirmation();
   const [busy, setBusy] = useState(false);
   const { error, setError } = usePageError(detail.error, "Failed to load bill.");
   const [success, setSuccess] = useState<string | null>(null);
@@ -104,7 +107,7 @@ function BillDetail({ id }: { id: string }) {
   };
 
   /** True when the action worked. */
-  async function run(action: () => Promise<Bill>, message: string, failure: string) {
+  async function run(action: () => Promise<Bill>, message: string, failure?: string) {
     if (!current) return false;
     setBusy(true);
     setError(null);
@@ -115,11 +118,20 @@ function BillDetail({ id }: { id: string }) {
       setSuccess(message);
       return true;
     } catch (err) {
+      if (!failure) throw err;
       setError(err instanceof Error ? err.message : failure);
       return false;
     } finally {
       setBusy(false);
     }
+  }
+
+  async function runConfirmed(action: () => Promise<Bill>, message: string) {
+    const latest = getCurrentQueryData<typeof detail.data>(client, detailKey)?.bill;
+    if (!latest || latest.updated_at !== bill?.updated_at) {
+      throw new Error("The bill is no longer current. Wait for it to reload and review it before continuing.");
+    }
+    await run(action, message);
   }
 
   async function upload(files: File[]) {
@@ -198,6 +210,7 @@ function BillDetail({ id }: { id: string }) {
 
   return (
     <Stack gap={6}>
+      {confirmation}
       <div>
         <Button kind="ghost" size="sm" onClick={() => router.push("/bills")}>
           ← Back to bills
@@ -218,9 +231,12 @@ function BillDetail({ id }: { id: string }) {
           {editable && !approved ? (
             <Button
               disabled={busy || !current}
-              onClick={() =>
-                void run(() => billAction(bill.id, "approve"), "Bill approved and posted. It's ready to pay.", "Failed to approve bill.")
-              }
+              onClick={(event) => confirm(event.currentTarget, {
+                heading: "Approve bill?",
+                description: `Post ${bill.bill_number} to the ledger and make it available for payment.`,
+                primaryText: "Approve bill",
+                onSubmit: () => runConfirmed(() => billAction(bill.id, "approve"), "Bill approved and posted. It's ready to pay."),
+              })}
             >
               Approve
             </Button>
@@ -247,13 +263,18 @@ function BillDetail({ id }: { id: string }) {
           <Button
             kind="ghost"
             disabled={busy || !current}
-            onClick={() =>
-              void run(
-                () => billAction(bill.id, bill.is_archived ? "restore" : "archive"),
-                bill.is_archived ? "Bill restored." : "Bill archived. Find it under Archived.",
-                "Failed to update bill.",
-              )
-            }
+            onClick={(event) => {
+              if (bill.is_archived) {
+                void run(() => billAction(bill.id, "restore"), "Bill restored.", "Failed to restore bill.");
+                return;
+              }
+              confirm(event.currentTarget, {
+                heading: "Archive bill?",
+                description: `Move ${bill.bill_number} to Archived. Any ledger entries already posted for this bill stay in the books.`,
+                primaryText: "Archive bill",
+                onSubmit: () => runConfirmed(() => billAction(bill.id, "archive"), "Bill archived. Find it under Archived."),
+              });
+            }}
           >
             {bill.is_archived ? "Restore" : "Archive"}
           </Button>
@@ -294,19 +315,19 @@ function BillDetail({ id }: { id: string }) {
 
       <div className="firstout-bill-summary">
         <p className="cds--type-body-01">
-          Total: {bill.currency} {bill.amount_foreign}
+          Total: {formatCurrencyAmount(bill.amount_foreign, bill.currency)}
         </p>
         <p className="cds--type-body-01">FX to ZAR: {bill.fx_rate_known ? bill.fx_to_zar : "Not provided in source"}</p>
         <p className="cds--type-body-01">Total ZAR: {bill.fx_rate_known ? formatZarAmount(bill.amount_zar) : "Not provided in source"}</p>
         <p className="cds--type-body-01">Paid ZAR: {formatSettlementAmount(bill.amount_paid_zar, imported)}</p>
         <p className="cds--type-body-01">
           Balance owing:{" "}
-          {formatSettlementAmount(bill.balance_foreign, imported, (value) => `${bill.currency} ${value}`)}
+          {formatSettlementAmount(bill.balance_foreign, imported, (value) => formatCurrencyAmount(value, bill.currency))}
           {bill.currency !== "ZAR" && !imported ? ` · ${formatZarAmount(bill.balance_zar)}` : ""}
         </p>
-        <p className="cds--type-body-01">Issue date: {bill.issue_date}</p>
+        <p className="cds--type-body-01">Issue date: {formatDate(bill.issue_date)}</p>
         <p className="cds--type-body-01">
-          Due date: {bill.due_date ?? "—"}
+          Due date: {formatDate(bill.due_date)}
           {due ? ` (${due})` : ""}
         </p>
       </div>
@@ -377,7 +398,7 @@ function BillDetail({ id }: { id: string }) {
               bill.attachments.map((attachment) => (
                 <TableRow key={attachment.id}>
                   <TableCell>{attachment.filename}</TableCell>
-                  <TableCell>{attachment.uploaded_at.slice(0, 10)}</TableCell>
+                  <TableCell>{formatDate(attachment.uploaded_at)}</TableCell>
                   <TableCell>
                     <Button kind="ghost" size="sm" onClick={() => void download(attachment)}>
                       Download
@@ -435,9 +456,9 @@ function BillDetail({ id }: { id: string }) {
                 payments.map((payment) => (
                   <TableRow key={payment.id}>
                     <TableCell>{payment.payment_number}</TableCell>
-                    <TableCell>{payment.paid_on}</TableCell>
+                    <TableCell>{formatDate(payment.paid_on)}</TableCell>
                     <TableCell>
-                      {payment.currency} {payment.amount}
+                      {formatCurrencyAmount(payment.amount, payment.currency)}
                     </TableCell>
                     <TableCell>{formatZarAmount(payment.amount_zar)}</TableCell>
                     <TableCell>{formatFxGainLoss(payment.fx_gain_loss_zar)}</TableCell>
@@ -469,11 +490,11 @@ function BillDetail({ id }: { id: string }) {
                 <TableCell>{line.qty}</TableCell>
                 {!imported ? (
                   <TableCell>
-                    {bill.currency} {line.unit_amount}
+                    {formatCurrencyAmount(line.unit_amount, bill.currency)}
                   </TableCell>
                 ) : null}
                 <TableCell>
-                  {bill.currency} {line.amount_foreign}
+                  {formatCurrencyAmount(line.amount_foreign, bill.currency)}
                 </TableCell>
               </TableRow>
             ))}

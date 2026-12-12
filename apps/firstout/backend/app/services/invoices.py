@@ -10,6 +10,7 @@ from sqlalchemy import String, and_, case, cast, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.shop_dates import shop_today
 from app.crud.customer import CustomerCRUD
 from app.crud.sku import SkuCRUD
 from app.crud.tax_invoice import TaxInvoiceCRUD
@@ -96,14 +97,15 @@ class InvoiceService:
         # The statuses of lifecycle_fields, in SQL. Archived invoices are still owed;
         # only Cin7 imports carry no balance.
         balance = func.round(TaxInvoice.balance, 2)
+        today = shop_today()
         overdue = and_(
             TaxInvoice.payment_status != SettlementStatus.PAID,
-            TaxInvoice.due_date < datetime.date.today(),
+            TaxInvoice.due_date < today,
         )
         statement = and_(
             TaxInvoice.payment_status == SettlementStatus.UNPAID,
             TaxInvoice.on_account,
-            or_(TaxInvoice.due_date.is_(None), TaxInvoice.due_date >= datetime.date.today()),
+            or_(TaxInvoice.due_date.is_(None), TaxInvoice.due_date >= today),
         )
 
         def bucket(condition):
@@ -524,7 +526,7 @@ def lifecycle_fields(invoice: TaxInvoice) -> dict[str, object]:
         status = "credited"
     elif invoice.payment_status == SettlementStatus.PAID:
         status = "paid"
-    elif invoice.due_date is not None and invoice.due_date < datetime.date.today():
+    elif invoice.due_date is not None and invoice.due_date < shop_today():
         status = "overdue"
     elif invoice.payment_status == SettlementStatus.PARTIALLY_PAID:
         status = "partially_paid"

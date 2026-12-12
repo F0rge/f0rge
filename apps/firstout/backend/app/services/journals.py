@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
@@ -15,6 +16,7 @@ from app.models.journal import (
     JournalLine,
     JournalStatus,
 )
+from app.services.accounts import require_postable_account
 from app.services.books_events import BooksEventService
 from app.services.books_periods import assert_date_postable
 from app.schemas.journal import (
@@ -73,6 +75,7 @@ class JournalService:
         user_id: Optional[uuid.UUID],
         amounts: list[tuple[JournalLineCreate, Decimal, Decimal]],
     ) -> JournalEntry:
+        await self._require_postable_accounts({line.account_id for line, _, _ in amounts})
         entry_id = uuid.uuid4()
         entry = JournalEntry(
             id=entry_id,
@@ -87,13 +90,10 @@ class JournalService:
         entry.journal_number = await self.crud.get_next_journal_number()
         await self.crud.add_and_flush(entry)
         for line, debit, credit in amounts:
-            account = await self.account_crud.get_by_id(line.account_id)
-            if account is None:
-                raise NotFoundError("Account not found")
             await self.crud.add_line(
                 JournalLine(
                     entry_id=entry.id,
-                    account_id=account.id,
+                    account_id=line.account_id,
                     debit_zar=debit,
                     credit_zar=credit,
                 )
@@ -115,11 +115,12 @@ class JournalService:
     async def post(
         self, journal_id: uuid.UUID, user_id: Optional[uuid.UUID] = None
     ) -> JournalResponse:
-        entry = await self._get_or_404(journal_id)
+        entry = await self._get_or_404(journal_id, for_update=True)
         if entry.status != JournalStatus.DRAFT:
             raise ValidationError("Journal is not a draft")
         await assert_date_postable(self.db, entry.entry_date)
         async with unit_of_work(self.db):
+            await self._require_postable_accounts({line.account_id for line in entry.lines})
             entry.status = JournalStatus.POSTED
             await self.events.record(
                 BooksDocumentType.JOURNAL,
@@ -129,10 +130,17 @@ class JournalService:
             )
         return self._to_response(await self._get_or_404(entry.id))
 
+    async def _require_postable_accounts(self, account_ids: Collection[uuid.UUID]) -> None:
+        accounts = await self.account_crud.lock_posting_accounts_by_id(account_ids)
+        if len(accounts) != len(account_ids):
+            raise NotFoundError("Account not found")
+        for account in accounts.values():
+            require_postable_account(account)
+
     async def void(
         self, journal_id: uuid.UUID, user_id: Optional[uuid.UUID] = None
     ) -> JournalResponse:
-        entry = await self._get_or_404(journal_id)
+        entry = await self._get_or_404(journal_id, for_update=True)
         if entry.document_type != JournalDocumentType.MANUAL:
             raise ValidationError("Only manual journals can be voided")
         if entry.status != JournalStatus.POSTED:
@@ -164,6 +172,11 @@ class JournalService:
         Stages only; the caller owns the transaction and the period check. A manual
         void's reversal is its own document; a source document passes its own id.
         """
+        # A reversal must use the original accounts, even if they have since
+        # been archived. Serialize this change to their balances with archiving.
+        await self.account_crud.lock_posting_accounts_by_id(
+            {line.account_id for line in entry.lines}
+        )
         reversing_id = uuid.uuid4()
         reversing = JournalEntry(
             id=reversing_id,
@@ -189,8 +202,8 @@ class JournalService:
         entry.voided_by_id = reversing.id
         return reversing
 
-    async def _get_or_404(self, journal_id: uuid.UUID) -> JournalEntry:
-        entry = await self.crud.get_entry_by_id(journal_id)
+    async def _get_or_404(self, journal_id: uuid.UUID, *, for_update: bool = False) -> JournalEntry:
+        entry = await self.crud.get_entry_by_id(journal_id, for_update=for_update)
         if entry is None:
             raise NotFoundError("Journal not found")
         return entry

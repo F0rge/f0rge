@@ -1,5 +1,7 @@
 "use client";
 
+import { formatDate } from "@/lib/dates";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import {
@@ -31,8 +33,7 @@ import {
   getBankImport,
   listAccountOptions,
   listBankImports,
-  listJournals,
-  listPayments,
+  listBankMatchCandidates,
   listUnmatchedCounts,
   listUnmatchedLines,
   confirmAutoMatch,
@@ -49,8 +50,7 @@ import {
   type BankImportLine,
   type BankImportSummary,
   type BankUnmatchedCount,
-  type JournalListItem,
-  type Payment,
+  type BankMatchCandidates,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
@@ -78,12 +78,12 @@ function isLineMatched(line: BankImportLine): boolean {
   return Boolean(line.matched_payment_id || line.matched_journal_id);
 }
 
-function lineStatus(line: BankImportLine, journals: JournalListItem[]): string {
+function lineStatus(line: BankImportLine): string {
   if (line.matched_payment_id) {
     return `Matched ${line.matched_payment_number ?? ""}`.trim();
   }
   if (line.matched_journal_id) {
-    const number = journals.find((journal) => journal.id === line.matched_journal_id)?.journal_number;
+    const number = line.matched_journal_number;
     return number ? `Matched ${number}` : "Matched journal";
   }
   if (line.suggested_payment_number) {
@@ -104,12 +104,34 @@ function topDocumentSuggestion(line: BankImportLine): BankDocumentSuggestion | n
   return line.document_suggestions?.[0] ?? null;
 }
 
-function documentSuggestionText(line: BankImportLine): string {
-  const top = topDocumentSuggestion(line);
-  if (!top) {
-    return "";
+function exactDocumentSuggestion(line: BankImportLine): BankDocumentSuggestion | null {
+  if (line.suggested_payment_exact || line.needs_payment_review) {
+    return null;
   }
-  return `${top.document_number} · ${top.confidence}% · ${top.reason}`;
+  return line.document_suggestions?.find((suggestion) => suggestion.auto_match) ?? null;
+}
+
+function lineSuggestion(line: BankImportLine): string {
+  if (line.suggested_payment_exact && line.suggested_payment_number) {
+    return `Existing payment ${line.suggested_payment_number} · exact number and amount`;
+  }
+  if (line.needs_payment_review) {
+    return line.suggested_payment_number
+      ? `Review nearby payment ${line.suggested_payment_number} before posting`
+      : "Review nearby payments before posting";
+  }
+  const exact = exactDocumentSuggestion(line);
+  if (exact) {
+    return `${exact.document_number} · ${exact.confidence}% · ${exact.reason}`;
+  }
+  if (line.suggested_payment_number) {
+    return `Possible payment ${line.suggested_payment_number} · amount and date`;
+  }
+  if (line.suggested_rule_id) {
+    return ruleSuggestion(line);
+  }
+  const top = topDocumentSuggestion(line);
+  return top ? `Possible ${top.document_number} · ${top.confidence}% · ${top.reason}` : "—";
 }
 
 function ruleSuggestion(line: BankImportLine): string {
@@ -130,6 +152,7 @@ function accountLabel(account: Pick<AccountOption, "code" | "name">): string {
 function LineActions({
   line,
   canMutate,
+  matchingDocument,
   onMatch,
   onMatchDocument,
   onSplit,
@@ -138,8 +161,9 @@ function LineActions({
 }: {
   line: BankImportLine;
   canMutate: boolean;
+  matchingDocument: boolean;
   onMatch: () => void;
-  onMatchDocument: () => void;
+  onMatchDocument: (launcher: HTMLElement) => void;
   onSplit: () => void;
   onApply: () => void;
   onRecode: () => void;
@@ -148,12 +172,18 @@ function LineActions({
     return null;
   }
   const unmatched = !isLineMatched(line);
-  const suggestion = topDocumentSuggestion(line);
+  const paymentNumber = line.suggested_payment_exact ? line.suggested_payment_number : null;
+  const suggestion = exactDocumentSuggestion(line);
   return (
     <Stack gap={2} orientation="horizontal">
+      {unmatched && paymentNumber ? (
+        <Button kind="primary" size="sm" onClick={onMatch}>
+          Match payment {paymentNumber}
+        </Button>
+      ) : null}
       {unmatched && suggestion ? (
-        <Button kind="primary" size="sm" onClick={onMatchDocument}>
-          Match to {suggestion.document_number}
+        <Button kind="primary" size="sm" disabled={matchingDocument} onClick={(event) => onMatchDocument(event.currentTarget)}>
+          {matchingDocument ? "Matching…" : `Match to ${suggestion.document_number}`}
         </Button>
       ) : null}
       {unmatched && (line.document_suggestions?.length ?? 0) > 1 ? (
@@ -166,7 +196,7 @@ function LineActions({
           Apply rule
         </Button>
       ) : null}
-      {unmatched ? (
+      {unmatched && !paymentNumber ? (
         <Button kind="ghost" size="sm" onClick={onMatch}>
           Match
         </Button>
@@ -189,18 +219,22 @@ export default function BankReconciliationPage() {
   const [unmatchedLines, setUnmatchedLines] = useState<BankImportLine[]>([]);
   const [imports, setImports] = useState<BankImportSummary[]>([]);
   const [selectedImport, setSelectedImport] = useState<BankImport | null>(null);
-  const [payments, setPayments] = useState<Payment[]>([]);
-  const [journals, setJournals] = useState<JournalListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [files, setFiles] = useState<File[]>([]);
-  const [matchImportId, setMatchImportId] = useState<string | null>(null);
-  const [matchLineId, setMatchLineId] = useState<string | null>(null);
+  const [matchLine, setMatchLine] = useState<BankImportLine | null>(null);
+  const [matchCandidates, setMatchCandidates] = useState<BankMatchCandidates | null>(null);
+  const [candidateError, setCandidateError] = useState<string | null>(null);
   const [matchPaymentId, setMatchPaymentId] = useState("");
   const [matchJournalId, setMatchJournalId] = useState("");
   const [matching, setMatching] = useState(false);
+  const [matchingDocumentIds, setMatchingDocumentIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const matchingDocumentsRef = useRef(new Set<string>());
+  const { confirm, confirmation } = useActionConfirmation();
   const [rulesOpen, setRulesOpen] = useState(false);
   const [applyImportId, setApplyImportId] = useState<string | null>(null);
   const [applyLine, setApplyLine] = useState<BankImportLine | null>(null);
@@ -213,6 +247,7 @@ export default function BankReconciliationPage() {
   const [splitAmounts, setSplitAmounts] = useState<Record<string, string>>({});
   const [splitting, setSplitting] = useState(false);
   const [autoPreview, setAutoPreview] = useState<AutoMatchPreviewItem[] | null>(null);
+  const [autoSkipped, setAutoSkipped] = useState<string[]>([]);
   const [autoMatching, setAutoMatching] = useState(false);
   const importIdByLineRef = useRef<Record<string, string>>({});
   const selectedImportIdRef = useRef<string | null>(null);
@@ -253,11 +288,9 @@ export default function BankReconciliationPage() {
     setLoading(true);
     setError(null);
     try {
-      const [importList, paymentList, accountList, journalList, counts] = await Promise.all([
+      const [importList, accountList, counts] = await Promise.all([
         listBankImports(),
-        listPayments({ limit: 100 }),
         listAccountOptions(),
-        listJournals({ limit: 100 }),
         listUnmatchedCounts(),
       ]);
       const banks = accountList
@@ -265,8 +298,6 @@ export default function BankReconciliationPage() {
         .sort((left, right) => left.code.localeCompare(right.code));
       setAccounts(accountList);
       setImports(importList);
-      setPayments(paymentList.items);
-      setJournals(journalList.items);
       setUnmatchedCounts(counts);
       setAccountId((current) => {
         if (current && banks.some((account) => account.id === current)) {
@@ -342,27 +373,36 @@ export default function BankReconciliationPage() {
     [imports, accountId],
   );
 
-  const postedJournals = useMemo(
-    () => journals.filter((journal) => journal.status === "posted"),
-    [journals],
-  );
-
-  const unreconciledPayments = payments.filter((payment) => !payment.is_reconciled);
+  useEffect(() => {
+    if (!matchLine) return;
+    const controller = new AbortController();
+    void listBankMatchCandidates(matchLine.import_id, matchLine.id, controller.signal)
+      .then((candidates) => {
+        if (controller.signal.aborted) return;
+        setMatchCandidates(candidates);
+        const suggestion = candidates.payments.find(
+          (payment) => payment.id === matchLine.suggested_payment_id,
+        );
+        setMatchPaymentId(suggestion?.id ?? "");
+      })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) {
+          setCandidateError(err instanceof Error ? err.message : "Could not load matches.");
+        }
+      });
+    return () => controller.abort();
+  }, [matchLine]);
 
   const refreshAfterMutation = useCallback(
     async (importId: string | null) => {
-      const [paymentList, unmatched, counts, importList, journalList] = await Promise.all([
-        listPayments({ limit: 100 }),
+      const [unmatched, counts, importList] = await Promise.all([
         accountId ? listUnmatchedLines(accountId) : Promise.resolve([]),
         listUnmatchedCounts(),
         listBankImports(),
-        listJournals({ limit: 100 }),
       ]);
-      setPayments(paymentList.items);
       setUnmatchedLines(unmatched);
       setUnmatchedCounts(counts);
       setImports(importList);
-      setJournals(journalList.items);
       if (importId) {
         const detail = await getBankImport(importId);
         rememberImportLines(detail);
@@ -434,25 +474,42 @@ export default function BankReconciliationPage() {
     setSplitLineRow(line);
   }
 
-  async function handleMatchDocument(line: BankImportLine) {
-    const suggestion = topDocumentSuggestion(line);
-    const importId = line.import_id ?? (await resolveImportId(line.id));
-    if (!suggestion || !importId) {
-      setError("That suggestion is no longer available.");
-      return;
-    }
-    setError(null);
-    setSuccess(null);
+  function confirmMatchDocument(launcher: HTMLElement, line: BankImportLine) {
+    const suggestion = exactDocumentSuggestion(line);
+    if (!suggestion) return;
+    confirm(launcher, {
+      heading: `Match to ${suggestion.document_number}?`,
+      description: `Record a payment of ${formatZarAmount(line.amount_zar.replace(/^-/, ""))} against ${suggestion.document_number} for ${suggestion.contact_name} and reconcile this bank line.`,
+      primaryText: "Record payment and match",
+      onSubmit: () => handleMatchDocument(line, suggestion),
+    });
+  }
+
+  async function handleMatchDocument(line: BankImportLine, suggestion: BankDocumentSuggestion) {
+    const inFlight = matchingDocumentsRef.current;
+    if (inFlight.has(line.id)) return;
+    inFlight.add(line.id);
+    setMatchingDocumentIds(new Set(inFlight));
     try {
+      const importId = line.import_id ?? (await resolveImportId(line.id));
+      if (!importId) throw new Error("That suggestion is no longer available.");
+
+      setError(null);
+      setSuccess(null);
       const target =
         suggestion.kind === "invoice"
           ? { invoice_id: suggestion.document_id }
           : { bill_id: suggestion.document_id };
       await matchBankDocument(importId, line.id, target);
       setSuccess(`Matched to ${suggestion.document_number}.`);
-      await refreshAfterMutation(importId);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Match failed.");
+      try {
+        await refreshAfterMutation(importId);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not refresh bank reconciliation.");
+      }
+    } finally {
+      inFlight.delete(line.id);
+      setMatchingDocumentIds(new Set(inFlight));
     }
   }
 
@@ -499,6 +556,8 @@ export default function BankReconciliationPage() {
   async function handlePreviewAutoMatch() {
     setAutoMatching(true);
     setError(null);
+    setSuccess(null);
+    setAutoSkipped([]);
     try {
       const preview = await previewAutoMatch(accountId || undefined);
       setAutoPreview(preview.matches);
@@ -519,12 +578,13 @@ export default function BankReconciliationPage() {
     setAutoMatching(true);
     setError(null);
     try {
-      const result = await confirmAutoMatch(autoPreview.map((item) => item.line_id));
+      const result = await confirmAutoMatch(autoPreview);
       setAutoPreview(null);
+      setAutoSkipped(result.skipped);
       setSuccess(
         result.applied.length
           ? `Auto-matched ${result.applied.length} line${result.applied.length === 1 ? "" : "s"}.`
-          : "Nothing was posted.",
+          : null,
       );
       await refreshAfterMutation(selectedImport?.id ?? result.applied[0]?.import_id ?? null);
     } catch (err) {
@@ -537,23 +597,20 @@ export default function BankReconciliationPage() {
   async function handleMatch() {
     const hasPayment = Boolean(matchPaymentId);
     const hasJournal = Boolean(matchJournalId);
-    if (!matchImportId || !matchLineId || hasPayment === hasJournal) {
+    if (!matchLine || hasPayment === hasJournal) {
       return;
     }
     setMatching(true);
     setError(null);
     try {
       await matchBankLine(
-        matchImportId,
-        matchLineId,
+        matchLine.import_id,
+        matchLine.id,
         hasPayment ? { payment_id: matchPaymentId } : { journal_id: matchJournalId },
       );
       setSuccess(hasPayment ? "Payment matched and reconciled." : "Journal matched.");
-      setMatchImportId(null);
-      setMatchLineId(null);
-      setMatchPaymentId("");
-      setMatchJournalId("");
-      await refreshAfterMutation(matchImportId);
+      setMatchLine(null);
+      await refreshAfterMutation(matchLine.import_id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Match failed.");
     } finally {
@@ -561,17 +618,13 @@ export default function BankReconciliationPage() {
     }
   }
 
-  async function openMatchModal(lineId: string, suggestedPaymentId: string | null) {
-    const importId = await resolveImportId(lineId);
-    if (!importId) {
-      setError("Could not find the import for this line.");
-      return;
-    }
+  function openMatchModal(line: BankImportLine) {
     setError(null);
-    setMatchImportId(importId);
-    setMatchLineId(lineId);
-    setMatchPaymentId(suggestedPaymentId ?? "");
+    setMatchCandidates(null);
+    setCandidateError(null);
+    setMatchPaymentId("");
     setMatchJournalId("");
+    setMatchLine(line);
   }
 
   async function openApplyModal(line: BankImportLine) {
@@ -647,27 +700,28 @@ export default function BankReconciliationPage() {
 
   const unmatchedRows = unmatchedLines.map((line) => ({
     id: line.id,
-    transaction_date: line.transaction_date,
+    transaction_date: formatDate(line.transaction_date),
     description: line.description,
     reference: line.reference ?? "—",
     amount_zar: formatZarAmount(line.amount_zar),
-    suggestion: documentSuggestionText(line) || ruleSuggestion(line),
+    suggestion: lineSuggestion(line),
     actions: "actions",
   }));
 
   const lineRows =
     selectedImport?.lines.map((line) => ({
       id: line.id,
-      transaction_date: line.transaction_date,
+      transaction_date: formatDate(line.transaction_date),
       description: line.description,
       reference: line.reference ?? "—",
       amount_zar: formatZarAmount(line.amount_zar),
-      status: lineStatus(line, journals),
+      status: lineStatus(line),
       actions: "actions",
     })) ?? [];
 
   return (
     <Stack gap={6}>
+      {confirmation}
       <div>
         <h1 className="cds--type-productive-heading-04">Bank reconciliation</h1>
         <p className="cds--type-body-01">
@@ -677,6 +731,18 @@ export default function BankReconciliationPage() {
       </div>
 
       <ErrorNotice error={error} onClose={() => setError(null)} />
+      {autoSkipped.length > 0 ? (
+        <InlineNotification
+          kind="warning"
+          title="Auto-match skipped lines"
+          onCloseButtonClick={() => setAutoSkipped([])}
+          lowContrast
+        >
+          <ul className="cds--inline-notification__subtitle">
+            {autoSkipped.map((reason, index) => <li key={index}>{reason}</li>)}
+          </ul>
+        </InlineNotification>
+      ) : null}
       {success ? (
         <InlineNotification
           kind="success"
@@ -807,10 +873,9 @@ export default function BankReconciliationPage() {
                                   <LineActions
                                     line={line}
                                     canMutate={canMutate}
-                                    onMatch={() =>
-                                      void openMatchModal(line.id, line.suggested_payment_id)
-                                    }
-                                    onMatchDocument={() => void handleMatchDocument(line)}
+                                    matchingDocument={matchingDocumentIds.has(line.id)}
+                                    onMatch={() => openMatchModal(line)}
+                                    onMatchDocument={(launcher) => confirmMatchDocument(launcher, line)}
                                     onSplit={() => openSplitModal(line)}
                                     onApply={() => void openApplyModal(line)}
                                     onRecode={() => void openRecodeModal(line)}
@@ -896,10 +961,9 @@ export default function BankReconciliationPage() {
                                       <LineActions
                                         line={line}
                                         canMutate={canMutate}
-                                        onMatch={() =>
-                                          void openMatchModal(line.id, line.suggested_payment_id)
-                                        }
-                                        onMatchDocument={() => void handleMatchDocument(line)}
+                                        matchingDocument={matchingDocumentIds.has(line.id)}
+                                        onMatch={() => openMatchModal(line)}
+                                        onMatchDocument={(launcher) => confirmMatchDocument(launcher, line)}
                                         onSplit={() => openSplitModal(line)}
                                         onApply={() => void openApplyModal(line)}
                                         onRecode={() => void openRecodeModal(line)}
@@ -981,64 +1045,77 @@ export default function BankReconciliationPage() {
       </Modal>
 
       <Modal
-        open={matchLineId !== null}
+        open={matchLine !== null}
         modalHeading="Match line"
         primaryButtonText={matching ? "Matching…" : "Match"}
         secondaryButtonText="Cancel"
-        primaryButtonDisabled={!canMatch || matching}
+        primaryButtonDisabled={!matchCandidates || !canMatch || matching}
         onRequestClose={() => {
-          setMatchImportId(null);
-          setMatchLineId(null);
-          setMatchPaymentId("");
-          setMatchJournalId("");
+          if (!matching) setMatchLine(null);
         }}
         onRequestSubmit={() => void handleMatch()}
       >
-        <Stack gap={4}>
-          <p className="cds--helper-text">Choose a payment or a posted journal, not both.</p>
-          <Select
-            id="payment-select"
-            labelText="Payment"
-            value={matchPaymentId}
-            onChange={(event) => {
-              const value = event.target.value;
-              setMatchPaymentId(value);
-              if (value) {
-                setMatchJournalId("");
-              }
-            }}
-          >
-            <SelectItem value="" text="Select payment" />
-            {unreconciledPayments.map((payment) => (
+        {candidateError ? (
+          <InlineNotification
+            kind="error"
+            title="Could not load matches"
+            subtitle={candidateError}
+            hideCloseButton
+          />
+        ) : !matchCandidates ? (
+          <PageLoading kind="status" label="Finding matches…" />
+        ) : matchCandidates.payments.length === 0 && matchCandidates.journals.length === 0 ? (
+          <p>No eligible payments or journals for this bank line.</p>
+        ) : (
+          <Stack gap={4}>
+            <Select
+              id="payment-select"
+              labelText="Payment"
+              value={matchPaymentId}
+              disabled={matching || matchCandidates.payments.length === 0}
+              onChange={(event) => {
+                const value = event.target.value;
+                setMatchPaymentId(value);
+                if (value) setMatchJournalId("");
+              }}
+            >
               <SelectItem
-                key={payment.id}
-                value={payment.id}
-                text={`${payment.payment_number} — ${formatZarAmount(payment.amount_zar)} on ${payment.paid_on}`}
+                value=""
+                text={matchCandidates.payments.length ? "Select payment" : "No matching payments"}
               />
-            ))}
-          </Select>
-          <Select
-            id="journal-select"
-            labelText="Journal"
-            value={matchJournalId}
-            onChange={(event) => {
-              const value = event.target.value;
-              setMatchJournalId(value);
-              if (value) {
-                setMatchPaymentId("");
-              }
-            }}
-          >
-            <SelectItem value="" text="Select posted journal" />
-            {postedJournals.map((journal) => (
+              {matchCandidates.payments.map((payment) => (
+                <SelectItem
+                  key={payment.id}
+                  value={payment.id}
+                  text={`${payment.number} — ${formatZarAmount(payment.amount_zar)} on ${payment.posted_on}`}
+                />
+              ))}
+            </Select>
+            <Select
+              id="journal-select"
+              labelText="Journal"
+              value={matchJournalId}
+              disabled={matching || matchCandidates.journals.length === 0}
+              onChange={(event) => {
+                const value = event.target.value;
+                setMatchJournalId(value);
+                if (value) setMatchPaymentId("");
+              }}
+            >
               <SelectItem
-                key={journal.id}
-                value={journal.id}
-                text={`${journal.journal_number ?? journal.id.slice(0, 8)} — ${formatZarAmount(journal.debit_total_zar)} on ${journal.entry_date}`}
+                value=""
+                text={matchCandidates.journals.length ? "Select posted journal" : "No matching journals"}
               />
-            ))}
-          </Select>
-        </Stack>
+              {matchCandidates.journals.map((journal) => (
+                <SelectItem
+                  key={journal.id}
+                  value={journal.id}
+                  text={`${journal.number ?? journal.description ?? journal.id.slice(0, 8)} — ${formatZarAmount(journal.amount_zar)} on ${journal.posted_on}`}
+                />
+              ))}
+            </Select>
+          </Stack>
+        )}
       </Modal>
 
       <Modal
@@ -1074,7 +1151,7 @@ export default function BankReconciliationPage() {
       <Modal
         open={autoPreview !== null && autoPreview.length > 0}
         modalHeading="Confirm auto-match"
-        primaryButtonText={autoMatching ? "Posting…" : "Post these matches"}
+        primaryButtonText={autoMatching ? "Matching…" : "Apply these matches"}
         secondaryButtonText="Cancel"
         primaryButtonDisabled={autoMatching}
         onRequestClose={() => setAutoPreview(null)}
@@ -1082,12 +1159,13 @@ export default function BankReconciliationPage() {
       >
         <Stack gap={3}>
           <p className="cds--helper-text">
-            Only exact amount and reference matches are listed. Nothing is posted until you confirm.
+            Review the exact amount and reference matches before applying them.
           </p>
           {(autoPreview ?? []).map((item) => (
             <p key={item.line_id}>
-              {item.description} · {formatZarAmount(item.amount_zar)} → {item.document_number} (
-              {item.confidence}%, {item.reason})
+              {item.description} · {formatZarAmount(item.amount_zar)} →{" "}
+              {item.kind === "payment" ? "Use existing payment" : "Create payment for"}{" "}
+              {item.document_number} ({item.confidence}%, {item.reason})
             </p>
           ))}
         </Stack>

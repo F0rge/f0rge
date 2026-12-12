@@ -1,7 +1,9 @@
 // Superdesign skipped — implemented Carbon from /vat201 lock/reopen pattern (CLI available).
 "use client";
 
-import { currentForWrite } from "@/lib/query-client";
+import { calendarIsoDate, formatDate, localIsoDate } from "@/lib/dates";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
+import { currentForWrite, getCurrentQueryData } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import {
@@ -52,18 +54,9 @@ type PeriodRow = {
   actions: string;
 };
 
-function pad2(value: number): string {
-  return String(value).padStart(2, "0");
-}
-
 function defaultMonthRange(): { from: string; to: string } {
-  const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth(), 1);
-  const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-  return {
-    from: `${start.getFullYear()}-${pad2(start.getMonth() + 1)}-01`,
-    to: `${end.getFullYear()}-${pad2(end.getMonth() + 1)}-${pad2(end.getDate())}`,
-  };
+  const [year, month] = localIsoDate().split("-").map(Number);
+  return { from: calendarIsoDate(year, month - 1, 1), to: calendarIsoDate(year, month, 0) };
 }
 
 function statusLabel(status: BooksPeriodStatus): string {
@@ -81,13 +74,15 @@ export default function BooksPeriodsPage() {
   const [fromDate, setFromDate] = useState(() => defaultMonthRange().from);
   const [toDate, setToDate] = useState(() => defaultMonthRange().to);
   const [saving, setSaving] = useState(false);
+  const { confirm, confirmation } = useActionConfirmation();
   const [lockingId, setLockingId] = useState<string | null>(null);
   const [reopenPeriod, setReopenPeriod] = useState<BooksPeriod | null>(null);
   const [reopenReason, setReopenReason] = useState("");
   const [reopening, setReopening] = useState(false);
   const client = useQueryClient();
+  const periodsKey = ["books-periods"];
   const periodsQuery = useQuery({
-    queryKey: ["books-periods"],
+    queryKey: periodsKey,
     queryFn: async () =>
       [...(await listBooksPeriods())].sort((a, b) => a.period_from.localeCompare(b.period_from)),
     enabled: Boolean(user),
@@ -111,8 +106,8 @@ export default function BooksPeriodsPage() {
     () =>
       periods.map((period) => ({
         id: period.id,
-        period_from: period.period_from,
-        period_to: period.period_to,
+        period_from: formatDate(period.period_from),
+        period_to: formatDate(period.period_to),
         status: statusLabel(period.status),
         actions: period.id,
       })),
@@ -146,8 +141,9 @@ export default function BooksPeriodsPage() {
   }
 
   async function handleLock(period: BooksPeriod) {
-    if (!current || period.status === "locked") {
-      return;
+    const latest = getCurrentQueryData<BooksPeriod[]>(client, periodsKey)?.find(({ id }) => id === period.id);
+    if (!latest || latest.status !== "open" || latest.updated_at !== period.updated_at) {
+      throw new Error("The books period is no longer current. Wait for it to reload and review it before locking.");
     }
     setLockingId(period.id);
     setError(null);
@@ -156,8 +152,6 @@ export default function BooksPeriodsPage() {
       setPeriods((current) =>
         current.map((entry) => (entry.id === locked.id ? locked : entry)),
       );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to lock books period.");
     } finally {
       setLockingId(null);
     }
@@ -185,11 +179,12 @@ export default function BooksPeriodsPage() {
 
   return (
     <Stack gap={6}>
+      {confirmation}
       <div>
         <h1 className="cds--type-productive-heading-04">Books periods</h1>
         <p className="cds--type-body-01">
           Lock accounting periods to block GL posting (invoices, bills, payments, journals, till
-          sales, layby complete). Stock receive and transfers are not locked.
+          sales, layby complete). Purchase order receipts and transfer dispatches and receipts are also blocked.
         </p>
       </div>
 
@@ -275,7 +270,12 @@ export default function BooksPeriodsPage() {
                                       kind="primary"
                                       size="sm"
                                       disabled={!current || lockingId === period.id}
-                                      onClick={() => void handleLock(period)}
+                                      onClick={(event) => confirm(event.currentTarget, {
+                                        heading: "Lock books period?",
+                                        description: `Block posting to the ledger, purchase order receipts, and transfer dispatches and receipts dated ${period.period_from} to ${period.period_to}. An administrator can reopen the period.`,
+                                        primaryText: "Lock period",
+                                        onSubmit: () => handleLock(period),
+                                      })}
                                     >
                                       {lockingId === period.id ? "Locking…" : "Lock"}
                                     </Button>

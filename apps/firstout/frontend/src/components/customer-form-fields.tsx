@@ -70,10 +70,7 @@ export function customerWritePayload(
     billing_address: form.billing_address,
   };
   if (includeCredit) {
-    const limit = form.credit_limit?.trim();
-    if (limit) {
-      payload.credit_limit = limit;
-    }
+    payload.credit_limit = form.credit_limit;
     payload.on_hold = form.on_hold ?? false;
     payload.on_hold_reason = form.on_hold_reason;
   }

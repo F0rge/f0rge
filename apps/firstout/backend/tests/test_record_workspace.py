@@ -22,6 +22,7 @@ from app.models.team import Team
 from app.models.tenant_onboarding import TenantInvitation
 from app.models.user import User
 from app.models.supplier import Supplier
+from app.permissions import SALES_QUOTES, USERS_MANAGE
 from app.schemas.customer_crm import CustomerCrmCreate
 from app.schemas.purchase_order import PurchaseOrderCreate
 from app.schemas.record_workspace import WorkspaceExecute, WorkspacePreflight
@@ -36,7 +37,7 @@ from app.services.record_workspace_tokens import issue_token, read_token
 from f0rge_db.crud import unit_of_work
 from f0rge_db.organisation import tenant_id_ctx
 from f0rge_core.exceptions import NotFoundError, ValidationError
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import OWNER_EMAIL, authenticate_as, create_test_staff
 
 PREFIX = "/api/v1/record-workspaces"
 
@@ -189,7 +190,7 @@ def test_short_dedicated_signing_key_is_rejected():
         Settings(_env_file=None, record_workspace_signing_key="too-short")
 
 
-async def test_timestamps_sort_by_time_and_filter_by_day(owner_client, async_db):
+async def test_timestamps_sort_by_time_and_filter_by_shop_day(owner_client, async_db):
     day = datetime.datetime(2026, 11, 30)
     # Ascending ids run morning, afternoon, midday: a day-only sort key would tie and fall back
     # to id order, so only a full-time sort gives afternoon, midday, morning.
@@ -203,7 +204,11 @@ async def test_timestamps_sort_by_time_and_filter_by_day(owner_client, async_db)
             )
             for index, (name, hour) in enumerate(hours.items())
         ]
-        + [Customer(name="Same day sort yesterday", updated_at=day - datetime.timedelta(hours=1))]
+        + [
+            Customer(
+                name="Same day sort after midnight", updated_at=day - datetime.timedelta(hours=1)
+            )
+        ]
     )
     await async_db.flush()
     newest = await query(
@@ -213,14 +218,14 @@ async def test_timestamps_sort_by_time_and_filter_by_day(owner_client, async_db)
         "Same day sort afternoon",
         "Same day sort midday",
         "Same day sort morning",
-        "Same day sort yesterday",
+        "Same day sort after midnight",
     ]
     on_the_day = await query(
         owner_client,
         q="Same day sort",
         filters=[{"field": "updated_at", "operator": "eq", "value": "2026-11-30"}],
     )
-    assert on_the_day["total"] == 3
+    assert on_the_day["total"] == 4
     # Aware timestamps compare in UTC: 00:30+02:00 on the 1st is 22:30 UTC on the 30th.
     late_utc = datetime.datetime(2026, 11, 30, 23, 30, tzinfo=datetime.timezone.utc)
     early_sast = datetime.datetime(
@@ -414,6 +419,46 @@ async def test_pending_invite_blocks_direct_and_stale_bulk_delete(owner_client, 
     async with unit_of_work(async_db):
         pass
     assert (await owner_client.delete(f"/api/v1/roles/{role['id']}")).status_code == 204
+
+
+async def test_bulk_role_delete_uses_current_manager_ceiling(owner_client):
+    roles_path = "/api/v1/roles"
+    manager = (
+        await owner_client.post(
+            roles_path,
+            json={
+                "name": "Workspace quote manager",
+                "permissions": [USERS_MANAGE, SALES_QUOTES],
+            },
+        )
+    ).json()
+    target = (
+        await owner_client.post(
+            roles_path,
+            json={
+                "name": "Workspace quote assistant",
+                "permissions": [SALES_QUOTES],
+            },
+        )
+    ).json()
+    email = "workspace-quote-manager@example.com"
+    await create_test_staff(owner_client, email=email, role=manager["slug"])
+    assert (await authenticate_as(owner_client, email)).status_code == 200
+    prepared = await prepare(owner_client, "roles", ids=[target["id"]], action="delete")
+    assert prepared["eligible_count"] == 1
+    assert (await authenticate_as(owner_client, OWNER_EMAIL)).status_code == 200
+    assert (
+        await owner_client.patch(
+            f"{roles_path}/{manager['id']}", json={"permissions": [USERS_MANAGE]}
+        )
+    ).status_code == 200
+    assert (await authenticate_as(owner_client, email)).status_code == 200
+
+    outcome = await execute(owner_client, prepared, "roles")
+    assert outcome["succeeded"] == []
+    assert outcome["failed"][0]["id"] == target["id"]
+    assert "permissions you hold" in outcome["failed"][0]["reason"]
+    assert target in (await owner_client.get(roles_path)).json()
 
 
 async def test_token_actor_binding_and_mutation_permissions(owner_client):

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import datetime
 import uuid
 from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.crud.customer import CustomerCRUD, CustomerInvoiceAgg
 from app.exceptions import CustomerCreditBlockedError, ForbiddenError
 from app.models.customer import Customer
@@ -60,9 +60,7 @@ class CustomerCreditService:
     ) -> None:
         if self.is_walk_in(customer) or credit_override or customer.credit_limit is None:
             return
-        aggs = await self.crud.invoice_aggregates_for_customers(
-            [customer.id], datetime.date.today()
-        )
+        aggs = await self.crud.invoice_aggregates_for_customers([customer.id], shop_today())
         open_zar = aggs.get(customer.id, CustomerInvoiceAgg()).open_zar
         if open_zar + sale_total > customer.credit_limit:
             raise CustomerCreditBlockedError(CUSTOMER_EXCEEDS_CREDIT_LIMIT)

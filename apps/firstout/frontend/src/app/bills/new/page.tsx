@@ -29,16 +29,11 @@ import {
 } from "@/lib/api";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
-import { localIsoDate } from "@/lib/dates";
+import { addIsoDays, localIsoDate } from "@/lib/dates";
 
 type LineForm = { description: string; qty: number | ""; unit_amount: string };
 
 const emptyLine = (): LineForm => ({ description: "", qty: 1, unit_amount: "" });
-
-function addDays(iso: string, days: number): string {
-  const [year, month, day] = iso.split("-").map(Number);
-  return localIsoDate(new Date(year, month - 1, day + days));
-}
 
 export default function NewBillPage() {
   return (
@@ -58,7 +53,7 @@ function NewBill() {
   const [supplierId, setSupplierId] = useState("");
   const [supplierRef, setSupplierRef] = useState("");
   const [issueDate, setIssueDate] = useState(localIsoDate());
-  const [dueDate, setDueDate] = useState(addDays(localIsoDate(), 30));
+  const [dueDate, setDueDate] = useState(addIsoDays(localIsoDate(), 30));
   const [dueTouched, setDueTouched] = useState(false);
   const [currency, setCurrency] = useState("ZAR");
   const [fxToZar, setFxToZar] = useState("");
@@ -207,7 +202,7 @@ function NewBill() {
           value={issueDate}
           onChange={(event) => {
             setIssueDate(event.target.value);
-            if (!dueTouched && event.target.value) setDueDate(addDays(event.target.value, 30));
+            if (!dueTouched && event.target.value) setDueDate(addIsoDays(event.target.value, 30));
           }}
         />
         <TextInput

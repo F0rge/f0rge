@@ -1,5 +1,7 @@
 "use client";
 
+import { formatCurrencyAmount } from "@/lib/money";
+import { formatDate } from "@/lib/dates";
 import { Stack, TableContainer, Tag } from "@carbon/react";
 import Link from "next/link";
 import { SkuLink } from "@/components/sku-link";
@@ -17,12 +19,8 @@ import { formatArchiveCurrency } from "@/lib/source-history";
 
 import { RecordsTable, type RecordsColumn } from "./records-table";
 
-function money(currency: string, value: string | null): string {
-  return value === null ? "—" : `${currency} ${value}`;
-}
-
 const SALES_COLUMNS: RecordsColumn<SalesHistoryRow>[] = [
-  { key: "issue_date", header: "Date", render: (row) => row.issue_date },
+  { key: "issue_date", header: "Date", render: (row) => formatDate(row.issue_date) },
   {
     key: "document_number",
     header: "Document",
@@ -56,7 +54,7 @@ const SALES_COLUMNS: RecordsColumn<SalesHistoryRow>[] = [
 ];
 
 const PURCHASE_COLUMNS: RecordsColumn<PurchaseHistoryRow>[] = [
-  { key: "issue_date", header: "Date", render: (row) => row.issue_date },
+  { key: "issue_date", header: "Date", render: (row) => formatDate(row.issue_date) },
   { key: "bill_number", header: "Bill", render: (row) => row.bill_number },
   {
     key: "supplier_name",
@@ -65,11 +63,11 @@ const PURCHASE_COLUMNS: RecordsColumn<PurchaseHistoryRow>[] = [
   },
   { key: "description", header: "Product", render: (row) => row.description },
   { key: "qty", header: "Qty", render: (row) => row.qty },
-  { key: "unit_amount", header: "Unit", render: (row) => money(row.currency, row.unit_amount) },
+  { key: "unit_amount", header: "Unit", render: (row) => formatCurrencyAmount(row.unit_amount, row.currency) },
   {
     key: "amount_foreign",
     header: "Line total",
-    render: (row) => money(row.currency, row.amount_foreign),
+    render: (row) => formatCurrencyAmount(row.amount_foreign, row.currency),
   },
   {
     key: "bill_amount_zar",
@@ -98,8 +96,8 @@ const PRICE_COLUMNS: RecordsColumn<SupplierPriceRow>[] = [
   },
   { key: "sku_name", header: "Product", render: (row) => row.sku_name },
   { key: "supplier_sku", header: "Supplier SKU", render: (row) => row.supplier_sku ?? "—" },
-  { key: "latest_price", header: "Latest", render: (row) => money(row.currency, row.latest_price) },
-  { key: "fixed_price", header: "Fixed", render: (row) => money(row.currency, row.fixed_price) },
+  { key: "latest_price", header: "Latest", render: (row) => formatCurrencyAmount(row.latest_price, row.currency) },
+  { key: "fixed_price", header: "Fixed", render: (row) => formatCurrencyAmount(row.fixed_price, row.currency) },
 ];
 
 export function PartyHistoryLoading({ type }: { type: "sales" | "purchases" | "prices" }) {

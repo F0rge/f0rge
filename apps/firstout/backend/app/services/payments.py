@@ -9,13 +9,14 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.crud.bill import BillCRUD
 from app.crud.journal import JournalCRUD
 from app.crud.payment import PaymentCRUD
 from app.crud.team_settings import TeamSettingsCRUD
 from app.crud.user import TeamCRUD
 from app.crud.tax_invoice import TaxInvoiceCRUD
-from app.models.bill import BillApprovalStatus
+from app.models.bill import Bill, BillApprovalStatus
 from app.models.credit_note import CreditNote
 from app.models.books_event import BooksDocumentType, BooksEventAction
 from app.models.journal import JournalDocumentType
@@ -94,30 +95,68 @@ class PaymentService:
     async def create(
         self, data: PaymentCreate, user_id: Optional[uuid.UUID] = None
     ) -> PaymentResponse:
-        if data.direction == "in":
-            return await self._create_payment_in(data, user_id)
-        return await self._create_payment_out(data, user_id)
-
-    async def _create_payment_in(
-        self,
-        data: PaymentCreate,
-        user_id: Optional[uuid.UUID] = None,
-    ) -> PaymentResponse:
         async with unit_of_work(self.db):
-            payment = await self.stage_payment_in(data, user_id)
-            await self.crud.commit_refresh(payment)
+            payment = await self.stage_payment(data, user_id)
 
+        # Preserve the database's decimal scale in the payment response.
+        await self.crud.refresh(payment)
         reloaded = await self.crud.get_by_id(payment.id)
         assert reloaded is not None
         return self._to_response(reloaded)
+
+    async def validate_payment(self, data: PaymentCreate) -> None:
+        """Check a payment before staging any part of a reconciliation batch."""
+        if data.direction == "in":
+            await self._prepare_payment_in(data)
+        else:
+            await self._prepare_payment_out(data)
+        await assert_date_postable(self.db, data.paid_on)
+
+    async def stage_payment(
+        self,
+        data: PaymentCreate,
+        user_id: Optional[uuid.UUID],
+        *,
+        bank_account_code: str = CODE_BANK,
+    ) -> Payment:
+        """Stage a payment and its accounting records in the caller's transaction."""
+        if data.direction == "in":
+            return await self.stage_payment_in(data, user_id, bank_account_code=bank_account_code)
+        return await self._stage_payment_out(data, user_id, bank_account_code=bank_account_code)
 
     async def stage_payment_in(
         self,
         data: PaymentCreate,
         user_id: Optional[uuid.UUID] = None,
+        *,
+        bank_account_code: str = CODE_BANK,
     ) -> Payment:
         """Validate and flush a payment in without committing, so a caller can make it
         part of a larger transaction (an invoice issued already paid)."""
+        payment, invoice = await self._prepare_payment_in(data)
+        amount = payment.amount
+        payment.payment_number = await self.crud.get_next_payment_number()
+        await self.crud.add_and_flush(payment)
+        await self.posting.post(
+            JournalDocumentType.PAYMENT,
+            payment.id,
+            f"Payment {payment.payment_number} received",
+            [
+                (bank_account_code, amount, Decimal(0)),
+                (CODE_AR, Decimal(0), amount),
+            ],
+            entry_date=payment.paid_on,
+        )
+        invoice.amount_paid = cents(invoice.amount_paid + amount)
+        await self.events.record(
+            BooksDocumentType.PAYMENT,
+            payment.id,
+            BooksEventAction.CREATED,
+            actor_user_id=user_id,
+        )
+        return payment
+
+    async def _prepare_payment_in(self, data: PaymentCreate) -> tuple[Payment, TaxInvoice]:
         if data.invoice_id is None:
             raise ValidationError("invoice_id is required for payment in")
         if data.bill_id is not None:
@@ -152,26 +191,7 @@ class PaymentService:
             reference=data.reference,
         )
 
-        payment.payment_number = await self.crud.get_next_payment_number()
-        await self.crud.add_and_flush(payment)
-        await self.posting.post(
-            JournalDocumentType.PAYMENT,
-            payment.id,
-            f"Payment {payment.payment_number} received",
-            [
-                (CODE_BANK, amount, Decimal(0)),
-                (CODE_AR, Decimal(0), amount),
-            ],
-            entry_date=payment.paid_on,
-        )
-        invoice.amount_paid = cents(invoice.amount_paid + amount)
-        await self.events.record(
-            BooksDocumentType.PAYMENT,
-            payment.id,
-            BooksEventAction.CREATED,
-            actor_user_id=user_id,
-        )
-        return payment
+        return payment, invoice
 
     async def assert_invoice_owing(self, invoice: TaxInvoice) -> Decimal:
         """The balance still to collect; refused once payments and credit notes cover it."""
@@ -187,11 +207,38 @@ class PaymentService:
             )
         raise ValidationError("Invoice is already fully paid")
 
-    async def _create_payment_out(
+    async def _stage_payment_out(
         self,
         data: PaymentCreate,
-        user_id: Optional[uuid.UUID] = None,
-    ) -> PaymentResponse:
+        user_id: Optional[uuid.UUID],
+        *,
+        bank_account_code: str,
+    ) -> Payment:
+        payment, bill, cleared_zar, journal_lines = await self._prepare_payment_out(
+            data, bank_account_code=bank_account_code
+        )
+        payment.payment_number = await self.crud.get_next_payment_number()
+        await self.crud.add_and_flush(payment)
+        await self.posting.post(
+            JournalDocumentType.PAYMENT,
+            payment.id,
+            f"Payment {payment.payment_number} sent",
+            journal_lines,
+            entry_date=payment.paid_on,
+        )
+        bill.amount_paid_zar = cents(bill.amount_paid_zar + cleared_zar)
+        bill.amount_paid_foreign = cents(bill.amount_paid_foreign + payment.amount)
+        await self.events.record(
+            BooksDocumentType.PAYMENT,
+            payment.id,
+            BooksEventAction.CREATED,
+            actor_user_id=user_id,
+        )
+        return payment
+
+    async def _prepare_payment_out(
+        self, data: PaymentCreate, *, bank_account_code: str = CODE_BANK
+    ) -> tuple[Payment, Bill, Decimal, list[tuple[str, Decimal, Decimal]]]:
         if data.bill_id is None:
             raise ValidationError("bill_id is required for payment out")
         if data.invoice_id is not None:
@@ -237,7 +284,7 @@ class PaymentService:
 
         journal_lines: list[tuple[str, Decimal, Decimal]] = [
             (CODE_AP, cleared_zar, Decimal(0)),
-            (CODE_BANK, Decimal(0), settlement_zar),
+            (bank_account_code, Decimal(0), settlement_zar),
         ]
         if diff > 0:
             journal_lines.append((CODE_FX, diff, Decimal(0)))
@@ -258,29 +305,7 @@ class PaymentService:
             reference=data.reference,
         )
 
-        async with unit_of_work(self.db):
-            payment.payment_number = await self.crud.get_next_payment_number()
-            await self.crud.add_and_flush(payment)
-            await self.posting.post(
-                JournalDocumentType.PAYMENT,
-                payment.id,
-                f"Payment {payment.payment_number} sent",
-                journal_lines,
-                entry_date=payment.paid_on,
-            )
-            bill.amount_paid_zar = cents(bill.amount_paid_zar + cleared_zar)
-            bill.amount_paid_foreign = cents(bill.amount_paid_foreign + amount)
-            await self.events.record(
-                BooksDocumentType.PAYMENT,
-                payment.id,
-                BooksEventAction.CREATED,
-                actor_user_id=user_id,
-            )
-            await self.crud.commit_refresh(payment)
-
-        reloaded = await self.crud.get_by_id(payment.id)
-        assert reloaded is not None
-        return self._to_response(reloaded)
+        return payment, bill, cleared_zar, journal_lines
 
     async def void(
         self, payment_id: uuid.UUID, reason: str, user_id: Optional[uuid.UUID] = None
@@ -355,7 +380,7 @@ class PaymentService:
         return [PaymentOpenDocument.model_validate(document) for document in documents]
 
     async def summary(self) -> PaymentSummary:
-        start = datetime.date.today().replace(day=1)
+        start = shop_today().replace(day=1)
         end = (start + datetime.timedelta(days=32)).replace(day=1)
         month, unreconciled_count, unreconciled_net = await self.crud.summary(start, end)
         received = month.get(PaymentDirection.IN, (0, Decimal(0)))

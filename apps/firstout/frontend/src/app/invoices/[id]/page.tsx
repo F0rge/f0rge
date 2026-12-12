@@ -1,5 +1,6 @@
 "use client";
 
+import { normalizeMoneyInput } from "@/lib/money";
 import { currentForWrite } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
 import { LoadingField, LoadingRegion, LoadingTableRows } from "@/components/page-loading";
@@ -58,7 +59,7 @@ import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { referenceQueries } from "@/lib/queries";
 import { formatDiscount } from "@/lib/sale-preview";
-import { localIsoDate } from "@/lib/dates";
+import { formatDate, localIsoDate } from "@/lib/dates";
 import { formatArchiveCurrency, formatSettlementAmount } from "@/lib/source-history";
 import { invoiceBalance, invoiceStatusTag, partialPaymentError } from "@/lib/payment-status";
 
@@ -179,7 +180,7 @@ function InvoiceDetail({ id }: { id: string }) {
       const payment = await createPayment({
         direction: "in",
         invoice_id: invoice.id,
-        amount: paymentAmount.trim(),
+        amount: normalizeMoneyInput(paymentAmount) ?? paymentAmount.trim(),
         currency: "ZAR",
         paid_on: paymentDate,
         tender: paymentMethod,
@@ -368,7 +369,7 @@ function InvoiceDetail({ id }: { id: string }) {
           {invoice.invoice_number}
         </h1>
         <p className="cds--type-body-01">
-          {invoice.customer_name} · Issued {invoice.issue_date}
+          {invoice.customer_name} · Issued {formatDate(invoice.issue_date)}
         </p>
         <Tag type={statusTag.type} size="sm">
           {statusTag.label}
@@ -448,7 +449,7 @@ function InvoiceDetail({ id }: { id: string }) {
           <InlineNotification
             kind="info"
             title="Credit note"
-            subtitle={`${creditNote.credit_note_number} issued on ${creditNote.issue_date}.`}
+            subtitle={`${creditNote.credit_note_number} issued on ${formatDate(creditNote.issue_date)}.`}
             hideCloseButton
             lowContrast
           />
@@ -465,9 +466,9 @@ function InvoiceDetail({ id }: { id: string }) {
           <div>
             <p className="cds--type-productive-heading-03">{invoice.is_archive ? "Imported invoice history" : "Tax invoice"}</p>
             <p className="cds--type-body-01">{invoice.invoice_number}</p>
-            <p className="cds--type-body-01">Issue date: {invoice.issue_date}</p>
+            <p className="cds--type-body-01">Issue date: {formatDate(invoice.issue_date)}</p>
             {!invoice.is_archive && invoice.due_date ? (
-              <p className="cds--type-body-01">Due date: {invoice.due_date}</p>
+              <p className="cds--type-body-01">Due date: {formatDate(invoice.due_date)}</p>
             ) : null}
           </div>
         </div>
@@ -651,7 +652,7 @@ function InvoiceDetail({ id }: { id: string }) {
               payments.map((payment) => (
                 <TableRow key={payment.id}>
                   <TableCell>{payment.payment_number}</TableCell>
-                  <TableCell>{payment.paid_on}</TableCell>
+                  <TableCell>{formatDate(payment.paid_on)}</TableCell>
                   <TableCell>{formatZarAmount(payment.amount)}</TableCell>
                   <TableCell>{paymentMethodLabel(payment.tender)}</TableCell>
                   <TableCell>{payment.reference ?? "—"}</TableCell>
@@ -677,6 +678,7 @@ function InvoiceDetail({ id }: { id: string }) {
         <Stack gap={5}>
           <TextInput
             id="payment-amount"
+            inputMode="decimal"
             labelText="Amount (ZAR)"
             helperText={`Any amount up to the ${formatZarAmount(invoice.balance)} still owing. A smaller amount leaves the invoice partially paid.`}
             value={paymentAmount}
@@ -723,7 +725,7 @@ function InvoiceDetail({ id }: { id: string }) {
         <InlineNotification
           kind="info"
           title="Last payment"
-          subtitle={`${lastPayment.payment_number} — ${formatZarAmount(lastPayment.amount_zar)} on ${lastPayment.paid_on}.`}
+          subtitle={`${lastPayment.payment_number} — ${formatZarAmount(lastPayment.amount_zar)} on ${formatDate(lastPayment.paid_on)}.`}
           hideCloseButton
           lowContrast
         />

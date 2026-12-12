@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDateTime } from "@/lib/dates";
 import {
   Button,
   ComboBox,
@@ -43,7 +44,7 @@ import { currentForWrite, isAccessDenied } from "@/lib/query-client";
 import { pickDetailQuery, pickPreviewQuery } from "@/lib/pick-queries";
 import { referenceQueries } from "@/lib/queries";
 import { workspaceIdentity } from "@/lib/record-workspace";
-import { formatDateTime, pickQty } from "@/lib/warehouse";
+import { pickQty } from "@/lib/warehouse";
 
 const SOURCE_LABELS: Record<WorkspacePickRow["source_type"], string> = {
   till: "Till",

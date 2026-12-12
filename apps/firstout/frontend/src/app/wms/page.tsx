@@ -1,6 +1,7 @@
 "use client";
 
-import { currentForWrite, isAccessDenied } from "@/lib/query-client";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
+import { currentForWrite, getCurrentQueryData, isAccessDenied } from "@/lib/query-client";
 import { LoadingField, LoadingRegion } from "@/components/page-loading";
 import {
   Button,
@@ -84,16 +85,19 @@ const TAB_INDEX: Record<WmsTab, number> = {
 };
 
 const INDEX_TAB: WmsTab[] = ["receive", "count", "transfer", "pick", "pack", "deliver"];
+const stocktakeKey = ["stocktakes", "in-progress"] as const;
 
 function useScannedSku(barcode: string) {
   const code = barcode.trim();
   const settled = useDebouncedValue(code);
+  const queryKey = [...queryKeys.skus, "barcode", settled];
   const lookup = useQuery({
-    queryKey: [...queryKeys.skus, "barcode", settled],
+    queryKey,
     queryFn: () => getSkuByBarcode(settled),
     enabled: Boolean(settled) && settled === code,
   });
   return {
+    queryKey,
     current: settled === code && currentForWrite(lookup),
     sku: settled === code ? lookup.data : undefined,
     error: settled === code ? lookup.error : null,
@@ -178,7 +182,6 @@ function WmsMobileConsole() {
     queryFn: () => listPurchaseOrders({ status: "landed", limit: 100 }),
     enabled: signedIn && tab === "receive" && canRecv,
   });
-  const stocktakeKey = ["stocktakes", "in-progress"] as const;
   const count = useQuery({
     queryKey: stocktakeKey,
     queryFn: async () => (await listStocktakes({ status: "in_progress", limit: 1 }))[0] ?? null,
@@ -537,6 +540,8 @@ function CountTab({
   onStocktakeChange,
   onReload,
 }: CountTabProps) {
+  const client = useQueryClient();
+  const { confirm, confirmation } = useActionConfirmation();
   const [starting, setStarting] = useState(false);
   const [barcode, setBarcode] = useState("");
   const [activeLine, setActiveLine] = useState<StocktakeLine | null>(null);
@@ -637,6 +642,9 @@ function CountTab({
     if (!stocktake) {
       return;
     }
+    if (getCurrentQueryData<Stocktake | null>(client, stocktakeKey)?.id !== stocktake.id) {
+      throw new Error("The stocktake has changed or is still refreshing. Check the stocktake and try again.");
+    }
     setCompleting(true);
     onError("");
     try {
@@ -645,8 +653,6 @@ function CountTab({
       setActiveLine(null);
       onSuccess(`Stocktake at ${stocktake.location_name} completed.`);
       await onReload();
-    } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to complete stocktake.");
     } finally {
       setCompleting(false);
     }
@@ -675,6 +681,7 @@ function CountTab({
 
   return (
     <Stack gap={5}>
+      {confirmation}
       <div>
         <h2 className="cds--type-productive-heading-03">{stocktake.location_name}</h2>
         <p className="cds--type-body-01">In-progress stocktake — scan to count that SKU.</p>
@@ -730,7 +737,16 @@ function CountTab({
           </Button>
         </div>
       ) : null}
-      <Button size="lg" disabled={completing} onClick={() => void handleComplete()}>
+      <Button
+        size="lg"
+        disabled={completing}
+        onClick={(event) => confirm(event.currentTarget, {
+          heading: "Complete stocktake?",
+          description: `Post the counted differences to inventory at ${stocktake.location_name} and unlock the location.`,
+          primaryText: "Complete & Adjust",
+          onSubmit: handleComplete,
+        })}
+      >
         {completing ? "Completing…" : "Complete stocktake"}
       </Button>
       <Link href="/stocktakes">Full stocktakes table</Link>
@@ -764,6 +780,8 @@ function TransferTab({
   onSuccess,
   onTransferred,
 }: TransferTabProps) {
+  const client = useQueryClient();
+  const { confirm, confirmation } = useActionConfirmation();
   const [barcode, setBarcode] = useState("");
   const [fromLocationId, setFromLocationId] = useState(floorLocationId);
   const [toLocationId, setToLocationId] = useState("");
@@ -773,8 +791,9 @@ function TransferTab({
   const [submitting, setSubmitting] = useState<"draft" | "dispatch" | null>(null);
   const [lastDraft, setLastDraft] = useState<Transfer | null>(null);
   const [inboundDestId, setInboundDestId] = useState(floorLocationId);
+  const inboundKey = ["transfers", "wms", "in-transit", inboundDestId];
   const inboundQuery = useQuery({
-    queryKey: ["transfers", "wms", "in-transit", inboundDestId],
+    queryKey: inboundKey,
     queryFn: () => listTransfers({ status: "in_transit", to_location_id: inboundDestId }),
     enabled: canMutate && Boolean(inboundDestId),
   });
@@ -787,8 +806,9 @@ function TransferTab({
   const lookup = useScannedSku(barcode);
   const selectedSku = lookup.sku;
   const resolvedSkuId = selectedSku?.id;
+  const levelsKey = [...queryKeys.inventory, "levels", resolvedSkuId];
   const levels = useQuery({
-    queryKey: [...queryKeys.inventory, "levels", resolvedSkuId],
+    queryKey: levelsKey,
     queryFn: () => listInventoryLevels(resolvedSkuId!),
     enabled: Boolean(resolvedSkuId),
   });
@@ -875,52 +895,66 @@ function TransferTab({
     }
   }
 
-  async function handleDispatch() {
-    setSubmitting("dispatch");
-    onError("");
-    try {
-      let draft = lastDraft;
-      if (!draft) {
-        const payload = draftPayload();
-        if (!payload) {
+  function confirmDispatch(launcher: HTMLElement) {
+    let draft = lastDraft;
+    const payload = draftPayload();
+    if (!draft && !payload) return;
+
+    const source = draft?.from_location_name ?? locations.find((loc) => loc.id === fromLocationId)?.name;
+    const destination = draft?.to_location_name ?? locations.find((loc) => loc.id === toLocationId)?.name;
+    const heading = draft ? `Dispatch ${draft.transfer_number}?` : "Create and dispatch transfer?";
+    confirm(launcher, {
+      heading,
+      description: `Remove the dispatched quantities from ${source ?? "the source location"}. Stock will be added to ${destination ?? "the destination"} on receipt.`,
+      primaryText: "Dispatch transfer",
+      onSubmit: async () => {
+        setSubmitting("dispatch");
+        onError("");
+        try {
+          if (!draft && payload) {
+            if (
+              getCurrentQueryData(client, lookup.queryKey) !== selectedSku ||
+              getCurrentQueryData(client, levelsKey) !== levels.data
+            ) {
+              throw new Error("The source stock has changed or is still refreshing. Check the quantity and try again.");
+            }
+            draft = await createTransfer(payload);
+            setLastDraft(draft);
+          }
+          if (!draft) return;
+          const dispatched = await dispatchTransfer(draft.id);
+          setLastDraft(null);
+          onSuccess(
+            `${dispatched.transfer_number} dispatched. Source stock decreased. Destination stock updates only after receive.`,
+          );
+          resetLine();
+          try {
+            await onTransferred();
+            if (inboundDestId) await inboundQuery.refetch({ throwOnError: true });
+          } catch (err) {
+            onError(err instanceof Error ? err.message : "Could not refresh transfers.");
+          }
+        } finally {
           setSubmitting(null);
-          return;
         }
-        draft = await createTransfer(payload);
-      }
-      const dispatched = await dispatchTransfer(draft.id);
-      setLastDraft(null);
-      onSuccess(
-        `${dispatched.transfer_number} dispatched. Source stock decreased. Destination stock updates only after receive.`,
-      );
-      resetLine();
-      await onTransferred();
-      if (inboundDestId) await inboundQuery.refetch();
-    } catch (err) {
-      if (err instanceof ApiError && (err.status === 409 || err.status === 400)) {
-        onError(err.message);
-      } else {
-        onError(err instanceof Error ? err.message : "Failed to dispatch transfer.");
-      }
-    } finally {
-      setSubmitting(null);
-    }
+      },
+    });
   }
 
   async function handleInboundReceive(entry: Transfer) {
-    if (!currentForWrite(inboundQuery)) return;
+    const currentEntry = getCurrentQueryData<Transfer[]>(client, inboundKey)?.find((item) => item.id === entry.id);
+    if (currentEntry !== entry) {
+      throw new Error("The transfer has changed or is still refreshing. Check the transfer and try again.");
+    }
     setInboundBusyId(entry.id);
     onError("");
     try {
       const received = await receiveTransfer(entry.id, fullQtyReceivePayload(entry));
       onSuccess(`${received.transfer_number} received. Destination stock updated.`);
-      if (inboundDestId) await inboundQuery.refetch();
-      await onTransferred();
-    } catch (err) {
-      if (err instanceof ApiError && (err.status === 409 || err.status === 400 || err.status === 403)) {
-        onError(err.message);
-      } else {
-        onError(err instanceof Error ? err.message : "Failed to receive transfer.");
+      try {
+        await Promise.all([inboundQuery.refetch({ throwOnError: true }), onTransferred()]);
+      } catch (err) {
+        onError(err instanceof Error ? err.message : "Could not refresh transfers.");
       }
     } finally {
       setInboundBusyId(null);
@@ -942,6 +976,7 @@ function TransferTab({
 
   return (
     <Stack gap={5}>
+      {confirmation}
       <WmsScanField
         id="wms-transfer-barcode"
         labelText="Scan piece"
@@ -1058,7 +1093,7 @@ function TransferTab({
         kind="secondary"
         size="lg"
         disabled={submitting !== null || (!lastDraft && !formValid)}
-        onClick={() => void handleDispatch()}
+        onClick={(event) => confirmDispatch(event.currentTarget)}
       >
         {submitting === "dispatch" ? "Dispatching…" : "Dispatch"}
       </Button>
@@ -1097,7 +1132,16 @@ function TransferTab({
               {entry.to_location_name}
             </p>
             <p className="cds--type-label-01 firstout-muted-text">{summary || "No lines"}</p>
-            <Button size="sm" disabled={busy || !currentForWrite(inboundQuery)} onClick={() => void handleInboundReceive(entry)}>
+            <Button
+              size="sm"
+              disabled={busy || !currentForWrite(inboundQuery)}
+              onClick={(event) => confirm(event.currentTarget, {
+                heading: `Receive ${entry.transfer_number}?`,
+                description: `Receive all dispatched quantities into ${entry.to_location_name} and close the transfer.`,
+                primaryText: "Receive transfer",
+                onSubmit: () => handleInboundReceive(entry),
+              })}
+            >
               {busy ? "Receiving…" : "Receive"}
             </Button>{" "}
             <Button

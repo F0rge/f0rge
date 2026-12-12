@@ -36,8 +36,11 @@ class BankImportLineResponse(BaseModel):
     matched_payment_id: Optional[uuid.UUID]
     matched_journal_id: Optional[uuid.UUID] = None
     matched_payment_number: Optional[str] = None
+    matched_journal_number: Optional[str] = None
     suggested_payment_id: Optional[uuid.UUID] = None
     suggested_payment_number: Optional[str] = None
+    suggested_payment_exact: bool = False
+    needs_payment_review: bool = False
     suggested_rule_id: Optional[uuid.UUID] = None
     suggested_rule_pattern: Optional[str] = None
     suggested_account_code: Optional[str] = None
@@ -81,6 +84,21 @@ class BankUnmatchedCount(BaseModel):
     account_code: str
     account_name: str
     unmatched_count: int
+
+
+class BankMatchCandidate(BaseModel):
+    id: uuid.UUID
+    number: Optional[str]
+    description: Optional[str]
+    posted_on: datetime.date
+    amount_zar: Decimal
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class BankMatchCandidates(BaseModel):
+    payments: list[BankMatchCandidate]
+    journals: list[BankMatchCandidate]
 
 
 class BankImportMatchRequest(BaseModel):
@@ -129,13 +147,16 @@ class BankSplitRequest(BaseModel):
     allocations: list[BankSplitAllocation] = Field(min_length=2)
 
 
+AutoMatchKind = Literal["invoice", "bill", "payment"]
+
+
 class AutoMatchPreviewItem(BaseModel):
     import_id: uuid.UUID
     line_id: uuid.UUID
     transaction_date: datetime.date
     description: str
     amount_zar: Decimal
-    kind: Literal["invoice", "bill"]
+    kind: AutoMatchKind
     document_id: uuid.UUID
     document_number: str
     contact_name: str
@@ -147,8 +168,14 @@ class AutoMatchPreview(BaseModel):
     matches: list[AutoMatchPreviewItem]
 
 
+class AutoMatchExpectedTarget(BaseModel):
+    kind: AutoMatchKind
+    document_id: uuid.UUID
+
+
 class AutoMatchConfirmRequest(BaseModel):
     line_ids: list[uuid.UUID] = Field(min_length=1)
+    expected_targets: dict[uuid.UUID, AutoMatchExpectedTarget] = Field(default_factory=dict)
 
 
 class AutoMatchConfirmResult(BaseModel):
@@ -209,20 +236,20 @@ class BalanceSheetReport(BaseModel):
     total_liabilities_zar: Decimal
 
 
+VAT201_WORKSHEET_GUIDANCE = "Reconcile these totals before completing your return in SARS eFiling."
+
+
 class Vat201Draft(BaseModel):
     period_from: datetime.date
     period_to: datetime.date
     vendor_name: str = "Firstout"
     vendor_vat_number: str = "4123456789"
-    standard_rated_supplies_ex_vat: Decimal = Field(
-        description="Field 1 — standard rated supplies (excl VAT)"
+    standard_rated_supplies_ex_vat: Decimal = Field(description="Net invoiced sales (excl. VAT)")
+    output_tax: Decimal = Field(description="Output VAT on net invoiced sales")
+    input_tax: Decimal = Field(description="Input VAT in this worksheet")
+    net_vat_payable: Decimal = Field(
+        description="Worksheet VAT balance (output VAT less input VAT)"
     )
-    output_tax: Decimal = Field(description="Field 2 — output tax at 15%")
-    input_tax: Decimal = Field(description="Field 3 — input tax")
-    net_vat_payable: Decimal = Field(description="Field 4 — net VAT payable (output − input)")
     invoice_count: int
     credit_note_count: int
-    disclaimer: str = (
-        "Draft for manual entry into SARS eFiling only. "
-        "This application does not file VAT returns or contact SARS."
-    )
+    disclaimer: str = VAT201_WORKSHEET_GUIDANCE

@@ -1,6 +1,8 @@
 "use client";
 
-import { currentForWrite } from "@/lib/query-client";
+import { formatZarCents } from "@/lib/money";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
+import { currentForWrite, getCurrentQueryData } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading, StaleRows } from "@/components/page-loading";
 import {
@@ -50,7 +52,7 @@ import {
 } from "@/lib/api";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
-import { localIsoDate } from "@/lib/dates";
+import { formatDate, localIsoDate } from "@/lib/dates";
 
 const TABLE_HEADERS = [
   { key: "entry_date", header: "Date" },
@@ -128,6 +130,7 @@ export default function JournalsPage() {
   const canMutate = canMutateBooks(user);
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const { confirm, confirmation } = useActionConfirmation();
   const [actionId, setActionId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -145,8 +148,9 @@ export default function JournalsPage() {
   const [success, setSuccess] = useState<string | null>(null);
 
   const client = useQueryClient();
+  const journalsKey = ["journals", { page, pageSize }];
   const journalsQuery = useQuery({
-    queryKey: ["journals", { page, pageSize }],
+    queryKey: journalsKey,
     queryFn: () => listJournals({ limit: pageSize, offset: (page - 1) * pageSize }),
     enabled: Boolean(user),
     placeholderData: keepPreviousData,
@@ -266,14 +270,15 @@ export default function JournalsPage() {
   }
 
   async function handlePost(journalId: string) {
-    if (!current) return;
+    const latest = getCurrentQueryData<typeof journalsQuery.data>(client, journalsKey)?.items.find(({ id }) => id === journalId);
+    if (latest?.status !== "draft") {
+      throw new Error("The journal is no longer current. Wait for it to reload and review it before posting.");
+    }
     setActionId(journalId);
     setError(null);
     try {
       await postJournal(journalId);
       await loadJournals();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to post journal.");
     } finally {
       setActionId(null);
     }
@@ -356,7 +361,7 @@ export default function JournalsPage() {
 
   const rows: JournalRow[] = journals.map((entry) => ({
     id: entry.id,
-    entry_date: entry.entry_date,
+    entry_date: formatDate(entry.entry_date),
     journal_number: entry.journal_number ?? "—",
     narration: entry.memo ?? "—",
     source: entry.source ?? "—",
@@ -368,6 +373,7 @@ export default function JournalsPage() {
 
   return (
     <Stack gap={6}>
+      {confirmation}
       <div className="firstout-page-header">
         <div>
           <h1 className="cds--type-productive-heading-04">Journals</h1>
@@ -486,7 +492,12 @@ export default function JournalsPage() {
                                       disabled={!current || busy}
                                       onClick={(event) => {
                                         event.stopPropagation();
-                                        void handlePost(entry.id);
+                                        confirm(event.currentTarget, {
+                                          heading: "Post journal?",
+                                          description: `Post ${entry.journal_number ?? "this journal"} to the ledger. A posted manual journal requires a reversal to undo it.`,
+                                          primaryText: "Post journal",
+                                          onSubmit: () => handlePost(entry.id),
+                                        });
                                       }}
                                     >
                                       {busy ? "Posting…" : "Post"}
@@ -616,7 +627,7 @@ export default function JournalsPage() {
           {importPreview ? (
             <Stack gap={4}>
               <p className="cds--type-body-01">
-                Date: {importPreview.entry_date ?? "—"}
+                Date: {formatDate(importPreview.entry_date)}
               </p>
               <p className="cds--type-body-01">
                 Narration: {importPreview.narration || "—"}
@@ -775,8 +786,8 @@ export default function JournalsPage() {
           </div>
           <div>
             <p className="cds--type-productive-heading-02">Totals</p>
-            <p className="cds--type-body-01">Debit: R {formatPriceAmount(totals.debit)}</p>
-            <p className="cds--type-body-01">Credit: R {formatPriceAmount(totals.credit)}</p>
+            <p className="cds--type-body-01">Debit: {formatZarCents(totals.debit)}</p>
+            <p className="cds--type-body-01">Credit: {formatZarCents(totals.credit)}</p>
             {!balanced && lines.length >= 2 ? (
               <p className="cds--type-body-01 cds--text-error">
                 Debit and credit totals must match.
@@ -799,7 +810,7 @@ export default function JournalsPage() {
       >
         {viewJournal ? (
           <Stack gap={4}>
-            <p className="cds--type-body-01">Date: {viewJournal.entry_date}</p>
+            <p className="cds--type-body-01">Date: {formatDate(viewJournal.entry_date)}</p>
             <p className="cds--type-body-01">
               Status:{" "}
               <Tag type={statusTagType(viewJournal.status)}>

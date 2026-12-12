@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDateTime } from "@/lib/dates";
 import {
   Button,
   InlineNotification,
@@ -33,11 +34,6 @@ import { AdminPageHeader } from "@/components/administration";
 import styles from "./audit.module.css";
 
 const headers = ["When (SAST)", "Event", "Source", "Changed by"];
-const timestamp = new Intl.DateTimeFormat("en-ZA", {
-  dateStyle: "medium",
-  timeStyle: "short",
-  timeZone: "Africa/Johannesburg",
-});
 
 export default function AuditPage() {
   const { user } = useAuth();
@@ -143,7 +139,7 @@ export default function AuditPage() {
                   {events.map((event, index) => (
                     <TableRow key={(event.href ?? "") + event.at + index}>
                       <TableCell>
-                        {timestamp.format(new Date(event.at))}
+                        {formatDateTime(event.at)}
                       </TableCell>
                       <TableCell>
                         <button
@@ -191,7 +187,7 @@ export default function AuditPage() {
           <Stack gap={3}>
             <h2 className="cds--type-heading-03">{selected.summary}</h2>
             <p>
-              {selected.actor} · {timestamp.format(new Date(selected.at))} SAST
+              {selected.actor} · {formatDateTime(selected.at)} SAST
             </p>
             {selected.record_id && <p>Record ID · {selected.record_id}</p>}
             {selected.operation_id && <p>Operation ID · {selected.operation_id}</p>}

@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDateTime } from "@/lib/dates";
 import {
   InlineNotification,
   Table,
@@ -22,14 +23,6 @@ type BooksHistoryProps = {
   documentType: BooksDocumentType;
   documentId: string;
 };
-
-function formatWhen(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return iso;
-  }
-  return date.toLocaleString("en-ZA");
-}
 
 export function BooksHistory({ documentType, documentId }: BooksHistoryProps) {
   const history = useQuery({
@@ -68,7 +61,7 @@ export function BooksHistory({ documentType, documentId }: BooksHistoryProps) {
           <TableBody>
             {events.map((event) => (
               <TableRow key={event.id}>
-                <TableCell>{formatWhen(event.created_at)}</TableCell>
+                <TableCell>{formatDateTime(event.created_at)}</TableCell>
                 <TableCell>{event.action}</TableCell>
                 <TableCell>{event.actor_email ?? "—"}</TableCell>
                 <TableCell>{event.note ?? "—"}</TableCell>

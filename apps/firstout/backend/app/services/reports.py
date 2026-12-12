@@ -214,36 +214,28 @@ class ReportsService:
     ) -> ProfitLossReport:
         check_report_date_range(from_date, to_date)
 
+        balances = await self.account_crud.get_balances(from_date=from_date, as_of=to_date)
         accounts = await self.account_crud.list_all()
-        income_accounts = [
-            a for a in accounts if a.type == AccountType.INCOME and not a.is_archived
-        ]
-        expense_accounts = [
-            a for a in accounts if a.type == AccountType.EXPENSE and not a.is_archived
-        ]
 
         income_lines: list[ProfitLossLine] = []
         expense_lines: list[ProfitLossLine] = []
         total_income = Decimal(0)
         total_expenses = Decimal(0)
 
-        for account in income_accounts:
-            amount = await self._period_net(account.id, from_date, to_date, credit_minus_debit=True)
-            if amount != 0:
+        for account in accounts:
+            if account.id not in balances:
+                continue
+            balance = balances[account.id]
+            if account.type == AccountType.INCOME:
                 income_lines.append(
-                    ProfitLossLine(code=account.code, name=account.name, amount_zar=amount)
+                    ProfitLossLine(code=account.code, name=account.name, amount_zar=-balance)
                 )
-                total_income += amount
-
-        for account in expense_accounts:
-            amount = await self._period_net(
-                account.id, from_date, to_date, credit_minus_debit=False
-            )
-            if amount != 0:
+                total_income -= balance
+            elif account.type == AccountType.EXPENSE:
                 expense_lines.append(
-                    ProfitLossLine(code=account.code, name=account.name, amount_zar=amount)
+                    ProfitLossLine(code=account.code, name=account.name, amount_zar=balance)
                 )
-                total_expenses += amount
+                total_expenses += balance
 
         return ProfitLossReport(
             from_date=from_date,
@@ -256,19 +248,17 @@ class ReportsService:
         )
 
     async def balance_sheet(self, as_of: datetime.date) -> BalanceSheetReport:
+        balances = await self.account_crud.get_balances(as_of=as_of)
         accounts = await self.account_crud.list_all()
         assets: list[BalanceSheetLine] = []
         liabilities: list[BalanceSheetLine] = []
         total_assets = Decimal(0)
         total_liabilities = Decimal(0)
-        retained_earnings = Decimal(0)
 
         for account in accounts:
-            if account.is_archived:
+            if account.id not in balances:
                 continue
-            balance = await self._balance_as_of(account.id, as_of)
-            if balance == 0:
-                continue
+            balance = balances[account.id]
 
             line = BalanceSheetLine(
                 code=account.code,
@@ -283,11 +273,6 @@ class ReportsService:
             elif account.type == AccountType.LIABILITY:
                 liabilities.append(line)
                 total_liabilities += abs(balance)
-            elif account.type in (AccountType.INCOME, AccountType.EXPENSE):
-                if account.type == AccountType.INCOME:
-                    retained_earnings += balance
-                else:
-                    retained_earnings -= balance
 
         equity = total_assets - total_liabilities
         return BalanceSheetReport(
@@ -643,14 +628,15 @@ class ReportsService:
         )
 
     async def trial_balance(self, as_of: datetime.date) -> TrialBalanceReport:
-        accounts = [a for a in await self.account_crud.list_all() if not a.is_archived]
+        balances = await self.account_crud.get_balances(as_of=as_of)
+        accounts = await self.account_crud.list_all()
         lines: list[TrialBalanceLine] = []
         total_debit = Decimal(0)
         total_credit = Decimal(0)
         for account in accounts:
-            net = await self._balance_as_of(account.id, as_of)
-            if net == 0:
+            if account.id not in balances:
                 continue
+            net = balances[account.id]
             if net > 0:
                 debit = net
                 credit = Decimal(0)
@@ -740,18 +726,21 @@ class ReportsService:
 
         if account_id is None:
             bank_accounts = [
-                a for a in await self.account_crud.list_all() if a.is_bank and not a.is_archived
+                account for account in await self.account_crud.list_all() if account.is_bank
             ]
         else:
             account = await self.account_crud.get_by_id(account_id)
-            if account is None or not account.is_bank or account.is_archived:
-                raise NotFoundError("Active bank account not found")
+            if account is None or not account.is_bank:
+                raise NotFoundError("Bank account not found")
             bank_accounts = [account]
         accounts: list[CashSummaryAccount] = []
         total_in = Decimal(0)
         total_out = Decimal(0)
         for account in bank_accounts:
-            cash_in, cash_out = await self._period_debit_credit(account.id, from_date, to_date)
+            activity = await self._period_debit_credit(account.id, from_date, to_date)
+            if activity is None and account.is_archived:
+                continue
+            cash_in, cash_out = activity or (Decimal(0), Decimal(0))
             accounts.append(
                 CashSummaryAccount(
                     code=account.code,
@@ -784,11 +773,11 @@ class ReportsService:
         account_id: uuid.UUID,
         from_date: datetime.date,
         to_date: datetime.date,
-    ) -> tuple[Decimal, Decimal]:
+    ) -> Optional[tuple[Decimal, Decimal]]:
         result = await self.db.execute(
             select(
-                func.coalesce(func.sum(JournalLine.debit_zar), 0),
-                func.coalesce(func.sum(JournalLine.credit_zar), 0),
+                func.sum(JournalLine.debit_zar),
+                func.sum(JournalLine.credit_zar),
             )
             .select_from(JournalLine)
             .join(JournalEntry, JournalLine.entry_id == JournalEntry.id)
@@ -800,37 +789,10 @@ class ReportsService:
                     JournalEntry.entry_date <= to_date,
                 )
             )
+            .group_by(JournalLine.account_id)
         )
-        debits, credits = result.one()
+        activity = result.one_or_none()
+        if activity is None:
+            return None
+        debits, credits = activity
         return Decimal(debits), Decimal(credits)
-
-    async def _period_net(
-        self,
-        account_id: uuid.UUID,
-        from_date: datetime.date,
-        to_date: datetime.date,
-        *,
-        credit_minus_debit: bool,
-    ) -> Decimal:
-        debits, credits = await self._period_debit_credit(account_id, from_date, to_date)
-        if credit_minus_debit:
-            return credits - debits
-        return debits - credits
-
-    async def _balance_as_of(self, account_id: uuid.UUID, as_of: datetime.date) -> Decimal:
-        result = await self.db.execute(
-            select(
-                func.coalesce(func.sum(JournalLine.debit_zar), 0)
-                - func.coalesce(func.sum(JournalLine.credit_zar), 0),
-            )
-            .select_from(JournalLine)
-            .join(JournalEntry, JournalLine.entry_id == JournalEntry.id)
-            .where(
-                and_(
-                    JournalLine.account_id == account_id,
-                    JournalEntry.status != JournalStatus.DRAFT,
-                    JournalEntry.entry_date <= as_of,
-                )
-            )
-        )
-        return Decimal(result.scalar_one())

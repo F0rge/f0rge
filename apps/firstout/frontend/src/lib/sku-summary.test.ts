@@ -47,11 +47,11 @@ describe("Customers see", () => {
     expect(soldIn(1)).toBe("");
     expect(soldIn(2)).toBe("sold in pairs");
     expect(soldIn(6)).toBe("sold in sets of 6");
-    expect(customersSee("2450.00", 2, 2)).toBe("R 2450.00 each · sold in pairs · R 4900.00 per pair");
+    expect(customersSee("2450.00", 2, 2)).toBe("R 2 450.00 each · sold in pairs · R 4 900.00 per pair");
     expect(customersSee("100", 6, 6)).toBe("R 100.00 each · sold in sets of 6 · R 600.00 per set");
   });
   it("leads with the minimum when it is above the multiple", () => {
-    expect(customersSee("2450.00", 2, 4)).toBe("R 2450.00 each · sold in pairs · minimum 4 · from R 9800.00");
+    expect(customersSee("2450.00", 2, 4)).toBe("R 2 450.00 each · sold in pairs · minimum 4 · from R 9 800.00");
     expect(customersSee("10", 1, 3)).toBe("R 10.00 each · minimum 3 · from R 30.00");
   });
   it("says sold singly, and copes without a retail price", () => {
@@ -83,7 +83,7 @@ describe("summary lines", () => {
     const data = overview();
     expect(sectionSummary("overview", data)).toBe("Dining · Oat · W 52 × D 56 × H 80 cm");
     expect(sectionSummary("stock", data)).toBe("14 on hand · 12 available · 24 on order");
-    expect(sectionSummary("pricing", data)).toBe("Retail R 2450.00 · sold in pairs");
+    expect(sectionSummary("pricing", data)).toBe("Retail R 2 450.00 · sold in pairs");
     expect(sectionSummary("supply", data)).toBe("Nordhaus · reorder at 8, up to 24");
     expect(sectionSummary("shop", data, { shopSection: "dining" })).toBe("Shown in the shop · 3 of 4 ready");
     expect(sectionSummary("kit", data)).toBe("Not a kit");
@@ -92,7 +92,7 @@ describe("summary lines", () => {
   it("covers kits, do-not-reorder, sub-categories and kit membership", () => {
     expect(sectionSummary("overview", overview({ subcategory: "Chairs", colour_name: null }))).toBe("Dining › Chairs · W 52 × D 56 × H 80 cm");
     expect(sectionSummary("supply", overview({ do_not_reorder: true, preferred_supplier_name: null }))).toBe("No preferred supplier · do not reorder");
-    expect(sectionSummary("pricing", overview({ min_sell_qty: 4 }))).toBe("Retail R 2450.00 · sold in pairs · minimum 4");
+    expect(sectionSummary("pricing", overview({ min_sell_qty: 4 }))).toBe("Retail R 2 450.00 · sold in pairs · minimum 4");
     const kit = overview({ is_kit: true }, { is_kit: true });
     expect(sectionSummary("stock", kit)).toBe("Kit · 12 available");
     expect(sectionSummary("supply", kit)).toBe("Built from its parts, never bought in");

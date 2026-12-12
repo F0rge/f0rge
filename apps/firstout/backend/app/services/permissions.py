@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
+from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import case, select
@@ -38,6 +40,43 @@ class PermissionService:
         if slug is None or USERS_MANAGE not in await self._role_keys(slug, refresh=True):
             raise ForbiddenError("Staff management permission is required")
         return slug
+
+    async def require_delegable_permissions(
+        self, actor_role: str, keys: Iterable[str], *, edited_role: Optional[str] = None
+    ) -> None:
+        if actor_role in await self.role_crud.list_owner_slugs():
+            return
+        if edited_role == actor_role:
+            raise ForbiddenError("Only an owner can edit the role you hold")
+        if not (await self._role_keys(actor_role, refresh=True)).issuperset(keys):
+            raise ForbiddenError("You can only grant permissions you hold")
+
+    async def require_delegable_role(self, actor_role: str, target_role: str) -> None:
+        keys = await self._role_keys(target_role, refresh=True)
+        await self.require_delegable_permissions(actor_role, keys)
+
+    async def require_invitation_role(self, actor_role: str, invite_role: str) -> list[str]:
+        owner_slugs = await self.role_crud.list_owner_slugs()
+        if invite_role in owner_slugs and actor_role not in owner_slugs:
+            raise ForbiddenError("Only an owner can manage another owner's invitation")
+        keys = await self._role_keys(invite_role, refresh=True)
+        await self.require_delegable_permissions(actor_role, keys)
+        return sorted(keys)
+
+    async def invitation_approval_is_current(
+        self, inviter_id: uuid.UUID, role_slug: str, approved_keys: Optional[list[str]]
+    ) -> bool:
+        """Validate the recorded approver while the caller holds the team lock."""
+        if (
+            approved_keys is None
+            or await self.role_crud.get_by_slug(role_slug, refresh=True) is None
+        ):
+            return False
+        try:
+            actor_role = await self.require_staff_manager_role(inviter_id)
+            return await self.require_invitation_role(actor_role, role_slug) == approved_keys
+        except ForbiddenError:
+            return False
 
     async def current_member_has_any(self, user_id: uuid.UUID, keys: tuple[str, ...]) -> bool:
         slug = await self._current_member_role(user_id)

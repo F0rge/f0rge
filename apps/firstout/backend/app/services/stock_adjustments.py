@@ -237,14 +237,16 @@ class StockAdjustmentService:
             adjustment.status = StockAdjustmentStatus.CANCELLED
         return await self._to_response(await self._get_or_404(adjustment.id))
 
-    async def _get_or_404(self, adjustment_id: uuid.UUID) -> StockAdjustment:
-        adjustment = await self.crud.get_by_id(adjustment_id)
+    async def _get_or_404(
+        self, adjustment_id: uuid.UUID, *, for_update: bool = False
+    ) -> StockAdjustment:
+        adjustment = await self.crud.get_by_id(adjustment_id, for_update=for_update)
         if adjustment is None:
             raise NotFoundError("Adjustment not found")
         return adjustment
 
     async def _require_draft(self, adjustment_id: uuid.UUID) -> StockAdjustment:
-        adjustment = await self._get_or_404(adjustment_id)
+        adjustment = await self._get_or_404(adjustment_id, for_update=True)
         if adjustment.status != StockAdjustmentStatus.DRAFT:
             raise ConflictError("Adjustment is not a draft")
         return adjustment

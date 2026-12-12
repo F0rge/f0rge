@@ -1,5 +1,6 @@
 "use client";
 
+import { normalizeMoneyInput, roundDecimalToCents } from "@/lib/money";
 import { ErrorNotice } from "@/components/error-notice";
 import {
   Button,
@@ -23,9 +24,7 @@ import {
   can,
   canMutateBooks,
   createInvoice,
-  formatPriceAmount,
   formatZarAmount,
-  parsePriceInput,
   previewInvoicePrices,
   type CreateInvoiceLinePayload,
   type CustomerOption,
@@ -40,7 +39,7 @@ import { quantityRuleRefusal, type QuantityRuleRefusal } from "@/lib/sale-quanti
 import { referenceQueries, useSaleReference } from "@/lib/queries";
 import { rememberedColleague } from "@/lib/sales-staff";
 import { alignPreviewLines, anyLineBlocked, mayBePriced } from "@/lib/sale-preview";
-import { localIsoDate } from "@/lib/dates";
+import { addIsoDays, localIsoDate } from "@/lib/dates";
 
 type Loaded = {
   skus: SkuOption[];
@@ -50,12 +49,7 @@ type Loaded = {
 };
 
 /** A line for a service or item that isn't in the catalogue. */
-type FreeLine = { key: string; description: string; qty: number; unitExVat: number };
-
-function addDays(iso: string, days: number): string {
-  const [year, month, day] = iso.split("-").map(Number);
-  return localIsoDate(new Date(year, month - 1, day + days));
-}
+type FreeLine = { key: string; description: string; qty: number; unitExVat: string };
 
 export default function NewInvoicePage() {
   const { user } = useAuth();
@@ -152,7 +146,7 @@ function InvoiceForm({
     ...freeLines.map((line) => ({
       description: line.description,
       qty: line.qty,
-      unit_ex_vat: formatPriceAmount(line.unitExVat),
+      unit_ex_vat: line.unitExVat,
     })),
   ], [cart, freeLines]);
   const pricingKey = JSON.stringify({ customerId, lines, pricingAttempt });
@@ -175,7 +169,7 @@ function InvoiceForm({
   }, [customerId, lines, pricingKey]);
 
   const termsDays = selectedCustomer?.payment_terms_days ?? loaded.termsDays;
-  const dueDate = dueOverride || addDays(issueDate, termsDays);
+  const dueDate = dueOverride || addIsoDays(issueDate, termsDays);
   const dueInvalid = dueDate < issueDate;
   const colleagueChosen = !colleagues?.length || colleagues.some((item) => item.id === salesStaffId);
   const missing = [
@@ -210,7 +204,7 @@ function InvoiceForm({
 
   // Free-text lines follow the cart's lines in the request, so their prices follow in the preview.
   const freePrices = alignPreviewLines(lines.map((line) => line.sku_id ?? null), preview).slice(cart.length);
-  const total = preview ? formatZarAmount(formatPriceAmount(Number(preview.total_inc_vat))) : null;
+  const total = preview ? formatZarAmount(preview.total_inc_vat) : null;
 
   return (
     <Stack gap={6}>
@@ -266,7 +260,7 @@ function InvoiceForm({
                 <div>
                   <p className="cds--type-heading-compact-01">{line.description}</p>
                   <p className="cds--type-helper-text-01">
-                    Free-text line · {line.qty} × {formatZarAmount(formatPriceAmount(line.unitExVat))} excl. VAT
+                    Free-text line · {line.qty} × {formatZarAmount(line.unitExVat)} excl. VAT
                   </p>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
@@ -385,10 +379,11 @@ function FreeLineModal({ onAdd, onClose }: { onAdd: (line: FreeLine) => void; on
   const [description, setDescription] = useState("");
   const [qty, setQty] = useState<number | "">(1);
   const [unit, setUnit] = useState("");
-  const unitValue = parsePriceInput(unit);
+  const unitValue = roundDecimalToCents(normalizeMoneyInput(unit));
+  const unitValid = unitValue !== null && unitValue !== "0.00" && !unitValue.startsWith("-");
   const qtyValid = typeof qty === "number" && Number.isInteger(qty) && qty >= 1;
-  const unitInvalid = unit.trim() !== "" && (unitValue === null || unitValue <= 0);
-  const ok = !!description.trim() && qtyValid && unitValue !== null && unitValue > 0;
+  const unitInvalid = unit.trim() !== "" && !unitValid;
+  const ok = !!description.trim() && qtyValid && unitValid;
   return (
     <Modal
       open
@@ -431,7 +426,7 @@ function FreeLineModal({ onAdd, onClose }: { onAdd: (line: FreeLine) => void; on
           value={unit}
           onChange={(event) => setUnit(event.target.value)}
           invalid={unitInvalid}
-          invalidText="Enter an amount above zero."
+          invalidText="Enter a positive amount, for example 1 234.50."
         />
       </Stack>
     </Modal>

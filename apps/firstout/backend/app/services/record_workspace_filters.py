@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from app.schemas.record_workspace import WorkspaceDeliveryRow, WorkspaceFilter, WorkspaceQuery
 from app.schemas.sku import SkuResponse
+from app.shop_dates import shop_date
 
 # A full response, or the light row standing in for it (record_workspace_index.py).
 WorkspaceRecord = Union[BaseModel, SimpleNamespace]
@@ -94,8 +95,10 @@ def scalar(value, kind: str):
                 return False
             raise ValueError
         if kind == "date":
-            if isinstance(value, (datetime.date, datetime.datetime)):
-                return value.isoformat()[:10]
+            if isinstance(value, datetime.datetime):
+                return shop_date(value).isoformat()
+            if isinstance(value, datetime.date):
+                return value.isoformat()
             return datetime.date.fromisoformat(str(value)).isoformat()
         if isinstance(value, list):
             return " ".join(str(part) for part in value).casefold()

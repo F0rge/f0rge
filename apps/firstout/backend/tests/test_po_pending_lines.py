@@ -522,7 +522,7 @@ async def test_proforma_submit_for_approval_with_every_sku(owner_client: AsyncCl
         "supplier_id": supplier_id,
         "document_number": "PF-SUBMIT-1",
         "document_date": "2026-04-02",
-        "currency": "ZAR",
+        "currency": "USD",
         "submit_for_approval": True,
         "lines": [
             {

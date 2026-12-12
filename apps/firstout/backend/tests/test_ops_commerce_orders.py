@@ -1092,6 +1092,7 @@ async def test_paid_order_captured_in_locked_books_period_is_retryable_and_write
 
     payload, _ = await _paid_order_payload(owner_client, fixture_tag="books-locked")
     payload["company_id"] = ops_headers["X-Ops-Company-ID"]
+    payload["payment"]["captured_at"] = "2026-08-31T22:30:00Z"
     period = await _create_books_period(owner_client, "2026-09-01", "2026-09-30")
     locked = await owner_client.post(f"/api/v1/books-periods/{period['id']}/lock")
     assert locked.status_code == 200

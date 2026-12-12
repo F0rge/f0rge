@@ -1,6 +1,8 @@
 "use client";
 
-import { currentForWrite } from "@/lib/query-client";
+import { formatCurrencyAmount } from "@/lib/money";
+import { useActionConfirmation } from "@/hooks/use-action-confirmation";
+import { currentForWrite, getCurrentQueryData } from "@/lib/query-client";
 import { ErrorNotice } from "@/components/error-notice";
 import {
   landingBillColumns,
@@ -76,7 +78,7 @@ type BillForm = {
   file: File | null;
 };
 
-const emptyBill = (currency = "USD"): BillForm => ({
+const emptyBill = (currency: string): BillForm => ({
   invoice_number: "",
   amount: "",
   currency,
@@ -204,6 +206,7 @@ function PurchaseOrderDetail({ id }: { id: string }) {
   const categoryTree = useCategories("all", skuOpen);
   const materialList = useMaterials("all", skuOpen);
   const { error, setError } = usePageError(detail.error ?? supplierQuery.error, "Failed to load purchase order.");
+  const { confirm, confirmation } = useActionConfirmation();
   const [actionLoading, setActionLoading] = useState(false);
   const [landOpen, setLandOpen] = useState(false);
   const [fxToZar, setFxToZar] = useState("");
@@ -302,16 +305,15 @@ function PurchaseOrderDetail({ id }: { id: string }) {
   }
 
   async function handleReject() {
-    if (!current || !order || order.is_archive) {
-      return;
+    const latest = getCurrentQueryData<PurchaseOrder>(client, detailKey);
+    if (!latest || latest !== order || latest.is_archive || latest.status !== "pending_approval") {
+      throw new Error("The purchase order is refreshing or has changed. Close this dialog and review the order again.");
     }
     setActionLoading(true);
     setError(null);
     try {
-      const updated = await rejectPurchaseOrder(order.id);
+      const updated = await rejectPurchaseOrder(latest.id);
       setOrder(updated);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reject purchase order.");
     } finally {
       setActionLoading(false);
     }
@@ -335,9 +337,10 @@ function PurchaseOrderDetail({ id }: { id: string }) {
 
   function openLandModal() {
     if (!current || !order || order.is_archive) return;
+    const supplierCurrency = supplier?.default_currency ?? "USD";
     setFxToZar("");
-    setFactoryBill(emptyBill(supplier?.default_currency ?? "USD"));
-    setFreightBill(emptyBill("USD"));
+    setFactoryBill(emptyBill(supplierCurrency));
+    setFreightBill(emptyBill(supplierCurrency));
     setClearanceBill(emptyBill("ZAR"));
     setError(null);
     setLandOpen(true);
@@ -347,7 +350,15 @@ function PurchaseOrderDetail({ id }: { id: string }) {
     return Boolean(bill.invoice_number.trim() && bill.amount.trim() && bill.currency.trim() && bill.file);
   }
 
-  const landValid = currentForWrite(supplierQuery) && fxToZar.trim() && billValid(factoryBill) && billValid(freightBill) && billValid(clearanceBill);
+  const foreignCurrencies = new Set(
+    [factoryBill, freightBill, clearanceBill]
+      .map((bill) => bill.currency.trim().toUpperCase())
+      .filter((currency) => currency && currency !== "ZAR"),
+  );
+  const mixedForeignCurrencies = foreignCurrencies.size > 1;
+  const landValid =
+    currentForWrite(supplierQuery) && !mixedForeignCurrencies && fxToZar.trim() &&
+    billValid(factoryBill) && billValid(freightBill) && billValid(clearanceBill);
 
   async function handleLand() {
     if (!current || !order || order.is_archive || !landValid) {
@@ -591,6 +602,7 @@ function PurchaseOrderDetail({ id }: { id: string }) {
 
   return (
     <Stack gap={6}>
+      {confirmation}
       <div>
         <Button kind="ghost" size="sm" onClick={() => router.push("/purchase-orders")}>
           ← Back to purchase orders
@@ -657,7 +669,14 @@ function PurchaseOrderDetail({ id }: { id: string }) {
           <Button
             kind="danger--tertiary"
             disabled={!current || actionLoading}
-            onClick={() => void handleReject()}
+            onClick={(event) => confirm(event.currentTarget, {
+              heading: "Reject purchase order?",
+              description: `${order.po_number} will be marked Rejected and can no longer be approved.`,
+              primaryText: "Reject purchase order",
+              danger: true,
+              secondaryText: "Keep order",
+              onSubmit: handleReject,
+            })}
           >
             Reject
           </Button>
@@ -919,7 +938,7 @@ function PurchaseOrderDetail({ id }: { id: string }) {
                 <TableRow key={`${bill.kind}-${index}`}>
                   <TableCell>{bill.kind}</TableCell>
                   <TableCell>{bill.invoice_number}</TableCell>
-                  <TableCell>{bill.amount}</TableCell>
+                  <TableCell>{formatCurrencyAmount(bill.amount, bill.currency)}</TableCell>
                   <TableCell>{bill.currency}</TableCell>
                 </TableRow>
               ))}
@@ -1009,6 +1028,15 @@ function PurchaseOrderDetail({ id }: { id: string }) {
         size="lg"
       >
         <Stack gap={6}>
+          {mixedForeignCurrencies ? (
+            <InlineNotification
+              kind="error"
+              title="One exchange rate can only convert one foreign currency."
+              subtitle="Check the currencies on the bills before landing."
+              hideCloseButton
+              lowContrast
+            />
+          ) : null}
           <TextInput
             id="land-fx"
             labelText="FX to ZAR"

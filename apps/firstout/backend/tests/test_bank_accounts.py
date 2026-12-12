@@ -207,3 +207,58 @@ async def test_upload_without_account_id_defaults_to_1100(owner_client: AsyncCli
     assert body["account_code"] == "1100"
     assert body["account_name"] == "Bank"
     assert body["line_count"] == 3
+
+
+async def test_manual_match_consumes_only_the_eligible_transfer_side(
+    owner_client: AsyncClient,
+) -> None:
+    accounts = await _accounts_by_code(owner_client)
+    journal = await owner_client.post(
+        "/api/v1/journals",
+        json={
+            "entry_date": "2026-09-05",
+            "memo": "Transfer between bank accounts",
+            "status": "posted",
+            "lines": [
+                {"account_id": accounts["1100"]["id"], "credit_zar": "250.00"},
+                {"account_id": accounts["1110"]["id"], "debit_zar": "180.00"},
+                {"account_id": accounts["1110"]["id"], "debit_zar": "70.00"},
+            ],
+        },
+    )
+    assert journal.status_code == 201
+    journal_id = journal.json()["id"]
+
+    async def upload(bank_code: str, amount: str) -> str:
+        result = await owner_client.post(
+            "/api/v1/bank-imports",
+            files={
+                "file": (
+                    "transfer.csv",
+                    f"Date,Description,Amount\n2026-09-05,Transfer,{amount}",
+                    "text/csv",
+                )
+            },
+            data={"account_id": accounts[bank_code]["id"]},
+        )
+        assert result.status_code == 201
+        bank_import = result.json()
+        return f"/api/v1/bank-imports/{bank_import['id']}/lines/{bank_import['lines'][0]['id']}"
+
+    match = {"journal_id": journal_id}
+    wrong_sign = await upload("1100", "250.00")
+    wrong_amount = await upload("1110", "180.00")
+    for path in (wrong_sign, wrong_amount):
+        assert (await owner_client.get(f"{path}/match-candidates")).json()["journals"] == []
+        assert (await owner_client.post(f"{path}/match", json=match)).status_code == 400
+
+    debit_side = await upload("1100", "-250.00")
+    other_side = await upload("1110", "250.00")
+    duplicate = await upload("1100", "-250.00")
+    assert (await owner_client.post(f"{debit_side}/match", json=match)).status_code == 200
+    assert (await owner_client.get(f"{duplicate}/match-candidates")).json()["journals"] == []
+    assert (await owner_client.post(f"{duplicate}/match", json=match)).status_code == 400
+    assert (await owner_client.get(f"{other_side}/match-candidates")).json()["journals"][0][
+        "id"
+    ] == journal_id
+    assert (await owner_client.post(f"{other_side}/match", json=match)).status_code == 200

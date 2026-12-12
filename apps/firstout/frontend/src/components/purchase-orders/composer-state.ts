@@ -4,6 +4,7 @@ import type {
   Sku,
   Supplier,
 } from "@/lib/api";
+import { formatCurrencyAmount } from "@/lib/money";
 import type { SupplierCodeLine } from "@/lib/po-supplier-code";
 
 export type OrderLine = SupplierCodeLine & {
@@ -66,7 +67,7 @@ export function prefilledOrderDraft(
 export function isPositiveDecimal(value: string): boolean {
   return /^\d+(?:\.\d+)?$/.test(value.trim()) && /[1-9]/.test(value);
 }
-function factoryPrecisionError(value: string): string | undefined {
+export function factoryPrecisionError(value: string): string | undefined {
   const [whole, fraction = ""] = value.trim().split(".");
   if (fraction.length > 4)
     return "Use at most 4 decimal places for a factory amount.";
@@ -213,7 +214,5 @@ export function formatFactoryAmount(
 ): string {
   if (value === null) return "—";
   if (!currency) return "Currency unavailable";
-  const [whole, fraction = ""] = value.split(".");
-  const decimals = fraction.replace(/0+$/, "").padEnd(2, "0");
-  return `${currency === "ZAR" ? "R" : currency} ${whole.replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0")}.${decimals}`;
+  return formatCurrencyAmount(value, currency);
 }

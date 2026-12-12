@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import datetime
 import uuid
 from decimal import Decimal
 from typing import Literal, Optional
@@ -9,6 +8,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.crud.customer import CustomerCRUD, CustomerInvoiceAgg, CustomerLaybyAgg
 from app.crud.price_list import PriceListCRUD
 from app.exceptions import ForbiddenError
@@ -266,7 +266,7 @@ class CustomersCrmService:
         if not customers:
             return []
 
-        today = datetime.date.today()
+        today = shop_today()
         customer_ids = [customer.id for customer in customers]
         invoice_aggs = await self.crud.invoice_aggregates_for_customers(customer_ids, today)
         layby_aggs = await self.crud.layby_aggregates_for_customers(customer_ids)

@@ -37,6 +37,7 @@ export function StaffInvitationComposer({
   // A pending approval with uncertain Clerk delivery is retriable using the
   // original role, even when it already reserved the final place.
   const retry = matchingInvite?.delivery_confirmed === false && matchingInvite.role === role;
+  const reissue = !matchingInvite && !!staffInvitationFor(invitations ?? [], email, "revoked");
   const duplicate = matchingInvite && !retry
     ? matchingInvite.delivery_confirmed === false
       ? "Choose the role on the pending invitation to retry delivery."
@@ -45,6 +46,7 @@ export function StaffInvitationComposer({
   const emailError = emailTouched && email && !validEmail ? "Enter a full email address." : duplicate;
   useAdminDraftNavigation(Boolean(email || role), busy, "Discard this unfinished invitation?");
   const full = capacity !== null && availableStaffPlaces(capacity) === 0;
+  const capacityBlocked = full && !retry && !reissue;
   const ready = capacity !== null && invitations !== null && roles.length > 0;
 
   useEffect(() => {
@@ -53,7 +55,7 @@ export function StaffInvitationComposer({
 
   async function invite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current || !ready || (full && !retry) || !validEmail || !selected || duplicate) return;
+    if (inFlight.current || !ready || capacityBlocked || !validEmail || !selected || duplicate) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -75,7 +77,7 @@ export function StaffInvitationComposer({
           <h2 className={styles.heading} id={headingId}><UserFollow size={20} aria-hidden="true" /> Invite a team member</h2>
           {error && <InlineNotification lowContrast kind="error" title="Could not send invitation" subtitle={error} hideCloseButton />}
           {!ready && <p className={styles.message} role="status">Invitation details must load before you can send.</p>}
-          {full && !retry && (
+          {capacityBlocked && (
             <InlineNotification lowContrast kind="info" title="All staff places are allocated"
               subtitle="Clerk memberships and pending invitations reserve places. Revoking a pending invitation can free a place." hideCloseButton />
           )}
@@ -122,8 +124,8 @@ export function StaffInvitationComposer({
               <div className={styles.actions}>
                 <Button size="md" kind="tertiary" disabled={busy} onClick={onCancel}>Cancel</Button>
                 <Button size="md" type="submit" renderIcon={Email}
-                  disabled={!ready || (full && !retry) || busy || !validEmail || !selected || !!duplicate}>
-                  {busy ? "Sending…" : retry ? "Retry invitation" : "Send invitation"}
+                  disabled={!ready || capacityBlocked || busy || !validEmail || !selected || !!duplicate}>
+                  {busy ? "Sending…" : retry ? "Retry invitation" : reissue ? "Reissue invitation" : "Send invitation"}
                 </Button>
               </div>
             </form>

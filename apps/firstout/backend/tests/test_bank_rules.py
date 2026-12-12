@@ -96,6 +96,23 @@ async def test_recode_journal_matched_line_to_other_expense(owner_client: AsyncC
     assert applied.status_code == 200
     journal_id = applied.json()["matched_journal_id"]
 
+    # A rejected target leaves the original posting available for a valid recode.
+    archived = await owner_client.post(
+        "/api/v1/accounts", json={"code": "9930", "name": "Former expense", "type": "expense"}
+    )
+    assert archived.status_code == 201
+    archived_id = archived.json()["id"]
+    assert (
+        await owner_client.patch(f"/api/v1/accounts/{archived_id}", json={"is_archived": True})
+    ).status_code == 200
+    rejected = await owner_client.post(
+        f"/api/v1/bank-imports/{body['id']}/lines/{line_id}/recode",
+        json={"account_id": archived_id},
+    )
+    assert rejected.status_code == 409
+    unchanged = await owner_client.get(f"/api/v1/journals/{journal_id}")
+    assert {line["account_code"] for line in unchanged.json()["lines"]} == {"1100", "5000"}
+
     recode = await owner_client.post(
         f"/api/v1/bank-imports/{body['id']}/lines/{line_id}/recode",
         json={"account_id": accounts["5010"]["id"]},
@@ -109,6 +126,50 @@ async def test_recode_journal_matched_line_to_other_expense(owner_client: AsyncC
     assert by_code["5010"]["debit_zar"] == "450.00"
     assert by_code["1100"]["credit_zar"] == "450.00"
     assert "5000" not in by_code
+
+
+async def test_recode_reloads_current_source_before_checking_postability(
+    owner_client: AsyncClient,
+    async_db,
+) -> None:
+    from uuid import UUID
+
+    from sqlalchemy import update
+
+    from app.crud.journal import JournalCRUD
+    from app.models.journal import JournalLine
+    from tests.test_ledger_archiving import _account, _archive
+
+    accounts = await _accounts_by_code(owner_client)
+    rule = await _create_telephone_rule(owner_client, accounts)
+    statement = await owner_client.post(
+        "/api/v1/bank-imports",
+        files={"file": ("tel.csv", TELEPHONE_CSV.encode(), "text/csv")},
+    )
+    assert statement.status_code == 201
+    body = statement.json()
+    endpoint = f"/api/v1/bank-imports/{body['id']}/lines/{body['lines'][0]['id']}"
+    posted = await owner_client.post(f"{endpoint}/apply-rule", json={"rule_id": rule["id"]})
+    assert posted.status_code == 200
+    current = await _account(owner_client, "9931", "expense")
+    assert (await _archive(owner_client, current)).status_code == 200
+
+    journal = await JournalCRUD(async_db).get_entry_by_id(UUID(posted.json()["matched_journal_id"]))
+    assert journal is not None
+    cached = next(line for line in journal.lines if str(line.account_id) == accounts["5000"]["id"])
+    # Model an earlier recode becoming visible after this request loaded its identity map.
+    await async_db.execute(
+        update(JournalLine)
+        .where(JournalLine.id == cached.id)
+        .values(account_id=UUID(current["id"]))
+        .execution_options(synchronize_session=False)
+    )
+    assert str(cached.account_id) == accounts["5000"]["id"]
+    response = await owner_client.post(
+        f"{endpoint}/recode", json={"account_id": accounts["5010"]["id"]}
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Account 9931 is archived"
 
 
 async def test_recode_refuses_a_journal_in_a_locked_books_period(owner_client: AsyncClient) -> None:

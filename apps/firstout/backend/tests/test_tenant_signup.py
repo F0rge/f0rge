@@ -52,6 +52,7 @@ def provider(subject="user_new", email="new-business-owner@example.com"):
         ensure_organisation=AsyncMock(return_value="org_new_business"),
         memberships_for_user=AsyncMock(return_value=[]),
         members=AsyncMock(return_value=[]),
+        invitations=AsyncMock(return_value=[]),
         invite=AsyncMock(return_value={"id": "orginv_new"}),
         revoke_invitation=AsyncMock(),
     )

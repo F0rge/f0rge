@@ -23,6 +23,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.tax_invoice import KitComponentWithdrawal
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
@@ -161,6 +162,10 @@ class SalesOrderLine(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
         nullable=True,
     )
     hold_unit_cost_zar: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
+    # The kit stock withdrawn for this order, independent of later BOM changes.
+    kit_hold: Mapped[Optional[list[KitComponentWithdrawal]]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
 
     sales_order: Mapped[SalesOrder] = relationship(back_populates="lines")
     sku: Mapped["Sku"] = relationship()

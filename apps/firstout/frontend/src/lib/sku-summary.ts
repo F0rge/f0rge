@@ -1,5 +1,7 @@
 /** Plain-language lines the SKU panel, full view and search preview show. Pure, so they are tested. */
 
+import { formatZarCents } from "./money";
+import { formatDate } from "./dates";
 import type { components } from "./generated/api-schema";
 
 type Schema = components["schemas"];
@@ -17,10 +19,6 @@ export const SKU_SECTION_NAMES: Record<SkuSectionId, string> = {
   kit: "Kit",
   activity: "Activity",
 };
-
-export function formatRand(value: number): string {
-  return `R ${value.toFixed(2)}`;
-}
 
 function amount(value: string | null | undefined): number | null {
   if (value === null || value === undefined || value === "") return null;
@@ -41,19 +39,19 @@ export function soldIn(multiple: number): string {
 
 /**
  * What a customer reads about price and batch, as in the shop:
- * "R 2450.00 each · sold in pairs · R 4900.00 per pair", "… · minimum 4 · from R 9800.00", "… · sold singly".
+ * "R 2 450.00 each · sold in pairs · R 4 900.00 per pair", "… · minimum 4 · from R 9 800.00", "… · sold singly".
  */
 export function customersSee(retailIncVat: string | null | undefined, multiple: number, minimum: number): string {
   const step = Math.max(1, Math.floor(multiple) || 1);
   const least = Math.max(step, Math.floor(minimum) || step);
   const price = amount(retailIncVat);
-  const parts: string[] = [price === null ? "No retail price" : `${formatRand(price)} each`];
+  const parts: string[] = [price === null ? "No retail price" : `${formatZarCents(retailIncVat)} each`];
   if (step > 1) parts.push(soldIn(step));
   if (least > step) {
     parts.push(`minimum ${least}`);
-    if (price !== null) parts.push(`from ${formatRand(price * least)}`);
+    if (price !== null) parts.push(`from ${formatZarCents(price * least)}`);
   } else if (step > 1) {
-    if (price !== null) parts.push(`${formatRand(price * step)} per ${step === 2 ? "pair" : "set"}`);
+    if (price !== null) parts.push(`${formatZarCents(price * step)} per ${step === 2 ? "pair" : "set"}`);
   } else parts.push("sold singly");
   return parts.join(" · ");
 }
@@ -107,13 +105,8 @@ export function shopReadiness(sku: Sku, shopSection: string | null | undefined):
 export function nextArrivalText(arrival: Overview["stock"]["next_arrival"]): string {
   if (!arrival) return "Nothing on order";
   const status = { open: "open", on_water: "on the water", landed: "landed" }[arrival.status];
-  const when = arrival.expected_on ? `, expected ${formatDay(arrival.expected_on)}` : "";
+  const when = arrival.expected_on ? `, expected ${formatDate(arrival.expected_on)}` : "";
   return `${arrival.po_number} (${status}), ${formatCount(arrival.qty)}${when}`;
-}
-
-export function formatDay(iso: string): string {
-  const date = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: "numeric" });
 }
 
 /** The one-line summary a collapsed panel group shows. */
@@ -129,7 +122,7 @@ export function sectionSummary(id: SkuSectionId, overview: Overview, extra: { sh
     case "pricing": {
       const retail = amount(sku.retail_inc_vat);
       return [
-        retail === null ? "No retail price" : `Retail ${formatRand(retail)}`,
+        retail === null ? "No retail price" : `Retail ${formatZarCents(sku.retail_inc_vat)}`,
         soldIn(sku.sell_multiple),
         sku.min_sell_qty > sku.sell_multiple ? `minimum ${sku.min_sell_qty}` : "",
       ].filter(Boolean).join(" · ");
@@ -155,7 +148,7 @@ export function sectionSummary(id: SkuSectionId, overview: Overview, extra: { sh
         : "Not a kit";
     case "activity": {
       const last = overview.activity[0];
-      return last ? `Last: ${formatDay(last.created_at)}, ${last.source_label.toLowerCase()}` : "No activity recorded";
+      return last ? `Last: ${formatDate(last.created_at)}, ${last.source_label.toLowerCase()}` : "No activity recorded";
     }
   }
 }

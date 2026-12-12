@@ -1318,7 +1318,7 @@ export function getStocktake(id: string): Promise<Stocktake> {
 export function patchStocktakeLine(
   stocktakeId: string,
   lineId: string,
-  payload: { counted_qty: number },
+  payload: Schema["StocktakeLineCountUpdate"],
 ): Promise<StocktakeLine> {
   return apiFetch<StocktakeLine>(`/stocktakes/${stocktakeId}/lines/${lineId}`, {
     method: "PATCH",
@@ -1938,6 +1938,8 @@ export type BankLineAllocation = Schema["BankLineAllocationResponse"];
 
 export type BankImportLine = Schema["BankImportLineResponse"];
 
+export type BankMatchCandidates = Schema["BankMatchCandidates"];
+
 export type AutoMatchPreviewItem = Schema["AutoMatchPreviewItem"];
 
 export type BankRule = Schema["BankRuleResponse"];
@@ -1990,6 +1992,17 @@ export function listUnmatchedLines(accountId?: string): Promise<BankImportLine[]
   }
   const qs = params.toString();
   return apiFetch<BankImportLine[]>(`/bank-imports/unmatched-lines${qs ? `?${qs}` : ""}`);
+}
+
+export function listBankMatchCandidates(
+  importId: string,
+  lineId: string,
+  signal: AbortSignal,
+): Promise<BankMatchCandidates> {
+  return apiFetch<BankMatchCandidates>(
+    `/bank-imports/${importId}/lines/${lineId}/match-candidates`,
+    { signal },
+  );
 }
 
 export function uploadBankImport(file: File, accountId?: string): Promise<BankImport> {
@@ -2049,13 +2062,16 @@ export function previewAutoMatch(accountId?: string): Promise<{ matches: AutoMat
   return apiFetch(`/bank-imports/auto-match/preview${qs ? `?${qs}` : ""}`, { method: "POST" });
 }
 
-export function confirmAutoMatch(lineIds: string[]): Promise<{
-  applied: AutoMatchPreviewItem[];
-  skipped: string[];
-}> {
+export function confirmAutoMatch(matches: AutoMatchPreviewItem[]): Promise<Schema["AutoMatchConfirmResult"]> {
+  const payload: Schema["AutoMatchConfirmRequest"] = {
+    line_ids: matches.map((item) => item.line_id),
+    expected_targets: Object.fromEntries(matches.map(({ line_id, kind, document_id }) =>
+      [line_id, { kind, document_id }],
+    )),
+  };
   return apiFetch("/bank-imports/auto-match/confirm", {
     method: "POST",
-    body: JSON.stringify({ line_ids: lineIds }),
+    body: JSON.stringify(payload),
   });
 }
 
@@ -2110,8 +2126,7 @@ export function recodeLine(
 }
 
 function reportMonthStartIso(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+  return `${localIsoDate().slice(0, 7)}-01`;
 }
 
 function requireIsoDate(value: string, fallback: string): string {
@@ -3078,10 +3093,10 @@ export type CreateCustomerPayload = {
 
 export type UpdateCustomerPayload = {
   name?: string;
-  email?: string;
-  phone?: string;
-  vat_number?: string;
-  billing_address?: string;
+  email?: string | null;
+  phone?: string | null;
+  vat_number?: string | null;
+  billing_address?: string | null;
   customer_type?: CustomerType;
   price_classification?: PriceClassification;
   price_tier?: string;
@@ -3162,18 +3177,28 @@ export function getCustomer(id: string): Promise<CustomerCrm> {
 
 /** POST /customers ignores the credit fields (CustomerCrmCreate has none); only PATCH applies them. */
 function buildCustomerPayload(
-  payload: CreateCustomerPayload | UpdateCustomerPayload,
-  clearEditedText = false,
+  payload: UpdateCustomerPayload,
+  method: "POST" | "PATCH",
 ): Schema["CustomerCrmUpdate"] {
   const body: Schema["CustomerCrmUpdate"] = {};
   if ("name" in payload && payload.name !== undefined) {
     body.name = payload.name.trim();
   }
-  for (const key of ["email", "phone", "vat_number", "billing_address", "on_hold_reason"] as const) {
-    if (payload[key] === undefined) continue;
-    const value = payload[key]?.trim();
-    if (value) body[key] = value;
-    else if (clearEditedText) body[key] = null;
+  for (const field of [
+    "email",
+    "phone",
+    "vat_number",
+    "billing_address",
+    "credit_limit",
+    "on_hold_reason",
+  ] as const) {
+    const value = payload[field];
+    if (value !== undefined) {
+      const trimmed = value?.trim();
+      if (trimmed || method === "PATCH") {
+        body[field] = trimmed || null;
+      }
+    }
   }
   if (payload.customer_type) {
     body.customer_type = payload.customer_type;
@@ -3184,10 +3209,6 @@ function buildCustomerPayload(
   const tier = payload.price_tier?.trim();
   if (tier) {
     body.price_tier = tier;
-  }
-  if (payload.credit_limit !== undefined) {
-    const limit = payload.credit_limit?.trim();
-    body.credit_limit = limit || null;
   }
   if (payload.on_hold !== undefined) {
     body.on_hold = payload.on_hold;
@@ -3205,7 +3226,7 @@ function buildCustomerPayload(
 export function createCustomer(payload: CreateCustomerPayload): Promise<CustomerCrm> {
   return apiFetch<CustomerCrm>("/customers", {
     method: "POST",
-    body: JSON.stringify(buildCustomerPayload(payload)),
+    body: JSON.stringify(buildCustomerPayload(payload, "POST")),
   });
 }
 
@@ -3215,7 +3236,7 @@ export function updateCustomer(
 ): Promise<CustomerCrm> {
   return apiFetch<CustomerCrm>(`/customers/${id}`, {
     method: "PATCH",
-    body: JSON.stringify(buildCustomerPayload(payload, true)),
+    body: JSON.stringify(buildCustomerPayload(payload, "PATCH")),
   });
 }
 
@@ -3336,6 +3357,7 @@ export function isInvoiceFullyPaid(invoice: InvoiceListItem): boolean {
 }
 
 export type ReorderRow = Schema["ReorderItemResponse"];
+export type ReorderFactoryUnitAmount = Schema["ReorderFactoryUnitAmount"];
 
 export type CreateReorderDraftPoResponse = Omit<Schema["ReorderDraftPoResponse"], "purchase_orders"> & {
   purchase_orders: PurchaseOrderListItem[];
@@ -3345,10 +3367,13 @@ export function listReorder(): Promise<ReorderRow[]> {
   return apiFetch<ReorderRow[]>("/reorder");
 }
 
-export function createReorderDraftPo(skuIds: string[]): Promise<CreateReorderDraftPoResponse> {
+export function createReorderDraftPo(
+  skuIds: string[],
+  factoryUnitAmounts: Record<string, ReorderFactoryUnitAmount>,
+): Promise<CreateReorderDraftPoResponse> {
   return apiFetch<CreateReorderDraftPoResponse>("/reorder/draft-po", {
     method: "POST",
-    body: JSON.stringify({ sku_ids: skuIds }),
+    body: JSON.stringify({ sku_ids: skuIds, factory_unit_amounts: factoryUnitAmounts }),
   });
 }
 

@@ -13,6 +13,7 @@ from fastapi.responses import Response
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.crud.location import LocationCRUD
 from app.crud.proforma import ProformaCRUD
 from app.crud.purchase_order import PurchaseOrderCRUD, SkuStockCRUD
@@ -61,7 +62,7 @@ from app.services.packing_sheet import (
 )
 from app.services.purchase_order_pdf import PurchaseOrderPdfLine, build_purchase_order_pdf
 from app.services.settings import SettingsService
-from app.services.suppliers import SupplierService
+from app.services.suppliers import SupplierService, require_proforma_currency
 from app.permissions import USERS_MANAGE
 from app.services.permissions import PermissionService
 from app.services.sku_archive import SkuArchiveService
@@ -150,6 +151,7 @@ class PurchaseOrderService:
                 )
             if proforma.supplier_id != data.supplier_id:
                 raise ValidationError("Proforma must belong to the same supplier")
+            require_proforma_currency(proforma.currency, supplier.default_currency)
 
         await self._validate_line_writes(data.lines)
         resolved_codes = [
@@ -351,6 +353,10 @@ class PurchaseOrderService:
         freight_cur = SupplierService.normalize_currency(freight_currency)
         clearance_cur = SupplierService.normalize_currency(clearance_currency)
 
+        foreign_currencies = {factory_cur, freight_cur, clearance_cur} - {"ZAR"}
+        if len(foreign_currencies) > 1:
+            raise ValidationError("One exchange rate can only convert one foreign currency.")
+
         factory_zar = convert_bill_to_zar(factory_amount, factory_cur, fx_to_zar)
         freight_zar = convert_bill_to_zar(freight_amount, freight_cur, fx_to_zar)
         clearance_zar = convert_bill_to_zar(clearance_amount, clearance_cur, fx_to_zar)
@@ -515,9 +521,9 @@ class PurchaseOrderService:
         )
 
     async def receive(self, data: ReceiveRequest, user_id: uuid.UUID) -> PurchaseOrderResponse:
-        await assert_date_postable(self.db, datetime.date.today())
+        await assert_date_postable(self.db, shop_today())
         await StocktakeService(self.db).assert_location_unlocked(data.location_id)
-        po = await self._get_po_or_404(data.purchase_order_id)
+        po = await self._get_po_or_404(data.purchase_order_id, for_update=True)
         assert_operational_document(po)
         _require_complete_lines(po, "this step")
 
@@ -643,8 +649,8 @@ class PurchaseOrderService:
             self.db.expire(current, ["lines"])
         return await self._get_po_or_404(po_id)
 
-    async def _get_po_or_404(self, po_id: uuid.UUID) -> PurchaseOrder:
-        po = await self.crud.get_by_id(po_id)
+    async def _get_po_or_404(self, po_id: uuid.UUID, *, for_update: bool = False) -> PurchaseOrder:
+        po = await self.crud.get_by_id(po_id, for_update=for_update)
         if po is None:
             raise NotFoundError("Purchase order not found")
         return po

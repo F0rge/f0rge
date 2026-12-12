@@ -11,6 +11,7 @@ from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.crud.bill import BillCRUD
 from app.crud.supplier import SupplierCRUD
 from app.services.party_archive import require_active_supplier
@@ -86,7 +87,7 @@ class BillService:
         return self._to_response(await self._load(bill_id))
 
     async def summary(self) -> BillSummary:
-        today = datetime.date.today()
+        today = shop_today()
         soon = today + datetime.timedelta(days=DUE_SOON_DAYS)
         rows = [
             self._to_list_item(bill)
@@ -403,7 +404,7 @@ class BillService:
             balance_foreign=bill.amount_foreign - bill.amount_paid_foreign,
             payment_status="unknown" if bill.is_archive else bill.payment_status.value,
             approval_status=bill.approval_status.value,
-            status=bill_status(bill, datetime.date.today()),
+            status=bill_status(bill, shop_today()),
             is_archived=bill.archived_at is not None,
             archived_at=bill.archived_at,
             notes=bill.notes,

@@ -13,6 +13,7 @@ from app.models.customer import Customer
 from app.models.layby import Layby, LaybyLine, LaybyStatus
 from app.models.sales_order import SalesOrder, SalesOrderLine, SalesOrderStatus
 from app.models.sku import Sku
+from app.shop_dates import shop_date
 from app.models.stock_reservation import StockReservation
 from app.models.team import Team
 from app.models.user import User
@@ -162,7 +163,7 @@ async def test_overview_stock_kits_prices_and_activity(owner_client: AsyncClient
         "open",
         3,
     )
-    ordered = datetime.datetime.fromisoformat(po.json()["ordered_at"]).date()
+    ordered = shop_date(datetime.datetime.fromisoformat(po.json()["ordered_at"]))
     assert arrival["expected_on"] == (ordered + datetime.timedelta(days=30)).isoformat()
     assert arrival["expected_on_basis"] == "planned_lead_time"
     assert stock["unit_cost_zar"] is not None

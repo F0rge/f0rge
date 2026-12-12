@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import datetime
 import uuid
 from decimal import Decimal
 from typing import Optional
@@ -8,6 +7,7 @@ from typing import Optional
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shop_dates import shop_today
 from app.crud.credit_note import CreditNoteCRUD
 from app.crud.sku import SkuCRUD
 from app.crud.tax_invoice import TaxInvoiceCRUD
@@ -191,7 +191,7 @@ class CreditNoteService:
             credit_note_number=credit_note_number,
             invoice_id=invoice.id,
             reason=reason,
-            issue_date=datetime.date.today(),
+            issue_date=shop_today(),
             subtotal_ex_vat=subtotal_ex_vat,
             vat_amount=vat_amount,
             total_inc_vat=total_inc_vat,

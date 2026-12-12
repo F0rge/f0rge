@@ -1,7 +1,8 @@
+import { formatDate } from "@/lib/dates";
 import { Tag } from "@carbon/react";
 
 import { type CustomerCrm } from "@/lib/api";
-import { formatIsoDate, laybyActiveBadgeLabel, overdueBadgeLabel } from "@/lib/customer-crm";
+import { laybyActiveBadgeLabel, overdueBadgeLabel } from "@/lib/customer-crm";
 
 export function CustomerCrmBadges({ customer }: { customer: CustomerCrm }) {
   return (
@@ -22,7 +23,7 @@ export function CustomerCrmBadges({ customer }: { customer: CustomerCrm }) {
         </Tag>
       ) : null}
       <Tag type="gray" size="sm">
-        Last purchase {formatIsoDate(customer.last_purchase_date)}
+        Last purchase {formatDate(customer.last_purchase_date)}
       </Tag>
     </div>
   );
