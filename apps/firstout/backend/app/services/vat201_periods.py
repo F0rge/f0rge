@@ -56,6 +56,7 @@ class Vat201PeriodService:
         self, data: Vat201PeriodCreate, user_id: uuid.UUID
     ) -> Vat201PeriodDetailResponse:
         self._validate_range(data.period_from, data.period_to)
+        await self.crud.serialize_changes()
         existing = await self.crud.find_overlapping(data.period_from, data.period_to)
         if existing is not None:
             raise ConflictError("VAT201 period overlaps an existing period")
@@ -79,6 +80,7 @@ class Vat201PeriodService:
     async def lock(
         self, period_id: uuid.UUID, user_id: uuid.UUID, body: Vat201PeriodLock
     ) -> Vat201PeriodDetailResponse:
+        await self.crud.serialize_changes()
         period = await self._get_or_404(period_id)
         if period.status == Vat201PeriodStatus.LOCKED:
             raise ConflictError("VAT201 period is already locked")
@@ -120,6 +122,7 @@ class Vat201PeriodService:
         reason = data.reason.strip()
         if not reason:
             raise ValidationError("reason is required")
+        await self.crud.serialize_changes()
         period = await self._get_or_404(period_id)
         if period.status != Vat201PeriodStatus.LOCKED:
             raise ConflictError("VAT201 period is not locked")

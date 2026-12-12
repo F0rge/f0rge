@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from app.models.vat201_period import Vat201PeriodEventAction
 from app.schemas.account import AccountOption
-from app.schemas.bank_import import ProfitLossLine
+from app.schemas.bank_import import ProfitLossLine, VatDocument
 
 
 class LedgerAccount(AccountOption):
@@ -59,16 +59,6 @@ class PreLockSummary(BaseModel):
     late_count: int
     late_journals: list[uuid.UUID]
     banks: list[ReconciliationProgress]
-
-
-class VatDocument(BaseModel):
-    id: uuid.UUID
-    number: str
-    credit: bool
-    party: str
-    date: datetime.date
-    amount_ex: Decimal
-    vat: Decimal
 
 
 class VatHistoryItem(BaseModel):

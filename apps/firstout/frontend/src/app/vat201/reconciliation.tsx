@@ -55,6 +55,12 @@ export function Reconciliation({ draft, href }: { draft: Vat201Draft; href: stri
           <span>Less settlements with SARS</span>
           <span>{money(settlements)}</span>
         </div>
+        {Number(control.timing) !== 0 && (
+          <div className="book-between">
+            <span>VAT posted and reported in different periods</span>
+            <span>{money(control.timing)}</span>
+          </div>
+        )}
         {Number(sales_difference) !== 0 && (
           <div className="book-between">
             <span>Sales VAT on 2200 less worksheet output</span>

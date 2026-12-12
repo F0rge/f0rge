@@ -4604,7 +4604,7 @@ export interface paths {
         };
         /**
          * Vat Period Sources
-         * @description Live invoice and credit note detail, and recorded VAT period events.
+         * @description Documents behind the VAT worksheet and recorded VAT period events.
          */
         get: operations["vat_period_sources_api_v1_reports_vat_sources__period_id__get"];
         put?: never;
@@ -4627,6 +4627,26 @@ export interface paths {
         put?: never;
         /** Create Period */
         post: operations["create_period_api_v1_vat201_periods_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vat201/periods/late-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Vat Late Items
+         * @description List unfiled invoices and credit notes dated in locked VAT periods.
+         */
+        get: operations["vat_late_items_api_v1_vat201_periods_late_items_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8569,6 +8589,46 @@ export interface components {
             amount: string;
             /** Currency */
             currency: string;
+        };
+        /** LateVatDocument */
+        LateVatDocument: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string;
+            /** Credit */
+            credit: boolean;
+            /** Party */
+            party: string;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Amount Ex */
+            amount_ex: string;
+            /** Vat */
+            vat: string;
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            /**
+             * Source From
+             * Format: date
+             */
+            source_from: string;
+            /**
+             * Source To
+             * Format: date
+             */
+            source_to: string;
+            /** Target Id */
+            target_id: string | null;
         };
         /** LaybyCreate */
         LaybyCreate: {
@@ -14235,6 +14295,10 @@ export interface components {
              * @default Reconcile these totals before completing your return in SARS eFiling.
              */
             disclaimer: string;
+            /** Document Ids */
+            document_ids: string[] | null;
+            /** Late Items */
+            late_items: components["schemas"]["LateVatDocument"][];
             control: components["schemas"]["VatControl"] | null;
         };
         /** Vat201PeriodCreate */
@@ -14356,6 +14420,11 @@ export interface components {
             settlements: string;
             /** Sales Difference */
             sales_difference: string;
+            /**
+             * Timing
+             * @default 0.00
+             */
+            timing: string;
             /** Purchases */
             purchases: components["schemas"]["VatControlEntry"][];
             /** Other */
@@ -25750,6 +25819,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Vat201PeriodDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    vat_late_items_api_v1_vat201_periods_late_items_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LateVatDocument"][];
                 };
             };
             /** @description Validation Error */

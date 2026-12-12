@@ -241,6 +241,23 @@ class BalanceSheetReport(BaseModel):
 VAT201_WORKSHEET_GUIDANCE = "Reconcile these totals before completing your return in SARS eFiling."
 
 
+class VatDocument(BaseModel):
+    id: uuid.UUID
+    number: str
+    credit: bool
+    party: str
+    date: datetime.date
+    amount_ex: Decimal
+    vat: Decimal
+
+
+class LateVatDocument(VatDocument):
+    source_id: uuid.UUID
+    source_from: datetime.date
+    source_to: datetime.date
+    target_id: Optional[uuid.UUID]
+
+
 class VatControlEntry(BaseModel):
     id: uuid.UUID
     number: Optional[str]
@@ -255,6 +272,7 @@ class VatControl(BaseModel):
     difference: Decimal
     settlements: Decimal
     sales_difference: Decimal
+    timing: Decimal = Decimal("0.00")
     purchases: list[VatControlEntry]
     other: list[VatControlEntry]
     other_total: Decimal
@@ -275,4 +293,6 @@ class Vat201Draft(BaseModel):
     invoice_count: int
     credit_note_count: int
     disclaimer: str = VAT201_WORKSHEET_GUIDANCE
+    document_ids: Optional[list[uuid.UUID]] = None
+    late_items: list[LateVatDocument] = Field(default_factory=list)
     control: Optional[VatControl] = None  # Older locks stored totals only.

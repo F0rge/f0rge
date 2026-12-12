@@ -14,10 +14,8 @@ from sqlalchemy.orm import selectinload
 from app.crud.account import AccountCRUD
 from app.crud.purchase_order import PurchaseOrderCRUD
 from app.crud.team_settings import TeamSettingsCRUD
-from app.crud.user import TeamCRUD
 from app.models.account import Account, AccountType
 from app.models.bill import Bill, BillApprovalStatus
-from app.models.credit_note import CreditNote
 from app.models.customer import Customer
 from app.models.inventory import LocationStock
 from app.models.journal import JournalEntry, JournalLine, JournalStatus
@@ -25,6 +23,7 @@ from app.models.location import Location
 from app.models.sku import Sku
 from app.models.supplier import Supplier
 from app.models.tax_invoice import InvoiceLine, TaxInvoice
+from app.models.team_settings import DEFAULT_LEGAL_NAME, DEFAULT_VAT_NUMBER
 from app.schemas.bank_import import (
     AgedBucket,
     AgedLine,
@@ -67,8 +66,10 @@ from app.services.abc import (
     resolve_report_date_range,
 )
 from app.services.journals import journals_visible_to
-from app.services.vat201_control import reconcile_vat
 from app.services.lead_times import build_sku_lead_times, build_supplier_lead_times
+from app.services.vat201_control import reconcile_vat
+from app.services.vat201_sales import worksheet_sales
+from f0rge_db.organisation import tenant_id_ctx
 
 AGED_STOCK_BUCKET_SPECS: tuple[tuple[str, str], ...] = (
     ("0-90", "0–90 days"),
@@ -311,72 +312,30 @@ class ReportsService:
     ) -> Vat201Draft:
         check_report_date_range(period_from, period_to)
 
-        invoice_result = await self.db.execute(
-            select(func.coalesce(func.sum(TaxInvoice.subtotal_ex_vat), 0), func.count()).where(
-                and_(
-                    TaxInvoice.is_archive.is_(False),
-                    TaxInvoice.issue_date >= period_from,
-                    TaxInvoice.issue_date <= period_to,
-                )
-            )
-        )
-        invoice_ex, invoice_count = invoice_result.one()
-
-        cn_result = await self.db.execute(
-            select(func.coalesce(func.sum(CreditNote.subtotal_ex_vat), 0), func.count()).where(
-                and_(
-                    CreditNote.issue_date >= period_from,
-                    CreditNote.issue_date <= period_to,
-                )
-            )
-        )
-        cn_ex, cn_count = cn_result.one()
-
-        output_tax_result = await self.db.execute(
-            select(func.coalesce(func.sum(TaxInvoice.vat_amount), 0)).where(
-                and_(
-                    TaxInvoice.is_archive.is_(False),
-                    TaxInvoice.issue_date >= period_from,
-                    TaxInvoice.issue_date <= period_to,
-                )
-            )
-        )
-        invoice_vat = output_tax_result.scalar_one()
-
-        cn_vat_result = await self.db.execute(
-            select(func.coalesce(func.sum(CreditNote.vat_amount), 0)).where(
-                and_(
-                    CreditNote.issue_date >= period_from,
-                    CreditNote.issue_date <= period_to,
-                )
-            )
-        )
-        cn_vat = cn_vat_result.scalar_one()
-
-        standard_rated = Decimal(invoice_ex) - Decimal(cn_ex)
-        output_tax = (Decimal(invoice_vat) - Decimal(cn_vat)).quantize(Decimal("0.01"))
+        current, late, timing = await worksheet_sales(self.db, period_from, period_to)
+        documents = [*current, *late]
+        standard_rated = sum((d.amount_ex for d in documents), Decimal("0.00"))
+        output_tax = sum((d.vat for d in documents), Decimal(0)).quantize(Decimal("0.01"))
         input_tax, control = await reconcile_vat(self.db, period_from, period_to, output_tax)
-
-        team = await TeamCRUD(self.db).get_first()
-        vendor_name = "Firstout"
-        vendor_vat_number = "4123456789"
-        if team is not None:
-            settings = await TeamSettingsCRUD(self.db).get_or_create_for_team(team.id)
-            vendor_name = settings.legal_name
-            vendor_vat_number = settings.vat_number
-
+        control.timing = timing
+        control.sales_difference -= timing
+        # A settings creation would commit in the middle of a VAT lock.
+        settings = await TeamSettingsCRUD(self.db).get_by_team_id(tenant_id_ctx.get())
+        cn_count = sum(d.credit for d in documents)
         return Vat201Draft(
             period_from=period_from,
             period_to=period_to,
-            vendor_name=vendor_name,
-            vendor_vat_number=vendor_vat_number,
+            vendor_name=settings.legal_name if settings else DEFAULT_LEGAL_NAME,
+            vendor_vat_number=settings.vat_number if settings else DEFAULT_VAT_NUMBER,
             standard_rated_supplies_ex_vat=standard_rated,
             output_tax=output_tax,
             input_tax=input_tax,
             control=control,
             net_vat_payable=output_tax - input_tax,
-            invoice_count=int(invoice_count),
-            credit_note_count=int(cn_count),
+            document_ids=[d.id for d in documents],
+            late_items=late,
+            invoice_count=len(documents) - cn_count,
+            credit_note_count=cn_count,
         )
 
     async def stock_valuation(self) -> StockValuationReport:

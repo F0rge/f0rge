@@ -15,12 +15,10 @@ from app.models.account import Account, AccountType
 from app.models.bank_import import BankImport, BankImportLine
 from app.models.books_event import BooksDocumentType, BooksEvent, BooksEventAction
 from app.models.category_account_map import CategoryAccountMap
-from app.models.credit_note import CreditNote
-from app.models.customer import Customer
 from app.models.journal import JournalEntry, JournalLine, JournalStatus
-from app.models.tax_invoice import TaxInvoice
 from app.models.user import User
-from app.models.vat201_period import Vat201Period, Vat201PeriodEvent
+from app.models.vat201_period import Vat201Period, Vat201PeriodEvent, Vat201PeriodStatus
+from app.schemas.bank_import import Vat201Draft
 from app.schemas.books import (
     BooksLedger,
     BooksMonth,
@@ -28,7 +26,6 @@ from app.schemas.books import (
     LedgerAccount,
     PreLockSummary,
     ReconciliationProgress,
-    VatDocument,
     VatHistoryItem,
     VatSources,
 )
@@ -43,6 +40,7 @@ from app.services.chart_of_accounts import (
 )
 from app.services.journals import journals_visible_to
 from app.services.reports import ReportsService
+from app.services.vat201_sales import worksheet_sales
 from f0rge_core.exceptions import NotFoundError, ValidationError
 from f0rge_db.organisation import tenant_id_ctx
 
@@ -310,47 +308,15 @@ class BooksReports:
             )
             .order_by(Vat201PeriodEvent.created_at.desc())
         )
-        documents = []
-        for model, number, credit in [
-            (TaxInvoice, TaxInvoice.invoice_number, False),
-            (CreditNote, CreditNote.credit_note_number, True),
-        ]:
-            statement = select(
-                model.id,
-                number,
-                Customer.name,
-                model.issue_date,
-                model.subtotal_ex_vat,
-                model.vat_amount,
-            ).select_from(model)
-            if credit:
-                statement = statement.join(TaxInvoice, TaxInvoice.id == CreditNote.invoice_id)
-            else:
-                statement = statement.where(~TaxInvoice.is_archive)
-            statement = (
-                statement.join(Customer, Customer.id == TaxInvoice.customer_id)
-                .where(
-                    model.team_id == team,
-                    TaxInvoice.team_id == team,
-                    Customer.team_id == team,
-                    model.issue_date.between(period.period_from, period.period_to),
-                )
-                .order_by(model.issue_date, number)
-            )
-            for doc_id, num, party, day, amount, vat in await self.db.execute(statement):
-                documents.append(
-                    VatDocument(
-                        id=doc_id,
-                        number=num,
-                        credit=credit,
-                        party=party,
-                        date=day,
-                        amount_ex=-amount if credit else amount,
-                        vat=-vat if credit else vat,
-                    )
-                )
+        documents, late, _ = await worksheet_sales(self.db, period.period_from, period.period_to)
+        if period.status == Vat201PeriodStatus.LOCKED and period.snapshot_json:
+            saved = Vat201Draft.model_validate(period.snapshot_json)
+            if saved.document_ids is not None:
+                filed = set(saved.document_ids)
+                documents = [doc for doc in documents if doc.id in filed]
+                late = saved.late_items
         return VatSources(
-            documents=documents,
+            documents=[*documents, *late],
             events=[
                 VatHistoryItem(
                     id=e.id, action=e.action, actor=actor, created_at=e.created_at, reason=e.reason

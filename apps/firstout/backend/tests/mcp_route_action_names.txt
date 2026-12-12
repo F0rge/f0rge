@@ -254,6 +254,7 @@ update_supplier
 upsert_category_map
 upsert_price_list_item
 vat201_draft
+vat_late_items
 vat_period_sources
 void_journal
 void_payment

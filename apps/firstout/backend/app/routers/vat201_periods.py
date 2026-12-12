@@ -11,6 +11,7 @@ from app.dependencies.auth import (
     require_books_mutate,
     require_owner,
 )
+from app.schemas.bank_import import LateVatDocument
 from app.schemas.vat201_period import (
     Vat201PeriodCreate,
     Vat201PeriodDetailResponse,
@@ -19,6 +20,7 @@ from app.schemas.vat201_period import (
     Vat201PeriodResponse,
 )
 from app.services.vat201_periods import Vat201PeriodService
+from app.services.vat201_sales import pending_sales
 
 vat201_periods_router = APIRouter(prefix="/api/v1/vat201/periods", tags=["vat201"])
 
@@ -40,6 +42,15 @@ async def create_period(
     service: Vat201PeriodService = Depends(get_vat201_period_service),
 ):
     return await service.create(body, user_id)
+
+
+@vat201_periods_router.get("/late-items", response_model=list[LateVatDocument])
+async def vat_late_items(
+    _: uuid.UUID = Depends(get_current_user_id),
+    service: Vat201PeriodService = Depends(get_vat201_period_service),
+):
+    """List unfiled invoices and credit notes dated in locked VAT periods."""
+    return await pending_sales(service.db)
 
 
 @vat201_periods_router.get("/{period_id}", response_model=Vat201PeriodDetailResponse)

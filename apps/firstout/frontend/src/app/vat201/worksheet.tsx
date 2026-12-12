@@ -15,8 +15,10 @@ import {
   lockVat201Period,
   formatZarAmount,
   type Vat201Period,
+  type Vat201Draft,
 } from "@/lib/api";
 import { monthLabel, rangeLabel } from "@/lib/books-period";
+import { sourceLabel, usePendingVat } from "@/lib/vat-late";
 import { formatDate } from "@/lib/dates";
 import { formatZarCents } from "@/lib/money";
 import type { Sources, Period } from "../books/period-bar";
@@ -42,10 +44,10 @@ function draftAmount(value: string) {
     },
   };
 }
-function Documents({ documents, locked }: { documents: Sources["documents"]; locked: boolean }) {
+function Documents({ documents, legacy = false }: { documents: Sources["documents"]; legacy?: boolean }) {
   return (
     <div className="book-stack">
-      {locked && (
+      {legacy && (
         <p>
           These are the live documents for these dates. The locked worksheet stores totals only. Documents may
           have changed since locking.
@@ -55,7 +57,7 @@ function Documents({ documents, locked }: { documents: Sources["documents"]; loc
         <p>No documents for these dates.</p>
       ) : (
         documents.map((d) => (
-          <div key={d.id} className="book-between">
+          <div key={d.id} className="book-between vat-entry">
             <a
               href={
                 d.credit
@@ -73,6 +75,24 @@ function Documents({ documents, locked }: { documents: Sources["documents"]; loc
       )}
     </div>
   );
+}
+function LateItems({ items, waiting = false }: { items: Vat201Draft["late_items"]; waiting?: boolean }) {
+  const groups = new Map<string, typeof items>();
+  for (const item of items) {
+    if (!groups.has(item.source_id)) groups.set(item.source_id, []);
+    groups.get(item.source_id)!.push(item);
+  }
+  return Array.from(groups, ([id, rows]) => (
+    <section key={id} className="book-stack">
+      <h3>Late items from {sourceLabel(rows[0].source_from, rows[0].source_to)}</h3>
+      <p>
+        {waiting
+          ? "These documents were issued after locking. They will be included when a later VAT period opens."
+          : "These documents were issued after that period was locked. Their amounts are included above."}
+      </p>
+      <Documents documents={rows} />
+    </section>
+  ));
 }
 export function Worksheet({ p, period }: { p: Period; period: Vat201Period }) {
   const { user } = useAuth();
@@ -92,6 +112,7 @@ export function Worksheet({ p, period }: { p: Period; period: Vat201Period }) {
     queryFn: () => apiFetch<Sources>("/reports/vat-sources/" + id),
   });
   const current = details.data;
+  const pending = usePendingVat(p.identity, current?.status === "locked");
   if (!current) return <p>{details.error?.message ?? "Loading worksheet…"}</p>;
   const { draft } = current,
     locked = current.status === "locked";
@@ -127,7 +148,8 @@ export function Worksheet({ p, period }: { p: Period; period: Vat201Period }) {
           {draft.vendor_name} · VAT number {draft.vendor_vat_number}
         </span>
         <span>
-          {draft.invoice_count} invoices · {draft.credit_note_count} credit notes
+          {draft.invoice_count} {draft.invoice_count === 1 ? "invoice" : "invoices"} ·{" "}
+          {draft.credit_note_count} {draft.credit_note_count === 1 ? "credit note" : "credit notes"}
         </span>
       </div>
       <table className="book-sheet vat-worksheet">
@@ -161,7 +183,10 @@ export function Worksheet({ p, period }: { p: Period; period: Vat201Period }) {
                     <div className="book-stack">
                       {key !== "input_tax" &&
                         (sources.data ? (
-                          <Documents documents={sources.data.documents} locked={locked} />
+                          <Documents
+                            documents={sources.data.documents}
+                            legacy={locked && !draft.document_ids}
+                          />
                         ) : (
                           (sources.error?.message ?? "Loading documents…")
                         ))}
@@ -174,6 +199,16 @@ export function Worksheet({ p, period }: { p: Period; period: Vat201Period }) {
           ))}
         </tbody>
       </table>
+      <LateItems items={draft.late_items ?? []} />
+      {locked && (
+        <LateItems
+          waiting
+          items={(pending.data ?? []).filter((item) => item.source_id === id && !item.target_id)}
+        />
+      )}
+      {locked && pending.error && (
+        <p role="alert">Could not check for late VAT items. {pending.error.message}</p>
+      )}
       <Reconciliation draft={draft} href={p.account("2200", range)} />
       <div className="book-row">
         <Button

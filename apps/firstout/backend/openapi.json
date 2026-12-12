@@ -16048,7 +16048,7 @@
           "reports"
         ],
         "summary": "Vat Period Sources",
-        "description": "Live invoice and credit note detail, and recorded VAT period events.",
+        "description": "Documents behind the VAT worksheet and recorded VAT period events.",
         "operationId": "vat_period_sources_api_v1_reports_vat_sources__period_id__get",
         "parameters": [
           {
@@ -16143,6 +16143,42 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Vat201PeriodDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vat201/periods/late-items": {
+      "get": {
+        "tags": [
+          "vat201"
+        ],
+        "summary": "Vat Late Items",
+        "description": "List unfiled invoices and credit notes dated in locked VAT periods.",
+        "operationId": "vat_late_items_api_v1_vat201_periods_late_items_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LateVatDocument"
+                  },
+                  "type": "array",
+                  "title": "Response Vat Late Items Api V1 Vat201 Periods Late Items Get"
                 }
               }
             }
@@ -27069,6 +27105,84 @@
           "currency"
         ],
         "title": "LandingBillResponse"
+      },
+      "LateVatDocument": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "credit": {
+            "type": "boolean",
+            "title": "Credit"
+          },
+          "party": {
+            "type": "string",
+            "title": "Party"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "amount_ex": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount Ex"
+          },
+          "vat": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Vat"
+          },
+          "source_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source Id"
+          },
+          "source_from": {
+            "type": "string",
+            "format": "date",
+            "title": "Source From"
+          },
+          "source_to": {
+            "type": "string",
+            "format": "date",
+            "title": "Source To"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "credit",
+          "party",
+          "date",
+          "amount_ex",
+          "vat",
+          "source_id",
+          "source_from",
+          "source_to",
+          "target_id"
+        ],
+        "title": "LateVatDocument"
       },
       "LaybyCreate": {
         "properties": {
@@ -43895,6 +44009,28 @@
             "title": "Disclaimer",
             "default": "Reconcile these totals before completing your return in SARS eFiling."
           },
+          "document_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Ids"
+          },
+          "late_items": {
+            "items": {
+              "$ref": "#/components/schemas/LateVatDocument"
+            },
+            "type": "array",
+            "title": "Late Items"
+          },
           "control": {
             "anyOf": [
               {
@@ -43919,6 +44055,8 @@
           "invoice_count",
           "credit_note_count",
           "disclaimer",
+          "document_ids",
+          "late_items",
           "control"
         ],
         "title": "Vat201Draft"
@@ -44177,6 +44315,12 @@
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Sales Difference"
           },
+          "timing": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Timing",
+            "default": "0.00"
+          },
           "purchases": {
             "items": {
               "$ref": "#/components/schemas/VatControlEntry"
@@ -44209,6 +44353,7 @@
           "difference",
           "settlements",
           "sales_difference",
+          "timing",
           "purchases",
           "other",
           "other_total",

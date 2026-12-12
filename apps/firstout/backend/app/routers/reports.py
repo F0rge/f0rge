@@ -435,5 +435,5 @@ async def vat_period_sources(
     _: uuid.UUID = Depends(get_current_user_id),
     reports: BooksReports = Depends(get_books_reports),
 ) -> VatSources:
-    """Live invoice and credit note detail, and recorded VAT period events."""
+    """Documents behind the VAT worksheet and recorded VAT period events."""
     return await reports.vat_sources(period_id)

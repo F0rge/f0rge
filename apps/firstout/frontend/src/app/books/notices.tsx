@@ -4,6 +4,7 @@ import { formatDate } from "@/lib/dates";
 import { formatZarCents as money } from "@/lib/money";
 import { monthLabel, monthRange, comparisonRange } from "@/lib/books-period";
 import { categoryMargins, percent } from "@/lib/books-maths";
+import { usePendingVat, vatNotices } from "@/lib/vat-late";
 import { useCategoryMaps } from "../statements/profit-loss";
 import { useLedger, usePreLock, type Ledger, type Period } from "./period-bar";
 export function Notices({ p, data }: { p: Period; data: Ledger }) {
@@ -15,7 +16,8 @@ export function Notices({ p, data }: { p: Period; data: Ledger }) {
   const maps = useCategoryMaps(p);
   const thisMonth = useLedger(p, current, data.profit.net_profit !== null);
   const lastMonth = useLedger(p, prev, data.profit.net_profit !== null);
-  const notices: { text: string; href: string }[] = [];
+  const pending = usePendingVat(p.identity);
+  const notices = vatNotices(pending.data ?? []);
   for (const a of data.accounts) {
     if (a.clearing_since)
       notices.push({
@@ -46,10 +48,11 @@ export function Notices({ p, data }: { p: Period; data: Ledger }) {
       href: p.account("4000"),
     });
   const visible = notices.filter((n) => !hidden.includes(n.text));
-  if (!visible.length) return null;
+  if (!visible.length && !pending.error) return null;
   return (
     <section className="book-card">
       <h2>Worth a look</h2>
+      {pending.error && <p role="alert">Could not check for late VAT items. {pending.error.message}</p>}
       {visible.map((n) => (
         <div key={n.text} className="book-between balance-line">
           <a href={n.href}>{n.text}</a>
