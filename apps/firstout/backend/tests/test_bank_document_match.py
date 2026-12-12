@@ -10,12 +10,13 @@ from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
 from app.models.journal import JournalDocumentType, JournalEntry, JournalLine
+from app.models.payment import Payment
 from app.services.bank_match_rank import OpenDocument, rank_documents, unique_auto_match
 
 
@@ -659,6 +660,59 @@ async def _record_receipt(owner_client: AsyncClient, invoice: dict, *, paid_on: 
     )
     assert response.status_code == 201, response.text
     return response.json()
+
+
+async def test_payment_suggestions_do_not_load_voided_or_reconciled_payments(
+    owner_client: AsyncClient,
+) -> None:
+    void_invoice = await _invoice(owner_client, "Voided receipt", "100.00")
+    voided = await _record_receipt(owner_client, void_invoice, paid_on="2026-09-10")
+    response = await owner_client.post(
+        f"/api/v1/payments/{voided['id']}/void", json={"reason": "Entered twice"}
+    )
+    assert response.status_code == 200, response.text
+
+    matched_invoice = await _invoice(owner_client, "Matched receipt", "100.00")
+    reconciled = await _record_receipt(owner_client, matched_invoice, paid_on="2026-09-10")
+    original = await _upload(
+        owner_client, "Date,Description,Amount\n2026-09-10,Original receipt,115.00\n"
+    )
+    response = await owner_client.post(
+        f"/api/v1/bank-imports/{original['id']}/lines/{original['lines'][0]['id']}/match",
+        json={"payment_id": reconciled["id"]},
+    )
+    assert response.status_code == 200, response.text
+
+    eligible_invoice = await _invoice(owner_client, "Eligible receipt", "100.00")
+    eligible = await _record_receipt(owner_client, eligible_invoice, paid_on="2026-09-01")
+    open_invoice = await _invoice(owner_client, "Open invoice", "100.00")
+    invoice_number = open_invoice["invoice_number"]
+
+    loaded = set()
+
+    def track_load(payment: Payment, _context) -> None:
+        loaded.add(str(payment.id))
+
+    event.listen(Payment, "load", track_load)
+    try:
+        statement = await _upload(
+            owner_client,
+            "Date,Description,Reference,Amount\n"
+            f"2026-09-10,Receipt {invoice_number},{voided['payment_number']},115.00\n"
+            f"2026-09-11,Receipt {invoice_number},{reconciled['payment_number']},115.00\n"
+            f"2026-09-12,Receipt {invoice_number},{eligible['payment_number']},115.00\n",
+        )
+    finally:
+        event.remove(Payment, "load", track_load)
+
+    void_line, reconciled_line, eligible_line = statement["lines"]
+    assert loaded == {eligible["id"]}
+    for line in (void_line, reconciled_line):
+        assert line["suggested_payment_id"] is None
+        assert line["document_suggestions"]
+        assert all(not suggestion["auto_match"] for suggestion in line["document_suggestions"])
+    assert eligible_line["suggested_payment_id"] == eligible["id"]
+    assert eligible_line["suggested_payment_exact"] is True
 
 
 async def test_auto_match_skips_when_previewed_invoice_changes_to_payment(

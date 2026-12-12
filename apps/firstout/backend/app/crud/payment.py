@@ -5,7 +5,8 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import Numeric, String, any_, case, cast, func, or_, select
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -15,6 +16,7 @@ from app.models.payment import Payment, PaymentDirection
 from app.models.supplier import Supplier
 from app.models.tax_invoice import TaxInvoice
 from f0rge_db.crud import BaseCRUD
+from f0rge_db.organisation import current_tenant_id
 
 # Party and document number are shown with every payment.
 _DOCUMENTS = (
@@ -35,11 +37,32 @@ class PaymentCRUD(BaseCRUD):
             stmt = stmt.with_for_update().execution_options(populate_existing=True)
         return (await self.db.execute(stmt)).scalar_one_or_none()
 
-    async def list_all(self) -> list[Payment]:
-        result = await self.db.execute(
-            select(Payment).options(*_DOCUMENTS).order_by(Payment.payment_number)
+    async def bank_suggestion_candidates(self, amounts: set[Decimal]) -> list[Payment]:
+        if not amounts:
+            return []
+        result = await self.db.scalars(
+            select(Payment)
+            .options(*_DOCUMENTS)
+            .where(
+                Payment.team_id == current_tenant_id(),
+                Payment.voided_at.is_(None),
+                Payment.is_reconciled.is_(False),
+                Payment.amount_zar == any_(cast(list(amounts), ARRAY(Numeric))),
+            )
         )
-        return list(result.scalars().all())
+        return list(result.all())
+
+    async def bank_referenced_numbers(self, tokens: set[str]) -> list[str]:
+        if not tokens:
+            return []
+        result = await self.db.scalars(
+            select(Payment.payment_number).where(
+                Payment.team_id == current_tenant_id(),
+                func.upper(func.btrim(Payment.payment_number))
+                == any_(cast(list(tokens), ARRAY(String))),
+            )
+        )
+        return list(result.all())
 
     async def list_by_ids(self, payment_ids: list[uuid.UUID]) -> list[Payment]:
         result = await self.db.execute(

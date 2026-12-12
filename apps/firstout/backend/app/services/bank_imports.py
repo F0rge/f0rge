@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import datetime
+import re
 import uuid
+from collections import Counter, defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Optional
@@ -49,7 +52,6 @@ from app.schemas.payment import PaymentCreate
 from app.services.bank_match_rank import (
     OpenDocument,
     RankedMatch,
-    has_document_number,
     rank_documents,
     unique_auto_match,
 )
@@ -84,6 +86,8 @@ class BankImportService:
         self.journal_crud = JournalCRUD(db)
         self.rule_crud = BankRuleCRUD(db)
         self.journals = JournalService(db)
+        self._payment_candidates: dict[Decimal, list[Payment]] | None = None
+        self._payment_reference_counts: Counter[str] = Counter()
 
     async def list(self) -> list[BankImportSummary]:
         imports = await self.crud.list_all()
@@ -359,6 +363,7 @@ class BankImportService:
         self, account_id: Optional[uuid.UUID] = None
     ) -> list[BankImportLineResponse]:
         lines = await self.line_crud.list_unmatched(account_id)
+        await self._load_payment_candidates(lines)
         rules_cache: dict[uuid.UUID, list[BankRule]] = {}
         responses: list[BankImportLineResponse] = []
         for line in lines:
@@ -488,6 +493,7 @@ class BankImportService:
 
     async def _to_response(self, bank_import: BankImport) -> BankImportResponse:
         rules = await self.rule_crud.list_active_for_account(bank_import.account_id)
+        await self._load_payment_candidates(bank_import.lines)
         line_responses = [
             await self._line_to_response(line, rules=rules) for line in bank_import.lines
         ]
@@ -591,45 +597,60 @@ class BankImportService:
                 return rule
         return None
 
+    @staticmethod
+    def _payment_reference_tokens(line: BankImportLine) -> set[str]:
+        # Payment numbers use alphanumeric prefixes and a hyphen. The same
+        # word and hyphen boundaries as has_document_number keep suffixes distinct.
+        return {
+            token.upper()
+            for token in re.findall(r"[\w-]{4,}", f"{line.description} {line.reference or ''}")
+        }
+
+    async def _load_payment_candidates(self, lines: Sequence[BankImportLine]) -> None:
+        unmatched = [
+            line for line in lines if not self._is_matched(line) and line.excluded_at is None
+        ]
+        tokens = set().union(*(self._payment_reference_tokens(line) for line in unmatched))
+        referenced = await self.payment_crud.bank_referenced_numbers(tokens)
+        self._payment_reference_counts = Counter(number.strip().upper() for number in referenced)
+        candidates: dict[Decimal, list[Payment]] = defaultdict(list)
+        for payment in await self.payment_crud.bank_suggestion_candidates(
+            {abs(line.amount_zar) for line in unmatched}
+        ):
+            signed_amount = (
+                payment.amount_zar if payment.direction.value == "in" else -payment.amount_zar
+            )
+            candidates[signed_amount].append(payment)
+        self._payment_candidates = candidates
+
     async def _suggest_payment(self, line: BankImportLine) -> PaymentSuggestion:
         if self._is_matched(line) or line.excluded_at is not None:
             return PaymentSuggestion()
-
-        payments = getattr(self, "_payment_cache", None)
-        if payments is None:
-            payments = await self.payment_crud.list_all()
-            self._payment_cache = payments
-        text = f"{line.description} {line.reference or ''}"
-        referenced = [
-            payment for payment in payments if has_document_number(text, payment.payment_number)
-        ]
-        if referenced:
+        if self._payment_candidates is None:
+            await self._load_payment_candidates([line])
+        assert self._payment_candidates is not None
+        payments = self._payment_candidates.get(line.amount_zar, ())
+        tokens = self._payment_reference_tokens(line)
+        reference_count = sum(self._payment_reference_counts[token] for token in tokens)
+        if reference_count:
             # A voided, reconciled, ambiguous or wrong-amount reference needs manual
             # review. Falling through to an invoice could book the cash again.
-            if (
-                len(referenced) == 1
-                and self._payment_fits(line, referenced[0])
-                and await self._posted_to_statement(line, referenced[0].id)
-            ):
-                return PaymentSuggestion(payment=referenced[0], referenced=True)
+            if reference_count == 1:
+                payment = next(
+                    (p for p in payments if p.payment_number.strip().upper() in tokens), None
+                )
+                if payment is not None and await self._posted_to_statement(line, payment.id):
+                    return PaymentSuggestion(payment=payment, referenced=True)
             return PaymentSuggestion(referenced=True)
         nearby = [
             payment
             for payment in payments
-            if self._payment_fits(line, payment)
-            and abs((payment.paid_on - line.transaction_date).days) <= 3
+            if abs((payment.paid_on - line.transaction_date).days) <= 3
             and await self._posted_to_statement(line, payment.id)
         ]
         return PaymentSuggestion(
             payment=nearby[0] if len(nearby) == 1 else None,
             has_nearby_payment=bool(nearby),
-        )
-
-    @staticmethod
-    def _payment_fits(line: BankImportLine, payment: Payment) -> bool:
-        expected = payment.amount_zar if payment.direction.value == "in" else -payment.amount_zar
-        return (
-            expected == line.amount_zar and not payment.is_reconciled and payment.voided_at is None
         )
 
     @staticmethod
@@ -698,6 +719,7 @@ class BankImportService:
 
     async def auto_match_preview(self, account_id: Optional[uuid.UUID] = None) -> AutoMatchPreview:
         lines = await self.line_crud.list_unmatched(account_id)
+        await self._load_payment_candidates(lines)
         documents = await self.open_documents()
         matches: list[AutoMatchPreviewItem] = []
         for line in lines:
@@ -721,6 +743,9 @@ class BankImportService:
                 for line_id in sorted(set(data.line_ids))
                 if line_id in data.expected_targets
             }
+            await self._load_payment_candidates(
+                [line for line in locked.values() if line is not None]
+            )
             documents = await self.open_documents() if locked else []
             for line_id in data.line_ids:
                 expected = data.expected_targets.get(line_id)
