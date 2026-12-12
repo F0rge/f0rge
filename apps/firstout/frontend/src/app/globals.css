@@ -58,6 +58,12 @@ html:has(.firstout-shell) {
   }
 }
 
+/* The full view covers main, but macOS overlay scrollbars paint over the fixed panel, so main's
+   scrollbar showed mid-page at the inset edge. Hidden keeps scrollTop, and the stable gutter
+   keeps the width, so going back to the side panel still finds the page as it was. */
+.firstout-shell:has([data-sku-panel="full"]) main.firstout-main {
+  overflow-y: hidden;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .firstout-main {
