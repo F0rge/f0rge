@@ -13,14 +13,14 @@
     color: var(--cds-text-primary);
     text-align: left;
   }
-  .fo-app :is(h3, h4, p) {
+  .fo-app :is(h3, h4, p):where(:not(.demoHome *)) {
     margin: 0;
     text-wrap: pretty;
     letter-spacing: inherit;
     color: inherit;
     font: inherit;
   }
-  .fo-app input {
+  .fo-app input:where(:not(.demoHome *)) {
     font: inherit;
     border: 0;
     border-bottom: 1px solid var(--cds-border-strong);
@@ -32,7 +32,7 @@
     background: white;
     border-radius: 0;
   }
-  .fo-app button {
+  .fo-app button:where(:not(.demoHome *)) {
     font-family: inherit;
     letter-spacing: inherit;
   }
@@ -282,6 +282,30 @@
     justify-content: space-between;
     gap: 16px;
   }
+  #demo .dashTitle.daily {
+    flex-wrap: wrap;
+  }
+  .demoSku summary {
+    list-style: none;
+    cursor: pointer;
+  }
+  .demoSku summary::-webkit-details-marker {
+    display: none;
+  }
+  .demoSku summary > svg {
+    display: block;
+    flex-shrink: 0;
+    grid-column: 3;
+    grid-row: 1 / 3;
+  }
+  .demoSku[open] summary > svg {
+    transform: rotate(180deg);
+  }
+  .demoSku p {
+    padding: 0 1.25rem 0.75rem;
+    color: var(--cds-text-secondary);
+    font-size: 0.8125rem;
+  }
   .dashTitle h3 {
     margin-bottom: 6px;
   }
@@ -304,21 +328,6 @@
   .crumbs span {
     color: var(--cds-text-primary);
   }
-  .deskIntro {
-    display: grid;
-    grid-template-columns: 1.05fr 1fr;
-    gap: 28px;
-    align-items: center;
-  }
-  .welcome {
-    display: flex;
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 12px;
-    padding: 24px 28px;
-    background: #edf5ff;
-    border-inline-start: 4px solid #0f62fe;
-  }
   .fo-app .contentIcon {
     display: inline-flex;
     flex-shrink: 0;
@@ -329,85 +338,7 @@
     background: #edf5ff;
     color: #0f62fe;
   }
-  .welcome .contentIcon svg,
-  .quick .contentIcon svg {
-    width: 24px;
-    height: 24px;
-  }
-  #demo .welcome .cds--btn {
-    margin-left: -13px;
-  }
-  .shortcuts > div {
-    margin-top: 16px;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
-  }
-  .shortcuts .quick {
-    display: flex;
-    align-items: flex-start;
-    flex-direction: column;
-    text-align: left;
-    gap: 12px;
-    padding: 16px;
-    min-width: 0;
-    min-inline-size: 0;
-    min-height: 212px;
-    border: 0;
-    border-top: 3px solid #0f62fe;
-    color: #161616;
-    background: white;
-    line-height: 1.4;
-    cursor: pointer;
-  }
-  .shortcuts .quick > svg {
-    margin-top: auto;
-  }
-  .fo-app .quick:hover,
   .pickTiles button:hover {
-    background: #e8e8e8;
-  }
-  .fo-app .quick strong {
-    font-weight: 600;
-    line-height: 1.28;
-  }
-  #demo .metrics {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 16px;
-  }
-  #demo .measure {
-    align-items: stretch;
-    display: grid;
-    border-top: 3px solid #0f62fe;
-  }
-  #demo .measure.warn {
-    border-color: #f1c21b;
-  }
-  #demo .measure.warn .contentIcon {
-    color: #8e6a00;
-    background: #fcf4d6;
-  }
-  #demo .measure .cds--tile {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-    min-inline-size: 0;
-  }
-  #demo .measure .cds--tile > div:first-child {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  #demo .metrics .contentIcon svg {
-    width: 20px;
-    height: 20px;
-  }
-  #demo .measure :is(.ty-label01, .ty-body01) {
-    color: #525252;
-  }
-  #demo .measure:hover .cds--tile {
     background: #e8e8e8;
   }
   #priorities {
@@ -430,21 +361,6 @@
     color: #525252;
     font-size: 12px;
     margin-top: auto;
-  }
-  .scope .select select {
-    background: #fff;
-    font-size: 13px;
-    font-weight: 400;
-    border: 0;
-    border-bottom: 1px solid #8d8d8d;
-    border-radius: 0;
-    padding: 0 40px 0 12px;
-    height: 32px;
-  }
-  .scope .select svg {
-    width: 16px;
-    height: 16px;
-    right: 10px;
   }
   .fo-app table {
     width: 100%;
@@ -630,42 +546,6 @@
     color: #0f62fe;
   }
   @container (max-width:850px) {
-    #demo .deskIntro {
-      gap: 18px;
-      grid-template-columns: 0.94fr 1fr;
-    }
-    #demo .welcome {
-      padding: 20px;
-      gap: 8px;
-    }
-    #demo .shortcuts > div {
-      gap: 8px;
-    }
-    #demo .quick {
-      padding: 12px 10px;
-      font-size: 13px;
-      gap: 10px;
-      min-height: 186px;
-    }
-    #demo .quick strong {
-      font-size: 13px;
-    }
-    #demo .metrics {
-      gap: 10px;
-    }
-    #demo .measure .cds--tile {
-      padding: 12px;
-    }
-    #demo .measure .contentIcon {
-      width: 30px;
-      height: 30px;
-    }
-    #demo .measure .ty-heading05 {
-      font-size: 26px;
-    }
-    #demo .measure .ty-body01 {
-      font-size: 12px;
-    }
     #demo #priorities {
       grid-template-columns: 1fr;
     }
@@ -677,16 +557,6 @@
     }
   }
   @container (max-width:695px) {
-    #demo .deskIntro {
-      grid-template-columns: 1fr;
-    }
-    #demo .quick {
-      min-height: 160px;
-      padding: 16px;
-    }
-    #demo .metrics {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
     #demo .dashTitle {
       flex-wrap: wrap;
     }
@@ -702,50 +572,6 @@
     #demo .dashTitle .cds--btn {
       min-block-size: 40px;
       padding-block: 10px;
-    }
-    #demo .deskIntro {
-      gap: 20px;
-    }
-    #demo .shortcuts > div {
-      grid-template-columns: 1fr;
-      gap: 8px;
-    }
-    #demo .shortcuts .quick {
-      display: grid;
-      grid-template-columns: 38px 1fr 18px;
-      grid-template-rows: auto auto;
-      align-items: center;
-      min-height: 0;
-      padding: 10px 12px;
-      gap: 0 12px;
-    }
-    #demo .shortcuts .quick > :first-child {
-      grid-row: 1/3;
-    }
-    #demo .shortcuts .quick > :last-child {
-      grid-area: 1/3/3/4;
-      margin: auto;
-    }
-    #demo .measure .ty-body01 {
-      display: block;
-    }
-    #demo .measure .ty-heading05 {
-      font-size: 24px;
-    }
-    #demo .measure .cds--tile > div:first-child {
-      font-size: 13px;
-      gap: 3px;
-    }
-    #demo .measure .ty-label01 {
-      font-size: 11px;
-    }
-    #demo .measure .contentIcon {
-      width: 23px;
-      height: 26px;
-    }
-    #demo .measure .contentIcon svg {
-      width: 16px;
-      height: 16px;
     }
     #demo #priorities :is(td, th) {
       font-size: 12px;
@@ -1417,9 +1243,6 @@
     inset-block-start: 50%;
     transform: translateY(-50%);
     margin-block-start: 0;
-  }
-  #demo .quick:not(:disabled):hover {
-    background: #e8e8e8;
   }
   #demo #priorities .cds--btn {
     padding-inline-end: 8px;

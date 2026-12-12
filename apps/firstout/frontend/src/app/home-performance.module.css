@@ -224,7 +224,7 @@ p.notes { margin-top: -.5rem; }
   .storeLine, .categoriesList button, .product { gap: .5rem; font-size: .8125rem; }
   .categoriesList { column-gap: .625rem; }
   .plot { margin-left: 3.25rem; }
-  .header { align-items: flex-start; }
+  .location, .controls > :global(.cds--content-switcher) { width: 11rem; }
 }
 
 @container (max-width: 48rem) {
@@ -239,7 +239,6 @@ p.notes { margin-top: -.5rem; }
 
 @container (max-width: 34rem) {
   .controls, .metrics { gap: .5rem; }
-  .controls > :global(.cds--content-switcher) { width: 11rem; }
   .location > svg { display: none; }
   .location select { padding-left: .75rem; }
   .controls > button { padding: 0; min-width: 2.5rem; justify-content: center; }
@@ -267,7 +266,7 @@ p.notes { margin-top: -.5rem; }
   .legend span::before { width: .625rem; }
   .legend { flex-wrap: wrap; gap: .25rem .625rem; }
   .legend span { white-space: nowrap; }
-  .header h1 { font-size: 1.625rem; }
+  .header :is(h1, h2) { font-size: 1.625rem; }
   .product { gap: .375rem; }
   .image { display: none; }
 }
@@ -277,7 +276,7 @@ p.notes { margin-top: -.5rem; }
   .spark { display: none; }
   .metric { font-size: .75rem; }
   .metricFoot { min-height: 1rem; }
-  .header h1 { font-size: 1.5rem; }
+  .header :is(h1, h2) { font-size: 1.5rem; }
   .storeLine { flex-wrap: wrap; }
   .storeLine > strong:first-of-type { flex: 1; }
   .storeLine > svg { display: none; }

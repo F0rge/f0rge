@@ -50,6 +50,20 @@ describe("Public examples", () => {
     expect(page).toContain('id="tag"');
     expect(page).toContain('id="receipt"');
   });
+
+  it("opens on the interactive Performance Home without a staff session or live stock links", () => {
+    const page = renderToStaticMarkup(createElement(LandingPage));
+    for (const label of [
+      "Business overview", "Net sales over time", "Gross margin", "Invoiced by category",
+      "Order and layby locations", "Review stock", "Daily operations", "Export daily figures as CSV",
+    ]) expect(page).toContain(label);
+    expect(page).toContain('aria-label="Low stock"');
+    expect(page).toContain("Product code LIN–03");
+    expect(page).not.toContain("TODAY’S BRIEFING");
+    expect(page).not.toContain('href="/catalogue/');
+    expect(page).not.toContain("/api/v1/");
+  });
+
   it("offers a guided example for every feature and links FAQs to those examples", () => {
     const topics = chapters.flatMap((chapter) => chapter[5].map((example) => example[0]));
     expect(new Set(topics).size).toBe(16);

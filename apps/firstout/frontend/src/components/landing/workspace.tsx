@@ -1,6 +1,6 @@
 import { Fragment, useState, useRef, useEffect, useSyncExternalStore } from "react";
 import Image from "next/image";
-import { Button, Tag, Tile } from "@carbon/react";
+import { Button, Tag } from "@carbon/react";
 import {
   ArrowRight,
   ArrowLeft,
@@ -17,7 +17,6 @@ import {
   Home,
   Settings,
   Delivery,
-  Receipt,
   Purchase,
   ChevronDown,
   Search,
@@ -28,6 +27,10 @@ import {
   Add,
   Subtract,
 } from "@carbon/icons-react";
+import { PerformanceView, StockList, StockProduct, stockPageSize } from "@/app/home-performance-view";
+import homeStyles from "@/app/home-performance.module.css";
+import pageStyles from "@/app/page.module.css";
+import { demoLowStock, demoPerformance } from "./demo-performance";
 import { Actor, Shelf } from "./actors";
 import { actors, chapters, money, type Feature } from "./content";
 import { demoArea, groups, locations, views, steps, products, parentOf, detailText } from "./demo-data";
@@ -46,12 +49,11 @@ const icons = {
 };
 type Destination = Feature | number | "teams" | "salesReport" | "stockReport";
 type Navigate = (page: Destination, row?: number) => void;
-const summary = (branch: number, transfer: number) =>
-  [
-    [12480 - (transfer === 1 ? 4 : 0), 346, 18, 42],
-    [4610 - (transfer ? 4 : 0), 125, 6, 24],
-    [7870 + (transfer === 2 ? 4 : 0), 221, 12, 18],
-  ][branch];
+function onHand(branch: number, transfer: number) {
+  const sandton = 4610 - (transfer ? 4 : 0);
+  const rosebank = 7870 + (transfer === 2 ? 4 : 0);
+  return [sandton + rosebank, sandton, rosebank][branch];
+}
 
 function StockTip({ count, rail = false }: { count: number; rail?: boolean }) {
   return (
@@ -61,105 +63,86 @@ function StockTip({ count, rail = false }: { count: number; rail?: boolean }) {
   );
 }
 
+function DemoStock({ branch, data }: { branch: number; data: ReturnType<typeof demoPerformance> }) {
+  const [offset, setOffset] = useState<number | null>(null);
+  const page = offset === null ? data : {
+    low_stock_count: data.low_stock_count,
+    low_stock: demoLowStock(branch).slice(offset, offset + stockPageSize),
+  };
+  return (
+    <StockList data={data} result={page} offset={offset} setOffset={setOffset}
+      renderItem={(item) => (
+        <details key={item.sku_id} className="demoSku">
+          <summary className={homeStyles.product}>
+            <StockProduct item={item} image={<Catalog size={20} aria-hidden="true" />} />
+            <ChevronDown size={16} aria-hidden="true" />
+          </summary>
+          <p>Product code {item.our_ref} · {item.location_name} · {item.on_hand} on hand</p>
+        </details>
+      )}
+    />
+  );
+}
+
 function Dashboard({
   branch,
+  setBranch,
   transfer,
   open,
   rail,
 }: {
   branch: number;
+  setBranch: (branch: number) => void;
   transfer: number;
   open: Navigate;
   rail: boolean;
 }) {
-  const stats = summary(branch, transfer);
+  const [days, setDays] = useState<7 | 30>(7);
+  const report = demoPerformance(days, branch);
+  const lowCount = demoLowStock(0).length;
+  const openLaybys = 42;
   const shortcuts = [
-    ["New sale", Money, "Start a customer sale", demoArea.till],
-    ["Purchase order", Purchase, "Build a supplier order", demoArea.purchaseOrders],
-    ["Receive stock", Delivery, "Review stock ready to receive", "purchase"],
+    ["New sale", Money, demoArea.till],
+    ["Purchase order", Purchase, demoArea.purchaseOrders],
+    ["Receive stock", Delivery, "purchase"],
   ] as const;
   const tiles = [
-    [
-      "Stock on hand",
-      InventoryManagement,
-      "units",
-      branch ? locations[branch] : "Across your locations",
-      demoArea.stock,
-    ],
-    ["On order", Delivery, "units", "Awaiting stock receipt", demoArea.purchaseOrders],
-    ["Low-stock products", Catalog, "products", "Only 1–2 units remaining", "reports"],
-    ["Open laybys", Receipt, "active", "Outstanding balances", "layby"],
+    ["Stock on hand", onHand(0, transfer), "units", "Across your locations"],
+    ["On order", 346, "units", "Awaiting stock receipt"],
+    ["Low-stock products", lowCount, "products", "Only 1–2 units remaining"],
+    ["Open laybys", openLaybys, "active", "Awaiting final payment"],
   ] as const;
   return (
     <>
-      <div className="dashTitle">
+      <div className="demoHome">
+        <PerformanceView embedded data={report} days={days} setDays={setDays}
+          locationId={branch ? String(branch) : ""} options={report.locations}
+          setLocation={(row) => setBranch(Number(row?.location_id ?? 0))} margin canExport>
+          <DemoStock branch={branch} data={report} key={branch} />
+        </PerformanceView>
+      </div>
+      {!rail && <StockTip count={report.low_stock_count} />}
+      <div className="dashTitle daily">
         <div>
-          <h3 tabIndex={-1} className="ty-heading05">
-            Home
-          </h3>
-          <p className="ty-body01">Your daily overview. See what needs attention and keep things moving.</p>
+          <h3 className="ty-heading03">Daily operations</h3>
+          <p className="ty-body01">All locations · {lowCount} low-stock products · {openLaybys} open laybys</p>
         </div>
-        <Button renderIcon={ArrowRight} onClick={() => open(demoArea.till)}>
-          Open till
-        </Button>
+        <div className={pageStyles.actions}>
+          {shortcuts.map(([title, Icon, key]) => (
+            <Button key={title} size="md" kind={key === demoArea.till ? "primary" : "tertiary"}
+              renderIcon={Icon} onClick={() => open(key)}>
+              {title}
+            </Button>
+          ))}
+        </div>
       </div>
-      <div className="deskIntro">
-        <div className="welcome">
-          <span className="contentIcon">
-            <Home size={24} />
-          </span>
-          <small className="ty-label01">TODAY’S BRIEFING</small>
-          <h4 className="ty-heading05">Hello, Jo.</h4>
-          <p className="ty-body01">
-            {stats[2]} low-stock products and {stats[3]} open laybys. Review your stock and customer
-            commitments in one place.
-          </p>
-          <Button
-            renderIcon={ArrowRight}
-            kind="ghost"
-            size="sm"
-            onClick={() => {
-              const e = document.getElementById("priorities");
-              e?.focus({ preventScroll: true });
-              e?.scrollIntoView({ block: "center" });
-            }}
-          >
-            Review priorities
-          </Button>
-        </div>
-        <div className="shortcuts">
-          <h4 className="ty-heading03">Make your next move</h4>
-          <div>
-            {shortcuts.map(([title, Icon, sub, key]) => (
-              <button key={title} className="quick" onClick={() => open(key)}>
-                <span className="contentIcon">
-                  <Icon size={24} />
-                </span>
-                <strong>{title}</strong>
-                <span>{sub}</span>
-                <ArrowRight size={20} />
-              </button>
-            ))}
+      <div className={pageStyles.compactMetrics}>
+        {tiles.map(([title, value, unit, text]) => (
+          <div className={pageStyles.stackSmall} key={title}>
+            <h4>{title}</h4>
+            <strong>{value.toLocaleString("en-ZA")} {unit}</strong>
+            <p className="ty-label01">{text}</p>
           </div>
-        </div>
-      </div>
-      {!rail && <StockTip count={stats[2]} />}
-      <div className="metrics">
-        {tiles.map(([title, Icon, unit, text, key], i) => (
-          <button key={title} className={"measure" + (i === 2 ? " warn" : "")} onClick={() => open(key)}>
-            <Tile>
-              <div>
-                <span>{title}</span>
-                <span className="contentIcon">
-                  <Icon size={20} />
-                </span>
-              </div>
-              <div className="ty-heading05">
-                {stats[i].toLocaleString("en-US")} <span className="ty-body01">{unit}</span>
-              </div>
-              <small className="ty-label01">{text}</small>
-            </Tile>
-          </button>
         ))}
       </div>
       <div id="priorities" tabIndex={-1}>
@@ -585,6 +568,7 @@ type WorkspaceProps = {
 export function Workspace({ visit, stage, run, transfer, reset, following }: WorkspaceProps) {
   const [page, showPage] = useState<{ area: number; index: number }>({ area: demoArea.home, index: 0 });
   const [branch, setBranch] = useState(0);
+  const [homeVersion, resetHome] = useState(0);
   const [paid, setPaid] = useState(false);
   const [expanded, expand] = useState(-1);
   const [collapsed, collapse] = useState(false);
@@ -608,7 +592,7 @@ export function Workspace({ visit, stage, run, transfer, reset, following }: Wor
       showPage({ area: dest, index });
       expand(collapsed || dest === demoArea.home || dest === demoArea.till ? -1 : parentOf[dest]);
       requestAnimationFrame(() => {
-        ref.current?.querySelector("h3")?.focus({ preventScroll: true });
+        ref.current?.querySelector<HTMLElement>("#home-overview, #panel h3[tabindex]")?.focus({ preventScroll: true });
         if ((ref.current?.getBoundingClientRect().top ?? 0) < 0) ref.current?.scrollIntoView();
       });
     } else if (dest === "teams") document.getElementById("teams")?.scrollIntoView();
@@ -628,7 +612,7 @@ export function Workspace({ visit, stage, run, transfer, reset, following }: Wor
       ? "The sale is on the receipt. Staff can check the price and quantity if the customer brings an item back."
       : area !== demoArea.home
         ? detailText[area]
-        : "Start the day knowing what’s running low, what’s on order and which customers still have a balance to pay.";
+        : "Are sales up because you sold more or because customers spent more? Select Invoices or Net per invoice to compare.";
   return (
     <>
       {step ? (
@@ -706,6 +690,7 @@ export function Workspace({ visit, stage, run, transfer, reset, following }: Wor
             onClick={() => {
               open(demoArea.home);
               setBranch(0);
+              resetHome((n) => n + 1);
               reset();
             }}
           >
@@ -749,14 +734,14 @@ export function Workspace({ visit, stage, run, transfer, reset, following }: Wor
                 </Fragment>
               );
             })}
-            {rail && <StockTip count={summary(branch, transfer)[2]} rail />}
+            {rail && <StockTip count={demoLowStock(branch).length} rail />}
           </aside>
           {compact && drawer && (
             <button id="scrim" aria-label="Close demo navigation" onClick={() => slide(false)} />
           )}
           <div id="panel" inert={compact && drawer}>
             {area === demoArea.home ? (
-              <Dashboard branch={branch} transfer={transfer} open={open} rail={rail} />
+              <Dashboard key={homeVersion} branch={branch} setBranch={setBranch} transfer={transfer} open={open} rail={rail} />
             ) : area === demoArea.till ? (
               <Till open={open} paid={paid} setPaid={setPaid} />
             ) : (
@@ -770,25 +755,10 @@ export function Workspace({ visit, stage, run, transfer, reset, following }: Wor
             )}
             <div className="scope">
               <span>Sample data</span>
-              {area !== demoArea.home ? (
+              {area !== demoArea.home && (
                 <Button kind="ghost" size="sm" onClick={() => open(demoArea.home)} renderIcon={ArrowRight}>
                   Back to Home
                 </Button>
-              ) : (
-                <div className="select">
-                  <select
-                    aria-label="Example stock and layby counts by location"
-                    value={branch}
-                    onChange={(e) => setBranch(Number(e.target.value))}
-                  >
-                    {locations.map((l, i) => (
-                      <option value={i} key={l}>
-                        {l}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown />
-                </div>
               )}
             </div>
           </div>
@@ -800,7 +770,7 @@ export function Workspace({ visit, stage, run, transfer, reset, following }: Wor
           : branch
             ? locations[branch] +
               " has " +
-              summary(branch, transfer)[0].toLocaleString("en-US") +
+              onHand(branch, transfer).toLocaleString("en-US") +
               " units on hand. Compare branches to see where a transfer could save you a supplier order."
             : "One branch may be short while another has stock to spare. Compare locations before placing a supplier order."}
       </Shelf>
