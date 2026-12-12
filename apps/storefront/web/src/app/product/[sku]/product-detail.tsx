@@ -6,6 +6,8 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import type { MedusaVariant, StoreProduct } from "@/lib/medusa";
 import type { Room } from "@/components/room/room-data";
 import { RoomGallery } from "@/components/room/room-gallery";
+import { productFilm } from "@/components/product-films";
+import filmStyles from "@/components/product-film.module.css";
 import { PieceImage } from "@/components/piece-image";
 import { bagRequest, useBag } from "@/components/bag";
 import { useProductAttention } from "@/components/analytics/use-product-attention";
@@ -40,6 +42,7 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured, room
   const variant = product.variants.find((candidate) => candidate.id === variantId) ?? product.variants[0];
   const gallery = selectedImages(product, variant);
   const entry = variant && room?.entries[variant.id];
+  const film = productFilm(variant?.sku, gallery);
   const [activeAngle, setActiveAngle] = useState(entry && gallery.length >= 4 ? 3 : 0);
   const [requested, setRequested] = useState(1);
   const [adding, setAdding] = useState(false);
@@ -106,10 +109,11 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured, room
     capture({ name: "storefront_product_media_selected", properties: { product_id: product.id, media_index: index } });
   }
 
-  return <article aria-labelledby="product-title" className={cn("relative mx-auto w-full max-w-7xl p-6", entry && "max-lg:p-4")}>
+  return <article aria-labelledby="product-title" className={cn("relative mx-auto w-full max-w-7xl p-6", (entry || film) && "max-lg:p-4", film && "max-[370px]:p-3")}>
     <div ref={attentionRef} className="product-attention-region" aria-hidden="true" />
-    <div className={cn("grid grid-cols-1 gap-12 lg:grid-cols-2", entry && "gap-5 lg:gap-12")}>
-      {room && entry && image ? <RoomGallery entry={entry} listings={room.listings} title={product.title} images={gallery} index={imagePosition - 1} select={selectPhoto} /> :
+    <div className={cn("grid grid-cols-1 gap-12 lg:grid-cols-2", (entry || film) && "gap-5 lg:gap-12", film && filmStyles.layout)}>
+      {image && (entry || film) ? <RoomGallery key={variant?.id} room={room && entry ? { entry, listings: room.listings } : undefined}
+        film={film} title={product.title} images={gallery} index={imagePosition - 1} select={selectPhoto} /> :
       <div className="min-w-0 space-y-4">
         <div data-main-image className="relative aspect-square overflow-hidden rounded-xl bg-muted">
           {image
@@ -122,7 +126,7 @@ export function ProductDetail({ product, initialVariantId, clerkConfigured, room
         </Button>)}</div>}
       </div>}
 
-      <div className={cn("min-w-0 space-y-8 self-start lg:sticky lg:top-20", entry && "max-lg:space-y-5")}>
+      <div className={cn("min-w-0 space-y-8 self-start lg:sticky lg:top-20", (entry || film) && "max-lg:space-y-5")}>
         <div className="space-y-1">
           {category && <p className="text-sm font-medium text-primary">
             {collection

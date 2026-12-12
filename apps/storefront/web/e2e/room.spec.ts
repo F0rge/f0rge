@@ -23,10 +23,8 @@ test("the setting opens on demand and a pin links to the pictured finish", async
     if (new URL(request.url()).pathname.startsWith("/room/")) requests.push(request.url());
   });
   await page.goto(sofa);
-  await expect(page.getByRole("button", { name: "Show image 4 of 6" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await expect(page.getByRole("button", { name: "Show the Delphine film" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("img", { name: "Delphine Sofa, view 4 of 6" })).toBeVisible();
   expect(requests).toEqual([]);
   await explore(page).click();
   await expect(loader(page)).toHaveText("Opening the lounge…");
