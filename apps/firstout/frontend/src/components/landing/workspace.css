@@ -1,0 +1,1485 @@
+.firstout-landing {
+  /* Application surfaces use the Carbon theme tokens from the client. */
+  .fo-app {
+    --blue: var(--cds-link-primary);
+    --edge: var(--cds-border-subtle-01);
+    --paper: var(--cds-layer-01);
+    --sub: var(--cds-text-secondary);
+    font:
+      400 14px/1.43 "IBM Plex Sans",
+      Arial,
+      sans-serif;
+    letter-spacing: 0.16px;
+    color: var(--cds-text-primary);
+    text-align: left;
+  }
+  .fo-app :is(h3, h4, p) {
+    margin: 0;
+    text-wrap: pretty;
+    letter-spacing: inherit;
+    color: inherit;
+    font: inherit;
+  }
+  .fo-app input {
+    font: inherit;
+    border: 0;
+    border-bottom: 1px solid var(--cds-border-strong);
+    color: var(--cds-text-primary);
+    padding: 0 12px 0 42px;
+    min-width: 0;
+    width: 100%;
+    height: 44px;
+    background: white;
+    border-radius: 0;
+  }
+  .fo-app button {
+    font-family: inherit;
+    letter-spacing: inherit;
+  }
+  .fo-app :is(button, input, select):focus-visible {
+    outline: 2px solid var(--cds-focus);
+    outline-offset: -2px;
+  }
+  .fo-app [tabindex="-1"]:focus {
+    outline: none;
+  }
+  .fo-app .cds--tag {
+    margin: 0;
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+  .fo-app :is(.cds--btn, .cds--tile) {
+    border-radius: 0;
+  }
+  .fo-app .cds--btn {
+    align-items: center;
+  }
+  .fo-app .cds--btn:disabled {
+    cursor: default;
+  }
+  .fo-app .ty-heading05 {
+    letter-spacing: 0;
+    font:
+      400 32px/1.25 "IBM Plex Sans",
+      Arial,
+      sans-serif;
+  }
+  .fo-app .ty-heading03 {
+    font:
+      400 20px/1.4 "IBM Plex Sans",
+      Arial,
+      sans-serif;
+    letter-spacing: 0;
+  }
+  .fo-app .ty-label01 {
+    font:
+      400 12px/1.33 "IBM Plex Sans",
+      Arial,
+      sans-serif;
+    letter-spacing: 0.32px;
+  }
+  .fo-app .ty-body01 {
+    font:
+      400 14px/1.43 "IBM Plex Sans",
+      Arial,
+      sans-serif;
+    letter-spacing: 0.16px;
+  }
+  #demo,
+  .tour {
+    width: min(88%, 1192px);
+  }
+  #demo {
+    box-shadow:
+      0 0 0 1px #16161618,
+      0 0 0 7px #f4f4f2,
+      0 22px 65px #1a2b471a;
+    border-radius: 5px;
+  }
+  #demo .chrome {
+    height: 48px;
+    display: flex;
+    align-items: center;
+    gap: 0;
+    position: relative;
+    padding: 0;
+    z-index: 3;
+    border-bottom: 1px solid #393939;
+    background: #161616;
+  }
+  #demo .chrome > button {
+    color: #f4f4f4;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 47px;
+    flex-shrink: 0;
+  }
+  #demo .chrome > button:hover,
+  #demo .chrome > button:focus {
+    background: #353535;
+  }
+  #demo .homeMark {
+    padding-inline: 4px 12px;
+  }
+  #demo .mini img,
+  #demo .mini svg {
+    width: 32px;
+    height: 32px;
+  }
+  #demo .organisation {
+    font-weight: 500;
+    white-space: nowrap;
+    line-height: 1.25;
+    padding-right: 10px;
+  }
+  #demo .demoBadge {
+    padding: 1px 6px;
+    font-size: 12px;
+    background: #393939;
+    color: #e0e0e0;
+  }
+  #demo .exampleUser {
+    padding: 0 16px;
+    font-weight: 400;
+  }
+  #find {
+    width: min(30%, 320px);
+    margin-left: auto;
+    position: relative;
+    min-width: 0;
+  }
+  #find input {
+    height: 32px;
+    background: #393939;
+    color: #f4f4f4;
+    font-weight: 400;
+    padding-inline: 34px 8px;
+    border-color: #6f6f6f;
+  }
+  #find input::placeholder {
+    color: #c6c6c6;
+  }
+  #find label,
+  .gridTools label > svg {
+    position: absolute;
+    left: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  #find svg,
+  .gridTools svg {
+    width: 16px;
+    height: 16px;
+  }
+  #hits {
+    position: absolute;
+    inset: auto 0 auto auto;
+    width: min(460px, 67vw);
+    top: calc(100% + 4px);
+    color: #161616;
+    background: #fff;
+    box-shadow: 0 8px 24px #0004;
+  }
+  #hits button,
+  #hits p {
+    display: flex;
+    padding: 12px 16px;
+    align-items: center;
+    width: 100%;
+    gap: 10px;
+    font-weight: 400;
+    border-bottom: 1px solid var(--edge);
+  }
+  #hits button:hover {
+    background: #edf5ff;
+  }
+  #hits small {
+    margin-left: auto;
+    color: #525252;
+    font-size: 12px;
+  }
+  #demo .workbody {
+    display: flex;
+    position: relative;
+    min-height: 478px;
+    color: #161616;
+  }
+  #appNav {
+    background: #161616;
+    flex: 0 0 18.5%;
+    display: block;
+    padding: 16px 0;
+    min-width: 176px;
+    width: auto;
+    border: 0;
+  }
+  #appNav button {
+    display: flex;
+    width: 100%;
+    height: 36px;
+    margin: 0;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 0;
+    color: #c6c6c6;
+    font-weight: 600;
+    letter-spacing: 0.16px;
+    font-size: 14px;
+    gap: 16px;
+    flex-direction: row;
+    justify-content: flex-start;
+    align-items: center;
+    white-space: nowrap;
+  }
+  #appNav button.child {
+    font-weight: 400;
+    padding-left: 48px;
+  }
+  #appNav button svg {
+    width: 16px;
+    height: 16px;
+  }
+  #appNav button svg:last-child {
+    margin-left: auto;
+  }
+  #appNav button[aria-expanded="true"] svg:last-child {
+    transform: rotate(180deg);
+  }
+  #appNav button:hover,
+  #appNav .parent[aria-expanded="true"] {
+    background: #262626;
+    color: white;
+  }
+  #appNav button.current {
+    background: #393939;
+    color: #fff;
+    box-shadow: inset 3px 0 #4589ff;
+  }
+  #demo.compact #appNav {
+    min-width: 48px;
+    flex-basis: 48px;
+  }
+  #demo.compact #appNav :is(button span, button svg:last-child, .child) {
+    display: none;
+  }
+  #demo #panel {
+    flex: 1;
+    min-width: 0;
+    padding: clamp(20px, 2.1vw, 32px);
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    container-type: inline-size;
+  }
+  #demo .dashTitle,
+  .scope,
+  .listTitle,
+  .payLine,
+  .payControls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .dashTitle h3 {
+    margin-bottom: 6px;
+  }
+  #panel .dashTitle p {
+    margin-top: 5px;
+  }
+  .fo-app .crumbs {
+    font-size: 14px;
+    line-height: 20px;
+    letter-spacing: 0.16px;
+    color: var(--sub);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .crumbs i {
+    font-style: normal;
+    color: var(--cds-text-primary);
+  }
+  .crumbs span {
+    color: var(--cds-text-primary);
+  }
+  .deskIntro {
+    display: grid;
+    grid-template-columns: 1.05fr 1fr;
+    gap: 28px;
+    align-items: center;
+  }
+  .welcome {
+    display: flex;
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
+    padding: 24px 28px;
+    background: #edf5ff;
+    border-inline-start: 4px solid #0f62fe;
+  }
+  .fo-app .contentIcon {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    height: 40px;
+    width: 40px;
+    background: #edf5ff;
+    color: #0f62fe;
+  }
+  .welcome .contentIcon svg,
+  .quick .contentIcon svg {
+    width: 24px;
+    height: 24px;
+  }
+  #demo .welcome .cds--btn {
+    margin-left: -13px;
+  }
+  .shortcuts > div {
+    margin-top: 16px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .shortcuts .quick {
+    display: flex;
+    align-items: flex-start;
+    flex-direction: column;
+    text-align: left;
+    gap: 12px;
+    padding: 16px;
+    min-width: 0;
+    min-inline-size: 0;
+    min-height: 212px;
+    border: 0;
+    border-top: 3px solid #0f62fe;
+    color: #161616;
+    background: white;
+    line-height: 1.4;
+    cursor: pointer;
+  }
+  .shortcuts .quick > svg {
+    margin-top: auto;
+  }
+  .fo-app .quick:hover,
+  .pickTiles button:hover {
+    background: #e8e8e8;
+  }
+  .fo-app .quick strong {
+    font-weight: 600;
+    line-height: 1.28;
+  }
+  #demo .metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+  }
+  #demo .measure {
+    align-items: stretch;
+    display: grid;
+    border-top: 3px solid #0f62fe;
+  }
+  #demo .measure.warn {
+    border-color: #f1c21b;
+  }
+  #demo .measure.warn .contentIcon {
+    color: #8e6a00;
+    background: #fcf4d6;
+  }
+  #demo .measure .cds--tile {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    min-inline-size: 0;
+  }
+  #demo .measure .cds--tile > div:first-child {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  #demo .metrics .contentIcon svg {
+    width: 20px;
+    height: 20px;
+  }
+  #demo .measure :is(.ty-label01, .ty-body01) {
+    color: #525252;
+  }
+  #demo .measure:hover .cds--tile {
+    background: #e8e8e8;
+  }
+  #priorities {
+    display: grid;
+    grid-template-columns: 1.17fr 1fr;
+    gap: 22px;
+    align-items: start;
+  }
+  .taskList,
+  #demo .listLayout > div,
+  .cart,
+  .tillGrid > section {
+    min-width: 0;
+    background: #fff;
+  }
+  #priorities .taskList h4 {
+    padding: 16px;
+  }
+  .scope {
+    color: #525252;
+    font-size: 12px;
+    margin-top: auto;
+  }
+  .scope .select select {
+    background: #fff;
+    font-size: 13px;
+    font-weight: 400;
+    border: 0;
+    border-bottom: 1px solid #8d8d8d;
+    border-radius: 0;
+    padding: 0 40px 0 12px;
+    height: 32px;
+  }
+  .scope .select svg {
+    width: 16px;
+    height: 16px;
+    right: 10px;
+  }
+  .fo-app table {
+    width: 100%;
+    border-collapse: collapse;
+    line-height: 1.4;
+    white-space: normal;
+    table-layout: auto;
+    font-variant-numeric: tabular-nums;
+  }
+  .fo-app :is(th, td) {
+    text-align: left;
+    padding: 10px 12px;
+    font-size: 14px;
+    font-weight: 400;
+    border-bottom: 1px solid #e0e0e0;
+    white-space: normal;
+  }
+  .fo-app th {
+    background: var(--cds-layer-accent-01);
+    font-weight: 600;
+  }
+  .fo-app th:first-child {
+    width: auto;
+  }
+  .fo-app td {
+    height: 48px;
+    background: white;
+  }
+  #priorities :is(td, th) {
+    height: 44px;
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+  #priorities .cds--btn {
+    padding-inline: 8px 32px;
+    margin-left: -8px;
+    white-space: nowrap;
+    font-size: 13px;
+  }
+  #priorities .cds--btn svg {
+    right: 7px;
+    inset-inline-end: 7px;
+  }
+  #demo .gridTools {
+    display: flex;
+    gap: 16px;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .gridTools label {
+    display: block;
+    width: min(100%, 500px);
+    position: relative;
+  }
+  .gridTools label > svg {
+    left: 16px;
+    width: 16px;
+    height: 16px;
+  }
+  #demo .listLayout,
+  .tillGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+  #demo .listLayout .detailsView {
+    border-top: 3px solid #0f62fe;
+    padding: 16px 20px;
+  }
+  .detailsView dl {
+    margin: 10px 0 0;
+  }
+  .detailsView dl div {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    border-bottom: 1px solid #e0e0e0;
+    padding: 12px 0;
+  }
+  .detailsView dt {
+    color: #525252;
+  }
+  .detailsView dd {
+    margin: 0;
+    text-align: right;
+  }
+  #demo .listTitle {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 2px;
+    padding: 16px 20px;
+  }
+  .listTitle .ty-label01 {
+    color: #525252;
+  }
+  #demo .listLayout :is(td, th) {
+    font-size: 13px;
+    padding: 12px;
+    height: 54px;
+  }
+  #demo .listLayout th {
+    height: 44px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  #demo .listLayout th button {
+    gap: 4px;
+  }
+  #demo .listLayout th svg {
+    width: 13px;
+    height: 13px;
+  }
+  #demo .listLayout td button {
+    text-align: left;
+    font-weight: 500;
+  }
+  #demo .listLayout tbody tr {
+    cursor: pointer;
+  }
+  #demo .listLayout tr:hover td {
+    background: #e8e8e8;
+  }
+  #demo .listLayout .chosen td,
+  #demo .listLayout .highlight td {
+    background: var(--cds-highlight);
+  }
+  #demo .listLayout .chosen td:first-child {
+    color: #0043ce;
+    box-shadow: inset 3px 0 #0f62fe;
+  }
+  .emptyMsg {
+    padding: 20px;
+  }
+  #demo .tillGrid {
+    grid-template-columns: 1fr 1.15fr;
+  }
+  .pickTiles {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+    background: #e0e0e0;
+    border-top: 1px solid #e0e0e0;
+  }
+  .pickTiles button {
+    background: white;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 12px 16px;
+  }
+  .pickTiles button > span:last-child {
+    display: flex;
+    justify-content: space-between;
+    width: 100%;
+    color: #0f62fe;
+  }
+  .pickTiles button:disabled {
+    opacity: 0.55;
+  }
+  .pickTiles small {
+    color: #525252;
+  }
+  .pickTiles strong {
+    font-weight: 600;
+  }
+  .cart {
+    border-top: 3px solid #0f62fe;
+  }
+  .payLine,
+  .payControls {
+    padding: 16px;
+  }
+  .payLine strong {
+    font-weight: 500;
+    font-size: 20px;
+  }
+  .payControls {
+    justify-content: flex-end;
+  }
+  .cart td button {
+    color: #0f62fe;
+  }
+  @container (max-width:850px) {
+    #demo .deskIntro {
+      gap: 18px;
+      grid-template-columns: 0.94fr 1fr;
+    }
+    #demo .welcome {
+      padding: 20px;
+      gap: 8px;
+    }
+    #demo .shortcuts > div {
+      gap: 8px;
+    }
+    #demo .quick {
+      padding: 12px 10px;
+      font-size: 13px;
+      gap: 10px;
+      min-height: 186px;
+    }
+    #demo .quick strong {
+      font-size: 13px;
+    }
+    #demo .metrics {
+      gap: 10px;
+    }
+    #demo .measure .cds--tile {
+      padding: 12px;
+    }
+    #demo .measure .contentIcon {
+      width: 30px;
+      height: 30px;
+    }
+    #demo .measure .ty-heading05 {
+      font-size: 26px;
+    }
+    #demo .measure .ty-body01 {
+      font-size: 12px;
+    }
+    #demo #priorities {
+      grid-template-columns: 1fr;
+    }
+    #demo .listLayout {
+      grid-template-columns: 1fr;
+    }
+    #demo .tillGrid {
+      grid-template-columns: 1fr;
+    }
+  }
+  @container (max-width:695px) {
+    #demo .deskIntro {
+      grid-template-columns: 1fr;
+    }
+    #demo .quick {
+      min-height: 160px;
+      padding: 16px;
+    }
+    #demo .metrics {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    #demo .dashTitle {
+      flex-wrap: wrap;
+    }
+  }
+  @container (max-width:480px) {
+    #demo .ty-heading05 {
+      font-size: 25px;
+    }
+    #demo .dashTitle {
+      gap: 12px;
+      align-items: flex-start;
+    }
+    #demo .dashTitle .cds--btn {
+      min-block-size: 40px;
+      padding-block: 10px;
+    }
+    #demo .deskIntro {
+      gap: 20px;
+    }
+    #demo .shortcuts > div {
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+    #demo .shortcuts .quick {
+      display: grid;
+      grid-template-columns: 38px 1fr 18px;
+      grid-template-rows: auto auto;
+      align-items: center;
+      min-height: 0;
+      padding: 10px 12px;
+      gap: 0 12px;
+    }
+    #demo .shortcuts .quick > :first-child {
+      grid-row: 1/3;
+    }
+    #demo .shortcuts .quick > :last-child {
+      grid-area: 1/3/3/4;
+      margin: auto;
+    }
+    #demo .measure .ty-body01 {
+      display: block;
+    }
+    #demo .measure .ty-heading05 {
+      font-size: 24px;
+    }
+    #demo .measure .cds--tile > div:first-child {
+      font-size: 13px;
+      gap: 3px;
+    }
+    #demo .measure .ty-label01 {
+      font-size: 11px;
+    }
+    #demo .measure .contentIcon {
+      width: 23px;
+      height: 26px;
+    }
+    #demo .measure .contentIcon svg {
+      width: 16px;
+      height: 16px;
+    }
+    #demo #priorities :is(td, th) {
+      font-size: 12px;
+      padding: 7px;
+    }
+    #demo #priorities .cds--btn {
+      font-size: 12px;
+    }
+    #demo .tablebox :is(td, th),
+    #demo .cart :is(td, th) {
+      font-size: 12px;
+      white-space: normal;
+      padding: 9px 5px;
+    }
+    #demo .tablebox .cds--tag,
+    #demo #priorities .cds--tag {
+      font-size: 11px;
+      padding-inline: 6px;
+    }
+    #demo .gridTools {
+      gap: 8px;
+    }
+    #demo .gridTools .cds--btn {
+      padding-inline: 6px 32px;
+    }
+    #demo .gridTools .cds--btn svg {
+      inset-inline-end: 6px;
+    }
+    #demo .pickTiles button {
+      padding: 10px;
+    }
+  }
+  @media (max-width: 1090px) {
+    #demo,
+    .tour {
+      width: 92%;
+    }
+    #appNav {
+      min-width: 162px;
+    }
+    #appNav button {
+      gap: 10px;
+      padding-inline: 12px;
+      font-size: 13px;
+    }
+    #appNav button.child {
+      padding-left: 38px;
+    }
+  }
+  @media (max-width: 935px) and (min-width: 761px) {
+    #demo {
+      width: 94%;
+    }
+    #appNav {
+      min-width: 152px;
+    }
+    #demo .exampleUser {
+      display: none;
+    }
+  }
+  @media (max-width: 760px) {
+    #demo {
+      border-radius: 3px;
+    }
+    #demo .workbody {
+      display: block;
+    }
+    #demo #appNav {
+      position: absolute;
+      inset: 0 auto 0 0;
+      z-index: 2;
+      width: 220px;
+    }
+    #demo.compact #appNav {
+      display: none;
+    }
+    #scrim {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      background: #0006;
+      width: 100%;
+    }
+    #demo .exampleUser {
+      display: none;
+    }
+    #demo .chrome > button {
+      width: 40px;
+    }
+    #demo .homeMark {
+      padding-inline: 0 8px;
+    }
+    #find {
+      max-width: 180px;
+    }
+    #demo #panel {
+      gap: 16px;
+      padding: 16px;
+    }
+    #demo .organisation {
+      font-size: 13px;
+    }
+    #demo .demoBadge {
+      font-size: 11px;
+    }
+    #hits {
+      right: -30px;
+      width: min(78vw, 360px);
+    }
+  }
+  @media (max-width: 500px) {
+    #demo .demoBadge {
+      display: none;
+    }
+    #demo .organisation {
+      padding-right: 6px;
+    }
+    #demo .chrome > button {
+      width: 36px;
+    }
+    #demo #panel {
+      padding: 13px;
+    }
+    #find {
+      width: auto;
+      flex: 1;
+    }
+    #find input {
+      font-size: 13px;
+      padding-left: 28px;
+      padding-right: 2px;
+    }
+    #find label {
+      left: 6px;
+    }
+  }
+  @media (max-width: 365px) {
+    #demo .chrome > button {
+      width: 32px;
+    }
+    #demo .organisation {
+      font-size: 12px;
+    }
+    #demo .mini img,
+    #demo .mini svg {
+      width: 26px;
+      height: 26px;
+    }
+    #demo .tablebox :is(td, th),
+    #demo #priorities :is(td, th) {
+      font-size: 11px;
+      padding: 8px 4px;
+    }
+    #demo #priorities .cds--btn svg {
+      display: none;
+    }
+    #demo #priorities .cds--btn {
+      padding-inline: 6px;
+    }
+  }
+  /* Compact panels use the same breadcrumb, inspector, tabs and tables. */
+  .chapter .stageBox {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: stretch;
+    gap: 0;
+    min-width: 0;
+    padding: 0;
+    background: transparent;
+    border-radius: 0;
+  }
+  .chapter .stageBox:before {
+    display: none;
+  }
+  .appDetail,
+  .teamDemo.fo-app {
+    border: 1px solid #dedede;
+    box-shadow: 0 12px 40px -24px #17233854;
+    padding: 22px 24px 24px;
+    width: 100%;
+    border-radius: 0;
+    position: relative;
+  }
+  .appDetail .sheet,
+  .prefs {
+    width: 100%;
+    background: #fff;
+    margin-top: 16px;
+    border: 0;
+    border-top: 3px solid #0f62fe;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 0;
+    gap: 0;
+    min-height: 312px;
+    font-size: 14px;
+    letter-spacing: 0.16px;
+    justify-content: flex-start;
+  }
+  .appDetail .sheet {
+    display: flex;
+    flex-direction: column;
+  }
+  .fo-app .topLine {
+    font-size: 16px;
+    padding: 12px 20px;
+    gap: 12px;
+    border-bottom: 1px solid #e0e0e0;
+  }
+  .fo-app .topLine .contentIcon {
+    width: 34px;
+    height: 34px;
+  }
+  .fo-app .topLine strong {
+    font-weight: 400;
+  }
+  .fo-app .topLine small {
+    font-family: "IBM Plex Sans", Arial, sans-serif;
+    color: #525252;
+    font-weight: 400;
+    letter-spacing: 0.32px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .fo-app .paperTitle {
+    padding: 16px 20px;
+  }
+  .fo-app .paperTitle b {
+    font-size: 16px;
+    letter-spacing: 0.05px;
+    font-weight: 600;
+  }
+  .fo-app .paperTitle small {
+    color: #525252;
+    letter-spacing: 0.16px;
+  }
+  .fo-app .amount {
+    font-weight: 400;
+    font-size: 24px;
+    letter-spacing: 0;
+  }
+  .fo-app .productRow {
+    flex: 1;
+    padding: 12px 24px;
+    gap: 9%;
+    align-items: center;
+  }
+  .fo-app .productRow .paperTitle {
+    padding: 0;
+  }
+  .fo-app .productRow .paperTitle b {
+    font-size: 20px;
+    line-height: 1.26;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+  .fo-app .productRow .chair {
+    width: 36%;
+    max-height: 142px;
+  }
+  .fo-app :is(.choices, .teamTabs) {
+    padding: 0;
+    gap: 0;
+    border-radius: 0;
+    background: #fff;
+    margin: 0 20px;
+    border-bottom: 1px solid #e0e0e0;
+  }
+  .fo-app :is(.choices, .teamTabs) button {
+    font-size: 14px;
+    letter-spacing: 0.16px;
+    border-radius: 0;
+    box-shadow: none;
+    font-weight: 400;
+    color: #525252;
+    margin-bottom: -1px;
+    border-bottom: 3px solid transparent;
+    min-height: 46px;
+    line-height: 1.25;
+    justify-content: center;
+    padding: 0 6px;
+  }
+  .fo-app :is(.choices, .teamTabs) button:hover {
+    background: #e8e8e8;
+    color: #161616;
+  }
+  .fo-app :is(.choices, .teamTabs) button[aria-pressed="true"] {
+    border-bottom-color: #0f62fe;
+    box-shadow: none;
+    font-weight: 600;
+    color: #161616;
+  }
+  .fo-app .choices:last-child {
+    margin-bottom: 20px;
+  }
+  .fo-app .choices button i {
+    border-radius: 0;
+    height: 16px;
+    width: 16px;
+  }
+  .fo-app :is(.readout, .op, .stepper, .payLine) {
+    padding: 12px 20px;
+  }
+  .fo-app .readout {
+    border-bottom: 1px solid #e0e0e0;
+  }
+  .fo-app .readout:last-child {
+    border-bottom: none;
+  }
+  .fo-app .readout span {
+    color: #525252;
+  }
+  .fo-app :is(.op strong, .readout b) {
+    font-weight: 500;
+  }
+  .fo-app .readout.total {
+    font-size: 16px;
+    border: 0;
+  }
+  .fo-app .readout.total b {
+    font-size: 20px;
+    letter-spacing: 0;
+  }
+  .fo-app .facts {
+    border-block: 1px solid #e0e0e0;
+    background: white;
+    align-items: stretch;
+    padding: 0;
+    border-radius: 0;
+  }
+  .fo-app .facts > div {
+    padding: 14px 0;
+  }
+  .fo-app .facts > div + div {
+    border-color: #e0e0e0;
+  }
+  .fo-app .facts small {
+    color: #525252;
+    font-size: 12px;
+  }
+  .fo-app .facts b {
+    font-weight: 400;
+    letter-spacing: 0;
+    font-size: 28px;
+  }
+  .fo-app .stepper {
+    background: #f4f4f4;
+    margin: 0 20px;
+    padding: 0 0 0 16px;
+  }
+  .fo-app .stepper :is(strong, button) {
+    border: 0;
+    background: none;
+    color: #161616;
+  }
+  .fo-app .stepper button:hover {
+    background: #e0e0e0;
+  }
+  .fo-app .op {
+    margin-top: auto;
+    min-height: 64px;
+  }
+  .fo-app .do.cds--btn {
+    display: inline-flex;
+    height: auto;
+    gap: 0;
+    min-height: 0;
+  }
+  .fo-app .do[data-choose="0"] {
+    background: transparent;
+  }
+  .fo-app .do[data-choose="0"]:hover {
+    background: #e8e8e8;
+  }
+  .fo-app .meter,
+  .fo-app .paybar {
+    margin: 8px 20px 16px;
+    border-radius: 0;
+    background: #e0e0e0;
+    height: 8px;
+  }
+  .fo-app .track {
+    margin: 16px 20px 10px;
+  }
+  .fo-app .track span {
+    font-size: 14px;
+  }
+  .fo-app .ticket {
+    border: 0;
+    padding: 0;
+  }
+  .fo-app .rank {
+    padding: 18px 20px;
+  }
+  .fo-app .rank .readout {
+    padding: 4px 0;
+    border: none;
+  }
+  .fo-app .sheet :is(th, td) {
+    height: 44px;
+    font-size: 14px;
+    padding: 10px 16px;
+  }
+  .fo-app .sheet :is(th, td):last-child {
+    text-align: right;
+  }
+  .fo-app .sheet .binTable {
+    margin-top: 16px;
+  }
+  .fo-app .sheet .binTable :is(th, td) {
+    height: 42px;
+  }
+  .fo-app .sheet .binTable thead th {
+    white-space: nowrap;
+  }
+  .fieldNote {
+    align-self: center;
+    gap: 12px;
+    width: 94%;
+    min-height: 126px;
+    margin-top: 0;
+    font-size: 16px;
+  }
+  .fieldNote .coach {
+    width: clamp(112px, 10.5vw, 154px);
+    margin: -8px 0 0 -8px;
+    aspect-ratio: 1;
+  }
+  .fieldNote .note {
+    color: #525252;
+    max-width: 38ch;
+    text-wrap: pretty;
+  }
+  .fieldNote .note span {
+    color: #454b53;
+  }
+  .teamDemo.fo-app {
+    padding: 24px;
+  }
+  .prefs {
+    min-height: 0;
+  }
+  #grants {
+    padding: 6px 20px 12px;
+  }
+  #grants > div {
+    min-height: 48px;
+  }
+  .helper span {
+    display: block;
+    max-width: 35ch;
+  }
+  @media (min-width: 770px) and (max-width: 1030px) {
+    .appDetail,
+    .teamDemo.fo-app {
+      padding: 16px;
+    }
+    .fo-app .topLine {
+      padding: 12px;
+    }
+    .fo-app .topLine strong {
+      font-size: 17px;
+    }
+    .fo-app .choices button,
+    .fo-app .teamTabs button {
+      font-size: 13px;
+      padding: 0 3px;
+    }
+    .fo-app :is(.choices, .teamTabs) {
+      margin-inline: 12px;
+    }
+    .fieldNote {
+      width: 100%;
+      font-size: 14px;
+      min-height: 115px;
+      gap: 6px;
+    }
+    .fo-app .sheet :is(th, td) {
+      font-size: 13px;
+      padding-inline: 10px;
+    }
+  }
+  @media (max-width: 769px) {
+    .fieldNote {
+      font-size: 15px;
+      min-height: 110px;
+      gap: 8px;
+      width: 100%;
+    }
+    .appDetail,
+    .teamDemo.fo-app {
+      padding: 16px 16px 16px;
+    }
+    .fieldNote .coach {
+      margin: 0 0 0 -6px;
+      width: 108px;
+    }
+    .appDetail .sheet {
+      min-height: 262px;
+    }
+    .chapter .spread {
+      padding-bottom: 26px;
+    }
+    .appDetail .sheet,
+    .prefs {
+      margin-top: 12px;
+    }
+    .fo-app .topLine strong {
+      font-size: 17px;
+    }
+    .fo-app :is(.choices, .teamTabs) {
+      margin-inline: 12px;
+    }
+  }
+  @media (max-width: 500px) {
+    .appDetail,
+    .teamDemo.fo-app {
+      padding: 12px;
+    }
+    .fo-app .topLine {
+      padding: 10px 12px;
+      gap: 8px;
+    }
+    .fo-app .topLine .contentIcon {
+      width: 28px;
+      height: 28px;
+    }
+    .fo-app .topLine svg {
+      width: 17px;
+      height: 17px;
+    }
+    .fo-app .topLine strong {
+      font-size: 16px;
+    }
+    .fo-app .topLine small {
+      font-size: 11px;
+    }
+    .fo-app .crumbs {
+      font-size: 13px;
+      gap: 8px;
+    }
+    .fo-app .productRow {
+      padding: 12px 14px;
+      gap: 6%;
+    }
+    .fo-app .productRow .paperTitle b {
+      font-size: 16px;
+    }
+    .fo-app .amount {
+      font-size: 20px;
+    }
+    .fo-app .teamTabs {
+      display: flex;
+    }
+    .fo-app :is(.teamTabs, .choices) button {
+      font-size: 12px;
+      letter-spacing: 0;
+      padding-inline: 2px;
+      min-height: 42px;
+      gap: 4px;
+    }
+    .fo-app :is(.teamTabs, .choices) {
+      margin-inline: 7px;
+    }
+    .fo-app .choices button i {
+      width: 11px;
+      height: 11px;
+    }
+    .fo-app :is(.readout, .op, .stepper, .paperTitle, .rank) {
+      padding: 12px;
+    }
+    .fo-app :is(.facts small, .track span) {
+      font-size: 12px;
+    }
+    .fo-app .facts b {
+      font-size: 22px;
+    }
+    .fo-app .sheet :is(th, td) {
+      font-size: 12px;
+      padding: 8px;
+      height: 38px;
+    }
+    .fo-app .sheet .binTable :is(th, td) {
+      height: 36px;
+    }
+    .fo-app .do.cds--btn {
+      font-size: 13px;
+      padding-inline: 12px 34px;
+    }
+    .fo-app .do.cds--btn .cds--btn__icon {
+      inset-inline-end: 10px;
+    }
+    .fo-app .op strong {
+      font-size: 13px;
+    }
+    .fo-app .op {
+      gap: 4px;
+    }
+    .fo-app :is(.meter, .paybar, .track) {
+      margin-inline: 12px;
+    }
+    .fo-app .stepper {
+      margin-inline: 12px;
+      padding-block: 0;
+      padding-right: 0;
+    }
+    .fo-app .stepper button {
+      width: 34px;
+    }
+    .fo-app .readout.total {
+      font-size: 14px;
+    }
+    .fo-app .readout.total b {
+      font-size: 18px;
+    }
+    .fo-app .ticket .total {
+      margin-top: 0;
+    }
+    .fieldNote .coach {
+      width: 93px;
+    }
+    .fieldNote {
+      font-size: 14px;
+    }
+    #grants {
+      padding: 4px 12px;
+    }
+  }
+  @media (max-width: 368px) {
+    .fo-app .topLine {
+      padding-inline: 8px;
+      gap: 5px;
+    }
+    .fo-app .topLine strong {
+      font-size: 14px;
+    }
+    .fo-app .topLine small {
+      font-size: 10px;
+    }
+    .fo-app .op {
+      padding-inline: 7px;
+    }
+    .fo-app .op strong {
+      font-size: 12px;
+    }
+    .fo-app .do.cds--btn {
+      font-size: 12px;
+    }
+    .fo-app .sheet :is(th, td) {
+      padding: 6px;
+      font-size: 11px;
+    }
+    .fo-app .teamTabs button {
+      font-size: 11px;
+    }
+    .fo-app .track span {
+      font-size: 11px;
+    }
+  }
+
+  .fo-app .cds--btn--ghost.do {
+    padding-inline-end: 12px;
+  }
+  .fo-app .cds--btn--ghost.do .cds--btn__icon {
+    margin-inline-start: 8px;
+  }
+  .fo-app .cds--btn--primary .cds--btn__icon {
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+    margin-block-start: 0;
+  }
+  #demo .quick:not(:disabled):hover {
+    background: #e8e8e8;
+  }
+  #demo #priorities .cds--btn {
+    padding-inline-end: 8px;
+  }
+  .fo-app .appDetail .topLine .ty-heading03 {
+    font-size: 20px;
+  }
+  @media (max-width: 550px) {
+    .tour {
+      gap: 6px;
+    }
+    .tour .explain {
+      width: calc(100% - 77px);
+    }
+    .tour .explain small {
+      display: block;
+      font-size: 10px;
+      line-height: 1.6;
+    }
+    .tour .explain h3 {
+      margin-block: 5px;
+    }
+  }
+  .tour {
+    border-radius: 0;
+    border: 0;
+    border-left: 4px solid #0f62fe;
+  }
+  .tourBtns .button.small {
+    font-weight: 400;
+    border-radius: 0;
+    transform: none;
+  }
+  .tourBtns button,
+  .tourBtns button:hover {
+    transform: none;
+    transition: background-color 0.12s;
+  }
+  @media (max-width: 500px) {
+    .tour .explain small span {
+      display: none;
+    }
+    .tour .explain small {
+      font-size: 11px;
+    }
+  }
+
+  .fo-app .op .noteLink {
+    color: var(--blue);
+    font-size: 14px;
+    min-height: 36px;
+    margin: 0;
+  }
+  @media (max-width: 385px) {
+    .fo-app .op .noteLink {
+      font-size: 12px;
+      gap: 3px;
+    }
+    .fo-app .op .noteLink svg {
+      width: 13px;
+    }
+  }
+}
