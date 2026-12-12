@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { RotateCcw, Truck } from "lucide-react";
+import { productRoom } from "@/components/room/room-data";
 import { ProductCard } from "@/components/product-card";
 import { getStoreProduct, listStoreProducts, listedPiece, productPath, type StoreProduct } from "@/lib/medusa";
 import { productMeasurementMeta, productPageCopy, productShareImage, productStructuredData } from "@/lib/product-seo";
@@ -77,12 +78,15 @@ function RelatedPieces({ products }: { products: StoreProduct[] }) {
   </section>;
 }
 
-async function RelatedCatalogue({ product }: { product: StoreProduct }) {
-  const catalogue = await listStoreProducts().catch((error: unknown) => {
+function loadCatalogue() {
+  return listStoreProducts().catch((error: unknown) => {
     console.error("Could not load related pieces", error);
     return [];
   });
-  return <RelatedPieces products={relatedPieces(product, catalogue)} />;
+}
+
+async function RelatedCatalogue({ product, catalogue }: { product: StoreProduct; catalogue: Promise<StoreProduct[]> }) {
+  return <RelatedPieces products={relatedPieces(product, await catalogue)} />;
 }
 
 export default async function ProductPage({ params, searchParams }: ProductPageProps) {
@@ -90,11 +94,12 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
   const product = await getStoreProduct(sku);
   if (!product) notFound();
   const variantId = selectedVariant(product, variant)?.id;
+  const catalogue = loadCatalogue();
   const path = productPath(product);
   const structuredData = productStructuredData(product, path);
   return <>
     {structuredData && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData }} />}
-    <ProductDetail key={variantId ?? product.id} product={product} initialVariantId={variantId} clerkConfigured={clerkCustomerAuthConfigured()} />
+    <ProductDetail key={variantId ?? product.id} product={product} initialVariantId={variantId} room={productRoom(product, catalogue)} clerkConfigured={clerkCustomerAuthConfigured()} />
     {path === AVANZI_SOFA_PATH && <section aria-labelledby="avanzi-fit-title" className="mx-auto w-full max-w-7xl space-y-2 px-6 pb-8">
       <h2 id="avanzi-fit-title" className="text-lg font-semibold">Will the Avanzi fit your room?</h2>
       <p className="max-w-prose text-muted-foreground">
@@ -103,7 +108,7 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
     </section>}
     <DeliveryAndReturns />
     <Suspense fallback={null}>
-      <RelatedCatalogue product={product} />
+      <RelatedCatalogue catalogue={catalogue} product={product} />
     </Suspense>
   </>;
 }

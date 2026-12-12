@@ -1,0 +1,238 @@
+.tour {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+  color: #221e18;
+  background: #f8f6f1;
+  border: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+}
+.tour [hidden] {
+  display: none !important;
+}
+.tour[open] {
+  display: flex;
+  flex-direction: column;
+}
+.head {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 5px 25px;
+  background: #f8f6f1;
+  border-bottom: 1px solid #221e1822;
+  min-height: 56px;
+  gap: 8px;
+}
+.head button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  justify-self: start;
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 550;
+  gap: 4px;
+}
+.title {
+  font:
+    400 27px/1 Georgia,
+    serif;
+  letter-spacing: -0.02em;
+}
+.experience {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: #f1eee8;
+}
+.experience iframe,
+.poster,
+.poster img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.poster {
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  background: #f8f6f1;
+}
+.poster img {
+  object-fit: cover;
+  opacity: 0.75;
+}
+.poster span {
+  position: relative;
+  max-width: 80%;
+  background: #ffffffed;
+  border-radius: 26px;
+  padding: 12px 18px;
+  font-size: 14px;
+  box-shadow: 0 2px 15px #27190016;
+}
+.head .fine {
+  justify-self: end;
+  font-size: 14px;
+  font-weight: 500;
+  gap: 9px;
+  white-space: nowrap;
+}
+.head .fine i {
+  display: block;
+  width: 32px;
+  height: 19px;
+  border-radius: 20px;
+  background: #817e77;
+  padding: 3px;
+  transition: background 0.15s;
+}
+.head .fine i:before {
+  content: "";
+  display: block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 3px #20160a44;
+  transition: transform 0.15s;
+}
+.head .fine[aria-checked="true"] i {
+  background: #221e18;
+}
+.head .fine[aria-checked="true"] i:before {
+  transform: translateX(13px);
+}
+.message {
+  position: absolute;
+  z-index: 2;
+  top: 20%;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  padding: 9px 16px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  background: #211b16e6;
+  border-radius: 24px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.poster canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.75;
+  filter: blur(3px);
+}
+
+/* One row over the room on phones. Only the two controls take pointer events. */
+@media (max-width: 760px), (max-height: 550px) and (orientation: landscape) {
+  .head {
+    position: absolute;
+    z-index: 3;
+    top: calc(12px + env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    padding: 0;
+    background: none;
+    border: 0;
+    min-height: 0;
+    gap: 7px;
+    display: flex;
+    pointer-events: none;
+  }
+  .head button {
+    height: 44px;
+    color: #221e18;
+    background: rgba(251, 249, 245, 0.87);
+    backdrop-filter: blur(16px);
+    border: 1px solid #ffffff8c;
+    box-shadow:
+      0 3px 20px #2c201125,
+      inset 0 1px 0 #ffffff60;
+    border-radius: 30px;
+    pointer-events: auto;
+  }
+  .head .back {
+    width: 44px;
+  }
+  .head .back svg {
+    width: 22px;
+    height: 22px;
+  }
+  .head .back span,
+  .title {
+    display: none;
+  }
+  .head .fine {
+    font:
+      550 12px/1 -apple-system,
+      BlinkMacSystemFont,
+      "Segoe UI",
+      Arial,
+      sans-serif;
+    gap: 7px;
+    padding: 0 10px 0 13px;
+  }
+  .head .fine[aria-checked="true"] {
+    background: #221e18;
+    color: white;
+    border-color: #ffffff69;
+  }
+  .head .fine[aria-checked="true"] i {
+    background: #c2a371;
+  }
+  .head .fine:disabled {
+    opacity: 0.82;
+  }
+  .message {
+    top: calc(122px + env(safe-area-inset-top));
+    max-width: 96vw;
+    white-space: normal;
+    width: max-content;
+  }
+}
+@media (max-width: 389px), (max-height: 550px) and (orientation: landscape) and (max-width: 650px) {
+  .head {
+    left: max(8px, env(safe-area-inset-left));
+    gap: 4px;
+  }
+  .head .fine {
+    padding-inline: 8px;
+    gap: 5px;
+  }
+}
+@media (max-width: 339px), (max-height: 550px) and (orientation: landscape) and (max-width: 565px) {
+  .head .fine {
+    font-size: 11.5px;
+    gap: 4px;
+    padding-inline: 7px;
+  }
+  .head .fine i {
+    width: 28px;
+    height: 17px;
+  }
+  .head .fine i:before {
+    width: 11px;
+    height: 11px;
+  }
+  .head .fine[aria-checked="true"] i:before {
+    transform: translateX(11px);
+  }
+}
