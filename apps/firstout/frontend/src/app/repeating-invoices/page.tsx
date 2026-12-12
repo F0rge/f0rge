@@ -168,12 +168,12 @@ function RepeatingInvoicesContent() {
     }
   }
 
-  async function handleRun(id: string) {
-    setRunningId(id);
+  async function handleRun(schedule: RepeatingInvoice) {
+    setRunningId(schedule.id);
     setError(null);
     setSuccess(null);
     try {
-      const result = await runRepeatingInvoice(id);
+      const result = await runRepeatingInvoice(schedule.id, schedule.next_date);
       setSuccess(`Created ${result.invoice.invoice_number}.`);
       setRunTarget(null);
       setRefreshKey((value) => value + 1);
@@ -266,7 +266,7 @@ function RepeatingInvoicesContent() {
         primaryButtonText={runningId ? "Creating invoice…" : "Create invoice"} secondaryButtonText="Cancel"
         primaryButtonDisabled={runningId !== null}
         onRequestClose={() => { if (!runningId) setRunTarget(null); }}
-        onRequestSubmit={() => { if (runTarget) void handleRun(runTarget.id); }}>
+        onRequestSubmit={() => { if (runTarget) void handleRun(runTarget); }}>
         <p>Create a tax invoice from {runTarget?.name || "this schedule"}? This posts the invoice and advances the next date.</p>
       </Modal>
 

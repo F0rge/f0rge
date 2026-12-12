@@ -21,7 +21,7 @@ from app.schemas.repeating_invoice import (
     RepeatingInvoiceUpdate,
 )
 from app.services.invoices import InvoiceService
-from f0rge_core.exceptions import NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -92,38 +92,54 @@ class RepeatingInvoiceService:
         return self._to_response(await self._get_or_404(schedule.id))
 
     async def run(
-        self, schedule_id: uuid.UUID, user_id: Optional[uuid.UUID] = None
+        self,
+        schedule_id: uuid.UUID,
+        user_id: Optional[uuid.UUID] = None,
+        *,
+        expected_next_date: Optional[datetime.date] = None,
     ) -> RepeatingInvoiceRunResponse:
-        schedule = await self._get_or_404(schedule_id)
-        if not schedule.is_active:
-            raise ValidationError("Repeating invoice is not active")
-        if not schedule.lines:
-            raise ValidationError("Repeating invoice has no lines")
+        async with unit_of_work(self.db):
+            # Legacy callers do not send the date from their screen. Capture the
+            # period they observed before waiting on any in-progress run.
+            observed_date = expected_next_date or await self.crud.next_date(schedule_id)
+            schedule = await self._get_or_404(schedule_id, for_update=True)
+            if schedule.next_date != observed_date:
+                raise ConflictError(
+                    "The next invoice date changed. Refresh the schedule and try again."
+                )
+            if not schedule.is_active:
+                raise ValidationError("Repeating invoice is not active")
+            if not schedule.lines:
+                raise ValidationError("Repeating invoice has no lines")
 
-        invoice = await self.invoice_service.create(
-            InvoiceCreate(
-                customer_id=schedule.customer_id,
-                issue_date=min(schedule.next_date, shop_today()),
-                lines=[
-                    InvoiceLineCreate(
-                        description=line.description,
-                        qty=line.qty,
-                        unit_ex_vat=line.unit_ex_vat,
-                    )
-                    for line in schedule.lines
-                ],
-            ),
-            user_id,
-        )
-        schedule.next_date = advance_month(schedule.next_date, schedule.day_of_month)
-        await self.crud.commit_refresh(schedule)
-        return RepeatingInvoiceRunResponse(
-            schedule=self._to_response(await self._get_or_404(schedule.id)),
-            invoice=invoice,
-        )
+            invoice = await self.invoice_service.stage_create(
+                InvoiceCreate(
+                    customer_id=schedule.customer_id,
+                    issue_date=min(schedule.next_date, shop_today()),
+                    lines=[
+                        InvoiceLineCreate(
+                            description=line.description,
+                            qty=line.qty,
+                            unit_ex_vat=line.unit_ex_vat,
+                        )
+                        for line in schedule.lines
+                    ],
+                ),
+                user_id,
+            )
+            schedule.next_date = advance_month(schedule.next_date, schedule.day_of_month)
+            await self.db.flush()
+            await self.db.refresh(invoice)
+            result = RepeatingInvoiceRunResponse(
+                schedule=self._to_response(schedule),
+                invoice=await self.invoice_service.get(invoice.id, user_id),
+            )
+        return result
 
-    async def _get_or_404(self, schedule_id: uuid.UUID) -> RepeatingInvoice:
-        schedule = await self.crud.get_by_id(schedule_id)
+    async def _get_or_404(
+        self, schedule_id: uuid.UUID, *, for_update: bool = False
+    ) -> RepeatingInvoice:
+        schedule = await self.crud.get_by_id(schedule_id, for_update=for_update)
         if schedule is None:
             raise NotFoundError("Repeating invoice not found")
         return schedule

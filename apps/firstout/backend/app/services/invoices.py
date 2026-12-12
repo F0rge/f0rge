@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import uuid
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Optional
 
@@ -15,6 +16,7 @@ from app.crud.customer import CustomerCRUD
 from app.crud.sku import SkuCRUD
 from app.crud.tax_invoice import TaxInvoiceCRUD
 from app.models.books_event import BooksDocumentType, BooksEventAction
+from app.models.customer import Customer
 from app.models.sales_staff import SalesStaff
 from app.models.tax_invoice import InvoiceLine, TaxInvoice
 from app.schemas.invoice import (
@@ -57,6 +59,15 @@ from app.services.tax_invoice_issue import TaxInvoiceIssue
 from app.services.vat import CENT, ex_to_inc
 from f0rge_core.exceptions import NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
+
+
+@dataclass(frozen=True)
+class _InvoicePreparation:
+    customer: Customer
+    lines: list[InvoiceLine]
+    vat_rate: Decimal
+    total_inc_vat: Decimal
+    override_note: Optional[str]
 
 
 class InvoiceService:
@@ -214,6 +225,24 @@ class InvoiceService:
         on_account: bool = False,
         payment: Optional[InvoicePaymentCreate] = None,
     ) -> InvoiceResponse:
+        prepared = await self._prepare_create(data, user_id)
+        async with unit_of_work(self.db):
+            invoice = await self._stage_prepared(data, prepared, user_id, on_account, payment)
+        await self.crud.refresh(invoice)
+        return await self.get(invoice.id, user_id)
+
+    async def stage_create(
+        self,
+        data: InvoiceCreate,
+        user_id: Optional[uuid.UUID] = None,
+    ) -> TaxInvoice:
+        """Issue an unpaid invoice in the caller's transaction."""
+        prepared = await self._prepare_create(data, user_id)
+        return await self._stage_prepared(data, prepared, user_id, False, None)
+
+    async def _prepare_create(
+        self, data: InvoiceCreate, user_id: Optional[uuid.UUID]
+    ) -> _InvoicePreparation:
         await SkuArchiveService(self.db).lock_skus(
             [line.sku_id for line in data.lines if line.sku_id is not None]
         )
@@ -232,41 +261,46 @@ class InvoiceService:
             user_id=user_id,
         )
 
-        async with unit_of_work(self.db):
-            invoice = await TaxInvoiceIssue(self.db).issue(
-                customer=customer,
-                issue_date=data.issue_date,
-                due_date=data.due_date,
-                lines=line_models,
-                vat_rate=priced.vat_rate,
-                prices_include_vat=shows_prices_including_vat(customer),
-                memo="Tax invoice",
-                actor_user_id=user_id,
-                event_note=override_note,
-                sales_staff_id=data.sales_staff_id,
-                on_account=on_account,
-                note_printed=data.note_printed,
-                note_internal=data.note_internal,
-            )
-            if payment is not None:
-                # Same transaction: a refused payment leaves no invoice behind.
-                await PaymentService(self.db).stage_payment_in(
-                    PaymentCreate(
-                        direction="in",
-                        invoice_id=invoice.id,
-                        amount=total_inc,
-                        currency="ZAR",
-                        paid_on=payment.paid_on,
-                        tender=payment.tender,
-                        reference=payment.reference,
-                    ),
-                    user_id,
-                )
-            await self.crud.commit_refresh(invoice)
+        return _InvoicePreparation(customer, line_models, priced.vat_rate, total_inc, override_note)
 
-        reloaded = await self.crud.get_by_id(invoice.id)
-        assert reloaded is not None
-        return await self._to_response(reloaded, user_id)
+    async def _stage_prepared(
+        self,
+        data: InvoiceCreate,
+        prepared: _InvoicePreparation,
+        user_id: Optional[uuid.UUID],
+        on_account: bool,
+        payment: Optional[InvoicePaymentCreate],
+    ) -> TaxInvoice:
+        invoice = await TaxInvoiceIssue(self.db).issue(
+            customer=prepared.customer,
+            issue_date=data.issue_date,
+            due_date=data.due_date,
+            lines=prepared.lines,
+            vat_rate=prepared.vat_rate,
+            prices_include_vat=shows_prices_including_vat(prepared.customer),
+            memo="Tax invoice",
+            actor_user_id=user_id,
+            event_note=prepared.override_note,
+            sales_staff_id=data.sales_staff_id,
+            on_account=on_account,
+            note_printed=data.note_printed,
+            note_internal=data.note_internal,
+        )
+        if payment is not None:
+            # Same transaction: a refused payment leaves no invoice behind.
+            await PaymentService(self.db).stage_payment_in(
+                PaymentCreate(
+                    direction="in",
+                    invoice_id=invoice.id,
+                    amount=prepared.total_inc_vat,
+                    currency="ZAR",
+                    paid_on=payment.paid_on,
+                    tender=payment.tender,
+                    reference=payment.reference,
+                ),
+                user_id,
+            )
+        return invoice
 
     async def document_data(self, invoice_id: uuid.UUID) -> DocumentData:
         invoice = await self.crud.get_by_id(invoice_id)

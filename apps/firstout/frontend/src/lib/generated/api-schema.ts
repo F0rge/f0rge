@@ -11479,6 +11479,14 @@ export interface components {
              */
             updated_at: string;
         };
+        /** RepeatingInvoiceRun */
+        RepeatingInvoiceRun: {
+            /**
+             * Expected Next Date
+             * Format: date
+             */
+            expected_next_date: string;
+        };
         /** RepeatingInvoiceRunResponse */
         RepeatingInvoiceRunResponse: {
             schedule: components["schemas"]["RepeatingInvoiceResponse"];
@@ -23681,7 +23689,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RepeatingInvoiceRun"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             201: {

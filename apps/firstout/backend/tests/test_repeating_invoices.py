@@ -2,7 +2,31 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import AsyncExitStack
+from datetime import date
+from decimal import Decimal
+
+import pytest
 from httpx import AsyncClient
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.database import Base, TenantSession
+from app.models.customer import Customer
+from app.models.repeating_invoice import RepeatingInvoice
+from app.models.tax_invoice import TaxInvoice
+from app.models.team import Team
+from app.models.user import User
+from app.schemas.invoice import InvoiceLineCreate
+from app.schemas.repeating_invoice import RepeatingInvoiceCreate, RepeatingInvoiceRunResponse
+from app.services.chart_of_accounts import ChartOfAccountsSeedService
+from app.services.repeating_invoices import RepeatingInvoiceService
+from app.services.users import BootstrapService
+from f0rge_core.exceptions import ConflictError
+from f0rge_db.crud import unit_of_work
+from f0rge_db.organisation import tenant_id_ctx
 
 from tests.test_ledger_invoices import _create_customer
 
@@ -71,3 +95,119 @@ async def test_unauthenticated_repeating_invoices_returns_401(async_client: Asyn
         },
     )
     assert resp.status_code == 401
+
+
+async def test_failed_schedule_update_rolls_back_invoice(
+    owner_client: AsyncClient, async_db: AsyncSession
+) -> None:
+    customer_id = await _create_customer(owner_client)
+    schedule = await _create_telephone_schedule(owner_client, customer_id)
+    await async_db.execute(
+        text("""
+        CREATE FUNCTION pg_temp.reject_advance() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE EXCEPTION 'could not advance the schedule';
+        END $$;
+    """)
+    )
+    await async_db.execute(
+        text("""
+        CREATE TRIGGER reject_advance BEFORE UPDATE OF next_date ON repeating_invoices
+        FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_advance()
+    """)
+    )
+    await async_db.commit()  # Keep the trigger when the request rolls back its savepoint.
+
+    path = f"/api/v1/repeating-invoices/{schedule['id']}"
+    with pytest.raises(DBAPIError, match="could not advance the schedule"):
+        await owner_client.post(f"{path}/run")
+
+    listed = await owner_client.get("/api/v1/invoices")
+    assert listed.status_code == 200
+    assert not [row for row in listed.json()["items"] if row["customer_id"] == customer_id]
+    reloaded = await owner_client.get(path)
+    assert reloaded.json()["next_date"] == schedule["next_date"]
+
+
+async def test_run_refuses_a_period_already_advanced(owner_client: AsyncClient) -> None:
+    customer_id = await _create_customer(owner_client)
+    schedule = await _create_telephone_schedule(owner_client, customer_id)
+    path = f"/api/v1/repeating-invoices/{schedule['id']}/run"
+    period = {"expected_next_date": schedule["next_date"]}
+    created = await owner_client.post(path, json=period)
+    assert created.status_code == 201, created.text
+
+    refused = await owner_client.post(path, json=period)
+    assert refused.status_code == 409, refused.text
+    assert "next invoice date changed" in refused.json()["detail"]
+
+
+async def test_concurrent_repeating_runs_issue_one_invoice(second_postgres_url: str) -> None:
+    async with AsyncExitStack() as stack:
+        engine = create_async_engine(second_postgres_url)
+        stack.push_async_callback(engine.dispose)
+        async with engine.begin() as conn:
+            await conn.execute(text("CREATE EXTENSION citext"))
+            await conn.execute(text("CREATE EXTENSION pg_trgm"))
+            await conn.run_sync(Base.metadata.create_all)
+        maker = async_sessionmaker(engine, expire_on_commit=False, sync_session_class=TenantSession)
+        async with maker() as setup:
+            await BootstrapService(setup).seed_if_empty()
+            team_id = await setup.scalar(select(Team.id))
+            actor_id = await setup.scalar(select(User.id))
+            assert team_id is not None and actor_id is not None
+        token = tenant_id_ctx.set(team_id)
+        stack.callback(tenant_id_ctx.reset, token)
+        async with maker() as setup:
+            chart = ChartOfAccountsSeedService(setup)
+            await chart.seed_if_empty()
+            customer = Customer(name="Concurrent Repeat Fixture")
+            async with unit_of_work(setup):
+                setup.add(customer)
+            schedule = await RepeatingInvoiceService(setup).create(
+                RepeatingInvoiceCreate(
+                    customer_id=customer.id,
+                    next_date=date(2026, 1, 15),
+                    day_of_month=15,
+                    lines=[InvoiceLineCreate(description="Rent", qty=1, unit_ex_vat=Decimal(100))],
+                ),
+                actor_id,
+            )
+
+        async with maker() as blocker, maker() as first, maker() as second:
+            await blocker.scalar(
+                select(RepeatingInvoice.id)
+                .where(RepeatingInvoice.id == schedule.id)
+                .with_for_update()
+            )
+            pids = [
+                await session.scalar(text("SELECT pg_backend_pid()")) for session in (first, second)
+            ]
+            assert pids[0] != pids[1]
+            tasks = [
+                asyncio.create_task(RepeatingInvoiceService(session).run(schedule.id, actor_id))
+                for session in (first, second)
+            ]
+            try:
+                # A database lock, rather than a sleep, proves both runs reached FOR UPDATE
+                # with the same expected date.
+                async with asyncio.timeout(10):
+                    for pid in pids:
+                        while not await blocker.scalar(
+                            text("SELECT cardinality(pg_blocking_pids(:pid)) > 0"), {"pid": pid}
+                        ):
+                            await asyncio.sleep(0.01)
+            finally:
+                await blocker.rollback()
+                results = await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 10)
+
+        assert sum(isinstance(result, RepeatingInvoiceRunResponse) for result in results) == 1
+        errors = [result for result in results if isinstance(result, ConflictError)]
+        assert len(errors) == 1 and "next invoice date changed" in str(errors[0])
+        async with maker() as check:
+            invoices = (
+                await check.scalars(select(TaxInvoice).where(TaxInvoice.customer_id == customer.id))
+            ).all()
+            assert [invoice.issue_date for invoice in invoices] == [date(2026, 1, 15)]
+            persisted = await RepeatingInvoiceService(check).get(schedule.id)
+            assert persisted.next_date == date(2026, 2, 15)

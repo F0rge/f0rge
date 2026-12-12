@@ -12058,6 +12058,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RepeatingInvoiceRun"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": "Successful Response",
@@ -35679,6 +35696,20 @@
           "updated_at"
         ],
         "title": "RepeatingInvoiceResponse"
+      },
+      "RepeatingInvoiceRun": {
+        "properties": {
+          "expected_next_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Expected Next Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expected_next_date"
+        ],
+        "title": "RepeatingInvoiceRun"
       },
       "RepeatingInvoiceRunResponse": {
         "properties": {

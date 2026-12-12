@@ -1658,9 +1658,10 @@ export function createRepeatingInvoice(
   });
 }
 
-export function runRepeatingInvoice(id: string): Promise<RepeatingInvoiceRun> {
+export function runRepeatingInvoice(id: string, expectedNextDate: string): Promise<RepeatingInvoiceRun> {
   return apiFetch<RepeatingInvoiceRun>(`/repeating-invoices/${id}/run`, {
     method: "POST",
+    body: JSON.stringify({ expected_next_date: expectedNextDate }),
   });
 }
 

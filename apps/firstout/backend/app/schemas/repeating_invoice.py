@@ -51,6 +51,10 @@ class RepeatingInvoiceResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class RepeatingInvoiceRun(BaseModel):
+    expected_next_date: datetime.date
+
+
 class RepeatingInvoiceRunResponse(BaseModel):
     schedule: RepeatingInvoiceResponse
     invoice: InvoiceResponse
