@@ -2,7 +2,6 @@
 
 import { Button, cn } from "@f0rge/ui";
 import { Expand, Maximize, Minimize, Pause, Play, Shrink, Volume2, VolumeX, X } from "lucide-react";
-import Image from "next/image";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { Film } from "./product-films";
 import { useFilmPlayback } from "./use-film-playback";
@@ -16,13 +15,6 @@ type Props = {
   onFailure: () => void;
 };
 
-export function FilmTiles({ film, onFailure }: Pick<Props, "film" | "onFailure">) {
-  return film.tiles.map((src) => (
-    <Image key={src} src={src} unoptimized alt="" width={640} height={360} draggable={false}
-      className="size-full min-w-0 object-cover" onError={onFailure} />
-  ));
-}
-
 export function ProductFilm({ film, title, shown, obscured, onFailure }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
@@ -34,7 +26,6 @@ export function ProductFilm({ film, title, shown, obscured, onFailure }: Props) 
     src: film.src, mobileSrc: film.mobileSrc, active: shown && !obscured, full, shotAt: film.shotAt,
   });
   const { band, video, shot, muted, paused, sound, toggle } = playback;
-  const slot = shot < 2 ? 0 : shot < 5 ? 1 : 2;
   const Audio = muted ? VolumeX : Volume2;
   const Motion = paused ? Play : Pause;
   const audioLabel = muted ? "Unmute film" : "Mute film";
@@ -59,10 +50,9 @@ export function ProductFilm({ film, title, shown, obscured, onFailure }: Props) 
   }, [full]);
 
   return (
-    <div ref={band} hidden={!shown} className={styles.band} data-slot={slot} role="group"
+    <div ref={band} hidden={!shown} className={styles.band} role="group"
       aria-label={`${title} detail film with instrumental music`}
       style={{ "--tone": film.tint, "--focus": `${film.focus[shot]}%` } as CSSProperties}>
-      <div className={styles.tiles}><FilmTiles film={film} onFailure={onFailure} /></div>
 
       {/* The same media element stays mounted when the browser promotes its window
           to a modal, keeping playback time, audio and the buffered source. */}
@@ -73,7 +63,7 @@ export function ProductFilm({ film, title, shown, obscured, onFailure }: Props) 
           expand.current?.focus({ preventScroll: true });
         }}>
         <video ref={video} muted={muted} loop playsInline preload="none" disablePictureInPicture
-          aria-label={`${title} close-ups with instrumental music`} poster={film.tiles[full ? film.poster : 0]}
+          aria-label={`${title} close-ups with instrumental music`} poster={film.tiles[film.poster]}
           className={cn("size-full", fill && styles.fill)}
           onError={onFailure}
           onVolumeChange={(event) => playback.setMuted(event.currentTarget.muted)}

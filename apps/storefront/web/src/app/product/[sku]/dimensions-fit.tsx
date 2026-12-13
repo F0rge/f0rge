@@ -1,4 +1,3 @@
-import { ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
 import { fitPhoto, type FitPhoto } from "@/lib/fit-photos";
 import { centimetreMeasurements, type ComponentDimensions, type Measurement } from "@/lib/product-dimensions";
@@ -117,17 +116,16 @@ export function DimensionsFit({ title, sku, gallery, measurements, components }:
     ?? measurements.find(({ axis }) => axis === "height")
     ?? measurements[0];
 
-  return <details open data-dimensions-fit className={styles.panel}>
-    <summary>
+  return <div data-dimensions-fit className={styles.panel}>
+    <h2>
       <span>Dimensions &amp; fit</span>
       <span className={styles.summaryValue}>{components?.length ? components.length + (components.length === 1 ? " piece" : " pieces") : `${amount(summary)} ${axisSummary[summary.axis]}`}</span>
-      <ChevronDown aria-hidden="true" size={16} className={styles.chevron} />
-    </summary>
+    </h2>
     {components?.length ? components.map((component, index) => <section key={index} className="mt-3">
       <h3 className="mb-1 text-sm font-medium">{component.label}</h3>
       <MeasurementGuide title={`${title}, ${component.label}`} photo={fitPhoto(sku, gallery, component.label)}
         measurements={centimetreMeasurements(component)} label={`Measurements for ${component.label}`} />
     </section>) : <MeasurementGuide title={title} photo={fitPhoto(sku, gallery)} measurements={measurements}
       label={sku ? `Measurements for SKU ${sku}` : "Measurements"} />}
-  </details>;
+  </div>;
 }

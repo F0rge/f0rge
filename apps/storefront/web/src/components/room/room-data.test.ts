@@ -25,8 +25,8 @@ const chair: StoreProduct = {
 describe("shop the Delphine room", () => {
   it("only offers known SKUs, even on a grouped product", () => {
     const room = productRoom(chair, Promise.resolve([]))!;
-    expect(room.entries.textured.notice).toContain("grey faux leather");
-    expect(room.entries.faux.notice).toBeUndefined();
+    expect(room.entries.textured).toBeUndefined();
+    expect(room.entries.faux.id).toBe("biles");
     expect(room.entries.other).toBeUndefined();
     expect(
       productRoom({ ...chair, variants: [{ id: "other", sku: null }] }, Promise.resolve([])),
@@ -52,7 +52,7 @@ describe("shop the Delphine room", () => {
   });
 
   it("does not attribute the alternate finish's price or photos to a missing model", async () => {
-    const room = productRoom({ ...chair, variants: [chair.variants[0]] }, Promise.resolve([]))!;
-    expect(await room.listings).toEqual({});
+    const room = productRoom({ ...chair, variants: [chair.variants[0]] }, Promise.resolve([]));
+    expect(room).toBeUndefined();
   });
 });

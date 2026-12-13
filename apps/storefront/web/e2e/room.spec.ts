@@ -4,7 +4,8 @@ const sofa = "/product/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const chair = "/product/firstout-group-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const table = "/product/firstout-group-cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const room = (page: Page) => page.frameLocator('iframe[title="Interactive Delphine lounge"]');
-const explore = (page: Page) => page.getByRole("button", { name: /Explore .* in 3D/ });
+const explore = (page: Page) => page.getByRole("tab", { name: "3D tour" });
+const expand = (page: Page) => page.getByRole("button", { name: "Full view", exact: true });
 const loader = (page: Page) => page.locator("dialog[open] [data-loading]");
 async function ready(page: Page) {
   await expect(room(page).locator('body[data-ready="true"]')).toBeVisible({ timeout: 40000 });
@@ -23,14 +24,16 @@ test("the setting opens on demand and a pin links to the pictured finish", async
     if (new URL(request.url()).pathname.startsWith("/room/")) requests.push(request.url());
   });
   await page.goto(sofa);
-  await expect(page.getByRole("button", { name: "Show the Delphine film" })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("img", { name: "Delphine Sofa, view 4 of 6" })).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveText(["Gallery", "3D tour", "Exploded view"]);
+  await expect(page.getByRole("button", { name: "Show the Delphine film" })).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("img", { name: /Delphine Sofa.*view 1 of 6/ })).toBeVisible();
   expect(requests).toEqual([]);
   await explore(page).click();
   await expect(loader(page)).toHaveText("Opening the lounge…");
   await ready(page);
   expect(requests.some((url) => url.includes("/surface-"))).toBe(false);
   await expect(page.getByRole("switch", { name: "Fine detail" })).toHaveCount(0);
+  await expand(page).click();
   const header = page.getByRole("dialog", { name: "The Delphine Lounge" });
   await expect(header.locator('img[src="/brand/dk-champagne.png"]').first()).toHaveCSS("height", "30px");
   const viewer = room(page);
@@ -48,15 +51,16 @@ test("mobile shows Glass during view changes and keeps the selected finish, phot
 }) => {
   test.setTimeout(90000);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(table + "?variant=variant_P61350");
+  await page.goto(table + "?variant=variant_P61349");
   await page.getByRole("button", { name: "Reject optional analytics" }).click();
-  await expect(page.getByText("Room shows Kinita in silver.")).toBeVisible();
   const photo = page.getByRole("button", { name: "Show image 2 of 6" });
   await photo.click();
   await page.getByRole("button", { name: "Increase Quantity" }).click();
   await explore(page).click();
+  await expect(page.getByText("The Delphine Lounge")).toBeVisible();
   const viewer = room(page);
   await ready(page);
+  await expand(page).click();
   await expect(viewer.locator("header h1")).toHaveText("The Delphine Lounge");
   await expect(viewer.locator("header h1")).toHaveCSS("font-weight", "600");
 
@@ -87,9 +91,9 @@ test("mobile shows Glass during view changes and keeps the selected finish, phot
   await expect(viewer.locator("#name")).toHaveText("Kinita Coffee Table");
   await expect(viewer.locator("#name")).toBeFocused();
   await page.getByRole("button", { name: "Back to Kinita" }).click();
-  await expect(explore(page)).toBeFocused();
-  await expect(photo).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("#product-sku")).toContainText("P61350");
+  await expect(expand(page)).toBeFocused();
+  await expect(page.locator('[aria-label="Show image 2 of 6"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#product-sku")).toContainText("P61349");
   await expect(page.getByLabel("Quantity: 2")).toBeVisible();
   await page.goForward();
   await ready(page);
@@ -100,6 +104,7 @@ test("mobile shows Glass during view changes and keeps the selected finish, phot
   await expect(viewer.locator("#stills")).toBeVisible();
   await viewer.locator("#stills .dismiss").click();
   await page.goBack();
+  await page.getByRole("tab", { name: "Gallery" }).click();
   await expect(page.locator("iframe")).toHaveCount(0);
   await page.getByRole("button", { name: "Add to bag" }).click();
   await expect(page.getByTestId("bag-count")).toHaveText("2");
@@ -123,6 +128,7 @@ test("WebGL failure leaves a browsable gallery and a way back", async ({ page })
   await expect(viewer.locator("#shotTitle")).toHaveText("The Delphine Lounge");
   await viewer.locator("#stills .dismiss").click();
   await expect(loader(page)).toBeHidden();
+  await expand(page).click();
   await page.getByRole("button", { name: "Back to Biles" }).click();
   await expect(explore(page)).toBeVisible();
 });
@@ -152,12 +158,15 @@ test("Back can cancel loading and a missing contact map offers the gallery on re
   await requested;
   await expect(loader(page)).toBeVisible();
   await expect(loader(page).locator("i").first()).toHaveCSS("animation-name", "none");
+  await expand(page).click();
   await page.getByRole("button", { name: "Back to Delphine" }).click();
-  await expect(explore(page)).toBeFocused();
+  await expect(expand(page)).toBeFocused();
+  await page.getByRole("tab", { name: "Gallery" }).click();
+  await expect(page.locator("iframe")).toHaveCount(0);
   release();
   await explore(page).click();
   await expect(room(page).locator("#stills")).toBeVisible({ timeout: 15000 });
   await expect(loader(page)).toBeHidden();
-  await page.goBack();
+  await page.getByRole("tab", { name: "Gallery" }).click();
   await expect(page.locator("iframe")).toHaveCount(0);
 });

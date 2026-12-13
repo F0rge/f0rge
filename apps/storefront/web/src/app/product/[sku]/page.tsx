@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { RotateCcw, Truck } from "lucide-react";
+import { productStudies } from "@/components/room/studies/products";
 import { productRoom } from "@/components/room/room-data";
 import { ProductCard } from "@/components/product-card";
 import { getStoreProduct, listStoreProducts, listedPiece, productPath, type StoreProduct } from "@/lib/medusa";
@@ -99,7 +100,7 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
   const structuredData = productStructuredData(product, path);
   return <>
     {structuredData && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData }} />}
-    <ProductDetail key={variantId ?? product.id} product={product} initialVariantId={variantId} room={productRoom(product, catalogue)} clerkConfigured={clerkCustomerAuthConfigured()} />
+    <ProductDetail key={variantId ?? product.id} product={product} initialVariantId={variantId} room={productRoom(product, catalogue)} studies={productStudies(product, catalogue)} clerkConfigured={clerkCustomerAuthConfigured()} />
     {path === AVANZI_SOFA_PATH && <section aria-labelledby="avanzi-fit-title" className="mx-auto w-full max-w-7xl space-y-2 px-6 pb-8">
       <h2 id="avanzi-fit-title" className="text-lg font-semibold">Will the Avanzi fit your room?</h2>
       <p className="max-w-prose text-muted-foreground">

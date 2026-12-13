@@ -32,9 +32,18 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const [name, key, path] of products) {
-  test(`${key} plays only its own muted film and keeps the original six photographs`, async ({ page }) => {
+  test(`${key} shows the first photo before loading its own muted film and keeps all six photos`, async ({ page }) => {
     await page.goto(path);
     const video = film(page);
+    const thumbnails = page.getByRole("group", { name: "Product images" });
+    const clip = button(page, `Show the ${name} film`);
+    await expect(thumbnails.getByRole("button")).toHaveCount(7);
+    await expect(thumbnails.getByRole("button").first()).toHaveAttribute("aria-label", "Show image 1 of 6");
+    await expect(thumbnails.getByRole("button").nth(1)).toHaveAttribute("aria-label", `Show the ${name} film`);
+    await expect(button(page, "Show image 1 of 6")).toHaveAttribute("aria-pressed", "true");
+    await expect(clip).toHaveAttribute("aria-pressed", "false");
+    await expect(video).not.toHaveAttribute("src", /.+/);
+    await clip.click();
     await expect(video).toHaveCount(1);
     await expect(video).toHaveAttribute("src", "/films/" + key + ".mp4");
     await expect(video).toHaveJSProperty("muted", true);
@@ -46,12 +55,9 @@ for (const [name, key, path] of products) {
     await expect(video).toHaveJSProperty("videoHeight", original ? 1440 : 2160);
     if (!original) await expect(video).toHaveJSProperty("duration", 10);
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0);
-    await expect(page.getByRole("button", { name: /Explore .* in 3D/ })).toHaveCount(name === "Delphine" ? 1 : 0);
+    await expect(page.getByRole("tab", { name: "3D tour" })).toHaveCount(name === "Parks" ? 0 : 1);
 
-    const thumbnails = page.getByRole("group", { name: "Product images" });
-    await expect(thumbnails.getByRole("button")).toHaveCount(7);
-    const ribbon = button(page, `Show the ${name} film`);
-    await expect(ribbon).toHaveAttribute("aria-pressed", "true");
+    await expect(clip).toHaveAttribute("aria-pressed", "true");
     const gallery = page.locator("[data-main-image]");
     const height = await gallery.evaluate((el) => el.clientHeight);
     await button(page, "Unmute film").click();
@@ -66,7 +72,7 @@ for (const [name, key, path] of products) {
       await button(page, "Show image 4 of 6").click();
       await expect(gallery.getByRole("img", { name: /view 4 of 6/ })).toHaveCSS("object-fit", "contain");
     }
-    await ribbon.click();
+    await clip.click();
     await expect(video).toHaveJSProperty("paused", false);
     await expect(thumbnails.getByRole("button", { pressed: true })).toHaveCount(1);
   });
@@ -75,11 +81,15 @@ for (const [name, key, path] of products) {
 test("switching Simone finishes replaces the film and restores muted playback", async ({ page }) => {
   await page.goto(simone);
   const video = film(page);
+  await expect(button(page, "Show image 1 of 6")).toHaveAttribute("aria-pressed", "true");
+  await button(page, "Show the Simone film").click();
   await expect(video).toHaveAttribute("src", "/films/simone-graphite.mp4");
   await button(page, "Unmute film").click();
   await expect(video).toHaveJSProperty("muted", false);
   await button(page, "Antique Gold").click();
   await expect(page.locator("#product-sku")).toHaveText("SKU P62686PC4");
+  await expect(button(page, "Show image 1 of 6")).toHaveAttribute("aria-pressed", "true");
+  await button(page, "Show the Simone film").click();
   await expect(video).toHaveAttribute("src", "/films/simone-antique.mp4");
   await expect(video).toHaveJSProperty("muted", true);
   await button(page, "Open full view").click();
@@ -87,6 +97,8 @@ test("switching Simone finishes replaces the film and restores muted playback", 
   await button(page, "Close full view").click();
   await button(page, "Graphite Grey").click();
   await expect(page.locator("#product-sku")).toHaveText("SKU P62687PC4");
+  await expect(button(page, "Show image 1 of 6")).toHaveAttribute("aria-pressed", "true");
+  await button(page, "Show the Simone film").click();
   await expect(video).toHaveAttribute("src", "/films/simone-graphite.mp4");
   await expect(video).toHaveJSProperty("muted", true);
 });
@@ -94,9 +106,10 @@ test("switching Simone finishes replaces the film and restores muted playback", 
 test.describe("Touch gallery", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
-  test("both outside panels pause and resume on a tablet", async ({ page }) => {
+  test("the full gallery stage pauses and resumes on a tablet", async ({ page }) => {
     await page.setViewportSize({ width: 768, height: 1024 });
     await page.goto(parks);
+    await button(page, "Show the Parks film").tap();
     const video = film(page);
     const band = page.getByRole("group", { name: /Parks .* detail film/ });
     await expect(video).toHaveJSProperty("paused", false);
@@ -107,20 +120,17 @@ test.describe("Touch gallery", () => {
     await expect(video).toHaveJSProperty("paused", false);
   });
 
-  test("motion visits all three positions and opens the same video in portrait full view", async ({ page }) => {
+  test("the inline film fills the gallery and opens the same video in portrait full view", async ({ page }) => {
     await page.goto(hamilton);
+    await button(page, "Show the Hamilton film").tap();
     const video = film(page);
     await expect(video).toHaveAttribute("src", "/films/hamilton-mobile.mp4");
     await expect(video).toHaveJSProperty("videoWidth", 1920, { timeout: 15000 });
     await expect(video).toHaveJSProperty("videoHeight", 1080);
-    const band = page.getByRole("group", { name: /Hamilton .* detail film/ });
-    for (const slot of [0, 1, 2, 0]) {
-      await expect(band).toHaveAttribute("data-slot", String(slot), { timeout: 10000 });
-      await expect.poll(async () => {
-        const strip = (await band.boundingBox())!;
-        return ((await video.boundingBox())!.x - strip.x) / strip.width;
-      }).toBeCloseTo(slot * 0.27, 1);
-    }
+    const stage = page.locator("[data-main-image]");
+    await expect(video).toBeVisible();
+    expect(await video.boundingBox()).toEqual(await stage.boundingBox());
+    await expect(video).toHaveCSS("object-fit", "contain");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await button(page, "Unmute film").tap();
     await button(page, "Pause motion").tap();
@@ -158,6 +168,7 @@ test.describe("Touch gallery", () => {
       };
     });
     await page.goto(parks);
+    await button(page, "Show the Parks film").tap();
     const video = film(page);
     await expect(button(page, "Resume motion")).toBeVisible();
     await button(page, "Unmute film").tap();
@@ -175,6 +186,7 @@ test.describe("Touch gallery", () => {
 test("reduced motion waits for a decision and switching to another finish removes the film", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(maya);
+  await button(page, "Show the Maya film").click();
   const video = film(page);
   await expect(video).toHaveJSProperty("paused", true);
   await expect(video).not.toHaveAttribute("src", /.+/);
@@ -186,13 +198,14 @@ test("reduced motion waits for a decision and switching to another finish remove
   await button(page, "Grey").click();
   await expect(video).toHaveJSProperty("muted", true);
   await expect(video).toHaveJSProperty("paused", true);
-  await expect(button(page, "Show the Maya film")).toHaveAttribute("aria-pressed", "true");
+  await expect(button(page, "Show the Maya film")).toHaveAttribute("aria-pressed", "false");
 });
 
 test("a missing film leaves zoom, photographs and buying controls intact", async ({ page }) => {
   await page.route("**/films/parks.mp4", (route) => route.abort());
   const failed = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/films/parks.mp4"));
   await page.goto(parks);
+  await button(page, "Show the Parks film").click();
   await failed;
   await expect(button(page, "Show the Parks film")).toHaveCount(0);
   await expect(button(page, "Show image 1 of 6")).toHaveAttribute("aria-pressed", "true");
@@ -204,17 +217,24 @@ test("a missing film leaves zoom, photographs and buying controls intact", async
   await expect(page.getByTestId("bag-count")).toHaveText("1");
 });
 
-test("zoom pauses Delphine without losing the film, and stepping selects the original photo index", async ({ page }) => {
+test("gallery arrows include the film and zoom steps only through photographs", async ({ page }) => {
   await page.goto(delphine);
   const video = film(page);
+  const selected = (i: number) => expect(button(page, `Show image ${i} of 6`)).toHaveAttribute("aria-pressed", "true");
+  await selected(1);
+  await button(page, "Next gallery item").click();
+  await expect(button(page, "Show the Delphine film")).toHaveAttribute("aria-pressed", "true");
   await expect(video).toHaveJSProperty("paused", false);
-  await button(page, "Enlarge Delphine Sofa photograph").click();
-  await expect(video).toHaveJSProperty("paused", true);
-  await button(page, "Close photographs").click();
-  await expect(video).toHaveJSProperty("paused", false);
-  await button(page, "Enlarge Delphine Sofa photograph").click();
   await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("Escape");
-  await expect(button(page, "Show image 5 of 6")).toHaveAttribute("aria-pressed", "true");
+  await selected(2);
+  await expect(video).toHaveJSProperty("paused", true);
   await expect(video).toBeHidden();
+  await button(page, "Enlarge Delphine Sofa photograph").click();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Escape");
+  await selected(1);
+  await button(page, "Previous gallery item").click();
+  await selected(6);
+  await button(page, "Next gallery item").click();
+  await selected(1);
 });

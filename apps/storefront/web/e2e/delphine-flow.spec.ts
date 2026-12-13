@@ -27,7 +27,7 @@ test("the product keeps its gallery and quantity while the shopper explores the 
   expect(movies).toEqual([]);
 
   const flow = tour(page);
-  await button(page, "Inside Delphine").click();
+  await page.getByRole("tab", { name: "Exploded view" }).click();
   await expect(flow.getByRole("heading", { name: "The chaise" })).toBeInViewport();
   await expect(button(flow, "01 Chaise")).toHaveAttribute("aria-pressed", "true");
   await button(flow, "Bolster").first().click();
@@ -60,7 +60,7 @@ test("the product keeps its gallery and quantity while the shopper explores the 
   await button(room, "Back to Delphine").click();
   await expect(room).toBeHidden();
   await expect(button(flow, "View in room")).toBeFocused();
-  await expect(photo).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('[aria-label="Show image 2 of 6"]')).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByLabel("Quantity: 2", { exact: true })).toBeVisible();
   await button(flow, "Add 2 to bag").click();
   await expect(page.getByTestId("bag-count")).toHaveText("2");
@@ -73,7 +73,7 @@ test.describe("phone with reduced motion", () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await visitSofa(page);
     const flow = tour(page);
-    await button(page, "Inside Delphine").tap();
+    await page.getByRole("tab", { name: "Exploded view" }).tap();
     const finale = button(flow, "07 Finale");
     await expect(finale).toBeInViewport();
     await finale.tap();
@@ -89,7 +89,7 @@ test("a missing finale movie leaves the assembled sofa and section controls avai
   await page.route("**/delphine-flow/finale.mp4", (route) => route.abort());
   await visitSofa(page);
   const flow = tour(page);
-  await button(page, "Inside Delphine").click();
+  await page.getByRole("tab", { name: "Exploded view" }).click();
   await button(flow, "07 Finale").click();
   await expect(flow.getByText(/Animation unavailable/i)).toBeVisible();
   const still = flow.getByRole("img", { name: "The complete Delphine sofa" });
@@ -101,8 +101,8 @@ test("a missing finale movie leaves the assembled sofa and section controls avai
 
 test("other pieces in the same lounge keep the standard room gallery", async ({ page }) => {
   await page.goto(chair);
-  await expect(button(page, "Explore Biles in 3D")).toBeVisible();
-  await expect(button(page, "Inside Delphine")).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "3D tour" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Exploded view" })).toHaveCount(0);
   await expect(tour(page)).toHaveCount(0);
 });
 
@@ -114,7 +114,7 @@ test("late media cannot undo an early request to assemble", async ({ page }) => 
     await route.continue();
   });
   await visitSofa(page);
-  await button(page, "Inside Delphine").click();
+  await page.getByRole("tab", { name: "Exploded view" }).click();
   const flow = tour(page);
   await button(flow, "Assemble this section").click();
   release();
@@ -136,7 +136,7 @@ test("denied playback uses a still and skipping to delivery avoids the other fil
     HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException("Playback blocked", "NotAllowedError"));
   });
   await visitSofa(page);
-  await button(page, "Inside Delphine").click();
+  await page.getByRole("tab", { name: "Exploded view" }).click();
   const flow = tour(page);
   const clip = flow.locator("video");
   await expect.poll(() => clip.evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(1);
@@ -151,7 +151,7 @@ test("denied playback uses a still and skipping to delivery avoids the other fil
 test("the keyboard can reach the finale in landscape and zoom cancels automatic playback", async ({ page }) => {
   await page.setViewportSize({ width: 914, height: 412 });
   await visitSofa(page);
-  await button(page, "Inside Delphine").click();
+  await page.getByRole("tab", { name: "Exploded view" }).click();
   const flow = tour(page);
   await button(flow, "01 Chaise").press("ArrowLeft");
   await expect(button(flow, "07 Finale")).toBeFocused();
@@ -168,7 +168,8 @@ test("the keyboard can reach the finale in landscape and zoom cancels automatic 
 
 test("returning to the product mid-assembly releases the clip and permits a fresh visit", async ({ page }) => {
   await visitSofa(page);
-  await button(page, "Inside Delphine").click();
+  await button(page, "Show the Delphine film").click();
+  await page.getByRole("tab", { name: "Exploded view" }).click();
   const galleryFilm = page.locator("[data-main-image] video");
   await expect(galleryFilm).toHaveJSProperty("paused", true);
   const flow = tour(page);
@@ -180,7 +181,7 @@ test("returning to the product mid-assembly releases the clip and permits a fres
   await expect(clip).toHaveCount(0);
   await expect(button(page, "Show the Delphine film")).toHaveAttribute("aria-pressed", "true");
   await expect(galleryFilm).toHaveJSProperty("paused", false);
-  await button(page, "Inside Delphine").click();
+  await page.getByRole("tab", { name: "Exploded view" }).click();
   await expect(button(flow, "Show Bolster")).toBeVisible();
   await expect(clip).toHaveCSS("opacity", "0");
 });
@@ -189,6 +190,14 @@ test.describe("phone scrubbing", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
   test("scrolling and reversing draw intermediate poses without seeking through a movie", async ({ page }) => {
+    // Reverse before the joined still is ready. The original HD image must
+    // replace the scrub canvas even when the intervening source never loaded.
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/delphine-flow/chaise-joined.webp", async (route) => {
+      await pending;
+      await route.continue();
+    });
     const sheets: string[] = [];
     page.on("request", (request) => {
       const path = new URL(request.url()).pathname;
@@ -196,7 +205,7 @@ test.describe("phone scrubbing", () => {
     });
     await visitSofa(page);
     expect(sheets).toEqual([]);
-    await button(page, "Inside Delphine").tap();
+    await page.getByRole("tab", { name: "Exploded view" }).tap();
     const flow = tour(page);
     await button(flow, "01 Chaise").tap();
     const video = flow.locator("video");
@@ -208,11 +217,16 @@ test.describe("phone scrubbing", () => {
       const start = region.getBoundingClientRect().top - parseFloat(getComputedStyle(panel).top);
       window.scrollBy({ top: start + panel.offsetHeight * pos, behavior: "instant" });
     }, position);
-    await scrubTo(.33);
-    await expect(frame).toBeVisible();
-    await button(flow, "01 Chaise").tap();
-    await expect(button(flow, "Show Bolster")).toBeVisible();
-    await expect(frame).toBeHidden();
+    try {
+      await scrubTo(.33);
+      await expect(frame).toBeVisible();
+      await expect.poll(async () => Number(await frame.getAttribute("data-frame"))).toBeGreaterThan(40);
+      await button(flow, "01 Chaise").tap();
+      await expect(button(flow, "Show Bolster")).toBeVisible();
+      await expect(frame).toBeHidden();
+    } finally {
+      release();
+    }
     await scrubTo(.33);
     await expect(frame).toBeVisible();
     await expect.poll(async () => Number(await frame.getAttribute("data-frame"))).toBeGreaterThan(40);
@@ -235,7 +249,7 @@ test.describe("phone scrubbing", () => {
       await route.continue();
     });
     await visitSofa(page);
-    await button(page, "Inside Delphine").tap();
+    await page.getByRole("tab", { name: "Exploded view" }).tap();
     const flow = tour(page);
     const frame = flow.locator("canvas[data-frame]");
     try {
@@ -262,7 +276,7 @@ test.describe("phone scrubbing", () => {
       await route.continue();
     });
     await visitSofa(page);
-    await button(page, "Inside Delphine").tap();
+    await page.getByRole("tab", { name: "Exploded view" }).tap();
     const flow = tour(page);
     await flow.getByRole("img", { name: "The chaise, exploded view" }).evaluate((img: HTMLImageElement) => img.decode());
     const canvas = flow.locator("canvas[width='528']");
@@ -279,9 +293,13 @@ test.describe("phone scrubbing", () => {
   test("unavailable frame sheets leave a readable still and working navigation", async ({ page }) => {
     await page.route(/chaise-[0-5]\.webp$/, (route) => route.abort());
     await visitSofa(page);
-    await button(page, "Inside Delphine").tap();
+    await page.getByRole("tab", { name: "Exploded view" }).tap();
     const flow = tour(page);
-    await page.evaluate(() => window.scrollBy({ top: innerHeight * .33, behavior: "instant" }));
+    await expect(flow).toBeFocused();
+    await flow.evaluate((region) => {
+      const frame = region.firstElementChild as HTMLElement;
+      window.scrollBy({ top: frame.offsetHeight * .33, behavior: "instant" });
+    });
     const still = flow.getByRole("img", { name: "The chaise, assembled" });
     await expect(still).toBeInViewport();
     await still.evaluate((img: HTMLImageElement) => img.decode());
