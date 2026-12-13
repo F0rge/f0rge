@@ -64,8 +64,8 @@ function StockTip({ count, rail = false }: { count: number; rail?: boolean }) {
 }
 
 function DemoStock({ branch, data }: { branch: DemoBranch; data: ReturnType<typeof demoPerformance> }) {
-  const [offset, setOffset] = useState<number | null>(null);
-  const page = offset === null ? data : {
+  const [offset, setOffset] = useState(0);
+  const page = offset === 0 ? data : {
     low_stock_count: data.low_stock_count,
     low_stock: demoLowStock(branch).slice(offset, offset + stockPageSize),
   };

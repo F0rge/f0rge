@@ -1,4 +1,4 @@
-import { ArrowRight, ChevronUp, Download, Location, Store } from "@carbon/icons-react";
+import { Download, Location, Store } from "@carbon/icons-react";
 import { Button, ContentSwitcher, Heading, Section, Select, SelectItem, Switch, Tag } from "@carbon/react";
 import { useState, type ReactNode } from "react";
 
@@ -113,6 +113,7 @@ function Locations({ locations, selected, onSelect }: {
   );
 }
 
+// Matches LOW_STOCK_PAGE_SIZE in the backend: the report carries page one.
 export const stockPageSize = 10;
 type Stock = Pick<Performance, "low_stock" | "low_stock_count">;
 type Product = Stock["low_stock"][number];
@@ -131,33 +132,26 @@ export function StockProduct({ item, image }: { item: Product; image: ReactNode 
 export function StockList({ data, result, offset, setOffset, busy, failed, renderItem, children }: {
   data: Stock;
   result?: Stock;
-  offset: number | null;
-  setOffset: (offset: number | null) => void;
+  offset: number;
+  setOffset: (offset: number) => void;
   busy?: boolean;
   failed?: boolean;
   renderItem: (item: Product) => ReactNode;
   children?: ReactNode;
 }) {
-  const expanded = offset !== null;
   const rows = result?.low_stock ?? [];
   const count = result?.low_stock_count ?? data.low_stock_count;
   return (
     <Section className={styles.panel} aria-label="Low stock">
       <div className={styles.panelHead}>
         <Heading className="cds--type-heading-03">Low stock <Tag size="sm" type="gray">{count}</Tag></Heading>
-        {(expanded || data.low_stock_count > data.low_stock.length) && (
-          <Button kind="ghost" size="sm" renderIcon={expanded ? ChevronUp : ArrowRight} aria-expanded={expanded}
-            onClick={() => setOffset(expanded ? null : 0)}>
-            {expanded ? "Show fewer" : "Review stock"}
-          </Button>
-        )}
       </div>
       {children}
       {rows.map(renderItem)}
       {result && !rows.length && <p className={styles.empty}>
         {offset ? "No more low-stock products." : "No products with only one or two units left."}
       </p>}
-      {expanded && (offset > 0 || count > stockPageSize) && (
+      {(offset > 0 || count > stockPageSize) && (
         <div className={styles.paging}>
           <Button kind="ghost" size="sm" disabled={offset === 0 || busy}
             onClick={() => setOffset(offset - stockPageSize)}>Previous</Button>

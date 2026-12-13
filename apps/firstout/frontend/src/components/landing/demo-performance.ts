@@ -1,4 +1,5 @@
 import type { HomePerformance } from "@/lib/api";
+import { stockPageSize } from "@/app/home-performance-view";
 import { locations } from "./demo-data";
 
 const storeIds = [1, 2] as const;
@@ -165,7 +166,7 @@ export function demoPerformance(days: 7 | 30, branch: DemoBranch): HomePerforman
       })),
     })),
     low_stock_count: stockRows.length,
-    low_stock: stockRows.slice(0, 3),
+    low_stock: stockRows.slice(0, stockPageSize),
     can_view_margin: true,
   };
 }

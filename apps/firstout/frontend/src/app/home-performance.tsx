@@ -14,16 +14,16 @@ import styles from "./home-performance.module.css";
 type Branch = Performance["locations"][number];
 
 function LowStock({ data, locationId }: { data: Performance; locationId: string }) {
-  const [offset, setOffset] = useState<number | null>(null);
-  const expanded = offset !== null;
+  const [offset, setOffset] = useState(0);
+  const later = offset > 0;
   const query = useQuery({
     // Keep the list under the report key so a denial clears both views.
     queryKey: ["home-performance", "low-stock", locationId, offset],
-    enabled: expanded,
+    enabled: later,
     gcTime: 0,
-    queryFn: ({ signal }) => getHomeLowStock(locationId, offset ?? 0, signal),
+    queryFn: ({ signal }) => getHomeLowStock(locationId, offset, signal),
   });
-  const result = expanded ? query.data : data;
+  const result = later ? query.data : data;
   const rows = result?.low_stock ?? [];
   const context = { key: "home-low-stock", label: "Low stock", ids: rows.map((item) => item.sku_id) };
   return (
@@ -37,8 +37,8 @@ function LowStock({ data, locationId }: { data: Performance; locationId: string 
           <ChevronRight size={16} aria-hidden="true" />
         </SkuLink>
       )}>
-      {expanded && query.isPending && <LoadingRegion label="Loading low stock…"><SkeletonText paragraph lineCount={3} /></LoadingRegion>}
-      {expanded && query.isError && <div className={styles.error}>
+      {later && query.isPending && <LoadingRegion label="Loading low stock…"><SkeletonText paragraph lineCount={3} /></LoadingRegion>}
+      {later && query.isError && <div className={styles.error}>
         <InlineNotification kind="error" title="Couldn’t load low stock." lowContrast hideCloseButton />
         {!isAccessDenied(query.error) && <Button kind="tertiary" size="sm" onClick={() => void query.refetch()}>Try again</Button>}
       </div>}

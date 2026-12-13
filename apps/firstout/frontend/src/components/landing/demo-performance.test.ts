@@ -76,7 +76,7 @@ describe("Landing Home sample", () => {
       const rows = demoLowStock(branch);
       expect(rows).toHaveLength(count);
       if (branch) expect(rows).toEqual(all.filter((item) => item.location_name === locations[branch]));
-      expect(demoPerformance(7, branch)).toMatchObject({ low_stock_count: count, low_stock: rows.slice(0, 3) });
+      expect(demoPerformance(7, branch)).toMatchObject({ low_stock_count: count, low_stock: rows.slice(0, 10) });
     });
   });
 });
