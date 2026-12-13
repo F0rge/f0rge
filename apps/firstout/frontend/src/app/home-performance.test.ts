@@ -84,8 +84,8 @@ describe("Home performance", () => {
     expect(html).toContain("Chairs");
     expect(html).toContain('href="/catalogue/sku1"');
     expect(html).toContain("Daily operations");
-    expect(html).not.toContain("Review stock");
-    expect(render(permissions, { ...sample, low_stock_count: 7 })).toContain("Review stock");
+    expect(html).not.toContain("Previous");
+    expect(render(permissions, { ...sample, low_stock_count: 11 })).toContain("1–1 of 11");
     expect(html).not.toMatch(/NaN|Infinity/);
   });
 

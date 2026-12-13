@@ -264,7 +264,7 @@ async def test_low_stock_pages_match_home_and_preserve_filtered_count(
     first = await page(location_id=branch)
     assert first["low_stock_count"] == 11
     assert len(first["low_stock"]) == 10
-    assert first["low_stock"][:3] == (await _view(owner_client, location_id=branch))["low_stock"]
+    assert first["low_stock"] == (await _view(owner_client, location_id=branch))["low_stock"]
     second = await page(location_id=branch, offset=10)
     assert second["low_stock_count"] == 11
     assert [row["our_ref"] for row in first["low_stock"] + second["low_stock"]] == [

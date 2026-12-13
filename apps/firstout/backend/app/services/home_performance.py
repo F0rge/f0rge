@@ -45,6 +45,9 @@ from app.services.settlement import cents
 from app.services.skus import photo_version
 from app.shop_dates import shop_today
 
+# Home shows the first page; GET /home/low-stock serves the rest.
+LOW_STOCK_PAGE_SIZE = 10
+
 
 @dataclass
 class _Sales:
@@ -122,7 +125,9 @@ class HomePerformanceService:
                 sales[row.day].add(row.net, row.orders, row.cost)
 
         categories = await self._categories(team, documents, start, location_id)
-        count, low_stock = await self._low_stock(team, location_id, limit=3, offset=0)
+        count, low_stock = await self._low_stock(
+            team, location_id, limit=LOW_STOCK_PAGE_SIZE, offset=0
+        )
         return HomePerformanceResponse(
             current=_period(start, days, sales),
             previous=_period(previous, days, sales),
@@ -139,7 +144,9 @@ class HomePerformanceService:
         team = current_tenant_id()
         if location_id is not None:
             await self._locations(team, location_id)
-        count, rows = await self._low_stock(team, location_id, limit=10, offset=offset)
+        count, rows = await self._low_stock(
+            team, location_id, limit=LOW_STOCK_PAGE_SIZE, offset=offset
+        )
         return HomeLowStockResponse(low_stock_count=count, low_stock=rows)
 
     async def _locations(
