@@ -28,7 +28,7 @@ for (const study of studies) {
       await page.goto("/product/" + study.path);
       const button = (name: string) => page.getByRole("button", { name, exact: true });
       await button("Reject optional analytics").tap();
-      const entry = button("Inside " + study.name);
+      const entry = page.getByRole("tab", { name: "Exploded view" });
       await expect(entry).toBeVisible();
       const photo = button("Show image 2 of 6");
       await photo.tap();
@@ -63,23 +63,27 @@ for (const study of studies) {
       await expect(button("Replay assembly")).toBeInViewport({ timeout: 15000 });
       await expect(tour.getByRole("slider")).toHaveValue("1000");
       await expect.poll(() => tour.locator("video").evaluate((v: HTMLVideoElement) => v.videoWidth)).toBeGreaterThanOrEqual(1920);
-      await button("View photos").tap();
+      await expect(button("View in room")).toBeVisible();
+      await page.getByRole("tab", { name: "Gallery" }).tap();
       await expect(page.locator("[data-main-image]")).toBeInViewport();
       await expect(photo).toHaveAttribute("aria-pressed", "true");
       expect(bad).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     });
 
-    if (study.other) test("switching to an unillustrated finish removes the tour", async ({ page }) => {
+    if (study.other) test("switching finishes removes the exploded view and keeps the 3D tour", async ({ page }) => {
       await page.goto("/product/" + study.path + "?variant=variant_" + study.otherSku);
       await page.getByRole("button", { name: "Reject optional analytics" }).tap();
-      const entry = page.getByRole("button", { name: "Inside " + study.name });
+      const entry = page.getByRole("tab", { name: "Exploded view" });
       const picker = page.locator("[data-variant-option]");
+      await expect(page.getByRole("tab", { name: "3D tour" })).toBeVisible();
       await expect(picker.getByText(study.other!, { exact: true })).toBeVisible();
       await expect(entry).toHaveCount(0);
       await expect(page.locator("#inside-" + study.id)).toHaveCount(0);
       await picker.getByText(study.finish, { exact: true }).tap();
       await expect(entry).toBeVisible();
+      await entry.tap();
+      await expect(page.locator("#inside-" + study.id)).toBeVisible();
       await picker.getByText(study.other!, { exact: true }).tap();
       await expect(entry).toHaveCount(0);
       await expect(page.locator("#inside-" + study.id)).toHaveCount(0);
@@ -96,7 +100,7 @@ test.describe("short phone", () => {
     await page.goto("/product/" + studies[0].path);
     const tap = (name: string) => page.getByRole("button", { name, exact: true }).tap();
     await tap("Reject optional analytics");
-    await tap("Inside Scarlett");
+    await page.getByRole("tab", { name: "Exploded view" }).tap();
     await tap("03 Chaise");
     await tap("Show Front edge");
     await expect(page.getByRole("button", { name: "Front edge", exact: true })).toHaveAttribute("aria-pressed", "true");

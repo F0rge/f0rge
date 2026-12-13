@@ -18,7 +18,7 @@ test('an in-stock piece shows its facts, caps quantity at stock and adds to the 
   await expect(page.locator('#product-sku')).toHaveText('SKU TILDA-SOFA')
   await expect(article.getByRole('status')).toHaveText('In stock')
   await expect(article.getByText('Pieces included', { exact: true })).toHaveCount(0)
-  await expect(article.getByRole('definition')).toHaveText(['Bouclé', '220 cm', '95 cm', '80 cm'])
+  await expect(article.getByRole('definition')).toHaveText(['Bouclé'])
   await expect(page.locator('[data-main-image] img')).toHaveAttribute('alt', 'Tilda Sofa, view 1 of 1')
 
   const increase = page.getByRole('button', { name: 'Increase Quantity' })
@@ -38,7 +38,7 @@ test('an in-stock piece shows its facts, caps quantity at stock and adds to the 
   await expect(returns).toContainText('selected areas of Johannesburg and Pretoria')
   await expect(returns).toContainText('We confirm the delivery charge, including VAT, before you pay.')
   await expect(returns).toContainText('collect for free by appointment at 32 4th Street, Wynberg')
-  await expect(article).toContainText('Free by appointment in Wynberg')
+  await expect(article.getByRole('link', { name: 'Delivery & returns' })).toHaveAttribute('href', '#product-delivery')
   await expect(returns).toContainText(/If you buy online, you may cancel within 7 days.+Our own policy: .+within 30 days after delivery or collection/)
   await expect(returns.getByRole('note')).toHaveCount(0)
   expect((await relatedTitles(page))[0]).toBe('Test chair')
@@ -61,6 +61,7 @@ test('a made-to-order piece shows its lead time before adding', async ({ page })
 
 test('a piece without a photo gets a named tile, and related pieces start with its category', async ({ page }) => {
   await page.goto(vale)
+  await expect(page.getByRole('tablist')).toHaveCount(0)
   await expect(page.locator('[data-main-image] [data-placeholder]')).toHaveText('Vale Bedside Table')
   await expect(page.getByRole('button', { name: /Show image/ })).toHaveCount(0)
   await expect(page.getByRole('article').getByRole('status')).toHaveText('In stock')
@@ -81,8 +82,8 @@ test('the gallery and add to bag work from the keyboard', async ({ page }) => {
   await expect(second).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('[data-main-image] img')).toHaveAttribute('alt', 'Test chair, view 2 of 2')
 
-  // One unit in stock, so both quantity buttons are disabled.
-  await page.keyboard.press('Tab')
+  // Buying controls precede the gallery. Both quantity buttons are disabled at one unit.
+  await page.getByRole('article').getByRole('link', { name: 'Sofas & Armchairs' }).focus()
   await expect(page.getByRole('article').getByRole('link', { name: 'Sofas & Armchairs' })).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'Add to bag' })).toBeFocused()
@@ -199,4 +200,41 @@ for (const path of [tilda, wren, vale]) {
 test('an unknown piece is not found', async ({ page }) => {
   const response = await page.goto('/product/99999999-9999-4999-8999-999999999999')
   expect(response?.status()).toBe(404)
+})
+
+test('only available media is offered and tab changes keep the order intact', async ({ page }) => {
+  await page.goto(tilda)
+  const tabs = page.getByRole('tab')
+  await expect(tabs).toHaveText(['Gallery', 'Dimensions'])
+  await expect(page.getByRole('group', { name: 'Product images' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Increase Quantity' }).click()
+  await tabs.first().press('ArrowRight')
+  await expect(tabs.last()).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('tabpanel', { name: 'Dimensions' }).getByRole('definition')).toHaveText(['220 cm', '95 cm', '80 cm'])
+  await expect(page.locator('[data-main-image]')).toBeHidden()
+  await tabs.first().click()
+  await expect(page.locator('[data-main-image]')).toBeVisible()
+  await expect(page.getByLabel('Quantity: 2')).toBeVisible()
+  await page.goto(wren)
+  await expect(page.getByRole('tablist')).toHaveCount(0)
+  await expect(page.locator('[data-main-image] img')).toBeVisible()
+})
+
+test('the mobile price and quantity stay beside Add to bag while browsing', async ({ page }) => {
+  await page.goto(tilda)
+  const dock = page.getByRole('group', { name: 'Purchase controls' })
+  for (const width of [320, 390, 430, 768]) {
+    await page.setViewportSize({ width, height: 812 })
+    await page.evaluate(() => window.scrollBy({ top: 100, behavior: 'instant' }))
+    const price = await dock.locator('#product-price').boundingBox()
+    const add = await dock.getByRole('button', { name: 'Add to bag' }).boundingBox()
+    expect(price!.y).toBeGreaterThan(730)
+    expect(Math.abs(price!.y - add!.y)).toBeLessThan(12)
+    expect(add!.x + add!.width).toBeLessThanOrEqual(width)
+    expect(await noHorizontalScroll(page)).toBe(true)
+  }
+  await page.getByRole('button', { name: 'Reject optional analytics' }).click()
+  await page.getByRole('button', { name: 'Increase Quantity' }).click()
+  await expect(page.getByLabel('Quantity: 2')).toBeVisible()
 })

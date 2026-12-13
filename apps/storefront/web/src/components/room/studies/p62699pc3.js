@@ -1,0 +1,126 @@
+import * as T from "three";
+
+// P62699PC3 Hayden, 150 cm × 76 cm. Blade spacing and rebates estimated from photos.
+export function main(k) {
+  const g = k.group();
+  const rim = k.mat("metal", "#212126");
+  const plate = k.mat("metal", "#393939");
+  k.cylinder(g, rim, .75, .748, .042, [0, .719, 0], 160);
+  k.cylinder(g, rim, .736, .728, .006, [0, .696, 0], 160);
+  for (let i = 0; i < 4; i++) {
+    const wing = k.group(g);
+    wing.rotation.y = Math.PI * i / 2;
+    k.box(wing, rim, [.041, .694, .46], [0, .347, .23], .002);
+    for (const side of [-1, 1]) {
+      k.box(wing, plate, [.009, .693, .44], [.024 * side, .3465, .244], .003);
+    }
+  }
+  k.cylinder(g, plate, .055, .055, .692, [0, .346, 0]);
+
+  // Roll the stone surface over the edge with a continuous planar UV projection.
+  const profile = [[0, .74], [.739, .74], [.742, .741], [.743, .743], [.743, .757], [.742, .759]];
+  for (let i = 64; i >= 0; i--) profile.push([.74 * i / 64, .76]);
+  const top = new T.LatheGeometry(profile.map(p => new T.Vector2(...p)), 192);
+  const { position, uv } = top.attributes;
+  const colors = [];
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), z = position.getZ(i);
+    uv.setXY(i, .5 + .52 * z + .3 * x, .5 + .3 * z - .52 * x);
+    // Honey-coloured mineral bands running across the cooler marble pattern.
+    const warp = .024 * Math.sin(14 * x + 7 * z) + .011 * Math.cos(51 * x - 34 * z);
+    const vein = Math.min(Math.abs(z + .18 * x - .165 + warp), Math.abs(x + .3 * z - .22 + warp));
+    const tint = Math.exp(-vein * 45) * (.75 + .25 * Math.sin(34 * x));
+    colors.push(1 - .24 * tint, 1 - .4 * tint, 1 - .61 * tint);
+  }
+  top.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
+  const stone = k.mat("marble", "#fffef9").clone();
+  stone.vertexColors = true;
+  k.mesh(g, stone, top);
+  return g;
+}
+
+// The back inclines farther than the arms. Both upholstery layers converge
+// at the same rolled edge, with rounded ends and a single continuous welt.
+function shell(u, v, side) {
+  const a = u * Math.PI / 2, t = v * Math.PI;
+  const x = Math.sin(a), h = (1 - Math.cos(t)) / 2;
+  const loft = .026 * side * Math.sqrt((1 - x ** 20) * (1 - (2 * h - 1) ** 14));
+  const crest = .568 + .279 * (1 - x * x) ** 2;
+  return [
+    .226 * Math.sin(a + .28 * x * (1 - x * x)) + x * loft,
+    .4 + (crest - .4) * h,
+    -.166 + .338 * x * x - .08 * x ** 8 * (1 - Math.sin(t))
+      - .069 * (1 - x * x) * h - loft * Math.cos(a),
+  ];
+}
+
+function upholstery(k, g, material, side, from, to, segments) {
+  const vertices = [], indices = [], uv = [];
+  for (let i = 0; i <= segments; i++) {
+    const u = from + (to - from) * i / segments;
+    for (let j = 0; j <= 24; j++) {
+      const p = shell(u, j / 24, side);
+      vertices.push(...p);
+      uv.push(u * 1.45, p[1] * 2.5);
+      if (!i || !j) continue;
+      const d = vertices.length / 3 - 1, b = d - 25;
+      if (side > 0) indices.push(b - 1, b, d, b - 1, d, d - 1);
+      else indices.push(b - 1, d, b, b - 1, d - 1, d);
+    }
+  }
+  const geo = new T.BufferGeometry();
+  geo.setAttribute("position", new T.Float32BufferAttribute(vertices, 3));
+  geo.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  k.mesh(g, material, geo);
+}
+
+// P62662 Winona. One chair for the radial arrangement.
+export function accent(k) {
+  const g = k.group();
+  const gold = k.mat("brass", "#e7bb64"), cream = k.mat("leather", "#fff1de");
+  const taupe = k.mat("leather", "#c5b39f"), thread = k.mat("leather", "#deccb6");
+  upholstery(k, g, k.mat("linen", "#e1cdb3"), 1, -1, 1, 64);
+  upholstery(k, g, k.mat("linen", "#f7e6cc"), -1, -.25, .25, 16);
+  const edge = [];
+  for (const s of [-1, 1]) {
+    upholstery(k, g, cream, -1, s < 0 ? -1 : .25, s < 0 ? -.25 : 1, 24);
+    k.pipe(g, thread, Array.from({ length: 13 }, (_, i) => shell(.25 * s, i / 12, -1)), .0012);
+    for (let i = 0; i < 24; i++) edge.push(shell(s * (i / 12 - 1), (s + 1) / 2, 0));
+    for (let i = 0; i < 12; i++) edge.push(shell(s, .5 + s * (.5 - i / 12), 0));
+
+    const strap = new T.Shape();
+    strap.moveTo(-.036, 0).lineTo(.036, 0).lineTo(.018, .148);
+    strap.absarc(0, .148, .018, 0, Math.PI).closePath();
+    const tab = new T.ExtrudeGeometry(strap, { depth: .003, bevelThickness: .001, bevelSize: .001, bevelSegments: 3 });
+    const mount = k.mesh(g, gold, tab, [s * .225, .335, .065]);
+    mount.rotation.set(0, s * Math.PI / 2, -s * .145, "ZYX");
+    k.rod(g, gold, [s * .234, .482, .065], [s * .26, .482, .065], .016, 32);
+    for (const z of [-1, 1]) {
+      const leg = k.group(g);
+      leg.position.set(s * .195, .0025, z * .194 + .03);
+      leg.rotation.set(z < 0 ? .208 : -.133, 0, s * .105);
+      k.cylinder(leg, taupe, .022, .013, .29, [0, .211, 0], 24);
+      k.cylinder(leg, gold, .0133, .011, .064, [0, .034, 0], 24);
+      k.cylinder(leg, k.mat("matte", "#302d29"), .01, .009, .004, [0, .001, 0], 16);
+    }
+  }
+  k.pipe(g, cream, edge, .003, true);
+
+  // The seat has a broad, nearly flat front and a narrower elliptical rear.
+  const profile = [[0, .334], [.96, .334], [.991, .337], [1, .343], [1, .356],
+    [.993, .359], [1.01, .362], [1, .365], [.997, .38], [.974, .397],
+    [.916, .412], [.78, .423], [.56, .431], [.3, .435], [0, .436]];
+  const seat = new T.LatheGeometry(profile.map(p => new T.Vector2(...p)), 80);
+  const { position } = seat.attributes;
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), z = position.getZ(i);
+    const r = Math.hypot(x, z);
+    const scale = z > 0 ? r / (x ** 6 + z ** 6) ** (1 / 6) : 1;
+    position.setXYZ(i, .226 * scale * x, position.getY(i), .035 + .218 * scale * z);
+  }
+  seat.computeVertexNormals();
+  k.mesh(g, cream, seat);
+  return g;
+}

@@ -16,17 +16,11 @@ type Props = {
   title: string;
   price: string;
   purchase: ReactNode;
+  onBack: () => void;
   onRoom?: (button: HTMLButtonElement) => void;
 };
 
-function visit(id: string) {
-  const target = document.getElementById(id)
-    ?? (id === "product-photos" ? document.querySelector<HTMLElement>("[data-main-image] button") : null);
-  target?.focus({ preventScroll: true });
-  target?.scrollIntoView({ block: "start", behavior: "instant" });
-}
-
-export function DelphineFlow({ flowId, title, price, purchase, onRoom }: Props) {
+export function DelphineFlow({ flowId, title, price, purchase, onBack, onRoom }: Props) {
   const product = products[flowId];
   const { name, sections, kind } = product;
   const count = sections.length;
@@ -49,6 +43,14 @@ export function DelphineFlow({ flowId, title, price, purchase, onRoom }: Props) 
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const final = index === count;
   const [imageWidth, imageHeight] = final ? dimensions.full : dimensions.part;
+
+  useEffect(() => {
+    // The chapter rail and artwork must both be reachable on entry, including
+    // when the dynamic component finishes loading after the tab was selected.
+    const region = tour.current!;
+    region.focus({ preventScroll: true });
+    region.scrollIntoView({ block: "start", behavior: "instant" });
+  }, []);
 
   // Keep the browser in charge of scrolling. One frame loop reads the latest
   // position and eases the artwork towards it, even after a fling reverses.
@@ -149,15 +151,19 @@ export function DelphineFlow({ flowId, title, price, purchase, onRoom }: Props) 
   }
 
   return (
-    <section id={`inside-${flowId}`} ref={tour} className={styles.tour} aria-label={`Inside ${name}`} tabIndex={-1}
+    <section data-product-flow id={`inside-${flowId}`} ref={tour} className={styles.tour} aria-label={`Inside ${name}`} tabIndex={-1}
       data-compact={count === 3 || undefined}
       style={{ "--steps": count + 2, "--finale-scale": product.mobileScale } as CSSProperties}>
       <div className={styles.frame} ref={frame}>
         <div className={styles.dock}>
-          <Button variant="ghost" onClick={() => visit("product-title")} aria-label={`${title} product details`}>
+          <Button variant="ghost" onClick={onBack} aria-label={`${title} product details`}>
             <ArrowUp aria-hidden /><span>{title}</span>
           </Button>
-          <Button variant="ghost" aria-label="Delivery and returns" onClick={() => visit("product-delivery")}>
+          <Button variant="ghost" aria-label="Delivery and returns" onClick={() => {
+            const delivery = document.getElementById("product-delivery");
+            delivery?.focus({ preventScroll: true });
+            delivery?.scrollIntoView({ block: "start", behavior: "instant" });
+          }}>
             <span>Delivery and returns</span><ArrowDown aria-hidden />
           </Button>
           <strong>{price}</strong>
@@ -165,7 +171,7 @@ export function DelphineFlow({ flowId, title, price, purchase, onRoom }: Props) 
         </div>
         <div className={styles.card}>
           {final ? <Finale key={String(reduced)} product={product} active={active} reduced={reduced} onRoom={onRoom}
-            onPhotos={() => visit("product-photos")} enlarge={enlarge} /> :
+            onPhotos={onBack} enlarge={enlarge} /> :
             <Piece key={[index, active, reduced].join("-")} ref={piece} frames={frames} index={index} neighbour={neighbour} joined={reduced ? 0 : joined} active={active} reduced={reduced}
               next={() => jump(index + 1)} enlarge={enlarge} />}
           <div className={styles.index} ref={nav} role="group" aria-label={label + " sections"}

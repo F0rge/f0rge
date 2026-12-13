@@ -30,6 +30,15 @@ export function Lighting({ still, alt, film, showVideo, backdrop, scrub, photo: 
   const image = supplied ?? fallback;
   const internal = useRef<HTMLCanvasElement>(null);
   const background = backdrop ?? internal;
+  // A fast A → B → A reversal can finish before B loads. Next Image deduplicates
+  // its onLoad by the last completed URL, so observe the actual image instead.
+  useEffect(() => {
+    if (!onReady) return;
+    const element = image.current!;
+    element.addEventListener("load", onReady);
+    if (element.complete && element.naturalWidth) onReady();
+    return () => element.removeEventListener("load", onReady);
+  }, [image, still, onReady]);
   useEffect(() => {
     const canvas = background.current!;
     const photo = image.current!;
@@ -55,6 +64,6 @@ export function Lighting({ still, alt, film, showVideo, backdrop, scrub, photo: 
   }, [showVideo, still, film, background, scrub, image]);
   return <>
     <canvas ref={background} aria-hidden width={240} height={240} className={styles.backdrop} />
-    <Image ref={image} onLoad={onReady} unoptimized draggable={false} src={still} alt={alt} fill />
+    <Image ref={image} unoptimized draggable={false} src={still} alt={alt} fill />
   </>;
 }

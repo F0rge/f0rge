@@ -1,6 +1,6 @@
 .tour {
   --offset: calc(var(--site-header-height) + env(safe-area-inset-top, 0px));
-  --step: clamp(480px, 100svh - var(--offset), 1060px);
+  --step: clamp(480px, 100svh - var(--offset) - var(--product-dock, 0px), 1060px);
   --paper: #fffcf6;
   position: relative;
   height: calc(var(--step) * var(--steps));
@@ -377,4 +377,10 @@
   .transport .room { font-size: 12px; height: 32px; padding: 0 9px; }
   .transport button:first-child { width: 34px; height: 34px; }
   .transport input { height: 32px; max-width: 17%; }
+}
+
+/* The mobile page already has one persistent purchase bar. */
+@media (max-width: 900px) and (min-height: 651px) {
+  .dock strong, .dock button:nth-child(4) { display: none; }
+  .dock button:nth-child(2) { margin-left: auto; }
 }
