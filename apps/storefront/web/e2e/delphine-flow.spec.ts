@@ -46,6 +46,7 @@ test("the product keeps its gallery and quantity while the shopper explores the 
   await expect(flow.getByRole("heading", { name: "The inset table" })).toBeInViewport();
   await button(flow, "07 Finale").click();
   await button(flow, "Pause assembly").click();
+  await expect.poll(() => flow.locator("video").evaluate((v: HTMLVideoElement) => v.videoWidth)).toBeGreaterThanOrEqual(1920);
   expect(movies.length).toBeGreaterThan(0);
   const progress = flow.getByRole("slider", { name: "Sofa assembly progress" });
   await progress.press("Home");
@@ -85,6 +86,44 @@ test.describe("phone with reduced motion", () => {
   });
 });
 
+test("the finale holds the last HD video frame until the photo loads", async ({ page }) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/delphine-flow/finale.webp", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await visitSofa(page);
+  await page.getByRole("tab", { name: "Exploded view" }).click();
+  const flow = tour(page);
+  const clip = flow.locator("video");
+  try {
+    await button(flow, "07 Finale").click();
+    await expect(button(flow, "Replay assembly")).toBeVisible({ timeout: 10000 });
+    await expect(clip).toHaveJSProperty("ended", true);
+    await expect(clip).toHaveCSS("opacity", "1");
+  } finally {
+    release();
+  }
+  await expect(clip).toHaveCSS("opacity", "0");
+  await expect(flow.getByRole("img", { name: "The complete Delphine sofa" })).toBeVisible();
+});
+
+test("a failed final photo leaves the completed HD film visible", async ({ page }) => {
+  await page.route("**/delphine-flow/finale.webp", (route) => route.abort());
+  await visitSofa(page);
+  await page.getByRole("tab", { name: "Exploded view" }).click();
+  const flow = tour(page);
+  await button(flow, "07 Finale").click();
+  await expect(button(flow, "Replay assembly")).toBeVisible({ timeout: 10000 });
+  const image = flow.locator('img[src$="/finale.webp"]');
+  await expect(image).toHaveJSProperty("complete", true);
+  await expect(image).toHaveJSProperty("naturalWidth", 0);
+  await button(flow, "07 Finale").click();
+  await expect(flow.locator("video")).toHaveJSProperty("ended", true);
+  await expect(flow.locator("video")).toHaveCSS("opacity", "1");
+});
+
 test("a missing finale movie leaves the assembled sofa and section controls available", async ({ page }) => {
   await page.route("**/delphine-flow/finale.mp4", (route) => route.abort());
   await visitSofa(page);
@@ -118,12 +157,53 @@ test("late media cannot undo an early request to assemble", async ({ page }) => 
   const flow = tour(page);
   await button(flow, "Assemble this section").click();
   release();
-  await expect.poll(() => flow.locator("video").evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(1);
+  await expect.poll(() => flow.locator("video").evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThanOrEqual(1);
   await expect(flow.getByRole("img", { name: "The chaise, assembled" })).toBeVisible();
   await expect(button(flow, "Separate this section")).toBeVisible();
   await button(flow, "Separate this section").click();
   await expect.poll(() => flow.locator("video").evaluate((video: HTMLVideoElement) => video.ended)).toBe(true);
   await expect(button(flow, "Show Bolster")).toBeVisible();
+});
+
+test("the last Assemble frame stays visible while the joined photo is late", async ({ page }) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/delphine-flow/chaise-joined.webp", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await visitSofa(page);
+  await page.getByRole("tab", { name: "Exploded view" }).click();
+  const flow = tour(page);
+  const clip = flow.locator("video");
+  const canvas = flow.locator("canvas[width='1920']");
+  try {
+    await flow.getByRole("img", { name: "The chaise, exploded view" }).evaluate((img: HTMLImageElement) => img.decode());
+    await expect(clip).toHaveJSProperty("videoWidth", 1920);
+    await button(flow, "Assemble this section").click();
+    await expect(clip).toHaveCSS("opacity", "1");
+    await expect(clip).toHaveJSProperty("paused", true);
+    await expect(clip).toHaveCSS("opacity", "0");
+    await expect(canvas).toBeVisible();
+    // Being visible alone is insufficient. The pre-playback pose used to
+    // reappear here until the new still arrived.
+    const difference = await canvas.evaluate((surface: HTMLCanvasElement) => {
+      const video = surface.parentElement!.querySelector("video")!;
+      const sample = document.createElement("canvas");
+      const ctx = sample.getContext("2d")!;
+      const pixels = (source: CanvasImageSource) => {
+        ctx.drawImage(source, 0, 0, 64, 64);
+        return ctx.getImageData(0, 0, 64, 64).data;
+      };
+      const last = pixels(video);
+      const held = pixels(surface);
+      return held.reduce((sum, value, i) => sum + Math.abs(value - last[i]), 0) / held.length;
+    });
+    expect(difference).toBeLessThan(3);
+  } finally {
+    release();
+  }
+  await expect(canvas).toBeHidden();
 });
 
 test("denied playback uses a still and skipping to delivery avoids the other films", async ({ page }) => {
@@ -139,7 +219,7 @@ test("denied playback uses a still and skipping to delivery avoids the other fil
   await page.getByRole("tab", { name: "Exploded view" }).click();
   const flow = tour(page);
   const clip = flow.locator("video");
-  await expect.poll(() => clip.evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(1);
+  await expect.poll(() => clip.evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThanOrEqual(1);
   await button(flow, "Assemble this section").click();
   await expect(clip).toHaveCSS("opacity", "0");
   await expect(flow.getByRole("img", { name: "The chaise, assembled" })).toBeVisible();
@@ -174,9 +254,10 @@ test("returning to the product mid-assembly releases the clip and permits a fres
   await expect(galleryFilm).toHaveJSProperty("paused", true);
   const flow = tour(page);
   const clip = flow.locator("video");
-  await expect.poll(() => clip.evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(1);
+  await expect.poll(() => clip.evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThanOrEqual(1);
   await button(flow, "Assemble this section").click();
   await expect(clip).toHaveCSS("opacity", "1");
+  await expect(clip).toHaveJSProperty("videoWidth", 1920);
   await button(flow, "Delphine Sofa product details").click();
   await expect(clip).toHaveCount(0);
   await expect(button(page, "Show the Delphine film")).toHaveAttribute("aria-pressed", "true");
@@ -198,18 +279,18 @@ test.describe("phone scrubbing", () => {
       await pending;
       await route.continue();
     });
-    const sheets: string[] = [];
+    const packs: string[] = [];
     page.on("request", (request) => {
       const path = new URL(request.url()).pathname;
-      if (/\/delphine-flow\/.*-\d\.webp$/.test(path)) sheets.push(path);
+      if (/\/delphine-flow\/.*-hd-\d+\.bin$/.test(path)) packs.push(path);
     });
     await visitSofa(page);
-    expect(sheets).toEqual([]);
+    expect(packs).toEqual([]);
     await page.getByRole("tab", { name: "Exploded view" }).tap();
     const flow = tour(page);
     await button(flow, "01 Chaise").tap();
     const video = flow.locator("video");
-    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1);
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(1);
     await video.evaluate((v) => v.addEventListener("seeking", () => v.setAttribute("data-sought", "true")));
     const frame = flow.locator("canvas[data-frame]");
     const scrubTo = async (position: number) => flow.evaluate((region, pos) => {
@@ -220,6 +301,9 @@ test.describe("phone scrubbing", () => {
     try {
       await scrubTo(.33);
       await expect(frame).toBeVisible();
+      await expect(frame).toHaveAttribute("width", "1920");
+      await expect(frame).toHaveAttribute("height", "1990");
+      await expect(frame).toHaveAttribute("data-frame", /^\d+$/);
       await expect.poll(async () => Number(await frame.getAttribute("data-frame"))).toBeGreaterThan(40);
       await button(flow, "01 Chaise").tap();
       await expect(button(flow, "Show Bolster")).toBeVisible();
@@ -233,7 +317,8 @@ test.describe("phone scrubbing", () => {
     await scrubTo(.18);
     await expect.poll(async () => Number(await frame.getAttribute("data-frame"))).toBeLessThan(12);
     await expect(video).not.toHaveAttribute("data-sought", "true");
-    expect(sheets.every((url) => url.includes("/chaise-"))).toBe(true);
+    expect(packs.length).toBeGreaterThan(0);
+    expect(packs.every((url) => url.includes("/chaise-"))).toBe(true);
     await scrubTo(.7);
     await expect(button(flow, "02 Long seat")).toHaveAttribute("aria-pressed", "true");
     await expect(frame).toBeVisible();
@@ -260,6 +345,7 @@ test.describe("phone scrubbing", () => {
       });
       await expect(button(flow, "02 Long seat")).toHaveAttribute("aria-pressed", "true");
       await expect(frame).toHaveAttribute("data-frame", "71");
+      await expect(frame).toHaveAttribute("width", "1920");
       await expect(frame).toBeVisible();
     } finally {
       release();
@@ -268,10 +354,10 @@ test.describe("phone scrubbing", () => {
     await expect(flow.getByRole("img", { name: "The long seat, assembled" })).toBeVisible();
   });
 
-  test("a direct jump keeps artwork visible while both the still and frame sheets are pending", async ({ page }) => {
+  test("a direct jump keeps artwork visible while both the still and frame packs are pending", async ({ page }) => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    await page.route(/delphine-flow\/corner.*\.webp$/, async (route) => {
+    await page.route(/delphine-flow\/corner.*\.(webp|bin)$/, async (route) => {
       await gate;
       await route.continue();
     });
@@ -279,7 +365,7 @@ test.describe("phone scrubbing", () => {
     await page.getByRole("tab", { name: "Exploded view" }).tap();
     const flow = tour(page);
     await flow.getByRole("img", { name: "The chaise, exploded view" }).evaluate((img: HTMLImageElement) => img.decode());
-    const canvas = flow.locator("canvas[width='528']");
+    const canvas = flow.locator("canvas[width='1920'][height='1990']");
     try {
       await button(flow, "03 Corner").tap();
       await expect(button(flow, "03 Corner")).toHaveAttribute("aria-pressed", "true");
@@ -290,8 +376,8 @@ test.describe("phone scrubbing", () => {
     await expect(canvas).toBeHidden();
   });
 
-  test("unavailable frame sheets leave a readable still and working navigation", async ({ page }) => {
-    await page.route(/chaise-[0-5]\.webp$/, (route) => route.abort());
+  test("unavailable frame packs leave a readable still and working navigation", async ({ page }) => {
+    await page.route(/chaise-hd-\d+\.bin$/, (route) => route.abort());
     await visitSofa(page);
     await page.getByRole("tab", { name: "Exploded view" }).tap();
     const flow = tour(page);

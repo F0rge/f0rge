@@ -24,6 +24,7 @@ export function Finale({ product, active, reduced, onRoom, onPhotos, enlarge }: 
   const [failed, setFailed] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [finished, setFinished] = useState(reduced);
+  const [completeReady, setCompleteReady] = useState(false);
   const [requested, setRequested] = useState(!reduced && active);
   const automatic = useRef<number | undefined>(undefined);
 
@@ -71,15 +72,19 @@ export function Finale({ product, active, reduced, onRoom, onPhotos, enlarge }: 
   }
 
   const showComplete = failed || finished || !active;
+  // Keep the last decoded frame visible until the still is ready, including
+  // when the shopper drags the assembly slider straight to the end.
+  const holdLastFrame = active && !failed && finished && requested && !completeReady;
   return (
     <div className={styles.finale}>
       <div className={styles.film}>
         <div className={styles.gate}>
           <Lighting still={showComplete ? complete : media + "/opening.webp"}
+            onReady={() => setCompleteReady(showComplete)}
             alt={showComplete ? `The complete ${name} ${kind}` : ""} />
-          <video ref={film} className={showComplete ? styles.hidden : styles.visible} playsInline muted src={media + "/finale.mp4"} preload={requested ? "auto" : "none"}
+          <video ref={film} className={showComplete && !holdLastFrame ? styles.hidden : styles.visible} playsInline muted src={media + "/finale.mp4"} preload={requested ? "auto" : "none"}
             aria-label={sections.length === 6 ? "All six sections come together" : "All three sections come together"} poster={media + "/opening.webp"}
-            onPlay={() => { setRequested(true); setFinished(false); setPlaying(true); }}
+            onPlay={() => { setCompleteReady(false); setRequested(true); setFinished(false); setPlaying(true); }}
             onPause={() => setPlaying(false)}
             onError={() => { setFailed(true); setPlaying(false); }}
             onEnded={() => { setFinished(true); if (progress.current) progress.current.value = "1000"; }} />
@@ -99,6 +104,7 @@ export function Finale({ product, active, reduced, onRoom, onPhotos, enlarge }: 
                 if (!video.duration) return;
                 const fraction = event.currentTarget.valueAsNumber / 1000;
                 video.currentTime = video.duration * fraction;
+                if (fraction < 1) setCompleteReady(false);
                 setFinished(fraction === 1);
               }} />
           </>}

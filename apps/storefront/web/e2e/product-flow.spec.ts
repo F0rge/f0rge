@@ -32,7 +32,7 @@ for (const study of studies) {
       await expect(entry).toBeVisible();
       const photo = button("Show image 2 of 6");
       await photo.tap();
-      expect(loaded.filter((path) => /\.mp4$|-\d\.webp$/.test(path))).toEqual([]);
+      expect(loaded.filter((path) => /\.(mp4|bin)$/.test(path))).toEqual([]);
       await entry.tap();
       const tour = page.getByRole("region", { name: "Inside " + study.name });
       await expect(tour.getByRole("heading", { name: study.first })).toBeInViewport();
@@ -47,6 +47,11 @@ for (const study of studies) {
       const canvas = tour.locator("canvas[data-frame]");
       await scrub(.34);
       await expect(canvas).toBeVisible();
+      await expect(canvas).toHaveAttribute("width", "1920");
+      await expect(canvas).toHaveAttribute("height", "1920");
+      await expect(canvas).toHaveAttribute("data-frame", /^\d+$/);
+      await expect(tour.locator("video")).toHaveJSProperty("videoWidth", 1920);
+      expect(loaded.some((path) => path.endsWith(".bin"))).toBe(true);
       await expect.poll(async () => Number(await canvas.getAttribute("data-frame"))).toBeGreaterThan(35);
       await scrub(.18);
       await expect.poll(async () => Number(await canvas.getAttribute("data-frame"))).toBeLessThan(12);
@@ -57,6 +62,7 @@ for (const study of studies) {
       await button("04 Finale").tap();
       await expect(button("Replay assembly")).toBeInViewport({ timeout: 15000 });
       await expect(tour.getByRole("slider")).toHaveValue("1000");
+      await expect.poll(() => tour.locator("video").evaluate((v: HTMLVideoElement) => v.videoWidth)).toBeGreaterThanOrEqual(1920);
       await expect(button("View in room")).toBeVisible();
       await page.getByRole("tab", { name: "Gallery" }).tap();
       await expect(page.locator("[data-main-image]")).toBeInViewport();

@@ -36,7 +36,7 @@ export function Lighting({ still, alt, film, showVideo, backdrop, scrub, photo: 
     if (!onReady) return;
     const element = image.current!;
     element.addEventListener("load", onReady);
-    if (element.complete) onReady();
+    if (element.complete && element.naturalWidth) onReady();
     return () => element.removeEventListener("load", onReady);
   }, [image, still, onReady]);
   useEffect(() => {
