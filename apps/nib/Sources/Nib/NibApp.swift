@@ -89,6 +89,23 @@ struct ReviewMenuItems: View {
         Button("Can't Read") { model.markUnreadable() }.keyboardShortcut(".", modifiers: .command).disabled(!boxOpen)
         Button("Next Word") { model.moveSelection(1) }.keyboardShortcut(.tab, modifiers: []).disabled(!canStepWords)
         Button("Previous Word") { model.moveSelection(-1) }.keyboardShortcut(.tab, modifiers: .shift).disabled(!canStepWords)
+        if let session {
+            // Tab steps through flags. The menu also reaches marks the readers agreed on.
+            Menu("Change Mark") {
+                ForEach(session.parsed.lines.indices, id: \.self) { line in
+                    if session.hasMarkSlot(line: line) {
+                        Button("Line \(line + 1) · \(model.profile.markName(session.marksText(line)))") {
+                            if let d = session.markDoubt(line: line), session.isOpen(d) {
+                                if session.selected != d.id { model.pick(d) }
+                            } else {
+                                session.openMark(line: line)
+                            }
+                        }
+                    }
+                }
+            }
+            .disabled(session.editingLine != nil || session.commentingLine != nil)
+        }
         Button("Accept All") { model.acceptAll() }.keyboardShortcut(.return, modifiers: [.shift, .command])
             .disabled(session?.open.isEmpty != false)
         Divider()

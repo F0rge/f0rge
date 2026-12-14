@@ -151,15 +151,19 @@ public enum LineMerge {
         public var edits: [Int: String] = [:]
         /// Answers by index into the doubts given.
         public var settled: [Int: CorrectionRecord] = [:]
+        /// Corrections to unflagged line-start marks, independent of the line's words.
+        public var markFixes: [Int: CorrectionRecord] = [:]
         public var fixes: [CorrectionRecord] = []
     }
 
     /// What comes back when a page reopens. A reviewed page: nothing, since its transcript already holds every edit,
-    /// answer and fix. An unfinished page: its latest line edits; each answer on the doubt with the same line, tokens and
-    /// readings (the first per doubt; unmatched answers stay unattached); and its word fixes (`typedUnflagged`, or
-    /// `unreadable` with a `[?]` word on words no doubt has), the latest per line and tokens. On a line edited as a whole
+    /// answer and fix. An unfinished page keeps its latest line edits and the first answer matching each doubt's line,
+    /// tokens and readings. Unflagged mark corrections match the original marks. Word fixes (`typedUnflagged`, or
+    /// `unreadable` with a `[?]` word on words no doubt has) keep the latest per line and tokens. On a line edited as a whole
     /// the edit wins: its `typedUnflagged` records are the edit's own diff, not fixes.
-    public static func restore(_ corrections: [CorrectionRecord], edits: [LineEdit], doubts: [DoubtKey], reviewed: Bool) -> Restored {
+    /// `unflaggedMarks` gives the original marks by line, including an empty string for a missing mark.
+    public static func restore(_ corrections: [CorrectionRecord], edits: [LineEdit], doubts: [DoubtKey], reviewed: Bool,
+                               unflaggedMarks: [Int: String] = [:]) -> Restored {
         var out = Restored()
         guard !reviewed else { return out }
         for e in edits { out.edits[e.line] = e.after == e.before ? nil : e.after }
@@ -169,6 +173,8 @@ public enum LineMerge {
                 return d.line == c.line && d.tokens == c.tokens && d.main == c.mainReading && d.second == c.secondReading && out.settled[i] == nil
             }) {
                 out.settled[i] = c
+            } else if c.resolution == .typed, c.tokens == 0..<0, c.secondReading == nil, unflaggedMarks[c.line] == c.mainReading {
+                out.markFixes[c.line] = c
             } else if c.resolution == .typedUnflagged || (c.resolution == .unreadable && hasUnreadable(c.final)),
                       out.edits[c.line] == nil {
                 out.fixes.removeAll { $0.line == c.line && $0.tokens == c.tokens }

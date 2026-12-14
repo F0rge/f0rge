@@ -41,8 +41,9 @@ struct RootView: View {
                 model.listShown = listStored
                 model.inspectorShown = inspectorStored
                 model.stripShown = stripStored
-                model.undoManager = undoManager
             }
+            // The window can supply its undo manager after the first appearance.
+            .onChange(of: undoManager, initial: true) { _, manager in model.undoManager = manager }
             .onChange(of: model.sidebarShown) { _, v in sidebarStored = v }
             .onChange(of: model.listShown) { _, v in listStored = v }
             .onChange(of: model.inspectorShown) { _, v in inspectorStored = v }

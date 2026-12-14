@@ -104,12 +104,40 @@ import Testing
         #expect(restored.fixes == [fixAgain, cantRead], "the latest fix per tokens; the edited line's diff is not a fix")
     }
 
+    @Test func unflaggedMarksSurviveWordInsertionsAndWholeLineEdits() {
+        let page = PageID()
+        let added = record(page, 0, 0..<0, "△", .typed)
+        let inserted = record(page, 0, 0..<0, "Also", .typedUnflagged)
+        let removed = record(page, 1, 0..<0, "", .typed, main: "·")
+        let edit = LineEdit(pageID: page, line: 1, before: "Call", after: "Tell")
+        let restored = LineMerge.restore([added, inserted, removed], edits: [edit], doubts: [], reviewed: false,
+                                         unflaggedMarks: [0: "", 1: "·"])
+        #expect(restored.markFixes == [0: added, 1: removed])
+        #expect(restored.fixes == [inserted])
+        #expect(restored.edits == [1: "Tell"])
+    }
+
+    @Test func aMarkFixNeedsTheSameOriginalMarkAndNoOtherReading() {
+        let page = PageID()
+        let flagged = record(page, 0, 0..<0, "·", .typed, main: "¿")
+        let doubt = LineMerge.DoubtKey(line: 0, tokens: 0..<0, main: "¿", second: nil)
+        let stale = record(page, 1, 0..<0, "·", .typed, main: "x")
+        let insertion = record(page, 2, 0..<0, "Call", .typed, second: "Tell")
+        let restored = LineMerge.restore([flagged, stale, insertion], edits: [], doubts: [doubt], reviewed: false,
+                                         unflaggedMarks: [1: "-", 2: ""])
+        #expect(restored.settled == [0: flagged])
+        #expect(restored.markFixes.isEmpty && restored.fixes.isEmpty)
+    }
+
     @Test func aReviewedPageRestoresNothing() {
         // Its transcript already holds every correction and edit: laying them over it again doubles them.
         let page = PageID()
-        let restored = LineMerge.restore([record(page, 0, 1..<1, "big", .typedUnflagged), record(page, 0, 2..<3, "", .typedUnflagged)],
+        let mark = record(page, 0, 0..<0, "△", .typed, main: "-")
+        let restored = LineMerge.restore([mark, record(page, 0, 1..<1, "big", .typedUnflagged), record(page, 0, 2..<3, "", .typedUnflagged)],
                                          edits: [LineEdit(pageID: page, line: 0, before: "a", after: "b")],
-                                         doubts: [LineMerge.DoubtKey(line: 0, tokens: 2..<3, main: "x", second: nil)], reviewed: true)
+                                         doubts: [LineMerge.DoubtKey(line: 0, tokens: 2..<3, main: "x", second: nil)], reviewed: true,
+                                         unflaggedMarks: [0: "-"])
+        #expect(restored.markFixes.isEmpty)
         #expect(restored.edits.isEmpty && restored.settled.isEmpty && restored.fixes.isEmpty)
     }
 

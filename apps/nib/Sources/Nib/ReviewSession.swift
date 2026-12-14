@@ -153,7 +153,11 @@ final class ReviewSession {
     /// Word fixes from word boxes, by line and the tokens they replace (empty: an insertion): token-level, so they sit
     /// beside the line's open doubts (`LineMerge`). Stored as their `typedUnflagged`/`unreadable` corrections.
     var wordFixes: [Int: [Range<Int>: CorrectionRecord]] = [:]
-    var selected: Int?
+    /// Marks corrected without a reader flag. Separate from words inserted at the start of the line.
+    var markFixes: [Int: CorrectionRecord] = [:]
+    var selected: Int? { didSet { if selected != nil { markLine = nil } } }
+    /// An ordinary or previously settled mark. Highlighted marks use the regular review selection.
+    var markLine: Int?
     var draft = ""
     var focusedLine: Int? { didSet { if let focusedLine { lastFocusedLine = focusedLine } } }
     private(set) var lastFocusedLine: Int?
@@ -163,7 +167,7 @@ final class ReviewSession {
     var commentDraft = ""
     /// A word nobody flagged, opened from the transcript (click any word), or a gap to insert one; its word box uses
     /// `draft`. Never open together with `selected`.
-    var word: WordTarget?
+    var word: WordTarget? { didSet { if word != nil { markLine = nil } } }
     /// The clicked word's box on the photo, once `AppModel.locateWord` found it.
     var wordRect: NormalizedRect?
     /// `locateWord` is running for `word`.
@@ -225,9 +229,26 @@ final class ReviewSession {
     }
 
     func markDoubt(line: Int) -> ReviewDoubt? { doubts.first { $0.line == line && $0.kind == .mark } }
+
+    /// A disagreement can be between an unmarked date heading and a marked entry.
+    func hasMarkSlot(line: Int) -> Bool {
+        parsed.lines[line].kind != .heading || markDoubt(line: line) != nil
+    }
+
+    func canUseMark(_ marks: String, line: Int, profile: JournalProfile) -> Bool {
+        (marks.isEmpty && parsed.lines[line].kind == .heading) || profile.canApply(marks: marks, to: lineText(line))
+    }
+
+    func openMark(line: Int) {
+        selected = nil
+        word = nil
+        markLine = line
+    }
+
     func insertLines(before line: Int) -> [ReviewDoubt] { doubts.filter { $0.line == line && $0.kind == .insertLine } }
 
     func marksText(_ i: Int) -> String {
+        if let fix = markFixes[i] { return fix.final }
         if let d = markDoubt(line: i), let f = settled[d.id]?.final { return f }
         return parsed.lines.indices.contains(i) ? parsed.lines[i].marks : ""
     }
