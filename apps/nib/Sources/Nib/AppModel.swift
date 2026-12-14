@@ -988,11 +988,18 @@ final class AppModel {
         comments.filter { $0.anchor == .line(page: page, line: line) }.sorted { $0.createdAt < $1.createdAt }
     }
 
+    /// A day's first page can change on reorder. Its notebook and date stay the same.
+    func dayAnchor(for doc: JournalDocument) -> Comment.Anchor? {
+        guard case let .day(date) = doc.kind, let first = doc.pageIDs.first.flatMap(page) else { return nil }
+        return .day(date, notebookID: first.notebookID)
+    }
+
     /// Day comments, and line comments whose line falls in this day.
     func comments(for doc: JournalDocument) -> [Comment] {
-        comments.filter { c in
+        let heading = dayAnchor(for: doc)
+        return comments.filter { c in
             switch c.anchor {
-            case let .day(d): doc.kind == .day(d)
+            case .day: c.anchor == heading
             case .line: lineCommentDays[c.id] == doc.id
             }
         }.sorted { $0.createdAt < $1.createdAt }

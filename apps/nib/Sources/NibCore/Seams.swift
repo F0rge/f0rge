@@ -263,7 +263,7 @@ public struct ReaderOutput: Sendable, Hashable, Codable {
 public struct Comment: Sendable, Hashable, Codable, Identifiable {
     public enum Anchor: Sendable, Hashable, Codable {
         case line(page: PageID, line: Int)
-        case day(JournalDate)
+        case day(JournalDate, notebookID: UUID)
     }
 
     public var id: UUID

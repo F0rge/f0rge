@@ -57,6 +57,15 @@ extension AppModel {
             func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
             var message = ids.isEmpty ? "This notebook is empty." :
                 "This permanently deletes \(count(ids.count, "page")), \(count(notes, "line note")) and \(count(files.count, "image file")) from Nib, including the readings and corrections. Day notes and photos used by other pages stay."
+            if let notebook {
+                let retained = comments.count { note in
+                    if case let .day(_, id) = note.anchor { return id == notebook.id }
+                    return false
+                }
+                if retained > 0 {
+                    message += " Nib will keep \(count(retained, "day note")) from this notebook in the library, hidden from other notebooks."
+                }
+            }
             if notebook != nil, notebooks.count == 1 { message += " Nib will create an empty Notebook 1." }
             libraryPrompts.deletion = .init(notebook: notebook, ids: ids, title: title, message: message + " This can’t be undone.")
         } catch { self.error = Self.message(error) }

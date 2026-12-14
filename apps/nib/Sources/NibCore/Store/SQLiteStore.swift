@@ -224,23 +224,28 @@ public actor SQLiteStore: PageStore {
     // MARK: Comments
 
     public func comments() throws -> [Comment] {
-        try db.query("SELECT id, page_id, line, day_year, day_month, day_day, text, created_at FROM comments ORDER BY rowid") { r in
+        try db.query("SELECT id, page_id, line, day_year, day_month, day_day, text, created_at, notebook_id FROM comments ORDER BY rowid") { r in
             let anchor: Comment.Anchor = r.isNull(1)
-                ? .day(JournalDate(year: r.int(3), month: r.int(4), day: r.int(5)))
+                ? .day(JournalDate(year: r.int(3), month: r.int(4), day: r.int(5)), notebookID: try r.uuid(8))
                 : .line(page: try r.uuid(1), line: r.int(2))
             return Comment(id: try r.uuid(0), anchor: anchor, text: r.text(6), createdAt: r.date(7))
         }
     }
 
     public func save(_ comment: Comment) throws {
-        var page: PageID?, line: Int?, day: JournalDate?
+        var page: PageID?, line: Int?, day: JournalDate?, notebookID: UUID?
         switch comment.anchor {
         case let .line(p, l): (page, line) = (p, l)
-        case let .day(d): day = d
+        case let .day(d, id):
+            // A retained note of a deleted notebook must never be reassigned to another notebook.
+            guard try db.query("SELECT 1 FROM notebooks WHERE id = ?", [id], { $0.int(0) }).first != nil else {
+                throw SQLiteError.foreignKey
+            }
+            (day, notebookID) = (d, id)
         }
         try upsert("comments", key: ["id"], [
             "id": comment.id, "page_id": page, "line": line, "day_year": day?.year, "day_month": day?.month, "day_day": day?.day,
-            "text": comment.text, "created_at": comment.createdAt,
+            "notebook_id": notebookID, "text": comment.text, "created_at": comment.createdAt,
         ])
     }
 
@@ -299,7 +304,9 @@ public actor SQLiteStore: PageStore {
     // MARK: Profile
 
     /// `JournalProfile.default` until a profile is saved.
-    public func profile() throws -> JournalProfile {
+    public func profile() throws -> JournalProfile { try Self.readProfile(db) }
+
+    static func readProfile(_ db: Database) throws -> JournalProfile {
         try db.query("SELECT date_format, signifiers, page_types FROM profile WHERE id = 1") { r in
             JournalProfile(signifiers: try Self.fromJSON([Signifier].self, r.text(1)), dateFormat: try Self.decode(DateFormat.self, r.text(0)),
                            pageTypes: try Self.fromJSON([PageType].self, r.text(2)))

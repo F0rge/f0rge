@@ -115,7 +115,11 @@ public actor InMemoryPageStore: PageStore {
 
     public func comments() -> [Comment] { commentList }
     public func save(_ comment: Comment) throws {
-        if case let .line(page, _) = comment.anchor { try requirePage(page) }
+        switch comment.anchor {
+        case let .line(page, _): try requirePage(page)
+        case let .day(_, notebookID):
+            guard notebookList.contains(where: { $0.id == notebookID }) else { throw SQLiteError.foreignKey }
+        }
         upsert(&commentList, comment)
     }
     public func deleteComment(id: UUID) { commentList.removeAll { $0.id == id } }
