@@ -88,6 +88,7 @@ extension AppModel {
     /// Copies, straightens and splits one photo into pages of its batch's notebook; its row becomes their rows, queued.
     /// A photo that fails keeps its row with the reason.
     private func importPhoto(_ item: UUID, _ url: URL) async {
+        if managingLibrary { await waitForLibraryChange() }
         guard let row = queue.first(where: { $0.id == item }) else { return }
         guard let services else { return setItem(item, .importFailed("The library isn't open.")) }
         let notebook = batches.first { $0.id == row.batchID }?.notebookID ?? currentNotebookID
@@ -130,12 +131,12 @@ extension AppModel {
         return pages.filter { $0.sourceImage == source }.sorted { ($0.side ?? 0) < ($1.side ?? 0) }
     }
 
-    /// A spread whose original is kept can be cut again while both its pages are there and none is reading or reviewed.
+    /// Recuts replace both halves. Never reset a page in a different notebook as a side effect.
     func canAdjustSplit(_ id: PageID) -> Bool {
         guard let page = page(id) else { return false }
         let spread = spread(of: page)
         return spread.count == 2 && !spread.contains { p in
-            p.status == .reviewed || recutting.contains(p.id) || queue.contains { $0.id == p.id && $0.status == .reading }
+            p.notebookID != page.notebookID || p.status == .reviewed || recutting.contains(p.id) || queue.contains { $0.id == p.id && $0.status == .reading }
         }
     }
 
@@ -285,7 +286,7 @@ extension AppModel {
         pumping = true
         Task {
             await refreshAccounts()
-            while let id = queue.filter({ $0.status == .queued }).compactMap({ page($0.id) }).min(by: { $0.order < $1.order })?.id {
+            while !managingLibrary, let id = queue.filter({ $0.status == .queued }).compactMap({ page($0.id) }).min(by: { $0.order < $1.order })?.id {
                 await read(id)
             }
             pumping = false
@@ -513,7 +514,7 @@ extension AppModel {
             let boxes = try await Self.locate(build.items, page: build.parsed, locator: locator, image: url) { done in
                 Task { @MainActor in if self.locating?.id == id { self.locating?.done = done } }
             }
-            guard !Task.isCancelled, services.locator() != nil, self.page(id) != nil else { return true }
+            guard !Task.isCancelled, services.locator() != nil, !removingPages.contains(id), self.page(id) != nil else { return true }
             // Its reading changed meanwhile (read again, or marks relabelled): located again from the new one.
             guard output(id, .main) == main, output(id, .second) == second else {
                 if !boxQueue.contains(id) { boxQueue.append(id) }
@@ -642,7 +643,7 @@ extension AppModel {
             return nil
         }
         // Off, another model, or the page read again, rewritten or removed meanwhile: dropped.
-        guard services.locator() != nil, boxModelSetting == setting, let now = self.page(id), pageText(now) == text else { return nil }
+        guard services.locator() != nil, boxModelSetting == setting, !removingPages.contains(id), let now = self.page(id), pageText(now) == text else { return nil }
         if stored.lines.isEmpty, located.lines.isEmpty { boxesFailed.insert(id) } // not n line calls per click; next launch
         if stored.lines.isEmpty, !located.lines.isEmpty, boxCache[id]?.lines.isEmpty != false {
             var boxes = boxCache[id] ?? stored

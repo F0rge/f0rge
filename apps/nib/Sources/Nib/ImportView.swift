@@ -8,9 +8,7 @@ import UniformTypeIdentifiers
 struct ImportView: View {
     @Environment(AppModel.self) private var model
     @State private var targeted = false
-    @State private var naming = false
-    @State private var newName = ""
-    @State private var confirm: ImportConfirm?
+    @State private var confirm: PageID?
 
     var body: some View {
         let line = model.readingLine
@@ -24,7 +22,7 @@ struct ImportView: View {
                         }
                         .pickerStyle(.inline).labelsHidden()
                         Divider()
-                        Button("New Notebook…") { newName = ""; naming = true }
+                        Button("New Notebook…") { model.libraryPrompts.nameNotebook(importTarget: true) }
                     } label: {
                         Label(model.currentNotebook?.name ?? "Notebook", systemImage: "book.closed")
                     }
@@ -77,26 +75,15 @@ struct ImportView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Primer.canvasDefault)
-        .notebookNamer(isPresented: $naming, name: $newName, target: true)
-        .confirmationDialog(confirm.map { model.confirmTitle($0) } ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
-                            titleVisibility: .visible, presenting: confirm) { c in
-            switch c {
-            case let .remove(id): Button("Remove Page", role: .destructive) { model.removePage(id) }
-            case let .readAgain(id): Button("Read Again") { model.readAgain(id) }
-            }
+        .confirmationDialog(confirm.flatMap(model.page).map { "Read Page \(model.pageNumber($0)) again?" } ?? "Read this page again?",
+                            isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
+                            titleVisibility: .visible, presenting: confirm) { id in
+            Button("Read Again") { model.readAgain(id) }
             Button("Cancel", role: .cancel) {}
-        } message: { c in
-            switch c {
-            case .remove: Text("Its reading, fixes, word boxes and line notes are deleted with its photo; day notes stay. This can't be undone.")
-            case .readAgain: Text("Its reading, fixes and word boxes are dropped and it is read afresh. Notes stay.")
-            }
+        } message: { _ in
+            Text("Its reading, fixes and word boxes are dropped and it is read afresh. Notes stay.")
         }
     }
-}
-
-/// A Remove Page or Read Again waiting for its confirmation.
-enum ImportConfirm {
-    case remove(PageID), readAgain(PageID)
 }
 
 /// One import: what, when and where to, overall progress, and its rows.
@@ -105,7 +92,7 @@ struct BatchSection: View {
     let batch: ImportBatch
     let rows: [ImportItem]
     let line: [PageID: Int]
-    @Binding var confirm: ImportConfirm?
+    @Binding var confirm: PageID?
 
     var body: some View {
         let progress = model.progress(batch, rows: rows, line: line)
@@ -150,7 +137,7 @@ struct ImportRow: View {
     let item: ImportItem
     /// Pages ahead of it in line for reading; nil when it is not in line.
     let ahead: Int?
-    @Binding var confirm: ImportConfirm?
+    @Binding var confirm: PageID?
     @State private var thumbnail: NSImage?
 
     var body: some View {
@@ -294,10 +281,10 @@ struct ImportRow: View {
             default: EmptyView()
             }
             Button("Show Reasoning…") { model.reasoningPageID = page.id }.disabled(model.readTraces[page.id] == nil)
-            if model.canReadAgain(page.id) { Button("Read Again…") { confirm = .readAgain(page.id) } }
+            if model.canReadAgain(page.id) { Button("Read Again…") { confirm = page.id } }
             if model.canAdjustSplit(page.id) { Button("Adjust Split…") { model.splitPageID = page.id } }
             Divider()
-            Button("Remove Page…", role: .destructive) { confirm = .remove(page.id) }
+            PageActions(model: model, page: page)
                 .disabled(item.status == .reading || model.recutting.contains(page.id))
         } else if item.status.isImportFailed {
             Button("Dismiss") { model.dismissItem(item.id) }
@@ -370,13 +357,6 @@ extension AppModel {
         if seconds < 60 { return "less than a minute left" }
         if seconds < 3600 { return "about \(Int((seconds / 60).rounded())) min left" }
         return "about \(Int((seconds / 3600).rounded())) h left"
-    }
-
-    func confirmTitle(_ confirm: ImportConfirm) -> String {
-        switch confirm {
-        case let .remove(id): "Remove \(page(id).map { "Page \(pageNumber($0))" } ?? "this page")\(page(id).flatMap(notebookName).map { " of \($0)" } ?? "")?"
-        case let .readAgain(id): "Read \(page(id).map { "Page \(pageNumber($0))" } ?? "this page") again?"
-        }
     }
 }
 

@@ -25,6 +25,8 @@ struct RootView: View {
             .background(Primer.canvasDefault)
             .windowTitle()
             .detailToolbar()
+            .disabled(model.managingLibrary)
+            .modifier(LibraryDialogs())
             .toolbar {
                 // Always there, as the split view's was: the way back after dragging the sidebar shut, and it keeps
                 // the toolbar's height when a section has no items of its own.
@@ -214,8 +216,6 @@ struct Sidebar: View {
     @FocusState private var focused: Bool
     /// VoiceOver follows the selected item, as in `SelectList`: the focusable container has no press action.
     @AccessibilityFocusState private var voiceOver: Section?
-    @State private var naming = false
-    @State private var newName = ""
     /// The notebook row photos are being dragged over.
     @State private var dropTarget: UUID?
 
@@ -254,13 +254,18 @@ struct Sidebar: View {
             HStack {
                 GroupHeader(title: "Notebooks")
                 Spacer()
-                Button { newName = ""; naming = true } label: { Image(systemName: "plus").font(.system(size: 11, weight: .semibold)) }
+                Button { model.libraryPrompts.nameNotebook() } label: { Image(systemName: "plus").font(.system(size: 11, weight: .semibold)) }
                     .buttonStyle(.primerInvisible).help("New Notebook").accessibilityLabel("New notebook")
             }
             .padding(.leading, 8).padding(.top, 16).padding(.bottom, 2)
             ForEach(model.notebooks) { notebook in
                 // Photos dropped on a notebook go into it, whatever Import's notebook is.
-                item(.notebook(notebook), icon: "book.closed", detail: ready ? notebookDetail(notebook) : nil)
+                HStack(spacing: 0) {
+                    item(.notebook(notebook), icon: "book.closed", detail: ready ? notebookDetail(notebook) : nil)
+                    ActionsMenu(label: "Manage \(notebook.name)") { NotebookActions(model: model, notebook: notebook) }
+                        .disabled(!ready)
+                }
+                    .contextMenu { if ready { NotebookActions(model: model, notebook: notebook) } }
                     .overlay {
                         if dropTarget == notebook.id {
                             RoundedRectangle(cornerRadius: Primer.radius).fill(Primer.accentSubtle.opacity(0.6))
@@ -309,7 +314,6 @@ struct Sidebar: View {
         .onChange(of: focused) { _, now in if now { voiceOver = model.section } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Main")
-        .notebookNamer(isPresented: $naming, name: $newName, target: false)
     }
 
     /// What a row shows at its trailing edge: amber when it needs you, grey otherwise, a blue dot for suggestions.
@@ -433,28 +437,6 @@ struct NibMark: Shape {
         let box = nib.boundingRect, scale = min(rect.width / box.width, rect.height / box.height)
         return nib.applying(CGAffineTransform(translationX: rect.midX, y: rect.midY)
             .scaledBy(x: scale, y: scale).translatedBy(x: -box.midX, y: -box.midY))
-    }
-}
-
-extension View {
-    /// The New Notebook prompt. `target`: new pages go into the notebook it creates; otherwise the notebook opens.
-    func notebookNamer(isPresented: Binding<Bool>, name: Binding<String>, target: Bool) -> some View {
-        modifier(NotebookNamer(isPresented: isPresented, name: name, target: target))
-    }
-}
-
-private struct NotebookNamer: ViewModifier {
-    @Environment(AppModel.self) private var model
-    @Binding var isPresented: Bool
-    @Binding var name: String
-    let target: Bool
-
-    func body(content: Content) -> some View {
-        content.alert("New Notebook", isPresented: $isPresented) {
-            TextField("Name", text: $name)
-            Button("Cancel", role: .cancel) {}
-            Button("Create") { model.createNotebook(name, target: target) }
-        }
     }
 }
 

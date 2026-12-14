@@ -304,12 +304,14 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
             #expect(try await store.notebooks().map(\.id) == [Notebook.defaultID, second.id, third.id])
 
             let first = PageRecord(order: 1, imageFile: "Images/a.jpg")
-            var moved = PageRecord(notebookID: third.id, order: 2, imageFile: "Images/b.jpg", importedAt: at)
+            let original = PageRecord(notebookID: third.id, order: 2, imageFile: "Images/b.jpg", importedAt: at)
             try await store.save(first)
-            try await store.save(moved)
-            moved.notebookID = second.id
-            try await store.save(moved)
+            try await store.save(original)
+            let moved = try await store.movePage(id: original.id, from: third.id, to: second.id)
             #expect(try await store.pages().map(\.notebookID) == [Notebook.defaultID, second.id])
+            _ = try await store.removeFromLibrary(notebookID: third.id, expectedPages: [])
+            try await store.save(original) // A session opened before the move still points at the deleted notebook.
+            #expect(try await store.pages() == [first, moved])
         }
     }
 

@@ -38,7 +38,10 @@ extension AppModel {
     func restoreJournalSelection() {
         guard showsDays else { return }
         if selectedJournalDay == nil { selectedDayID = datedDays.first?.doc.id }
-        guard let day = selectedJournalDay else { return }
+        guard let day = selectedJournalDay else {
+            if let id = journalPageID, !journalPages.contains(where: { $0.id == id }) { journalPageID = nil }
+            return
+        }
         let shown = Set(journalPages.map(\.id))
         let sources = day.pageIDs.filter { shown.contains($0) }
         if !sources.contains(where: { $0 == journalPageID }) { journalPageID = sources.first }
@@ -212,6 +215,26 @@ struct JournalPassage<Content: View>: View {
     }
 }
 
+/// Review and Days share the same notes, including their undo history.
+struct NoteHeader: View {
+    @Environment(AppModel.self) private var model
+    let note: Comment
+    let edit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("My note").font(Primer.smallStrong).foregroundStyle(Primer.fgMuted)
+            Button("Edit", action: edit)
+                .foregroundStyle(Primer.accentFg).accessibilityLabel("Edit my note")
+            Button("Delete", role: .destructive) { model.setJournalNote(nil, replacing: note) }
+                .foregroundStyle(Primer.dangerFg).accessibilityLabel("Delete my note")
+                .help("Delete note · Undo with ⌘Z")
+        }
+        .buttonStyle(.plain)
+        .font(Primer.small)
+    }
+}
+
 struct JournalInlineNotes: View {
     @Environment(AppModel.self) private var model
     let anchor: Comment.Anchor
@@ -223,17 +246,14 @@ struct JournalInlineNotes: View {
                 ForEach(notes.sorted { $0.createdAt < $1.createdAt }) { note in
                     if model.journalNoteDraft?.previous?.id != note.id {
                         VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 8) {
-                                Text("My note").font(Primer.smallStrong).foregroundStyle(Primer.fgMuted)
-                                Button("Edit") { model.startJournalNote(at: anchor, editing: note) }
-                                    .buttonStyle(.plain).font(Primer.small).foregroundStyle(Primer.accentFg)
-                                    .accessibilityLabel("Edit my note")
-                            }
+                            NoteHeader(note: note) { model.startJournalNote(at: anchor, editing: note) }
                             Text(note.text).font(Primer.transcript).textSelection(.enabled)
                         }
                     }
                 }
-                if model.journalNoteDraft?.anchor == anchor { JournalNoteEditor() }
+                if let draft = model.journalNoteDraft, draft.anchor == anchor {
+                    JournalNoteEditor().id(draft.previous?.id)
+                }
             }
             .padding(.leading, 10).frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .leading) { Rectangle().fill(Primer.accentMuted).frame(width: 2) }

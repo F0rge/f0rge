@@ -55,9 +55,9 @@ public actor SQLiteStore: PageStore {
         }
     }
 
-    /// A new page takes `page.order`; an existing page keeps its position, which only `reorderReviewedPages` changes.
+    /// An older copy in Review must not undo a move or a change of reading order.
     public func save(_ page: PageRecord) throws {
-        try upsert("pages", key: ["id"], keep: ["sort_order"], [
+        try upsert("pages", key: ["id"], keep: ["sort_order", "notebook_id"], [
             "id": page.id, "notebook_id": page.notebookID, "sort_order": page.order, "image_file": page.imageFile, "type": page.type.rawValue,
             "status": page.status.rawValue, "transcript": page.transcript, "imported_at": page.importedAt,
             "source_image": page.sourceImage, "quarter_turns": page.quarterTurns, "split_fraction": page.splitFraction, "side": page.side,
@@ -73,6 +73,33 @@ public actor SQLiteStore: PageStore {
                 try db.run("UPDATE pages SET sort_order = ? WHERE id = ?", [change.order, change.id])
             }
             try writeDays(JournalDocument.days(from: pages(), profile: profile()))
+        }
+    }
+
+    public func movePage(id: PageID, from: UUID, to: UUID) throws -> PageRecord {
+        try db.transaction {
+            let moved = try PageRecord.moved(id: id, from: from, to: to, notebooks: notebooks(), pages: pages())
+            try db.run("UPDATE pages SET notebook_id = ?, sort_order = ? WHERE id = ?", [to, moved.order, id])
+            try writeDays(JournalDocument.days(from: pages(), profile: profile()))
+            return moved
+        }
+    }
+
+    /// Check the confirmed selection under the write lock. Only after commit may the caller remove unused files.
+    public func removeFromLibrary(notebookID: UUID?, expectedPages: Set<PageID>) throws -> LibraryRemoval {
+        try db.transaction {
+            let books = try notebooks()
+            let unusedImages = try LibraryRemoval.unusedImages(notebookID: notebookID, expectedPages: expectedPages,
+                                                               notebooks: books, pages: pages())
+            if let notebookID {
+                try db.run("DELETE FROM pages WHERE notebook_id = ?", [notebookID])
+                try db.run("DELETE FROM notebooks WHERE id = ?", [notebookID])
+                if books.count == 1 { _ = try createNotebook(name: "Notebook 1") }
+            } else if let id = expectedPages.first {
+                try deletePage(id: id)
+            }
+            try writeDays(JournalDocument.days(from: pages(), profile: profile()))
+            return try LibraryRemoval(notebooks: notebooks(), unusedImages: unusedImages)
         }
     }
 

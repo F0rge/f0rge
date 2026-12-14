@@ -29,6 +29,8 @@ struct ReviewList: View {
                         Text(model.snippet(page)).font(Primer.small).foregroundStyle(Primer.fgMuted).lineLimit(1)
                     }
                     .foregroundStyle(Primer.fgDefault)
+                    .contentShape(Rectangle())
+                    .contextMenu { PageActions(model: model, page: page) }
                 }
             }
         }
@@ -111,7 +113,12 @@ struct PaneToolbarItems: ToolbarContent {
         }
         .ownBackground()
         ToolbarItemGroup(placement: .primaryAction) {
-            if shortcuts { ShortcutsMenu().tint(Primer.fgMuted) }
+            if shortcuts {
+                if let id = model.selectedPageID, let page = model.page(id) {
+                    ActionsMenu(label: "Manage Page \(model.pageNumber(page))") { PageActions(model: model, page: page) }
+                }
+                ShortcutsMenu().tint(Primer.fgMuted)
+            }
             if strip {
                 Button { model.stripShown.toggle() } label: { Image(systemName: "rectangle.bottomthird.inset.filled") }
                     .tint(Primer.fgMuted)
@@ -230,16 +237,19 @@ struct TranscriptLine: View {
             .padding(.horizontal, -6)
             .padding(.top, line.kind == .heading && index > 0 ? 14 : 0)
 
-            ForEach(model.comments(page: session.page.id, line: index)) { c in
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("My note").font(Primer.small).foregroundStyle(Primer.fgMuted)
-                    Text(c.text).font(Primer.body).foregroundStyle(Primer.fgDefault)
+            ForEach(model.comments(page: session.page.id, line: index)) { note in
+                if session.commentingLine == nil || session.editingComment?.id != note.id {
+                    VStack(alignment: .leading, spacing: 3) {
+                        NoteHeader(note: note) { model.editComment(note) }
+                            .disabled(session.commentingLine != nil)
+                        Text(note.text).font(Primer.body).foregroundStyle(Primer.fgDefault).textSelection(.enabled)
+                    }
+                    .padding(.vertical, 2).padding(.horizontal, 10)
+                    .overlay(alignment: .leading) { Rectangle().fill(Primer.borderDefault).frame(width: 2) }
+                    .frame(maxWidth: 560, alignment: .leading)
+                    .padding(.leading, 52).padding(.top, 2).padding(.bottom, 8)
+                    .accessibilityElement(children: .contain)
                 }
-                .padding(.vertical, 2).padding(.horizontal, 10)
-                .overlay(alignment: .leading) { Rectangle().fill(Primer.borderDefault).frame(width: 2) }
-                .frame(maxWidth: 560, alignment: .leading)
-                .padding(.leading, 52).padding(.top, 2).padding(.bottom, 8)
-                .accessibilityElement(children: .combine)
             }
 
             if session.commentingLine == index {
@@ -259,6 +269,7 @@ struct TranscriptLine: View {
 
     private func cancelNote() {
         session.commentingLine = nil
+        session.editingComment = nil
         session.commentDraft = ""
     }
 

@@ -285,7 +285,7 @@ public enum PageOrderError: LocalizedError, Sendable, Equatable {
     public var errorDescription: String? {
         switch self {
         case .invalidPermutation: "The new order must contain each reviewed page exactly once."
-        case .staleOrder: "The notebook changed. Choose the pages to move again."
+        case .staleOrder: "The notebook changed. Check its pages and try again."
         case .duplicateSlots: "Some reviewed pages share the same position, so they cannot be reordered."
         }
     }
@@ -342,14 +342,57 @@ enum ReviewedPageOrder {
     }
 }
 
+/// The remaining notebooks and the library files safe to remove after a successful deletion.
+public struct LibraryRemoval: Sendable {
+    public let notebooks: [Notebook]
+    public let unusedImages: Set<String>
+
+    /// Used for the confirmation preview, then checked again against the store in the deletion transaction.
+    public static func unusedImages(notebookID: UUID?, expectedPages: Set<PageID>, notebooks: [Notebook],
+                                    pages: [PageRecord]) throws -> Set<String> {
+        if let notebookID {
+            guard notebooks.contains(where: { $0.id == notebookID }),
+                  Set(pages.filter { $0.notebookID == notebookID }.map(\.id)) == expectedPages else {
+                throw PageOrderError.staleOrder
+            }
+        } else {
+            guard expectedPages.count == 1, pages.contains(where: { expectedPages.contains($0.id) }) else {
+                throw PageOrderError.staleOrder
+            }
+        }
+        var removed = Set<String>(), kept = Set<String>()
+        for page in pages {
+            let files = [page.imageFile, page.sourceImage].compactMap { $0 }
+            if expectedPages.contains(page.id) { removed.formUnion(files) } else { kept.formUnion(files) }
+        }
+        return removed.subtracting(kept)
+    }
+}
+
+extension PageRecord {
+    static func moved(id: PageID, from: UUID, to: UUID, notebooks: [Notebook], pages: [PageRecord]) throws -> PageRecord {
+        guard from != to, notebooks.contains(where: { $0.id == to }),
+              var page = pages.first(where: { $0.id == id && $0.notebookID == from }),
+              let last = pages.map(\.order).max(), last < Int.max else { throw PageOrderError.staleOrder }
+        page.notebookID = to
+        page.order = last + 1
+        return page
+    }
+}
+
 /// Persistence for the library. `save` inserts or replaces by identity.
 public protocol PageStore: Sendable {
     func pages() async throws -> [PageRecord]
-    /// Inserts or replaces a page. An existing page keeps its position (`order`): only `reorderReviewedPages` moves it.
+    /// Inserts or replaces a page. An existing page keeps its notebook and position even when saved from a stale copy.
     func save(_ page: PageRecord) async throws
     /// Compares the complete reviewed order in one notebook with `expected`, then assigns its existing slots to
     /// the IDs in `ordered` and refreshes the derived days in the same operation.
     func reorderReviewedPages(notebookID: UUID, expected: [PageID], ordered: [PageID]) async throws
+    /// Appends the page to another notebook and refreshes days atomically. Rejects a stale source or destination.
+    func movePage(id: PageID, from: UUID, to: UUID) async throws -> PageRecord
+    /// Removes a whole notebook with exactly the confirmed pages, or one page if `notebookID` is nil.
+    /// Refreshes days and replaces the last notebook with a fresh empty one in the same transaction.
+    func removeFromLibrary(notebookID: UUID?, expectedPages: Set<PageID>) async throws -> LibraryRemoval
     /// Deletes the page with its reader outputs, corrections, line edits, word boxes and line comments.
     /// Day comments stay. The image file stays; remove it with `ImageLibrary.delete`. A missing page does nothing.
     func deletePage(id: PageID) async throws
@@ -391,7 +434,7 @@ public protocol PageStore: Sendable {
     func dismissedSuggestions() async throws -> [DismissedSuggestion]
     func dismiss(_ suggestion: DismissedSuggestion) async throws
 
-    /// In creation order, starting with `Notebook.defaultID`.
+    /// In creation order. The library always has at least one notebook.
     func notebooks() async throws -> [Notebook]
     func createNotebook(name: String) async throws -> Notebook
     /// Renaming a missing notebook does nothing.

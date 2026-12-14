@@ -9,6 +9,7 @@ struct NotebookStrip: View {
     /// The pane's height; the thumbnails fill it.
     let height: CGFloat
     @State private var organizer = false
+    @State private var afterOrganizer: (() -> Void)?
     @State private var dragging: PageID?
     @State private var dropMarker: DropMarker?
     /// Where the tiles and the scroll viewports are, for dragging. A plain reference, not state: the frames change on
@@ -58,6 +59,9 @@ struct NotebookStrip: View {
                         .buttonStyle(.primerInvisible)
                         .disabled(!canUndoMove)
                         .help("Undo Move ⌘Z").accessibilityLabel("Undo move")
+                    if let page = model.activeLibraryPage {
+                        ActionsMenu(label: "Manage Page \(model.pageNumber(page))") { PageActions(model: model, page: page) }
+                    }
                     Button("All Pages…") { organizer = true }.buttonStyle(.primer)
                 }
                 .frame(height: 24)
@@ -101,7 +105,11 @@ struct NotebookStrip: View {
                     if !Task.isCancelled { stepDragScroll() }
                 }
             }
-            .sheet(isPresented: $organizer, onDismiss: resetDrag) { allPages }
+            .sheet(isPresented: $organizer, onDismiss: {
+                resetDrag()
+                afterOrganizer?()
+                afterOrganizer = nil
+            }) { allPages }
             .onAppear(perform: updateUndo)
             .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerCheckpoint)) { _ in updateUndo() }
             .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidCloseUndoGroup)) { _ in updateUndo() }
@@ -187,6 +195,14 @@ struct NotebookStrip: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            PageActions(model: model, page: page) { action in
+                if grid {
+                    afterOrganizer = action
+                    organizer = false
+                } else { action() }
+            }
+        }
         .opacity(dragging == page.id ? 0.55 : 1)
         .background {
             GeometryReader { geo in Color.clear.preference(key: TileFrames.self, value: [target: geo.frame(in: .global)]) }

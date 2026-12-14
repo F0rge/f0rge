@@ -22,10 +22,12 @@ public actor InMemoryPageStore: PageStore {
 
     public func pages() -> [PageRecord] { pageList.sorted { $0.order < $1.order } }
     public func save(_ page: PageRecord) throws {
-        guard notebookList.contains(where: { $0.id == page.notebookID }) else { throw SQLiteError.foreignKey }
         var page = page
-        // As SQLite: only `reorderReviewedPages` moves an existing page.
-        if let existing = pageList.first(where: { $0.id == page.id }) { page.order = existing.order }
+        if let existing = pageList.first(where: { $0.id == page.id }) {
+            page.order = existing.order
+            page.notebookID = existing.notebookID
+        }
+        guard notebookList.contains(where: { $0.id == page.notebookID }) else { throw SQLiteError.foreignKey }
         upsert(&pageList, page)
     }
     public func reorderReviewedPages(notebookID: UUID, expected: [PageID], ordered: [PageID]) throws {
@@ -37,6 +39,23 @@ public actor InMemoryPageStore: PageStore {
             if let order = positions[pageList[index].id] { pageList[index].order = order }
         }
         documents = JournalDocument.days(from: pages(), profile: currentProfile)
+    }
+    public func movePage(id: PageID, from: UUID, to: UUID) throws -> PageRecord {
+        let moved = try PageRecord.moved(id: id, from: from, to: to, notebooks: notebookList, pages: pageList)
+        upsert(&pageList, moved)
+        documents = JournalDocument.days(from: pages(), profile: currentProfile)
+        return moved
+    }
+    public func removeFromLibrary(notebookID: UUID?, expectedPages: Set<PageID>) throws -> LibraryRemoval {
+        let unused = try LibraryRemoval.unusedImages(notebookID: notebookID, expectedPages: expectedPages,
+                                                     notebooks: notebookList, pages: pageList)
+        for id in expectedPages { deletePage(id: id) }
+        if let notebookID {
+            notebookList.removeAll { $0.id == notebookID }
+            if notebookList.isEmpty { notebookList.append(Notebook(name: "Notebook 1")) }
+        }
+        documents = JournalDocument.days(from: pages(), profile: currentProfile)
+        return LibraryRemoval(notebooks: notebookList, unusedImages: unused)
     }
     public func deletePage(id: PageID) {
         pageList.removeAll { $0.id == id }
