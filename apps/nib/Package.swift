@@ -13,5 +13,6 @@ let package = Package(
         .target(name: "NibCore"),
         .executableTarget(name: "Nib", dependencies: ["NibCore"]),
         .testTarget(name: "NibCoreTests", dependencies: ["NibCore"]),
+        .testTarget(name: "NibAppTests", dependencies: ["Nib", "NibCore"]),
     ]
 )

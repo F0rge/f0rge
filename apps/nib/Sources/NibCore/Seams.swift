@@ -397,6 +397,8 @@ public protocol PageStore: Sendable {
     /// Day comments stay. The image file stays; remove it with `ImageLibrary.delete`. A missing page does nothing.
     func deletePage(id: PageID) async throws
 
+    /// Publish the saved reading and discard any obsolete second reader together.
+    func finishReading(_ id: PageID, keepingSecond: Bool) async throws
     /// Latest output per role wins on save.
     func readerOutputs(for page: PageID) async throws -> [ReaderOutput]
     func save(_ output: ReaderOutput) async throws

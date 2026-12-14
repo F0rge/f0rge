@@ -11,6 +11,8 @@ struct AppServices: Sendable {
     /// The readers for the current settings and the providers available now; nil when none is. Called for every
     /// page, so a settings change applies to the next read.
     var readers: @Sendable (_ available: (Provider) -> Bool) -> Readers?
+    /// Only the live composition may probe account CLIs, Ollama or the Keychain.
+    var usesLiveAccounts = false
     /// Photos to push through Import on launch: `-NibImport <file or folder>`, or the demo's own.
     var launchImports: [URL] = []
     /// Delete launch imports once copied (the demo's generated photos).
@@ -36,7 +38,7 @@ struct AppServices: Sendable {
         }
         let imports = UserDefaults.standard.string(forKey: "NibImport").map { [URL(filePath: ($0 as NSString).expandingTildeInPath)] } ?? []
         return AppServices(store: try SQLiteStore(url: location.database), location: location, locator: { ReaderSettings.locator() },
-                           readers: { ReaderSettings.readers(available: $0) }, launchImports: imports)
+                           readers: { ReaderSettings.readers(available: $0) }, usesLiveAccounts: true, launchImports: imports)
     }
 }
 

@@ -110,6 +110,16 @@ public actor SQLiteStore: PageStore {
 
     // MARK: Reader outputs
 
+    public func finishReading(_ id: PageID, keepingSecond: Bool) throws {
+        try db.transaction {
+            guard try readerOutputs(for: id).contains(where: { $0.role == .main }) else { throw ReaderFailure("No saved reading.") }
+            if !keepingSecond {
+                try db.run("DELETE FROM reader_outputs WHERE page_id = ? AND role = ?", [id, ReaderRole.second.rawValue])
+            }
+            try db.run("UPDATE pages SET status = ? WHERE id = ?", [PageStatus.toReview.rawValue, id])
+        }
+    }
+
     public func readerOutputs(for page: PageID) throws -> [ReaderOutput] {
         try db.query("SELECT page_id, role, reader_name, text, created_at FROM reader_outputs WHERE page_id = ? ORDER BY rowid", [page]) { r in
             ReaderOutput(pageID: try r.uuid(0), role: try Self.decode(ReaderRole.self, r.text(1)), readerName: r.text(2), text: r.text(3), createdAt: r.date(4))

@@ -128,7 +128,7 @@ final class AppModel {
     /// How long each page read this launch took, for the batches' time left.
     var readDurations: [TimeInterval] = []
     var showImporter = false
-    var pumping = false
+    @ObservationIgnored var readingTask: Task<Void, Never>?
     var retryScheduled = false
     private var launchImported = false
 
@@ -266,6 +266,8 @@ final class AppModel {
         }
     }
 
+    func flushWrites() async { await lastWrite?.value }
+
     /// Values that parse every page are cached until pages, readings, profile or glossary change.
     private func invalidateCaches() {
         unknownCache = nil
@@ -276,14 +278,9 @@ final class AppModel {
     func imageURL(_ page: PageRecord) -> URL? { try? services?.images.url(for: page.imageFile) }
     func page(_ id: PageID) -> PageRecord? { pages.first { $0.id == id } }
 
-    func replace(_ page: PageRecord) {
-        setPage(page)
-        write { store in try await store.save(page) }
-    }
-
     /// The in-memory copy of a saved page. Like `PageStore.save`, it keeps the page's position: a copy taken before a
     /// reorder (an open Review session) must not move it back.
-    private func setPage(_ page: PageRecord) {
+    func setPage(_ page: PageRecord) {
         guard let i = pages.firstIndex(where: { $0.id == page.id }) else { return }
         var updated = page
         updated.order = pages[i].order
@@ -411,8 +408,6 @@ final class AppModel {
             } catch { self.error = Self.message(error) }
         }
     }
-
-    func waitForLibraryChange() async { await lastWrite?.value }
 
     func movePage(_ page: PageRecord, to notebook: Notebook) {
         manageLibrary(pages: [page.id]) { [self] store in

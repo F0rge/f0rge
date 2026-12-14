@@ -67,6 +67,13 @@ public actor InMemoryPageStore: PageStore {
         commentList.removeAll { if case let .line(page, _) = $0.anchor { page == id } else { false } }
     }
 
+    public func finishReading(_ id: PageID, keepingSecond: Bool) throws {
+        guard let i = pageList.firstIndex(where: { $0.id == id }), outputs.contains(where: { $0.pageID == id && $0.role == .main })
+        else { throw ReaderFailure("No saved reading.") }
+        if !keepingSecond { outputs.removeAll { $0.pageID == id && $0.role == .second } }
+        pageList[i].status = .toReview
+    }
+
     public func readerOutputs(for page: PageID) -> [ReaderOutput] { outputs.filter { $0.pageID == page } }
     public func save(_ output: ReaderOutput) throws {
         try requirePage(output.pageID)

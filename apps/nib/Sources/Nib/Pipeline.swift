@@ -88,7 +88,7 @@ extension AppModel {
     /// Copies, straightens and splits one photo into pages of its batch's notebook; its row becomes their rows, queued.
     /// A photo that fails keeps its row with the reason.
     private func importPhoto(_ item: UUID, _ url: URL) async {
-        if managingLibrary { await waitForLibraryChange() }
+        if managingLibrary { await flushWrites() }
         guard let row = queue.first(where: { $0.id == item }) else { return }
         guard let services else { return setItem(item, .importFailed("The library isn't open.")) }
         let notebook = batches.first { $0.id == row.batchID }?.notebookID ?? currentNotebookID
@@ -282,14 +282,13 @@ extension AppModel {
     func pump() {
         if readingProgress == nil { readingRun = [] }
         readingRun.formUnion(queue.filter { $0.status == .queued }.map(\.id))
-        guard !pumping else { return }
-        pumping = true
-        Task {
+        guard readingTask == nil else { return }
+        readingTask = Task {
             await refreshAccounts()
             while !managingLibrary, let id = queue.filter({ $0.status == .queued }).compactMap({ page($0.id) }).min(by: { $0.order < $1.order })?.id {
                 await read(id)
             }
-            pumping = false
+            readingTask = nil
         }
     }
 
@@ -304,6 +303,8 @@ extension AppModel {
     private func read(_ id: PageID) async {
         guard let services, let page = page(id), let photo = imageURL(page) else { setItem(id, .failed("The page photo is missing.")); return }
         setItem(id, .reading)
+        // A re-read must not race the queued reset of the old reading.
+        await flushWrites()
         // Readers get the library page file itself; they re-encode it for sending.
         let image = photo
         do {
@@ -347,9 +348,10 @@ extension AppModel {
                         let stats = name == current.reader ? current.stats.map { ", " + $0.logLine } ?? "" : ""
                         log.info("Page \(page.order): \(role.rawValue, privacy: .public) reader \(name, privacy: .public) answered\(stats, privacy: .public)")
                         let out = ReaderOutput(pageID: id, role: role, readerName: name, text: text)
+                        // Retry skips cached readings. Only a committed response can be reused.
+                        try await services.store.save(out)
                         outputs[id, default: []].removeAll { $0.role == role }
                         outputs[id, default: []].append(out)
-                        try await services.store.save(out)
                         if let provider { setOnline(provider) }
                     case let .failure(error):
                         log.info("Page \(page.order): \(role.rawValue, privacy: .public) reader \(name, privacy: .public) \(error is ReaderError ? "offline" : "failed", privacy: .public)")
@@ -365,20 +367,16 @@ extension AppModel {
             }
             if let failure { setItem(id, .failed(failure)); return }
             guard let main = output(id, .main) else { setItem(id, .failed("No reading")); return }
-            if readers.second == nil, output(id, .second) != nil {
-                // A second reading from an earlier pick would show as this page's second reader.
-                outputs[id] = [main]
-                try await services.store.deleteReaderOutputs(for: id)
-                try await services.store.save(main)
-            }
 
             guard var current = self.page(id), current.status == .queued else {
                 setItem(id, self.page(id) == nil ? .failed("The page was removed.") : .ready)
                 return
             }
 
+            try await services.store.finishReading(id, keepingSecond: readers.second != nil)
+            if readers.second == nil { outputs[id] = [main] }
             current.status = .toReview
-            replace(current)
+            setPage(current)
             if let started = queue.first(where: { $0.id == id })?.started { readDurations.append(Date().timeIntervalSince(started)) }
             setItem(id, .ready)
             // A reader just answered: pages that found none go back in line.
@@ -707,6 +705,7 @@ extension AppModel {
 
     /// Probes every provider; run when Settings opens.
     func refreshAccounts() async {
+        guard services?.usesLiveAccounts == true else { return }
         async let claude = ClaudeCLIReader().status()
         async let codex = CodexCLIReader().status()
         async let ollama = OllamaReader().status()
