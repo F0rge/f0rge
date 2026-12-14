@@ -22,7 +22,7 @@ Nx project `nib` (`platform:swift`, `scope:nib`); CI runs `scripts/swift.sh` bui
 ## Auth and data
 
 - Auth mode: none ([P-035](../../docs/adr/security.md#p-035)). One macOS user; the journal is protected by the OS account and FileVault.
-- Cloud readers: when Anthropic, OpenAI or OpenRouter is chosen as a reader, page images go to that provider, the main reader's also while preparing a page (up to two images per round). OpenRouter requests deny data collection. For the Claude and ChatGPT subscriptions, Leo should keep model training off in his account settings.
+- Cloud readers: when Anthropic, OpenAI or OpenRouter is chosen as a reader, page images go to that provider. With Prepare with AI on, the main reader also gets each page on import, even with Read on import off: up to two images per round (the prepared page, and its crop at 1200 px with the outline drawn). OpenRouter requests deny data collection. For the Claude and ChatGPT subscriptions, Leo should keep model training off in his account settings.
 
 ## Layout
 

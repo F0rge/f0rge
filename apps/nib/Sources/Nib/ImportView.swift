@@ -38,7 +38,7 @@ struct ImportView: View {
                     PrepareMenu(earlier: earlier, request: $request)
                     Button("Choose Photos…") { model.showImporter = true }.buttonStyle(PrimerButtonStyle(height: 32))
                         .help("Photos or folders of photos ⌘O")
-                    Button("Take Photo with iPhone") { ContinuityCamera.showMenu() }.buttonStyle(PrimerButtonStyle(kind: .primary, height: 32))
+                    Button("Take Photo with iPhone") { model.takePhoto() }.buttonStyle(PrimerButtonStyle(kind: .primary, height: 32))
                         .help("Continuity Camera")
                 }
 
@@ -49,7 +49,13 @@ struct ImportView: View {
                     Flash(tone: .success, icon: "checkmark.circle",
                           text: "Split updated for pages \(model.pageNumber(left)) and \(model.pageNumber(right))\(book).") {
                         Button("Undo Split") { model.undoSplit() }.buttonStyle(.primer)
-                            .disabled(!model.recutting.isEmpty)
+                            .disabled(!model.canUndoSplit)
+                    }
+                }
+
+                if let note = model.retakeNote {
+                    Flash(tone: .attention, icon: "camera", text: note) {
+                        Button("Dismiss") { model.retakeNote = nil }.buttonStyle(.primer)
                     }
                 }
 
@@ -90,7 +96,8 @@ struct ImportView: View {
                 Button("Cancel", role: .cancel) {}
             } message: { r in
                 switch r {
-                case .again(_, earlier: true): Text("Pages not reviewed yet are prepared and read afresh. Reviewed pages keep their photo.")
+                case .again(_, earlier: true):
+                    Text("Their readings and word boxes are dropped, and they are prepared and read afresh. Pages with fixes and reviewed pages are left as they are.")
                 case .again: Text("Pages already read lose their readings, fixes and word boxes and are read afresh. Notes stay.")
                 default: Text("Its reading, fixes and word boxes are dropped and it is read afresh. Notes stay.")
                 }
@@ -114,6 +121,7 @@ struct ImportView: View {
         switch r {
         case let .again(ids, earlier: true): ids.count == 1 ? "Prepare 1 earlier page?" : "Prepare \(ids.count) earlier pages?"
         case .again: "Prepare the last import again?"
+        case let .prepareAgain(id): "Prepare Page \(model.page(id).map(model.pageNumber) ?? 0) again?"
         case let .undoLastRound(id): "Undo the last round on Page \(model.page(id).map(model.pageNumber) ?? 0)?"
         case let .asShot(id): "Use Page \(model.page(id).map(model.pageNumber) ?? 0) as shot?"
         }
@@ -122,7 +130,7 @@ struct ImportView: View {
     private func button(_ r: PrepRequest) -> String {
         switch r {
         case .again(_, earlier: true): "Prepare"
-        case .again: "Prepare Again"
+        case .again, .prepareAgain: "Prepare Again"
         case .undoLastRound: "Undo Last Round"
         case .asShot: "Use As Shot"
         }
@@ -130,9 +138,12 @@ struct ImportView: View {
 
     private func perform(_ r: PrepRequest) {
         switch r {
-        case let .again(ids, _): model.prepareAgain(ids)
-        case let .undoLastRound(id): model.undoLastRound(id)
-        case let .asShot(id): model.useAsShot(id)
+        // Listed when asked; a page fixed since is left out.
+        case let .again(ids, earlier: true): model.prepareAgain(ids.filter(Set(model.earlierUnprepared).contains), confirmed: true)
+        case let .again(ids, _): model.prepareAgain(ids, confirmed: true)
+        case let .prepareAgain(id): model.prepareAgain([id], confirmed: true)
+        case let .undoLastRound(id): model.undoLastRound(id, confirmed: true)
+        case let .asShot(id): model.useAsShot(id, confirmed: true)
         }
     }
 }
@@ -151,7 +162,7 @@ struct PrepareMenu: View {
             Toggle("Prepare with AI", isOn: $prepareWithAI)
             Divider()
             Button("Prepare Last Import Again") {
-                if last.contains(where: { model.page($0)?.status == .toReview }) { request = .again(last, earlier: false) } else { model.prepareAgain(last) }
+                if last.contains(where: { model.page($0)?.status == .toReview }) { request = .again(last, earlier: false) } else { model.prepareAgain(last, confirmed: false) }
             }
             .disabled(last.isEmpty)
             Button("Prepare Earlier Pages…") { request = .again(earlier, earlier: true) }.disabled(earlier.isEmpty)
@@ -259,10 +270,10 @@ struct ImportRow: View {
                     Text(message).font(Primer.small).foregroundStyle(Primer.fgMuted)
                 } else if let prep {
                     let held = item.status == .held ? prep.retakeReason : nil
-                    Button { showPrep = true } label: { Text(held ?? prep.roundsText + " ›") }
+                    Button { showPrep = true } label: { Text(held ?? prep.rowText + " ›") }
                         .buttonStyle(.plain).font(Primer.small).foregroundStyle(held == nil ? Primer.fgMuted : Primer.attentionText)
                         .help(source(page))
-                        .accessibilityLabel(held ?? prep.roundsText)
+                        .accessibilityLabel(held ?? prep.rowText)
                 }
                 if item.status == .reading, let trace = model.readTraces[item.id], trace.phase != .done, let thought = trace.latestSentence {
                     Text(thought).font(Primer.small).foregroundStyle(Primer.fgMuted)
@@ -276,6 +287,7 @@ struct ImportRow: View {
                 ImportSteps(current: step(page), stuck: stuck)
             }
             .font(Primer.small)
+            .fixedSize() // the title and reason truncate first
 
             Group {
                 switch item.status {
@@ -292,6 +304,7 @@ struct ImportRow: View {
                 }
             }
             .frame(minWidth: 72, alignment: .trailing)
+            .fixedSize() // at a narrow width the title and reason truncate, never the buttons
 
             Menu { actions(page) } label: { Image(systemName: "ellipsis") }
                 .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.primerInvisible).fixedSize()
@@ -318,14 +331,15 @@ struct ImportRow: View {
     @ViewBuilder private func status(_ page: PageRecord?) -> some View {
         switch item.status {
         case .preparing where page == nil:
-            Text(item.id == model.cuttingID ? "Preparing…" : "Waiting to prepare").foregroundStyle(Primer.fgMuted)
+            let cutting = item.id == model.cuttingID
+            Text(cutting ? "Preparing…" : "Waiting to prepare").foregroundStyle(cutting ? Primer.accentFg : Primer.fgMuted)
         case .preparing where model.prepareQueue.contains(where: { $0.id == item.id }):
             Text("Waiting to prepare").foregroundStyle(Primer.fgMuted)
         case .preparing:
             if let round = model.preparing.flatMap({ $0.id == item.id && $0.round > 0 ? $0.round : nil }) {
                 Text("Preparing · round \(round)").foregroundStyle(Primer.accentFg)
             } else {
-                Text("Preparing…").foregroundStyle(Primer.fgMuted)
+                Text("Preparing…").foregroundStyle(Primer.accentFg)
             }
         case .held:
             Text("Needs a retake").foregroundStyle(Primer.attentionText)

@@ -4,51 +4,27 @@ import Foundation
 @testable import NibCore
 import Testing
 
-@MainActor struct PrepareTests {
-    /// Answers Prepare rounds from a script, and reads with plain text, noting the image each read got.
-    private actor ScriptedReader: Reader {
-        nonisolated let name = "Scripted"
-        let script: [String]
-        var readImages: [String] = []
+// Serialized: each test imports through Vision, which blocks a cooperative thread; a dozen at once starve the pool.
+@MainActor @Suite(.serialized) struct PrepareTests {
+    private static let twoRounds = [#"{"tool":"even_light","strength":0.5,"why":"Shadow"}"#, #"{"tool":"ink_contrast","amount":0.3,"why":"Faint"}"#,
+                                    #"{"tool":"done","why":"Legible"}"#]
+    private static let retake = [#"{"tool":"retake","why":"Finger over the page"}"#]
 
-        init(_ script: [String]) { self.script = script }
-
-        func read(image: URL, prompt: String, attachments: [URL]) async throws -> String {
-            if prompt.hasPrefix("You are preparing") {
-                let round = prompt.firstMatch(of: /This is round (\d+) of/).flatMap { Int($0.1) } ?? 1
-                return script[min(round, script.count) - 1]
-            }
-            readImages.append(image.lastPathComponent)
-            return "- Collect seeds"
-        }
-    }
-
-    /// A flat grey photo imported the way Import does it (cut, Prepare, then Read): the model and its one page.
-    private func imported(_ library: TestLibrary, _ reader: ScriptedReader) async throws -> (AppModel, PageRecord) {
-        let model = try await library.open(reader: reader)
-        try #require(model.prepareWithAI, "Prepare with AI is off in this test process's defaults")
-        let context = try #require(CGContext(data: nil, width: 60, height: 90, bitsPerComponent: 8, bytesPerRow: 0,
-                                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
-        context.setFillColor(gray: 0.9, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: 60, height: 90))
-        let photo = library.location.folder.deletingLastPathComponent().appending(path: "\(UUID().uuidString).jpg")
-        try PageImaging.jpeg(try #require(context.makeImage())).write(to: photo)
+    /// A photo imported the way Import does it (cut, Prepare, then Read when Read on import is on): the model and its page.
+    private func imported(_ library: TestLibrary, _ reader: ScriptedReader, prepareWithAI: Bool = true) async throws -> (AppModel, PageRecord) {
+        let model = try await library.open(reader: reader, prepareWithAI: prepareWithAI)
+        let photo = try library.photo()
         defer { try? FileManager.default.removeItem(at: photo) }
         model.importFiles([photo])
-        await settle(model)
+        try await settle(model)
         return (model, try #require(model.pages.first))
     }
 
-    /// Waits for the cut, Prepare and reading loops to finish.
-    private func settle(_ model: AppModel) async {
-        for _ in 0..<1000 where model.cuttingID != nil || model.prepareTask != nil || model.readingTask != nil {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-    }
-
-    private func read(_ page: PageRecord, _ model: AppModel) async {
-        if model.queue.first?.status == .waiting { model.retry(page.id) }
-        await model.readingTask?.value
+    /// The page read, whatever Read on import says.
+    private func read(_ page: PageRecord, _ model: AppModel) async throws {
+        if model.queue.first(where: { $0.id == page.id })?.status == .waiting { model.retry(page.id) }
+        try await settle(model)
+        try #require(model.page(page.id)?.status == .toReview)
     }
 
     @Test func aPageIsReadOnlyOnceItsPrepIsSavedAndReadersGetThePreparedFile() async throws {
@@ -56,20 +32,32 @@ import Testing
         defer { try? library.remove() }
         let reader = ScriptedReader([#"{"tool":"even_light","strength":0.5,"why":"Shadow"}"#, #"{"tool":"done","why":"Legible"}"#])
         let (model, page) = try await imported(library, reader)
-        await read(page, model)
+        try await read(page, model)
         let prep = try #require(try await library.store.pages().first?.prep)
         #expect(prep.steps.filter { $0.why != nil }.map(\.tool) == [.evenLight(0.5)])
         #expect(prep.outcome == .done("Legible"))
         #expect(prep.rounds == 2)
         #expect(await reader.readImages == [(try #require(prep.file) as NSString).lastPathComponent])
-        #expect(FileManager.default.fileExists(atPath: try ImageLibrary(location: library.location).url(for: try #require(prep.file)).path))
-        #expect(model.page(page.id)?.status == .toReview)
+        #expect(try library.exists(prep.file))
+    }
+
+    @Test func withPrepareWithAIOffTheModelIsNeverAskedAndNothingAppliedReadsAsShot() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        let reader = ScriptedReader(Self.twoRounds)
+        let (model, page) = try await imported(library, reader, prepareWithAI: false)
+        try await read(page, model)
+        #expect(await reader.prepareCalls == 0)
+        let prep = try #require(model.page(page.id)?.prep)
+        #expect(prep == PagePrep(file: nil, steps: [], outcome: nil))
+        #expect(prep.rowText == "As shot")
+        #expect(await reader.readImages == [(page.imageFile as NSString).lastPathComponent])
     }
 
     @Test func aRetakeHoldsThePageAcrossLaunchesUntilReadAnyway() async throws {
         let library = try TestLibrary()
         defer { try? library.remove() }
-        let reader = ScriptedReader([#"{"tool":"retake","why":"Finger over the page"}"#])
+        let reader = ScriptedReader(Self.retake)
         let (model, page) = try await imported(library, reader)
         #expect(model.queue.first?.status == .held)
         #expect(model.page(page.id)?.prep?.retakeReason == "Finger over the page")
@@ -79,32 +67,53 @@ import Testing
         #expect(reopened.queue.first?.status == .held)
         #expect(await reader.readImages.isEmpty)
         reopened.retry(page.id)
-        await reopened.readingTask?.value
+        try await settle(reopened)
         #expect(await reader.readImages.count == 1)
         #expect(reopened.page(page.id)?.status == .toReview)
 
-        // Read Again reads it: the retake was already overruled.
+        // Read Again reads it: the retake was already overruled. It keeps the prepared copy on disk.
         await reopened.readAgain(page.id)?.value
-        await reopened.readingTask?.value
+        try await settle(reopened)
         #expect(await reader.readImages.count == 2)
         #expect(reopened.queue.first?.status == .ready)
     }
 
-    @Test func useAsShotOnAPageAlreadyReadDropsItsReadingAndItsPreparedFile() async throws {
+    @Test func readAgainKeepsThePreparedFile() async throws {
         let library = try TestLibrary()
         defer { try? library.remove() }
-        let reader = ScriptedReader([#"{"tool":"ink_contrast","amount":0.3,"why":"Faint"}"#, #"{"tool":"done","why":"Legible"}"#])
+        let reader = ScriptedReader(Self.twoRounds)
         let (model, page) = try await imported(library, reader)
-        await read(page, model)
-        let prepared = try ImageLibrary(location: library.location).url(for: try #require(model.page(page.id)?.prep?.file))
+        try await read(page, model)
+        let prep = try #require(model.page(page.id)?.prep)
+        await model.readAgain(page.id)?.value
+        try await settle(model)
+        #expect(model.page(page.id)?.prep == prep)
+        #expect(try library.exists(prep.file))
+        #expect(await reader.readImages == Array(repeating: (try #require(prep.file) as NSString).lastPathComponent, count: 2))
+        #expect(await reader.prepareCalls == 3)
+    }
 
-        await model.useAsShot(page.id)?.value
-        await model.readingTask?.value
-        #expect(model.page(page.id)?.prep == nil)
-        #expect(try await library.store.pages().first?.prep == nil)
-        #expect(!FileManager.default.fileExists(atPath: prepared.path))
+    @Test func useAsShotOnAPageAlreadyReadWaitsForConfirmationThenDropsItsReadingAndItsPreparedFile() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        let reader = ScriptedReader(Self.twoRounds)
+        let (model, page) = try await imported(library, reader)
+        try await read(page, model)
+        let prep = try #require(model.page(page.id)?.prep)
+
+        #expect(model.useAsShot(page.id, confirmed: false) == nil)
+        #expect(model.page(page.id)?.prep == prep)
+        #expect(model.output(page.id, .main) != nil)
+
+        await model.useAsShot(page.id, confirmed: true)?.value
+        try await settle(model)
+        let asShot = PagePrep(file: nil, steps: [], outcome: nil)
+        #expect(model.page(page.id)?.prep == asShot)
+        #expect(try await library.store.pages().first?.prep == asShot)
+        #expect(!(try library.exists(prep.file)))
         #expect(await reader.readImages.last == (page.imageFile as NSString).lastPathComponent)
-        #expect(model.page(page.id)?.status == .toReview)
+        #expect(await reader.readImages.count == 2)
+        #expect(model.earlierUnprepared.isEmpty)
     }
 
     @Test func undoLastRoundOnAnUnreadPageKeepsTheVerdictAndChangesAtOnce() async throws {
@@ -113,14 +122,258 @@ import Testing
         let reader = ScriptedReader([#"{"tool":"even_light","strength":0.5,"why":"Shadow"}"#, #"{"tool":"retake","why":"Blurred"}"#])
         let (model, page) = try await imported(library, reader)
         let before = try #require(model.page(page.id)?.prep)
-        await model.undoLastRound(page.id)?.value
+        await model.undoLastRound(page.id, confirmed: false)?.value
         let after = try #require(model.page(page.id)?.prep)
         #expect(!after.hasAIStep)
         #expect(after.outcome == .retake("Blurred"))
-        #expect(after.file != before.file)
         #expect(model.queue.first?.status == .held)
         #expect(try await library.store.pages().first?.prep == after)
-        #expect(!FileManager.default.fileExists(atPath: try ImageLibrary(location: library.location).url(for: try #require(before.file)).path))
+        #expect(!(try library.exists(before.file)))
+    }
+
+    @Test func undoLastRoundOnAPageAlreadyReadWaitsForConfirmationThenReadsItAfresh() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        let reader = ScriptedReader(Self.twoRounds)
+        let (model, page) = try await imported(library, reader)
+        try await read(page, model)
+        let before = try #require(model.page(page.id)?.prep)
+
+        #expect(model.undoLastRound(page.id, confirmed: false) == nil)
+        #expect(model.page(page.id)?.prep == before)
+
+        await model.undoLastRound(page.id, confirmed: true)?.value
+        try await settle(model)
+        let after = try #require(model.page(page.id)?.prep)
+        #expect(after.steps.filter { $0.why != nil }.map(\.tool) == [.evenLight(0.5)])
+        #expect(after.outcome == .done("Legible"))
+        #expect(try library.exists(after.file))
+        #expect(!(try library.exists(before.file)))
+        #expect(await reader.readImages.last == (try #require(after.file) as NSString).lastPathComponent)
+        #expect(await reader.prepareCalls == 3)
+    }
+
+    @Test func prepareAgainOnAnUnreadPageNeedsNoConfirmation() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        let reader = ScriptedReader(Self.retake, then: [Self.twoRounds])
+        let (model, page) = try await imported(library, reader)
+        let held = try #require(model.page(page.id)?.prep)
+        await model.prepareAgain([page.id], confirmed: false)?.value
+        try await settle(model)
+        #expect(await reader.prepareCalls == 4)
+        #expect(model.page(page.id)?.prep?.outcome == .done("Legible"))
+        #expect(model.page(page.id)?.prep != held)
+        #expect(await reader.readImages.count == (model.readOnImport ? 1 : 0))
+    }
+
+    @Test func prepareAgainOnAPageAlreadyReadDropsItsReadingOnlyWhenConfirmed() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        let reader = ScriptedReader(Self.twoRounds)
+        let (model, page) = try await imported(library, reader)
+        try await read(page, model)
+        let before = try #require(model.page(page.id)?.prep)
+        try await library.store.save(CorrectionRecord(pageID: page.id, line: 0, tokens: 0..<1, mainReading: "Collect", final: "Correct", resolution: .typed))
+
+        #expect(model.prepareAgain([page.id], confirmed: false) == nil)
+        #expect(model.page(page.id)?.prep == before)
+
+        await model.prepareAgain([page.id], confirmed: true)?.value
+        try await settle(model)
+        #expect(await reader.prepareCalls == 6)
+        #expect(try await library.store.corrections().isEmpty)
+        #expect(!(try library.exists(before.file)))
+        #expect(model.page(page.id)?.prep?.file != before.file)
+        #expect(model.page(page.id)?.status == .toReview)
+        #expect(await reader.readImages.count == 2)
+    }
+
+    @Test func nothingChangesWhileThePageIsBeingRead() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        let reader = ScriptedReader(Self.twoRounds, holdReads: true)
+        let model = try await library.open(reader: reader)
+        let photo = try library.photo()
+        defer { try? FileManager.default.removeItem(at: photo) }
+        model.importFiles([photo])
+        try await waitUntil { await reader.waiting == 1 || model.queue.first?.status == .waiting }
+        let page = try #require(model.pages.first)
+        if model.queue.first?.status == .waiting { model.retry(page.id) }
+        try await waitUntil { await reader.waiting == 1 }
+        let prep = try #require(model.page(page.id)?.prep)
+
+        #expect(model.queue.first?.status == .reading)
+        #expect(!model.canChangePrep(page.id))
+        #expect(model.useAsShot(page.id, confirmed: true) == nil)
+        #expect(model.undoLastRound(page.id, confirmed: true) == nil)
+        #expect(model.prepareAgain([page.id], confirmed: true) == nil)
+        #expect(model.page(page.id)?.prep == prep)
+        #expect(try library.exists(prep.file))
+        await reader.release()
+        try await settle(model)
+    }
+
+    @Test func reviewedPagesNeverChange() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        try FileManager.default.createDirectory(at: library.location.images, withIntermediateDirectories: true)
+        let photo = try library.photo()
+        defer { try? FileManager.default.removeItem(at: photo) }
+        try FileManager.default.copyItem(at: photo, to: library.images.url(for: "Images/crop.jpg"))
+        let steps = [PrepStep(.evenLight(0.4), why: "Shadow")]
+        let prep = try AppModel.prepared(crop: "Images/crop.jpg", steps: steps, outcome: .done("Legible"), images: library.images)
+        let page = PageRecord(order: 1, imageFile: "Images/crop.jpg", status: .reviewed, transcript: "- Walk", prep: prep)
+        let bare = PageRecord(order: 2, imageFile: "Images/crop.jpg", status: .reviewed, transcript: "- Run")
+        try await library.store.save(page)
+        try await library.store.save(bare)
+        let model = try await library.open(reader: ScriptedReader(Self.twoRounds))
+
+        #expect(!model.canChangePrep(page.id))
+        #expect(model.useAsShot(page.id, confirmed: true) == nil)
+        #expect(model.undoLastRound(page.id, confirmed: true) == nil)
+        #expect(model.prepareAgain([page.id, bare.id], confirmed: true) == nil)
+        #expect(model.earlierUnprepared.isEmpty)
+        #expect(try await library.store.pages() == [page, bare])
+        #expect(try library.exists(prep.file))
+    }
+
+    @Test func removingAPageWhileItIsPreparedStopsTheModelCalls() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        let reader = ScriptedReader(Self.twoRounds, holdPrepare: true)
+        let model = try await library.open(reader: reader)
+        let photo = try library.photo()
+        defer { try? FileManager.default.removeItem(at: photo) }
+        model.importFiles([photo])
+        try await waitUntil { await reader.waiting == 1 }
+        let page = try #require(model.pages.first)
+        model.removePage(page.id)
+        await model.flushWrites()
+        await reader.release()
+        try await settle(model)
+
+        #expect(await reader.prepareCalls == 1)
+        #expect(model.pages.isEmpty)
+        #expect(try await library.store.pages().isEmpty)
+        #expect(model.accounts.isEmpty)
+        #expect((try? FileManager.default.contentsOfDirectory(atPath: library.location.images.path)) ?? [] == [])
+    }
+
+    @Test func earlierPagesLeaveOutPreparedAsShotFixedAndEditedPages() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        let asShot = PagePrep(file: nil, steps: [], outcome: nil)
+        let never = PageRecord(order: 1, imageFile: "Images/a.jpg", status: .toReview)
+        let chosen = PageRecord(order: 2, imageFile: "Images/b.jpg", status: .toReview, prep: asShot)
+        let fixed = PageRecord(order: 3, imageFile: "Images/c.jpg", status: .toReview)
+        let edited = PageRecord(order: 4, imageFile: "Images/d.jpg", status: .toReview)
+        let reviewed = PageRecord(order: 5, imageFile: "Images/e.jpg", status: .reviewed, transcript: "- Walk")
+        let unread = PageRecord(order: 6, imageFile: "Images/f.jpg", prep: asShot)
+        for page in [never, chosen, fixed, edited, reviewed, unread] {
+            try await library.store.save(page)
+            if page.status == .toReview { try await library.store.save(ReaderOutput(pageID: page.id, role: .main, readerName: "A", text: "- Map")) }
+        }
+        try await library.store.save(CorrectionRecord(pageID: fixed.id, line: 0, tokens: 0..<1, mainReading: "Map", final: "Plan", resolution: .typed))
+        try await library.store.save(LineEdit(pageID: edited.id, line: 0, before: "Map", after: "Map"))
+        let model = try await library.open(prepareWithAI: false)
+        #expect(model.earlierUnprepared == [never.id])
+    }
+
+    // MARK: Retake
+
+    private func status(_ model: AppModel, _ id: PageID) -> ImportItem.Status? {
+        model.queue.first(where: { $0.id == id })?.status
+    }
+
+    /// A held page in its own notebook with a line note, as an earlier retake verdict leaves it.
+    private func heldPage(_ library: TestLibrary, _ reader: ScriptedReader) async throws -> (AppModel, PageRecord) {
+        let (model, page) = try await imported(library, reader)
+        try #require(model.queue.first?.status == .held)
+        try await library.store.save(Comment(anchor: .line(page: page.id, line: 0), text: "Check the date"))
+        let reopened = try await library.open(reader: reader)
+        try #require(reopened.queue.first?.status == .held)
+        return (reopened, try #require(reopened.page(page.id)))
+    }
+
+    /// The iPhone delivering `photo` after Retake with iPhone (the menu itself needs the app).
+    private func deliver(_ photo: URL, to model: AppModel, retaking id: PageID?) async throws {
+        model.retakePageID = id
+        await model.importProviders([try #require(NSItemProvider(contentsOf: photo))]).value
+        try await settle(model)
+    }
+
+    @Test func aRetakeReplacesTheHeldPageInPlace() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        let reader = ScriptedReader(Self.retake, then: [Self.twoRounds])
+        let (model, held) = try await heldPage(library, reader)
+        let photo = try library.photo(width: 70, height: 100)
+        defer { try? FileManager.default.removeItem(at: photo) }
+        try await deliver(photo, to: model, retaking: held.id)
+
+        let page = try #require(model.pages.first)
+        #expect(model.pages.count == 1)
+        #expect(page.id == held.id)
+        #expect(page.order == held.order)
+        #expect(page.notebookID == held.notebookID)
+        #expect(page.imageFile != held.imageFile)
+        #expect(page.sourceImage != held.sourceImage)
+        #expect(page.prep?.outcome == .done("Legible"))
+        #expect(try await library.store.pages() == model.pages)
+        #expect(try await library.store.comments().map(\.anchor) == [.line(page: held.id, line: 0)])
+        #expect(!(try library.exists(held.imageFile)))
+        #expect(!(try library.exists(held.sourceImage)))
+        #expect(model.queue.allSatisfy { $0.id == held.id })
+        #expect(model.retakePageID == nil)
+    }
+
+    @Test func aRetakeSpreadIsAddedAsNewPagesAndTheHeldPageStays() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        let reader = ScriptedReader(Self.retake, then: [Self.twoRounds])
+        let (model, held) = try await heldPage(library, reader)
+        let photo = try library.photo(width: 240, height: 100)
+        defer { try? FileManager.default.removeItem(at: photo) }
+        try await deliver(photo, to: model, retaking: held.id)
+
+        #expect(model.pages.count == 3)
+        #expect(model.page(held.id) == held)
+        #expect(status(model, held.id) == .held)
+        #expect(model.retakeNote != nil)
+        #expect(try library.exists(held.imageFile))
+    }
+
+    @Test func anotherImportOrAnyChangeToThePageDropsAPendingRetake() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        let reader = ScriptedReader(Self.retake)
+        let (model, held) = try await heldPage(library, reader)
+        let photo = try library.photo()
+        defer { try? FileManager.default.removeItem(at: photo) }
+
+        // Choose Photos… / ⌘O, Add Pages, and Prepare Again on the held page.
+        for entry in [{ model.showImporter = true }, { model.addPages() }, { _ = model.prepareAgain([held.id], confirmed: false) }] {
+            model.retakePageID = held.id
+            entry()
+            #expect(model.retakePageID == nil)
+            model.showImporter = false
+            try await settle(model)
+        }
+        // A drop, then the iPhone: the photo is a new page and the held page keeps its own.
+        model.retakePageID = held.id
+        model.importFiles([photo])
+        #expect(model.retakePageID == nil)
+        try await settle(model)
+        try await deliver(photo, to: model, retaking: model.retakePageID)
+        #expect(model.pages.count == 3)
+        #expect(model.page(held.id)?.imageFile == held.imageFile)
+        #expect(status(model, held.id) == .held)
+        // Read Anyway.
+        model.retakePageID = held.id
+        model.retry(held.id)
+        #expect(model.retakePageID == nil)
+        try await settle(model)
     }
 
     @Test func theSummaryNamesWhatTheStepsLeftOn() {
@@ -130,7 +383,9 @@ import Testing
                                                            PrepStep(.evenLight(0.5), why: "Shadow"), PrepStep(.evenLight(0), why: "Too flat")])
         #expect(prep.summary == "Cropped to the page, ink darkened.")
         #expect(prep.roundsText == "Prepared in 3 rounds")
+        #expect(prep.rowText == "Prepared in 3 rounds")
         #expect(PagePrep(file: "Images/p.jpg", steps: [PrepStep(.corners(quad))]).roundsText == "Prepared")
+        #expect(PagePrep(file: nil, steps: [], outcome: .done("Legible")).rowText == "As shot")
         #expect(PagePrep(file: "Images/p.jpg", steps: []).summary == nil)
     }
 }

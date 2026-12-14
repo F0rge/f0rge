@@ -56,7 +56,8 @@ import Testing
         let notes = try await library.store.comments()
         let change = try #require(model.adjustSplit(pages[1].id, to: 0.6))
         await change.value
-        await model.readingTask?.value
+        #expect(!model.canUndoSplit) // both pages are in Prepare
+        try await settle(model)
         #expect(model.lastSplit.count == 2)
         #expect(try await library.store.corrections().isEmpty)
         #expect(try await library.store.comments() == notes)
@@ -65,7 +66,7 @@ import Testing
         #expect(try changed.map { try PageImaging.load(images.url(for: $0.imageFile)).width } == [120, 80])
         let undo = try #require(model.undoSplit())
         await undo.value
-        await model.readingTask?.value
+        try await settle(model)
         #expect(model.lastSplit.isEmpty)
         #expect(model.queue.allSatisfy { $0.status == .ready })
         let reopened = try await library.open()
@@ -150,29 +151,64 @@ import Testing
         #expect(!model.canAdjustSplit(pages[0].id))
     }
 
-    @Test func adjustingClearsThePrepAndUndoRendersItAgainOnTheRecutCrop() async throws {
+    @Test func adjustingPreparesBothPagesAgainAndUndoRendersTheOldStepsOnTheRecutCrop() async throws {
         let library = try TestLibrary()
         defer { try? library.remove() }
-        let images = ImageLibrary(location: library.location)
         var pages = try await spread(library)
         let steps = [PrepStep(.evenLight(0.4), why: "Shadow")]
         for i in pages.indices {
-            pages[i].prep = try AppModel.prepared(crop: pages[i].imageFile, steps: steps, outcome: .done("Legible"), images: images)
+            pages[i].prep = try AppModel.prepared(crop: pages[i].imageFile, steps: steps, outcome: .done("Legible"), images: library.images)
             try await library.store.save(pages[i])
         }
-        let model = try await library.open()
+        let reader = ScriptedReader([#"{"tool":"sharpen","amount":0.3,"why":"Soft"}"#, #"{"tool":"done","why":"Crisp"}"#])
+        let model = try await library.open(reader: reader)
         await model.adjustSplit(pages[0].id, to: 0.6)?.value
-        await model.prepareTask?.value
-        #expect(try await library.store.pages().allSatisfy { $0.prep == nil })
-        for page in pages { #expect(!FileManager.default.fileExists(atPath: try images.url(for: try #require(page.prep?.file)).path)) }
+        try await settle(model)
+        let adjusted = try await library.store.pages()
+        #expect(await reader.prepareCalls == 4)
+        #expect(adjusted.map { $0.prep?.steps.filter { $0.why != nil }.map(\.tool) } == [[.sharpen(0.3)], [.sharpen(0.3)]])
+        for page in adjusted { #expect(try library.exists(page.prep?.file)) }
+        for page in pages { #expect(!(try library.exists(page.prep?.file))) }
 
         await model.undoSplit()?.value
+        try await settle(model)
         let restored = try await library.store.pages()
         #expect(restored.map { $0.prep?.steps } == [steps, steps])
         #expect(restored.map { $0.prep?.outcome } == [.done("Legible"), .done("Legible")])
-        for page in restored { #expect(FileManager.default.fileExists(atPath: try images.url(for: try #require(page.prep?.file)).path)) }
+        for page in restored { #expect(try library.exists(page.prep?.file)) }
+        for page in adjusted { #expect(!(try library.exists(page.prep?.file))) }
         #expect(model.pages.map(\.prep) == restored.map(\.prep))
         #expect(try await library.store.wordBoxes(for: pages[0].id).count == 1)
+        #expect(await reader.prepareCalls == 4)
+    }
+
+    @Test func undoSplitWaitsForPrepareAndKeepsARetakeHeld() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        var pages = try await spread(library)
+        let held = PagePrep(file: nil, steps: [], outcome: .retake("Finger over the page"))
+        for i in pages.indices {
+            pages[i].status = .queued
+            pages[i].transcript = nil
+            pages[i].prep = held
+            try await library.store.save(pages[i])
+        }
+        let reader = ScriptedReader([#"{"tool":"done","why":"Legible"}"#], holdPrepare: true)
+        let model = try await library.open(reader: reader)
+        let ids = Set(pages.map(\.id))
+        #expect(model.queue.filter { ids.contains($0.id) }.allSatisfy { $0.status == .held })
+        await model.adjustSplit(pages[0].id, to: 0.6)?.value
+        try await waitUntil { await reader.waiting == 1 }
+        #expect(!model.canUndoSplit)
+        #expect(model.undoSplit() == nil)
+        await reader.release()
+        try await settle(model)
+        #expect(model.canUndoSplit)
+
+        await model.undoSplit()?.value
+        try await settle(model)
+        #expect(model.queue.filter { ids.contains($0.id) }.map(\.status) == [.held, .held])
+        #expect(try await library.store.pages().map(\.prep) == [held, held])
     }
 
     private actor DelayedReader: Reader {

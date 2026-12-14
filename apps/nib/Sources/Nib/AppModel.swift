@@ -121,7 +121,7 @@ final class AppModel {
     /// Oldest first.
     var batches: [ImportBatch] = []
     /// Photos waiting to be cut, in import order: one loop cuts them one at a time (`importFiles`).
-    @ObservationIgnored var pendingPhotos: [(item: UUID, url: URL, temporary: Bool)] = []
+    @ObservationIgnored var pendingPhotos: [(item: UUID, url: URL, temporary: Bool, replacing: PageID?)] = []
     /// The photo being cut now.
     var cuttingID: UUID?
     /// Pages waiting for Prepare, in order, and whether each is read once prepared (`prepare`).
@@ -129,8 +129,14 @@ final class AppModel {
     /// The page Prepare is working on, and the AI round it is in (0 while only the tools run).
     var preparing: (id: PageID, round: Int)?
     @ObservationIgnored var prepareTask: Task<Void, Never>?
-    /// The held page Retake with iPhone was clicked for: removed when the next iPhone photo arrives.
+    /// The current page's preparation: cancelled when that page is removed, cut again or its readings are replaced.
+    @ObservationIgnored var prepareJob: Task<Void, Never>?
+    /// The held page Retake with iPhone was clicked for: the first photo of the next iPhone delivery replaces it.
     var retakePageID: PageID?
+    /// A retake that could not replace its held page (it was a spread), for one line on Import.
+    var retakeNote: String?
+    /// Unreviewed pages with a line edit (corrections are in `corrections`): review work Prepare Earlier Pages keeps.
+    var editedPages: Set<PageID> = []
     /// Spread pages whose files Adjust Split is rewriting: nothing else may read, reset or remove them meanwhile.
     var recutting: Set<PageID> = []
     /// One reversible adjustment, until the new pages are edited or replaced.
@@ -138,7 +144,8 @@ final class AppModel {
     @ObservationIgnored let splitUndoTarget = NSObject()
     /// How long each page read this launch took, for the batches' time left.
     var readDurations: [TimeInterval] = []
-    var showImporter = false
+    /// Choose Photos… and ⌘O; any other import drops a pending retake.
+    var showImporter = false { didSet { if showImporter { retakePageID = nil } } }
     @ObservationIgnored var readingTask: Task<Void, Never>?
     var retryScheduled = false
     private var launchImported = false
@@ -241,6 +248,7 @@ final class AppModel {
             currentNotebookID = notebooks.first { $0.id == stored }?.id ?? notebooks.first?.id ?? Notebook.defaultID
             for page in pages where page.status != .reviewed {
                 outputs[page.id] = try await s.store.readerOutputs(for: page.id)
+                if try await !s.store.lineEdits(for: page.id).isEmpty { editedPages.insert(page.id) }
             }
             refreshDerived()
             load = .ready
@@ -392,9 +400,8 @@ final class AppModel {
             page.status == .toReview && (ids.contains(page.id) || previousPage(of: page).map { ids.contains($0.id) } == true)
         } ?? false
         if removing || !ids.isEmpty {
-            // An active reader can also hold examples and corrections from other pages for retries; a page not read
-            // yet is neither (a held page goes as soon as its retake arrives).
-            let busy = queue.contains { $0.status == .reading && (ids.contains($0.id) || (removing && ids.contains { page($0)?.status != .queued })) }
+            // An active reader can also hold examples and corrections from other pages for retries.
+            let busy = queue.contains { $0.status == .reading && (ids.contains($0.id) || (removing && !ids.isEmpty)) }
             guard cuttingID == nil, recutting.isDisjoint(with: ids), !busy else {
                 error = "Wait for Nib to finish preparing photos or reading pages, then try again."
                 return
@@ -458,6 +465,7 @@ final class AppModel {
 
     /// Add Pages (sidebar, ⌘O): opens Import, aimed at the notebook on show; ⌘O also opens the file chooser.
     func addPages(choosing: Bool = false) {
+        retakePageID = nil
         if case let .notebook(notebook) = section { setNotebook(notebook.id) }
         section = .importer
         if choosing { showImporter = true }
@@ -897,6 +905,7 @@ final class AppModel {
         corrections += records
         // Saved even when back to the original, so an earlier edit is not replayed.
         let edit = LineEdit(pageID: page, line: line, before: before, after: after)
+        editedPages.insert(page)
         write { store in try await store.changeCorrections(deleting: stale, saving: records, edit: edit) }
         refreshDerived()
     }
@@ -1129,8 +1138,8 @@ final class AppModel {
             marksTried[id] = nil
         }
         boxQueue.removeAll(where: ids.contains)
-        prepareQueue.removeAll { ids.contains($0.id) }
-        if retakePageID.map(ids.contains) == true { retakePageID = nil }
+        cancelPrepare(ids)
+        editedPages.subtract(ids)
         boxesTried.subtract(ids)
         boxesFailed.subtract(ids)
         queue.removeAll { ids.contains($0.id) }

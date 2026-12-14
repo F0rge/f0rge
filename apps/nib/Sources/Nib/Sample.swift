@@ -170,9 +170,9 @@ enum Sample {
             """, main: ""),
     ]
 
-    /// Pages an earlier launch cut but did not read, photographed on a desk with a shadow over them: at launch they go
-    /// through Prepare, whose rounds the demo's main reader scripts (`prepReply`).
-    static let unreadPages: [Page] = [
+    /// `-NibDemo sample`'s two photos, of a page on a desk with a shadow over it: imported at launch, they go through
+    /// Prepare, whose rounds the demo's main reader scripts (`prepReply`).
+    static let deskPages: [Page] = [
         Page(number: 15, truth: """
             15/11/2026
             · Plant the garlic
@@ -255,11 +255,6 @@ enum Sample {
                 }
             }
         }
-        for page in unreadPages {
-            let file = "Images/page-\(page.number).png"
-            try PlaceholderPage.renderOnDesk(page.truth, to: location.folder.appending(path: file), seed: page.number)
-            try await store.save(PageRecord(order: page.number, imageFile: file))
-        }
         for entry in glossary { try await store.save(entry) }
 
         // Two looked-at corrections of the same word make a glossary suggestion.
@@ -282,6 +277,15 @@ enum Sample {
 }
 
 extension Sample {
+    /// `-NibDemo sample`'s launch import: the desk photos, in file-name order.
+    static func deskPhotos(location: LibraryLocation) throws -> [URL] {
+        try deskPages.map { page in
+            let url = location.folder.appending(path: "IMG_0\(page.number).png")
+            try PlaceholderPage.renderOnDesk(page.truth, to: url, seed: page.number)
+            return url
+        }
+    }
+
     /// `-NibDemo import`: a second notebook with its own pages, then the incoming photos (one spread, one broken
     /// file), returned in the order they are dropped.
     static func seedImport(_ store: some PageStore, location: LibraryLocation) async throws -> [URL] {

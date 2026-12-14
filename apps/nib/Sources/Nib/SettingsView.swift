@@ -110,7 +110,8 @@ struct ReaderDestinations: View {
         var text = unknown ? "Nib will try \(names) for the page and any examples. Availability is unknown."
                            : "When reading, Nib sends the page and any examples to \(names)."
         if let second, !readers.contains(second) { text += " \(name(second)) is unavailable." }
-        if prepareWithAI { text += " \(name(pick.main)) also gets the page to prepare it." }
+        // With Read on import off too: preparing happens on import.
+        if prepareWithAI { text += " \(name(pick.main)) also gets each page on import, to prepare it." }
         return text
     }
 
