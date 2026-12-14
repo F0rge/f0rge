@@ -86,6 +86,24 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
         }
     }
 
+    @Test(arguments: StoreKind.allCases) func aNewPhotoIsAcceptedOnlyForARetake(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            var page = PageRecord(order: 1, imageFile: "Images/a.jpg", importedAt: at, sourceImage: "Images/old.jpg")
+            try await store.save(page)
+            try await store.save(ReaderOutput(pageID: page.id, role: .main, readerName: "A", text: "- Old"))
+            page.imageFile = "Images/b.jpg"
+            page.sourceImage = "Images/new.jpg"
+            await #expect(throws: ReaderFailure.self) { try await store.replaceReadings([PageReading(page: page)]) }
+            #expect(try await store.readerOutputs(for: page.id).count == 1)
+            var retake = PageReading(page: page)
+            retake.newPhoto = true
+            try await store.replaceReadings([retake])
+            #expect(try await store.pages() == [page])
+            #expect(try await store.readerOutputs(for: page.id).isEmpty)
+        }
+    }
+
     @Test(arguments: StoreKind.allCases) func readerOutputReplacesSamePageAndRole(kind: StoreKind) async throws {
         try await withTempDir { dir in
             let store = try kind.make(in: dir)

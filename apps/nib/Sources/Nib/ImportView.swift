@@ -295,6 +295,7 @@ struct ImportRow: View {
                 case .held:
                     HStack(spacing: 6) {
                         Button("Read Anyway") { model.retry(item.id) }.buttonStyle(.primer)
+                            .disabled(model.retakeArriving == item.id)
                         Button("Retake with iPhone") { model.retake(item.id) }.buttonStyle(.primerPrimary)
                     }
                 case .offline, .failed: Button("Retry") { model.retry(item.id) }.buttonStyle(.primer)
@@ -410,7 +411,7 @@ struct ImportRow: View {
             case .waiting where !model.recutting.contains(item.id): Button("Read") { model.retry(item.id) }
             case .failed, .offline: Button("Retry") { model.retry(item.id) }
             case .held:
-                Button("Read Anyway") { model.retry(item.id) }
+                Button("Read Anyway") { model.retry(item.id) }.disabled(model.retakeArriving == item.id)
                 Button("Retake with iPhone") { model.retake(item.id) }
             default: EmptyView()
             }

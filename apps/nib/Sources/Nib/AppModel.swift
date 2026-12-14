@@ -131,8 +131,11 @@ final class AppModel {
     @ObservationIgnored var prepareTask: Task<Void, Never>?
     /// The current page's preparation: cancelled when that page is removed, cut again or its readings are replaced.
     @ObservationIgnored var prepareJob: Task<Void, Never>?
-    /// The held page Retake with iPhone was clicked for: the first photo of the next iPhone delivery replaces it.
-    var retakePageID: PageID?
+    /// The held page Retake with iPhone was clicked for, and when (`pendingRetake`).
+    var retakePageID: PageID? { didSet { retakeAsked = .now } }
+    @ObservationIgnored var retakeAsked = Date.distantPast
+    /// A held page whose retake photo is being cut: Read Anyway and prep changes wait for it.
+    var retakeArriving: PageID?
     /// A retake that could not replace its held page (it was a spread), for one line on Import.
     var retakeNote: String?
     /// Unreviewed pages with a line edit (corrections are in `corrections`): review work Prepare Earlier Pages keeps.

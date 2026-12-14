@@ -20,9 +20,9 @@ struct TestLibrary {
     var images: ImageLibrary { ImageLibrary(location: location) }
 
     /// `prepareWithAI`: Import › Prepare › Prepare with AI, independent of this process's defaults.
-    func open(reader: (any Reader)? = nil, prepareWithAI: Bool = true) async throws -> AppModel {
+    func open(reader: (any Reader)? = nil, second: (any Reader)? = nil, prepareWithAI: Bool = true) async throws -> AppModel {
         var services = AppServices(store: try SQLiteStore(url: location.database), location: location, locator: { nil }, readers: { _ in
-            reader.map { Readers(main: $0, second: nil, mainProvider: .codex, secondProvider: nil) }
+            reader.map { Readers(main: $0, second: second, mainProvider: .codex, secondProvider: second == nil ? nil : .ollama) }
         })
         services.prepareWithAI = { prepareWithAI }
         let composed = services
@@ -104,4 +104,22 @@ func waitUntil(_ condition: () async -> Bool) async throws {
     for _ in 0..<500 { if await condition() { return }; try await Task.sleep(for: .milliseconds(10)) }
     Issue.record("Timed out waiting")
     throw CancellationError()
+}
+
+/// A second reader that fails its first `failures` reads (not offline: "Couldn't read"), then answers.
+actor FlakyReader: Reader {
+    nonisolated let name = "Flaky"
+    private var failures: Int
+    private(set) var reads = 0
+
+    init(failures: Int) { self.failures = failures }
+
+    func read(image: URL, prompt: String, attachments: [URL]) async throws -> String {
+        reads += 1
+        if failures > 0 {
+            failures -= 1
+            throw ReaderFailure("Synthetic failure")
+        }
+        return "- Collect seeds"
+    }
 }

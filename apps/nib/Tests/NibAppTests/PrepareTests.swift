@@ -296,9 +296,10 @@ import Testing
         return (reopened, try #require(reopened.page(page.id)))
     }
 
-    /// The iPhone delivering `photo` after Retake with iPhone (the menu itself needs the app).
-    private func deliver(_ photo: URL, to model: AppModel, retaking id: PageID?) async throws {
+    /// The iPhone delivering `photo` after Retake with iPhone (the menu itself needs the app), clicked at `asked`.
+    private func deliver(_ photo: URL, to model: AppModel, retaking id: PageID?, asked: Date = .now) async throws {
         model.retakePageID = id
+        model.retakeAsked = asked
         await model.importProviders([try #require(NSItemProvider(contentsOf: photo))]).value
         try await settle(model)
     }
@@ -374,6 +375,84 @@ import Testing
         model.retry(held.id)
         #expect(model.retakePageID == nil)
         try await settle(model)
+    }
+
+    @Test func aRetakeDropsWhatWasReadFromTheHeldPhotoWhenItReplacesIt() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        let (_, held) = try await heldPage(library, ScriptedReader(Self.retake))
+        // An old reading of the held photo (as a build before this fix could leave), then the retake arrives; its Prepare
+        // waits, so this is the store as a quit right after the replacement would leave it.
+        let reader = ScriptedReader([#"{"tool":"done","why":"Legible"}"#], holdPrepare: true)
+        try await library.store.save(ReaderOutput(pageID: held.id, role: .main, readerName: reader.name, text: "- Old photo"))
+        let model = try await library.open(reader: reader)
+        try #require(model.output(held.id, .main) != nil)
+        let photo = try library.photo()
+        defer { try? FileManager.default.removeItem(at: photo) }
+        model.retakePageID = held.id
+        await model.importProviders([try #require(NSItemProvider(contentsOf: photo))]).value
+        try await waitUntil { await reader.waiting == 1 }
+        #expect(model.page(held.id)?.imageFile != held.imageFile)
+        #expect(model.output(held.id, .main) == nil)
+        #expect(try await library.store.readerOutputs(for: held.id).isEmpty)
+        await reader.release()
+        try await settle(model)
+    }
+
+    @Test func aRetakeOlderThanItsWindowIsAnOrdinaryImport() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        let (model, held) = try await heldPage(library, ScriptedReader(Self.retake))
+        let photo = try library.photo()
+        defer { try? FileManager.default.removeItem(at: photo) }
+        // File › Import from iPhone long after the Retake menu was dismissed.
+        try await deliver(photo, to: model, retaking: held.id, asked: .now.addingTimeInterval(-AppModel.retakeWindow - 1))
+        #expect(model.pages.count == 2)
+        #expect(model.page(held.id) == held)
+        #expect(status(model, held.id) == .held)
+    }
+
+    @Test func readAnywayAndPrepChangesWaitWhileTheRetakeIsCut() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        let (model, held) = try await heldPage(library, ScriptedReader(Self.retake))
+        model.retakeArriving = held.id
+        model.retry(held.id)
+        #expect(status(model, held.id) == .held)
+        #expect(!model.canChangePrep(held.id))
+        #expect(model.prepareAgain([held.id], confirmed: true) == nil)
+        model.retakeArriving = nil
+        #expect(model.canChangePrep(held.id))
+    }
+
+    @Test func aNewImageDropsWhatOneReaderAlreadyReadFromTheOldOne() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        let done = [#"{"tool":"done","why":"Legible"}"#]
+        let main = ScriptedReader(done, then: [Self.retake, done])
+        let model = try await library.open(reader: main, second: FlakyReader(failures: 1))
+        let photo = try library.photo()
+        defer { try? FileManager.default.removeItem(at: photo) }
+        model.importFiles([photo])
+        try await settle(model)
+        let page = try #require(model.pages.first)
+        if status(model, page.id) == .waiting { model.retry(page.id); try await settle(model) }
+        // The second reader failed: the main reading of the old image is kept for a retry.
+        try #require(status(model, page.id)?.isFailed == true)
+        try #require(model.output(page.id, .main) != nil)
+
+        await model.prepareAgain([page.id], confirmed: false)?.value
+        try await settle(model)
+        #expect(status(model, page.id) == .held)
+        #expect(model.output(page.id, .main) == nil)
+        #expect(try await library.store.readerOutputs(for: page.id).isEmpty)
+
+        try await deliver(photo, to: model, retaking: page.id)
+        if status(model, page.id) == .waiting { model.retry(page.id); try await settle(model) }
+        let now = try #require(model.page(page.id))
+        #expect(now.status == .toReview)
+        #expect(await main.readImages.count == 2)
+        #expect(await main.readImages.last == (now.readFile as NSString).lastPathComponent)
     }
 
     @Test func theSummaryNamesWhatTheStepsLeftOn() {

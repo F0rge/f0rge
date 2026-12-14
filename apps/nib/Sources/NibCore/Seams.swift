@@ -391,12 +391,14 @@ public struct PageReading: Sendable {
     public var edits: [LineEdit] = []
     public var words: [WordBox] = []
     public var lines: [Int: NormalizedRect] = [:]
+    /// A retake: the page takes a new photo, so its `sourceImage` may change. Otherwise a changed photo means a stale copy.
+    public var newPhoto = false
 
     public init(page: PageRecord) { self.page = page }
 
     func validate(against current: PageRecord?) throws {
         guard let current, current.status != .reviewed, page.status != .reviewed,
-              current.notebookID == page.notebookID, current.sourceImage == page.sourceImage,
+              current.notebookID == page.notebookID, newPhoto || current.sourceImage == page.sourceImage,
               outputs.allSatisfy({ $0.pageID == page.id }), corrections.allSatisfy({ $0.pageID == page.id }),
               edits.allSatisfy({ $0.pageID == page.id }) else { throw ReaderFailure("The page has changed. Reopen it and try again.") }
     }

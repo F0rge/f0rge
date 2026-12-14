@@ -123,8 +123,7 @@ extension AppModel {
         let old = page.prep
         page.prep = prep
         do {
-            try await services.store.save(page)
-            setPage(page)
+            try await saveNewImage(page)
             if let file = old?.file, !fileInUse(file) { try? images.delete(file) }
         } catch {
             if let file = prep.file { try? images.delete(file) }
@@ -145,7 +144,7 @@ extension AppModel {
 
     /// Prep can change on a page not reviewed, while it is not being read, prepared or cut again.
     func canChangePrep(_ id: PageID) -> Bool {
-        guard let page = page(id), page.status != .reviewed, !recutting.contains(id), !managingLibrary else { return false }
+        guard let page = page(id), page.status != .reviewed, !recutting.contains(id), !managingLibrary, retakeArriving != id else { return false }
         let status = queue.first { $0.id == id }?.status
         return status != .reading && status != .preparing
     }
@@ -218,12 +217,20 @@ extension AppModel {
         ContinuityCamera.showMenu()
     }
 
-    /// Retake with iPhone: the Continuity Camera menu. The first photo of the next delivery replaces this held page;
-    /// if none comes, nothing changes.
+    /// Retake with iPhone: the Continuity Camera menu. The first photo of a delivery within `retakeWindow` replaces this
+    /// held page; if none comes, nothing changes.
     func retake(_ id: PageID) {
         retakePageID = id
         ContinuityCamera.showMenu()
     }
+
+    /// How long after Retake with iPhone a photo counts as the retake. A photo later (File › Import from iPhone after
+    /// the menu was dismissed) is an ordinary import.
+    // ponytail: 3 minutes covers taking the photo; Continuity Camera reports no "menu dismissed" to clear it sooner.
+    static let retakeWindow: TimeInterval = 180
+
+    /// The held page the next iPhone photo replaces, while the retake is recent.
+    var pendingRetake: PageID? { Date.now.timeIntervalSince(retakeAsked) < Self.retakeWindow ? retakePageID : nil }
 }
 
 extension PagePrep {

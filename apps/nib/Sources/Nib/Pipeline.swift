@@ -31,6 +31,7 @@ extension AppModel {
         guard !photos.isEmpty else { return }
         let batch = ImportBatch(notebookID: notebook ?? currentNotebookID, started: Date(), photos: photos.count)
         batches.append(batch)
+        if let held { retakeArriving = held }
         for (i, url) in photos.enumerated() {
             let item = ImportItem(id: UUID(), status: .preparing, batchID: batch.id, file: url.lastPathComponent)
             queue.append(item)
@@ -64,7 +65,7 @@ extension AppModel {
                 }
                 if let data { photos.append((data, type)) }
             }
-            importImageData(photos, replacing: photos.isEmpty ? nil : retakePageID)
+            importImageData(photos, replacing: photos.isEmpty ? nil : pendingRetake)
         }
     }
 
@@ -93,6 +94,7 @@ extension AppModel {
     /// their way through Prepare. A photo that fails keeps its row with the reason. A retake (`held`) cut into one page
     /// replaces the held page in place instead (`replaceHeld`); a spread is imported as new pages and the held page stays.
     private func importPhoto(_ item: UUID, _ url: URL, replacing held: PageID? = nil) async {
+        defer { if let held, retakeArriving == held { retakeArriving = nil } }
         if managingLibrary { await flushWrites() }
         guard let row = queue.first(where: { $0.id == item }) else { return }
         guard let services else { return setItem(item, .importFailed("The library isn't open.")) }
@@ -147,13 +149,12 @@ extension AppModel {
         page.side = nil
         page.prep = nil
         do {
-            try await services.store.save(page)
+            try await saveNewImage(page, newPhoto: true)
         } catch {
             for file in [result.pages[0], result.original].compactMap({ $0 }) { try? services.images.delete(file) }
             throw error
         }
         discardSplitUndo(for: page.id)
-        setPage(page)
         queue.removeAll { $0.id == row }
         dropEmptyBatches()
         for file in [held.imageFile, held.sourceImage, held.prep?.file].compactMap({ $0 }) where !fileInUse(file) {
@@ -161,6 +162,17 @@ extension AppModel {
         }
         log.info("Page \(page.order): replaced by its retake")
         prepare([page], read: readOnImport)
+    }
+
+    /// An unread page whose image changed (a retake, or a new prep): saved with nothing read from the old image, in one
+    /// store transaction. Outputs one reader already gave, boxes and any answers go, in the store and in memory, so the
+    /// readers all read the new image.
+    func saveNewImage(_ page: PageRecord, newPhoto: Bool = false) async throws {
+        guard let store = services?.store else { return }
+        var reading = PageReading(page: page)
+        reading.newPhoto = newPhoto
+        try await store.replaceReadings([reading])
+        applyReading(reading)
     }
 
     /// A library file a page uses, as its crop, its photo or its prepared copy; `except` those pages.
@@ -329,7 +341,7 @@ extension AppModel {
                 committed = true
                 // A prepared file goes with the change that replaced it, unless a page still uses it.
                 for page in current {
-                    if let file = page.prep?.file, !next.contains(where: { $0.page.prep?.file == file || $0.page.imageFile == file }),
+                    if let file = page.prep?.file, !next.contains(where: { [$0.page.imageFile, $0.page.sourceImage, $0.page.prep?.file].contains(file) }),
                        !fileInUse(file, except: ids) { try? images.delete(file) }
                 }
                 if split != nil {
@@ -367,7 +379,7 @@ extension AppModel {
         }
     }
 
-    private func applyReading(_ reading: PageReading) {
+    func applyReading(_ reading: PageReading) {
         let p = reading.page
         setPage(p)
         outputs[p.id] = reading.outputs
@@ -432,7 +444,8 @@ extension AppModel {
 
     /// Read, Retry and, for a held page, Read Anyway. Never for a page still in Prepare: it would be read as shot.
     func retry(_ id: ImportItem.ID) {
-        guard !recutting.contains(id), let i = queue.firstIndex(where: { $0.id == id }), queue[i].status != .preparing else { return }
+        guard !recutting.contains(id), retakeArriving != id, let i = queue.firstIndex(where: { $0.id == id }), queue[i].status != .preparing
+        else { return }
         if retakePageID == id { retakePageID = nil }
         queue[i].status = .queued
         pump()
