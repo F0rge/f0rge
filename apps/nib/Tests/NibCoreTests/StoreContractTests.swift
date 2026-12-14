@@ -48,6 +48,44 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
         }
     }
 
+    @Test(arguments: StoreKind.allCases) func pagePrepRoundTripsAndIsReplacedOnSave(kind: StoreKind) async throws {
+        try await withTempDir { dir in
+            let store = try kind.make(in: dir)
+            let outline = Quad(topLeft: NormalizedPoint(x: 0.031, y: 0.02), topRight: NormalizedPoint(x: 0.97, y: 1.0 / 3.0),
+                               bottomRight: NormalizedPoint(x: 0.95, y: 0.99), bottomLeft: NormalizedPoint(x: 0, y: 1))
+            let steps = [PrepStep(.rotate(quarterTurns: 3)), PrepStep(.corners(outline)), PrepStep(.evenLight(0.6)),
+                         PrepStep(.inkContrast(0.35), why: "Faint pencil in the margin"), PrepStep(.sharpen(0.2), why: "Soft at the bottom")]
+            // Exhaustive on purpose: a new PrepTool case lands here, and needs a schema bump (Schema migration 7).
+            #expect(Set(steps.map { step -> Int in
+                switch step.tool {
+                case .rotate: 0
+                case .corners: 1
+                case .evenLight: 2
+                case .inkContrast: 3
+                case .sharpen: 4
+                }
+            }).count == 5)
+            var done = PageRecord(order: 1, imageFile: "Images/a.jpg", importedAt: at,
+                                  prep: PagePrep(file: "Images/a-prep.jpg", steps: steps, outcome: .done("Every line reads")))
+            var retake = PageRecord(order: 2, imageFile: "Images/b.jpg", importedAt: at,
+                                    prep: PagePrep(file: "Images/b-prep.jpg", steps: [], outcome: .retake("A thumb covers two lines")))
+            let automatic = PageRecord(order: 3, imageFile: "Images/c.jpg", importedAt: at,
+                                       prep: PagePrep(file: "Images/c-prep.jpg", steps: [PrepStep(.evenLight(0))]))
+            let asShot = PageRecord(order: 4, imageFile: "Images/d.jpg", importedAt: at)
+            for page in [done, retake, automatic, asShot] { try await store.save(page) }
+
+            let readback = kind == .sqlite ? try kind.make(in: dir) : store
+            #expect(try await readback.pages() == [done, retake, automatic, asShot])
+            done.prep?.steps.removeAll { $0.why != nil }
+            done.prep?.outcome = nil
+            retake.prep = nil
+            try await readback.save(done)
+            try await readback.replaceReadings([PageReading(page: retake)])
+            let again = kind == .sqlite ? try kind.make(in: dir) : readback
+            #expect(try await again.pages() == [done, retake, automatic, asShot], "a save or a new reading replaces the prep, nil included")
+        }
+    }
+
     @Test(arguments: StoreKind.allCases) func readerOutputReplacesSamePageAndRole(kind: StoreKind) async throws {
         try await withTempDir { dir in
             let store = try kind.make(in: dir)
@@ -76,7 +114,8 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
             let other = PageRecord(notebookID: travel.id, order: 30, imageFile: "Images/c.jpg", status: .reviewed,
                                    transcript: "- Wind from the bay", importedAt: at)
             var last = PageRecord(order: 40, imageFile: "Images/d.jpg", status: .reviewed,
-                                  transcript: "- Walked home", importedAt: at, sourceImage: "Images/spread.jpg", side: 1)
+                                  transcript: "- Walked home", importedAt: at, sourceImage: "Images/spread.jpg", side: 1,
+                                  prep: PagePrep(file: "Images/d-prep.jpg", steps: [PrepStep(.sharpen(0.5))], outcome: .done("Clear")))
             for page in [first, waiting, other, last] { try await store.save(page) }
             let note = Comment(anchor: .line(page: last.id, line: 0), text: "Bring the map next time", createdAt: at)
             let output = ReaderOutput(pageID: last.id, role: .main, readerName: "A", text: "- Walked home", createdAt: at)

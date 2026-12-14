@@ -166,6 +166,12 @@ enum Schema {
         ALTER TABLE scoped_comments RENAME TO comments;
         CREATE INDEX comments_page ON comments (page_id);
         """,
+        // 7: how each page's photo was prepared (`PagePrep` as JSON); NULL, as for every existing page, means the page
+        // crop as shot. A row that fails to decode fails `pages()`, as an unknown enum value does elsewhere, so a build
+        // that changes PagePrep's shape or adds a PrepTool or PrepOutcome case must bump the version again (as 5 did).
+        """
+        ALTER TABLE pages ADD COLUMN prep TEXT CHECK (json_valid(prep));
+        """,
     ]
 
     static var latestVersion: Int { migrations.count }

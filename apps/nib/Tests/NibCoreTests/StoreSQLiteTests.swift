@@ -284,6 +284,53 @@ import Testing
         }
     }
 
+    @Test func version6UpgradesWithEveryPageAsShot() async throws {
+        try await withTempDir { dir in
+            let url = dir.appending(path: "journal.sqlite")
+            let id = UUID()
+            do {
+                let v6 = try Database(url: url)
+                for migration in Schema.migrations.prefix(6) { try v6.execute(migration) }
+                try v6.execute("PRAGMA user_version = 6")
+                try v6.run("""
+                    INSERT INTO pages (id, sort_order, image_file, type, status, transcript, imported_at, notebook_id, quarter_turns)
+                    VALUES (?, 1, 'Images/a.jpg', 'daily', 'toReview', NULL, 0, '00000000-0000-0000-0000-000000000001', 1)
+                    """, [id])
+            }
+
+            let store = try SQLiteStore(url: url)
+            #expect(Schema.latestVersion == 7)
+            #expect(store.appliedMigrations == 1)
+            #expect(try Schema.version(Database(url: SQLiteStore.backupURL(for: url))) == 6, "backed up before migrating")
+            var page = PageRecord(id: id, order: 1, imageFile: "Images/a.jpg", status: .toReview,
+                                  importedAt: Date(timeIntervalSinceReferenceDate: 0), quarterTurns: 1)
+            #expect(try await store.pages() == [page], "an existing page has no prep")
+
+            page.prep = PagePrep(file: "Images/a-prep.jpg", steps: [PrepStep(.rotate(quarterTurns: 1))], outcome: .retake("Blurred"))
+            try await store.save(page)
+            #expect(try await SQLiteStore(url: url).pages() == [page])
+        }
+    }
+
+    /// Fail closed, as an unknown enum value does: dropping the prep would show boxes found on the prepared image over
+    /// the page crop, and the next save would erase it.
+    @Test func undecodablePrepFailsThePageListAndInvalidJSONIsRefused() async throws {
+        try await withTempDir { dir in
+            let url = dir.appending(path: "journal.sqlite")
+            let store = try SQLiteStore(url: url)
+            let page = PageRecord(order: 1, imageFile: "Images/a.jpg")
+            try await store.save(page)
+            let db = try Database(url: url)
+            // As a newer build with a tool this one lacks would write it.
+            let newer = #"{"file":"Images/a-prep.jpg","steps":[{"tool":{"flattenCurve":{"_0":0.5}}}]}"#
+            try db.run("UPDATE pages SET prep = ? WHERE id = ?", [newer, page.id])
+            await #expect(throws: DecodingError.self) { try await store.pages() }
+
+            #expect(throws: SQLiteError.self) { try db.run("UPDATE pages SET prep = 'not json' WHERE id = ?", [page.id]) }
+            #expect(try db.query("SELECT prep FROM pages") { $0.text(0) } == [newer])
+        }
+    }
+
     @Test func deletedTranscriptsLeaveNoTraceInTheFile() async throws {
         try await withTempDir { dir in
             let url = dir.appending(path: "journal.sqlite")

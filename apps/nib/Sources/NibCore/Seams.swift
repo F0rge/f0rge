@@ -220,10 +220,12 @@ public struct PageRecord: Sendable, Hashable, Codable, Identifiable {
     public var splitFraction: Double?
     /// Which half of a split spread this page is: 0 left, 1 right; nil when not split.
     public var side: Int?
+    /// The prepared copy of the page crop that readers, word boxes and Review use; nil means the page crop as shot.
+    public var prep: PagePrep?
 
     public init(id: PageID = UUID(), notebookID: UUID = Notebook.defaultID, order: Int, imageFile: String, type: PageType = .daily,
                 status: PageStatus = .queued, transcript: String? = nil, importedAt: Date = Date(),
-                sourceImage: String? = nil, quarterTurns: Int = 0, splitFraction: Double? = nil, side: Int? = nil) {
+                sourceImage: String? = nil, quarterTurns: Int = 0, splitFraction: Double? = nil, side: Int? = nil, prep: PagePrep? = nil) {
         self.id = id
         self.notebookID = notebookID
         self.order = order
@@ -236,6 +238,7 @@ public struct PageRecord: Sendable, Hashable, Codable, Identifiable {
         self.quarterTurns = quarterTurns
         self.splitFraction = splitFraction
         self.side = side
+        self.prep = prep
     }
 }
 
