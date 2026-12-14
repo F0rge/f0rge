@@ -125,6 +125,9 @@ final class AppModel {
     var cuttingID: UUID?
     /// Spread pages whose files Adjust Split is rewriting: nothing else may read, reset or remove them meanwhile.
     var recutting: Set<PageID> = []
+    /// One reversible adjustment, until the new pages are edited or replaced.
+    var lastSplit: [PageReading] = []
+    @ObservationIgnored let splitUndoTarget = NSObject()
     /// How long each page read this launch took, for the batches' time left.
     var readDurations: [TimeInterval] = []
     var showImporter = false
@@ -307,7 +310,7 @@ final class AppModel {
     // MARK: Lists and counts
 
     var reviewPages: [PageRecord] {
-        pages.filter { $0.status == .toReview || $0.id == editingPageID }
+        pages.filter { ($0.status == .toReview || $0.id == editingPageID) && !recutting.contains($0.id) }
     }
 
     /// Open doubts per page for the list badges; the open page counts live.
@@ -414,6 +417,7 @@ final class AppModel {
     func movePage(_ page: PageRecord, to notebook: Notebook) {
         manageLibrary(pages: [page.id]) { [self] store in
             let moved = try await store.movePage(id: page.id, from: page.notebookID, to: notebook.id)
+            discardSplitUndo(for: moved.id)
             pages.removeAll { $0.id == moved.id }
             pages.append(moved)
             if session?.page.id == moved.id { session?.page = moved }
@@ -454,7 +458,7 @@ final class AppModel {
     // MARK: Review
 
     func select(page id: PageID?) {
-        guard let id, id != session?.page.id else { return }
+        guard let id, id != session?.page.id, !recutting.contains(id) else { return }
         selectedPageID = id
         Task { await openPage(id) }
     }
@@ -491,6 +495,14 @@ final class AppModel {
         selectedPageID = nil
     }
 
+    /// Resume even an uncommitted draft when a replacement crop could not be saved.
+    func restoreSession(_ previous: ReviewSession?, for id: PageID) {
+        guard selectedPageID == nil else { return }
+        guard let previous, previous.page.id == id else { select(page: id); return }
+        session = previous
+        selectedPageID = id
+    }
+
     func openPage(_ id: PageID) async {
         guard let services, let page = page(id) else { session = nil; return }
         sessionError = nil
@@ -505,7 +517,7 @@ final class AppModel {
         // Stored boxes only: the pipeline locates them after reading, and they attach here when ready.
         let boxes = await storedBoxes(id)
         let edits = (try? await services.store.lineEdits(for: id)) ?? []
-        guard selectedPageID == id, let current = self.page(id) else { return }
+        guard selectedPageID == id, !recutting.contains(id), let current = self.page(id), current.imageFile == page.imageFile else { return }
         var review = makeReview(page: current, main: main, second: current.status == .reviewed ? nil : output(id, .second))
         review.attach(services.locator() == nil ? PageBoxes() : boxCache[id] ?? boxes)
         let session = ReviewSession(page: current, review: review, imageURL: imageURL(page))
@@ -647,6 +659,7 @@ final class AppModel {
     /// A line edited as a whole takes it by position into its edit.
     private func commitWord(_ final: String) {
         guard let session, let t = session.word else { return }
+        discardSplitUndo(for: session.page.id)
         let box = session.wordRect
         closeWord()
         let words = session.shownWords(line: t.line)
@@ -695,6 +708,7 @@ final class AppModel {
     func changeMark(line: Int, to marks: String) {
         guard let session, session.parsed.lines.indices.contains(line), session.hasMarkSlot(line: line),
               marks != session.marksText(line), session.canUseMark(marks, line: line, profile: profile) else { return }
+        discardSplitUndo(for: session.page.id)
         if let doubt = session.markDoubt(line: line) {
             resettle(doubt, to: marks, box: doubt.box)
             return
@@ -753,6 +767,7 @@ final class AppModel {
     /// Each settled word is saved at once; ⌘Z deletes the records again.
     private func settle(_ doubts: [ReviewDoubt], finals: [String], resolution: Resolution) {
         guard let session else { return }
+        discardSplitUndo(for: session.page.id)
         var records: [CorrectionRecord] = []
         for (d, final) in zip(doubts, finals) {
             let record = CorrectionRecord(pageID: session.page.id, line: d.line, tokens: d.tokens, mainReading: d.main, secondReading: d.second,
@@ -817,6 +832,7 @@ final class AppModel {
         if let line = session.focusedLine { commitLineEdit(line) }
         let transcript = session.transcript(profile: profile)
         var page = session.page
+        discardSplitUndo(for: page.id)
         let wasReviewed = page.status == .reviewed
         page.status = .reviewed
         page.transcript = transcript
@@ -853,6 +869,7 @@ final class AppModel {
     /// editing a line again records the net change.
     func commitLineEdit(_ line: Int) {
         guard let session, let after = session.edits[line], session.parsed.lines.indices.contains(line) else { return }
+        discardSplitUndo(for: session.page.id)
         let page = session.page.id, words = session.words(line: line, withFixes: false), before = session.wordsText(line, withFixes: false)
         let fixIDs = Set((session.wordFixes[line] ?? [:]).values.map(\.id))
         let stale = corrections.filter { $0.pageID == page && $0.line == line && ($0.resolution == .typedUnflagged || fixIDs.contains($0.id)) }.map(\.id)
@@ -1091,6 +1108,7 @@ final class AppModel {
         corrections.removeAll { ids.contains($0.pageID) }
         comments.removeAll { if case let .line(p, _) = $0.anchor { ids.contains(p) } else { false } }
         for id in ids {
+            discardSplitUndo(for: id)
             outputs[id] = nil
             boxCache[id] = nil
             readTraces[id] = nil

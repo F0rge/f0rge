@@ -42,6 +42,15 @@ struct ImportView: View {
 
                 ReaderDestinations()
 
+                if let left = model.lastSplit.first?.page, let right = model.lastSplit.last?.page {
+                    let book = model.notebookName(left).map { " in \($0)" } ?? ""
+                    Flash(tone: .success, icon: "checkmark.circle",
+                          text: "Split updated for pages \(model.pageNumber(left)) and \(model.pageNumber(right))\(book).") {
+                        Button("Undo Split") { model.undoSplit() }.buttonStyle(.primer)
+                            .disabled(!model.recutting.isEmpty)
+                    }
+                }
+
                 VStack(spacing: 6) {
                     Image(systemName: "camera").font(.system(size: 24, weight: .light)).accessibilityHidden(true)
                     Text("Drop photos or folders here")
@@ -276,7 +285,7 @@ struct ImportRow: View {
 
     @ViewBuilder private func actions(_ page: PageRecord?) -> some View {
         if let page {
-            if page.status == .toReview { Button("Review") { review() } }
+            if page.status == .toReview, !model.recutting.contains(page.id) { Button("Review") { review() } }
             switch item.status {
             case .waiting where !model.recutting.contains(item.id): Button("Read") { model.retry(item.id) }
             case .failed, .offline: Button("Retry") { model.retry(item.id) }
@@ -368,6 +377,8 @@ struct SplitSheet: View {
     @Environment(\.dismiss) private var dismiss
     let pageID: PageID
     @State private var split = 0.5
+    @State private var confirming = false
+    @State private var failed = false
     @State private var image: NSImage?
 
     var body: some View {
@@ -388,28 +399,42 @@ struct SplitSheet: View {
                                     })
                             }
                         }
+                } else if failed {
+                    Text("The original photo couldn’t be opened. Both pages are unchanged.").font(Primer.body)
                 } else {
                     ProgressView().frame(height: 300)
                 }
             }
             .frame(maxHeight: 420)
-            Slider(value: $split, in: 0.1...0.9).accessibilityLabel("Split position")
+            Slider(value: $split, in: 0.1...0.9).accessibilityLabel("Split position").disabled(image == nil)
+            Text("Changing the split replaces the readings, corrections and line edits on both pages. Notes stay.")
+                .font(Primer.body).foregroundStyle(Primer.fgMuted).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.buttonStyle(.primer).keyboardShortcut(.cancelAction)
-                Button("Split") { model.adjustSplit(pageID, to: split); dismiss() }
-                    .buttonStyle(.primerPrimary).keyboardShortcut(.defaultAction)
+                Button("Split…") { confirming = true }
+                    .buttonStyle(.primerPrimary)
+                    .disabled(image == nil || !model.canAdjustSplit(pageID, to: split))
+                    .confirmationDialog("Replace both pages’ readings and edits?", isPresented: $confirming, titleVisibility: .visible) {
+                        Button("Split Both Pages", role: .destructive) {
+                            if model.adjustSplit(pageID, to: split) != nil { dismiss() }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Notes stay. You can undo the most recent split in Import before editing either page or quitting Nib.")
+                    }
             }
         }
         .padding(18)
         .frame(width: 560)
         .task {
-            guard let page = model.page(pageID), let original = page.sourceImage, let images = model.services?.images else { return }
+            guard let page = model.page(pageID), let original = page.sourceImage, let images = model.services?.images else { failed = true; return }
             split = page.splitFraction ?? 0.5
             let turns = page.quarterTurns
             let data = try? await Task.detached { try PhotoImport.preview(original: original, quarterTurns: turns, library: images) }.value
 
             image = data.flatMap(NSImage.init(data:))
+            failed = image == nil
         }
     }
 }

@@ -38,10 +38,12 @@ enum PhotoImport {
         }
     }
 
-    /// Cuts a spread's two pages again at `split`, replacing their files.
-    static func resplit(original: String, quarterTurns: Int, split: Double, library: ImageLibrary) throws {
+    /// Write to fresh paths. A failed cut or store transaction must leave both old files usable.
+    static func resplit(original: String, quarterTurns: Int, from previous: Double, to split: Double, library: ImageLibrary) throws -> [String] {
         let upright = PageImaging.rotated(try PageImaging.load(try library.url(for: original)), quarterTurns: quarterTurns)
-        _ = try writePages(upright, split: split, original: original, library: library)
+        let width = Double(upright.width)
+        guard (previous * width).rounded() != (split * width).rounded() else { return [] }
+        return try writePages(upright, split: split, original: "Images/\(UUID().uuidString).jpg", library: library)
     }
 
     /// The upright original, small, for the Adjust Split sheet.
@@ -52,10 +54,17 @@ enum PhotoImport {
     private static func writePages(_ image: CGImage, split: Double?, original: String, library: ImageLibrary) throws -> [String] {
         let parts = split.map { let s = PageImaging.split(image, at: $0); return [s.left, s.right] } ?? [image]
         let base = (original as NSString).deletingPathExtension
-        return try parts.enumerated().map { i, part in
-            let name = "\(base)-\(i + 1).jpg"
-            try PageImaging.jpeg(part).write(to: try library.url(for: name), options: .atomic)
-            return name
+        var files: [String] = []
+        do {
+            for (i, part) in parts.enumerated() {
+                let name = "\(base)-\(i + 1).jpg"
+                try PageImaging.jpeg(part).write(to: try library.url(for: name), options: .atomic)
+                files.append(name)
+            }
+            return files
+        } catch {
+            for file in files { try? library.delete(file) }
+            throw error
         }
     }
 

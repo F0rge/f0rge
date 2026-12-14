@@ -380,6 +380,25 @@ extension PageRecord {
     }
 }
 
+/// The parts of an unfinished page tied to its crop. Line and day notes survive a new reading.
+public struct PageReading: Sendable {
+    public var page: PageRecord
+    public var outputs: [ReaderOutput] = []
+    public var corrections: [CorrectionRecord] = []
+    public var edits: [LineEdit] = []
+    public var words: [WordBox] = []
+    public var lines: [Int: NormalizedRect] = [:]
+
+    public init(page: PageRecord) { self.page = page }
+
+    func validate(against current: PageRecord?) throws {
+        guard let current, current.status != .reviewed, page.status != .reviewed,
+              current.notebookID == page.notebookID, current.sourceImage == page.sourceImage,
+              outputs.allSatisfy({ $0.pageID == page.id }), corrections.allSatisfy({ $0.pageID == page.id }),
+              edits.allSatisfy({ $0.pageID == page.id }) else { throw ReaderFailure("The page has changed. Reopen it and try again.") }
+    }
+}
+
 /// Persistence for the library. `save` inserts or replaces by identity.
 public protocol PageStore: Sendable {
     func pages() async throws -> [PageRecord]
@@ -397,6 +416,8 @@ public protocol PageStore: Sendable {
     /// Day comments stay. The image file stays; remove it with `ImageLibrary.delete`. A missing page does nothing.
     func deletePage(id: PageID) async throws
 
+    /// Replace the readings of an unfinished page or spread in one transaction, keeping notes.
+    func replaceReadings(_ readings: [PageReading]) async throws
     /// Publish the saved reading and discard any obsolete second reader together.
     func finishReading(_ id: PageID, keepingSecond: Bool) async throws
     /// Latest output per role wins on save.
