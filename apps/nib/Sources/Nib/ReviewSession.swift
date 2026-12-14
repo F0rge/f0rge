@@ -22,6 +22,15 @@ struct ReviewDoubt: Identifiable, Hashable {
     /// still listed and reviewable). Never a line's box.
     var box: NormalizedRect?
 
+    var restoreKey: LineMerge.DoubtKey {
+        let previous = reasons.compactMap { reason -> String? in
+            if case let .disagreement(_, other) = reason { return other }
+            return nil
+        }.last
+        return .init(line: line, tokens: tokens, main: main, second: second,
+                     previousSecond: kind == .words && tokens.count > 1 ? previous : nil)
+    }
+
     /// A mark the main reader did not know (`¿`; the parser reads any symbol missing from the profile as `¿`).
     /// The word box offers "New Signifier…" beside the other reading, if there is one.
     var offersNewSignifier: Bool { reasons.contains(.unknownSignifier) }

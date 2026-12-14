@@ -514,7 +514,7 @@ final class AppModel {
             unflaggedMarks[i] = line.marks
         }
         let restored = LineMerge.restore(corrections.filter { $0.pageID == id }, edits: edits,
-                                         doubts: session.doubts.map { .init(line: $0.line, tokens: $0.tokens, main: $0.main, second: $0.second) },
+                                         doubts: session.doubts.map(\.restoreKey),
                                          reviewed: page.status == .reviewed, unflaggedMarks: unflaggedMarks)
         session.markFixes = restored.markFixes
         for (line, text) in restored.edits where session.parsed.lines.indices.contains(line) { session.edits[line] = text }
