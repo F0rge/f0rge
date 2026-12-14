@@ -736,7 +736,15 @@ final class AppModel {
 
     func acceptAll() {
         guard let session, !session.open.isEmpty else { return }
+        // Accept All applies to untouched highlights. Keep an edit still in the word box.
+        if session.hasWordDraft {
+            acceptDraft()
+            guard !session.hasWordDraft else { return } // A rejected mark edit is still awaiting a choice.
+        } else if session.word != nil {
+            closeWord()
+        }
         let open = session.open
+        guard !open.isEmpty else { return }
         settle(open, finals: open.map(\.main), resolution: .acceptAll)
     }
 
@@ -801,10 +809,10 @@ final class AppModel {
     func done() {
         guard let session else { return }
         if session.commentingLine != nil { saveComment(); return }
+        guard session.open.isEmpty else { return }
         // A word box still open: its typed word goes in first.
         if session.word != nil { commitWord(LineMerge.typed(session.draft)) }
         if let line = session.focusedLine { commitLineEdit(line) }
-        acceptAll()
         let transcript = session.transcript(profile: profile)
         var page = session.page
         let wasReviewed = page.status == .reviewed

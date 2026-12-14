@@ -205,10 +205,20 @@ final class ReviewSession {
     /// Boxes located after the page opened.
     func attach(_ boxes: PageBoxes) { doubts = ReviewBuild.boxed(doubts, boxes) }
 
-    var open: [ReviewDoubt] { doubts.filter { settled[$0.id] == nil } }
+    var open: [ReviewDoubt] { doubts.filter { isOpen($0) } }
+    var canFinishOrSaveNote: Bool { commentingLine != nil || open.isEmpty }
     var selectedDoubt: ReviewDoubt? { selected.flatMap { id in doubts.first { $0.id == id } } }
 
-    func isOpen(_ d: ReviewDoubt) -> Bool { settled[d.id] == nil }
+    var hasWordDraft: Bool {
+        guard let original = selectedDoubt?.main ?? word?.text else { return false }
+        return draft != original
+    }
+
+    func isOpen(_ d: ReviewDoubt) -> Bool {
+        // Whole-line edits replace the old words, including any newly flagged by a glossary change.
+        if (d.kind == .words || d.kind == .insertWords) && edits[d.line] != nil { return false }
+        return settled[d.id] == nil
+    }
     func openDoubts(line: Int) -> [ReviewDoubt] { doubts.filter { $0.line == line && isOpen($0) } }
     func position(_ d: ReviewDoubt) -> (Int, Int) { ((open.firstIndex(of: d) ?? 0) + 1, open.count) }
 

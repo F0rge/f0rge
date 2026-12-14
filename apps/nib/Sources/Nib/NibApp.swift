@@ -131,7 +131,7 @@ struct ReviewMenuItems: View {
         Button(model.journalNoteDraft != nil || session?.commentingLine != nil ? "Save Note" : "Done & Next Page") {
             if model.showsDays { model.saveJournalNote() } else { model.done() }
         }
-        .keyboardShortcut(.return, modifiers: .command).disabled(!reviewing && model.journalNoteDraft == nil)
+        .keyboardShortcut(.return, modifiers: .command).disabled(model.showsDays ? model.journalNoteDraft == nil : session?.canFinishOrSaveNote != true)
         let unit = model.showsDays ? "Day" : "Page"
         Button("Next " + unit) { model.go(1) }.keyboardShortcut("]", modifiers: .command).disabled(!model.canGo(1))
         Button("Previous " + unit) { model.go(-1) }.keyboardShortcut("[", modifiers: .command).disabled(!model.canGo(-1))
