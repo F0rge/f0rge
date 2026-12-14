@@ -423,9 +423,14 @@ final class AppModel {
         let session = ReviewSession(page: page, review: review, imageURL: imageURL(page))
         // An unfinished page keeps the line edits, answers and word fixes of an earlier sitting; a reviewed page's
         // transcript already holds them.
+        var unflaggedMarks: [Int: String] = [:]
+        for (i, line) in session.parsed.lines.enumerated() where line.kind != .heading && session.markDoubt(line: i) == nil {
+            unflaggedMarks[i] = line.marks
+        }
         let restored = LineMerge.restore(corrections.filter { $0.pageID == id }, edits: edits,
                                          doubts: session.doubts.map { .init(line: $0.line, tokens: $0.tokens, main: $0.main, second: $0.second) },
-                                         reviewed: page.status == .reviewed)
+                                         reviewed: page.status == .reviewed, unflaggedMarks: unflaggedMarks)
+        session.markFixes = restored.markFixes
         for (line, text) in restored.edits where session.parsed.lines.indices.contains(line) { session.edits[line] = text }
         for (i, c) in restored.settled { session.settled[session.doubts[i].id] = .init(final: c.final, correctionID: c.id) }
         for c in restored.fixes where session.parsed.lines.indices.contains(c.line) { session.wordFixes[c.line, default: [:]][c.tokens] = c }
@@ -577,18 +582,34 @@ final class AppModel {
     /// sees the new answer only; ⌘Z puts the old one back.
     private func resettle(_ d: ReviewDoubt, to final: String, box: NormalizedRect?) {
         guard let session, let id = session.settled[d.id]?.correctionID, let old = corrections.first(where: { $0.id == id }) else { return }
-        replaceAnswer(page: session.page.id, doubt: d.id, with: LineMerge.resettled(old, final: final, box: box), old: old)
+        replaceAnswer(page: session.page.id, doubt: d.id, with: LineMerge.resettled(old, final: final, box: box),
+                      old: old, isMark: d.kind == .mark)
     }
 
-    private func replaceAnswer(page: PageID, doubt: Int, with new: CorrectionRecord, old: CorrectionRecord) {
+    private func replaceAnswer(page: PageID, doubt: Int, with new: CorrectionRecord, old: CorrectionRecord, isMark: Bool) {
         if let i = corrections.firstIndex(where: { $0.id == new.id }) { corrections[i] = new }
         write { store in try await store.save(new) }
         if let session, session.page.id == page { session.settled[doubt] = .init(final: new.final, correctionID: new.id) }
         refreshDerived()
         undoManager?.registerUndo(withTarget: self) { model in
-            MainActor.assumeIsolated { model.replaceAnswer(page: page, doubt: doubt, with: old, old: new) }
+            MainActor.assumeIsolated { model.replaceAnswer(page: page, doubt: doubt, with: old, old: new, isMark: isMark) }
         }
-        undoManager?.setActionName(LineMerge.hasUnreadable(new.final) ? "Can't Read" : "Fix Word")
+        undoManager?.setActionName(isMark ? "Change Mark" : LineMerge.hasUnreadable(new.final) ? "Can't Read" : "Fix Word")
+    }
+
+    /// A mark can be corrected even when both readers agreed. Reuse an existing answer if the mark
+    /// was flagged. Otherwise save it as a mark answer (no second reading), never as an inserted word.
+    func changeMark(line: Int, to marks: String) {
+        guard let session, session.parsed.lines.indices.contains(line), session.hasMarkSlot(line: line),
+              marks != session.marksText(line), session.canUseMark(marks, line: line, profile: profile) else { return }
+        if let doubt = session.markDoubt(line: line) {
+            resettle(doubt, to: marks, box: doubt.box)
+            return
+        }
+        let original = session.parsed.lines[line].marks
+        let fix = marks == original ? nil : CorrectionRecord(pageID: session.page.id, line: line, tokens: 0..<0,
+                                                            mainReading: original, final: marks, resolution: .typed)
+        setFix(page: session.page.id, line: line, tokens: nil, to: fix, replacing: session.markFixes[line], name: "Change Mark")
     }
 
     /// ↩: the typed word (main reading unless edited).
@@ -597,6 +618,7 @@ final class AppModel {
         let final = LineMerge.typed(session.draft)
         if session.word != nil { return commitWord(final) }
         guard let d = session.selectedDoubt else { return }
+        if d.kind == .mark, final.isEmpty, !session.canUseMark(final, line: d.line, profile: profile) { return }
         let resolution: Resolution = final == d.main ? .acceptedMain : final == d.second ? .choseSecond : .typed
         settle([d], finals: [final], resolution: resolution)
     }
@@ -605,6 +627,7 @@ final class AppModel {
     func acceptSecond() {
         guard let session, let d = session.selectedDoubt else { return }
         if let second = d.second {
+            if d.kind == .mark, !session.canUseMark(second, line: d.line, profile: profile) { return }
             settle([d], finals: [second], resolution: .choseSecond)
         } else if d.offersNewSignifier {
             newSignifierFromUnknown()
@@ -768,14 +791,18 @@ final class AppModel {
     }
 
     /// Puts `new` in place of `old` (either may be nil), in memory, the store and the open page; ⌘Z swaps them back.
-    private func setFix(page: PageID, line: Int, tokens: Range<Int>, to new: CorrectionRecord?, replacing old: CorrectionRecord?, name: String) {
+    /// Nil tokens target the mark. An empty range targets a gap between words.
+    private func setFix(page: PageID, line: Int, tokens: Range<Int>?, to new: CorrectionRecord?, replacing old: CorrectionRecord?, name: String) {
         // The line was edited as a whole since: the edit's own corrections stand for this fix; bringing it back would
         // count it twice. The undo step is dropped.
-        guard !wholeLineEdits.contains("\(page)/\(line)") else { return }
+        guard tokens == nil || !wholeLineEdits.contains("\(page)/\(line)") else { return }
         corrections.removeAll { $0.id == old?.id }
         if let new { corrections.append(new) }
         write { store in try await store.changeCorrections(deleting: [old?.id].compactMap { $0 }, saving: [new].compactMap { $0 }, edit: nil) }
-        if let session, session.page.id == page { session.wordFixes[line, default: [:]][tokens] = new }
+        if let session, session.page.id == page {
+            if let tokens { session.wordFixes[line, default: [:]][tokens] = new }
+            else { session.markFixes[line] = new }
+        }
         refreshDerived()
         undoManager?.registerUndo(withTarget: self) { model in
             MainActor.assumeIsolated { model.setFix(page: page, line: line, tokens: tokens, to: old, replacing: new, name: name) }

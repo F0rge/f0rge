@@ -211,7 +211,7 @@ struct TranscriptLine: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("\(index + 1)").font(Primer.mono).foregroundStyle(Primer.fgMuted).frame(width: 24, alignment: .trailing)
                     .accessibilityHidden(true)
-                if line.kind != .heading { mark }
+                if session.hasMarkSlot(line: index) { mark }
                 if session.editingLine == index {
                     field
                 } else {
@@ -264,10 +264,9 @@ struct TranscriptLine: View {
 
     @ViewBuilder private var mark: some View {
         if let d = session.markDoubt(line: index), session.isOpen(d) {
-            DoubtWord(session: session, doubt: d, isMark: true).frame(minWidth: 18, alignment: .leading)
+            DoubtWord(session: session, doubt: d, isMark: true)
         } else {
-            Text(session.marksText(index)).font(Primer.signifier).foregroundStyle(Primer.fgMuted).frame(width: 18, alignment: .leading)
-                .accessibilityLabel(model.profile.signifier(for: session.marksText(index))?.name ?? session.marksText(index))
+            LineMark(session: session, line: index)
         }
     }
 
@@ -452,7 +451,7 @@ struct DoubtWord: View {
                 .font(isMark ? Primer.signifier : Primer.transcript)
                 .foregroundStyle(Primer.fgDefault)
                 .padding(.horizontal, 2)
-                .frame(minWidth: isMark ? 16 : 12)
+                .frame(minWidth: isMark ? 24 : 12, minHeight: isMark ? 24 : nil)
                 .background(UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3).fill(on ? Primer.attentionStrong : Primer.attentionSubtle))
                 .overlay(alignment: .bottom) { Rectangle().fill(Primer.attentionFg).frame(height: 2) }
                 .overlay { if on { RoundedRectangle(cornerRadius: 3).stroke(Primer.accentFg, lineWidth: 2).padding(-2) } }
@@ -466,8 +465,9 @@ struct DoubtWord: View {
                 }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Check \(doubt.main.isEmpty ? "missing words" : doubt.main)")
-        .accessibilityHint(doubt.second.map { "Other reading: \($0)" } ?? "Unclear")
+        .accessibilityLabel(isMark ? "Check mark on line \(doubt.line + 1), \(model.profile.markName(doubt.main))"
+                            : "Check \(doubt.main.isEmpty ? "missing words" : doubt.main)")
+        .accessibilityHint(doubt.second.map { "Other reading: \(isMark ? model.profile.markName($0) : $0)" } ?? "Unclear")
     }
 
     private var display: String {
@@ -487,12 +487,21 @@ struct WordBoxPopover: View {
 
     var body: some View {
         let insert = doubt == nil && session.word?.insert == true
+        let isMark = doubt?.kind == .mark
+        let fieldLabel = isMark ? "Mark" : insert ? "New word" : "Word"
         VStack(spacing: 0) {
             HandwritingStrip(session: session, doubt: doubt)
             VStack(alignment: .leading, spacing: 10) {
                 if let doubt { reasonRow(doubt) }
-                TextField(insert ? "New word" : "Word", text: $session.draft)
-                    .font(doubt?.kind == .mark ? Primer.signifier : Primer.transcript)
+                if let doubt, isMark {
+                    MarkPicker(session: session, line: doubt.line, marks: session.draft) { choice in
+                        guard model.session === session, session.selected == doubt.id else { return }
+                        session.draft = choice
+                        model.acceptDraft()
+                    }
+                }
+                TextField(fieldLabel, text: $session.draft)
+                    .font(isMark ? Primer.signifier : Primer.transcript)
                     .padding(.vertical, 3)
                     .primerField(focused: true)
                     .focused($focused)
@@ -509,10 +518,11 @@ struct WordBoxPopover: View {
                         if doubt != nil { model.acceptSecond() }
                         return .handled
                     }
-                    .accessibilityLabel(insert ? "New word" : "Word")
+                    .accessibilityLabel(fieldLabel)
                 HStack(spacing: 8) {
                     Button { model.acceptDraft() } label: { KeyedTitle(title: doubt != nil ? "Accept" : insert ? "Insert" : "Fix", key: "↩", onEmphasis: true) }
                         .buttonStyle(PrimerButtonStyle(kind: .primary, height: 32))
+                        .disabled(cannotClearMark)
                         .accessibilityHint("Return")
                     Button { model.markUnreadable() } label: { KeyedTitle(title: "Can't read", key: "⌘.") }
                         .buttonStyle(PrimerButtonStyle(height: 32))
@@ -545,10 +555,15 @@ struct WordBoxPopover: View {
             }
             .padding(12)
         }
-        .frame(width: 330)
+        .frame(width: isMark ? MarkPicker.width : 330)
         .background(Primer.canvasOverlay)
         .presentationBackground(Primer.canvasOverlay)
         .onAppear { focused = true }
+    }
+
+    private var cannotClearMark: Bool {
+        guard let doubt, doubt.kind == .mark, LineMerge.typed(session.draft).isEmpty else { return false }
+        return !session.canUseMark("", line: doubt.line, profile: model.profile)
     }
 
     /// Why the word is here, the other reading as a chip (click or ⌥↩), and the position among the page's doubts.
@@ -557,6 +572,7 @@ struct WordBoxPopover: View {
         return HStack(spacing: 6) {
             Text(doubt.reason).font(Primer.small).foregroundStyle(Primer.fgMuted).lineLimit(1)
             if let second = doubt.second {
+                let other = doubt.kind == .mark ? model.profile.markName(second) : second.isEmpty ? "no word" : second
                 Button { model.acceptSecond() } label: {
                     HStack(spacing: 5) {
                         Text(second.isEmpty ? "—" : second).font(Primer.smallStrong).foregroundStyle(Primer.fgDefault).lineLimit(1)
@@ -569,13 +585,14 @@ struct WordBoxPopover: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help("Use \(second.isEmpty ? "no word" : second)\(doubt.secondLabel.map { ", from \($0)" } ?? "") ⌥↩")
-                .accessibilityLabel(second.isEmpty ? "Remove the word" : "Use \(second)")
+                .disabled(doubt.kind == .mark && !session.canUseMark(second, line: doubt.line, profile: model.profile))
+                .help("Use \(other)\(doubt.secondLabel.map { ", from \($0)" } ?? "") ⌥↩")
+                .accessibilityLabel(doubt.kind != .mark && second.isEmpty ? "Remove the word" : "Use \(other)")
                 .accessibilityHint("\(doubt.secondLabel.map { "From \($0). " } ?? "")Option Return")
             }
             Spacer(minLength: 4)
             Text("\(n) of \(total)").font(Primer.small).foregroundStyle(Primer.fgMuted).monospacedDigit()
-                .accessibilityLabel("Word \(n) of \(total)")
+                .accessibilityLabel("Item \(n) of \(total)")
             Button { model.moveSelection(-1) } label: { Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold)) }
                 .buttonStyle(PrimerButtonStyle(kind: .invisible, height: 22)).help("Previous Word ⇧⇥")
                 .accessibilityLabel("Previous word").accessibilityHint("Shift Tab")
@@ -746,7 +763,7 @@ struct PhotoInspector: View {
                         .buttonStyle(.plain)
                         .frame(width: r.width * size.width, height: r.height * size.height)
                         .position(x: (r.x + r.width / 2) * size.width, y: (r.y + r.height / 2) * size.height)
-                        .accessibilityLabel(d.kind == .mark ? "Show mark \(d.main)" : "Show \(d.main)")
+                        .accessibilityLabel(d.kind == .mark ? "Show mark \(model.profile.markName(d.main))" : "Show \(d.main)")
                 }
             }
             if session.word != nil, let r = session.wordRect {
