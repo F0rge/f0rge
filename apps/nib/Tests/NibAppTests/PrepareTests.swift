@@ -61,8 +61,8 @@ import Testing
         #expect(prep.steps.filter { $0.why != nil }.map(\.tool) == [.evenLight(0.5)])
         #expect(prep.outcome == .done("Legible"))
         #expect(prep.rounds == 2)
-        #expect(await reader.readImages == [(prep.file as NSString).lastPathComponent])
-        #expect(FileManager.default.fileExists(atPath: try ImageLibrary(location: library.location).url(for: prep.file).path))
+        #expect(await reader.readImages == [(try #require(prep.file) as NSString).lastPathComponent])
+        #expect(FileManager.default.fileExists(atPath: try ImageLibrary(location: library.location).url(for: try #require(prep.file)).path))
         #expect(model.page(page.id)?.status == .toReview)
     }
 
@@ -96,7 +96,7 @@ import Testing
         let reader = ScriptedReader([#"{"tool":"ink_contrast","amount":0.3,"why":"Faint"}"#, #"{"tool":"done","why":"Legible"}"#])
         let (model, page) = try await imported(library, reader)
         await read(page, model)
-        let prepared = try ImageLibrary(location: library.location).url(for: try #require(model.page(page.id)?.prep).file)
+        let prepared = try ImageLibrary(location: library.location).url(for: try #require(model.page(page.id)?.prep?.file))
 
         await model.useAsShot(page.id)?.value
         await model.readingTask?.value
@@ -120,7 +120,7 @@ import Testing
         #expect(after.file != before.file)
         #expect(model.queue.first?.status == .held)
         #expect(try await library.store.pages().first?.prep == after)
-        #expect(!FileManager.default.fileExists(atPath: try ImageLibrary(location: library.location).url(for: before.file).path))
+        #expect(!FileManager.default.fileExists(atPath: try ImageLibrary(location: library.location).url(for: try #require(before.file)).path))
     }
 
     @Test func theSummaryNamesWhatTheStepsLeftOn() {

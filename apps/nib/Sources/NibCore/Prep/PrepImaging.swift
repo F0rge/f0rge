@@ -5,7 +5,8 @@ import Foundation
 import Vision
 
 /// One setting per tool, folded from steps in order: a later step of the same kind replaces an earlier one, and `rotate`
-/// clears an earlier outline (its corners were in the old frame). Values are clamped to 0...1; 0 is off.
+/// turns an earlier outline with the page, so `corners` is always in the frame of the turned crop. Values are clamped to
+/// 0...1; 0 is off.
 public struct PrepSettings: Sendable, Hashable {
     /// Clockwise quarter turns of the page crop, 0...3.
     public var quarterTurns = 0
@@ -18,7 +19,10 @@ public struct PrepSettings: Sendable, Hashable {
         let unit = { (v: Double) in min(max(v, 0), 1) }
         for step in steps {
             switch step.tool {
-            case .rotate(let turns): quarterTurns = ((turns % 4) + 4) % 4; corners = nil
+            case .rotate(let turns):
+                let new = ((turns % 4) + 4) % 4
+                corners = corners?.turned(new - quarterTurns)
+                quarterTurns = new
             case .corners(let q): corners = q
             case .evenLight(let v): evenLight = unit(v)
             case .inkContrast(let v): inkContrast = unit(v)
@@ -35,7 +39,8 @@ public enum PrepImaging {
     public static let maxEdge = 3000
 
     /// The page crop after `steps`, long edge at most `maxEdge`. For a round's thumbnail, pass `steps.prefix(k)` and a small
-    /// `maxEdge`: the crop is scaled down first, and filter sizes follow the output, so it looks like the full render.
+    /// `maxEdge`: the crop is scaled down first, and every filter size is a fraction of the output's long edge, so it looks
+    /// like the full render.
     public static func render(_ crop: CGImage, _ steps: some Sequence<PrepStep>, maxEdge: Int = PrepImaging.maxEdge) -> CGImage {
         let s = PrepSettings(steps)
         let source = PageImaging.rotated(PageImaging.scaled(crop, maxEdge: 2 * maxEdge), quarterTurns: s.quarterTurns)
@@ -54,16 +59,16 @@ public enum PrepImaging {
             let f = CIFilter.unsharpMask()
             f.inputImage = image.clampedToExtent()
             // ponytail: ~1.8 px at 3000, about a pen stroke's edge; wider radii put visible halos round thin strokes.
-            f.radius = Float(max(0.5, 0.0006 * long(image)))
+            f.radius = Float(0.0006 * long(image))
             f.intensity = Float(s.sharpen)
             image = f.outputImage?.cropped(to: image.extent) ?? image
         }
         return context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: sRGB) ?? source
     }
 
-    /// The prepared file: the crop at `url` after `steps`, as JPEG.
+    /// The prepared file: the crop at `url` after `steps`, as JPEG (quality 0.95: readers re-encode it once more).
     public static func preparedJPEG(crop url: URL, _ steps: [PrepStep]) throws -> Data {
-        try PageImaging.jpeg(render(try PageImaging.load(url), steps))
+        try PageImaging.jpeg(render(try PageImaging.load(url), steps), quality: 0.95)
     }
 
     /// The page's outline in `image`, from Vision's document segmentation, or nil when no plausible page is found or the page
@@ -136,22 +141,23 @@ public enum PrepImaging {
     }
 
     /// Divides out the paper's light: the background is the image with ink removed (a max filter on a small copy, which keeps
-    /// the paper between strokes and lines) then blurred wide. Per channel, so a colour cast goes too; then mixed with the
-    /// original by `strength` and desaturated by `strength`.
-    // ponytail: max radius ~1% and blur ~3% of the long edge, on a 400 px copy. Writing denser than that (a filled-in box,
-    // a drawing) is taken for shadow and lightened; a fixed radius is the knob if that shows up on real pages.
+    /// the paper between strokes and lines) then blurred wide. Per channel, so a colour cast on the paper goes too while
+    /// coloured pens and highlighters keep their colour; then mixed with the original by `strength`.
+    // ponytail: max radius 2% and blur 4% of the long edge, on a copy of at most 400 px. On synthetic pages a highlighter
+    // band up to ~7% of the long edge keeps its colour, and ink keeps its darkness; a filled-in area much wider is taken
+    // for shadow and lightened (17%: nearly white). The two fractions are the knobs if that shows up on real pages.
     static func evenLight(_ image: CIImage, _ strength: Double) -> CIImage {
-        let extent = image.extent, small = 400.0, scale = min(1, small / long(image))
+        let extent = image.extent, small = min(400, long(image)), scale = small / long(image)
         let down = CIFilter.lanczosScaleTransform()
         down.inputImage = image.clampedToExtent()
         down.scale = Float(scale)
         down.aspectRatio = 1
         let noInk = CIFilter.morphologyMaximum()
         noInk.inputImage = down.outputImage
-        noInk.radius = 4
+        noInk.radius = Float(0.02 * small)
         let blur = CIFilter.gaussianBlur()
         blur.inputImage = noInk.outputImage?.clampedToExtent()
-        blur.radius = 12
+        blur.radius = Float(0.04 * small)
         guard let smallBackground = blur.outputImage else { return image }
         let background = smallBackground.clampedToExtent().transformed(by: CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
             .cropped(to: extent)
@@ -167,12 +173,7 @@ public enum PrepImaging {
         mix.inputImage = image
         mix.targetImage = clamp.outputImage
         mix.time = Float(strength)
-        let grey = CIFilter.colorControls()
-        grey.inputImage = mix.outputImage
-        grey.saturation = Float(1 - strength)
-        grey.brightness = 0
-        grey.contrast = 1
-        return grey.outputImage?.cropped(to: extent) ?? image
+        return mix.outputImage?.cropped(to: extent) ?? image
     }
 
     private static func long(_ image: CIImage) -> Double { Double(max(image.extent.width, image.extent.height)) }
@@ -194,6 +195,16 @@ extension Quad {
         let start = around.indices.min { around[$0].x + around[$0].y < around[$1].x + around[$1].y }!
         let p = (0..<4).map { around[(start + $0) % 4] }
         self.init(topLeft: p[0], topRight: p[1], bottomRight: p[2], bottomLeft: p[3])
+    }
+
+    /// The same paper after the image is turned clockwise by `quarterTurns` × 90° ((x, y) → (1 − y, x) per turn), re-sorted
+    /// so its corners are named for the new frame.
+    public func turned(_ quarterTurns: Int) -> Quad {
+        let turns = ((quarterTurns % 4) + 4) % 4
+        guard turns != 0 else { return self }
+        var p = points
+        for _ in 0..<turns { p = p.map { NormalizedPoint(x: 1 - $0.y, y: $0.x) } }
+        return Quad(any: p)
     }
 
     /// Fraction of the image inside the quad.

@@ -164,13 +164,13 @@ import Testing
         await model.adjustSplit(pages[0].id, to: 0.6)?.value
         await model.prepareTask?.value
         #expect(try await library.store.pages().allSatisfy { $0.prep == nil })
-        for page in pages { #expect(!FileManager.default.fileExists(atPath: try images.url(for: try #require(page.prep).file).path)) }
+        for page in pages { #expect(!FileManager.default.fileExists(atPath: try images.url(for: try #require(page.prep?.file)).path)) }
 
         await model.undoSplit()?.value
         let restored = try await library.store.pages()
         #expect(restored.map { $0.prep?.steps } == [steps, steps])
         #expect(restored.map { $0.prep?.outcome } == [.done("Legible"), .done("Legible")])
-        for page in restored { #expect(FileManager.default.fileExists(atPath: try images.url(for: try #require(page.prep).file).path)) }
+        for page in restored { #expect(FileManager.default.fileExists(atPath: try images.url(for: try #require(page.prep?.file)).path)) }
         #expect(model.pages.map(\.prep) == restored.map(\.prep))
         #expect(try await library.store.wordBoxes(for: pages[0].id).count == 1)
     }

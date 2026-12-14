@@ -79,9 +79,35 @@ struct PrepImagingTests {
         let ink = [100, 600, 1100].map { after.grey($0, h - 153) }
         #expect(ink.allSatisfy { $0 < 60 }, "strokes stay dark: \(ink)")
         let warm = after.rgb(600, 75)
-        #expect(abs(warm.r - warm.b) < 8, "cast removed: \(warm)")
+        #expect(abs(warm.r - warm.b) < 8, "cast taken off the paper: \(warm)")
         let half = Pixels(PrepImaging.render(page, [PrepStep(.evenLight(0.5))])).rgb(600, 75), cast = before.rgb(600, 75)
-        #expect(abs(half.r - half.b) * 3 < abs(cast.r - cast.b), "half strength: mixed halfway, then half desaturated")
+        #expect(abs(warm.r - warm.b) < abs(half.r - half.b) && abs(half.r - half.b) < abs(cast.r - cast.b),
+                "half strength keeps part of the cast: \(cast) → \(half) → \(warm)")
+    }
+
+    @Test func evenLightKeepsPenAndHighlighterColours() {
+        let ctx = Synthetic.canvas(1200, 900, fill: CGColor(srgbRed: 0.85, green: 0.8, blue: 0.75, alpha: 1))
+        ctx.setFillColor(CGColor(srgbRed: 0.85, green: 0.1, blue: 0.1, alpha: 1))
+        ctx.fill(CGRect(x: 100, y: 600, width: 1000, height: 5)) // a red pen stroke
+        ctx.setFillColor(CGColor(srgbRed: 0.98, green: 0.92, blue: 0.3, alpha: 1))
+        ctx.fill(CGRect(x: 100, y: 300, width: 1000, height: 40)) // a highlighter band, 3.3% of the long edge
+        let after = Pixels(PrepImaging.render(ctx.makeImage()!, [PrepStep(.evenLight(1))]))
+        let red = after.rgb(600, 900 - 603), yellow = after.rgb(600, 900 - 320) // the band's middle row
+        #expect(red.r > 150 && red.g < 80 && red.b < 80, "red stays red: \(red)")
+        #expect(yellow.r > 200 && yellow.b < yellow.r - 80, "highlighter stays yellow: \(yellow)")
+    }
+
+    @Test func inkContrastDarkensMidTonesOnly() {
+        let ctx = Synthetic.canvas(300, 100)
+        ctx.setFillColor(CGColor(gray: 0.5, alpha: 1))
+        ctx.fill(CGRect(x: 100, y: 0, width: 100, height: 100))
+        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+        ctx.fill(CGRect(x: 200, y: 0, width: 100, height: 100))
+        let page = ctx.makeImage()!
+        let before = Pixels(page), after = Pixels(PrepImaging.render(page, [PrepStep(.inkContrast(0.5))]))
+        #expect(after.grey(50, 50) > 250, "paper stays white")
+        #expect(after.grey(150, 50) < before.grey(150, 50) - 20, "mid-tone darker: \(before.grey(150, 50)) → \(after.grey(150, 50))")
+        #expect(after.grey(250, 50) < 5, "ink stays black")
     }
 
     /// 200×100 white with a red square at the top-left.
@@ -97,10 +123,19 @@ struct PrepImagingTests {
         let s = PrepSettings([PrepStep(.rotate(quarterTurns: 1)), PrepStep(.corners(q)), PrepStep(.evenLight(0.3)),
                               PrepStep(.evenLight(1.4)), PrepStep(.sharpen(-1)), PrepStep(.inkContrast(0.2)),
                               PrepStep(.rotate(quarterTurns: 6))])
-        #expect(s.quarterTurns == 2 && s.corners == nil, "a later rotate replaces and clears the outline")
+        #expect(s.quarterTurns == 2 && s.corners == q.turned(1), "a later rotate replaces the turns and turns the outline")
         #expect(s.evenLight == 1 && s.sharpen == 0 && s.inkContrast == 0.2)
         #expect(PrepSettings([PrepStep(.rotate(quarterTurns: -1)), PrepStep(.corners(q))]).corners == q)
         #expect(PrepSettings([PrepStep(.rotate(quarterTurns: -1))]).quarterTurns == 3)
+    }
+
+    @Test func turningAQuadKeepsItOnTheSamePaper() {
+        let q = Self.tilted
+        func near(_ a: Quad, _ b: Quad) -> Bool { zip(a.points, b.points).allSatisfy { abs($0.x - $1.x) < 1e-9 && abs($0.y - $1.y) < 1e-9 } }
+        // One clockwise turn: (x, y) → (1 − y, x); the old bottom-left becomes the top-left.
+        #expect(near(q.turned(1), Quad(topLeft: .init(x: 0.15, y: 0.15), topRight: .init(x: 0.85, y: 0.2),
+                                       bottomRight: .init(x: 0.9, y: 0.8), bottomLeft: .init(x: 0.1, y: 0.85))))
+        #expect(near(q.turned(1).turned(3), q) && near(q.turned(2).turned(2), q) && q.turned(4) == q && q.turned(-1) == q.turned(3))
     }
 
     @Test func rotateRendersBeforeCorners() {
@@ -112,9 +147,13 @@ struct PrepImagingTests {
         let p = Pixels(out)
         #expect(p.rgb(45, 8).r > 200 && p.rgb(45, 8).g < 60, "red square top-right")
         #expect(p.grey(5, 90) > 230)
-        // A rotate after the outline clears it: the whole turned crop.
-        let cleared = PrepImaging.render(Self.marked(), [PrepStep(.corners(quadrant)), PrepStep(.rotate(quarterTurns: 1))])
-        #expect((cleared.width, cleared.height) == (100, 200))
+        // A rotate after the outline turns it with the page: the same paper, turned (red square now top-right).
+        let topLeft = Quad(topLeft: .init(x: 0, y: 0), topRight: .init(x: 0.5, y: 0),
+                           bottomRight: .init(x: 0.5, y: 0.5), bottomLeft: .init(x: 0, y: 0.5))
+        let turned = PrepImaging.render(Self.marked(), [PrepStep(.corners(topLeft)), PrepStep(.rotate(quarterTurns: 1))])
+        #expect((turned.width, turned.height) == (50, 100))
+        let t = Pixels(turned)
+        #expect(t.rgb(45, 8).r > 200 && t.rgb(45, 8).g < 60 && t.grey(5, 90) > 230)
     }
 
     @Test func renderCapsTheLongEdgeAndThumbnailsAreSmall() {
@@ -128,13 +167,17 @@ struct PrepImagingTests {
 
     @Test func outlinedDrawsTheQuadOnACopy() {
         let blank = Synthetic.canvas(400, 500).makeImage()!
-        let q = Quad(topLeft: .init(x: 0.2, y: 0.2), topRight: .init(x: 0.8, y: 0.2),
-                     bottomRight: .init(x: 0.8, y: 0.8), bottomLeft: .init(x: 0.2, y: 0.8))
-        let drawn = PrepImaging.outlined(blank, q)
+        // Not symmetric top to bottom, so a missing y-flip draws it in the wrong place.
+        let q = Quad(topLeft: .init(x: 0.2, y: 0.1), topRight: .init(x: 0.8, y: 0.1),
+                     bottomRight: .init(x: 0.8, y: 0.6), bottomLeft: .init(x: 0.2, y: 0.6))
+        let drawn = PrepImaging.outlined(blank, q), p = Pixels(drawn)
         #expect((drawn.width, drawn.height) == (400, 500))
-        let edge = Pixels(drawn).rgb(200, 100) // middle of the top edge (y = 0.2 × 500)
-        #expect(edge.r > 200 && edge.g < 80, "magenta outline")
-        #expect(Pixels(drawn).grey(200, 250) > 250, "inside untouched")
+        for y in [50, 300] { // top edge (0.1 × 500) and bottom edge (0.6 × 500)
+            let edge = p.rgb(200, y)
+            #expect(edge.r > 200 && edge.g < 80, "magenta outline at y \(y)")
+        }
+        #expect(p.grey(200, 450) > 250 && p.grey(200, 200) > 250, "nothing where a flipped outline would be")
+        #expect(p.grey(200, 175) > 250, "inside untouched")
         #expect(Pixels(PrepImaging.outlined(blank, nil)).grey(200, 250) > 250)
     }
 
@@ -170,6 +213,8 @@ struct PrepReplyTests {
         #expect(PrepReply.parse(prose) == .step(PrepStep(.rotate(quarterTurns: 1), why: "page lies sideways")))
         #expect(PrepReply.parse(#"{"tool":"done","why":"every line {clear}"}"#) == .end(.done("every line {clear}")))
         #expect(PrepReply.parse(#"{"note":1} then {"tool":"retake","why":"thumb over lines"}"#) == .end(.retake("thumb over lines")))
+        #expect(PrepReply.parse(#"{"tool":"rotate","quarter_turns":4} {"tool":"done","why":"ok"}"#) == .end(.done("ok")),
+                "the first valid action, past an invalid one")
         #expect(PrepReply.parse(#"{"tool":"sharpen","amount":1.7}"#) == .step(PrepStep(.sharpen(1), why: "")), "clamped, why optional")
         #expect(PrepReply.parse(#"{"tool":"rotate","quarter_turns":-1,"why":"x"}"#) == .step(PrepStep(.rotate(quarterTurns: 3), why: "x")))
     }
@@ -200,20 +245,33 @@ struct PrepReplyTests {
         for text in invalid { #expect(PrepReply.parse(text) == nil, "\(text)") }
     }
 
+    @Test func reasonsAreCleanedAndCapped() {
+        #expect(PrepReply.reason("shadow\u{202E} on\tthe\n\u{0007}left\u{200B}  side") == "shadow on the left side",
+                "format and control characters dropped, whitespace collapsed")
+        #expect(PrepReply.parse(#"{"tool":"done","why":"a\u0007b\u202Ec"}"#) == .end(.done("abc")))
+        let long = String(repeating: "e\u{301}", count: 200) // 400 scalars, 200 characters
+        #expect(PrepReply.reason(long).unicodeScalars.count == 160)
+        #expect(PrepReply.reason(nil) == "" && PrepReply.reason(42) == "")
+    }
+
     @Test func promptListsTheRoundsSoFar() {
         let q = PrepImagingTests.tilted
         let prompt = PrepPrompt.build(steps: [PrepStep(.corners(q)), PrepStep(.rotate(quarterTurns: 1), why: "sideways"),
                                               PrepStep(.rotate(quarterTurns: 3), why: "still sideways")], round: 3, of: 6)
-        #expect(prompt.contains(#"1. {"tool":"set_corners","corners":[[0.2,0.15],[0.8,0.1],[0.85,0.9],[0.15,0.85]]} (automatic)"#))
+        // Set before three quarter turns in all: shown where it lies on image 2 now.
+        #expect(prompt.contains(#"1. {"tool":"set_corners","corners":[[0.1,0.2],[0.9,0.15],[0.85,0.85],[0.15,0.8]]} (automatic)"#))
         #expect(prompt.contains(#"2. {"tool":"rotate","quarter_turns":1} why: sideways"#))
         #expect(prompt.contains(#"3. {"tool":"rotate","quarter_turns":2} why: still sideways"#), "turns from the page before")
         #expect(prompt.contains("round 3 of at most 6"))
-        #expect(PrepPrompt.build(steps: [], round: 1, of: 6).contains("Rounds so far:\nnone"))
+        #expect(!prompt.contains("could not be used"))
+        let fresh = PrepPrompt.build(steps: [], round: 1, of: 6)
+        #expect(fresh.contains("now):\nnone") && !fresh.contains("0.6") && !fresh.contains("0.3"), "no example values to anchor on")
+        #expect(PrepPrompt.build(steps: [], round: 2, of: 6, lastReplyUnusable: true).contains("Your last reply could not be used"))
     }
 }
 
 struct PreparerTests {
-    enum Reply: Sendable { case text(String), unavailable, failure, cancel(String) }
+    enum Reply: Sendable { case text(String), unavailable, failure, cancel(String), cancelThenUnavailable }
 
     /// Answers from a script (the last answer repeats) and records each call's prompt and images.
     final class ScriptedReader: Reader {
@@ -237,6 +295,9 @@ struct PreparerTests {
             case .cancel(let t):
                 withUnsafeCurrentTask { $0?.cancel() }
                 return t
+            case .cancelThenUnavailable: // a CLI killed by the cancellation can look signed out
+                withUnsafeCurrentTask { $0?.cancel() }
+                throw ReaderError.unavailable("signed out")
             }
         }
     }
@@ -290,12 +351,27 @@ struct PreparerTests {
         #expect(r.reader.calls.withLock { $0.count } == 3)
     }
 
-    @Test func unparseableOrFailedReadKeepsTheStepsSoFar() async throws {
-        let r = try await Self.run([.text(#"{"tool":"ink_contrast","amount":0.2,"why":"faint pencil"}"#), .text("I cannot help with that.")])
-        #expect(r.steps == outline + [PrepStep(.inkContrast(0.2), why: "faint pencil")] && r.outcome == nil)
-        #expect(r.rounds == [1])
+    @Test func anUnusableReplyCostsARoundAndAsksAgain() async throws {
+        let r = try await Self.run([.text("I cannot help with that."), .text(#"{"tool":"done","why":"legible"}"#)])
+        #expect(r.steps == outline && r.outcome == .done("legible") && r.rounds == [2])
+        let calls = r.reader.calls.withLock { $0 }
+        try #require(calls.count == 2)
+        #expect(!calls[0].prompt.contains("could not be used"))
+        #expect(calls[1].prompt.contains("Your last reply could not be used") && calls[1].prompt.contains("round 2 of at most 6"))
+        // Unusable to the last round: the steps so far, no outcome.
+        let never = try await Self.run([.text(#"{"tool":"ink_contrast","amount":0.2,"why":"faint pencil"}"#), .text("Sure!")], maxRounds: 3)
+        #expect(never.steps == outline + [PrepStep(.inkContrast(0.2), why: "faint pencil")] && never.outcome == nil)
+        #expect(never.rounds == [1] && never.reader.calls.withLock { $0.count } == 3)
+    }
+
+    @Test func aFailedReadKeepsTheStepsSoFar() async throws {
         let failed = try await Self.run([.text(#"{"tool":"sharpen","amount":0.2,"why":"soft"}"#), .failure])
-        #expect(failed.steps.count == 2 && failed.outcome == nil)
+        #expect(failed.steps.count == 2 && failed.outcome == nil && failed.reader.calls.withLock { $0.count } == 2)
+    }
+
+    @Test func atLeastOneRound() async throws {
+        let r = try await Self.run([.text(#"{"tool":"sharpen","amount":0.2,"why":"soft"}"#)], maxRounds: 0)
+        #expect(r.reader.calls.withLock { $0.map(\.prompt) }.map { $0.contains("round 1 of at most 1") } == [true])
     }
 
     @Test func unavailablePropagates() async {
@@ -306,5 +382,29 @@ struct PreparerTests {
         // The reader cancels the task it runs in: a child task, so the test's own task is not cancelled.
         let task = Task { _ = try await Self.run([.cancel(#"{"tool":"sharpen","amount":0.2,"why":"soft"}"#)]) }
         await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
+    @Test func cancelledNeverSurfacesAsUnavailable() async {
+        let task = Task { _ = try await Self.run([.cancelThenUnavailable]) }
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+}
+
+struct PagePrepTests {
+    @Test func aPrepWithoutAFileRoundTrips() async throws {
+        let asShot = PagePrep(file: nil, steps: [], outcome: nil), nothingApplied = PagePrep(file: nil, steps: [], outcome: .done("Legible"))
+        for prep in [asShot, nothingApplied] {
+            #expect(try JSONDecoder().decode(PagePrep.self, from: JSONEncoder().encode(prep)) == prep)
+        }
+        #expect(asShot.rounds == 0 && nothingApplied.rounds == 1)
+        let earlier = #"{"file":"Images/a-prep.jpg","steps":[]}"# // as v7 wrote it before `file` was optional
+        #expect(try JSONDecoder().decode(PagePrep.self, from: Data(earlier.utf8)).file == "Images/a-prep.jpg")
+        try await withTempDir { dir in
+            let url = dir.appending(path: "journal.sqlite")
+            let page = PageRecord(order: 1, imageFile: "Images/a.jpg", importedAt: Date(timeIntervalSinceReferenceDate: 0), prep: asShot)
+            try await SQLiteStore(url: url).save(page)
+            let stored = try await SQLiteStore(url: url).pages()
+            #expect(stored == [page] && stored.first?.prep?.file == nil && stored.first?.prep != nil)
+        }
     }
 }

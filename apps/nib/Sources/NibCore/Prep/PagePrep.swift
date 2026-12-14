@@ -1,22 +1,25 @@
 import Foundation
 
 /// How a page photo was prepared for the readers: automatic tools first, then one step per AI round, and how the rounds
-/// ended. The page crop (`PageRecord.imageFile`) is never changed; readers, word boxes and Review use `file`.
+/// ended. The page crop (`PageRecord.imageFile`) is never changed; readers, word boxes and Review use `file` when there is one.
+/// A page with no `PagePrep` was never prepared; one whose `file` is nil was, and is read as shot.
 public struct PagePrep: Sendable, Hashable, Codable {
-    /// The prepared image, relative to the library folder.
-    public var file: String
+    /// The prepared image, relative to the library folder. nil: no prepared copy (nothing applied, or kept as shot by
+    /// choice), so readers use the page crop.
+    public var file: String?
     /// In the order they were applied. Automatic steps have no `why`.
     public var steps: [PrepStep]
     /// How the AI rounds ended; nil when only the automatic tools ran or the rounds stopped without an answer.
     public var outcome: PrepOutcome?
 
-    public init(file: String, steps: [PrepStep], outcome: PrepOutcome? = nil) {
+    public init(file: String?, steps: [PrepStep], outcome: PrepOutcome? = nil) {
         self.file = file
         self.steps = steps
         self.outcome = outcome
     }
 
-    /// Model calls: one per AI step, plus the one that ended the rounds.
+    /// Rounds that changed or ended the prep: one per AI step, plus the one that ended the rounds. A reply that could not be
+    /// used also cost a model call but left nothing to count.
     public var rounds: Int { steps.filter { $0.why != nil }.count + (outcome == nil ? 0 : 1) }
 }
 
@@ -31,12 +34,12 @@ public struct PrepStep: Sendable, Hashable, Codable {
     }
 }
 
-/// What a step does. Steps fold into one setting per tool (a later step of the same kind replaces an earlier one) and
-/// render in a fixed order: rotate, corners, even light, ink contrast, sharpen.
+/// What a step does. Steps fold into one setting per tool (a later step of the same kind replaces an earlier one; a rotate
+/// turns an earlier outline with the page) and render in a fixed order: rotate, corners, even light, ink contrast, sharpen.
 public enum PrepTool: Sendable, Hashable, Codable {
-    /// Clockwise quarter turns of the page crop. Clears an earlier outline, whose corners were in the old frame.
+    /// Clockwise quarter turns of the page crop. An earlier outline is turned with it, so it stays on the same paper.
     case rotate(quarterTurns: Int)
-    /// The page's outline on the (rotated) page crop.
+    /// The page's outline on the page crop as turned when the step was taken.
     case corners(Quad)
     /// 0...1: flattens uneven light and takes out a colour cast; 0 is off.
     case evenLight(Double)
