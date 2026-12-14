@@ -3,6 +3,39 @@ import Foundation
 import Testing
 
 @Suite struct StoreSQLiteTests {
+    @Test func failedDayRefreshRollsBackMovesAndNotebookDeletion() async throws {
+        try await withTempDir { dir in
+            let url = LibraryLocation(folder: dir).database
+            let store = try SQLiteStore(url: url)
+            let destination = try await store.createNotebook(name: "Travel")
+            let books = try await store.notebooks()
+            let page = PageRecord(order: 1, imageFile: "Images/a.jpg", status: .reviewed, transcript: "- Park")
+            let note = Comment(anchor: .line(page: page.id, line: 0), text: "Friday")
+            try await store.save(page)
+            try await store.save(note)
+            let before = JournalDocument.days(from: [page], profile: .default)
+            try await store.replaceDays(before)
+            let db = try Database(url: url)
+            try db.execute("""
+                CREATE TRIGGER reject_refresh AFTER DELETE ON days
+                BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END;
+                """)
+
+            await #expect(throws: SQLiteError.self) {
+                _ = try await store.movePage(id: page.id, from: page.notebookID, to: destination.id)
+            }
+            #expect(try await store.pages() == [page])
+            await #expect(throws: SQLiteError.self) {
+                _ = try await store.removeFromLibrary(notebookID: page.notebookID, expectedPages: [page.id])
+            }
+            let reopened = try SQLiteStore(url: url)
+            #expect(try await reopened.notebooks() == books)
+            #expect(try await reopened.pages() == [page])
+            #expect(try await reopened.comments() == [note])
+            #expect(try await reopened.days() == before)
+        }
+    }
+
     @Test func failedPageReorderRollsBackEarlierWrites() async throws {
         try await withTempDir { dir in
             let url = LibraryLocation(folder: dir).database
@@ -279,6 +312,32 @@ import Testing
             #expect(!FileManager.default.fileExists(atPath: try images.url(for: name).path))
             try images.delete(name) // already gone
             #expect(throws: CocoaError.self) { try images.url(for: "Images/../journal.sqlite") }
+        }
+    }
+
+    @Test func imageDeletionStaysInsideImagesAndNeverRecurses() async throws {
+        try await withTempDir { dir in
+            let library = LibraryLocation(folder: dir.appending(path: "Nib"))
+            let images = ImageLibrary(location: library)
+            let fm = FileManager.default
+            let nested = library.images.appending(path: "nested")
+            let outside = dir.appending(path: "outside.jpg")
+            let bytes = Data("synthetic photo".utf8)
+            try bytes.write(to: outside)
+            try images.delete("Images/missing.jpg")
+            try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+            try bytes.write(to: nested.appending(path: "kept.jpg"))
+            #expect(throws: POSIXError.self) { try images.delete("Images/nested") }
+            #expect(throws: CocoaError.self) { try images.delete("Images/nested/kept.jpg") }
+            #expect(throws: CocoaError.self) { try images.delete("Images/../../outside.jpg") }
+            #expect(try Data(contentsOf: nested.appending(path: "kept.jpg")) == bytes)
+
+            try fm.createSymbolicLink(at: library.images.appending(path: "link.jpg"), withDestinationURL: outside)
+            try images.delete("Images/link.jpg")
+            try fm.moveItem(at: library.images, to: library.folder.appending(path: "saved"))
+            try fm.createSymbolicLink(at: library.images, withDestinationURL: dir)
+            #expect(throws: POSIXError.self) { try images.delete("Images/outside.jpg") }
+            #expect(try Data(contentsOf: outside) == bytes)
         }
     }
 

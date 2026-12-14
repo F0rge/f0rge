@@ -38,7 +38,7 @@ struct ImportItem: Identifiable {
     /// The page; for a photo not cut yet, the row's own id.
     let id: UUID
     var status: Status
-    let batchID: UUID
+    var batchID: UUID
     /// The photo's file name, for photos imported this launch.
     var file: String?
     /// When reading started, for the elapsed time.
@@ -72,7 +72,10 @@ final class AppModel {
 
     var section: Section = .review {
         didSet {
-            if oldValue != section { finishJournalNote() }
+            if oldValue != section {
+                finishJournalNote()
+                journalPassage = nil
+            }
             // A page move is undone from Days only: elsewhere ⌘Z would move pages you cannot see.
             if !showsDays { undoManager?.removeAllActions(withTarget: pageOrderUndoTarget) }
         }
@@ -96,6 +99,9 @@ final class AppModel {
     private var lineCommentDays: [UUID: String] = [:]
     private(set) var notebooks: [Notebook] = []
     private(set) var currentNotebookID = Notebook.defaultID
+    let libraryPrompts = LibraryPrompts()
+    private(set) var managingLibrary = false
+    private(set) var removingPages: Set<PageID> = []
     var error: String?
     /// Store writes run one after another, in the order issued.
     @ObservationIgnored private var lastWrite: Task<Void, Never>?
@@ -219,7 +225,7 @@ final class AppModel {
             notebooks = try await s.store.notebooks()
             dismissed = Set(try await s.store.dismissedSuggestions())
             let stored = UserDefaults.standard.string(forKey: "notebook").flatMap(UUID.init)
-            currentNotebookID = notebooks.first { $0.id == stored }?.id ?? Notebook.defaultID
+            currentNotebookID = notebooks.first { $0.id == stored }?.id ?? notebooks.first?.id ?? Notebook.defaultID
             for page in pages where page.status != .reviewed {
                 outputs[page.id] = try await s.store.readerOutputs(for: page.id)
             }
@@ -279,9 +285,10 @@ final class AppModel {
     /// reorder (an open Review session) must not move it back.
     private func setPage(_ page: PageRecord) {
         guard let i = pages.firstIndex(where: { $0.id == page.id }) else { return }
-        let order = pages[i].order
-        pages[i] = page
-        pages[i].order = order
+        var updated = page
+        updated.order = pages[i].order
+        updated.notebookID = pages[i].notebookID
+        pages[i] = updated
     }
 
     /// "Page N" everywhere: the page's place in its own notebook, from 1. `order` runs across notebooks.
@@ -335,21 +342,105 @@ final class AppModel {
     var currentNotebook: Notebook? { notebooks.first { $0.id == currentNotebookID } }
 
     func setNotebook(_ id: UUID) {
+        guard notebooks.contains(where: { $0.id == id }) else { return }
         currentNotebookID = id
         UserDefaults.standard.set(id.uuidString, forKey: "notebook")
     }
 
     /// `target`: new pages go into it (Import's notebook menu); otherwise it opens (the sidebar's +).
     func createNotebook(_ name: String, target: Bool) {
-        let name = name.trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty, let store = services?.store else { return }
-        Task {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        manageLibrary { store in
+            let notebook = try await store.createNotebook(name: name)
+            self.notebooks.append(notebook)
+            if target { self.setNotebook(notebook.id) } else { self.section = .notebook(notebook) }
+        }
+    }
+
+    func renameNotebook(_ notebook: Notebook, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != notebook.name, let index = notebooks.firstIndex(of: notebook) else { return }
+        manageLibrary { store in
+            try await store.renameNotebook(id: notebook.id, to: name)
+            self.notebooks[index].name = name
+            if self.section == .notebook(notebook) { self.section = .notebook(self.notebooks[index]) }
+        }
+    }
+
+    /// Wait for pending edits and only change the UI after the store commits. Hold the reading queue so a
+    /// waiting page cannot start while it is being moved or deleted.
+    private func manageLibrary(pages ids: Set<PageID> = [], removing: Bool = false,
+                               _ work: @escaping @MainActor (any PageStore) async throws -> Void) {
+        guard !managingLibrary, let store = services?.store else { return }
+        // The current page and the one just before it determine Review’s date checks.
+        let open = selectedPageID.flatMap(page)
+        let refreshReview = open.map { page in
+            page.status == .toReview && (ids.contains(page.id) || previousPage(of: page).map { ids.contains($0.id) } == true)
+        } ?? false
+        if removing || !ids.isEmpty {
+            // An active reader can also hold examples and corrections from other pages for retries.
+            let busy = queue.contains { $0.status == .reading && (ids.contains($0.id) || (removing && !ids.isEmpty)) }
+            guard cuttingID == nil, recutting.isDisjoint(with: ids), !busy else {
+                error = "Wait for Nib to finish preparing photos or reading pages, then try again."
+                return
+            }
+            if refreshReview, let session, session.commentingLine != nil || session.editingLine != nil ||
+                session.word != nil || session.selected != nil {
+                error = "Finish editing in Review before changing these pages."
+                return
+            }
+            finishJournalNote()
+        }
+        managingLibrary = true
+        if removing { removingPages = ids }
+        let previous = lastWrite
+        lastWrite = Task {
+            await previous?.value
+            defer {
+                removingPages = []
+                managingLibrary = false
+                if queue.contains(where: { $0.status == .queued }) { pump() }
+            }
             do {
-                let notebook = try await store.createNotebook(name: name)
-                notebooks.append(notebook)
-                if target { setNotebook(notebook.id) } else { section = .notebook(notebook) }
+                try await work(store)
+                if refreshReview, let id = open?.id, selectedPageID == id, page(id) != nil {
+                    undoManager?.removeAllActions(withTarget: self)
+                    await openPage(id)
+                }
             } catch { self.error = Self.message(error) }
         }
+    }
+
+    func waitForLibraryChange() async { await lastWrite?.value }
+
+    func movePage(_ page: PageRecord, to notebook: Notebook) {
+        manageLibrary(pages: [page.id]) { [self] store in
+            let moved = try await store.movePage(id: page.id, from: page.notebookID, to: notebook.id)
+            pages.removeAll { $0.id == moved.id }
+            pages.append(moved)
+            if session?.page.id == moved.id { session?.page = moved }
+            // Import batches each belong to one notebook. Preserve the row's progress in its new home.
+            if let i = queue.firstIndex(where: { $0.id == moved.id }) {
+                let batch = ImportBatch(notebookID: notebook.id, started: Date())
+                batches.append(batch)
+                queue[i].batchID = batch.id
+                dropEmptyBatches()
+            }
+            refreshLibrarySelection()
+        }
+    }
+
+    private func refreshLibrarySelection() {
+        undoManager?.removeAllActions(withTarget: pageOrderUndoTarget)
+        days = JournalDocument.days(from: pages, profile: profile)
+        refreshDerived()
+        journalPassage = nil
+        if let id = journalPageID, !journalPages.contains(where: { $0.id == id }) { journalPageID = nil }
+        if let id = journalPageID, selectedJournalDay?.pageIDs.contains(id) != true {
+            selectedDayID = dayID(page: id, line: 0)
+        }
+        restoreJournalSelection()
     }
 
     /// Add Pages (sidebar, ⌘O): opens Import, aimed at the notebook on show; ⌘O also opens the file chooser.
@@ -414,13 +505,13 @@ final class AppModel {
             sessionError = "This page has not been read yet."
             return
         }
-        var review = makeReview(page: page, main: main, second: page.status == .reviewed ? nil : output(id, .second))
         // Stored boxes only: the pipeline locates them after reading, and they attach here when ready.
         let boxes = await storedBoxes(id)
         let edits = (try? await services.store.lineEdits(for: id)) ?? []
-        guard selectedPageID == id else { return }
+        guard selectedPageID == id, let current = self.page(id) else { return }
+        var review = makeReview(page: current, main: main, second: current.status == .reviewed ? nil : output(id, .second))
         review.attach(services.locator() == nil ? PageBoxes() : boxCache[id] ?? boxes)
-        let session = ReviewSession(page: page, review: review, imageURL: imageURL(page))
+        let session = ReviewSession(page: current, review: review, imageURL: imageURL(page))
         // An unfinished page keeps the line edits, answers and word fixes of an earlier sitting; a reviewed page's
         // transcript already holds them.
         let restored = LineMerge.restore(corrections.filter { $0.pageID == id }, edits: edits,
@@ -433,12 +524,16 @@ final class AppModel {
         self.session = session
     }
 
+    private func previousPage(of page: PageRecord) -> PageRecord? {
+        pages.last { $0.notebookID == page.notebookID && $0.order < page.order }
+    }
+
     func makeReview(page: PageRecord, main: ReaderOutput, second: ReaderOutput?) -> ReviewBuild {
         let mainPage = ParsedPage(parsing: main.text, profile: profile)
         if page.status == .reviewed {
             return ReviewBuild(parsed: mainPage, fixes: [], items: [], secondName: nil)
         }
-        let previous = pages.last { $0.notebookID == page.notebookID && $0.order < page.order }
+        let previous = previousPage(of: page)
         let previousHeading = previous.flatMap { ParsedPage(parsing: pageText($0), profile: profile).lastHeading }
         let result = Doubt.review(main: mainPage, second: second.map { ParsedPage(parsing: $0.text, profile: profile) },
                                   glossary: Glossary(glossary), previousHeading: previousHeading)
@@ -470,6 +565,7 @@ final class AppModel {
         guard let store = services?.store else { return PageBoxes() }
         let boxes = PageBoxes(lines: (try? await store.lineBoxes(for: id)) ?? [:], words: (try? await store.wordBoxes(for: id)) ?? [])
         if let cached = boxCache[id] { return cached } // the pipeline stored newer ones meanwhile
+        guard page(id) != nil else { return PageBoxes() }
         boxCache[id] = boxes
         return boxes
     }
@@ -797,24 +893,41 @@ final class AppModel {
         guard let line else { return }
         session.selected = nil
         session.commentingLine = line
+        session.editingComment = nil
         session.commentDraft = ""
+    }
+
+    func editComment(_ comment: Comment) {
+        guard let session, session.commentingLine == nil, case let .line(page, line) = comment.anchor,
+              page == session.page.id else { return }
+        session.word = nil
+        session.selected = nil
+        session.commentingLine = line
+        session.editingComment = comment
+        session.commentDraft = comment.text
     }
 
     func saveComment() {
         guard let session, let line = session.commentingLine else { return }
         let text = session.commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        session.commentingLine = nil
-        session.commentDraft = ""
+        let previous = session.editingComment
         guard !text.isEmpty else { return }
-        addComment(Comment(anchor: .line(page: session.page.id, line: line), text: text))
-    }
-
-    func addComment(_ comment: Comment) {
-        setJournalNote(comment, replacing: nil)
+        session.commentingLine = nil
+        session.editingComment = nil
+        session.commentDraft = ""
+        guard text != previous?.text else { return }
+        var note = previous ?? Comment(anchor: .line(page: session.page.id, line: line), text: text)
+        note.text = text
+        setJournalNote(note, replacing: previous)
     }
 
     func setJournalNote(_ note: Comment?, replacing previous: Comment?, failureDraft: JournalNoteDraft? = nil) {
         guard let store = services?.store else { return }
+        // The same note can be open in Review and Days, or changed by Undo while being edited.
+        if let previous, !comments.contains(previous) {
+            error = "This note changed or was deleted. Open it again to edit the latest version."
+            return
+        }
         if let previous { comments.removeAll { $0.id == previous.id } }
         if let note { comments.append(note) }
         refreshDerived()
@@ -891,43 +1004,70 @@ final class AppModel {
         Task { await openPage(id) }
     }
 
-    /// Import › Remove Page: the page goes with its readings, fixes, line edits, word boxes and line notes, its crop,
-    /// and its photo when no other page was cut from it. Not while it is being read.
     func removePage(_ id: PageID) {
-        guard let services, let page = page(id), !recutting.contains(id),
-              !queue.contains(where: { $0.id == id && $0.status == .reading }) else { return }
-        let wasOpen = session?.page.id == id || selectedPageID == id
+        removeFromLibrary(notebook: nil, ids: [id])
+    }
+
+    func deleteNotebook(_ notebook: Notebook, expectedPages: Set<PageID>) {
+        removeFromLibrary(notebook: notebook, ids: expectedPages)
+    }
+
+    private func removeFromLibrary(notebook: Notebook?, ids: Set<PageID>) {
+        guard let images = services?.images else { return }
+        manageLibrary(pages: ids, removing: true) { [self] store in
+            let result = try await store.removeFromLibrary(notebookID: notebook?.id, expectedPages: ids)
+            notebooks = result.notebooks
+            if let first = notebooks.first, currentNotebook == nil { setNotebook(first.id) }
+            if let notebook {
+                if section == .notebook(notebook) { section = .days }
+                let removedBatches = Set(batches.filter { $0.notebookID == notebook.id }.map(\.id))
+                queue.removeAll { removedBatches.contains($0.batchID) }
+            }
+            forgetPages(ids)
+            dropEmptyBatches()
+            refreshLibrarySelection()
+
+            // The database has committed. A file error cannot bring back rows or hide the remaining failures.
+            let failures = await Task.detached {
+                result.unusedImages.count { name in
+                    do { try images.delete(name); return false } catch { return true }
+                }
+            }.value
+            if failures > 0 {
+                let files = failures == 1 ? "one image file" : "\(failures) image files"
+                error = "Deletion finished, but Nib couldn’t remove \(files) from the library."
+            }
+        }
+    }
+
+    private func forgetPages(_ ids: Set<PageID>) {
+        guard !ids.isEmpty else { return }
+        let wasOpen = selectedPageID.map(ids.contains) == true
         if wasOpen { closeSession() }
-        if editingPageID == id { editingPageID = nil }
-        if journalPageID == id { journalPageID = nil }
-        pages.removeAll { $0.id == id }
-        outputs[id] = nil
-        corrections.removeAll { $0.pageID == id }
-        comments.removeAll { if case let .line(p, _) = $0.anchor { p == id } else { false } }
-        boxCache[id] = nil
-        readTraces[id] = nil
-        boxQueue.removeAll { $0 == id }
-        boxesTried.remove(id)
-        boxesFailed.remove(id)
-        wordRects[id] = nil
-        markRects[id] = nil
-        marksTried[id] = nil
-        queue.removeAll { $0.id == id }
-        readingRun.remove(id)
-        dropEmptyBatches()
-        // Fixes and notes still on the undo stack would bring back rows of a page that is gone.
+        else if let session, ids.contains(session.page.id) { self.session = nil }
+        if editingPageID.map(ids.contains) == true { editingPageID = nil }
+        if reasoningPageID.map(ids.contains) == true { reasoningPageID = nil }
+        if splitPageID.map(ids.contains) == true { splitPageID = nil }
+        pages.removeAll { ids.contains($0.id) }
+        corrections.removeAll { ids.contains($0.pageID) }
+        comments.removeAll { if case let .line(p, _) = $0.anchor { ids.contains(p) } else { false } }
+        for id in ids {
+            outputs[id] = nil
+            boxCache[id] = nil
+            readTraces[id] = nil
+            wordRects[id] = nil
+            markRects[id] = nil
+            marksTried[id] = nil
+        }
+        boxQueue.removeAll(where: ids.contains)
+        boxesTried.subtract(ids)
+        boxesFailed.subtract(ids)
+        queue.removeAll { ids.contains($0.id) }
+        readingRun.subtract(ids)
+        // Undoing a fix or note must never recreate a row referencing a deleted page.
         undoManager?.removeAllActions(withTarget: self)
         undoManager?.removeAllActions(withTarget: journalUndoTarget)
-        let images = services.images, crop = page.imageFile
-        let photo = page.sourceImage.flatMap { source in pages.contains { $0.sourceImage == source } ? nil : source }
-        write { store in
-            try await store.deletePage(id: id)
-            try? images.delete(crop)
-            if let photo { try? images.delete(photo) }
-        }
-        if page.status == .reviewed { rebuildDays() } else { refreshDerived() }
         if wasOpen { select(page: reviewPages.first?.id) }
-        log.info("Removed a page")
     }
 
     /// Batches whose rows were all cleared, dismissed or removed.
@@ -1079,7 +1219,7 @@ final class AppModel {
                 return nil
             }
             // Off, another model, or the page read again, rewritten or removed meanwhile: dropped.
-            guard services.locator() != nil, boxModelSetting == setting, let now = self.page(id), pageText(now) == text else {
+            guard services.locator() != nil, boxModelSetting == setting, !removingPages.contains(id), let now = self.page(id), pageText(now) == text else {
                 marksTried[id]?.remove(line)
                 return nil
             }

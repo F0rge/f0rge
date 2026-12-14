@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Where the library lives: `journal.sqlite`, `Images/` and `Crops/` in one folder.
@@ -88,11 +89,24 @@ public struct ImageLibrary: Sendable {
         return URL(filePath: "/" + candidate.joined(separator: "/"))
     }
 
-    /// Removes the file; a missing file is not an error.
+    /// Delete one direct child only. Pin the Images directory without following a symlink.
+    /// unlinkat never recurses into a directory or follows the final link to its target.
     public func delete(_ name: String) throws {
-        do {
-            try FileManager.default.removeItem(at: try url(for: name))
-        } catch CocoaError.fileNoSuchFile {}
+        let prefix = "Images/"
+        let file = String(name.dropFirst(prefix.count))
+        guard name.hasPrefix(prefix), !file.isEmpty, file != ".", file != "..",
+              !file.utf8.contains(0), !file.utf8.contains(UInt8(ascii: "/")) else {
+            throw CocoaError(.fileReadInvalidFileName)
+        }
+        let directory = open(location.images.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else {
+            if errno == ENOENT { return }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { close(directory) }
+        if unlinkat(directory, file, 0) != 0, errno != ENOENT {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
     }
 }
 

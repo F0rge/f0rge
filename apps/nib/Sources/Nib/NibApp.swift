@@ -24,7 +24,9 @@ struct NibApp: App {
             ImportFromDevicesCommands()
             CommandGroup(replacing: .newItem) {
                 Button("Add Pages…") { model.addPages(choosing: true) }
-                    .keyboardShortcut("o")
+                    .keyboardShortcut("o").disabled(model.managingLibrary)
+                Button("New Notebook…") { model.libraryPrompts.nameNotebook() }
+                    .keyboardShortcut("n").disabled(!model.load.isReady || model.managingLibrary)
             }
             CommandGroup(after: .sidebar) {
                 PaneMenuItems(model: model)
@@ -34,8 +36,25 @@ struct NibApp: App {
                         .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
                 }
             }
+            CommandMenu("Library") {
+                Group {
+                    Menu("Open Notebook") {
+                        ForEach(model.notebooks) { notebook in
+                            Button(notebook.name) { model.section = .notebook(notebook) }
+                        }
+                    }
+                    if let notebook = model.section.notebook {
+                        NotebookActions(model: model, notebook: notebook)
+                    }
+                    if let page = model.activeLibraryPage {
+                        Divider()
+                        PageActions(model: model, page: page)
+                    }
+                }
+                .disabled(!model.load.isReady || model.managingLibrary)
+            }
             CommandMenu("Review") {
-                ReviewMenuItems(model: model, includeAll: false)
+                ReviewMenuItems(model: model, includeAll: false).disabled(model.managingLibrary)
             }
         }
 
@@ -92,7 +111,7 @@ struct ReviewMenuItems: View {
         Button("Accept All") { model.acceptAll() }.keyboardShortcut(.return, modifiers: [.shift, .command])
             .disabled(session?.open.isEmpty != false)
         Divider()
-        Button(model.journalNoteDraft != nil ? "Save Note" : "Done & Next Page") {
+        Button(model.journalNoteDraft != nil || session?.commentingLine != nil ? "Save Note" : "Done & Next Page") {
             if model.showsDays { model.saveJournalNote() } else { model.done() }
         }
         .keyboardShortcut(.return, modifiers: .command).disabled(!reviewing && model.journalNoteDraft == nil)

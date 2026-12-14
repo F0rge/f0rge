@@ -138,7 +138,7 @@ final class ReviewSession {
         var settled: ReviewDoubt?
     }
 
-    let page: PageRecord
+    var page: PageRecord
     let parsed: ParsedPage
     let fixes: [GlossaryFix]
     private(set) var doubts: [ReviewDoubt]
@@ -160,6 +160,7 @@ final class ReviewSession {
     /// The line being edited inline (double-click a word).
     var editingLine: Int?
     var commentingLine: Int?
+    var editingComment: Comment?
     var commentDraft = ""
     /// A word nobody flagged, opened from the transcript (click any word), or a gap to insert one; its word box uses
     /// `draft`. Never open together with `selected`.
