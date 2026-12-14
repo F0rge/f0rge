@@ -200,8 +200,10 @@ final class AppModel {
 
     func start() async {
         guard services == nil else { return }
-        Task.detached(priority: .utility) { CLIRunner.removeStaleScratchDirectories() }
         await reload()
+        if services?.usesLiveAccounts == true {
+            Task.detached(priority: .utility) { CLIRunner.removeStaleScratchDirectories() }
+        }
     }
 
     func reload() async {

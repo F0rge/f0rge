@@ -40,6 +40,8 @@ struct ImportView: View {
                         .help("Continuity Camera")
                 }
 
+                ReaderDestinations()
+
                 VStack(spacing: 6) {
                     Image(systemName: "camera").font(.system(size: 24, weight: .light)).accessibilityHidden(true)
                     Text("Drop photos or folders here")

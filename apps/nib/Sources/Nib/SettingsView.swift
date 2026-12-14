@@ -2,7 +2,7 @@ import AppKit
 import NibCore
 import SwiftUI
 
-/// Settings: label-left, control-right rows with no descriptions, in Readers, Journal and Storage tabs.
+/// Settings: label-left, control-right rows in Readers, Journal and Storage tabs.
 /// The main window shows the model's signifier sheet (Name It from Review lands there); the Settings
 /// window keeps its own, so one sheet never opens in both.
 struct SettingsView: View {
@@ -68,6 +68,60 @@ struct Row<Trailing: View>: View {
     }
 }
 
+/// A preview of the next read, including the account state and model choices that can change its destination.
+struct ReaderDestinations: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(ReaderSettings.main) private var main = Provider.claude
+    @AppStorage(ReaderSettings.second) private var second = ReaderSettings.none
+    @AppStorage(ReaderSettings.allowFallback) private var allowFallback = false
+    @AppStorage(ReaderSettings.claudeMode) private var claudeMode = "subscription"
+    @AppStorage(ReaderSettings.openRouterModel(.main)) private var mainRouter = ""
+    @AppStorage(ReaderSettings.openRouterModel(.second)) private var secondRouter = ""
+    var inSettings = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if model.services?.usesLiveAccounts == false {
+                Text("Demo pages stay on this Mac.")
+            } else {
+                Text(summary)
+            }
+            if inSettings || (allowFallback && hasCloudReader) {
+                Text("With fallback on, Nib can send the page and examples to OpenAI, Anthropic or OpenRouter if a cloud reader is unavailable. Ollama never switches to a cloud reader.")
+            }
+        }
+        .font(Primer.small).foregroundStyle(Primer.fgMuted)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var hasCloudReader: Bool {
+        main != .ollama || Provider(rawValue: second).map { $0 != .ollama } == true
+    }
+
+    private var summary: String {
+        let second = Provider(rawValue: second)
+        guard let pick = ReaderSettings.pick(main: main, second: second, allowFallback: allowFallback,
+                                             openRouterConfigured: !mainRouter.isEmpty || !secondRouter.isEmpty, available: model.isAvailable)
+        else { return "Reading will wait for \(name(main)). Check its account and model in Settings › Readers." }
+        let readers = [pick.main, pick.second].compactMap { $0 }
+        let names = readers.map(name).joined(separator: " and ")
+        let unknown = readers.contains { model.accounts[model.account($0)] == nil }
+        var text = unknown ? "Nib will try \(names) for the page and any examples. Availability is unknown."
+                           : "When reading, Nib sends the page and any examples to \(names)."
+        if let second, !readers.contains(second) { text += " \(name(second)) is unavailable." }
+        return text
+    }
+
+    private func name(_ provider: Provider) -> String {
+        switch provider {
+        case .claude: claudeMode == "apiKey" ? "Claude API (Anthropic)" : "Claude (Anthropic)"
+        case .codex: "Codex (OpenAI)"
+        case .ollama: "Ollama on this Mac"
+        case .openRouter: "OpenRouter"
+        }
+    }
+}
+
 struct ReadersTab: View {
     @Environment(AppModel.self) private var model
     @AppStorage(ReaderSettings.main) private var mainReader = Provider.claude.rawValue
@@ -75,6 +129,7 @@ struct ReadersTab: View {
     @AppStorage(ReaderSettings.claudeMode) private var claudeMode = "subscription"
     @AppStorage(ReaderSettings.claudeModel) private var claudeModel = AnthropicAPIReader.defaultModel
     @AppStorage(ReaderSettings.claudeFallback) private var claudeFallback = false
+    @AppStorage(ReaderSettings.allowFallback) private var allowFallback = false
     @AppStorage("readOnImport") private var readOnImport = true
     @AppStorage("useGlossary") private var useGlossary = true
     @AppStorage("examplePages") private var examplePages = 3
@@ -130,6 +185,10 @@ struct ReadersTab: View {
                 modelRow(.main, provider: mainReader)
                 Row(label: "Second reader") { picker($secondReader, none: true) }
                 modelRow(.second, provider: secondReader)
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle("Allow fallback to other readers", isOn: $allowFallback).toggleStyle(PrimerSwitchStyle())
+                    ReaderDestinations(inSettings: true)
+                }
                 OllamaModelRow(label: "Word boxes", key: ReaderSettings.boxModel, default: WordLocator.defaultModel, models: model.ollamaModels,
                                running: model.accounts[.ollama]?.isReady == true, off: true)
                     .onChange(of: boxModel) { model.boxSettingChanged() }
@@ -137,7 +196,7 @@ struct ReadersTab: View {
                     Row(label: "Claude model") {
                         TextField("", text: $claudeModel).primerField().frame(width: 200).accessibilityLabel("Claude model")
                     }
-                    Toggle("Server-side fallback", isOn: $claudeFallback).toggleStyle(PrimerSwitchStyle())
+                    Toggle("Allow Anthropic to try another Claude model", isOn: $claudeFallback).toggleStyle(PrimerSwitchStyle())
                 }
                 Toggle("Read on import", isOn: $readOnImport).toggleStyle(PrimerSwitchStyle())
                 Toggle("Use glossary", isOn: $useGlossary).toggleStyle(PrimerSwitchStyle())
@@ -154,6 +213,7 @@ struct ReadersTab: View {
                 }
             }
         }
+        .disabled(model.services?.usesLiveAccounts != true)
         .task { await model.refreshAccounts() }
         .sheet(item: $keyFor) { account in
             VStack(alignment: .leading, spacing: 14) {

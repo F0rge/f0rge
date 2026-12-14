@@ -29,15 +29,18 @@ public struct ReaderFailure: Error, Sendable, Equatable, LocalizedError {
     public var errorDescription: String? { message }
 }
 
-/// Readers are interchangeable: the chosen main reader when it is available, otherwise the first available fallback,
-/// then the chosen second reader (so a local model is used only when chosen). The second reader, when on, follows the
-/// same order and is never the provider actually used as main. A role whose chosen reader is local (Ollama) never falls
-/// back to a cloud reader: it waits for a local one, so pages do not leave the Mac because Ollama is down.
+/// By default a missing main reader waits, and an unavailable second reader is skipped. Only explicit opt-in
+/// permits switching providers or promoting a second reader (the main reader receives more journal context).
+/// Even then, a local reader can only fall back to another chosen local reader.
 public enum ReaderPick {
-    /// nil when no reader is available.
-    public static func choose<P: Equatable>(main: P, second: P?, fallbacks: [P], available: (P) -> Bool,
-                                            isLocal: (P) -> Bool) -> (main: P, second: P?)? {
-        func order(_ chosen: P, _ rest: [P]) -> [P] { isLocal(chosen) ? ([chosen] + rest).filter(isLocal) : [chosen] + rest }
+    public static func choose<P: Equatable>(main: P, second: P?, fallbacks: [P], allowFallback: Bool = false,
+                                            available: (P) -> Bool, isLocal: (P) -> Bool) -> (main: P, second: P?)? {
+        func order(_ chosen: P, _ rest: [P]) -> [P] {
+            guard allowFallback else { return [chosen] }
+            return isLocal(chosen) ? ([chosen] + rest).filter(isLocal) : [chosen] + rest
+        }
+        // Choosing the same provider twice is not a reason to send a copy elsewhere.
+        let second = second == main ? nil : second
         guard let used = order(main, fallbacks + [second].compactMap { $0 }).first(where: available) else { return nil }
         let other = second.flatMap { order($0, fallbacks + [main]).first { $0 != used && available($0) } }
         return (used, other)

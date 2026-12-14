@@ -727,6 +727,7 @@ extension AppModel {
 
     /// Settings › Readers › Claude › Subscription: the CLI opens the browser; status is probed again after.
     func signInClaude() {
+        guard services?.usesLiveAccounts == true else { return }
         UserDefaults.standard.set("subscription", forKey: ReaderSettings.claudeMode)
         guard accounts[.claudeSubscription]?.isReady != true, accounts[.claudeSubscription] != .waitingForBrowser else { return }
         accounts[.claudeSubscription] = .waitingForBrowser
@@ -738,6 +739,7 @@ extension AppModel {
 
     /// Keys go to the Keychain only; the app never shows a stored key.
     func saveKey(_ key: String, for account: Account) {
+        guard services?.usesLiveAccounts == true else { return }
         do {
             try Keychain().save(key, account: account == .openRouter ? Keychain.openRouter : Keychain.anthropic)
             if account == .claudeKey { UserDefaults.standard.set("apiKey", forKey: ReaderSettings.claudeMode) }
@@ -748,6 +750,7 @@ extension AppModel {
     }
 
     func removeKey(for account: Account) {
+        guard services?.usesLiveAccounts == true else { return }
         do {
             try Keychain().delete(account: account == .openRouter ? Keychain.openRouter : Keychain.anthropic)
             accounts[account] = .noKey
