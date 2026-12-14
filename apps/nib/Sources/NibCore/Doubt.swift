@@ -70,14 +70,20 @@ public struct ReviewItem: Sendable, Hashable {
 extension DoubtFlag {
     /// One item per span, for display. Word flags merge when their spans overlap (the item covers both),
     /// insertions when they sit at the same position, mark flags per line. Missing lines never merge.
-    /// A reader's alternative wins over a glossary term.
-    // ponytail: a merged reader alternative covers only its own flag's span, not the union.
-    public static func merged(_ flags: [DoubtFlag]) -> [ReviewItem] {
-        var items: [ReviewItem] = []
+    /// A reader's alternative wins over a glossary term. Supply the main page to fill in shared words
+    /// when a flag covers only part of the highlight.
+    public static func merged(_ flags: [DoubtFlag], in page: ParsedPage? = nil) -> [ReviewItem] {
+        var groups: [(line: Int, tokens: Range<Int>, kind: ReviewItem.Kind, flags: [DoubtFlag])] = []
         for flag in flags.sorted(by: Doubt.order) {
             let kind = flag.kind
-            let match = kind == .insertLine ? nil : items.lastIndex { item in
-                guard item.line == flag.line, item.kind == kind else { return false }
+            let match = kind == .insertLine ? nil : groups.lastIndex { item in
+                guard item.line == flag.line else { return false }
+                // LineMerge hides an insertion strictly inside a phrase. Include it in that phrase's
+                // alternative, leaving insertions at either edge independently reviewable.
+                if kind == .insertWords, item.kind == .words {
+                    return item.tokens.lowerBound < flag.tokens.lowerBound && flag.tokens.lowerBound < item.tokens.upperBound
+                }
+                guard item.kind == kind else { return false }
                 switch kind {
                 case .words: return item.tokens.overlaps(flag.tokens) || item.tokens == flag.tokens
                 case .insertWords: return item.tokens.lowerBound == flag.tokens.lowerBound
@@ -85,14 +91,34 @@ extension DoubtFlag {
                 }
             }
             guard let i = match else {
-                items.append(ReviewItem(line: flag.line, tokens: flag.tokens, kind: kind, reasons: [flag.reason], alternative: flag.alternative.text))
+                groups.append((flag.line, flag.tokens, kind, [flag]))
                 continue
             }
-            items[i].tokens = min(items[i].tokens.lowerBound, flag.tokens.lowerBound)..<max(items[i].tokens.upperBound, flag.tokens.upperBound)
-            items[i].reasons.append(flag.reason)
-            if let alt = flag.alternative.text, items[i].alternative == nil || flag.alternative.fromReader { items[i].alternative = alt }
+            let span = groups[i].tokens
+            groups[i].tokens = span.lowerBound..<max(span.upperBound, flag.tokens.upperBound)
+            groups[i].flags.append(flag)
         }
-        return items
+        return groups.map { group in
+            ReviewItem(line: group.line, tokens: group.tokens, kind: group.kind, reasons: group.flags.map(\.reason),
+                       alternative: replacement(for: group.flags, covering: group.tokens, in: page))
+        }
+    }
+
+    /// Choosing the other reading replaces the whole highlight. Apply its changes to that slice of the
+    /// main text so every agreed word stays in place. Without the text, never offer a partial replacement.
+    private static func replacement(for flags: [DoubtFlag], covering span: Range<Int>, in page: ParsedPage?) -> String? {
+        let reader = flags.filter { $0.alternative.fromReader }
+        let changes = reader.isEmpty ? flags.filter { $0.alternative.text != nil } : reader
+        guard let first = changes.first else { return nil }
+        if first.tokens == span { return first.alternative.text }
+        guard let page, page.lines.indices.contains(first.line) else { return nil }
+        let tokens = page.lines[first.line].tokens
+        guard span.clamped(to: tokens.indices) == span else { return nil }
+        let edits = changes.map { change in
+            let start = change.tokens.lowerBound - span.lowerBound
+            return LineSpan(tokens: start..<start + change.tokens.count, text: change.alternative.text ?? "", layer: .settled)
+        }
+        return LineMerge.text(tokens: tokens[span].map(\.text), spans: edits)
     }
 
     var kind: ReviewItem.Kind {
@@ -121,7 +147,7 @@ public struct PageReview: Sendable, Hashable {
     public var flags: [DoubtFlag]
 
     /// `flags` merged to one item per span, for display.
-    public var items: [ReviewItem] { DoubtFlag.merged(flags) }
+    public var items: [ReviewItem] { DoubtFlag.merged(flags, in: page) }
 }
 
 public enum Doubt {

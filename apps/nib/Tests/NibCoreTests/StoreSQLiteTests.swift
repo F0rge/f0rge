@@ -213,15 +213,74 @@ import Testing
             }
 
             let store = try SQLiteStore(url: url)
-            #expect(store.appliedMigrations == 1)
-            #expect(Schema.latestVersion == 5)
+            #expect(store.appliedMigrations == Schema.latestVersion - 4)
             let copy = try Database(url: SQLiteStore.backupURL(for: url))
-            #expect(SQLiteStore.backupURL(for: url).lastPathComponent == "journal.sqlite.before-v5")
+            #expect(SQLiteStore.backupURL(for: url).lastPathComponent == "journal.sqlite.before-v\(Schema.latestVersion)")
             #expect(try copy.query("PRAGMA user_version") { $0.int(0) } == [4], "backed up before the new resolutions can be written")
             #expect(try await store.corrections().map(\.id) == [correction], "nothing else changes")
-            // New resolutions are only ever written to a version-5 library, which a version-4 build refuses as newer.
+            // New resolutions are only ever written to a version-5 or later library, which a version-4 build refuses as newer.
             try await store.save(CorrectionRecord(pageID: page, line: 1, tokens: 0..<1, mainReading: "lark", final: "[?]", resolution: .unreadable))
-            #expect(try Database(url: url).query("PRAGMA user_version") { $0.int(0) } == [5])
+            #expect(try Database(url: url).query("PRAGMA user_version") { $0.int(0) } == [Schema.latestVersion])
+        }
+    }
+
+    @Test func version5AssignsEachDayNoteOnceByReviewedHeading() async throws {
+        try await withTempDir { dir in
+            let url = dir.appending(path: "journal.sqlite")
+            let older = UUID(), newer = UUID(), page = UUID()
+            let ids = (0..<4).map { _ in UUID() }
+            do {
+                let v5 = try Database(url: url)
+                for migration in Schema.migrations.prefix(5) { try v5.execute(migration) }
+                try v5.execute("""
+                    PRAGMA user_version = 5;
+                    INSERT INTO profile VALUES (1, 'YYYY-MM-DD', '[]', '[]');
+                    """)
+                try v5.run("INSERT INTO notebooks VALUES (?, 'Travel', 1), (?, 'Pocket', 2)", [older, newer])
+                // Same date in two notebooks, with the newer notebook first in page order. Leave the days cache empty.
+                try v5.run("""
+                    INSERT INTO pages (id, sort_order, image_file, type, status, transcript, imported_at, notebook_id) VALUES
+                    (?, 1, 'Images/a.jpg', 'daily', 'reviewed', ?, 0, ?),
+                    (?, 2, 'Images/b.jpg', 'daily', 'reviewed', '2026-11-02', 0, ?),
+                    (?, 3, 'Images/c.jpg', 'daily', 'toReview', '2026-11-01', 0, ?)
+                    """, [page, "2026-11-01\n- Walk\n2026-11-02", newer, UUID(), older, UUID(), Notebook.defaultID])
+                for day in 1...3 {
+                    try v5.run("""
+                        INSERT INTO comments (id, day_year, day_month, day_day, text, created_at)
+                        VALUES (?, 2026, 11, ?, 'Note', 123)
+                        """, [ids[day - 1], day])
+                }
+                try v5.run("INSERT INTO comments (id, page_id, line, text, created_at) VALUES (?, ?, 1, 'Line', 123)", [ids[3], page])
+            }
+            let store = try SQLiteStore(url: url)
+            #expect(store.appliedMigrations == Schema.latestVersion - 5)
+            let backup = try Database(url: SQLiteStore.backupURL(for: url))
+            #expect(try Schema.version(backup) == 5)
+            #expect(try backup.query("SELECT id FROM comments ORDER BY rowid") { try $0.uuid(0) } == ids)
+            let at = Date(timeIntervalSinceReferenceDate: 123)
+            var expected = [newer, older, Notebook.defaultID].enumerated().map { index, owner in
+                let date = JournalDate(year: 2026, month: 11, day: index + 1)
+                return Comment(id: ids[index], anchor: .day(date, notebookID: owner), text: "Note", createdAt: at)
+            }
+            expected.append(Comment(id: ids[3], anchor: .line(page: page, line: 1), text: "Line", createdAt: at))
+            #expect(try await store.comments() == expected)
+            #expect(try await SQLiteStore(url: url).comments() == expected)
+        }
+    }
+
+    @Test func version5MayHaveDeletedTheOriginalNotebook() async throws {
+        try await withTempDir { dir in
+            let url = dir.appending(path: "journal.sqlite")
+            let owner = UUID(), id = UUID()
+            do {
+                let v5 = try Database(url: url)
+                for migration in Schema.migrations.prefix(5) { try v5.execute(migration) }
+                try v5.execute("PRAGMA user_version = 5; DELETE FROM notebooks;")
+                try v5.run("INSERT INTO notebooks VALUES (?, 'Travel', 1)", [owner])
+                try v5.run("INSERT INTO comments (id, day_year, day_month, day_day, text, created_at) VALUES (?, 2026, 11, 3, 'Note', 123)", [id])
+            }
+            let store = try SQLiteStore(url: url)
+            #expect(try await store.comments().first?.anchor == .day(JournalDate(year: 2026, month: 11, day: 3), notebookID: owner))
         }
     }
 

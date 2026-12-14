@@ -89,6 +89,30 @@ import Testing
         ])
     }
 
+    @Test func otherReadingPreservesSharedWordsInAGlossaryHighlight() throws {
+        let glossary = Glossary([GlossaryEntry(term: "Blue Hall", kind: .project, misreads: ["Blue Hill"])])
+        let review = Doubt.review(main: page("- Visit Blue Hill today"), second: page("- Visit Blue Mill today"), glossary: glossary)
+        let item = try #require(review.items.first)
+        #expect(item.tokens == 1..<3)
+        #expect(item.alternative == "Blue Mill")
+    }
+
+    @Test func otherReadingAppliesEveryChangeInsideTheHighlight() {
+        let glossary = Glossary([GlossaryEntry(term: "Hilltop", kind: .project, misreads: ["Old Blue Hill Road"])])
+        let review = Doubt.review(main: page("- Visit Old Blue Hill Road today"),
+                                  second: page("- Visit Blue North Hill Lane today"), glossary: glossary)
+        #expect(review.items.map(\.tokens) == [1..<5])
+        #expect(review.items.map(\.alternative) == ["Blue North Hill Lane"])
+    }
+
+    @Test func insertionsAtTheEdgesOfAHighlightStayIndependent() {
+        let glossary = Glossary([GlossaryEntry(term: "Blue Hall", kind: .project, misreads: ["Blue Hill"])])
+        let review = Doubt.review(main: page("- Visit Blue Hill today"),
+                                  second: page("- Visit the Blue Hill station today"), glossary: glossary)
+        #expect(review.items.map(\.kind) == [.insertWords, .words, .insertWords])
+        #expect(review.items.map(\.alternative) == ["the", "Blue Hall", "station"])
+    }
+
     @Test func overlappingWordFlagsMergeButMissingLinesStayApart() {
         let items = DoubtFlag.merged([
             DoubtFlag(line: 2, tokens: 3..<4, reason: .unclear),
@@ -100,6 +124,6 @@ import Testing
         #expect(items.map(\.kind) == [.insertLine, .insertLine, .words])
         #expect(items[2].tokens == 2..<4)
         #expect(items[2].reasons.count == 3)
-        #expect(items[2].alternative == "Bay")
+        #expect(items[2].alternative == nil, "Without the page, a partial replacement would lose a word")
     }
 }

@@ -18,7 +18,7 @@ import Testing
                 try await store.save(ReaderOutput(pageID: page.id, role: .main, readerName: "A", text: "Test"))
                 try await store.save(CorrectionRecord(pageID: page.id, line: 0, tokens: 0..<1, mainReading: "a", final: "b", resolution: .typed))
             }
-            let day = Comment(anchor: .day(JournalDate(year: 2026, month: 11, day: 2)), text: "Windy")
+            let day = Comment(anchor: .day(JournalDate(year: 2026, month: 11, day: 2), notebookID: Notebook.defaultID), text: "Windy")
             try await store.save(day)
             try await store.replaceDays(JournalDocument.days(from: [left, waiting, right], profile: .default))
 

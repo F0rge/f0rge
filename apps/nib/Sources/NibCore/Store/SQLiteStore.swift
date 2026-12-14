@@ -43,12 +43,14 @@ public actor SQLiteStore: PageStore {
 
     // MARK: Pages
 
-    public func pages() throws -> [PageRecord] {
+    public func pages() throws -> [PageRecord] { try pages(matching: nil) }
+
+    private func pages(matching id: PageID?) throws -> [PageRecord] {
         try db.query("""
             SELECT id, sort_order, image_file, type, status, transcript, imported_at, notebook_id,
                    source_image, quarter_turns, split_fraction, side
-            FROM pages ORDER BY sort_order, rowid
-            """) { r in
+            FROM pages \(id == nil ? "" : "WHERE id = ?") ORDER BY sort_order, rowid
+            """, id.map { [$0] } ?? []) { r in
             PageRecord(id: try r.uuid(0), notebookID: try r.uuid(7), order: r.int(1), imageFile: r.text(2), type: try Self.decode(PageType.self, r.text(3)),
                        status: try Self.decode(PageStatus.self, r.text(4)), transcript: r.optionalText(5), importedAt: r.date(6),
                        sourceImage: r.optionalText(8), quarterTurns: r.int(9), splitFraction: r.isNull(10) ? nil : r.double(10), side: r.optionalInt(11))
@@ -109,6 +111,34 @@ public actor SQLiteStore: PageStore {
     }
 
     // MARK: Reader outputs
+
+    public func replaceReadings(_ readings: [PageReading]) throws {
+        try db.transaction {
+            for reading in readings {
+                let id = reading.page.id
+                try reading.validate(against: pages(matching: id).first)
+                try save(reading.page)
+                try deleteReaderOutputs(for: id)
+                try db.run("DELETE FROM corrections WHERE page_id = ?", [id])
+                try db.run("DELETE FROM line_edits WHERE page_id = ?", [id])
+                for output in reading.outputs { try save(output) }
+                for correction in reading.corrections { try save(correction) }
+                for edit in reading.edits { try save(edit) }
+                try writeWordBoxes(reading.words, for: id)
+                try writeLineBoxes(reading.lines, for: id)
+            }
+        }
+    }
+
+    public func finishReading(_ id: PageID, keepingSecond: Bool) throws {
+        try db.transaction {
+            guard try readerOutputs(for: id).contains(where: { $0.role == .main }) else { throw ReaderFailure("No saved reading.") }
+            if !keepingSecond {
+                try db.run("DELETE FROM reader_outputs WHERE page_id = ? AND role = ?", [id, ReaderRole.second.rawValue])
+            }
+            try db.run("UPDATE pages SET status = ? WHERE id = ?", [PageStatus.toReview.rawValue, id])
+        }
+    }
 
     public func readerOutputs(for page: PageID) throws -> [ReaderOutput] {
         try db.query("SELECT page_id, role, reader_name, text, created_at FROM reader_outputs WHERE page_id = ? ORDER BY rowid", [page]) { r in
@@ -179,12 +209,14 @@ public actor SQLiteStore: PageStore {
     // MARK: Word boxes
 
     public func saveWordBoxes(_ boxes: [WordBox], for page: PageID) throws {
-        try db.transaction {
-            try db.run("DELETE FROM word_boxes WHERE page_id = ?", [page])
-            for (i, b) in boxes.enumerated() {
-                try db.run("INSERT INTO word_boxes (page_id, position, text, line, x, y, width, height) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                           [page, i, b.text, b.line, b.rect.x, b.rect.y, b.rect.width, b.rect.height])
-            }
+        try db.transaction { try writeWordBoxes(boxes, for: page) }
+    }
+
+    private func writeWordBoxes(_ boxes: [WordBox], for page: PageID) throws {
+        try db.run("DELETE FROM word_boxes WHERE page_id = ?", [page])
+        for (i, b) in boxes.enumerated() {
+            try db.run("INSERT INTO word_boxes (page_id, position, text, line, x, y, width, height) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                       [page, i, b.text, b.line, b.rect.x, b.rect.y, b.rect.width, b.rect.height])
         }
     }
 
@@ -195,12 +227,14 @@ public actor SQLiteStore: PageStore {
     }
 
     public func saveLineBoxes(_ boxes: [Int: NormalizedRect], for page: PageID) throws {
-        try db.transaction {
-            try db.run("DELETE FROM line_boxes WHERE page_id = ?", [page])
-            for (line, r) in boxes {
-                try db.run("INSERT INTO line_boxes (page_id, line, x, y, width, height) VALUES (?, ?, ?, ?, ?, ?)",
-                           [page, line, r.x, r.y, r.width, r.height])
-            }
+        try db.transaction { try writeLineBoxes(boxes, for: page) }
+    }
+
+    private func writeLineBoxes(_ boxes: [Int: NormalizedRect], for page: PageID) throws {
+        try db.run("DELETE FROM line_boxes WHERE page_id = ?", [page])
+        for (line, r) in boxes {
+            try db.run("INSERT INTO line_boxes (page_id, line, x, y, width, height) VALUES (?, ?, ?, ?, ?, ?)",
+                       [page, line, r.x, r.y, r.width, r.height])
         }
     }
 
@@ -214,23 +248,28 @@ public actor SQLiteStore: PageStore {
     // MARK: Comments
 
     public func comments() throws -> [Comment] {
-        try db.query("SELECT id, page_id, line, day_year, day_month, day_day, text, created_at FROM comments ORDER BY rowid") { r in
+        try db.query("SELECT id, page_id, line, day_year, day_month, day_day, text, created_at, notebook_id FROM comments ORDER BY rowid") { r in
             let anchor: Comment.Anchor = r.isNull(1)
-                ? .day(JournalDate(year: r.int(3), month: r.int(4), day: r.int(5)))
+                ? .day(JournalDate(year: r.int(3), month: r.int(4), day: r.int(5)), notebookID: try r.uuid(8))
                 : .line(page: try r.uuid(1), line: r.int(2))
             return Comment(id: try r.uuid(0), anchor: anchor, text: r.text(6), createdAt: r.date(7))
         }
     }
 
     public func save(_ comment: Comment) throws {
-        var page: PageID?, line: Int?, day: JournalDate?
+        var page: PageID?, line: Int?, day: JournalDate?, notebookID: UUID?
         switch comment.anchor {
         case let .line(p, l): (page, line) = (p, l)
-        case let .day(d): day = d
+        case let .day(d, id):
+            // A retained note of a deleted notebook must never be reassigned to another notebook.
+            guard try db.query("SELECT 1 FROM notebooks WHERE id = ?", [id], { $0.int(0) }).first != nil else {
+                throw SQLiteError.foreignKey
+            }
+            (day, notebookID) = (d, id)
         }
         try upsert("comments", key: ["id"], [
             "id": comment.id, "page_id": page, "line": line, "day_year": day?.year, "day_month": day?.month, "day_day": day?.day,
-            "text": comment.text, "created_at": comment.createdAt,
+            "notebook_id": notebookID, "text": comment.text, "created_at": comment.createdAt,
         ])
     }
 
@@ -289,7 +328,9 @@ public actor SQLiteStore: PageStore {
     // MARK: Profile
 
     /// `JournalProfile.default` until a profile is saved.
-    public func profile() throws -> JournalProfile {
+    public func profile() throws -> JournalProfile { try Self.readProfile(db) }
+
+    static func readProfile(_ db: Database) throws -> JournalProfile {
         try db.query("SELECT date_format, signifiers, page_types FROM profile WHERE id = 1") { r in
             JournalProfile(signifiers: try Self.fromJSON([Signifier].self, r.text(1)), dateFormat: try Self.decode(DateFormat.self, r.text(0)),
                            pageTypes: try Self.fromJSON([PageType].self, r.text(2)))

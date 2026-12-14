@@ -138,11 +138,15 @@ public enum LineMerge {
         public var main: String
         public var second: String?
 
-        public init(line: Int, tokens: Range<Int>, main: String, second: String?) {
+        /// Older versions offered just the final disagreement inside a merged phrase.
+        public var previousSecond: String?
+
+        public init(line: Int, tokens: Range<Int>, main: String, second: String?, previousSecond: String? = nil) {
             self.line = line
             self.tokens = tokens
             self.main = main
             self.second = second
+            self.previousSecond = previousSecond
         }
     }
 
@@ -170,7 +174,10 @@ public enum LineMerge {
         for c in corrections where c.resolution != .glossaryFix {
             if c.resolution != .typedUnflagged, let i = doubts.indices.first(where: { i in
                 let d = doubts[i]
-                return d.line == c.line && d.tokens == c.tokens && d.main == c.mainReading && d.second == c.secondReading && out.settled[i] == nil
+                // Keep a manual answer across phrase expansion, never auto-accept the old partial suggestion.
+                let manual = c.resolution == .typed && d.previousSecond != nil && d.previousSecond == c.secondReading
+                return d.line == c.line && d.tokens == c.tokens && d.main == c.mainReading
+                    && (d.second == c.secondReading || manual) && out.settled[i] == nil
             }) {
                 out.settled[i] = c
             } else if c.resolution == .typed, c.tokens == 0..<0, c.secondReading == nil, unflaggedMarks[c.line] == c.mainReading {

@@ -11,6 +11,8 @@ struct AppServices: Sendable {
     /// The readers for the current settings and the providers available now; nil when none is. Called for every
     /// page, so a settings change applies to the next read.
     var readers: @Sendable (_ available: (Provider) -> Bool) -> Readers?
+    /// Only the live composition may probe account CLIs, Ollama or the Keychain.
+    var usesLiveAccounts = false
     /// Photos to push through Import on launch: `-NibImport <file or folder>`, or the demo's own.
     var launchImports: [URL] = []
     /// Delete launch imports once copied (the demo's generated photos).
@@ -36,7 +38,7 @@ struct AppServices: Sendable {
         }
         let imports = UserDefaults.standard.string(forKey: "NibImport").map { [URL(filePath: ($0 as NSString).expandingTildeInPath)] } ?? []
         return AppServices(store: try SQLiteStore(url: location.database), location: location, locator: { ReaderSettings.locator() },
-                           readers: { ReaderSettings.readers(available: $0) }, launchImports: imports)
+                           readers: { ReaderSettings.readers(available: $0) }, usesLiveAccounts: true, launchImports: imports)
     }
 }
 
@@ -73,6 +75,8 @@ enum ReaderSettings {
     static let claudeEffort = "reader.claudeEffort"
     static let claudeModels = ["opus", "sonnet", "fable"]
     static let claudeFallback = "reader.claudeFallback"
+    /// Separate consent to send pages to a different provider if a cloud reader is unavailable.
+    static let allowFallback = "reader.allowFallback"
     static let none = "none"
     static let defaultOllamaModel = "gemma4:31b-it-qat"
     /// The Ollama grounding model for word boxes, or `none` (Off).
@@ -90,20 +94,10 @@ enum ReaderSettings {
 
     static var usesClaudeKey: Bool { UserDefaults.standard.string(forKey: claudeMode) == "apiKey" }
 
-    /// Main defaults to Claude; the second reader defaults to `none` (Off), since a local model can fill a Mac's memory.
-    static func provider(_ role: ReaderRole) -> Provider? {
-        let raw = UserDefaults.standard.string(forKey: role == .main ? main : second)
-        switch role {
-        case .main: return raw.flatMap(Provider.init) ?? .claude
-        case .second: return raw.flatMap(Provider.init)
-        }
-    }
-
-    static func reader(_ provider: Provider, role: ReaderRole) -> any Reader {
-        let d = UserDefaults.standard
+    private static func reader(_ provider: Provider, role: ReaderRole, defaults d: UserDefaults) -> any Reader {
         switch provider {
         case .claude:
-            guard usesClaudeKey else {
+            guard d.string(forKey: claudeMode) == "apiKey" else {
                 return ClaudeCLIReader(model: d.string(forKey: claudeCLIModel) ?? ClaudeCLIReader.defaultModel,
                                        effort: d.string(forKey: claudeEffort) ?? ClaudeCLIReader.defaultEffort)
             }
@@ -111,8 +105,8 @@ enum ReaderSettings {
                                       serverSideFallback: d.bool(forKey: claudeFallback))
         case .codex: return CodexCLIReader()
         // A fallback reader takes the model set for the other role when its own role has none.
-        case .ollama: return OllamaReader(model: model(ollamaModel, role) ?? defaultOllamaModel)
-        case .openRouter: return OpenRouterReader(model: model(openRouterModel, role) ?? "")
+        case .ollama: return OllamaReader(model: model(ollamaModel, role, defaults: d) ?? defaultOllamaModel)
+        case .openRouter: return OpenRouterReader(model: model(openRouterModel, role, defaults: d) ?? "")
         }
     }
 
@@ -121,17 +115,23 @@ enum ReaderSettings {
         ["low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra high", "max": "Max"][effort] ?? effort.capitalized
     }
 
-    private static func model(_ key: (ReaderRole) -> String, _ role: ReaderRole) -> String? {
-        [role, role == .main ? .second : .main].compactMap { UserDefaults.standard.string(forKey: key($0)) }.first { !$0.isEmpty }
+    private static func model(_ key: (ReaderRole) -> String, _ role: ReaderRole, defaults: UserDefaults) -> String? {
+        [role, role == .main ? .second : .main].compactMap { defaults.string(forKey: key($0)) }.first { !$0.isEmpty }
     }
 
-    /// See `ReaderPick`: unavailable chosen readers fall back to signed-in Codex, Claude, then OpenRouter (key and model set).
-    static func readers(available: (Provider) -> Bool) -> Readers? {
-        guard let pick = ReaderPick.choose(main: provider(.main)!, second: provider(.second), fallbacks: [.codex, .claude, .openRouter],
-                                           available: { available($0) && ($0 != .openRouter || model(openRouterModel, .main) != nil) },
-                                           isLocal: { $0 == .ollama })
+    /// Settings and Import show the same choices as the reading queue. An OpenRouter key alone is insufficient.
+    static func pick(main: Provider, second: Provider?, allowFallback: Bool, openRouterConfigured: Bool,
+                     available: (Provider) -> Bool) -> (main: Provider, second: Provider?)? {
+        ReaderPick.choose(main: main, second: second, fallbacks: [.codex, .claude, .openRouter], allowFallback: allowFallback,
+                          available: { available($0) && ($0 != .openRouter || openRouterConfigured) }, isLocal: { $0 == .ollama })
+    }
+
+    static func readers(defaults d: UserDefaults = .standard, available: (Provider) -> Bool) -> Readers? {
+        guard let pick = pick(main: d.string(forKey: main).flatMap(Provider.init) ?? .claude,
+                              second: d.string(forKey: second).flatMap(Provider.init), allowFallback: d.bool(forKey: allowFallback),
+                              openRouterConfigured: model(openRouterModel, .main, defaults: d) != nil, available: available)
         else { return nil }
-        return Readers(main: reader(pick.main, role: .main), second: pick.second.map { reader($0, role: .second) },
+        return Readers(main: reader(pick.main, role: .main, defaults: d), second: pick.second.map { reader($0, role: .second, defaults: d) },
                        mainProvider: pick.main, secondProvider: pick.second)
     }
 }

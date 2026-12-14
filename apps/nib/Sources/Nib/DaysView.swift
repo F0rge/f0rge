@@ -18,6 +18,18 @@ extension AppModel {
         }
     }
 
+    /// Freeflow renders every heading at once. Only the draft's own day can show its editor.
+    func headingNoteAnchors(for doc: JournalDocument, notes: [Comment]) -> [Comment.Anchor] {
+        var anchors = notes.map(\.anchor)
+        if let heading = dayAnchor(for: doc) { anchors.insert(heading, at: 0) }
+        if let anchor = journalNoteDraft?.anchor, case let .line(page, line) = anchor,
+           journalNote(anchor, belongsTo: doc), !doc.entries.contains(where: { $0.pageID == page && $0.line == line }) {
+            anchors.append(anchor)
+        }
+        var seen = Set<Comment.Anchor>()
+        return anchors.filter { seen.insert($0).inserted }
+    }
+
     /// `dayList` newest date first, ties in reverse journal order.
     // dayList is still in journal order (monthly reviews and undated pages sit where written), so the view sorts.
     // ponytail: re-sorted on each read (list, arrows, menu); cache in AppModel if days reach the thousands.
@@ -302,8 +314,8 @@ struct DayBody: View {
         let summary = DaySummary(doc, model: model)
         let notes = model.comments(for: doc)
         VStack(alignment: .leading, spacing: 0) {
-            if case let .day(date) = doc.kind {
-                JournalPassage(anchor: .day(date)) { VStack(alignment: .leading, spacing: 0) { heading(summary) } }
+            if let anchor = model.dayAnchor(for: doc) {
+                JournalPassage(anchor: anchor) { VStack(alignment: .leading, spacing: 0) { heading(summary) } }
             } else {
                 heading(summary)
             }
@@ -395,15 +407,8 @@ struct DayBody: View {
         return doc.entryIndex(page: page, line: line)
     }
 
-    /// Under the heading: the day's own notes (a day note's editor too), then notes on heading lines, and a draft whose
-    /// place is not one of the entries.
     private func headingNotes(_ notes: [Comment]) -> some View {
-        var anchors = notes.map(\.anchor)
-        if case let .day(date) = doc.kind { anchors.insert(.day(date), at: 0) }
-        let entryAnchors = doc.entries.compactMap { e in e.pageID.flatMap { p in e.line.map { Comment.Anchor.line(page: p, line: $0) } } }
-        if let anchor = model.journalNoteDraft?.anchor, !entryAnchors.contains(anchor) { anchors.append(anchor) }
-        let unique = anchors.enumerated().filter { index, value in !anchors[..<index].contains(value) }.map(\.element)
-        return ForEach(unique, id: \.self) { anchor in
+        ForEach(model.headingNoteAnchors(for: doc, notes: notes), id: \.self) { anchor in
             JournalInlineNotes(anchor: anchor, notes: notes.filter { $0.anchor == anchor }).padding(.top, 8)
         }
     }

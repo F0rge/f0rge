@@ -89,8 +89,10 @@ struct ReviewToolbar: ToolbarContent {
                 .ownBackground()
             }
             ToolbarItem(placement: .primaryAction) {
-                Button("Done") { model.done() }
-                    .buttonStyle(PrimerButtonStyle(kind: .primary, capsule: true)).help("Done ⌘↩")
+                Button(session.commentingLine == nil ? "Done" : "Save Note") { model.done() }
+                    .buttonStyle(PrimerButtonStyle(kind: .primary, capsule: true))
+                    .disabled(!session.canFinishOrSaveNote)
+                    .help(session.canFinishOrSaveNote ? "⌘↩" : "Check the remaining highlights or choose Accept All to finish.")
             }
             .ownBackground()
         }
@@ -558,7 +560,7 @@ struct WordBoxPopover: View {
                 HStack {
                     if doubt != nil { Text("⇥ next · ⇧⇥ previous") }
                     Spacer()
-                    Text("esc close")
+                    Text(session.hasWordDraft ? "esc discard edit" : "esc close")
                 }
                 .font(.system(size: 11))
                 .foregroundStyle(Primer.fgSubtle)
@@ -569,6 +571,10 @@ struct WordBoxPopover: View {
         .frame(width: isMark ? MarkPicker.width : 330)
         .background(Primer.canvasOverlay)
         .presentationBackground(Primer.canvasOverlay)
+        .interactiveDismissDisabled(session.hasWordDraft)
+        .onExitCommand {
+            if doubt != nil { session.selected = nil } else { model.closeWord() }
+        }
         .onAppear { focused = true }
     }
 

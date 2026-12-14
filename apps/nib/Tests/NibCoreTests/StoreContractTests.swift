@@ -206,7 +206,7 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
                 try await store.saveLineBoxes([0: NormalizedRect(x: 0, y: 0, width: 1, height: 0.1)], for: p.id)
                 try await store.save(Comment(anchor: .line(page: p.id, line: 0), text: "c"))
             }
-            let dayComment = Comment(anchor: .day(JournalDate(year: 2026, month: 2, day: 2)), text: "day")
+            let dayComment = Comment(anchor: .day(JournalDate(year: 2026, month: 2, day: 2), notebookID: Notebook.defaultID), text: "day")
             try await store.save(dayComment)
 
             try await store.deletePage(id: page.id)
@@ -332,7 +332,11 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
 
             try await store.saveWordBoxes([], for: missing) // nothing to insert, nothing to reject
             try await store.saveLineBoxes([:], for: missing)
-            try await store.save(Comment(anchor: .day(JournalDate(year: 2026, month: 2, day: 2)), text: "day comments need no page"))
+            let date = JournalDate(year: 2026, month: 2, day: 2)
+            await #expect(throws: SQLiteError.foreignKey) {
+                try await store.save(Comment(anchor: .day(date, notebookID: missing), text: "missing notebook"))
+            }
+            try await store.save(Comment(anchor: .day(date, notebookID: Notebook.defaultID), text: "day comments need no page"))
             #expect(try await store.pages().isEmpty)
             #expect(try await store.readerOutputs(for: missing).isEmpty)
             #expect(try await store.corrections().isEmpty)
@@ -401,7 +405,7 @@ enum StoreKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
             let page = PageRecord(order: 1, imageFile: "Images/a.jpg")
             try await store.save(page)
             var onLine = Comment(anchor: .line(page: page.id, line: 2), text: "ask about the ferry", createdAt: at)
-            let onDay = Comment(anchor: .day(JournalDate(year: 2026, month: 17, day: 3)), text: "rainy", createdAt: at)
+            let onDay = Comment(anchor: .day(JournalDate(year: 2026, month: 17, day: 3), notebookID: Notebook.defaultID), text: "rainy", createdAt: at)
             try await store.save(onLine)
             try await store.save(onDay)
             onLine.text = "ask about the late ferry"

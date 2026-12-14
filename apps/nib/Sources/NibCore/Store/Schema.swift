@@ -142,12 +142,61 @@ enum Schema {
         """
         SELECT 1;
         """,
+        // 6: keep the original notebook ID even after deletion. Day notes outlive notebooks, so unlike
+        // line notes they validate their owner on save instead of referencing a row that can disappear.
+        """
+        CREATE TABLE scoped_comments (
+            id TEXT PRIMARY KEY,
+            page_id TEXT REFERENCES pages (id) ON DELETE CASCADE,
+            line INTEGER,
+            notebook_id TEXT,
+            day_year INTEGER, day_month INTEGER, day_day INTEGER,
+            text TEXT NOT NULL,
+            created_at REAL NOT NULL,
+            CHECK ((page_id IS NOT NULL AND line IS NOT NULL AND notebook_id IS NULL AND day_year IS NULL)
+                OR (page_id IS NULL AND line IS NULL AND notebook_id IS NOT NULL
+                    AND day_year IS NOT NULL AND day_month IS NOT NULL AND day_day IS NOT NULL))
+        );
+        INSERT INTO scoped_comments (id, page_id, line, notebook_id, day_year, day_month, day_day, text, created_at)
+        SELECT id, page_id, line, CASE WHEN page_id IS NULL THEN
+                   (SELECT id FROM notebooks ORDER BY created_order LIMIT 1) END,
+               day_year, day_month, day_day, text, created_at
+        FROM comments ORDER BY rowid;
+        DROP TABLE comments;
+        ALTER TABLE scoped_comments RENAME TO comments;
+        CREATE INDEX comments_page ON comments (page_id);
+        """,
     ]
 
     static var latestVersion: Int { migrations.count }
 
     static func version(_ db: Database) throws -> Int {
         try db.query("PRAGMA user_version") { $0.int(0) }.first ?? 0
+    }
+
+    /// v5 stored only a date. Use reviewed headings because the days cache can be stale. If the date occurs in
+    /// several notebooks, keep the note once in the oldest matching notebook. Unmatched dates stay in the oldest remaining notebook.
+    private static func assignDayNotes(_ db: Database) throws {
+        let notes = try db.query("SELECT id, day_year, day_month, day_day FROM comments WHERE page_id IS NULL") { row in
+            (try row.uuid(0), JournalDate(year: row.int(1), month: row.int(2), day: row.int(3)))
+        }
+        guard !notes.isEmpty else { return }
+        let profile = try SQLiteStore.readProfile(db)
+        var owners: [JournalDate: UUID] = [:]
+        _ = try db.query("""
+            SELECT p.notebook_id, p.transcript FROM pages p JOIN notebooks n ON p.notebook_id = n.id
+            WHERE p.status = 'reviewed' AND p.type = 'daily' ORDER BY n.created_order
+            """) { row in
+            let notebook = try row.uuid(0)
+            for line in ParsedPage(parsing: row.text(1), profile: profile).lines {
+                if let date = line.date, owners[date] == nil { owners[date] = notebook }
+            }
+        }
+        for (id, date) in notes {
+            if let notebook = owners[date] {
+                try db.run("UPDATE comments SET notebook_id = ? WHERE id = ?", [notebook, id])
+            }
+        }
     }
 
     /// Applies pending migrations, each in its own transaction. Returns how many ran.
@@ -159,6 +208,7 @@ enum Schema {
         for version in current..<latestVersion {
             try db.transaction {
                 try db.execute(migrations[version])
+                if version == 5 { try assignDayNotes(db) }
                 try db.execute("PRAGMA user_version = \(version + 1)")
             }
         }

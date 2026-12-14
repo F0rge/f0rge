@@ -88,7 +88,7 @@ extension AppModel {
     /// Copies, straightens and splits one photo into pages of its batch's notebook; its row becomes their rows, queued.
     /// A photo that fails keeps its row with the reason.
     private func importPhoto(_ item: UUID, _ url: URL) async {
-        if managingLibrary { await waitForLibraryChange() }
+        if managingLibrary { await flushWrites() }
         guard let row = queue.first(where: { $0.id == item }) else { return }
         guard let services else { return setItem(item, .importFailed("The library isn't open.")) }
         let notebook = batches.first { $0.id == row.batchID }?.notebookID ?? currentNotebookID
@@ -140,39 +140,31 @@ extension AppModel {
         }
     }
 
-    /// Cuts both pages of a spread again and reads them afresh. Their readings, corrections, line edits and
-    /// word boxes are deleted with the old cut; line comments are kept.
-    func adjustSplit(_ id: PageID, to split: Double) {
-        // `contains` also turns away NaN, which would trap in `PageImaging.split`.
-        guard let services, (0.1...0.9).contains(split), canAdjustSplit(id), let page = page(id), let original = page.sourceImage else { return }
-        let spread = spread(of: page), ids = spread.map(\.id)
-        let images = services.images, turns = page.quarterTurns
-        // Held out of the reading queue while their files are rewritten.
-        let held = queue.filter { ids.contains($0.id) }.map { ($0.id, $0.status) }
-        for i in queue.indices where ids.contains(queue[i].id) { queue[i].status = .waiting }
-        recutting.formUnion(ids)
-        if let open = session?.page.id, ids.contains(open) {
-            closeSession()
-            select(page: reviewPages.first { !ids.contains($0.id) }?.id)
-        }
-        Task {
-            defer { recutting.subtract(ids) }
-            do {
-                try await Task.detached { try PhotoImport.resplit(original: original, quarterTurns: turns, split: split, library: images) }.value
-            } catch {
-                for (id, status) in held { setItem(id, status) }
-                self.error = Self.message(error)
-                return
-            }
-            // Fresh copies: a page removed meanwhile must not come back.
-            let current = spread.compactMap { self.page($0.id) }
-            for var p in current {
-                p.splitFraction = split
-                reset(p)
-            }
-            enqueue(current, read: readOnImport)
-            log.info("Split adjusted to \(String(format: "%.3f", split), privacy: .public)")
-        }
+    func canAdjustSplit(_ id: PageID, to split: Double) -> Bool {
+        guard (0.1...0.9).contains(split), let previous = page(id)?.splitFraction else { return false }
+        return split != previous && canAdjustSplit(id)
+    }
+
+    /// The sheet confirms the change. A second check here covers stale sheets and unchanged positions.
+    @discardableResult
+    func adjustSplit(_ id: PageID, to split: Double) -> Task<Void, Never>? {
+        guard canAdjustSplit(id, to: split), let page = page(id) else { return nil }
+        return replaceReadings(spread(of: page), split: split)
+    }
+
+    func discardSplitUndo(for id: PageID) {
+        guard lastSplit.contains(where: { $0.page.id == id }) else { return }
+        lastSplit = []
+        undoManager?.removeAllActions(withTarget: splitUndoTarget)
+    }
+
+    @discardableResult
+    func undoSplit() -> Task<Void, Never>? {
+        guard let first = lastSplit.first, let split = first.page.splitFraction, let page = page(first.page.id) else { return nil }
+        let current = spread(of: page)
+        guard current.map(\.id) == lastSplit.map(\.page.id), !current.contains(where: { $0.status == .reviewed || recutting.contains($0.id) })
+        else { return nil }
+        return replaceReadings(current, split: split, restoring: lastSplit)
     }
 
     /// A page not reviewed yet can be read again while it is not being read.
@@ -180,24 +172,121 @@ extension AppModel {
         page(id)?.status == .toReview && !recutting.contains(id) && !queue.contains { $0.id == id && $0.status == .reading }
     }
 
-    /// Import › Read Again: drops the page's reading and what was made from it, and reads it afresh.
-    func readAgain(_ id: PageID) {
-        guard canReadAgain(id), let page = page(id) else { return }
-        if session?.page.id == id {
-            closeSession()
-            select(page: reviewPages.first { $0.id != id }?.id)
-        }
-        reset(page)
-        enqueue([page], read: true)
+    @discardableResult
+    func readAgain(_ id: PageID) -> Task<Void, Never>? {
+        guard canReadAgain(id), let page = page(id) else { return nil }
+        return replaceReadings([page])
     }
 
-    /// Back to unread: its readings, corrections, line edits and word boxes are deleted (line notes are kept).
-    private func reset(_ page: PageRecord) {
-        var p = page
-        p.status = .queued
-        p.transcript = nil
-        let lineComments = comments.filter { if case let .line(page, _) = $0.anchor { page == p.id } else { false } }
-        outputs[p.id] = []
+    /// Read Again, Adjust Split and Undo Split replace the same data. The old crops stay authoritative until
+    /// SQLite has both replacements. Undo re-cuts the unchanged original and restores the previous review work.
+    private func replaceReadings(_ current: [PageRecord], split: Double? = nil, restoring: [PageReading] = []) -> Task<Void, Never>? {
+        guard !managingLibrary, let services, let first = current.first else { return nil }
+        let ids = Set(current.map(\.id)), images = services.images
+        let selected = selectedPageID.flatMap { ids.contains($0) ? $0 : nil }
+        if selected != nil, session?.hasWordDraft == true || session?.editingLine != nil {
+            error = "Finish your current edit in Review before replacing these pages."
+            return nil
+        }
+        let held = queue.filter { ids.contains($0.id) }
+        for i in queue.indices where ids.contains(queue[i].id) { queue[i].status = .waiting }
+        recutting.formUnion(ids)
+        let previousSession = session
+        if selected != nil { closeSession() }
+        return Task {
+            var crops: [String] = []
+            var committed = false
+            defer {
+                recutting.subtract(ids)
+                if !committed {
+                    for crop in crops { try? images.delete(crop) }
+                    for row in held { setItem(row.id, row.status == .reading ? .queued : row.status) }
+                    if let selected { restoreSession(previousSession, for: selected) }
+                    if held.contains(where: { $0.status == .queued || $0.status == .reading }) { pump() }
+                }
+            }
+            do {
+                await flushWrites()
+                var previous: [PageReading] = []
+                var next = restoring.isEmpty ? current.map { page in
+                    var page = page
+                    page.status = .queued
+                    page.transcript = nil
+                    return PageReading(page: page)
+                } : restoring
+                if let split {
+                    guard let source = first.sourceImage, let old = first.splitFraction else { return }
+                    crops = try await Task.detached {
+                        try PhotoImport.resplit(original: source, quarterTurns: first.quarterTurns, from: old, to: split, library: images)
+                    }.value
+                    guard crops.count == current.count else { return }
+                    for i in next.indices {
+                        next[i].page.imageFile = crops[i]
+                        next[i].page.splitFraction = split
+                        if restoring.isEmpty {
+                            let page = current[i]
+                            var saved = PageReading(page: page)
+                            saved.outputs = outputs[page.id] ?? []
+                            saved.corrections = corrections.filter { $0.pageID == page.id }
+                            saved.edits = try await services.store.lineEdits(for: page.id)
+                            saved.words = try await services.store.wordBoxes(for: page.id)
+                            saved.lines = try await services.store.lineBoxes(for: page.id)
+                            previous.append(saved)
+                        }
+                    }
+                }
+                if let selected, let previousSession, let line = previousSession.commentingLine {
+                    let text = previousSession.commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty {
+                        let previous = previousSession.editingComment
+                        var note = previous ?? Comment(anchor: .line(page: selected, line: line), text: text)
+                        note.text = text
+                        if note != previous {
+                            setJournalNote(note, replacing: previous)
+                            await flushWrites()
+                            guard comments.contains(note) else { return }
+                        }
+                        previousSession.editingComment = nil
+                        previousSession.commentingLine = nil
+                        previousSession.commentDraft = ""
+                    }
+                }
+                try await services.store.replaceReadings(next)
+                committed = true
+                if split != nil {
+                    for page in current {
+                        let file = page.imageFile
+                        if !pages.contains(where: { $0.sourceImage == file || (!ids.contains($0.id) && $0.imageFile == file) }) {
+                            try? images.delete(file)
+                        }
+                    }
+                    undoManager?.removeAllActions(withTarget: splitUndoTarget)
+                    lastSplit = previous
+                    if !previous.isEmpty {
+                        undoManager?.registerUndo(withTarget: splitUndoTarget) { [weak self] _ in
+                            MainActor.assumeIsolated { _ = self?.undoSplit() }
+                        }
+                        undoManager?.setActionName("Adjust Split")
+                    }
+                } else {
+                    discardSplitUndo(for: first.id)
+                }
+                if restoring.isEmpty { undoManager?.removeAllActions(withTarget: self) }
+                for reading in next { applyReading(reading) }
+                refreshDerived()
+                recutting.subtract(ids)
+                enqueue(next.map(\.page), read: split == nil || readOnImport)
+                if selectedPageID == nil { select(page: reviewPages.first?.id) }
+            } catch {
+                self.error = Self.message(error)
+            }
+        }
+    }
+
+    private func applyReading(_ reading: PageReading) {
+        let p = reading.page
+        setPage(p)
+        outputs[p.id] = reading.outputs
         boxCache[p.id] = nil
         readTraces[p.id] = nil
         boxQueue.removeAll { $0 == p.id }
@@ -207,22 +296,15 @@ extension AppModel {
         markRects[p.id] = nil
         marksTried[p.id] = nil
         corrections.removeAll { $0.pageID == p.id }
-        undoManager?.removeAllActions(withTarget: self) // its fixes are gone
-        if let i = pages.firstIndex(where: { $0.id == p.id }) { pages[i] = p }
-        let saved = p
-        write { store in
-            try await store.deletePage(id: saved.id)
-            try await store.save(saved)
-            for c in lineComments { try await store.save(c) }
-        }
-        refreshDerived()
+        corrections += reading.corrections
+        wholeLineEdits = wholeLineEdits.filter { !$0.hasPrefix("\(p.id)/") }
     }
 
     /// Puts pages back in line on Import: on their rows, else in a new batch.
     private func enqueue(_ pages: [PageRecord], read: Bool) {
-        let status: ImportItem.Status = read ? .queued : .waiting
         var batch: ImportBatch?
         for p in pages {
+            let status: ImportItem.Status = p.status == .toReview ? .ready : read ? .queued : .waiting
             if let i = queue.firstIndex(where: { $0.id == p.id }) {
                 queue[i].revision += 1
                 queue[i].status = status
@@ -282,14 +364,13 @@ extension AppModel {
     func pump() {
         if readingProgress == nil { readingRun = [] }
         readingRun.formUnion(queue.filter { $0.status == .queued }.map(\.id))
-        guard !pumping else { return }
-        pumping = true
-        Task {
+        guard readingTask == nil else { return }
+        readingTask = Task {
             await refreshAccounts()
             while !managingLibrary, let id = queue.filter({ $0.status == .queued }).compactMap({ page($0.id) }).min(by: { $0.order < $1.order })?.id {
                 await read(id)
             }
-            pumping = false
+            readingTask = nil
         }
     }
 
@@ -303,11 +384,15 @@ extension AppModel {
     /// goes to the next available one; with none left, the page waits for a retry.
     private func read(_ id: PageID) async {
         guard let services, let page = page(id), let photo = imageURL(page) else { setItem(id, .failed("The page photo is missing.")); return }
+        // Undo Split can replace the crop while its reader is running. Ignore late replies, including failures.
+        func currentCrop() -> Bool { !recutting.contains(id) && self.page(id)?.imageFile == page.imageFile }
         setItem(id, .reading)
+        await flushWrites()
         // Readers get the library page file itself; they re-encode it for sending.
         let image = photo
         do {
             let input = await promptInput(excluding: id)
+            guard currentCrop() else { return }
             var readers: Readers, tried: (Provider, Provider?)?, failure: String?
             // From an earlier pass or read of this page: an offline retry that runs only the second reader keeps it.
             var trace = readTraces[id]
@@ -340,6 +425,7 @@ extension AppModel {
                 await tracing.value
                 current.finish()
                 readingWith = []
+                guard currentCrop() else { return }
                 for (role, name, result) in results {
                     let provider = role == .main ? readers.mainProvider : readers.secondProvider
                     switch result {
@@ -347,9 +433,11 @@ extension AppModel {
                         let stats = name == current.reader ? current.stats.map { ", " + $0.logLine } ?? "" : ""
                         log.info("Page \(page.order): \(role.rawValue, privacy: .public) reader \(name, privacy: .public) answered\(stats, privacy: .public)")
                         let out = ReaderOutput(pageID: id, role: role, readerName: name, text: text)
+                        // Retry skips cached readings. Only a committed response can be reused.
+                        try await services.store.save(out)
+                        guard currentCrop() else { return }
                         outputs[id, default: []].removeAll { $0.role == role }
                         outputs[id, default: []].append(out)
-                        try await services.store.save(out)
                         if let provider { setOnline(provider) }
                     case let .failure(error):
                         log.info("Page \(page.order): \(role.rawValue, privacy: .public) reader \(name, privacy: .public) \(error is ReaderError ? "offline" : "failed", privacy: .public)")
@@ -365,20 +453,17 @@ extension AppModel {
             }
             if let failure { setItem(id, .failed(failure)); return }
             guard let main = output(id, .main) else { setItem(id, .failed("No reading")); return }
-            if readers.second == nil, output(id, .second) != nil {
-                // A second reading from an earlier pick would show as this page's second reader.
-                outputs[id] = [main]
-                try await services.store.deleteReaderOutputs(for: id)
-                try await services.store.save(main)
-            }
 
             guard var current = self.page(id), current.status == .queued else {
                 setItem(id, self.page(id) == nil ? .failed("The page was removed.") : .ready)
                 return
             }
 
+            try await services.store.finishReading(id, keepingSecond: readers.second != nil)
+            guard currentCrop() else { return }
+            if readers.second == nil { outputs[id] = [main] }
             current.status = .toReview
-            replace(current)
+            setPage(current)
             if let started = queue.first(where: { $0.id == id })?.started { readDurations.append(Date().timeIntervalSince(started)) }
             setItem(id, .ready)
             // A reader just answered: pages that found none go back in line.
@@ -390,7 +475,7 @@ extension AppModel {
             boxesFailed.remove(id)
             locateBoxes(id)
         } catch {
-            setItem(id, .failed(Self.message(error)))
+            if currentCrop() { setItem(id, .failed(Self.message(error))) }
         }
     }
 
@@ -514,7 +599,8 @@ extension AppModel {
             let boxes = try await Self.locate(build.items, page: build.parsed, locator: locator, image: url) { done in
                 Task { @MainActor in if self.locating?.id == id { self.locating?.done = done } }
             }
-            guard !Task.isCancelled, services.locator() != nil, !removingPages.contains(id), self.page(id) != nil else { return true }
+            guard !Task.isCancelled, services.locator() != nil, !removingPages.contains(id),
+                  !recutting.contains(id), self.page(id)?.imageFile == page.imageFile else { return true }
             // Its reading changed meanwhile (read again, or marks relabelled): located again from the new one.
             guard output(id, .main) == main, output(id, .second) == second else {
                 if !boxQueue.contains(id) { boxQueue.append(id) }
@@ -643,7 +729,8 @@ extension AppModel {
             return nil
         }
         // Off, another model, or the page read again, rewritten or removed meanwhile: dropped.
-        guard services.locator() != nil, boxModelSetting == setting, !removingPages.contains(id), let now = self.page(id), pageText(now) == text else { return nil }
+        guard services.locator() != nil, boxModelSetting == setting, !removingPages.contains(id), !recutting.contains(id),
+              let now = self.page(id), now.imageFile == page.imageFile, pageText(now) == text else { return nil }
         if stored.lines.isEmpty, located.lines.isEmpty { boxesFailed.insert(id) } // not n line calls per click; next launch
         if stored.lines.isEmpty, !located.lines.isEmpty, boxCache[id]?.lines.isEmpty != false {
             var boxes = boxCache[id] ?? stored
@@ -707,6 +794,7 @@ extension AppModel {
 
     /// Probes every provider; run when Settings opens.
     func refreshAccounts() async {
+        guard services?.usesLiveAccounts == true else { return }
         async let claude = ClaudeCLIReader().status()
         async let codex = CodexCLIReader().status()
         async let ollama = OllamaReader().status()
@@ -728,6 +816,7 @@ extension AppModel {
 
     /// Settings › Readers › Claude › Subscription: the CLI opens the browser; status is probed again after.
     func signInClaude() {
+        guard services?.usesLiveAccounts == true else { return }
         UserDefaults.standard.set("subscription", forKey: ReaderSettings.claudeMode)
         guard accounts[.claudeSubscription]?.isReady != true, accounts[.claudeSubscription] != .waitingForBrowser else { return }
         accounts[.claudeSubscription] = .waitingForBrowser
@@ -739,6 +828,7 @@ extension AppModel {
 
     /// Keys go to the Keychain only; the app never shows a stored key.
     func saveKey(_ key: String, for account: Account) {
+        guard services?.usesLiveAccounts == true else { return }
         do {
             try Keychain().save(key, account: account == .openRouter ? Keychain.openRouter : Keychain.anthropic)
             if account == .claudeKey { UserDefaults.standard.set("apiKey", forKey: ReaderSettings.claudeMode) }
@@ -749,6 +839,7 @@ extension AppModel {
     }
 
     func removeKey(for account: Account) {
+        guard services?.usesLiveAccounts == true else { return }
         do {
             try Keychain().delete(account: account == .openRouter ? Keychain.openRouter : Keychain.anthropic)
             accounts[account] = .noKey
