@@ -31,9 +31,10 @@ enum SettingsTab: String, CaseIterable { case readers = "Readers", journal = "Jo
 
 /// One Import row: a photo waiting to be cut into pages, or one page moving through reading.
 struct ImportItem: Identifiable {
-    /// `preparing`: a photo not cut yet; `importFailed`: one that could not be. `waiting`: not read (Read on import is
-    /// off). `offline`: no reader is available; the page waits for one.
-    enum Status: Equatable { case preparing, importFailed(String), queued, reading, ready, waiting, failed(String), offline }
+    /// `preparing`: a photo not cut yet, or a page waiting for or in Prepare; `importFailed`: a photo that could not be
+    /// cut. `held`: its preparation asked for a retake, so it is not read. `waiting`: not read (Read on import is off).
+    /// `offline`: no reader is available; the page waits for one.
+    enum Status: Equatable { case preparing, importFailed(String), held, queued, reading, ready, waiting, failed(String), offline }
 
     /// The page; for a photo not cut yet, the row's own id.
     let id: UUID
@@ -123,6 +124,13 @@ final class AppModel {
     @ObservationIgnored var pendingPhotos: [(item: UUID, url: URL, temporary: Bool)] = []
     /// The photo being cut now.
     var cuttingID: UUID?
+    /// Pages waiting for Prepare, in order, and whether each is read once prepared (`prepare`).
+    var prepareQueue: [(id: PageID, read: Bool)] = []
+    /// The page Prepare is working on, and the AI round it is in (0 while only the tools run).
+    var preparing: (id: PageID, round: Int)?
+    @ObservationIgnored var prepareTask: Task<Void, Never>?
+    /// The held page Retake with iPhone was clicked for: removed when the next iPhone photo arrives.
+    var retakePageID: PageID?
     /// Spread pages whose files Adjust Split is rewriting: nothing else may read, reset or remove them meanwhile.
     var recutting: Set<PageID> = []
     /// One reversible adjustment, until the new pages are edited or replaced.
@@ -280,7 +288,10 @@ final class AppModel {
         pageNumberCache = nil
     }
 
-    func imageURL(_ page: PageRecord) -> URL? { try? services?.images.url(for: page.imageFile) }
+    /// The page as readers, word boxes, Review and Days see it: the prepared copy, else the crop.
+    func imageURL(_ page: PageRecord) -> URL? { try? services?.images.url(for: page.readFile) }
+    /// The page crop as shot.
+    func asShotURL(_ page: PageRecord) -> URL? { try? services?.images.url(for: page.imageFile) }
     func page(_ id: PageID) -> PageRecord? { pages.first { $0.id == id } }
 
     /// The in-memory copy of a saved page. Like `PageStore.save`, it keeps the page's position: a copy taken before a
@@ -381,8 +392,9 @@ final class AppModel {
             page.status == .toReview && (ids.contains(page.id) || previousPage(of: page).map { ids.contains($0.id) } == true)
         } ?? false
         if removing || !ids.isEmpty {
-            // An active reader can also hold examples and corrections from other pages for retries.
-            let busy = queue.contains { $0.status == .reading && (ids.contains($0.id) || (removing && !ids.isEmpty)) }
+            // An active reader can also hold examples and corrections from other pages for retries; a page not read
+            // yet is neither (a held page goes as soon as its retake arrives).
+            let busy = queue.contains { $0.status == .reading && (ids.contains($0.id) || (removing && ids.contains { page($0)?.status != .queued })) }
             guard cuttingID == nil, recutting.isDisjoint(with: ids), !busy else {
                 error = "Wait for Nib to finish preparing photos or reading pages, then try again."
                 return
@@ -517,7 +529,7 @@ final class AppModel {
         // Stored boxes only: the pipeline locates them after reading, and they attach here when ready.
         let boxes = await storedBoxes(id)
         let edits = (try? await services.store.lineEdits(for: id)) ?? []
-        guard selectedPageID == id, !recutting.contains(id), let current = self.page(id), current.imageFile == page.imageFile else { return }
+        guard selectedPageID == id, !recutting.contains(id), let current = self.page(id), current.readFile == page.readFile else { return }
         var review = makeReview(page: current, main: main, second: current.status == .reviewed ? nil : output(id, .second))
         review.attach(services.locator() == nil ? PageBoxes() : boxCache[id] ?? boxes)
         let session = ReviewSession(page: current, review: review, imageURL: imageURL(page))
@@ -1117,6 +1129,8 @@ final class AppModel {
             marksTried[id] = nil
         }
         boxQueue.removeAll(where: ids.contains)
+        prepareQueue.removeAll { ids.contains($0.id) }
+        if retakePageID.map(ids.contains) == true { retakePageID = nil }
         boxesTried.subtract(ids)
         boxesFailed.subtract(ids)
         queue.removeAll { ids.contains($0.id) }

@@ -21,6 +21,7 @@ struct TestLibrary {
         })
         let model = AppModel { services }
         await model.reload()
+        await model.prepareTask?.value
         await model.readingTask?.value
         return model
     }

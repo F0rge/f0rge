@@ -22,7 +22,7 @@ Nx project `nib` (`platform:swift`, `scope:nib`); CI runs `scripts/swift.sh` bui
 ## Auth and data
 
 - Auth mode: none ([P-035](../../docs/adr/security.md#p-035)). One macOS user; the journal is protected by the OS account and FileVault.
-- Cloud readers: when Anthropic, OpenAI or OpenRouter is chosen as a reader, page images go to that provider. OpenRouter requests deny data collection. For the Claude and ChatGPT subscriptions, Leo should keep model training off in his account settings.
+- Cloud readers: when Anthropic, OpenAI or OpenRouter is chosen as a reader, page images go to that provider, the main reader's also while preparing a page (up to two images per round). OpenRouter requests deny data collection. For the Claude and ChatGPT subscriptions, Leo should keep model training off in his account settings.
 
 ## Layout
 
@@ -30,6 +30,7 @@ Nx project `nib` (`platform:swift`, `scope:nib`); CI runs `scripts/swift.sh` bui
 - `Sources/NibCore/`: pure core (parsing, disagreement diff, date rules, glossary, day assembly).
   - `Store/`: SQLite store, schema and migrations.
   - `Readers/`: Ollama, OpenRouter, Codex and Claude CLI adapters, Keychain access, word boxes from a local grounding model (`WordLocator`).
+  - `Prep/`: preparing a page before it is read: the page tools and their rendering (`PrepImaging`), the automatic outline and the AI rounds (`Preparer`), and the stored result (`PagePrep`).
 - `Sources/Nib/`: SwiftUI app.
 - `Tests/NibCoreTests/`: core tests with synthetic fixtures, recorded responses and a stub CLI.
 - `Resources/AppIcon.icon`: Icon Composer document (open it in Xcode's Icon Composer); `scripts/bundle.sh` compiles it with `actool`.

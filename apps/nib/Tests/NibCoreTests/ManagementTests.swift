@@ -9,7 +9,8 @@ import Testing
             let other = try await store.createNotebook(name: "Travel")
             let left = PageRecord(order: 1, imageFile: "Images/left.jpg", status: .reviewed,
                                   transcript: "02/11/2026\n- Harbour", sourceImage: "Images/spread.jpg")
-            let waiting = PageRecord(order: 2, imageFile: "Images/waiting.jpg", sourceImage: "Images/original.jpg")
+            let waiting = PageRecord(order: 2, imageFile: "Images/waiting.jpg", sourceImage: "Images/original.jpg",
+                                     prep: PagePrep(file: "Images/waiting-prepared.jpg", steps: [], outcome: .done("Legible")))
             let right = PageRecord(notebookID: other.id, order: 3, imageFile: "Images/right.jpg", status: .reviewed,
                                    transcript: "03/11/2026\n- Ferry", sourceImage: "Images/spread.jpg")
             for page in [left, waiting, right] {
@@ -23,7 +24,7 @@ import Testing
             try await store.replaceDays(JournalDocument.days(from: [left, waiting, right], profile: .default))
 
             let removed = try await store.removeFromLibrary(notebookID: Notebook.defaultID, expectedPages: [left.id, waiting.id])
-            #expect(removed.unusedImages == [left.imageFile, waiting.imageFile, "Images/original.jpg"])
+            #expect(removed.unusedImages == [left.imageFile, waiting.imageFile, "Images/original.jpg", "Images/waiting-prepared.jpg"])
             #expect(removed.notebooks == [other])
             let reopened = kind == .sqlite ? try kind.make(in: dir) : store
             #expect(try await reopened.notebooks() == [other])

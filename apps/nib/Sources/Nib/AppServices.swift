@@ -183,6 +183,7 @@ enum Demo: String {
 
 /// A reader that answers from canned synthetic text, optionally offline for its first reads or failing one read. With
 /// `reasoning` it reports progress as Claude does: thinking a few words at a time, then writing, then made-up numbers.
+/// Prepare rounds get `Sample.prepReply`.
 actor FakeReader: Reader {
     nonisolated let name: String
     private let delay: Duration
@@ -190,6 +191,8 @@ actor FakeReader: Reader {
     /// This read (1-based) fails with an error that is not "offline".
     private let failingRead: Int?
     private var reads = 0
+    /// Pages prepared so far.
+    private var preps = 0
     private let reasoning: String
     private let text: @Sendable (String) -> String
 
@@ -208,6 +211,12 @@ actor FakeReader: Reader {
     }
 
     func read(image: URL, prompt: String, attachments: [URL], progress: @escaping @Sendable (ReadProgress) -> Void) async throws -> String {
+        if prompt.hasPrefix("You are preparing") {
+            try await Task.sleep(for: min(delay, .seconds(2)))
+            let round = prompt.firstMatch(of: /This is round (\d+) of/).flatMap { Int($0.1) } ?? 1
+            if round == 1 { preps += 1 }
+            return Sample.prepReply(conversation: preps, round: round)
+        }
         if reasoning.isEmpty {
             try await Task.sleep(for: delay)
         } else {

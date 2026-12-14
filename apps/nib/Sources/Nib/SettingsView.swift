@@ -77,6 +77,7 @@ struct ReaderDestinations: View {
     @AppStorage(ReaderSettings.claudeMode) private var claudeMode = "subscription"
     @AppStorage(ReaderSettings.openRouterModel(.main)) private var mainRouter = ""
     @AppStorage(ReaderSettings.openRouterModel(.second)) private var secondRouter = ""
+    @AppStorage(AppModel.prepareWithAIKey) private var prepareWithAI = true
     var inSettings = false
 
     var body: some View {
@@ -109,6 +110,7 @@ struct ReaderDestinations: View {
         var text = unknown ? "Nib will try \(names) for the page and any examples. Availability is unknown."
                            : "When reading, Nib sends the page and any examples to \(names)."
         if let second, !readers.contains(second) { text += " \(name(second)) is unavailable." }
+        if prepareWithAI { text += " \(name(pick.main)) also gets the page to prepare it." }
         return text
     }
 

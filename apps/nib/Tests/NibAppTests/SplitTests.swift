@@ -150,12 +150,38 @@ import Testing
         #expect(!model.canAdjustSplit(pages[0].id))
     }
 
+    @Test func adjustingClearsThePrepAndUndoRendersItAgainOnTheRecutCrop() async throws {
+        let library = try TestLibrary()
+        defer { try? library.remove() }
+        let images = ImageLibrary(location: library.location)
+        var pages = try await spread(library)
+        let steps = [PrepStep(.evenLight(0.4), why: "Shadow")]
+        for i in pages.indices {
+            pages[i].prep = try AppModel.prepared(crop: pages[i].imageFile, steps: steps, outcome: .done("Legible"), images: images)
+            try await library.store.save(pages[i])
+        }
+        let model = try await library.open()
+        await model.adjustSplit(pages[0].id, to: 0.6)?.value
+        await model.prepareTask?.value
+        #expect(try await library.store.pages().allSatisfy { $0.prep == nil })
+        for page in pages { #expect(!FileManager.default.fileExists(atPath: try images.url(for: try #require(page.prep).file).path)) }
+
+        await model.undoSplit()?.value
+        let restored = try await library.store.pages()
+        #expect(restored.map { $0.prep?.steps } == [steps, steps])
+        #expect(restored.map { $0.prep?.outcome } == [.done("Legible"), .done("Legible")])
+        for page in restored { #expect(FileManager.default.fileExists(atPath: try images.url(for: try #require(page.prep).file).path)) }
+        #expect(model.pages.map(\.prep) == restored.map(\.prep))
+        #expect(try await library.store.wordBoxes(for: pages[0].id).count == 1)
+    }
+
     private actor DelayedReader: Reader {
         nonisolated let name = "Delayed"
         private var reply: CheckedContinuation<String, Never>?
         var started: Bool { reply != nil }
         func read(image: URL, prompt: String, attachments: [URL]) async throws -> String {
-            await withCheckedContinuation { reply = $0 }
+            if prompt.hasPrefix("You are preparing") { return #"{"tool":"done","why":"Legible"}"# }
+            return await withCheckedContinuation { reply = $0 }
         }
         func finish() { reply?.resume(returning: "- Late result") }
     }
@@ -167,6 +193,7 @@ import Testing
         let delayed = DelayedReader()
         let model = try await library.open(reader: delayed)
         await model.adjustSplit(pages[0].id, to: 0.6)?.value
+        await model.prepareTask?.value
         if model.queue.first?.status == .waiting { model.retry(pages[0].id) }
         while !(await delayed.started) { try Task.checkCancellation(); await Task.yield() }
         await model.undoSplit()?.value

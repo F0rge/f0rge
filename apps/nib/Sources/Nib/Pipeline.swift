@@ -47,7 +47,8 @@ extension AppModel {
         }
     }
 
-    /// Continuity Camera: the photos delivered together are one batch into Import's notebook, and Import opens.
+    /// Continuity Camera: the photos delivered together are one batch into Import's notebook, and Import opens. After
+    /// Retake with iPhone they go into the held page's notebook instead, and the held page (never read) is removed.
     func importProviders(_ providers: [NSItemProvider]) {
         section = .importer
         Task {
@@ -60,12 +61,21 @@ extension AppModel {
                 }
                 if let data { photos.append((data, type)) }
             }
-            importImageData(photos)
+            var notebook: UUID?
+            if !photos.isEmpty, let id = retakePageID {
+                retakePageID = nil
+                // ponytail: the retake is appended to the notebook like any import; reorder it in Days once reviewed.
+                if let held = page(id), queue.first(where: { $0.id == id })?.status == .held {
+                    notebook = held.notebookID
+                    removePage(id)
+                }
+            }
+            importImageData(photos, into: notebook)
         }
     }
 
     /// Image data (Continuity Camera) written to temporary files, then imported as one batch.
-    func importImageData(_ photos: [(data: Data, type: UTType)]) {
+    func importImageData(_ photos: [(data: Data, type: UTType)], into notebook: UUID? = nil) {
         guard !photos.isEmpty else { return }
         let folder = FileManager.default.temporaryDirectory.appending(path: "NibIncoming/\(UUID().uuidString)", directoryHint: .isDirectory)
         do {
@@ -75,7 +85,7 @@ extension AppModel {
                 try photo.data.write(to: url)
                 return url
             }
-            importFiles(urls, temporary: true)
+            importFiles(urls, temporary: true, into: notebook)
         } catch {
             self.error = Self.message(error)
         }
@@ -85,8 +95,8 @@ extension AppModel {
         UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
     }
 
-    /// Copies, straightens and splits one photo into pages of its batch's notebook; its row becomes their rows, queued.
-    /// A photo that fails keeps its row with the reason.
+    /// Copies, straightens and splits one photo into pages of its batch's notebook; its row becomes their rows, on
+    /// their way through Prepare. A photo that fails keeps its row with the reason.
     private func importPhoto(_ item: UUID, _ url: URL) async {
         if managingLibrary { await flushWrites() }
         guard let row = queue.first(where: { $0.id == item }) else { return }
@@ -116,9 +126,9 @@ extension AppModel {
                 throw error
             }
             log.info("Imported a photo as \(new.count) page(s), split: \(result.split.map { String(format: "%.3f", $0) } ?? "none", privacy: .public)")
-            let rows = new.map { ImportItem(id: $0.id, status: readOnImport ? .queued : .waiting, batchID: row.batchID, file: row.file) }
+            let rows = new.map { ImportItem(id: $0.id, status: .preparing, batchID: row.batchID, file: row.file) }
             if let i = queue.firstIndex(where: { $0.id == item }) { queue.replaceSubrange(i...i, with: rows) } else { queue += rows }
-            pump()
+            prepare(new, read: readOnImport)
         } catch {
             log.error("Import failed: \(Self.message(error), privacy: .private)")
             setItem(item, .importFailed(Self.message(error)))
@@ -136,7 +146,8 @@ extension AppModel {
         guard let page = page(id) else { return false }
         let spread = spread(of: page)
         return spread.count == 2 && !spread.contains { p in
-            p.notebookID != page.notebookID || p.status == .reviewed || recutting.contains(p.id) || queue.contains { $0.id == p.id && $0.status == .reading }
+            p.notebookID != page.notebookID || p.status == .reviewed || recutting.contains(p.id)
+                || queue.contains { $0.id == p.id && ($0.status == .reading || $0.status == .preparing) }
         }
     }
 
@@ -178,9 +189,12 @@ extension AppModel {
         return replaceReadings([page])
     }
 
-    /// Read Again, Adjust Split and Undo Split replace the same data. The old crops stay authoritative until
-    /// SQLite has both replacements. Undo re-cuts the unchanged original and restores the previous review work.
-    private func replaceReadings(_ current: [PageRecord], split: Double? = nil, restoring: [PageReading] = []) -> Task<Void, Never>? {
+    /// Read Again, Adjust Split, Undo Split and prep changes to read pages replace the same data. The old crops stay
+    /// authoritative until SQLite has both replacements. Undo re-cuts the unchanged original and restores the previous
+    /// review work. A new crop has no prep: Adjust Split sends the pages through Prepare, and Undo renders their old
+    /// steps on the re-cut crop (the same original, split and steps give the same image, so the restored boxes fit).
+    func replaceReadings(_ current: [PageRecord], split: Double? = nil, restoring: [PageReading] = [],
+                         prep change: PrepChange = .keep) -> Task<Void, Never>? {
         guard !managingLibrary, let services, let first = current.first else { return nil }
         let ids = Set(current.map(\.id)), images = services.images
         let selected = selectedPageID.flatMap { ids.contains($0) ? $0 : nil }
@@ -190,10 +204,13 @@ extension AppModel {
         }
         let held = queue.filter { ids.contains($0.id) }
         for i in queue.indices where ids.contains(queue[i].id) { queue[i].status = .waiting }
+        prepareQueue.removeAll { ids.contains($0.id) }
         recutting.formUnion(ids)
         let previousSession = session
         if selected != nil { closeSession() }
+        let reprepare = (split != nil && restoring.isEmpty) || change == .again
         return Task {
+            // New crops and prepared files: deleted again unless the change commits.
             var crops: [String] = []
             var committed = false
             defer {
@@ -212,6 +229,7 @@ extension AppModel {
                     var page = page
                     page.status = .queued
                     page.transcript = nil
+                    if reprepare { page.prep = nil }
                     return PageReading(page: page)
                 } : restoring
                 if let split {
@@ -234,6 +252,21 @@ extension AppModel {
                             previous.append(saved)
                         }
                     }
+                    if !restoring.isEmpty {
+                        let restored = next.map { ($0.page.imageFile, $0.page.prep) }
+                        let preps = try await Task.detached {
+                            try restored.map { crop, prep in try prep.flatMap { try Self.prepared(crop: crop, steps: $0.steps, outcome: $0.outcome, images: images) } }
+                        }.value
+                        crops += preps.compactMap { $0?.file }
+                        for i in next.indices { next[i].page.prep = preps[i] }
+                    }
+                } else if case let .use(steps, outcome) = change {
+                    let files = next.map(\.page.imageFile)
+                    let preps = try await Task.detached {
+                        try files.map { try Self.prepared(crop: $0, steps: steps, outcome: outcome, images: images) }
+                    }.value
+                    crops += preps.compactMap { $0?.file }
+                    for i in next.indices { next[i].page.prep = preps[i] }
                 }
                 if let selected, let previousSession, let line = previousSession.commentingLine {
                     let text = previousSession.commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -253,6 +286,11 @@ extension AppModel {
                 }
                 try await services.store.replaceReadings(next)
                 committed = true
+                // A prepared file goes with the change that replaced it, unless another page still names it.
+                for page in current {
+                    if let file = page.prep?.file, !next.contains(where: { $0.page.prep?.file == file }),
+                       !pages.contains(where: { !ids.contains($0.id) && $0.prep?.file == file }) { try? images.delete(file) }
+                }
                 if split != nil {
                     for page in current {
                         let file = page.imageFile
@@ -275,7 +313,12 @@ extension AppModel {
                 for reading in next { applyReading(reading) }
                 refreshDerived()
                 recutting.subtract(ids)
-                enqueue(next.map(\.page), read: split == nil || readOnImport)
+                if reprepare {
+                    prepare(next.map(\.page), read: split == nil || readOnImport)
+                } else {
+                    // Read Again and a confirmed prep change read the page even after a retake; Undo Split keeps it held.
+                    enqueue(next.map(\.page), read: split == nil || readOnImport, hold: split != nil)
+                }
                 if selectedPageID == nil { select(page: reviewPages.first?.id) }
             } catch {
                 self.error = Self.message(error)
@@ -301,36 +344,54 @@ extension AppModel {
     }
 
     /// Puts pages back in line on Import: on their rows, else in a new batch.
-    private func enqueue(_ pages: [PageRecord], read: Bool) {
-        var batch: ImportBatch?
-        for p in pages {
-            let status: ImportItem.Status = p.status == .toReview ? .ready : read ? .queued : .waiting
-            if let i = queue.firstIndex(where: { $0.id == p.id }) {
-                queue[i].revision += 1
-                queue[i].status = status
-            } else {
-                if batch == nil { batch = ImportBatch(notebookID: p.notebookID, started: Date()) }
-                queue.append(ImportItem(id: p.id, status: status, batchID: batch!.id))
-            }
-        }
-        if let batch { batches.append(batch) }
+    private func enqueue(_ pages: [PageRecord], read: Bool, hold: Bool) {
+        place(pages) { self.lineStatus($0, read: read, hold: hold) }
         pump()
     }
 
-    /// Unread pages from an earlier launch go back on Import, as an "Earlier import" batch per notebook.
+    /// Each page's row gets `status(page)` and its thumbnail reloads; pages without a row go into a new batch.
+    func place(_ pages: [PageRecord], _ status: (PageRecord) -> ImportItem.Status) {
+        var batch: ImportBatch?
+        for p in pages {
+            if let i = queue.firstIndex(where: { $0.id == p.id }) {
+                queue[i].revision += 1
+                queue[i].status = status(p)
+            } else {
+                if batch == nil { batch = ImportBatch(notebookID: p.notebookID, started: Date()) }
+                queue.append(ImportItem(id: p.id, status: status(p), batchID: batch!.id))
+            }
+        }
+        if let batch { batches.append(batch) }
+    }
+
+    /// A page's row once it is through Prepare: ready when read, held after a retake (`hold`), else in line (or not read).
+    func lineStatus(_ page: PageRecord, read: Bool, hold: Bool = true) -> ImportItem.Status {
+        if page.status != .queued { return .ready }
+        if hold, case .retake? = page.prep?.outcome { return .held }
+        return read ? .queued : .waiting
+    }
+
+    /// Unread pages from an earlier launch go back on Import, as an "Earlier import" batch per notebook. A held page
+    /// stays held; one never prepared is read as shot.
     func requeue() {
         let left = pages.filter { p in p.status == .queued && !queue.contains { $0.id == p.id } }
         for notebook in notebooks.reversed() where left.contains(where: { $0.notebookID == notebook.id }) {
             let batch = ImportBatch(notebookID: notebook.id)
             batches.insert(batch, at: 0)
-            let rows = left.filter { $0.notebookID == notebook.id }.map { ImportItem(id: $0.id, status: readOnImport ? .queued : .waiting, batchID: batch.id) }
+            let rows = left.filter { $0.notebookID == notebook.id }.map {
+                ImportItem(id: $0.id, status: lineStatus($0, read: readOnImport), batchID: batch.id)
+            }
             queue.insert(contentsOf: rows, at: 0)
         }
+        // ponytail: no Prepare on launch, so As Shot holds and nothing calls a model unasked. A page cut just before
+        // quitting is read as shot; Prepare Earlier Pages… prepares it.
         pump()
     }
 
+    /// Read, Retry and, for a held page, Read Anyway. Never for a page still in Prepare: it would be read as shot.
     func retry(_ id: ImportItem.ID) {
-        guard !recutting.contains(id), let i = queue.firstIndex(where: { $0.id == id }) else { return }
+        guard !recutting.contains(id), let i = queue.firstIndex(where: { $0.id == id }), queue[i].status != .preparing else { return }
+        if retakePageID == id { retakePageID = nil }
         queue[i].status = .queued
         pump()
     }
@@ -374,7 +435,7 @@ extension AppModel {
         }
     }
 
-    private func setItem(_ id: UUID, _ status: ImportItem.Status) {
+    func setItem(_ id: UUID, _ status: ImportItem.Status) {
         guard let i = queue.firstIndex(where: { $0.id == id }) else { return }
         queue[i].status = status
         if status == .reading { queue[i].started = Date() }
@@ -385,7 +446,7 @@ extension AppModel {
     private func read(_ id: PageID) async {
         guard let services, let page = page(id), let photo = imageURL(page) else { setItem(id, .failed("The page photo is missing.")); return }
         // Undo Split can replace the crop while its reader is running. Ignore late replies, including failures.
-        func currentCrop() -> Bool { !recutting.contains(id) && self.page(id)?.imageFile == page.imageFile }
+        func currentCrop() -> Bool { !recutting.contains(id) && self.page(id)?.readFile == page.readFile }
         setItem(id, .reading)
         await flushWrites()
         // Readers get the library page file itself; they re-encode it for sending.
@@ -600,7 +661,7 @@ extension AppModel {
                 Task { @MainActor in if self.locating?.id == id { self.locating?.done = done } }
             }
             guard !Task.isCancelled, services.locator() != nil, !removingPages.contains(id),
-                  !recutting.contains(id), self.page(id)?.imageFile == page.imageFile else { return true }
+                  !recutting.contains(id), self.page(id)?.readFile == page.readFile else { return true }
             // Its reading changed meanwhile (read again, or marks relabelled): located again from the new one.
             guard output(id, .main) == main, output(id, .second) == second else {
                 if !boxQueue.contains(id) { boxQueue.append(id) }
@@ -730,7 +791,7 @@ extension AppModel {
         }
         // Off, another model, or the page read again, rewritten or removed meanwhile: dropped.
         guard services.locator() != nil, boxModelSetting == setting, !removingPages.contains(id), !recutting.contains(id),
-              let now = self.page(id), now.imageFile == page.imageFile, pageText(now) == text else { return nil }
+              let now = self.page(id), now.readFile == page.readFile, pageText(now) == text else { return nil }
         if stored.lines.isEmpty, located.lines.isEmpty { boxesFailed.insert(id) } // not n line calls per click; next launch
         if stored.lines.isEmpty, !located.lines.isEmpty, boxCache[id]?.lines.isEmpty != false {
             var boxes = boxCache[id] ?? stored

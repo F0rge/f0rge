@@ -365,7 +365,7 @@ public struct LibraryRemoval: Sendable {
         }
         var removed = Set<String>(), kept = Set<String>()
         for page in pages {
-            let files = [page.imageFile, page.sourceImage].compactMap { $0 }
+            let files = [page.imageFile, page.sourceImage, page.prep?.file].compactMap { $0 }
             if expectedPages.contains(page.id) { removed.formUnion(files) } else { kept.formUnion(files) }
         }
         return removed.subtracting(kept)
