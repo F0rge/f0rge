@@ -2568,16 +2568,6 @@ export async function downloadCashSummaryCsv(fromDate: string, toDate: string): 
   );
 }
 
-export type HomeAttentionKind = "low_stock" | "stocktake" | "returns" | "layby" | "bank";
-
-export type HomeAttentionItem = WithLiteral<Schema["HomeAttentionItem"], "kind", HomeAttentionKind>;
-
-export type HomeMovementItem = Schema["HomeRecentMovement"];
-
-export type HomeSummary = Omit<Schema["HomeSummaryResponse"], "needs_attention"> & {
-  needs_attention: HomeAttentionItem[];
-};
-
 export type SkuSearchHit = Schema["SkuSearchHit"];
 
 export type PurchaseOrderSearchHit = Schema["PurchaseOrderSearchHit"];
@@ -2603,22 +2593,12 @@ function withPickSettings(raw: AppSettings): AppSettings {
   };
 }
 
-export function getHomeSummary(): Promise<HomeSummary> {
-  return apiFetch<HomeSummary>("/home");
-}
-
 export type HomePerformance = Schema["HomePerformanceResponse"];
 
 export function getHomePerformance(days: 7 | 30, locationId: string, signal?: AbortSignal): Promise<HomePerformance> {
   const params = new URLSearchParams({ days: String(days) });
   if (locationId) params.set("location_id", locationId);
   return apiFetch<HomePerformance>(`/home/performance?${params}`, { signal });
-}
-
-export function getHomeLowStock(locationId: string, offset: number, signal?: AbortSignal) {
-  const params = new URLSearchParams({ offset: String(offset) });
-  if (locationId) params.set("location_id", locationId);
-  return apiFetch<Schema["HomeLowStockResponse"]>(`/home/low-stock?${params}`, { signal });
 }
 
 export function searchAll(q: string, signal?: AbortSignal): Promise<SearchResponse> {
