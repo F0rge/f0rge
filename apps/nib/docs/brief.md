@@ -48,6 +48,8 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
 21. As the journal owner, I want each glossary word to list every day that mentions it, so that I can follow a person or project through the journal.
 22. As the journal owner, I want to choose per glossary word whether a known misreading is highlighted or fixed silently, so that unambiguous fixes cost no attention and ambiguous ones stay visible.
 23. As the journal owner, I want every yellow word boxed on the page photo, and clicking a yellow word (or its box) to show a magnified view of that word, so that I can see the ink I'm judging without hunting for it.
+24. As the journal owner, I want each page prepared before it is read (cut to the page, light evened, ink darkened), first by fixed tools and then by rounds in which a model looks at the result, so that the readers see the ink as clearly as possible; I can see each round, undo the last one, or use the photo as shot.
+25. As the journal owner, I want a page that no adjustment can fix (a finger over it, out of focus) held for a retake instead of read, so that a bad photo does not cost a review.
 
 ## Implementation Decisions
 
@@ -55,7 +57,13 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
 - **Placement:** Nx project `nib` at `apps/nib`, tagged `platform:swift`. CI builds and tests on a macOS runner. No CD.
 - **App:** macOS SwiftUI, run from my own build. Not sandboxed, because the Codex and Claude readers start their command-line tools.
 - **Storage:** SQLite for pages, transcripts, corrections, glossary and profile. Original photos and page crops are files in the app's folder. No server and no sync. Before a schema migration the store backs itself up.
-- **Capture:** Continuity Camera plus folder import. Stills only. Readers get metadata-free JPEG page crops of about 2000 px.
+- **Capture:** Continuity Camera plus folder import. Stills only. Readers get metadata-free JPEG page crops of about 2000 px: the prepared copy when there is one.
+- **Prepare:** every page cut from a photo is prepared before it is read; Import's steps are Prepare · Read · Place words, and no step names a model.
+  - Tools first: the page outline from Vision's document segmentation, straightened. Then, with Import › Prepare › Prepare with AI (on by default), up to 6 rounds in which the main reader's model sees the page as prepared (about 2000 px) and the page crop it is made from, turned the same way, at 1200 px with the current outline drawn on it, and answers one tool (rotate, set_corners, even_light, ink_contrast, sharpen) or ends the rounds: done, or retake. Nothing is binarized. No reader available: the tools only.
+  - The prepared copy is a new JPEG (quality 0.95, up to 3000 px) in the library; the crop is never changed. Readers, word boxes, Review and Days use the prepared copy. With no step applied, or after Use As Shot, there is no copy and the page is read as shot. A row's thumbnail and "Prepared in N rounds ›" (or "As shot ›") open a popover: Prepared or As shot, a one-line summary, each round behind Show steps, Undo Last Round and Use As Shot; a page read as shot shows its photo and Prepare Again. On a page already read these drop its reading, fixes and boxes and read it afresh, after a confirmation; reviewed pages are never prepared again.
+  - A retake holds the page unread, its reason on the row, until Read Anyway or Retake with iPhone. The first photo of an iPhone delivery within 3 minutes of the click replaces the held page in place (same page, place, notebook and notes) and goes through Prepare; a two-page spread is added as new pages instead and the page stays held. Nothing deletes a held page on its own; any other import, Read Anyway or a prep change drops the pending retake. Whenever an unread page's image changes (a retake or a new prep), anything already read from the old image is dropped with it, so every reader reads the new one.
+  - Adjust Split prepares both pages again; Undo Split renders their old steps on the re-cut crop, so the restored boxes still fit. Read Again keeps the prepared copy.
+  - Import's Prepare menu: Prepare with AI, Prepare Last Import Again, and Prepare Earlier Pages… (pages never prepared, not reviewed and without fixes or line edits: no review work is dropped in bulk). Nothing is prepared on launch: a page cut just before quitting is read as shot until prepared from this menu. Preparing a page already read drops its readings and word boxes.
 - **Readers:** one interface with four adapters (Ollama, OpenRouter with its key in the Keychain, Codex CLI, Claude CLI). Defaults: Claude main, Gemma 4 31B second. Output is plain text in the profile's conventions, parsed by the app.
 - **Accounts (Settings › Readers):** the app never stores a subscription password or token itself.
   - **Claude, subscription:** "Sign in…" runs `claude auth login --claudeai`. The browser opens and Claude Code keeps the session. The app reads `claude auth status --json` for status and reads pages with `claude -p`.
@@ -64,6 +72,7 @@ Everything stays on the Mac: a SQLite database plus the photos in the app's fold
   - **OpenRouter:** API key, kept in the Keychain.
   - **Ollama:** found at localhost:11434; the app shows its version and lets you pick an installed model.
   - Each account shows Signed in / Not signed in / Waiting for browser / Running / No key.
+  - With Prepare with AI on, the main reader also gets each page it prepares: on import (even with Read on import off), and when you prepare again or adjust a split: up to two images per round (the page as prepared, and its page crop at 1200 px with the outline drawn), up to 6 rounds. A cloud reader means those images go to its provider too; Import's destinations line says so.
   - A reader that loses its sign-in goes "offline" and its pages retry once it is back.
 - **Settings tabs:**
   - Readers: accounts, main and second reader with their model, reading toggles, number of example pages.

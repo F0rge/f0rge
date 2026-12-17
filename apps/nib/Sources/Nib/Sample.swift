@@ -170,6 +170,33 @@ enum Sample {
             """, main: ""),
     ]
 
+    /// `-NibDemo sample`'s two photos, of a page on a desk with a shadow over it: imported at launch, they go through
+    /// Prepare, whose rounds the demo's main reader scripts (`prepReply`).
+    static let deskPages: [Page] = [
+        Page(number: 15, truth: """
+            15/11/2026
+            · Plant the garlic
+            - Odile sent the Lantern proofs
+            x Return the trailer
+            """, main: ""),
+        Page(number: 16, truth: """
+            16/11/2026
+            · Order more twine
+            △ Cold but bright
+            """, main: ""),
+    ]
+
+    /// The demo main reader's reply to a Prepare round for the `conversation`-th page it prepares (from 1): every third
+    /// page from the second asks for a retake; the others even the light, darken the ink, then are done.
+    static func prepReply(conversation: Int, round: Int) -> String {
+        let script = conversation % 3 == 2 ? [#"{"tool":"retake","why":"Finger over the page"}"#] : [
+            #"{"tool":"even_light","strength":0.7,"why":"Shadow across the lower half"}"#,
+            #"{"tool":"ink_contrast","amount":0.4,"why":"Faint strokes on the right"}"#,
+            #"{"tool":"done","why":"Every line is legible"}"#,
+        ]
+        return script[min(max(round, 1), script.count) - 1]
+    }
+
     static let genericMain = """
         18/11/2026
         · Sweep the shed
@@ -250,6 +277,15 @@ enum Sample {
 }
 
 extension Sample {
+    /// `-NibDemo sample`'s launch import: the desk photos, in file-name order.
+    static func deskPhotos(location: LibraryLocation) throws -> [URL] {
+        try deskPages.map { page in
+            let url = location.folder.appending(path: "IMG_0\(page.number).png")
+            try PlaceholderPage.renderOnDesk(page.truth, to: url, seed: page.number)
+            return url
+        }
+    }
+
     /// `-NibDemo import`: a second notebook with its own pages, then the incoming photos (one spread, one broken
     /// file), returned in the order they are dropped.
     static func seedImport(_ store: some PageStore, location: LibraryLocation) async throws -> [URL] {
@@ -361,6 +397,37 @@ extension PlaceholderPage {
             ctx.setFillColor(CGColor(gray: 0, alpha: 0.35 * (1 - Double(abs(dx)) / 25)))
             ctx.fill(CGRect(x: size.width + Double(dx), y: 0, width: 1, height: size.height))
         }
+        guard let image = ctx.makeImage(),
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+        else { throw CocoaError(.fileWriteUnknown) }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else { throw CocoaError(.fileWriteUnknown) }
+    }
+}
+
+extension PlaceholderPage {
+    /// A placeholder page lying slightly turned on a dark desk, a shadow over its lower half: something for the page
+    /// outline and the light to fix.
+    static func renderOnDesk(_ text: String, to url: URL, seed: Int) throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "nib-desk-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        _ = try render(text, to: dir.appending(path: "page.png"), seed: seed)
+        let page = try PageImaging.load(dir.appending(path: "page.png"))
+        let w = Int(size.width * 1.3), h = Int(size.height * 1.2)
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let shadow = CGGradient(colorsSpace: space, colors: [CGColor(gray: 0, alpha: 0.35), CGColor(gray: 0, alpha: 0)] as CFArray, locations: [0, 1])
+        else { throw CocoaError(.fileWriteUnknown) }
+        ctx.setFillColor(CGColor(srgbRed: 0.24, green: 0.19, blue: 0.15, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.translateBy(x: Double(w) / 2, y: Double(h) / 2)
+        ctx.rotate(by: 0.035)
+        let rect = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
+        ctx.draw(page, in: rect)
+        ctx.clip(to: rect)
+        ctx.drawLinearGradient(shadow, start: CGPoint(x: 0, y: rect.minY), end: CGPoint(x: 0, y: rect.midY), options: [])
         guard let image = ctx.makeImage(),
               let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
         else { throw CocoaError(.fileWriteUnknown) }

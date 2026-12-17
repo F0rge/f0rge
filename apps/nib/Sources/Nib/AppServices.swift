@@ -17,6 +17,9 @@ struct AppServices: Sendable {
     var launchImports: [URL] = []
     /// Delete launch imports once copied (the demo's generated photos).
     var launchImportsAreTemporary = false
+    /// Import › Prepare › Prepare with AI: the main reader's model takes rounds after the tools. Read when a page is
+    /// prepared, so a change applies to the next page.
+    var prepareWithAI: @Sendable () -> Bool = { UserDefaults.standard.object(forKey: AppModel.prepareWithAIKey) as? Bool ?? true }
 
     var images: ImageLibrary { ImageLibrary(location: location) }
 
@@ -166,7 +169,8 @@ enum Demo: String {
         var imports: [URL] = []
         if self != .empty {
             boxes = try await Sample.seed(store, location: location)
-            if self == .import { imports = try await Sample.seedImport(store, location: location) }
+            // Both go through Import: the sample's two desk photos show Prepare's rounds and a held page.
+            imports = self == .import ? try await Sample.seedImport(store, location: location) : try Sample.deskPhotos(location: location)
         }
         // Import is slow on purpose, so each step shows: the second reader starts offline for one read (the offline
         // state and Retry), and the main reader fails its third read (Couldn't read).
@@ -183,6 +187,7 @@ enum Demo: String {
 
 /// A reader that answers from canned synthetic text, optionally offline for its first reads or failing one read. With
 /// `reasoning` it reports progress as Claude does: thinking a few words at a time, then writing, then made-up numbers.
+/// Prepare rounds get `Sample.prepReply`.
 actor FakeReader: Reader {
     nonisolated let name: String
     private let delay: Duration
@@ -190,6 +195,8 @@ actor FakeReader: Reader {
     /// This read (1-based) fails with an error that is not "offline".
     private let failingRead: Int?
     private var reads = 0
+    /// Pages prepared so far.
+    private var preps = 0
     private let reasoning: String
     private let text: @Sendable (String) -> String
 
@@ -208,6 +215,12 @@ actor FakeReader: Reader {
     }
 
     func read(image: URL, prompt: String, attachments: [URL], progress: @escaping @Sendable (ReadProgress) -> Void) async throws -> String {
+        if prompt.hasPrefix("You are preparing") {
+            try await Task.sleep(for: min(delay, .seconds(2)))
+            let round = prompt.firstMatch(of: /This is round (\d+) of/).flatMap { Int($0.1) } ?? 1
+            if round == 1 { preps += 1 }
+            return Sample.prepReply(conversation: preps, round: round)
+        }
         if reasoning.isEmpty {
             try await Task.sleep(for: delay)
         } else {

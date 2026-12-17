@@ -31,9 +31,10 @@ enum SettingsTab: String, CaseIterable { case readers = "Readers", journal = "Jo
 
 /// One Import row: a photo waiting to be cut into pages, or one page moving through reading.
 struct ImportItem: Identifiable {
-    /// `preparing`: a photo not cut yet; `importFailed`: one that could not be. `waiting`: not read (Read on import is
-    /// off). `offline`: no reader is available; the page waits for one.
-    enum Status: Equatable { case preparing, importFailed(String), queued, reading, ready, waiting, failed(String), offline }
+    /// `preparing`: a photo not cut yet, or a page waiting for or in Prepare; `importFailed`: a photo that could not be
+    /// cut. `held`: its preparation asked for a retake, so it is not read. `waiting`: not read (Read on import is off).
+    /// `offline`: no reader is available; the page waits for one.
+    enum Status: Equatable { case preparing, importFailed(String), held, queued, reading, ready, waiting, failed(String), offline }
 
     /// The page; for a photo not cut yet, the row's own id.
     let id: UUID
@@ -120,9 +121,25 @@ final class AppModel {
     /// Oldest first.
     var batches: [ImportBatch] = []
     /// Photos waiting to be cut, in import order: one loop cuts them one at a time (`importFiles`).
-    @ObservationIgnored var pendingPhotos: [(item: UUID, url: URL, temporary: Bool)] = []
+    @ObservationIgnored var pendingPhotos: [(item: UUID, url: URL, temporary: Bool, replacing: PageID?)] = []
     /// The photo being cut now.
     var cuttingID: UUID?
+    /// Pages waiting for Prepare, in order, and whether each is read once prepared (`prepare`).
+    var prepareQueue: [(id: PageID, read: Bool)] = []
+    /// The page Prepare is working on, and the AI round it is in (0 while only the tools run).
+    var preparing: (id: PageID, round: Int)?
+    @ObservationIgnored var prepareTask: Task<Void, Never>?
+    /// The current page's preparation: cancelled when that page is removed, cut again or its readings are replaced.
+    @ObservationIgnored var prepareJob: Task<Void, Never>?
+    /// The held page Retake with iPhone was clicked for, and when (`pendingRetake`).
+    var retakePageID: PageID? { didSet { retakeAsked = .now } }
+    @ObservationIgnored var retakeAsked = Date.distantPast
+    /// A held page whose retake photo is being cut: Read Anyway and prep changes wait for it.
+    var retakeArriving: PageID?
+    /// A retake that could not replace its held page (it was a spread), for one line on Import.
+    var retakeNote: String?
+    /// Unreviewed pages with a line edit (corrections are in `corrections`): review work Prepare Earlier Pages keeps.
+    var editedPages: Set<PageID> = []
     /// Spread pages whose files Adjust Split is rewriting: nothing else may read, reset or remove them meanwhile.
     var recutting: Set<PageID> = []
     /// One reversible adjustment, until the new pages are edited or replaced.
@@ -130,7 +147,8 @@ final class AppModel {
     @ObservationIgnored let splitUndoTarget = NSObject()
     /// How long each page read this launch took, for the batches' time left.
     var readDurations: [TimeInterval] = []
-    var showImporter = false
+    /// Choose Photos… and ⌘O; any other import drops a pending retake.
+    var showImporter = false { didSet { if showImporter { retakePageID = nil } } }
     @ObservationIgnored var readingTask: Task<Void, Never>?
     var retryScheduled = false
     private var launchImported = false
@@ -233,6 +251,7 @@ final class AppModel {
             currentNotebookID = notebooks.first { $0.id == stored }?.id ?? notebooks.first?.id ?? Notebook.defaultID
             for page in pages where page.status != .reviewed {
                 outputs[page.id] = try await s.store.readerOutputs(for: page.id)
+                if try await !s.store.lineEdits(for: page.id).isEmpty { editedPages.insert(page.id) }
             }
             refreshDerived()
             load = .ready
@@ -280,7 +299,10 @@ final class AppModel {
         pageNumberCache = nil
     }
 
-    func imageURL(_ page: PageRecord) -> URL? { try? services?.images.url(for: page.imageFile) }
+    /// The page as readers, word boxes, Review and Days see it: the prepared copy, else the crop.
+    func imageURL(_ page: PageRecord) -> URL? { try? services?.images.url(for: page.readFile) }
+    /// The page crop as shot.
+    func asShotURL(_ page: PageRecord) -> URL? { try? services?.images.url(for: page.imageFile) }
     func page(_ id: PageID) -> PageRecord? { pages.first { $0.id == id } }
 
     /// The in-memory copy of a saved page. Like `PageStore.save`, it keeps the page's position: a copy taken before a
@@ -446,6 +468,7 @@ final class AppModel {
 
     /// Add Pages (sidebar, ⌘O): opens Import, aimed at the notebook on show; ⌘O also opens the file chooser.
     func addPages(choosing: Bool = false) {
+        retakePageID = nil
         if case let .notebook(notebook) = section { setNotebook(notebook.id) }
         section = .importer
         if choosing { showImporter = true }
@@ -517,7 +540,7 @@ final class AppModel {
         // Stored boxes only: the pipeline locates them after reading, and they attach here when ready.
         let boxes = await storedBoxes(id)
         let edits = (try? await services.store.lineEdits(for: id)) ?? []
-        guard selectedPageID == id, !recutting.contains(id), let current = self.page(id), current.imageFile == page.imageFile else { return }
+        guard selectedPageID == id, !recutting.contains(id), let current = self.page(id), current.readFile == page.readFile else { return }
         var review = makeReview(page: current, main: main, second: current.status == .reviewed ? nil : output(id, .second))
         review.attach(services.locator() == nil ? PageBoxes() : boxCache[id] ?? boxes)
         let session = ReviewSession(page: current, review: review, imageURL: imageURL(page))
@@ -885,6 +908,7 @@ final class AppModel {
         corrections += records
         // Saved even when back to the original, so an earlier edit is not replayed.
         let edit = LineEdit(pageID: page, line: line, before: before, after: after)
+        editedPages.insert(page)
         write { store in try await store.changeCorrections(deleting: stale, saving: records, edit: edit) }
         refreshDerived()
     }
@@ -1117,6 +1141,8 @@ final class AppModel {
             marksTried[id] = nil
         }
         boxQueue.removeAll(where: ids.contains)
+        cancelPrepare(ids)
+        editedPages.subtract(ids)
         boxesTried.subtract(ids)
         boxesFailed.subtract(ids)
         queue.removeAll { ids.contains($0.id) }

@@ -220,10 +220,12 @@ public struct PageRecord: Sendable, Hashable, Codable, Identifiable {
     public var splitFraction: Double?
     /// Which half of a split spread this page is: 0 left, 1 right; nil when not split.
     public var side: Int?
+    /// The prepared copy of the page crop that readers, word boxes and Review use; nil means the page crop as shot.
+    public var prep: PagePrep?
 
     public init(id: PageID = UUID(), notebookID: UUID = Notebook.defaultID, order: Int, imageFile: String, type: PageType = .daily,
                 status: PageStatus = .queued, transcript: String? = nil, importedAt: Date = Date(),
-                sourceImage: String? = nil, quarterTurns: Int = 0, splitFraction: Double? = nil, side: Int? = nil) {
+                sourceImage: String? = nil, quarterTurns: Int = 0, splitFraction: Double? = nil, side: Int? = nil, prep: PagePrep? = nil) {
         self.id = id
         self.notebookID = notebookID
         self.order = order
@@ -236,6 +238,7 @@ public struct PageRecord: Sendable, Hashable, Codable, Identifiable {
         self.quarterTurns = quarterTurns
         self.splitFraction = splitFraction
         self.side = side
+        self.prep = prep
     }
 }
 
@@ -362,7 +365,7 @@ public struct LibraryRemoval: Sendable {
         }
         var removed = Set<String>(), kept = Set<String>()
         for page in pages {
-            let files = [page.imageFile, page.sourceImage].compactMap { $0 }
+            let files = [page.imageFile, page.sourceImage, page.prep?.file].compactMap { $0 }
             if expectedPages.contains(page.id) { removed.formUnion(files) } else { kept.formUnion(files) }
         }
         return removed.subtracting(kept)
@@ -388,12 +391,14 @@ public struct PageReading: Sendable {
     public var edits: [LineEdit] = []
     public var words: [WordBox] = []
     public var lines: [Int: NormalizedRect] = [:]
+    /// A retake: the page takes a new photo, so its `sourceImage` may change. Otherwise a changed photo means a stale copy.
+    public var newPhoto = false
 
     public init(page: PageRecord) { self.page = page }
 
     func validate(against current: PageRecord?) throws {
         guard let current, current.status != .reviewed, page.status != .reviewed,
-              current.notebookID == page.notebookID, current.sourceImage == page.sourceImage,
+              current.notebookID == page.notebookID, newPhoto || current.sourceImage == page.sourceImage,
               outputs.allSatisfy({ $0.pageID == page.id }), corrections.allSatisfy({ $0.pageID == page.id }),
               edits.allSatisfy({ $0.pageID == page.id }) else { throw ReaderFailure("The page has changed. Reopen it and try again.") }
     }

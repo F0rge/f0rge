@@ -395,10 +395,12 @@ struct SidebarActivity {
             progress = p.read < p.total && p.boxes > 0 ? "\(reading) · boxes \(p.boxes)" : reading
             fraction = Double(p.read < p.total ? p.read : p.located) / Double(p.total)
         } else if preparing > 0 {
-            progress = preparing == 1 ? "Preparing 1 photo" : "Preparing \(preparing) photos"
+            progress = preparing == 1 ? "Preparing 1 page" : "Preparing \(preparing) pages"
         } else if case let notRead = model.queue.count(where: { $0.status == .waiting }), notRead > 0 {
             // Read on import is off: Import's Read All is one click away.
             progress = notRead == 1 ? "1 page not read" : "\(notRead) pages not read"
+        } else if case let held = model.queue.count(where: { $0.status == .held }), held > 0 {
+            progress = held == 1 ? "1 page to retake" : "\(held) pages to retake"
         }
         // One line per name: both readers can be the same model.
         var seen = Set<String>()
