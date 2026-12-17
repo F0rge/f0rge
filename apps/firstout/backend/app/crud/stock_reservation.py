@@ -17,7 +17,7 @@ from f0rge_db.organisation import tenant_id_ctx
 
 Holder = tuple[str, uuid.UUID]
 # Locations whose stock the company can sell from; on-water and other types do not count.
-_SELLABLE_TYPES = (LocationType.SHOWROOM, LocationType.WAREHOUSE)
+SELLABLE_LOCATION_TYPES = (LocationType.SHOWROOM, LocationType.WAREHOUSE)
 
 
 def sku_lock_key(team_id: uuid.UUID, sku_id: uuid.UUID) -> int:
@@ -54,7 +54,7 @@ class StockReservationCRUD(BaseCRUD):
                 LocationStock.team_id == tenant_id_ctx.get(),
                 LocationStock.sku_id.in_(sku_ids),
                 Location.is_archived.is_(False),
-                Location.type.in_(_SELLABLE_TYPES),
+                Location.type.in_(SELLABLE_LOCATION_TYPES),
             )
             .group_by(LocationStock.sku_id)
         )

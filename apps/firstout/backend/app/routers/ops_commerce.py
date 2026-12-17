@@ -9,7 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.dependencies.auth import get_storefront_refund_workflow_service
-from app.schemas.ops_commerce import OpsProductsResponse, StorefrontCheckoutSafetyResponse
+from app.schemas.ops_commerce import (
+    OpsProductsResponse,
+    StorefrontCheckoutSafetyResponse,
+    StorefrontStockRequestsResponse,
+    StorefrontStockRequestsUpdate,
+)
 from app.schemas.ops_commerce_order import (
     StorefrontFulfillmentEventAck,
     StorefrontFulfillmentEventAckResponse,
@@ -127,6 +132,23 @@ async def accept_paid_order(
         request_host=request.url.hostname or "",
     )
     return JSONResponse(status_code=status_code, content=result.model_dump(mode="json"))
+
+
+@router.put("/stock-requests", response_model=StorefrontStockRequestsResponse)
+async def replace_stock_requests(
+    body: StorefrontStockRequestsUpdate,
+    request: Request,
+    authorization: Optional[str] = Header(default=None),
+    x_ops_company_id: Optional[str] = Header(default=None),
+    service: OpsCommerceService = Depends(get_ops_commerce_service),
+) -> StorefrontStockRequestsResponse:
+    """The shop reports how many shoppers are waiting for each product. Counts only."""
+    return await service.replace_stock_requests(
+        body.items,
+        authorization=authorization,
+        requested_company=x_ops_company_id,
+        request_host=request.url.hostname or "",
+    )
 
 
 @router.get("/fulfillment-events", response_model=StorefrontFulfillmentEventList)

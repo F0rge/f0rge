@@ -95,9 +95,9 @@ class HomePerformanceService:
         today = shop_today()
         start = today - timedelta(days=days)
         previous = start - timedelta(days=days)
-        locations = await self._locations(team, location_id)
+        locations = await self.locations(team, location_id)
         can_view_margin = await PermissionService(self.db).has_permission(user_id, STOCK_COST_VIEW)
-        documents = _documents(team, previous, today)
+        documents = sales_documents(team, previous, today)
         rows = await self.db.execute(_daily_sales(team, documents, can_view_margin))
         sales: dict[date, _Sales] = defaultdict(_Sales)
         by_location = {
@@ -143,13 +143,13 @@ class HomePerformanceService:
     ) -> HomeLowStockResponse:
         team = current_tenant_id()
         if location_id is not None:
-            await self._locations(team, location_id)
+            await self.locations(team, location_id)
         count, rows = await self._low_stock(
             team, location_id, limit=LOW_STOCK_PAGE_SIZE, offset=offset
         )
         return HomeLowStockResponse(low_stock_count=count, low_stock=rows)
 
-    async def _locations(
+    async def locations(
         self, team: uuid.UUID, location_id: Optional[uuid.UUID]
     ) -> dict[uuid.UUID, str]:
         locations = dict(
@@ -266,7 +266,7 @@ class HomePerformanceService:
         ]
 
 
-def _documents(team: uuid.UUID, start: date, end: date) -> CTE:
+def sales_documents(team: uuid.UUID, start: date, end: date) -> CTE:
     """One event per issued invoice or credit, on its own date and net of VAT."""
     events = union_all(
         select(

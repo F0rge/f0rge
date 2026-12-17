@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class OpsMadeToOrderOfferResponse(BaseModel):
@@ -66,3 +66,34 @@ class StorefrontCheckoutSafetyResponse(BaseModel):
     checkout_allowed: bool
     reason: Optional[str] = None
     paid_recovery_retained: Literal[True] = True
+
+
+class StorefrontStockRequest(BaseModel):
+    """How many shoppers asked to hear when one product is back. Never who they are."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_sku_id: uuid.UUID
+    waiting: int = Field(ge=1)
+    oldest_at: datetime
+
+
+class StorefrontStockRequestsUpdate(BaseModel):
+    """Every product shoppers are waiting for right now. Replaces the previous report."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[StorefrontStockRequest] = Field(max_length=5000)
+
+    @field_validator("items")
+    @classmethod
+    def _each_product_once(
+        cls, items: list[StorefrontStockRequest]
+    ) -> list[StorefrontStockRequest]:
+        if len({item.source_sku_id for item in items}) != len(items):
+            raise ValueError("Each product can be reported once")
+        return items
+
+
+class StorefrontStockRequestsResponse(BaseModel):
+    products: int

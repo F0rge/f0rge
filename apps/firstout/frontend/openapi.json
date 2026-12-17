@@ -4553,6 +4553,82 @@
         }
       }
     },
+    "/api/v1/ops-commerce/v1/stock-requests": {
+      "put": {
+        "tags": [
+          "ops-commerce"
+        ],
+        "summary": "Replace Stock Requests",
+        "description": "The shop reports how many shoppers are waiting for each product. Counts only.",
+        "operationId": "replace_stock_requests_api_v1_ops_commerce_v1_stock_requests_put",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-ops-company-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ops-Company-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorefrontStockRequestsUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorefrontStockRequestsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/ops-commerce/v1/fulfillment-events": {
       "get": {
         "tags": [
@@ -17379,6 +17455,439 @@
         }
       }
     },
+    "/api/v1/home/layout": {
+      "get": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Home Layout",
+        "description": "The signed-in person's own Home page. ``widgets`` is null while it is the default one.",
+        "operationId": "home_layout_api_v1_home_layout_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeLayout-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Save Home Layout",
+        "description": "Replace the signed-in person's own Home page. Null ``widgets`` goes back to the default.",
+        "operationId": "save_home_layout_api_v1_home_layout_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomeLayout-Input"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeLayout-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/home/needs-ordering": {
+      "get": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Home Needs Ordering",
+        "description": "Products sold, or asked for on the shop, that on hand and on order do not cover.",
+        "operationId": "home_needs_ordering_api_v1_home_needs_ordering_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeNeedsOrderingResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/home/running-low": {
+      "get": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Home Running Low",
+        "description": "Products at or below ``max_on_hand`` that were invoiced in the last ``days`` days.",
+        "operationId": "home_running_low_api_v1_home_running_low_get",
+        "parameters": [
+          {
+            "name": "max_on_hand",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 99,
+              "minimum": 0,
+              "default": 2,
+              "title": "Max On Hand"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "30",
+                "60",
+                "90",
+                "180"
+              ],
+              "type": "string",
+              "default": "60",
+              "title": "Days"
+            }
+          },
+          {
+            "name": "include_do_not_reorder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Do Not Reorder"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeRunningLowResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/home/best-sellers": {
+      "get": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Home Best Sellers",
+        "description": "The ten products with the highest invoiced sales, against the period before.",
+        "operationId": "home_best_sellers_api_v1_home_best_sellers_get",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "7",
+                "30"
+              ],
+              "type": "string",
+              "default": "30",
+              "title": "Days"
+            }
+          },
+          {
+            "name": "location_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Location Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeBestSellersResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/home/orders-in-progress": {
+      "get": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Home Orders In Progress",
+        "description": "Open customer orders, each counted once at its furthest stage.",
+        "operationId": "home_orders_in_progress_api_v1_home_orders_in_progress_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeOrdersInProgressResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/home/arriving": {
+      "get": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Home Arriving",
+        "description": "Units on order by expected week. Expected is an estimate: order date plus lead time.",
+        "operationId": "home_arriving_api_v1_home_arriving_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeArrivingResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/home/stock-age": {
+      "get": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Home Stock Age",
+        "description": "Stock on hand per category by days since it last arrived.",
+        "operationId": "home_stock_age_api_v1_home_stock_age_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeStockAgeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/home/owed": {
+      "get": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Home Owed",
+        "description": "Open invoice balances by how late they are.",
+        "operationId": "home_owed_api_v1_home_owed_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeOwedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/home/bills-to-pay": {
+      "get": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Home Bills To Pay",
+        "description": "Open supplier bill balances by the week they are due.",
+        "operationId": "home_bills_to_pay_api_v1_home_bills_to_pay_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeBillsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/home/cash": {
+      "get": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Home Cash",
+        "description": "Payments in and out per week for twelve weeks.",
+        "operationId": "home_cash_api_v1_home_cash_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeCashResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings": {
       "get": {
         "tags": [
@@ -26473,6 +26982,116 @@
         ],
         "title": "HeldSaleResumeResult"
       },
+      "HomeArrivingOrder": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "po_number": {
+            "type": "string",
+            "title": "Po Number"
+          },
+          "supplier_name": {
+            "type": "string",
+            "title": "Supplier Name"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "units": {
+            "type": "number",
+            "title": "Units"
+          },
+          "expected_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected On"
+          },
+          "late_days": {
+            "type": "integer",
+            "title": "Late Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "po_number",
+          "supplier_name",
+          "status",
+          "units",
+          "expected_on",
+          "late_days"
+        ],
+        "title": "HomeArrivingOrder"
+      },
+      "HomeArrivingResponse": {
+        "properties": {
+          "late_units": {
+            "type": "number",
+            "title": "Late Units"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/HomeArrivingWeek"
+            },
+            "type": "array",
+            "title": "Weeks"
+          },
+          "later_units": {
+            "type": "number",
+            "title": "Later Units"
+          },
+          "unknown_units": {
+            "type": "number",
+            "title": "Unknown Units"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HomeArrivingOrder"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "late_units",
+          "weeks",
+          "later_units",
+          "unknown_units",
+          "items"
+        ],
+        "title": "HomeArrivingResponse"
+      },
+      "HomeArrivingWeek": {
+        "properties": {
+          "week_start": {
+            "type": "string",
+            "format": "date",
+            "title": "Week Start"
+          },
+          "units": {
+            "type": "number",
+            "title": "Units"
+          }
+        },
+        "type": "object",
+        "required": [
+          "week_start",
+          "units"
+        ],
+        "title": "HomeArrivingWeek"
+      },
       "HomeAttentionItem": {
         "properties": {
           "kind": {
@@ -26505,6 +27124,318 @@
           "href"
         ],
         "title": "HomeAttentionItem"
+      },
+      "HomeBestSeller": {
+        "properties": {
+          "sku_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Sku Id"
+          },
+          "our_ref": {
+            "type": "string",
+            "title": "Our Ref"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "photo_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Version"
+          },
+          "qty": {
+            "type": "number",
+            "title": "Qty"
+          },
+          "net_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Net Zar"
+          },
+          "previous_net_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Previous Net Zar"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sku_id",
+          "our_ref",
+          "name",
+          "photo_version",
+          "qty",
+          "net_zar",
+          "previous_net_zar"
+        ],
+        "title": "HomeBestSeller"
+      },
+      "HomeBestSellersResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HomeBestSeller"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "HomeBestSellersResponse"
+      },
+      "HomeBillToPay": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "bill_number": {
+            "type": "string",
+            "title": "Bill Number"
+          },
+          "supplier_name": {
+            "type": "string",
+            "title": "Supplier Name"
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Due Date"
+          },
+          "balance_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Balance Zar"
+          },
+          "overdue_days": {
+            "type": "integer",
+            "title": "Overdue Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "bill_number",
+          "supplier_name",
+          "due_date",
+          "balance_zar",
+          "overdue_days"
+        ],
+        "title": "HomeBillToPay"
+      },
+      "HomeBillsResponse": {
+        "properties": {
+          "overdue_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Overdue Zar"
+          },
+          "overdue_count": {
+            "type": "integer",
+            "title": "Overdue Count"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/HomeBillsWeek"
+            },
+            "type": "array",
+            "title": "Weeks"
+          },
+          "later_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Later Zar"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HomeBillToPay"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "overdue_zar",
+          "overdue_count",
+          "weeks",
+          "later_zar",
+          "items"
+        ],
+        "title": "HomeBillsResponse"
+      },
+      "HomeBillsWeek": {
+        "properties": {
+          "week_start": {
+            "type": "string",
+            "format": "date",
+            "title": "Week Start"
+          },
+          "zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Zar"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "week_start",
+          "zar",
+          "count"
+        ],
+        "title": "HomeBillsWeek"
+      },
+      "HomeCashResponse": {
+        "properties": {
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/HomeCashWeek"
+            },
+            "type": "array",
+            "title": "Weeks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "weeks"
+        ],
+        "title": "HomeCashResponse"
+      },
+      "HomeCashWeek": {
+        "properties": {
+          "week_start": {
+            "type": "string",
+            "format": "date",
+            "title": "Week Start"
+          },
+          "in_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "In Zar"
+          },
+          "out_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Out Zar"
+          }
+        },
+        "type": "object",
+        "required": [
+          "week_start",
+          "in_zar",
+          "out_zar"
+        ],
+        "title": "HomeCashWeek"
+      },
+      "HomeLayout-Input": {
+        "properties": {
+          "widgets": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/HomeLayoutWidget"
+                },
+                "type": "array",
+                "maxItems": 12
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Widgets"
+          },
+          "running_low": {
+            "$ref": "#/components/schemas/HomeRunningLowRule-Input"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "HomeLayout",
+        "description": "One person's Home page. ``widgets`` is null until they change it (the default page)."
+      },
+      "HomeLayout-Output": {
+        "properties": {
+          "widgets": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/HomeLayoutWidget"
+                },
+                "type": "array",
+                "maxItems": 12
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Widgets"
+          },
+          "running_low": {
+            "$ref": "#/components/schemas/HomeRunningLowRule-Output"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "widgets",
+          "running_low"
+        ],
+        "title": "HomeLayout",
+        "description": "One person's Home page. ``widgets`` is null until they change it (the default page)."
+      },
+      "HomeLayoutWidget": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "to-order",
+              "running-low",
+              "arriving",
+              "sales",
+              "categories",
+              "locations",
+              "best-sellers",
+              "orders",
+              "stock-age",
+              "owed",
+              "bills",
+              "cash"
+            ],
+            "title": "Key"
+          },
+          "size": {
+            "type": "string",
+            "enum": [
+              "s",
+              "m",
+              "l"
+            ],
+            "title": "Size"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "size"
+        ],
+        "title": "HomeLayoutWidget"
       },
       "HomeLowStockItem": {
         "properties": {
@@ -26579,6 +27510,389 @@
           "low_stock"
         ],
         "title": "HomeLowStockResponse"
+      },
+      "HomeNeedsOrderingDocument": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "sales_order",
+              "layby"
+            ],
+            "title": "Kind"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "customer_name": {
+            "type": "string",
+            "title": "Customer Name"
+          },
+          "qty": {
+            "type": "number",
+            "title": "Qty"
+          },
+          "amount_paid": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount Paid"
+          },
+          "total_inc_vat": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Total Inc Vat"
+          },
+          "days_waiting": {
+            "type": "integer",
+            "title": "Days Waiting"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "number",
+          "customer_name",
+          "qty",
+          "amount_paid",
+          "total_inc_vat",
+          "days_waiting"
+        ],
+        "title": "HomeNeedsOrderingDocument"
+      },
+      "HomeNeedsOrderingItem": {
+        "properties": {
+          "sku_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Sku Id"
+          },
+          "our_ref": {
+            "type": "string",
+            "title": "Our Ref"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "photo_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Version"
+          },
+          "supplier_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Name"
+          },
+          "on_hand": {
+            "type": "number",
+            "title": "On Hand"
+          },
+          "on_order": {
+            "type": "number",
+            "title": "On Order"
+          },
+          "sold_qty": {
+            "type": "number",
+            "title": "Sold Qty"
+          },
+          "covered_qty": {
+            "type": "number",
+            "title": "Covered Qty"
+          },
+          "to_order_qty": {
+            "type": "number",
+            "title": "To Order Qty"
+          },
+          "deposits_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Deposits Zar"
+          },
+          "shoppers_waiting": {
+            "type": "integer",
+            "title": "Shoppers Waiting"
+          },
+          "oldest_wait_days": {
+            "type": "integer",
+            "title": "Oldest Wait Days"
+          },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/HomeNeedsOrderingDocument"
+            },
+            "type": "array",
+            "title": "Documents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sku_id",
+          "our_ref",
+          "name",
+          "photo_version",
+          "supplier_name",
+          "on_hand",
+          "on_order",
+          "sold_qty",
+          "covered_qty",
+          "to_order_qty",
+          "deposits_zar",
+          "shoppers_waiting",
+          "oldest_wait_days",
+          "documents"
+        ],
+        "title": "HomeNeedsOrderingItem"
+      },
+      "HomeNeedsOrderingResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HomeNeedsOrderingItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "shoppers_as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shoppers As Of"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "shoppers_as_of"
+        ],
+        "title": "HomeNeedsOrderingResponse"
+      },
+      "HomeOrderInProgress": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "customer_name": {
+            "type": "string",
+            "title": "Customer Name"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "awaiting_stock",
+              "ready",
+              "packed",
+              "on_the_way"
+            ],
+            "title": "Stage"
+          },
+          "value_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Value Zar"
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "customer_name",
+          "stage",
+          "value_zar",
+          "days"
+        ],
+        "title": "HomeOrderInProgress"
+      },
+      "HomeOrderStage": {
+        "properties": {
+          "stage": {
+            "type": "string",
+            "enum": [
+              "awaiting_stock",
+              "ready",
+              "packed",
+              "on_the_way"
+            ],
+            "title": "Stage"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "value_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Value Zar"
+          },
+          "oldest_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stage",
+          "count",
+          "value_zar",
+          "oldest_days"
+        ],
+        "title": "HomeOrderStage"
+      },
+      "HomeOrdersInProgressResponse": {
+        "properties": {
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/HomeOrderStage"
+            },
+            "type": "array",
+            "title": "Stages"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HomeOrderInProgress"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stages",
+          "items"
+        ],
+        "title": "HomeOrdersInProgressResponse"
+      },
+      "HomeOwedBucket": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "not_due",
+              "1_30",
+              "31_60",
+              "61_plus"
+            ],
+            "title": "Key"
+          },
+          "zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Zar"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "zar",
+          "count"
+        ],
+        "title": "HomeOwedBucket"
+      },
+      "HomeOwedCustomer": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "customer_name": {
+            "type": "string",
+            "title": "Customer Name"
+          },
+          "owed_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Owed Zar"
+          },
+          "overdue_zar": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Overdue Zar"
+          },
+          "oldest_days": {
+            "type": "integer",
+            "title": "Oldest Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "customer_name",
+          "owed_zar",
+          "overdue_zar",
+          "oldest_days"
+        ],
+        "title": "HomeOwedCustomer"
+      },
+      "HomeOwedResponse": {
+        "properties": {
+          "buckets": {
+            "items": {
+              "$ref": "#/components/schemas/HomeOwedBucket"
+            },
+            "type": "array",
+            "title": "Buckets"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HomeOwedCustomer"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "buckets",
+          "items"
+        ],
+        "title": "HomeOwedResponse"
       },
       "HomePerformanceCategory": {
         "properties": {
@@ -26871,6 +28185,224 @@
           "created_at"
         ],
         "title": "HomeRecentMovement"
+      },
+      "HomeRunningLowItem": {
+        "properties": {
+          "sku_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Sku Id"
+          },
+          "our_ref": {
+            "type": "string",
+            "title": "Our Ref"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "photo_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Version"
+          },
+          "supplier_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Name"
+          },
+          "on_hand": {
+            "type": "number",
+            "title": "On Hand"
+          },
+          "on_order": {
+            "type": "number",
+            "title": "On Order"
+          },
+          "sold_qty": {
+            "type": "number",
+            "title": "Sold Qty"
+          },
+          "days_left": {
+            "type": "integer",
+            "title": "Days Left"
+          },
+          "lead_time_days": {
+            "type": "integer",
+            "title": "Lead Time Days"
+          },
+          "lead_time_is_default": {
+            "type": "boolean",
+            "title": "Lead Time Is Default"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sku_id",
+          "our_ref",
+          "name",
+          "photo_version",
+          "supplier_name",
+          "on_hand",
+          "on_order",
+          "sold_qty",
+          "days_left",
+          "lead_time_days",
+          "lead_time_is_default"
+        ],
+        "title": "HomeRunningLowItem"
+      },
+      "HomeRunningLowResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HomeRunningLowItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "HomeRunningLowResponse"
+      },
+      "HomeRunningLowRule-Input": {
+        "properties": {
+          "max_on_hand": {
+            "type": "integer",
+            "maximum": 99.0,
+            "minimum": 0.0,
+            "title": "Max On Hand",
+            "default": 2
+          },
+          "days": {
+            "type": "integer",
+            "enum": [
+              30,
+              60,
+              90,
+              180
+            ],
+            "title": "Days",
+            "default": 60
+          },
+          "include_do_not_reorder": {
+            "type": "boolean",
+            "title": "Include Do Not Reorder",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "HomeRunningLowRule",
+        "description": "Which products count as running low. Every business sets its own."
+      },
+      "HomeRunningLowRule-Output": {
+        "properties": {
+          "max_on_hand": {
+            "type": "integer",
+            "maximum": 99.0,
+            "minimum": 0.0,
+            "title": "Max On Hand",
+            "default": 2
+          },
+          "days": {
+            "type": "integer",
+            "enum": [
+              30,
+              60,
+              90,
+              180
+            ],
+            "title": "Days",
+            "default": 60
+          },
+          "include_do_not_reorder": {
+            "type": "boolean",
+            "title": "Include Do Not Reorder",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "max_on_hand",
+          "days",
+          "include_do_not_reorder"
+        ],
+        "title": "HomeRunningLowRule",
+        "description": "Which products count as running low. Every business sets its own."
+      },
+      "HomeStockAgeCategory": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "units": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "minItems": 4,
+            "title": "Units"
+          },
+          "cost_zar": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+                },
+                "type": "array",
+                "maxItems": 4,
+                "minItems": 4
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Zar"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category",
+          "units",
+          "cost_zar"
+        ],
+        "title": "HomeStockAgeCategory"
+      },
+      "HomeStockAgeResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HomeStockAgeCategory"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "HomeStockAgeResponse"
       },
       "HomeSummaryResponse": {
         "properties": {
@@ -44111,6 +45643,66 @@
           "items"
         ],
         "title": "StorefrontRefundStatusResponse"
+      },
+      "StorefrontStockRequest": {
+        "properties": {
+          "source_sku_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source Sku Id"
+          },
+          "waiting": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Waiting"
+          },
+          "oldest_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Oldest At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_sku_id",
+          "waiting",
+          "oldest_at"
+        ],
+        "title": "StorefrontStockRequest",
+        "description": "How many shoppers asked to hear when one product is back. Never who they are."
+      },
+      "StorefrontStockRequestsResponse": {
+        "properties": {
+          "products": {
+            "type": "integer",
+            "title": "Products"
+          }
+        },
+        "type": "object",
+        "required": [
+          "products"
+        ],
+        "title": "StorefrontStockRequestsResponse"
+      },
+      "StorefrontStockRequestsUpdate": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StorefrontStockRequest"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "StorefrontStockRequestsUpdate",
+        "description": "Every product shoppers are waiting for right now. Replaces the previous report."
       },
       "SupplierCreate": {
         "properties": {

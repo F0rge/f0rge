@@ -22,6 +22,7 @@ from app.models.delivery import (
 from app.models.document_sequence import DocumentSequence
 from app.models.customer import Customer
 from app.models.held_sale import HeldSale
+from app.models.home_layout import HomeLayoutRecord
 from app.models.held_sale_operation import HeldSaleOperation
 from app.models.stock_reservation import StockReservation
 from app.models.stock_reservation_change import StockReservationChange
@@ -74,6 +75,7 @@ from app.models.stock_return import (
     StockReturnReason,
     StockReturnStatus,
 )
+from app.models.storefront_stock_request_report import StorefrontStockRequestReport
 from app.models.stocktake import Stocktake, StocktakeLine, StocktakeStatus
 from app.models.supplier import Supplier
 from app.models.tax_invoice import InvoiceLine, TaxInvoice
@@ -143,6 +145,7 @@ __all__ = [
     "Location",
     "LocationBin",
     "HeldSale",
+    "HomeLayoutRecord",
     "HeldSaleOperation",
     "StockReservation",
     "StockReservationChange",
@@ -205,6 +208,7 @@ __all__ = [
     "StockReturnLine",
     "StockReturnReason",
     "StockReturnStatus",
+    "StorefrontStockRequestReport",
     "Stocktake",
     "StocktakeLine",
     "StocktakeStatus",

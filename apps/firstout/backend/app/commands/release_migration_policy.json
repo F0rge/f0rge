@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_revision": "089_merge_record_workspaces",
-  "target_revision": "152_repeating_invoice_end",
+  "target_revision": "153_home_page",
   "revisions": {
     "001_stub": {
       "sha256": "7483762ff30abeded02a2990580a74d21fba5f27f1707d410dd33da803858925",
@@ -549,6 +549,10 @@
     },
     "152_repeating_invoice_end": {
       "sha256": "e3a828091be11aa46aa9ae1ee1ac283921b76bb723280a6cc7e0a83a174511ac",
+      "automatic": true
+    },
+    "153_home_page": {
+      "sha256": "d3f28f49a45eefa63a85e7a715d317e49a3be07dff5b1c55700c1aeb8c2d4ab8",
       "automatic": true
     }
   }

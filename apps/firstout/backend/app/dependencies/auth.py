@@ -37,7 +37,9 @@ from app.services.customers_crm import CustomersCrmService
 from app.services.accounts import AccountService
 from app.services.cost_audit import CostAuditService
 from app.services.home import HomeService
+from app.services.home_layout import HomeLayoutService
 from app.services.home_performance import HomePerformanceService
+from app.services.home_widgets import HomeWidgetsService
 from app.services.inventory import InventoryService
 from app.services.invoices import InvoiceService
 from app.services.repeating_invoices import RepeatingInvoiceService
@@ -146,6 +148,14 @@ def get_inventory_service(db: AsyncSession = Depends(get_db)) -> InventoryServic
 
 def get_home_service(db: AsyncSession = Depends(get_db)) -> HomeService:
     return HomeService(db)
+
+
+def get_home_layout_service(db: AsyncSession = Depends(get_db)) -> HomeLayoutService:
+    return HomeLayoutService(db)
+
+
+def get_home_widgets_service(db: AsyncSession = Depends(get_db)) -> HomeWidgetsService:
+    return HomeWidgetsService(db)
 
 
 def get_home_performance_service(db: AsyncSession = Depends(get_db)) -> HomePerformanceService:

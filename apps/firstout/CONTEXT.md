@@ -142,6 +142,18 @@ _Avoid_: Inner pack, case size, Sell multiple
 A SKU that still sells but never appears on the reorder list; unlike an archived SKU it stays in business.
 _Avoid_: Discontinued, archived, inactive
 
+**Needs ordering**:
+A SKU that customers have bought or asked for and that On hand and On order do not cover; it leaves the list when a purchase order covers it. A kit never needs ordering, its components do.
+_Avoid_: Back order, sold ahead, shortfall list
+
+**Shoppers waiting**:
+How many shop visitors asked to hear when a SKU is back, as counted by the shop; Firstout never learns who they are.
+_Avoid_: Waitlist, notify-me emails, stock alerts
+
+**Running low**:
+A SKU sold recently that has no more than a set number On hand; each person sets the number and the period for their own Home page.
+_Avoid_: Low stock (that is the fixed 1-2 on-hand list), reorder point
+
 **Hold cost**:
 The unit cost of stock a sales order or layby took off its location's shelf to hold for the customer, kept so that releasing, delivering or returning that stock uses the same cost.
 _Avoid_: Average cost, landed cost, held sale

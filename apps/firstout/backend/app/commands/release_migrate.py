@@ -290,7 +290,8 @@ async def migrate(
                             "stock_reservation_changes, sales_staff, bill_attachments, "
                             "sku_categories, materials, sku_materials, "
                             f"mcp_operations, mcp_action_activity, books_period_events, "
-                            f"payment_allocations TO {quoted_role}"
+                            "payment_allocations, home_layouts, storefront_stock_request_reports "
+                            f"TO {quoted_role}"
                         )
                     )
                 return {

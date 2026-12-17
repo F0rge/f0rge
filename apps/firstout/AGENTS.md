@@ -410,6 +410,24 @@ Stocktake lock at location → 409 `"Location is locked for stocktake"` on hold 
 |--------|------------|
 | Home summary | any authenticated |
 
+## Home page widgets
+
+The Home page is a fixed library of twelve widgets that each person arranges for themselves. Code: `services/home_widgets.py`, `services/home_layout.py`, contract `schemas/home_widgets.py`, tests `tests/test_home_widgets.py`. Each widget reuses the definition of the page it summarises; the tests compare the two.
+
+- **Layout:** `GET/PUT /home/layout` reads and replaces the signed-in person's own page (`home_layouts`, one row per person per business). `widgets: null` is the default page. A stored widget a later release removed, or an invalid Running low rule, is dropped on read, never an error. Not offered to MCP (`ui-preference`).
+- **Needs ordering** (`GET /home/needs-ordering`): see [CONTEXT.md](CONTEXT.md). Sold = unheld lines of open and awaiting-stock sales orders plus open and ready laybys that hold no stock; kit lines count as their BOM components, so a kit is never listed. On hand = positive balances at active showrooms and warehouses less live till and held-sale reservations; on order = `on_order_by_sku_id`. Deposits split each document's amount paid over all its lines by value incl. VAT, to the cent (`split_cents`). Archived products and products this business does not have are skipped.
+- **Running low** (`GET /home/running-low?max_on_hand=&days=&include_do_not_reorder=`): invoiced quantities as on Sales by SKU over the last `days` shop days including today; same on hand as above; kits left out; `days_left = floor(on hand × days / sold)`; a product without a lead time gets 30 days, flagged.
+- **Best sellers** (`GET /home/best-sellers`): `sales_documents` from `services/home_performance.py`, so the same invoices, days and branch rule as `/home/performance`. A location of another business or an archived one is 404.
+- **Orders in progress, Arriving, Stock age:** open sales orders by their delivery (loaded = on the way, packed = packed; delivered ones only wait for an invoice and are left out); open purchase-order lines expected on order date plus the product's lead time (unknown without one; `later_units` beyond eight weeks); the Stock valuation report's rows aged by the last purchase-order receipt, costs null without `stock.cost.view`.
+- **Money owed, Bills to pay, Cash:** the Invoices summary's owing and overdue rules, the Bills summary's owing bills (approved or awaiting approval) and statuses, and live payments by the day paid as on the Payments page.
+- **Shoppers waiting:** the shop sends counts per product, never who, to `PUT /ops-commerce/v1/stock-requests` (service credential like its neighbours; duplicates 422). Each report replaces the one row per business (`storefront_stock_request_reports`); `shoppers_as_of` is null until a shop has reported.
+
+| Action | Permission |
+|--------|------------|
+| Layout, Needs ordering, Running low, Orders in progress, Arriving, Stock age | any authenticated |
+| Best sellers (and `/home/performance`, `/home/low-stock`) | `books.mutate`, `catalogue.mutate` or `po.raise` |
+| Money owed, Bills to pay, Cash | `books.mutate` |
+
 ## S3 catalogue (suppliers, proformas, SKUs)
 
 Endpoints (all under `/api/v1`, authenticated staff):

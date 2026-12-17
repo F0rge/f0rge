@@ -1183,6 +1183,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ops-commerce/v1/stock-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace Stock Requests
+         * @description The shop reports how many shoppers are waiting for each product. Counts only.
+         */
+        put: operations["replace_stock_requests_api_v1_ops_commerce_v1_stock_requests_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ops-commerce/v1/fulfillment-events": {
         parameters: {
             query?: never;
@@ -5001,6 +5021,210 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/home/layout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home Layout
+         * @description The signed-in person's own Home page. ``widgets`` is null while it is the default one.
+         */
+        get: operations["home_layout_api_v1_home_layout_get"];
+        /**
+         * Save Home Layout
+         * @description Replace the signed-in person's own Home page. Null ``widgets`` goes back to the default.
+         */
+        put: operations["save_home_layout_api_v1_home_layout_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/home/needs-ordering": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home Needs Ordering
+         * @description Products sold, or asked for on the shop, that on hand and on order do not cover.
+         */
+        get: operations["home_needs_ordering_api_v1_home_needs_ordering_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/home/running-low": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home Running Low
+         * @description Products at or below ``max_on_hand`` that were invoiced in the last ``days`` days.
+         */
+        get: operations["home_running_low_api_v1_home_running_low_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/home/best-sellers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home Best Sellers
+         * @description The ten products with the highest invoiced sales, against the period before.
+         */
+        get: operations["home_best_sellers_api_v1_home_best_sellers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/home/orders-in-progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home Orders In Progress
+         * @description Open customer orders, each counted once at its furthest stage.
+         */
+        get: operations["home_orders_in_progress_api_v1_home_orders_in_progress_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/home/arriving": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home Arriving
+         * @description Units on order by expected week. Expected is an estimate: order date plus lead time.
+         */
+        get: operations["home_arriving_api_v1_home_arriving_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/home/stock-age": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home Stock Age
+         * @description Stock on hand per category by days since it last arrived.
+         */
+        get: operations["home_stock_age_api_v1_home_stock_age_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/home/owed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home Owed
+         * @description Open invoice balances by how late they are.
+         */
+        get: operations["home_owed_api_v1_home_owed_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/home/bills-to-pay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home Bills To Pay
+         * @description Open supplier bill balances by the week they are due.
+         */
+        get: operations["home_bills_to_pay_api_v1_home_bills_to_pay_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/home/cash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home Cash
+         * @description Payments in and out per week for twelve weeks.
+         */
+        get: operations["home_cash_api_v1_home_cash_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -8236,6 +8460,49 @@ export interface components {
             held_current_id: string | null;
             basket: components["schemas"]["TillBasket"] | null;
         };
+        /** HomeArrivingOrder */
+        HomeArrivingOrder: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Po Number */
+            po_number: string;
+            /** Supplier Name */
+            supplier_name: string;
+            /** Status */
+            status: string;
+            /** Units */
+            units: number;
+            /** Expected On */
+            expected_on: string | null;
+            /** Late Days */
+            late_days: number;
+        };
+        /** HomeArrivingResponse */
+        HomeArrivingResponse: {
+            /** Late Units */
+            late_units: number;
+            /** Weeks */
+            weeks: components["schemas"]["HomeArrivingWeek"][];
+            /** Later Units */
+            later_units: number;
+            /** Unknown Units */
+            unknown_units: number;
+            /** Items */
+            items: components["schemas"]["HomeArrivingOrder"][];
+        };
+        /** HomeArrivingWeek */
+        HomeArrivingWeek: {
+            /**
+             * Week Start
+             * Format: date
+             */
+            week_start: string;
+            /** Units */
+            units: number;
+        };
         /** HomeAttentionItem */
         HomeAttentionItem: {
             /** Kind */
@@ -8248,6 +8515,125 @@ export interface components {
             status: string;
             /** Href */
             href: string;
+        };
+        /** HomeBestSeller */
+        HomeBestSeller: {
+            /**
+             * Sku Id
+             * Format: uuid
+             */
+            sku_id: string;
+            /** Our Ref */
+            our_ref: string;
+            /** Name */
+            name: string;
+            /** Photo Version */
+            photo_version: string | null;
+            /** Qty */
+            qty: number;
+            /** Net Zar */
+            net_zar: string;
+            /** Previous Net Zar */
+            previous_net_zar: string;
+        };
+        /** HomeBestSellersResponse */
+        HomeBestSellersResponse: {
+            /** Items */
+            items: components["schemas"]["HomeBestSeller"][];
+        };
+        /** HomeBillToPay */
+        HomeBillToPay: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Bill Number */
+            bill_number: string;
+            /** Supplier Name */
+            supplier_name: string;
+            /**
+             * Due Date
+             * Format: date
+             */
+            due_date: string;
+            /** Balance Zar */
+            balance_zar: string;
+            /** Overdue Days */
+            overdue_days: number;
+        };
+        /** HomeBillsResponse */
+        HomeBillsResponse: {
+            /** Overdue Zar */
+            overdue_zar: string;
+            /** Overdue Count */
+            overdue_count: number;
+            /** Weeks */
+            weeks: components["schemas"]["HomeBillsWeek"][];
+            /** Later Zar */
+            later_zar: string;
+            /** Items */
+            items: components["schemas"]["HomeBillToPay"][];
+        };
+        /** HomeBillsWeek */
+        HomeBillsWeek: {
+            /**
+             * Week Start
+             * Format: date
+             */
+            week_start: string;
+            /** Zar */
+            zar: string;
+            /** Count */
+            count: number;
+        };
+        /** HomeCashResponse */
+        HomeCashResponse: {
+            /** Weeks */
+            weeks: components["schemas"]["HomeCashWeek"][];
+        };
+        /** HomeCashWeek */
+        HomeCashWeek: {
+            /**
+             * Week Start
+             * Format: date
+             */
+            week_start: string;
+            /** In Zar */
+            in_zar: string;
+            /** Out Zar */
+            out_zar: string;
+        };
+        /**
+         * HomeLayout
+         * @description One person's Home page. ``widgets`` is null until they change it (the default page).
+         */
+        "HomeLayout-Input": {
+            /** Widgets */
+            widgets?: components["schemas"]["HomeLayoutWidget"][] | null;
+            running_low?: components["schemas"]["HomeRunningLowRule-Input"];
+        };
+        /**
+         * HomeLayout
+         * @description One person's Home page. ``widgets`` is null until they change it (the default page).
+         */
+        "HomeLayout-Output": {
+            /** Widgets */
+            widgets: components["schemas"]["HomeLayoutWidget"][] | null;
+            running_low: components["schemas"]["HomeRunningLowRule-Output"];
+        };
+        /** HomeLayoutWidget */
+        HomeLayoutWidget: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "to-order" | "running-low" | "arriving" | "sales" | "categories" | "locations" | "best-sellers" | "orders" | "stock-age" | "owed" | "bills" | "cash";
+            /**
+             * Size
+             * @enum {string}
+             */
+            size: "s" | "m" | "l";
         };
         /** HomeLowStockItem */
         HomeLowStockItem: {
@@ -8273,6 +8659,149 @@ export interface components {
             low_stock_count: number;
             /** Low Stock */
             low_stock: components["schemas"]["HomeLowStockItem"][];
+        };
+        /** HomeNeedsOrderingDocument */
+        HomeNeedsOrderingDocument: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "sales_order" | "layby";
+            /** Number */
+            number: string;
+            /** Customer Name */
+            customer_name: string;
+            /** Qty */
+            qty: number;
+            /** Amount Paid */
+            amount_paid: string;
+            /** Total Inc Vat */
+            total_inc_vat: string;
+            /** Days Waiting */
+            days_waiting: number;
+        };
+        /** HomeNeedsOrderingItem */
+        HomeNeedsOrderingItem: {
+            /**
+             * Sku Id
+             * Format: uuid
+             */
+            sku_id: string;
+            /** Our Ref */
+            our_ref: string;
+            /** Name */
+            name: string;
+            /** Photo Version */
+            photo_version: string | null;
+            /** Supplier Name */
+            supplier_name: string | null;
+            /** On Hand */
+            on_hand: number;
+            /** On Order */
+            on_order: number;
+            /** Sold Qty */
+            sold_qty: number;
+            /** Covered Qty */
+            covered_qty: number;
+            /** To Order Qty */
+            to_order_qty: number;
+            /** Deposits Zar */
+            deposits_zar: string;
+            /** Shoppers Waiting */
+            shoppers_waiting: number;
+            /** Oldest Wait Days */
+            oldest_wait_days: number;
+            /** Documents */
+            documents: components["schemas"]["HomeNeedsOrderingDocument"][];
+        };
+        /** HomeNeedsOrderingResponse */
+        HomeNeedsOrderingResponse: {
+            /** Items */
+            items: components["schemas"]["HomeNeedsOrderingItem"][];
+            /** Shoppers As Of */
+            shoppers_as_of: string | null;
+        };
+        /** HomeOrderInProgress */
+        HomeOrderInProgress: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string;
+            /** Customer Name */
+            customer_name: string;
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "awaiting_stock" | "ready" | "packed" | "on_the_way";
+            /** Value Zar */
+            value_zar: string;
+            /** Days */
+            days: number;
+        };
+        /** HomeOrderStage */
+        HomeOrderStage: {
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "awaiting_stock" | "ready" | "packed" | "on_the_way";
+            /** Count */
+            count: number;
+            /** Value Zar */
+            value_zar: string;
+            /** Oldest Days */
+            oldest_days: number | null;
+        };
+        /** HomeOrdersInProgressResponse */
+        HomeOrdersInProgressResponse: {
+            /** Stages */
+            stages: components["schemas"]["HomeOrderStage"][];
+            /** Items */
+            items: components["schemas"]["HomeOrderInProgress"][];
+        };
+        /** HomeOwedBucket */
+        HomeOwedBucket: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "not_due" | "1_30" | "31_60" | "61_plus";
+            /** Zar */
+            zar: string;
+            /** Count */
+            count: number;
+        };
+        /** HomeOwedCustomer */
+        HomeOwedCustomer: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Customer Name */
+            customer_name: string;
+            /** Owed Zar */
+            owed_zar: string;
+            /** Overdue Zar */
+            overdue_zar: string;
+            /** Oldest Days */
+            oldest_days: number;
+        };
+        /** HomeOwedResponse */
+        HomeOwedResponse: {
+            /** Buckets */
+            buckets: components["schemas"]["HomeOwedBucket"][];
+            /** Items */
+            items: components["schemas"]["HomeOwedCustomer"][];
         };
         /** HomePerformanceCategory */
         HomePerformanceCategory: {
@@ -8364,6 +8893,97 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** HomeRunningLowItem */
+        HomeRunningLowItem: {
+            /**
+             * Sku Id
+             * Format: uuid
+             */
+            sku_id: string;
+            /** Our Ref */
+            our_ref: string;
+            /** Name */
+            name: string;
+            /** Photo Version */
+            photo_version: string | null;
+            /** Supplier Name */
+            supplier_name: string | null;
+            /** On Hand */
+            on_hand: number;
+            /** On Order */
+            on_order: number;
+            /** Sold Qty */
+            sold_qty: number;
+            /** Days Left */
+            days_left: number;
+            /** Lead Time Days */
+            lead_time_days: number;
+            /** Lead Time Is Default */
+            lead_time_is_default: boolean;
+        };
+        /** HomeRunningLowResponse */
+        HomeRunningLowResponse: {
+            /** Items */
+            items: components["schemas"]["HomeRunningLowItem"][];
+        };
+        /**
+         * HomeRunningLowRule
+         * @description Which products count as running low. Every business sets its own.
+         */
+        "HomeRunningLowRule-Input": {
+            /**
+             * Max On Hand
+             * @default 2
+             */
+            max_on_hand?: number;
+            /**
+             * Days
+             * @default 60
+             * @enum {integer}
+             */
+            days?: 30 | 60 | 90 | 180;
+            /**
+             * Include Do Not Reorder
+             * @default false
+             */
+            include_do_not_reorder?: boolean;
+        };
+        /**
+         * HomeRunningLowRule
+         * @description Which products count as running low. Every business sets its own.
+         */
+        "HomeRunningLowRule-Output": {
+            /**
+             * Max On Hand
+             * @default 2
+             */
+            max_on_hand: number;
+            /**
+             * Days
+             * @default 60
+             * @enum {integer}
+             */
+            days: 30 | 60 | 90 | 180;
+            /**
+             * Include Do Not Reorder
+             * @default false
+             */
+            include_do_not_reorder: boolean;
+        };
+        /** HomeStockAgeCategory */
+        HomeStockAgeCategory: {
+            /** Category */
+            category: string;
+            /** Units */
+            units: number[];
+            /** Cost Zar */
+            cost_zar: string[] | null;
+        };
+        /** HomeStockAgeResponse */
+        HomeStockAgeResponse: {
+            /** Items */
+            items: components["schemas"]["HomeStockAgeCategory"][];
         };
         /** HomeSummaryResponse */
         HomeSummaryResponse: {
@@ -14234,6 +14854,37 @@ export interface components {
             /** Items */
             items: components["schemas"]["StorefrontRefundResponse"][];
         };
+        /**
+         * StorefrontStockRequest
+         * @description How many shoppers asked to hear when one product is back. Never who they are.
+         */
+        StorefrontStockRequest: {
+            /**
+             * Source Sku Id
+             * Format: uuid
+             */
+            source_sku_id: string;
+            /** Waiting */
+            waiting: number;
+            /**
+             * Oldest At
+             * Format: date-time
+             */
+            oldest_at: string;
+        };
+        /** StorefrontStockRequestsResponse */
+        StorefrontStockRequestsResponse: {
+            /** Products */
+            products: number;
+        };
+        /**
+         * StorefrontStockRequestsUpdate
+         * @description Every product shoppers are waiting for right now. Replaces the previous report.
+         */
+        StorefrontStockRequestsUpdate: {
+            /** Items */
+            items: components["schemas"]["StorefrontStockRequest"][];
+        };
         /** SupplierCreate */
         SupplierCreate: {
             /** Name */
@@ -18829,6 +19480,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StorefrontHandoffResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    replace_stock_requests_api_v1_ops_commerce_v1_stock_requests_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-ops-company-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorefrontStockRequestsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorefrontStockRequestsResponse"];
                 };
             };
             /** @description Validation Error */
@@ -27300,6 +27987,336 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HomeLowStockResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    home_layout_api_v1_home_layout_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeLayout-Output"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_home_layout_api_v1_home_layout_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomeLayout-Input"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeLayout-Output"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    home_needs_ordering_api_v1_home_needs_ordering_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeNeedsOrderingResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    home_running_low_api_v1_home_running_low_get: {
+        parameters: {
+            query?: {
+                max_on_hand?: number;
+                days?: "30" | "60" | "90" | "180";
+                include_do_not_reorder?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeRunningLowResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    home_best_sellers_api_v1_home_best_sellers_get: {
+        parameters: {
+            query?: {
+                days?: "7" | "30";
+                location_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeBestSellersResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    home_orders_in_progress_api_v1_home_orders_in_progress_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeOrdersInProgressResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    home_arriving_api_v1_home_arriving_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeArrivingResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    home_stock_age_api_v1_home_stock_age_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeStockAgeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    home_owed_api_v1_home_owed_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeOwedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    home_bills_to_pay_api_v1_home_bills_to_pay_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeBillsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    home_cash_api_v1_home_cash_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeCashResponse"];
                 };
             };
             /** @description Validation Error */

@@ -103,7 +103,7 @@ def _bucket_label(bucket: str) -> str:
     return labels.get(bucket, bucket)
 
 
-def _line_stock_value(on_hand: Decimal, unit_cost_zar: Optional[Decimal]) -> Decimal:
+def line_stock_value(on_hand: Decimal, unit_cost_zar: Optional[Decimal]) -> Decimal:
     if unit_cost_zar is None or on_hand <= 0:
         return Decimal(0)
     return (Decimal(on_hand) * Decimal(unit_cost_zar)).quantize(Decimal("0.01"))
@@ -394,7 +394,7 @@ class ReportsService:
         total_value = Decimal(0)
 
         for stock, location_name, our_ref, sku_name in result.all():
-            value = _line_stock_value(stock.on_hand, stock.unit_cost_zar)
+            value = line_stock_value(stock.on_hand, stock.unit_cost_zar)
             total_on_hand += stock.on_hand
             total_value += value
             lines.append(
@@ -444,7 +444,7 @@ class ReportsService:
             updated_at = stock.updated_at
             bucket = _aged_stock_bucket(updated_at, cutoff_90, cutoff_180)
             days = max(0, (now - updated_at).days)
-            value = _line_stock_value(stock.on_hand, stock.unit_cost_zar)
+            value = line_stock_value(stock.on_hand, stock.unit_cost_zar)
             line = AgedStockLine(
                 sku_id=stock.sku_id,
                 our_ref=our_ref,
