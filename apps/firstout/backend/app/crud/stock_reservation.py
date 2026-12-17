@@ -17,7 +17,7 @@ from f0rge_db.organisation import tenant_id_ctx
 
 Holder = tuple[str, uuid.UUID]
 # Locations whose stock the company can sell from; on-water and other types do not count.
-SELLABLE_LOCATION_TYPES = (LocationType.SHOWROOM, LocationType.WAREHOUSE)
+_SELLABLE_TYPES = (LocationType.SHOWROOM, LocationType.WAREHOUSE)
 
 
 def sku_lock_key(team_id: uuid.UUID, sku_id: uuid.UUID) -> int:
@@ -46,15 +46,22 @@ class StockReservationCRUD(BaseCRUD):
             select(func.pg_advisory_xact_lock(sku_lock_key(tenant_id_ctx.get(), sku_id)))
         )
 
-    async def company_on_hand(self, sku_ids: list[uuid.UUID]) -> dict[uuid.UUID, Decimal]:
+    async def company_on_hand(
+        self, sku_ids: list[uuid.UUID], *, positive_only: bool = False
+    ) -> dict[uuid.UUID, Decimal]:
+        """``positive_only``: an oversold branch does not cancel stock at another."""
+        balance = LocationStock.on_hand
         rows = await self.db.execute(
-            select(LocationStock.sku_id, func.sum(LocationStock.on_hand))
+            select(
+                LocationStock.sku_id,
+                func.sum(func.greatest(balance, 0) if positive_only else balance),
+            )
             .join(Location, Location.id == LocationStock.location_id)
             .where(
                 LocationStock.team_id == tenant_id_ctx.get(),
                 LocationStock.sku_id.in_(sku_ids),
                 Location.is_archived.is_(False),
-                Location.type.in_(SELLABLE_LOCATION_TYPES),
+                Location.type.in_(_SELLABLE_TYPES),
             )
             .group_by(LocationStock.sku_id)
         )

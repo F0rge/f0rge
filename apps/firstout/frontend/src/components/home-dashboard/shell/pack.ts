@@ -23,6 +23,7 @@ export function pack(items: Item[], mode: Mode, phoneRows?: PhoneRows): Map<Widg
     return true;
   };
   const out = new Map<WidgetKey, Box>();
+  const bands = new Set<number>();
   let row = 0, col = 0;
   for (const it of items) {
     const [w0, h0] = CELLS[it.size][mode];
@@ -31,11 +32,13 @@ export function pack(items: Item[], mode: Mode, phoneRows?: PhoneRows): Map<Widg
     // Cards start on their own grid (an m at column 1 or 7, an s on quarters), so edges line up down the page.
     const step = C % w === 0 ? w : 1;
     let r = row, c = Math.ceil(col / step) * step;
-    // Two-row cards start on a two-row band, so an m never sits half a row down beside small cards.
-    const band = mode !== "narrow" && h === 2;
-    const ok = (r: number, c: number) => c + w <= C && (!band || r % 2 === 0) && free(r, c, w, h);
+    // Two-row cards start on an empty row or beside another that starts there, so an m never sits half a row down
+    // beside small cards, and a row of four small cards leaves no empty row under it.
+    const tall = mode !== "narrow" && h === 2;
+    const ok = (r: number, c: number) => c + w <= C && (!tall || bands.has(r) || !taken[r]?.some(Boolean)) && free(r, c, w, h);
     while (!ok(r, c)) { c += step; if (c + w > C) { c = 0; r++; } }
     for (let y = r; y < r + h; y++) for (let x = c; x < c + w; x++) (taken[y] ??= [])[x] = true;
+    if (tall) bands.add(r);
     out.set(it.key, { key: it.key, c, r, w, h });
     row = r; col = c + w;
   }

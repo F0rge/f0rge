@@ -40,7 +40,7 @@ function whyTip(p: ToOrder, shop: boolean) {
   return (
     <>
       <TipHead>{p.name}</TipHead>
-      {p.sold_qty > 0 && <TipRow color={INK.now} value={plural(p.sold_qty, "sold")} label={`on ${plural(p.documents.length, "customer order")}${paid ? `, ${rand(paid)} paid` : ""}`} />}
+      {p.sold_qty > 0 && <TipRow color={INK.now} value={`${qty(p.sold_qty)} sold`} label={`on ${plural(p.documents.length, "customer order")}${paid ? `, ${rand(paid)} paid` : ""}`} />}
       {p.covered_qty > 0 && <TipRow color={INK.nowSoft} value={qty(p.covered_qty)} label={[p.on_hand && `${qty(p.on_hand)} on hand`, p.on_order && `${qty(p.on_order)} on order`].filter(Boolean).join(", ")} />}
       {shop && p.shoppers_waiting > 0 && <TipRow color={INK.shop} value={plural(p.shoppers_waiting, "shopper")} label="waiting for an email" />}
       <TipRow value={`Order ${qty(p.to_order_qty)}`} label={supplierOf(p)} />
@@ -289,7 +289,7 @@ export function RunningLowBody({ size }: { size: Size }) {
 }
 export function RunningLowSummary() {
   const list = useRunningLow().data?.items;
-  return list ? <>{plural(list.length, "product")}</> : null;
+  return list?.length ? <>{plural(list.length, "product")}</> : null;
 }
 
 /** The rule's settings. The number saves once typing pauses or the field loses focus, not on every key. */

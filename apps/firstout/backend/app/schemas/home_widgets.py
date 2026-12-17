@@ -36,7 +36,7 @@ class HomeLayoutWidget(BaseModel):
 
 
 class HomeRunningLowRule(BaseModel):
-    """Which products count as running low. Every business sets its own."""
+    """Which products count as running low. Each person sets their own."""
 
     model_config = ConfigDict(extra="forbid")
 

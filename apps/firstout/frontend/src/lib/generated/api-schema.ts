@@ -8929,7 +8929,7 @@ export interface components {
         };
         /**
          * HomeRunningLowRule
-         * @description Which products count as running low. Every business sets its own.
+         * @description Which products count as running low. Each person sets their own.
          */
         "HomeRunningLowRule-Input": {
             /**
@@ -8951,7 +8951,7 @@ export interface components {
         };
         /**
          * HomeRunningLowRule
-         * @description Which products count as running low. Every business sets its own.
+         * @description Which products count as running low. Each person sets their own.
          */
         "HomeRunningLowRule-Output": {
             /**

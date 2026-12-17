@@ -17,11 +17,13 @@ from app.models.home_layout import HomeLayoutRecord
 from app.models.inventory import LocationStock, SkuStock
 from app.models.layby import Layby, LaybyLine, LaybyStatus
 from app.models.location import Location, LocationType
+from app.models.purchase_order import PoLine, PurchaseOrder, PurchaseOrderStatus
 from app.models.sales_order import SalesOrder, SalesOrderLine, SalesOrderStatus
 from app.models.sku import Sku
 from app.models.sku_bom_line import SkuBomLine
 from app.models.stock_reservation import HOLDER_BASKET, StockReservation
 from app.models.storefront_stock_request_report import StorefrontStockRequestReport
+from app.models.supplier import Supplier
 from app.models.team import Team
 from app.models.user import User
 from app.services.bills import BillService
@@ -367,7 +369,16 @@ async def test_needs_ordering(owner_client: AsyncClient, ops_headers: dict[str, 
     assert "NO-WANTED" not in [
         i["our_ref"] for i in (await _get(owner_client, "needs-ordering"))["items"]
     ]
-    for bad in ([_request(wanted.id), _request(wanted.id)], [_request(wanted.id, 0)]):
+    for bad in (
+        [_request(wanted.id), _request(wanted.id)],
+        [_request(wanted.id, 0)],
+        [_request(wanted.id, 10**30)],
+        # Dates Home could not turn into a shop day, or that lie ahead.
+        [_request(wanted.id) | {"oldest_at": "9999-12-31T23:00:00Z"}],
+        [_request(wanted.id) | {"oldest_at": "9999-12-31T23:00:00-05:00"}],
+        [_request(wanted.id) | {"oldest_at": "0001-01-01T00:00:00+05:00"}],
+        [_request(wanted.id, days=-2)],
+    ):
         response = await owner_client.put(STOCK_REQUESTS, json={"items": bad}, headers=ops_headers)
         assert response.status_code == 422, response.text
     assert (await owner_client.put(STOCK_REQUESTS, json={"items": []})).status_code == 401
@@ -405,7 +416,7 @@ async def test_concurrent_shop_reports_replace_one_row(async_engine, ops_headers
             await db.commit()
 
 
-async def test_running_low(owner_client: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_running_low(owner_client: AsyncClient) -> None:
     db = owner_client.test_db
     showroom = await _location_id_by_name(owner_client, "Bedfordview")
     customer = await _create_customer(owner_client)
@@ -441,14 +452,79 @@ async def test_running_low(owner_client: AsyncClient, monkeypatch: pytest.Monkey
         "RL-ZERO",
         "RL-FAST",
         "RL-STOP",
+        "RL-PART",
         "RL-PLENTY",
     ]
     # The same invoiced quantities as the Sales by SKU report over the same days.
     report = await ReportsService(db).sales_by_sku(today - timedelta(days=89), today)
     by_report = {str(line.sku_id): line.qty for line in report.lines}
+    by_report[str(part.id)] = by_report.pop(str(kit.id))  # the report keeps kits whole
     assert all(by_report[i["sku_id"]] == i["sold_qty"] for i in wide["items"])
     for bad in ({"days": 45}, {"max_on_hand": -1}, {"max_on_hand": 100}):
         assert (await owner_client.get(f"{HOME}/running-low", params=bad)).status_code == 422
+
+
+async def test_running_low_counts_a_sold_kit_as_its_components(owner_client: AsyncClient) -> None:
+    db = owner_client.test_db
+    showroom = await _location_id_by_name(owner_client, "Bedfordview")
+    customer = await _create_customer(owner_client)
+    kit = await _sku(db, "RK-SET", do_not_reorder=True)
+    chair = await _sku(db, "RK-CHAIR")
+    db.add(SkuBomLine(parent_sku_id=kit.id, component_sku_id=chair.id, qty=D(4)))
+    await _shelf(db, chair, showroom, 2)
+    await db.commit()
+    await _invoice(owner_client, customer, shop_today(), [(kit, 2), (chair, 1)])
+
+    items = (await _get(owner_client, "running-low", include_do_not_reorder=True))["items"]
+    # Two sets of four and one on its own; 2 left at 9 in 60 days.
+    assert [(i["our_ref"], i["sold_qty"], i["days_left"]) for i in items] == [("RK-CHAIR", 9, 13)]
+
+
+async def test_arriving_by_expected_week(owner_client: AsyncClient) -> None:
+    db = owner_client.test_db
+    supplier = Supplier(name="Arriving Maker", default_currency="ZAR")
+    db.add(supplier)
+    await db.flush()
+    today = shop_today()
+    monday = today - timedelta(days=today.weekday())
+    # Ordered 10 days ago, so the lead time alone decides when each product is expected.
+    late = await _sku(db, "AR-LATE", lead_time_days=3)
+    now = await _sku(db, "AR-NOW", lead_time_days=10)
+    third = await _sku(db, "AR-THIRD", lead_time_days=10 + 14 + (monday - today).days)
+    later = await _sku(db, "AR-LATER", lead_time_days=100)
+    unknown = await _sku(db, "AR-UNKNOWN")
+
+    async def order(number: str, lines: list[tuple[Sku, int]], **fields) -> None:
+        po = PurchaseOrder(
+            po_number=number,
+            supplier_id=supplier.id,
+            status=fields.pop("status", PurchaseOrderStatus.ON_WATER),
+            ordered_at=datetime.now(timezone.utc) - timedelta(days=10),
+            **fields,
+        )
+        db.add(po)
+        await db.flush()
+        db.add_all([PoLine(po_id=po.id, sku_id=sku.id, qty=D(qty)) for sku, qty in lines])
+
+    await order("PO-A1", [(late, 2), (now, 3)])
+    await order("PO-A2", [(third, 4), (later, 5), (unknown, 6)], status=PurchaseOrderStatus.OPEN)
+    await order("PO-A3", [(late, 7)])
+    await order("PO-A4", [(now, 50)], status=PurchaseOrderStatus.RECEIVED)
+    await order("PO-A5", [(now, 50)], is_archive=True)
+    await db.commit()
+
+    data = await _get(owner_client, "arriving")
+    assert (data["late_units"], data["later_units"], data["unknown_units"]) == (9, 5, 6)
+    assert [w["units"] for w in data["weeks"]] == [3, 0, 4, 0, 0, 0, 0, 0]
+    assert data["weeks"][0]["week_start"] == monday.isoformat()
+    # An order is expected when its last product is, and late only once that day has passed.
+    assert [
+        (i["po_number"], i["units"], i["expected_on"], i["late_days"]) for i in data["items"]
+    ] == [
+        ("PO-A3", 7, (today - timedelta(days=7)).isoformat(), 7),
+        ("PO-A1", 5, today.isoformat(), 0),
+        ("PO-A2", 15, (today + timedelta(days=90)).isoformat(), 0),
+    ]
 
 
 async def test_best_sellers_share_home_performance_documents(owner_client: AsyncClient) -> None:
@@ -607,6 +683,36 @@ async def test_stock_age_costs_equal_the_stock_valuation_report(owner_client: As
     valuation = await ReportsService(db).stock_valuation()
     assert sum(D(c) for row in data["items"] for c in row["cost_zar"]) == valuation.total_value_zar
     assert sum(u for row in data["items"] for u in row["units"]) == valuation.total_on_hand
+
+
+async def test_stock_age_bands_by_last_receipt_else_creation(owner_client: AsyncClient) -> None:
+    db = owner_client.test_db
+    showroom = await _location_id_by_name(owner_client, "Bedfordview")
+    supplier = Supplier(name="Age Maker", default_currency="ZAR")
+    db.add(supplier)
+    await db.flush()
+    for days, qty in ((60, 1), (61, 2), (120, 4), (121, 8), (180, 16), (181, 32)):
+        created = datetime.utcnow() - timedelta(days=days)
+        sku = await _sku(db, f"SB-{days}", category="Seating", created_at=created)
+        await _shelf(db, sku, showroom, qty)
+    back = await _sku(
+        db, "SB-BACK", category="Tables", created_at=datetime.utcnow() - timedelta(days=400)
+    )
+    await _shelf(db, back, showroom, 5)
+    for age in (300, 70):
+        po = PurchaseOrder(
+            po_number=f"PO-SB-{age}",
+            supplier_id=supplier.id,
+            status=PurchaseOrderStatus.RECEIVED,
+            received_at=datetime.now(timezone.utc) - timedelta(days=age),
+        )
+        db.add(po)
+        await db.flush()
+        db.add(PoLine(po_id=po.id, sku_id=back.id, qty=D(1)))
+    await db.commit()
+
+    rows = {r["category"]: r["units"] for r in (await _get(owner_client, "stock-age"))["items"]}
+    assert rows == {"Seating": [1, 6, 24, 32], "Tables": [0, 5, 0, 0]}
 
 
 async def test_layout_is_per_person_and_drops_retired_widgets(

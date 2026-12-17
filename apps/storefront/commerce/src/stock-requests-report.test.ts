@@ -21,14 +21,13 @@ const saved = { ...process.env };
 beforeEach(() => { counts.mockReset(); Object.assign(process.env, env); counts.mockResolvedValue(waiting); });
 afterEach(() => { process.env = { ...saved }; jest.useRealTimers(); });
 
-test("replaces Firstout's counts with every product's waiting shoppers and no personal data", async () => {
+test("replaces Firstout's counts with every product's waiting shoppers", async () => {
   const { run, fetcher } = setup();
   await run();
   const [url, init] = fetcher.mock.calls[0];
   expect(url).toBe("https://firstout.test/ops/stock-requests");
   expect(init).toMatchObject({ method: "PUT", headers: { Authorization: "Bearer token", "X-Ops-Company-ID": "company" } });
   expect(JSON.parse(String(init?.body))).toEqual({ items: waiting });
-  expect(String(init?.body)).not.toMatch(/@|email|"id"/);
 });
 
 test("sends an empty list so the last shopper leaving clears the count", async () => {

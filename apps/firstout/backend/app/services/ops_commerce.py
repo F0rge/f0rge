@@ -393,7 +393,7 @@ class OpsCommerceService:
                 {
                     "sku_id": str(item.source_sku_id),
                     "waiting": item.waiting,
-                    "oldest_at": self._as_utc(item.oldest_at).isoformat(),
+                    "oldest_at": item.oldest_at.isoformat(),
                 }
                 for item in items
             ],

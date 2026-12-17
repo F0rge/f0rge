@@ -1,4 +1,7 @@
-"""Store each person's Home page and the shop's latest shoppers-waiting report."""
+"""Store each person's Home page and the shop's latest shoppers-waiting report.
+
+The two indexes serve the widgets that read one period of invoices or payments.
+"""
 
 from __future__ import annotations
 
@@ -57,6 +60,8 @@ def upgrade() -> None:
         sa.Column("items", JSONB(), nullable=False),
         sa.UniqueConstraint("team_id", name="uq_storefront_stock_request_reports_team"),
     )
+    op.create_index("ix_tax_invoices_team_issue_date", "tax_invoices", ["team_id", "issue_date"])
+    op.create_index("ix_payments_team_paid_on", "payments", ["team_id", "paid_on"])
     predicate = f"team_id = {_TENANT_VALUE}"
     for table in _TABLES:
         op.create_index(f"ix_{table}_team_id", table, ["team_id"])
@@ -82,5 +87,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_index("ix_payments_team_paid_on", table_name="payments")
+    op.drop_index("ix_tax_invoices_team_issue_date", table_name="tax_invoices")
     for table in _TABLES:
         op.drop_table(table)

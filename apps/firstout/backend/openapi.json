@@ -28309,7 +28309,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "HomeRunningLowRule",
-        "description": "Which products count as running low. Every business sets its own."
+        "description": "Which products count as running low. Each person sets their own."
       },
       "HomeRunningLowRule-Output": {
         "properties": {
@@ -28345,7 +28345,7 @@
           "include_do_not_reorder"
         ],
         "title": "HomeRunningLowRule",
-        "description": "Which products count as running low. Every business sets its own."
+        "description": "Which products count as running low. Each person sets their own."
       },
       "HomeStockAgeCategory": {
         "properties": {
@@ -45653,6 +45653,7 @@
           },
           "waiting": {
             "type": "integer",
+            "maximum": 1000000.0,
             "minimum": 1.0,
             "title": "Waiting"
           },

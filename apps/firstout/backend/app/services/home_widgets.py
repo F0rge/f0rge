@@ -11,19 +11,18 @@ from decimal import Decimal
 from typing import Optional
 
 from f0rge_db.organisation import current_tenant_id
-from sqlalchemy import and_, exists, func, null, select
+from sqlalchemy import and_, func, null, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.crud.sku import SKU_PHOTO_KEY_COLUMNS
 from app.crud.sku_stock_figures import ARRIVING_STATUSES, on_order_by_sku_id
-from app.crud.stock_reservation import SELLABLE_LOCATION_TYPES, StockReservationCRUD
+from app.crud.stock_reservation import StockReservationCRUD
 from app.models.bill import Bill, BillApprovalStatus
 from app.models.customer import Customer
 from app.models.delivery import Delivery, DeliveryStatus
 from app.models.inventory import LocationStock
 from app.models.layby import Layby, LaybyLine, LaybyStatus
-from app.models.location import Location
 from app.models.payment import Payment, PaymentDirection
 from app.models.purchase_order import PoLine, PurchaseOrder
 from app.models.sales_order import SalesOrder, SalesOrderLine, SalesOrderStatus
@@ -128,21 +127,9 @@ class HomeWidgetsService:
         stock at another, as on Home's low-stock list."""
         if not sku_ids:
             return {}
-        rows = await self.db.execute(
-            select(LocationStock.sku_id, func.sum(func.greatest(LocationStock.on_hand, 0)))
-            .join(Location, Location.id == LocationStock.location_id)
-            .where(
-                LocationStock.team_id == current_tenant_id(),
-                LocationStock.sku_id.in_(sku_ids),
-                Location.is_archived.is_(False),
-                Location.type.in_(SELLABLE_LOCATION_TYPES),
-            )
-            .group_by(LocationStock.sku_id)
-        )
-        shelf = dict(rows.tuples().all())
-        reserved = await StockReservationCRUD(self.db).reserved_by_others(
-            datetime.now(timezone.utc), None, sku_ids
-        )
+        crud = StockReservationCRUD(self.db)
+        shelf = await crud.company_on_hand(sku_ids, positive_only=True)
+        reserved = await crud.reserved_by_others(datetime.now(timezone.utc), None, sku_ids)
         return {s: max(_ZERO, Decimal(shelf.get(s, 0)) - reserved.get(s, 0)) for s in sku_ids}
 
     async def needs_ordering(self) -> HomeNeedsOrderingResponse:
@@ -207,7 +194,7 @@ class HomeWidgetsService:
         on_hand = await self.on_hand(ids)
         on_order = await on_order_by_sku_id(self.db, ids)
         items = []
-        for sku in await self._products(team, ids, exclude_kits=False):
+        for sku in await self._products(team, ids):
             entry = demand[sku.id]
             sold = entry.sold
             cover = on_hand[sku.id] + on_order.get(sku.id, _ZERO)
@@ -337,7 +324,7 @@ class HomeWidgetsService:
             found[parent].append((component, qty))
         return found
 
-    async def _products(self, team: uuid.UUID, ids: list[uuid.UUID], *, exclude_kits: bool):
+    async def _products(self, team: uuid.UUID, ids: list[uuid.UUID]):
         """This business's live products among ``ids``, with their supplier's name."""
         query = (
             select(
@@ -345,6 +332,7 @@ class HomeWidgetsService:
                 Sku.our_ref,
                 Sku.name,
                 Sku.lead_time_days,
+                Sku.do_not_reorder,
                 *SKU_PHOTO_KEY_COLUMNS,
                 Supplier.name.label("supplier_name"),
             )
@@ -353,25 +341,21 @@ class HomeWidgetsService:
             )
             .where(Sku.team_id == team, Sku.id.in_(ids), Sku.is_archived.is_(False))
         )
-        if exclude_kits:
-            query = query.where(
-                ~exists().where(SkuBomLine.parent_sku_id == Sku.id, SkuBomLine.team_id == team)
-            )
         return (await self.db.execute(query)).all()
 
     async def running_low(self, rule: HomeRunningLowRule) -> HomeRunningLowResponse:
         """Invoiced quantities as on the Sales by SKU report (credit notes carry no SKU lines),
-        over the last ``days`` shop days including today. Kits are left out: their components
-        are what runs low and what is bought."""
+        over the last ``days`` shop days including today. A sold kit counts as its components:
+        they are what runs low and what is bought, so a kit is never listed."""
         team = current_tenant_id()
         today = shop_today()
         sold_qty = func.sum(InvoiceLine.qty)
         query = (
             select(InvoiceLine.sku_id, sold_qty)
             .join(TaxInvoice, TaxInvoice.id == InvoiceLine.invoice_id)
-            .join(Sku, Sku.id == InvoiceLine.sku_id)
             .where(
                 TaxInvoice.team_id == team,
+                InvoiceLine.team_id == team,
                 InvoiceLine.sku_id.is_not(None),
                 TaxInvoice.issue_date > today - timedelta(days=rule.days),
                 TaxInvoice.issue_date <= today,
@@ -379,15 +363,20 @@ class HomeWidgetsService:
             .group_by(InvoiceLine.sku_id)
             .having(sold_qty > 0)
         )
-        if not rule.include_do_not_reorder:
-            query = query.where(Sku.do_not_reorder.is_(False))
-        sold = dict((await self.db.execute(query)).tuples().all())
+        invoiced = dict((await self.db.execute(query)).tuples().all())
+        bom = await self._bom(set(invoiced))
+        sold: dict[uuid.UUID, Decimal] = defaultdict(lambda: _ZERO)
+        for sku_id, qty in invoiced.items():
+            for component, per_kit in bom.get(sku_id) or [(sku_id, Decimal(1))]:
+                sold[component] += qty * per_kit
         ids = list(sold)
         on_hand = await self.on_hand(ids)
         low = [s for s in ids if on_hand[s] <= rule.max_on_hand]
         on_order = await on_order_by_sku_id(self.db, low)
         items = []
-        for sku in await self._products(team, low, exclude_kits=True):
+        for sku in await self._products(team, low):
+            if sku.do_not_reorder and not rule.include_do_not_reorder:
+                continue
             qty = Decimal(sold[sku.id])
             items.append(
                 HomeRunningLowItem(
@@ -544,7 +533,9 @@ class HomeWidgetsService:
                 PurchaseOrder.po_number,
                 PurchaseOrder.status,
                 Supplier.name,
-                func.coalesce(PurchaseOrder.ordered_at, PurchaseOrder.created_at).label("ordered"),
+                func.coalesce(
+                    PurchaseOrder.ordered_at, func.timezone("UTC", PurchaseOrder.created_at)
+                ).label("ordered"),
                 Sku.lead_time_days,
                 PoLine.qty,
             )
@@ -628,7 +619,9 @@ class HomeWidgetsService:
         rows = await self.db.execute(
             select(
                 func.coalesce(Sku.category, "Uncategorised").label("category"),
-                func.coalesce(last_receipt.c.received, Sku.created_at).label("since"),
+                func.coalesce(last_receipt.c.received, func.timezone("UTC", Sku.created_at)).label(
+                    "since"
+                ),
                 LocationStock.on_hand,
                 LocationStock.unit_cost_zar,
             )
@@ -728,6 +721,7 @@ class HomeWidgetsService:
                 Bill.archived_at.is_(None),
                 Bill.voided_at.is_(None),
                 Bill.approval_status != BillApprovalStatus.DRAFT,
+                Bill.amount_zar > Bill.amount_paid_zar,
             )
         )
         for bill, supplier in rows.tuples():

@@ -24,6 +24,12 @@ describe("packing", () => {
     expect(at(page("s", "s", "s", "s", "s", "m"), "wide")).toEqual([[0, 0, 3, 1], [3, 0, 3, 1], [6, 0, 3, 1], [9, 0, 3, 1], [0, 1, 3, 1], [0, 2, 6, 2]]);
   });
 
+  it("puts charts straight under a row of four small cards", () => {
+    const boxes = pack(page("s", "s", "s", "s", "m", "m", "l"), "wide");
+    expect([...boxes.values()].slice(4).map(({ c, r }) => [c, r])).toEqual([[0, 1], [6, 1], [0, 3]]);
+    expect(holes(boxes, "wide")).toEqual([]);
+  });
+
   it("never moves a card back before an earlier one, so an l after an m leaves a gap", () => {
     const boxes = pack(page("m", "l", "m"), "wide");
     expect([...boxes.values()].map(({ c, r }) => [c, r])).toEqual([[0, 0], [0, 2], [0, 4]]);

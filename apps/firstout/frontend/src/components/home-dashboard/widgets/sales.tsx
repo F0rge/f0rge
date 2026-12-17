@@ -11,7 +11,7 @@ import {
   Bars, Change, Columns, Figure, Interactive, Legend, MiniColumns, NewMark, Panel, Photo, Small, Spark, Stat, TipHead, TipNote,
   TipRow, useFit, useSize, YGrid,
 } from "./chart";
-import { changeText, count, dayMonth, foldRows, nice, num, plural, qty, rand, randShort, share, sum } from "./format";
+import { changeText, count, dayMonth, foldRows, nice, num, plural, qty, rand, randShort, rowsThatFit, share, sum } from "./format";
 import { HREF } from "./links";
 import { Detail, Gate, Good, Muted, PageLink, Table } from "./states";
 import s from "./widgets.module.css";
@@ -342,12 +342,14 @@ type Best = components["schemas"]["HomeBestSeller"];
 const bestContext = (items: Best[]) => ({ key: "home-best-sellers", label: "Best sellers", ids: items.map((b) => b.sku_id) });
 export function BestSellersBody({ size }: { size: Size }) {
   const q = useBestSellers();
-  const [ref, fit] = useFit(32);
+  const [ref, { w, h }] = useSize<HTMLDivElement>();
+  const fit = rowsThatFit(h, 32);
   return (
     <Gate q={q} shape="bars">
       {({ items }) => {
         if (!items.length) return <Muted>Nothing sold in this period yet.</Muted>;
-        const cols = size === "l" ? 2 : 1;
+        // On a tablet or phone l is as narrow as m.
+        const cols = size === "l" && w >= 800 ? 2 : 1;
         const rows = items.slice(0, fit * cols);
         const max = Math.max(1, ...rows.map((r) => num(r.net_zar)));
         const context = bestContext(items);
@@ -394,7 +396,7 @@ export function BestSellersBody({ size }: { size: Size }) {
 }
 export function BestSellersSummary() {
   const items = useBestSellers().data?.items;
-  return items ? <>{randShort(sum(items.map((b) => num(b.net_zar))))} from the top {items.length}</> : null;
+  return items?.length ? <>{randShort(sum(items.map((b) => num(b.net_zar))))} from the top {items.length}</> : null;
 }
 export function BestSellersDetail() {
   const q = useBestSellers();
