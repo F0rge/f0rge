@@ -3,7 +3,7 @@ import type { MedusaContainer } from "@medusajs/framework/types";
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
 import knex, { type Knex } from "knex";
 import { dispatchStockAlerts } from "../../stock-alerts";
-import { claimStockAlerts, confirmStockAlert, enrollStockAlert, prepareStockAlertDelivery, settleStockAlert } from "./repository";
+import { claimStockAlerts, confirmStockAlert, countWaitingStockRequests, enrollStockAlert, prepareStockAlertDelivery, settleStockAlert } from "./repository";
 
 // The native Medusa migration must already have run in this disposable database.
 const connection = process.env.STOREFRONT_STOCK_ALERT_TEST_DATABASE;
@@ -154,5 +154,32 @@ integration("stock alert persistence with concurrent PostgreSQL workers", () => 
     await db("storefront_stock_alert").update({ lease_until: db.fn.now(), first_send_at: db.raw("now() - interval '24 hours'") });
     expect(await claimStockAlerts(container, 1)).toEqual([]);
     expect((await db("storefront_stock_alert").first()).phase).toBe("delivery_unknown");
+  });
+  test("counts only confirmed requests that still stand, per product, keeping the request date through confirmation", async () => {
+    const other = randomUUID();
+    await enrollStockAlert(container, guest);
+    await db("storefront_stock_alert").update({ requested_at: "2026-12-01T08:00:00Z" });
+    const [confirmation] = await claimStockAlerts(container, 1);
+    await settleStockAlert(container, confirmation, "sent");
+    expect(await countWaitingStockRequests(container)).toEqual([]);
+    await confirmStockAlert(container, confirmation.confirmationToken!);
+    await enrollStockAlert(container, { sourceSkuId: sku, email: "account@example.test", verified: true });
+    const row = (email: string, sourceSkuId: string, phase: string, expires: string | null) => ({
+      id: randomUUID(), source_sku_id: sourceSkuId, email, phase, expires_at: expires && db.raw(expires),
+    });
+    await db("storefront_stock_alert").insert([
+      row("unlisted@example.test", other, "restock", "now() + interval '30 days'"),
+      row("expired@example.test", other, "restock", "now() - interval '1 second'"),
+      row("pending@example.test", other, "confirmation", "now() + interval '1 day'"),
+      row("unknown@example.test", other, "delivery_unknown", "now() + interval '7 days'"),
+      row("legacy@example.test", "piece-legacy", "restock", null),
+    ]);
+    const report = await countWaitingStockRequests(container);
+    expect(report).toEqual(expect.arrayContaining([
+      { source_sku_id: sku, waiting: 2, oldest_at: "2026-12-01T08:00:00.000Z" },
+      { source_sku_id: other, waiting: 1, oldest_at: expect.any(String) },
+    ]));
+    expect(report).toHaveLength(2);
+    expect(JSON.stringify(report)).not.toContain("@");
   });
 });

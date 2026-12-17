@@ -145,3 +145,17 @@ export async function settleStockAlert(container: MedusaContainer, claim: StockA
         : db.raw("now() + interval '5 minutes'") });
   }
 }
+
+export type WaitingStockRequest = { source_sku_id: string; waiting: number; oldest_at: string };
+
+/** Confirmed requests that still stand, counted per product. Never who asked.
+ * Firstout rejects the whole report for one non-UUID id, so such ids are left out. */
+export async function countWaitingStockRequests(container: MedusaContainer): Promise<WaitingStockRequest[]> {
+  const result = await database(container).raw(`SELECT source_sku_id, count(*)::int AS waiting, min(requested_at) AS oldest_at
+    FROM storefront_stock_alert WHERE phase = 'restock' AND (expires_at IS NULL OR expires_at > now())
+    AND source_sku_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    GROUP BY source_sku_id ORDER BY source_sku_id`);
+  return result.rows.map((row: { source_sku_id: string; waiting: number; oldest_at: Date }) => ({
+    source_sku_id: row.source_sku_id, waiting: row.waiting, oldest_at: new Date(row.oldest_at).toISOString(),
+  }));
+}
