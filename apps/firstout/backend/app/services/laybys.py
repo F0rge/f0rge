@@ -8,6 +8,7 @@ from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.found import found
+from app.services.items_label import items_label
 from app.services.paging import list_page
 from app.shop_dates import shop_today
 from app.crud.customer import CustomerCRUD
@@ -470,16 +471,6 @@ class LaybysService:
         else:
             layby.status = LaybyStatus.OPEN
 
-    @staticmethod
-    def _items_label(layby: Layby) -> str:
-        if not layby.lines:
-            return "—"
-        first = layby.lines[0]
-        base = f"{first.sku.our_ref} — {first.sku.name}"
-        if len(layby.lines) == 1:
-            return base
-        return f"{base} +{len(layby.lines) - 1}"
-
     def _to_list_item(self, layby: Layby) -> LaybyListItem:
         balance = layby.total_inc_vat - layby.amount_paid
         return LaybyListItem(
@@ -500,7 +491,7 @@ class LaybysService:
             amount_paid=layby.amount_paid,
             balance=balance,
             notes=layby.notes,
-            items_label=self._items_label(layby),
+            items_label=items_label(layby.lines, lambda line: line.sku.name),
             created_at=layby.created_at,
             updated_at=layby.updated_at,
         )

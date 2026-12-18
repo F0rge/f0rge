@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.services.found import found
+from app.services.items_label import items_label
 from app.shop_dates import shop_date, shop_today
 from app.crud.customer import CustomerCRUD
 from app.services.party_archive import assert_customer_active
@@ -406,16 +407,6 @@ class QuotesService:
     async def _get_or_404(self, quote_id: uuid.UUID) -> Quote:
         return found(await self.crud.get_by_id(quote_id), "Quote not found")
 
-    @staticmethod
-    def _items_label(quote: Quote) -> str:
-        if not quote.lines:
-            return "—"
-        first = quote.lines[0]
-        base = f"{first.sku.our_ref} — {first.description}"
-        if len(quote.lines) == 1:
-            return base
-        return f"{base} +{len(quote.lines) - 1}"
-
     async def _labels(
         self, quotes: list[Quote]
     ) -> tuple[dict[uuid.UUID, str], dict[uuid.UUID, str]]:
@@ -498,7 +489,7 @@ class QuotesService:
             is_converted=quote.status in (QuoteStatus.CONVERTED, QuoteStatus.ACCEPTED),
             state=quote_state(quote, today),
             item_count=sum(line.qty for line in quote.lines),
-            items_label=self._items_label(quote),
+            items_label=items_label(quote.lines, lambda line: line.description),
             created_at=quote.created_at,
             updated_at=quote.updated_at,
         )

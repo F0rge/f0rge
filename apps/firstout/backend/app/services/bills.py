@@ -61,7 +61,7 @@ from app.services.document_intake.extract import (
     stored_extension,
 )
 from app.services.object_storage import delete_object, save_bytes
-from app.services.packing_sheet import convert_bill_to_zar
+from app.services.packing_sheet import convert_bill_to_zar, resolve_fx
 from app.services.journals import JournalService
 from app.services.settlement import SettlementStatus, cents, format_money
 from app.services.stored_pdf import media_type_for_storage_key, serve_stored_pdf
@@ -199,7 +199,7 @@ class BillService:
         approved = data.approval_status == BillApprovalStatus.APPROVED.value
 
         currency = SupplierService.normalize_currency(data.currency)
-        fx_to_zar = self._resolve_fx(currency, data.fx_to_zar)
+        fx_to_zar = resolve_fx(currency, data.fx_to_zar)
         await self._reject_duplicate_supplier_ref(data.supplier_id, data.supplier_ref)
         if data.purchase_order_id is not None:
             await self._check_purchase_order(
@@ -283,7 +283,7 @@ class BillService:
             currency = SupplierService.normalize_currency(data.currency or bill.currency)
             # A new currency needs its own rate; never carry the old one across.
             keep_rate = "fx_to_zar" not in fields and currency == bill.currency
-            fx_to_zar = self._resolve_fx(currency, bill.fx_to_zar if keep_rate else data.fx_to_zar)
+            fx_to_zar = resolve_fx(currency, bill.fx_to_zar if keep_rate else data.fx_to_zar)
             lines = await self._line_models(data.lines) if data.lines is not None else None
             amount_foreign = self._total(lines if lines is not None else bill.lines)
             bill.currency, bill.fx_to_zar = currency, fx_to_zar
@@ -684,14 +684,6 @@ class BillService:
                 f"{po.po_number} is for another supplier, and this bill's reference is not "
                 "one of its landing invoices."
             )
-
-    @staticmethod
-    def _resolve_fx(currency: str, fx_to_zar: Optional[Decimal]) -> Decimal:
-        if currency == "ZAR":
-            return Decimal("1")
-        if fx_to_zar is None or fx_to_zar <= 0:
-            raise ValidationError("fx_to_zar is required and must be positive for foreign currency")
-        return fx_to_zar
 
     @classmethod
     def _to_list_item(cls, bill: Bill) -> BillListItem:

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.services.found import found
+from app.services.items_label import items_label
 from app.services.paging import list_page
 from app.shop_dates import shop_today
 from app.crud.customer import CustomerCRUD
@@ -735,16 +736,6 @@ class SalesOrdersService:
             raise ConflictError("Sales order is not open")
         return order
 
-    @staticmethod
-    def _items_label(order: SalesOrder) -> str:
-        if not order.lines:
-            return "—"
-        first = order.lines[0]
-        base = f"{first.sku.our_ref} — {first.description}"
-        if len(order.lines) == 1:
-            return base
-        return f"{base} +{len(order.lines) - 1}"
-
     def _to_list_item(self, order: SalesOrder) -> SalesOrderListItem:
         balance = order.total_inc_vat - order.amount_paid
         return SalesOrderListItem(
@@ -766,7 +757,7 @@ class SalesOrdersService:
             amount_paid=order.amount_paid,
             balance=balance,
             notes=order.notes,
-            items_label=self._items_label(order),
+            items_label=items_label(order.lines, lambda line: line.description),
             created_at=order.created_at,
             updated_at=order.updated_at,
         )

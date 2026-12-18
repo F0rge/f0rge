@@ -16,8 +16,6 @@ from app.crud.account import AccountCRUD
 from app.crud.bill import BillCRUD
 from app.crud.journal import JournalCRUD
 from app.crud.payment import PaymentCRUD
-from app.crud.team_settings import TeamSettingsCRUD
-from app.crud.user import TeamCRUD
 from app.crud.tax_invoice import TaxInvoiceCRUD
 from app.models.bill import Bill, BillApprovalStatus
 from app.models.credit_note import CreditNote
@@ -43,7 +41,7 @@ from app.services.chart_of_accounts import (
     CODE_FX,
     LedgerPostingService,
 )
-from app.services.packing_sheet import convert_bill_to_zar
+from app.services.packing_sheet import convert_bill_to_zar, resolve_fx
 from app.services.books_periods import assert_date_postable
 from app.services.settings import SettingsService
 from app.services.document_pdf import DocumentData, DocumentParty
@@ -239,7 +237,7 @@ class PaymentService:
         currency = SupplierService.normalize_currency(data.currency)
         amount = assert_payment_cents(data.amount)
         bill, cleared_zar = await self._bill_for_allocation(data.bill_id, amount, currency)
-        fx_to_zar = self._resolve_fx(currency, data.fx_to_zar)
+        fx_to_zar = resolve_fx(currency, data.fx_to_zar)
         settlement_zar = cents(convert_bill_to_zar(amount, currency, fx_to_zar))
         if settlement_zar <= 0:
             raise ValidationError("Payment is too small to reduce this bill.")
@@ -358,7 +356,7 @@ class PaymentService:
             if total_allocated != amount:
                 raise ValidationError("Allocate the full amount to bills.")
             await require_active_supplier(self.db, data.party_id)
-        fx = self._resolve_fx(currency, data.fx_to_zar)
+        fx = resolve_fx(currency, data.fx_to_zar)
         amount_zar = cents(convert_bill_to_zar(amount, currency, fx))
         if amount_zar <= 0:
             raise ValidationError("Payment is too small to reduce this bill.")
@@ -715,18 +713,6 @@ class PaymentService:
 
     async def serve_pdf(self, payment_id: uuid.UUID) -> Response:
         return await SettingsService(self.db).serve_document(await self.document_data(payment_id))
-
-    async def _team_settings(self):
-        team = found(await TeamCRUD(self.db).get_first(), "Team not found")
-        return await TeamSettingsCRUD(self.db).get_or_create_for_team(team.id)
-
-    @staticmethod
-    def _resolve_fx(currency: str, fx_to_zar: Optional[Decimal]) -> Decimal:
-        if currency == "ZAR":
-            return Decimal("1")
-        if fx_to_zar is None or fx_to_zar <= 0:
-            raise ValidationError("fx_to_zar is required and must be positive for foreign currency")
-        return fx_to_zar
 
     @staticmethod
     def _allocation_responses(payment: Payment) -> list[PaymentAllocationResponse]:

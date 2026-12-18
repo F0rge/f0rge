@@ -13,8 +13,6 @@ from app.shop_dates import shop_today
 from app.crud.credit_note import CreditNoteCRUD
 from app.crud.sku import SkuCRUD
 from app.crud.tax_invoice import TaxInvoiceCRUD
-from app.crud.team_settings import TeamSettingsCRUD
-from app.crud.user import TeamCRUD
 from app.models.credit_note import CreditNote
 from app.models.journal import JournalDocumentType
 from app.models.sku import Sku
@@ -145,10 +143,6 @@ class CreditNoteService:
         return await SettingsService(self.db).serve_document(
             await self.document_data(credit_note_id)
         )
-
-    async def _team_settings(self):
-        team = found(await TeamCRUD(self.db).get_first(), "Team not found")
-        return await TeamSettingsCRUD(self.db).get_or_create_for_team(team.id)
 
     async def create_for_return(
         self,
