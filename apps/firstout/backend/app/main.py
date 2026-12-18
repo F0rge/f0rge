@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.routing import Route
 from starlette.types import ExceptionHandler
-from f0rge_core.exceptions import ConflictError
+from f0rge_core.exceptions import ConflictError, DomainError
 from f0rge_core.handlers import register_exception_handlers
 
 from app.config import settings
@@ -175,35 +175,14 @@ app = FastAPI(
 register_exception_handlers(app)
 
 
-async def _rate_limited_handler(_: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, RateLimitedError)
-    return JSONResponse(
-        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-        content={"detail": exc.detail},
-    )
+def _detail_handler(status_code: int) -> ExceptionHandler:
+    """Answer ``{"detail": exc.detail}`` with one fixed status."""
 
+    async def handler(_: Request, exc: Exception) -> JSONResponse:
+        assert isinstance(exc, DomainError)
+        return JSONResponse(status_code=status_code, content={"detail": exc.detail})
 
-async def _forbidden_handler(_: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, ForbiddenError)
-    return JSONResponse(
-        status_code=status.HTTP_403_FORBIDDEN,
-        content={"detail": exc.detail},
-    )
-
-
-async def _signing_key_unconfigured_handler(_: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, (RecordWorkspaceUnconfiguredError, McpTokensUnconfiguredError))
-    return JSONResponse(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content={"detail": exc.detail}
-    )
-
-
-async def _kit_requires_pick_handler(_: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, KitRequiresPickError)
-    return JSONResponse(
-        status_code=status.HTTP_409_CONFLICT,
-        content={"detail": exc.payload},
-    )
+    return handler
 
 
 async def _conflict_handler(_: Request, exc: Exception) -> JSONResponse:
@@ -238,17 +217,15 @@ async def _document_llm_unconfigured_handler(_: Request, exc: Exception) -> JSON
     )
 
 
-app.add_exception_handler(KitRequiresPickError, cast(ExceptionHandler, _kit_requires_pick_handler))
 app.add_exception_handler(ConflictError, cast(ExceptionHandler, _conflict_handler))
-app.add_exception_handler(ForbiddenError, cast(ExceptionHandler, _forbidden_handler))
+app.add_exception_handler(ForbiddenError, _detail_handler(status.HTTP_403_FORBIDDEN))
 app.add_exception_handler(
-    RecordWorkspaceUnconfiguredError,
-    cast(ExceptionHandler, _signing_key_unconfigured_handler),
+    RecordWorkspaceUnconfiguredError, _detail_handler(status.HTTP_503_SERVICE_UNAVAILABLE)
 )
 app.add_exception_handler(
-    McpTokensUnconfiguredError, cast(ExceptionHandler, _signing_key_unconfigured_handler)
+    McpTokensUnconfiguredError, _detail_handler(status.HTTP_503_SERVICE_UNAVAILABLE)
 )
-app.add_exception_handler(RateLimitedError, cast(ExceptionHandler, _rate_limited_handler))
+app.add_exception_handler(RateLimitedError, _detail_handler(status.HTTP_429_TOO_MANY_REQUESTS))
 app.add_exception_handler(
     DocumentLlmUnconfiguredError,
     cast(ExceptionHandler, _document_llm_unconfigured_handler),
