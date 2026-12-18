@@ -3,6 +3,7 @@ from __future__ import annotations
 import calendar
 import datetime
 import uuid
+from collections.abc import Callable
 from typing import Any, Optional
 
 from fastapi.responses import Response
@@ -153,22 +154,25 @@ class Vat201PeriodService:
         return await self.get(period.id, user_id)
 
     async def serve_csv(self, period_id: uuid.UUID, viewer: uuid.UUID) -> Response:
-        period = await self._get_or_404(period_id)
-        draft = await visible_worksheet(self.db, await self._draft_for(period), viewer)
-        filename = f"vat201-{period.period_from.isoformat()}-to-{period.period_to.isoformat()}.csv"
-        return Response(
-            content=build_vat201_csv(draft),
-            media_type="text/csv",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-        )
+        return await self._download(period_id, viewer, build_vat201_csv, "csv", "text/csv")
 
     async def serve_pdf(self, period_id: uuid.UUID, viewer: uuid.UUID) -> Response:
+        return await self._download(period_id, viewer, build_vat201_pdf, "pdf", "application/pdf")
+
+    async def _download(
+        self,
+        period_id: uuid.UUID,
+        viewer: uuid.UUID,
+        build: Callable[[Vat201Draft], bytes],
+        extension: str,
+        media_type: str,
+    ) -> Response:
         period = await self._get_or_404(period_id)
         draft = await visible_worksheet(self.db, await self._draft_for(period), viewer)
-        filename = f"vat201-{period.period_from.isoformat()}-to-{period.period_to.isoformat()}.pdf"
+        filename = f"vat201-{period.period_from}-to-{period.period_to}.{extension}"
         return Response(
-            content=build_vat201_pdf(draft),
-            media_type="application/pdf",
+            content=build(draft),
+            media_type=media_type,
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
@@ -224,15 +228,7 @@ class Vat201PeriodService:
         self, period: Vat201Period, draft: Vat201Draft, user_id: uuid.UUID
     ) -> Vat201PeriodDetailResponse:
         return Vat201PeriodDetailResponse(
-            id=period.id,
-            period_from=period.period_from,
-            period_to=period.period_to,
-            status=self._exposed_status(period),
-            locked_at=period.locked_at,
-            locked_by_user_id=period.locked_by_user_id,
-            reopen_reason=period.reopen_reason,
-            created_at=period.created_at,
-            updated_at=period.updated_at,
+            **dict(self._to_list_response(period)),
             draft=await visible_worksheet(self.db, draft, user_id),
         )
 
