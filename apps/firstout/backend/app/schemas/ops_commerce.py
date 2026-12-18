@@ -4,7 +4,9 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.base import StrictModel
 
 
 class OpsMadeToOrderOfferResponse(BaseModel):
@@ -68,10 +70,8 @@ class StorefrontCheckoutSafetyResponse(BaseModel):
     paid_recovery_retained: Literal[True] = True
 
 
-class StorefrontStockRequest(BaseModel):
+class StorefrontStockRequest(StrictModel):
     """How many shoppers asked to hear when one product is back. Never who they are."""
-
-    model_config = ConfigDict(extra="forbid")
 
     source_sku_id: uuid.UUID
     waiting: int = Field(ge=1, le=1_000_000)
@@ -90,10 +90,8 @@ class StorefrontStockRequest(BaseModel):
         return value.astimezone(timezone.utc)
 
 
-class StorefrontStockRequestsUpdate(BaseModel):
+class StorefrontStockRequestsUpdate(StrictModel):
     """Every product shoppers are waiting for right now. Replaces the previous report."""
-
-    model_config = ConfigDict(extra="forbid")
 
     items: list[StorefrontStockRequest] = Field(max_length=5000)
 

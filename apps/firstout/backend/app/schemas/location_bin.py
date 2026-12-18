@@ -4,9 +4,10 @@ import datetime
 import uuid
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 
+from app.schemas.base import OrmModel
 from app.schemas.quantity import Quantity
 
 
@@ -27,7 +28,7 @@ class BinUpdate(BaseModel):
     is_default: Optional[bool] = None
 
 
-class LocationBinResponse(BaseModel):
+class LocationBinResponse(OrmModel):
     id: uuid.UUID
     location_id: uuid.UUID
     code: str
@@ -37,8 +38,6 @@ class LocationBinResponse(BaseModel):
     is_default: bool
     is_archived: bool
     archived_at: Optional[datetime.datetime]
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class BinOnHandResponse(BaseModel):

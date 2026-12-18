@@ -6,6 +6,8 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.base import OrmModel, StrictModel
+
 
 class McpTokenCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -14,15 +16,11 @@ class McpTokenCreate(BaseModel):
     expires_in_days: Literal[7, 30, 90]
 
 
-class McpTokenRotate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class McpTokenRotate(StrictModel):
     version: int = Field(ge=1, strict=True)
 
 
-class McpTokenResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
+class McpTokenResponse(OrmModel):
     id: uuid.UUID
     name: str
     suffix: str
@@ -37,9 +35,7 @@ class McpTokenIssued(BaseModel):
     secret: str
 
 
-class McpTokenActivityResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
+class McpTokenActivityResponse(OrmModel):
     id: uuid.UUID
     action: Literal[
         "generated",

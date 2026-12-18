@@ -4,6 +4,7 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from app.schemas.base import StrictModel
 from app.services.tenant_host import RESERVED_SLUGS, SLUG_PATTERN
 
 
@@ -31,7 +32,6 @@ class StaffCapacity(BaseModel):
     max_members: int
 
 
-class OrganisationInvitationCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class OrganisationInvitationCreate(StrictModel):
     email: EmailStr
     role: str = Field(min_length=1, max_length=32)

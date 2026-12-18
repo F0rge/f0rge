@@ -17,6 +17,7 @@ from pydantic import (
 )
 
 
+from app.schemas.base import StrictModel
 from app.schemas.customer_crm import PriceClassification
 from app.schemas.quantity import Quantity
 
@@ -187,18 +188,14 @@ SkuRetailPriceInput = Annotated[
 ]
 
 
-class SkuPricePreviewChanges(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class SkuPricePreviewChanges(StrictModel):
     stockist_ex_vat: Optional[SkuTradePriceInput] = None
     wholesale_ex_vat: Optional[SkuTradePriceInput] = None
     decorator_ex_vat: Optional[SkuTradePriceInput] = None
     retail_inc_vat: Optional[SkuRetailPriceInput] = None
 
 
-class SkuPricePreviewRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class SkuPricePreviewRequest(StrictModel):
     classification: PriceClassification
     quantity: int = Field(ge=1, le=999, strict=True)
     price_changes: SkuPricePreviewChanges = Field(default_factory=SkuPricePreviewChanges)

@@ -5,9 +5,10 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from app.models.account import AccountType, TaxTreatment
+from app.schemas.base import OrmModel
 
 
 class AccountCreate(BaseModel):
@@ -35,7 +36,7 @@ class AccountOption(BaseModel):
     is_archived: bool
 
 
-class AccountResponse(BaseModel):
+class AccountResponse(OrmModel):
     id: uuid.UUID
     code: str
     name: str
@@ -47,5 +48,3 @@ class AccountResponse(BaseModel):
     balance_zar: Decimal
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)

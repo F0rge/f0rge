@@ -7,8 +7,9 @@ import uuid
 from decimal import Decimal
 from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
+from app.schemas.base import StrictModel
 from app.schemas.inventory import LocationStockResponse
 from app.schemas.quantity import Quantity, QuantityTotal
 from app.schemas.sku import SkuResponse
@@ -19,9 +20,7 @@ SupplierPrice = Annotated[
 SupplierQuantity = Annotated[int, Field(ge=1, le=1_000_000, strict=True)]
 
 
-class SkuSupplierPriceWrite(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class SkuSupplierPriceWrite(StrictModel):
     supplier_id: uuid.UUID
     supplier_sku: Optional[str] = Field(default=None, max_length=128)
     # Ignored (kept as stored) when null and the caller cannot see costs.
@@ -31,9 +30,7 @@ class SkuSupplierPriceWrite(BaseModel):
     pack_multiple: Optional[SupplierQuantity] = None
 
 
-class SkuSupplierPricesReplace(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class SkuSupplierPricesReplace(StrictModel):
     rows: list[SkuSupplierPriceWrite] = Field(max_length=50)
 
 

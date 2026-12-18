@@ -5,6 +5,7 @@ from typing import Annotated, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from app.schemas.base import StrictModel
 from app.schemas.sku import SkuDetails
 
 
@@ -20,9 +21,7 @@ CURATED_CATALOGUE_SCOPES = ("catalogue", "sku", "photos")
 SUPPLEMENTAL_PHOTO_FIELDS = frozenset({"setting_photo", "detail_photo", "second_detail_photo"})
 
 
-class ReviewedPhoto(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class ReviewedPhoto(StrictModel):
     filename: ArchiveFilename
     sha256: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 
@@ -74,16 +73,12 @@ class ReviewedSku(SkuDetails):
         return self
 
 
-class ReviewedVariant(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class ReviewedVariant(StrictModel):
     sku_id: uuid.UUID
     options: dict[ApprovedText, ApprovedText] = Field(min_length=1, max_length=4)
 
 
-class ReviewedGroup(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class ReviewedGroup(StrictModel):
     title: ApprovedText
     variants: list[ReviewedVariant] = Field(min_length=2, max_length=MAX_CATALOGUE_SKUS)
 
@@ -98,9 +93,7 @@ class ReviewedGroup(BaseModel):
         return self
 
 
-class CuratedCatalogueManifest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class CuratedCatalogueManifest(StrictModel):
     schema_version: Literal[1]
     skus: list[ReviewedSku] = Field(min_length=1, max_length=MAX_CATALOGUE_SKUS)
     groups: list[ReviewedGroup] = Field(max_length=MAX_CATALOGUE_SKUS // 2)

@@ -6,7 +6,6 @@ from typing import Any, Literal, Optional
 
 from pydantic import (
     BaseModel,
-    ConfigDict,
     Field,
     SerializerFunctionWrapHandler,
     field_validator,
@@ -14,10 +13,10 @@ from pydantic import (
     model_validator,
 )
 
+from app.schemas.base import StrictModel
 
-class StorefrontAddress(BaseModel):
-    model_config = ConfigDict(extra="forbid")
 
+class StorefrontAddress(StrictModel):
     address_1: str = Field(min_length=1, max_length=250)
     address_2: str = Field(default="", max_length=250)
     city: str = Field(min_length=1, max_length=120)
@@ -26,9 +25,7 @@ class StorefrontAddress(BaseModel):
     country_code: str = Field(min_length=2, max_length=2)
 
 
-class StorefrontCustomer(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class StorefrontCustomer(StrictModel):
     external_id: str = Field(min_length=1, max_length=255)
     name: str = Field(min_length=1, max_length=255)
     email: str = Field(min_length=3, max_length=254)
@@ -36,9 +33,7 @@ class StorefrontCustomer(BaseModel):
     billing_address: str = Field(default="", max_length=1000)
 
 
-class StorefrontFulfillment(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class StorefrontFulfillment(StrictModel):
     type: Literal["delivery", "collection"]
     reference: str = Field(min_length=1, max_length=255)
     recipient: str = Field(min_length=1, max_length=255)
@@ -54,9 +49,7 @@ class StorefrontFulfillment(BaseModel):
         return self
 
 
-class StorefrontLinePromise(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class StorefrontLinePromise(StrictModel):
     kind: Literal["stocked", "made_to_order"]
     offer_id: Optional[uuid.UUID] = None
     min_lead_time_days: Optional[int] = Field(default=None, ge=0)
@@ -83,9 +76,7 @@ class StorefrontLinePromise(BaseModel):
         return self
 
 
-class StorefrontOrderPromise(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class StorefrontOrderPromise(StrictModel):
     version: Literal[1]
     kind: Literal["stocked", "made_to_order", "mixed"]
     accepted_at: datetime.datetime
@@ -99,9 +90,7 @@ class StorefrontOrderPromise(BaseModel):
         return self
 
 
-class StorefrontOrderLine(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class StorefrontOrderLine(StrictModel):
     external_line_id: str = Field(min_length=1, max_length=255)
     source_sku_id: uuid.UUID
     sku: str = Field(min_length=1, max_length=100)
@@ -136,9 +125,7 @@ class StorefrontOrderLine(BaseModel):
         return payload
 
 
-class StorefrontOrderTotals(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class StorefrontOrderTotals(StrictModel):
     subtotal_ex_minor_zar: int = Field(ge=0)
     tax_minor_zar: int = Field(ge=0)
     delivery_ex_minor_zar: int = Field(ge=0)
@@ -147,9 +134,7 @@ class StorefrontOrderTotals(BaseModel):
     total_minor_zar: int = Field(gt=0)
 
 
-class StorefrontPayment(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class StorefrontPayment(StrictModel):
     provider: str = Field(min_length=1, max_length=64)
     reference: str = Field(min_length=1, max_length=255)
     captured_at: datetime.datetime
@@ -157,9 +142,7 @@ class StorefrontPayment(BaseModel):
     currency_code: Literal["ZAR"]
 
 
-class StorefrontPaidOrder(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class StorefrontPaidOrder(StrictModel):
     company_id: uuid.UUID
     channel: Literal["storefront"]
     external_order_id: str = Field(min_length=1, max_length=255)
@@ -235,9 +218,7 @@ FulfillmentStatus = Literal[
 ]
 
 
-class StorefrontFulfillmentEvent(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class StorefrontFulfillmentEvent(StrictModel):
     event_id: uuid.UUID
     company_id: uuid.UUID
     external_order_id: str = Field(min_length=1, max_length=255)
@@ -252,9 +233,7 @@ class StorefrontFulfillmentEventList(BaseModel):
     items: list[StorefrontFulfillmentEvent]
 
 
-class StorefrontFulfillmentEventAck(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class StorefrontFulfillmentEventAck(StrictModel):
     event_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
 
 
@@ -262,9 +241,7 @@ class StorefrontFulfillmentEventAckResponse(BaseModel):
     acknowledged: int
 
 
-class StorefrontCollectionStatusUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class StorefrontCollectionStatusUpdate(StrictModel):
     status: Literal["ready_for_collection", "collected"]
 
 
@@ -301,9 +278,7 @@ class StorefrontHandoffListResponse(BaseModel):
     items: list[StorefrontHandoffResponse]
 
 
-class StorefrontRefundRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class StorefrontRefundRequest(StrictModel):
     idempotency_key: uuid.UUID
     amount_minor: Optional[int] = Field(default=None, gt=0)
     selected_lines: Optional[list["StorefrontRefundLineSelection"]] = Field(
@@ -322,9 +297,7 @@ class StorefrontRefundRequest(BaseModel):
         return self
 
 
-class StorefrontRefundLineSelection(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class StorefrontRefundLineSelection(StrictModel):
     external_line_id: str = Field(min_length=1, max_length=255)
     quantity: int = Field(gt=0, le=10000)
 
@@ -390,16 +363,12 @@ class StorefrontRefundCommandList(BaseModel):
     items: list[StorefrontRefundCommand]
 
 
-class StorefrontRefundDispatchOutcome(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class StorefrontRefundDispatchOutcome(StrictModel):
     status: Literal["dispatching", "unknown", "pending"]
     failure_code: Optional[str] = Field(default=None, max_length=64)
 
 
-class StorefrontRefundProviderEvent(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class StorefrontRefundProviderEvent(StrictModel):
     request_id: Optional[uuid.UUID] = None
     provider_refund_id: str = Field(min_length=1, max_length=128)
     webhook_id: Optional[str] = Field(default=None, max_length=200)
@@ -437,9 +406,7 @@ class StorefrontRefundProviderEventResponse(BaseModel):
     duplicate: bool
 
 
-class StorefrontOrderStatusRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class StorefrontOrderStatusRequest(StrictModel):
     external_order_ids: list[str] = Field(min_length=1, max_length=500)
 
     @field_validator("external_order_ids")

@@ -5,9 +5,10 @@ import uuid
 from decimal import Decimal
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from app.models.sales_order import SalesOrderStatus
+from app.schemas.base import OrmModel
 
 
 class SalesOrderLineCreate(BaseModel):
@@ -33,7 +34,7 @@ class SalesOrderConfirm(BaseModel):
     deposit: Optional[SalesOrderPaymentCreate] = None
 
 
-class SalesOrderLineResponse(BaseModel):
+class SalesOrderLineResponse(OrmModel):
     id: uuid.UUID
     sku_id: uuid.UUID
     our_ref: str
@@ -50,19 +51,15 @@ class SalesOrderLineResponse(BaseModel):
     held_qty: int
     hold_location_id: Optional[uuid.UUID]
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class SalesOrderPaymentResponse(BaseModel):
+class SalesOrderPaymentResponse(OrmModel):
     id: uuid.UUID
     amount: Decimal
     tender: str
     paid_on: datetime.date
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class SalesOrderListItem(BaseModel):
+class SalesOrderListItem(OrmModel):
     is_archive: bool = False
     source_amounts_known: bool = True
     source_currency_known: bool = True
@@ -87,10 +84,8 @@ class SalesOrderListItem(BaseModel):
     created_at: datetime.datetime
     updated_at: datetime.datetime
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class SalesOrderResponse(BaseModel):
+class SalesOrderResponse(OrmModel):
     is_archive: bool = False
     source_amounts_known: bool = True
     source_currency_known: bool = True
@@ -125,5 +120,3 @@ class SalesOrderResponse(BaseModel):
     payments: list[SalesOrderPaymentResponse]
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)

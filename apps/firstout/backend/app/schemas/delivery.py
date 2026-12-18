@@ -4,9 +4,10 @@ import datetime
 import uuid
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from app.models.delivery import DeliverySourceType, DeliveryStatus
+from app.schemas.base import OrmModel
 
 
 class DeliveryCreate(BaseModel):
@@ -63,16 +64,14 @@ class DeliveryComplete(BaseModel):
     carrier: Optional[str] = None
 
 
-class DeliveryLineResponse(BaseModel):
+class DeliveryLineResponse(OrmModel):
     id: uuid.UUID
     sku_id: Optional[uuid.UUID]
     description: str
     qty: int
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class DeliveryListItem(BaseModel):
+class DeliveryListItem(OrmModel):
     line_count: int
     id: uuid.UUID
     delivery_number: str
@@ -96,10 +95,8 @@ class DeliveryListItem(BaseModel):
     created_at: datetime.datetime
     updated_at: datetime.datetime
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class DeliveryResponse(BaseModel):
+class DeliveryResponse(OrmModel):
     id: uuid.UUID
     delivery_number: str
     source_type: DeliverySourceType
@@ -122,5 +119,3 @@ class DeliveryResponse(BaseModel):
     lines: list[DeliveryLineResponse] = Field(default_factory=list)
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)

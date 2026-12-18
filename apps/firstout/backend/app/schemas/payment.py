@@ -5,7 +5,9 @@ import uuid
 from decimal import Decimal
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.base import OrmModel
 
 PaymentMethod = Literal["eft", "card", "cash", "other"]
 
@@ -55,7 +57,7 @@ class PaymentVoid(BaseModel):
         return value.strip()
 
 
-class PaymentOpenDocument(BaseModel):
+class PaymentOpenDocument(OrmModel):
     """An invoice or bill that still has a balance a payment can settle."""
 
     kind: Literal["invoice", "bill"]
@@ -68,8 +70,6 @@ class PaymentOpenDocument(BaseModel):
     fx_to_zar: Decimal
     outstanding_foreign: Decimal
     outstanding_zar: Decimal
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class PaymentSummary(BaseModel):
@@ -93,7 +93,7 @@ class PaymentAllocationResponse(BaseModel):
     reversed_at: Optional[datetime.datetime]
 
 
-class PaymentResponse(BaseModel):
+class PaymentResponse(OrmModel):
     id: uuid.UUID
     payment_number: str
     direction: Literal["in", "out"]
@@ -120,5 +120,3 @@ class PaymentResponse(BaseModel):
     void_reason: Optional[str] = None
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)

@@ -5,8 +5,9 @@ import uuid
 from decimal import Decimal
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
+from app.schemas.base import OrmModel
 from app.schemas.invoice import DocumentNote, InvoiceLineResponse
 
 
@@ -57,7 +58,7 @@ class TillSaleLocationStock(BaseModel):
     on_hand: Quantity
 
 
-class TillSaleResponse(BaseModel):
+class TillSaleResponse(OrmModel):
     invoice_id: uuid.UUID
     # The draft pick for units reserved against the invoice, when stock was sold from elsewhere.
     pick_id: Optional[uuid.UUID] = None
@@ -79,5 +80,3 @@ class TillSaleResponse(BaseModel):
     prices_include_vat: bool
     lines: list[InvoiceLineResponse]
     location: TillSaleLocationStock
-
-    model_config = ConfigDict(from_attributes=True)

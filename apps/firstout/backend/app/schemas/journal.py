@@ -5,9 +5,10 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from app.models.journal import JournalDocumentType, JournalStatus
+from app.schemas.base import OrmModel
 
 
 class JournalLineCreate(BaseModel):
@@ -32,7 +33,7 @@ class JournalUpdate(BaseModel):
     lines: list[JournalLineCreate] = Field(min_length=2)
 
 
-class JournalLineResponse(BaseModel):
+class JournalLineResponse(OrmModel):
     id: uuid.UUID
     account_id: uuid.UUID
     account_code: str
@@ -40,10 +41,8 @@ class JournalLineResponse(BaseModel):
     debit_zar: Decimal
     credit_zar: Decimal
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class JournalListItem(BaseModel):
+class JournalListItem(OrmModel):
     id: uuid.UUID
     document_type: JournalDocumentType
     document_id: uuid.UUID
@@ -57,10 +56,8 @@ class JournalListItem(BaseModel):
     credit_total_zar: Decimal
     created_at: datetime.datetime
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class JournalResponse(BaseModel):
+class JournalResponse(OrmModel):
     id: uuid.UUID
     document_type: JournalDocumentType
     document_id: uuid.UUID
@@ -77,5 +74,3 @@ class JournalResponse(BaseModel):
     # Set on the reversing entry a void posted: the journal it reverses.
     reverses_id: Optional[uuid.UUID] = None
     reverses_number: Optional[str] = None
-
-    model_config = ConfigDict(from_attributes=True)

@@ -4,7 +4,9 @@ import datetime
 import uuid
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
+
+from app.schemas.base import OrmModel
 
 
 class SkuBomLineWrite(BaseModel):
@@ -16,12 +18,10 @@ class SkuBomReplace(BaseModel):
     lines: list[SkuBomLineWrite]
 
 
-class SkuBomLineResponse(BaseModel):
+class SkuBomLineResponse(OrmModel):
     id: uuid.UUID
     parent_sku_id: uuid.UUID
     component_sku_id: uuid.UUID
     qty: float
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)

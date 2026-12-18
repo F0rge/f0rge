@@ -5,11 +5,12 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from app.models.transfer import TransferStatus
 
 
+from app.schemas.base import OrmModel
 from app.schemas.quantity import Quantity
 
 
@@ -40,7 +41,7 @@ class TransferReceive(BaseModel):
     lines: list[TransferReceiveLine] = Field(min_length=1)
 
 
-class TransferLineResponse(BaseModel):
+class TransferLineResponse(OrmModel):
     id: uuid.UUID
     sku_id: uuid.UUID
     sku_our_ref: str
@@ -52,10 +53,8 @@ class TransferLineResponse(BaseModel):
     # Null without ``stock.cost.view``.
     unit_cost_zar: Optional[Decimal]
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class TransferResponse(BaseModel):
+class TransferResponse(OrmModel):
     id: uuid.UUID
     transfer_number: str
     status: TransferStatus
@@ -74,5 +73,3 @@ class TransferResponse(BaseModel):
     lines: list[TransferLineResponse] = Field(default_factory=list)
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)
