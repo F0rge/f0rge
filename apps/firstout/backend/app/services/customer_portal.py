@@ -18,7 +18,6 @@ from app.schemas.customer_portal import (
     PortalUserCreate,
 )
 from app.schemas.sales_order import SalesOrderCreate, SalesOrderLineCreate, SalesOrderResponse
-from app.services.found import found
 from app.services.pricing import customer_price_warning, resolve_unit_ex_vat
 from app.services.portal_identity import PortalPrincipal
 from app.services.sales_orders import SalesOrdersService
@@ -124,12 +123,6 @@ class CustomerPortalService:
         if user.customer.customer_type != "trade":
             raise UnauthorizedError("Invalid session")
         return user
-
-    async def _team_id(self) -> uuid.UUID:
-        from app.crud.user import TeamCRUD
-
-        team = found(await TeamCRUD(self.db).get_first(), "Team not found")
-        return team.id
 
     @staticmethod
     def _to_me(user: CustomerPortalUser) -> PortalMeResponse:

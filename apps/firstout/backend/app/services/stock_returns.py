@@ -211,12 +211,6 @@ class StockReturnsService:
     async def _get_or_404(self, return_id: uuid.UUID) -> StockReturn:
         return found(await self.crud.get_by_id(return_id), "Return not found")
 
-    async def _require_draft(self, return_id: uuid.UUID) -> StockReturn:
-        stock_return = await self._get_or_404(return_id)
-        if stock_return.status != StockReturnStatus.DRAFT:
-            raise ConflictError("Return is not a draft")
-        return stock_return
-
     async def _assert_invoice_not_credited(self, invoice_id: uuid.UUID) -> None:
         existing_cn = await self.credit_note_crud.get_by_invoice_id(invoice_id)
         if existing_cn is not None:

@@ -97,10 +97,6 @@ def read_bytes(storage_ref: str) -> bytes:
     return _storage.read_bytes(storage_ref)
 
 
-def read_relative(relative_path: str, *, user_id: Optional[str] = None) -> bytes:
-    return read_bytes(tenant_storage_ref(relative_path))
-
-
 def tenant_storage_ref(relative_path: str) -> str:
     relative_path = _relative(relative_path)
     prefix = _tenant_prefix()

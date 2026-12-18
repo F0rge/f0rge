@@ -592,16 +592,6 @@ class BankImportService:
             "Bank import line not found",
         )
 
-    def _require_unmatched_line(
-        self, bank_import: BankImport, line_id: uuid.UUID
-    ) -> BankImportLine:
-        line = self._require_line(bank_import, line_id)
-        if self._is_matched(line):
-            raise ValidationError("Line is already matched")
-        if line.excluded_at is not None:
-            raise ValidationError("Restore the excluded line before matching it.")
-        return line
-
     async def _lock_unmatched_line(
         self, import_id: uuid.UUID, line_id: uuid.UUID
     ) -> BankImportLine:

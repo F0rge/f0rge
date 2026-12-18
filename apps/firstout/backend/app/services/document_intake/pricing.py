@@ -15,14 +15,6 @@ def money(value: Decimal, places: Decimal = CENT) -> Decimal:
     return value.quantize(places, rounding=ROUND_HALF_UP)
 
 
-def as_decimal(value: object) -> Optional[Decimal]:
-    if value is None or value == "":
-        return None
-    if isinstance(value, Decimal):
-        return value
-    return Decimal(str(value))
-
-
 def dec_str(value: Optional[Decimal], places: Decimal = CENT) -> Optional[str]:
     if value is None:
         return None
