@@ -5,6 +5,7 @@ import {
 } from "@carbon/react";
 import { Archive, Undo } from "@carbon/icons-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { useAction } from "@/hooks/use-action";
 import type { ArchiveCounts } from "@/lib/api";
 import styles from "./party-archive-actions.module.css";
 
@@ -55,8 +56,8 @@ export function PartyArchiveAction({
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [busy, run] = useAction(setError);
   useEffect(() => {
     if (!open || busy) return;
     const close = (event: KeyboardEvent) => {
@@ -66,10 +67,7 @@ export function PartyArchiveAction({
     return () => window.removeEventListener("keydown", close, true);
   }, [open, busy]);
   async function confirm() {
-    setBusy(true);setError(null);
-    try { await onConfirm();setOpen(false); }
-    catch (err) { setError(err instanceof Error ? err.message : `Could not ${archived ? "restore" : "archive"} ${kind}.`); }
-    finally { setBusy(false); }
+    await run(async () => { await onConfirm();setOpen(false); }, `Could not ${archived ? "restore" : "archive"} ${kind}.`);
   }
   return <>
     <Button

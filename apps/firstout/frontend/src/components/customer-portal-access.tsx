@@ -9,12 +9,12 @@ import {
   revokeCustomerPortalAccess, revokePortalInvitation,
   type CreatedPortalInvitation,
 } from "@/lib/api";
+import { useAction } from "@/hooks/use-action";
 import { usePageError } from "@/hooks/use-page-error";
 
 export function CustomerPortalAccessPanel({ customerId, defaultEmail }: { customerId: string; defaultEmail: string }) {
   const [email, setEmail] = useState(defaultEmail);
   const [created, setCreated] = useState<CreatedPortalInvitation | null>(null);
-  const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const client = useQueryClient();
   const queryKey = ["customer-portal-access", { customerId }];
@@ -31,27 +31,25 @@ export function CustomerPortalAccessPanel({ customerId, defaultEmail }: { custom
   const access = portal.data?.access ?? [];
   const loading = portal.isPending;
   const { error, setError } = usePageError(portal.error, "Could not load trade access.");
+  const [busy, run] = useAction(setError);
   const load = () => client.invalidateQueries({ queryKey });
 
   async function create() {
-    setBusy(true); setError(null); setCreated(null); setCopied(false);
-    try {
+    setCreated(null); setCopied(false);
+    await run(async () => {
       setCreated(await createPortalInvitation(customerId, email.trim()));
       await load();
-    } catch (err) { setError(err instanceof Error ? err.message : "Could not create invitation."); }
-    finally { setBusy(false); }
+    }, "Could not create invitation.");
   }
 
   async function revoke(kind: "invitation" | "access", id: string) {
-    setBusy(true); setError(null);
-    try {
+    await run(async () => {
       if (kind === "invitation") {
         await revokePortalInvitation(customerId, id);
         if (created?.id === id) setCreated(null);
       } else await revokeCustomerPortalAccess(customerId, id);
       await load();
-    } catch (err) { setError(err instanceof Error ? err.message : "Could not revoke trade access."); }
-    finally { setBusy(false); }
+    }, "Could not revoke trade access.");
   }
 
   async function copy() {
