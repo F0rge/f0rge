@@ -3,33 +3,31 @@
 import { formatCurrencyAmount } from "@/lib/money";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import Link from "next/link";
-import { currentForWrite, getCurrentQueryData } from "@/lib/query-client";
-import { ErrorNotice } from "@/components/error-notice";
-import { LoadingField, LoadingRegion, LoadingTableRows } from "@/components/page-loading";
+import { LoadingTableRows } from "@/components/page-loading";
 import {
   Button,
   FileUploaderDropContainer,
-  InlineNotification,
   Modal,
   SkeletonText,
   Stack,
   Tag,
-  Table,
-  TableBody,
-  TableCell,
   TableContainer,
-  TableHead,
-  TableHeader,
-  TableRow,
   TextArea,
   TextInput,
 } from "@carbon/react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useParams, useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { BillPaymentModal } from "@/components/bill-payment-modal";
 import { BooksHistory } from "@/components/books-history";
+import {
+  createDocumentPage,
+  DocumentHeading,
+  DocumentLoading,
+  type DocumentPageProps,
+} from "@/components/document-page/document-page";
+import { DocumentNotice, DocumentTable, ImportedHistoryNotice, plural } from "@/components/document-page/document-parts";
 import { paymentMethodLabel } from "@/components/payment-method-fields";
 import {
   billAction,
@@ -45,18 +43,13 @@ import {
   listPayments,
   updateBill,
   uploadBillAttachment,
+  type AuthUser,
   type Bill,
   type BillAttachment,
 } from "@/lib/api";
-import { usePageError } from "@/hooks/use-page-error";
-import { useAuth } from "@/lib/auth";
 import { formatSettlementAmount } from "@/lib/source-history";
 import { BILL_STATUS } from "@/lib/payment-status";
 import { formatDate, localIsoDate } from "@/lib/dates";
-
-function plural(count: number, word: string): string {
-  return `${count} ${word}${count === 1 ? "" : "s"}`;
-}
 
 function dueNote(bill: Bill): string | null {
   if (!bill.due_date || !["unpaid", "partially_paid", "overdue"].includes(bill.status)) return null;
@@ -68,157 +61,107 @@ function dueNote(bill: Bill): string | null {
   return days === 0 ? "Due today" : `Due in ${plural(days, "day")}`;
 }
 
-export default function BillDetailPage() {
-  const params = useParams<{ id: string }>();
-  return <BillDetail key={params.id} id={params.id} />;
+const back = { href: "/bills", label: "Back to bills" };
+
+async function loadBill(id: string) {
+  const bill = await getBill(id);
+  const payments = bill.is_archive ? [] : (await listPayments({ bill_id: bill.id, limit: 100 })).items;
+  return { bill, payments };
 }
 
-function BillDetail({ id }: { id: string }) {
+export default createDocumentPage({
+  queryKey: (id) => ["bills", "detail", id],
+  load: loadBill,
+  loadFailure: "Failed to load bill.",
+  refreshes: [["bills"], ["bill-summary"], ["books-events"]],
+  Loading: BillLoading,
+  Missing: ({ error }) => <DocumentNotice kind="error" title="Not found" subtitle={error ?? "Bill could not be loaded."} />,
+  Page: BillDetail,
+});
+
+function BillLoading({ user }: { user: AuthUser | null }) {
+  return (
+    <DocumentLoading back={back} label="Loading bill…" actionWidths={canMutateBooks(user) ? ["10rem", "10rem"] : ["10rem"]}>
+      <div className="firstout-bill-summary">
+        {["Total", "FX to ZAR", "Total ZAR", "Paid", "Balance owing", "Issue date", "Due date"].map((label) => (
+          <Stack key={label} gap={2} orientation="horizontal">
+            <span className="cds--type-body-01">{label}:</span>
+            <SkeletonText width="5rem" />
+          </Stack>
+        ))}
+      </div>
+      <TableContainer title="Payments" description="Money paid against this bill">
+        <LoadingTableRows columns={["Number", "Paid on", "Amount", "ZAR"]} rows={2} />
+      </TableContainer>
+      <TableContainer title="Lines" description="Bill line items">
+        <LoadingTableRows columns={["Description", "Qty", "Unit", "Amount"]} />
+      </TableContainer>
+    </DocumentLoading>
+  );
+}
+
+function BillDetail({
+  data: { bill, payments }, user, current, latest, busy, run, refresh, save, setError, setSuccess, messages,
+}: DocumentPageProps<Awaited<ReturnType<typeof loadBill>>>) {
   const router = useRouter();
-  const { user } = useAuth();
   const canMutate = canMutateBooks(user);
-  const client = useQueryClient();
-  const detailKey = ["bills", "detail", id];
-  const detail = useQuery({
-    queryKey: detailKey,
-    queryFn: async () => {
-      const bill = await getBill(id);
-      const payments = bill.is_archive ? [] : (await listPayments({ bill_id: bill.id, limit: 100 })).items;
-      return { bill, payments };
-    },
-    enabled: Boolean(user && id),
-  });
-  const current = currentForWrite(detail);
-  const { bill, payments = [] } = detail.data ?? {};
   // Approval posts on the issue date, which a locked books period refuses.
-  const unposted = Boolean(bill && !bill.is_archive && bill.approval_status !== "approved");
+  const unposted = !bill.is_archive && bill.approval_status !== "approved";
   const order = useQuery({
-    queryKey: ["purchase-orders", "detail", bill?.purchase_order_id],
-    queryFn: () => getPurchaseOrder(bill!.purchase_order_id!),
-    enabled: Boolean(bill?.purchase_order_id),
+    queryKey: ["purchase-orders", "detail", bill.purchase_order_id],
+    queryFn: () => getPurchaseOrder(bill.purchase_order_id!),
+    enabled: Boolean(bill.purchase_order_id),
   });
   const periods = useQuery({ queryKey: ["books-periods"], queryFn: listBooksPeriods, enabled: unposted });
   const lockedPeriod = unposted
     ? periods.data?.find(
         (period) =>
-          period.status === "locked" && period.period_from <= bill!.issue_date && bill!.issue_date <= period.period_to,
+          period.status === "locked" && period.period_from <= bill.issue_date && bill.issue_date <= period.period_to,
       )
     : undefined;
   const { confirm, confirmation } = useActionConfirmation();
-  const [busy, setBusy] = useState(false);
-  const { error, setError } = usePageError(detail.error, "Failed to load bill.");
-  const [success, setSuccess] = useState<string | null>(null);
   const [paying, setPaying] = useState(false);
   const [removing, setRemoving] = useState<BillAttachment | null>(null);
   // null until edited, so a refresh never replaces what someone is typing.
   const [dueDateDraft, setDueDate] = useState<string | null>(null);
   const [notesDraft, setNotes] = useState<string | null>(null);
-  const dueDate = dueDateDraft ?? bill?.due_date ?? "";
-  const notes = notesDraft ?? bill?.notes ?? "";
+  const dueDate = dueDateDraft ?? bill.due_date ?? "";
+  const notes = notesDraft ?? bill.notes ?? "";
 
-  // Also restarts a load still in flight from before a change, which would undo it.
-  const refresh = () => {
-    for (const key of ["bills", "bill-summary", "books-events"]) {
-      void client.invalidateQueries({ queryKey: [key] });
-    }
-  };
-
-  /** True when the action worked. */
-  async function run(action: () => Promise<Bill>, message: string, failure?: string) {
+  /** True when the action worked; without `failure`, a confirmation dialog shows the error. */
+  async function change(action: () => Promise<Bill>, message: string, failure: string | null = null) {
     if (!current) return false;
-    setBusy(true);
-    setError(null);
-    try {
+    return run(failure, async () => {
       const saved = await action();
-      client.setQueryData<typeof detail.data>(detailKey, (current) => current && { ...current, bill: saved });
-      refresh();
+      save((data) => ({ ...data, bill: saved }));
       setSuccess(message);
-      return true;
-    } catch (err) {
-      if (!failure) throw err;
-      setError(err instanceof Error ? err.message : failure);
-      return false;
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   function assertCurrent() {
-    const latest = getCurrentQueryData<typeof detail.data>(client, detailKey)?.bill;
-    if (!latest || latest.updated_at !== bill?.updated_at) {
+    if (latest()?.bill.updated_at !== bill.updated_at) {
       throw new Error("The bill is no longer current. Wait for it to reload and review it before continuing.");
     }
   }
 
-  async function runConfirmed(action: () => Promise<Bill>, message: string) {
+  async function changeConfirmed(action: () => Promise<Bill>, message: string) {
     assertCurrent();
-    await run(action, message);
+    await change(action, message);
   }
 
   async function upload(files: File[]) {
-    if (!bill) return;
     for (const file of files) {
-      await run(() => uploadBillAttachment(bill.id, file), `${file.name} attached.`, `Failed to upload ${file.name}.`);
+      await change(() => uploadBillAttachment(bill.id, file), `${file.name} attached.`, `Failed to upload ${file.name}.`);
     }
   }
 
   async function download(attachment: BillAttachment) {
-    if (!bill) return;
     setError(null);
     try {
       await downloadBillAttachment(bill.id, attachment);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to download attachment.");
     }
-  }
-
-  if (detail.isPending) {
-    return (
-      <Stack gap={6}>
-        <div style={{ alignSelf: "flex-start" }}>
-          <Button kind="ghost" size="sm" onClick={() => router.push("/bills")}>← Back to bills</Button>
-        </div>
-        <LoadingRegion label="Loading bill…">
-          <Stack gap={6}>
-            <div aria-hidden="true">
-              <SkeletonText heading width="14rem" />
-              <SkeletonText width="min(24rem, 85%)" />
-              <SkeletonText width="5rem" />
-            </div>
-            <Stack gap={4} orientation="horizontal" aria-hidden="true">
-              <LoadingField width="10rem" height="3rem" />
-              {canMutate && <LoadingField width="10rem" height="3rem" />}
-            </Stack>
-            <div className="firstout-bill-summary">
-              {["Total", "FX to ZAR", "Total ZAR", "Paid", "Balance owing", "Issue date", "Due date"].map((label) => (
-                <Stack key={label} gap={2} orientation="horizontal">
-                  <span className="cds--type-body-01">{label}:</span>
-                  <SkeletonText width="5rem" />
-                </Stack>
-              ))}
-            </div>
-            <TableContainer title="Payments" description="Money paid against this bill">
-              <LoadingTableRows columns={["Number", "Paid on", "Amount", "ZAR"]} rows={2} />
-            </TableContainer>
-            <TableContainer title="Lines" description="Bill line items">
-              <LoadingTableRows columns={["Description", "Qty", "Unit", "Amount"]} />
-            </TableContainer>
-          </Stack>
-        </LoadingRegion>
-      </Stack>
-    );
-  }
-
-  if (!bill) {
-    return (
-      <InlineNotification
-        kind="error"
-        title="Not found"
-        subtitle={error ?? "Bill could not be loaded."}
-        hideCloseButton
-        lowContrast
-      />
-    );
   }
 
   const imported = bill.is_archive;
@@ -238,20 +181,14 @@ function BillDetail({ id }: { id: string }) {
   return (
     <Stack gap={6}>
       {confirmation}
-      <div>
-        <Button kind="ghost" size="sm" onClick={() => router.push("/bills")}>
-          ← Back to bills
-        </Button>
-        <h1 className="cds--type-productive-heading-04" style={{ marginTop: "0.5rem" }}>
-          {bill.bill_number}
-        </h1>
-        <p className="cds--type-body-01">
-          {bill.supplier_name}
-          {bill.supplier_ref ? ` · Ref ${bill.supplier_ref}` : ""}
-        </p>
+      <DocumentHeading
+        back={back}
+        number={bill.bill_number}
+        party={`${bill.supplier_name}${bill.supplier_ref ? ` · Ref ${bill.supplier_ref}` : ""}`}
+      >
         <Tag type={status.tag} size="sm">{status.label}</Tag>
         {bill.is_archived ? <Tag type="gray" size="sm">Archived</Tag> : null}
-      </div>
+      </DocumentHeading>
 
       {canMutate && !imported ? (
         <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem" }}>
@@ -262,7 +199,7 @@ function BillDetail({ id }: { id: string }) {
                 heading: "Approve bill?",
                 description: `Post ${bill.bill_number} to the ledger and make it available for payment.`,
                 primaryText: "Approve bill",
-                onSubmit: () => runConfirmed(() => billAction(bill.id, "approve"), "Bill approved and posted. It's ready to pay."),
+                onSubmit: () => changeConfirmed(() => billAction(bill.id, "approve"), "Bill approved and posted. It's ready to pay."),
               })}
             >
               Approve
@@ -273,7 +210,7 @@ function BillDetail({ id }: { id: string }) {
               kind="secondary"
               disabled={busy || !current}
               onClick={() =>
-                void run(() => billAction(bill.id, "submit"), "Bill submitted for approval.", "Failed to submit bill.")
+                void change(() => billAction(bill.id, "submit"), "Bill submitted for approval.", "Failed to submit bill.")
               }
             >
               Submit for approval
@@ -301,7 +238,7 @@ function BillDetail({ id }: { id: string }) {
                 description: `Reverse ${bill.bill_number} in the books on its issue date, ${formatDate(bill.issue_date)}. It leaves Owing and can't be paid. This cannot be undone.`,
                 primaryText: "Void bill",
                 danger: true,
-                onSubmit: () => runConfirmed(() => billAction(bill.id, "void"), "Bill voided. Its posting is reversed."),
+                onSubmit: () => changeConfirmed(() => billAction(bill.id, "void"), "Bill voided. Its posting is reversed."),
               })}
             >
               Void bill
@@ -313,14 +250,14 @@ function BillDetail({ id }: { id: string }) {
               disabled={busy || !current}
               onClick={(event) => {
                 if (bill.is_archived) {
-                  void run(() => billAction(bill.id, "restore"), "Bill restored.", "Failed to restore bill.");
+                  void change(() => billAction(bill.id, "restore"), "Bill restored.", "Failed to restore bill.");
                   return;
                 }
                 confirm(event.currentTarget, {
                   heading: "Archive bill?",
                   description: `Move ${bill.bill_number} to Archived. Any ledger entries already posted for this bill stay in the books.`,
                   primaryText: "Archive bill",
-                  onSubmit: () => runConfirmed(() => billAction(bill.id, "archive"), "Bill archived. Find it under Archived."),
+                  onSubmit: () => changeConfirmed(() => billAction(bill.id, "archive"), "Bill archived. Find it under Archived."),
                 });
               }}
             >
@@ -339,7 +276,7 @@ function BillDetail({ id }: { id: string }) {
                 onSubmit: async () => {
                   assertCurrent();
                   await discardDraftBill(bill.id);
-                  refresh();
+                  void refresh();
                   router.push("/bills");
                 },
               })}
@@ -350,55 +287,36 @@ function BillDetail({ id }: { id: string }) {
         </div>
       ) : null}
 
-      {imported ? (
-        <InlineNotification
-          kind="info"
-          title="Imported history; payments and opening balances were not imported"
-          subtitle="This bill is read-only. Source totals are preserved; payment status and balances are not imported."
-          hideCloseButton
-          lowContrast
-        />
-      ) : null}
+      {imported ? <ImportedHistoryNotice document="bill" /> : null}
       {voided ? (
-        <InlineNotification
+        <DocumentNotice
           kind="info"
           title="This bill is void."
           subtitle={`Its posting was reversed${bill.voided_at ? ` on ${formatDate(bill.voided_at)}` : ""}. It stays archived and can't be paid.`}
-          hideCloseButton
-          lowContrast
         />
       ) : bill.is_archived ? (
-        <InlineNotification
+        <DocumentNotice
           kind="info"
           title="This bill is archived."
           subtitle="It's hidden from the active list and the totals. Restore it to change or pay it."
-          hideCloseButton
-          lowContrast
         />
       ) : null}
       {lockedPeriod && !bill.is_archived ? (
-        <InlineNotification
+        <DocumentNotice
           kind="warning"
           title="This bill can't be approved on its issue date."
           subtitle={`The books from ${formatDate(lockedPeriod.period_from)} to ${formatDate(lockedPeriod.period_to)} are locked. Change the issue date to an open period, then approve it.`}
-          hideCloseButton
-          lowContrast
         >
           {editable ? <Link href={`/bills/new?edit=${bill.id}`}> Edit bill</Link> : null}
-        </InlineNotification>
+        </DocumentNotice>
       ) : !imported && !approved && !bill.is_archived ? (
-        <InlineNotification
+        <DocumentNotice
           kind="info"
           title={bill.approval_status === "draft" ? "Draft." : "Waiting for approval."}
           subtitle="Approve this bill before you record a payment against it. Approving posts it to the ledger."
-          hideCloseButton
-          lowContrast
         />
       ) : null}
-      {success ? (
-        <InlineNotification kind="success" title="Done" subtitle={success} onCloseButtonClick={() => setSuccess(null)} lowContrast />
-      ) : null}
-      <ErrorNotice error={error} onClose={() => setError(null)} />
+      {messages}
 
       <div className="firstout-bill-summary">
         {vatTotal ? (
@@ -458,7 +376,7 @@ function BillDetail({ id }: { id: string }) {
               size="sm"
               disabled={busy || !current || !detailsChanged || !dueDate || dueDate < bill.issue_date}
               onClick={async () => {
-                const saved = await run(
+                const saved = await change(
                   () => updateBill(bill.id, {
                     ...(dueDateDraft !== null ? { due_date: dueDate } : {}),
                     ...(notesDraft !== null ? { notes: notes.trim() || null } : {}),
@@ -479,46 +397,36 @@ function BillDetail({ id }: { id: string }) {
         <p className="cds--type-body-01">Notes: {bill.notes}</p>
       ) : null}
 
-      <TableContainer title="Attachments" description="Supplier invoices, delivery notes and other files">
-        <Table>
-          <TableHead>
-            <TableRow>
-              <TableHeader>File</TableHeader>
-              <TableHeader>Added</TableHeader>
-              <TableHeader />
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {bill.attachments.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={3}>No files yet.</TableCell>
-              </TableRow>
-            ) : (
-              bill.attachments.map((attachment) => (
-                <TableRow key={attachment.id}>
-                  <TableCell>{attachment.filename}</TableCell>
-                  <TableCell>{formatDate(attachment.uploaded_at)}</TableCell>
-                  <TableCell>
-                    <Button kind="ghost" size="sm" onClick={() => void download(attachment)}>
-                      Download
-                    </Button>
-                    {editable && !attachment.read_only ? (
-                      <Button
-                        kind="danger--ghost"
-                        size="sm"
-                        disabled={busy || !current}
-                        onClick={() => { setError(null); setRemoving(attachment); }}
-                      >
-                        Remove
-                      </Button>
-                    ) : null}
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </TableContainer>
+      <DocumentTable
+        title="Attachments"
+        description="Supplier invoices, delivery notes and other files"
+        rows={bill.attachments}
+        rowKey={(attachment) => attachment.id}
+        empty="No files yet."
+        columns={[
+          { header: "File", cell: (attachment) => attachment.filename },
+          { header: "Added", cell: (attachment) => formatDate(attachment.uploaded_at) },
+          {
+            cell: (attachment) => (
+              <>
+                <Button kind="ghost" size="sm" onClick={() => void download(attachment)}>
+                  Download
+                </Button>
+                {editable && !attachment.read_only ? (
+                  <Button
+                    kind="danger--ghost"
+                    size="sm"
+                    disabled={busy || !current}
+                    onClick={() => { setError(null); setRemoving(attachment); }}
+                  >
+                    Remove
+                  </Button>
+                ) : null}
+              </>
+            ),
+          },
+        ]}
+      />
       {editable ? (
         <FileUploaderDropContainer
           accept={["application/pdf", ".pdf", "image/png", ".png", "image/jpeg", ".jpg", ".jpeg"]}
@@ -532,82 +440,45 @@ function BillDetail({ id }: { id: string }) {
       {imported ? (
         <p className="cds--type-body-01">Payments: Not imported</p>
       ) : (
-        <TableContainer title="Payments" description="Money paid against this bill">
-          <Table>
-            <TableHead>
-              <TableRow>
-                <TableHeader>Number</TableHeader>
-                <TableHeader>Paid on</TableHeader>
-                <TableHeader>Amount</TableHeader>
-                <TableHeader>ZAR</TableHeader>
-                <TableHeader>FX gain/loss</TableHeader>
-                <TableHeader>Method</TableHeader>
-                <TableHeader>Reference</TableHeader>
-                <TableHeader>Status</TableHeader>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {payments.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={8}>No payments recorded yet.</TableCell>
-                </TableRow>
-              ) : (
-                payments.map((payment) => (
-                  <TableRow key={payment.id}>
-                    <TableCell>{payment.payment_number}</TableCell>
-                    <TableCell>{formatDate(payment.paid_on)}</TableCell>
-                    <TableCell>
-                      {formatCurrencyAmount(payment.amount, payment.currency)}
-                    </TableCell>
-                    <TableCell>{formatZarAmount(payment.amount_zar)}</TableCell>
-                    <TableCell>{formatFxGainLoss(payment.fx_gain_loss_zar)}</TableCell>
-                    <TableCell>{paymentMethodLabel(payment.tender)}</TableCell>
-                    <TableCell>{payment.reference ?? "—"}</TableCell>
-                    <TableCell>{payment.is_voided ? "Voided" : payment.is_reconciled ? "Reconciled" : "Unreconciled"}</TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </TableContainer>
+        <DocumentTable
+          title="Payments"
+          description="Money paid against this bill"
+          rows={payments}
+          rowKey={(payment) => payment.id}
+          empty="No payments recorded yet."
+          columns={[
+            { header: "Number", cell: (payment) => payment.payment_number },
+            { header: "Paid on", cell: (payment) => formatDate(payment.paid_on) },
+            { header: "Amount", cell: (payment) => formatCurrencyAmount(payment.amount, payment.currency) },
+            { header: "ZAR", cell: (payment) => formatZarAmount(payment.amount_zar) },
+            { header: "FX gain/loss", cell: (payment) => formatFxGainLoss(payment.fx_gain_loss_zar) },
+            { header: "Method", cell: (payment) => paymentMethodLabel(payment.tender) },
+            { header: "Reference", cell: (payment) => payment.reference ?? "—" },
+            {
+              header: "Status",
+              cell: (payment) => (payment.is_voided ? "Voided" : payment.is_reconciled ? "Reconciled" : "Unreconciled"),
+            },
+          ]}
+        />
       )}
 
-      <TableContainer title="Lines" description="Bill line items">
-        <Table>
-          <TableHead>
-            <TableRow>
-              <TableHeader>Description</TableHeader>
-              {!imported ? <TableHeader>Account</TableHeader> : null}
-              <TableHeader>Qty</TableHeader>
-              {!imported ? <TableHeader>Unit</TableHeader> : null}
-              <TableHeader>Amount</TableHeader>
-              {!imported ? <TableHeader>VAT</TableHeader> : null}
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {bill.lines.map((line) => (
-              <TableRow key={line.id}>
-                <TableCell>{line.description}</TableCell>
-                {!imported ? <TableCell>{line.account_code}</TableCell> : null}
-                <TableCell>{line.qty}</TableCell>
-                {!imported ? (
-                  <TableCell>
-                    {formatCurrencyAmount(line.unit_amount, bill.currency)}
-                  </TableCell>
-                ) : null}
-                <TableCell>
-                  {formatCurrencyAmount(line.amount_foreign, bill.currency)}
-                </TableCell>
-                {!imported ? (
-                  <TableCell>
-                    {line.vat_rate === null ? "No VAT" : formatCurrencyAmount(line.amount_vat, bill.currency)}
-                  </TableCell>
-                ) : null}
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </TableContainer>
+      <DocumentTable
+        title="Lines"
+        description="Bill line items"
+        rows={bill.lines}
+        rowKey={(line) => line.id}
+        columns={[
+          { header: "Description", cell: (line) => line.description },
+          !imported && { header: "Account", cell: (line) => line.account_code },
+          { header: "Qty", cell: (line) => line.qty },
+          !imported && { header: "Unit", cell: (line) => formatCurrencyAmount(line.unit_amount, bill.currency) },
+          { header: "Amount", cell: (line) => formatCurrencyAmount(line.amount_foreign, bill.currency) },
+          !imported && {
+            header: "VAT",
+            cell: (line) => (line.vat_rate === null ? "No VAT" : formatCurrencyAmount(line.amount_vat, bill.currency)),
+          },
+        ]}
+      />
 
       <BooksHistory documentType="bill" documentId={bill.id} />
 
@@ -619,7 +490,7 @@ function BillDetail({ id }: { id: string }) {
           onRecorded={(payment) => {
             setPaying(false);
             setSuccess(`Payment ${payment.payment_number} recorded. FX: ${formatFxGainLoss(payment.fx_gain_loss_zar)}.`);
-            refresh();
+            void refresh();
           }}
         />
       ) : null}
@@ -640,7 +511,7 @@ function BillDetail({ id }: { id: string }) {
           onRequestSubmit={() => {
             const attachment = removing;
             setRemoving(null);
-            void run(
+            void change(
               () => deleteBillAttachment(bill.id, attachment.id),
               `${attachment.filename} removed.`,
               "Failed to remove attachment.",

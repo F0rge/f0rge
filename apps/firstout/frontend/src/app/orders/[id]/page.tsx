@@ -1,26 +1,12 @@
 "use client";
 
 import { formatDate } from "@/lib/dates";
-import {
-  Button,
-  InlineNotification,
-  Select,
-  SelectItem,
-  Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableHeader,
-  TableRow,
-  Tag,
-  TextInput,
-} from "@carbon/react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useParams } from "next/navigation";
+import { Button, Select, SelectItem, Stack, Tag, TextInput } from "@carbon/react";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { createDocumentPage, type DocumentPageProps } from "@/components/document-page/document-page";
+import { DocumentNotice, DocumentTable, DocumentUnavailable, plural, SummaryRow } from "@/components/document-page/document-parts";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import { SkuLink } from "@/components/sku-link";
@@ -31,7 +17,6 @@ import {
   remainderInvoiceSalesOrder,
   type SalesOrder,
 } from "@/lib/api";
-import { useAuth } from "@/lib/auth";
 import { referenceQueries } from "@/lib/queries";
 import {
   depositProblem,
@@ -45,29 +30,34 @@ import { formatSourceAmount } from "@/lib/source-history";
 
 import { ActionModal, ConfirmOrderModal } from "../order-dialogs";
 
+/** Loads beside the order, so the stock column names its locations at once. */
+function useLocationNames() {
+  return { locations: useQuery(referenceQueries.locations).data ?? [] };
+}
 
-export default function SalesOrderPage() {
-  const { id } = useParams<{ id: string }>();
-  const { user } = useAuth();
-  const client = useQueryClient();
-  const query = useQuery({ queryKey: ["sales-orders", id], queryFn: () => getSalesOrder(id), enabled: Boolean(user) });
-  const locations = useQuery(referenceQueries.locations).data ?? [];
+export default createDocumentPage({
+  queryKey: (id) => ["sales-orders", id],
+  load: (id) => getSalesOrder(id),
+  loadFailure: "Something went wrong.",
+  refreshes: [["sales-orders"]],
+  useRelated: useLocationNames,
+  Loading: () => <PageLoading label="Loading sales order…" />,
+  Missing: ({ error }) => (
+    <DocumentUnavailable
+      heading="Sales order"
+      notice={<ErrorNotice title="Could not load the sales order" error={error} />}
+      back={{ href: "/orders", label: "Back to orders" }}
+    />
+  ),
+  Page: SalesOrderDetail,
+});
+
+function SalesOrderDetail({
+  data: order, related: { locations }, user, store, refresh,
+}: DocumentPageProps<SalesOrder, ReturnType<typeof useLocationNames>>) {
   const [dialog, setDialog] = useState<"confirm" | "deposit" | "invoice" | "cancel" | null>(null);
   const [amount, setAmount] = useState("");
   const [tender, setTender] = useState<"cash" | "eft">("eft");
-
-  // A failed background refetch keeps the loaded order on screen.
-  if (query.error && !query.data) {
-    return (
-      <Stack gap={5}>
-        <h1 className="cds--type-heading-05">Sales order</h1>
-        <ErrorNotice title="Could not load the sales order" error={query.error.message || "Something went wrong."} />
-        <div><Button kind="tertiary" href="/orders">Back to orders</Button></div>
-      </Stack>
-    );
-  }
-  const order = query.data;
-  if (!order) return <PageLoading label="Loading sales order…" />;
 
   const actions = salesOrderActions(order, user);
   const money = (value: string) => formatSourceAmount(value, order);
@@ -77,9 +67,9 @@ export default function SalesOrderPage() {
       ? order.location_name
       : locations.find((location) => location.id === locationId)?.name ?? "another location";
   const done = async (updated: SalesOrder) => {
-    client.setQueryData(["sales-orders", id], updated);
+    store(() => updated);
     setDialog(null);
-    await client.invalidateQueries({ queryKey: ["sales-orders"], exact: false });
+    await refresh();
   };
   const problem = depositProblem(amount, order.balance);
   const remaining = remainingOnOrder(order);
@@ -116,84 +106,71 @@ export default function SalesOrderPage() {
       </div>
 
       {order.awaiting_stock && (
-        <InlineNotification
+        <DocumentNotice
           kind="warning"
-          lowContrast
-          hideCloseButton
           title="Awaiting stock"
-          subtitle={`${unheldLines} line${unheldLines === 1 ? "" : "s"} could not be held at ${order.location_name ?? "the order's location"}. Complete any kit picks. Receive or transfer the remaining stock there before invoicing.`}
+          subtitle={`${plural(unheldLines, "line")} could not be held at ${order.location_name ?? "the order's location"}. Complete any kit picks. Receive or transfer the remaining stock there before invoicing.`}
         />
       )}
       {order.status === "invoiced" && order.invoice_id && (
-        <InlineNotification kind="info" lowContrast hideCloseButton title="Invoiced"
+        <DocumentNotice kind="info" title="Invoiced"
           subtitle={`${hasDeposits ? `The ${money(order.amount_paid)} in deposits was applied to the tax invoice. ` : ""}Anything still owed is collected on the invoice, not here.`} />
       )}
       {actions.storefront && (
-        <InlineNotification kind="info" lowContrast hideCloseButton title="Storefront order"
+        <DocumentNotice kind="info" title="Storefront order"
           subtitle={`Refunds and cancellation go through the storefront refund flow under Storefront handoffs on the orders list.${actions.invoiceBlockedByHandoff ? ` ${actions.invoiceBlockedByHandoff}` : ""}`} />
       )}
       {actions.invoiceNeedsLocation && (
-        <InlineNotification kind="warning" lowContrast hideCloseButton title="This order can't be invoiced"
+        <DocumentNotice kind="warning" title="This order can't be invoiced"
           subtitle="It has no location to issue the unheld stock from, and an open order's location can't be set. Cancel it, then accept the quote or confirm the order again with a location." />
       )}
       {order.status === "draft" && (
-        <InlineNotification kind="info" lowContrast hideCloseButton title="Draft order"
+        <DocumentNotice kind="info" title="Draft order"
           subtitle="Confirm it to choose the location and hold stock. Deposits and the invoice come after." />
       )}
 
       <dl className="firstout-sale-summary">
-        <div className="firstout-sale-summary__row"><dt>Subtotal excl. VAT</dt><dd>{money(order.subtotal_ex_vat)}</dd></div>
-        <div className="firstout-sale-summary__row"><dt>VAT</dt><dd>{money(order.vat_amount)}</dd></div>
-        <div className="firstout-sale-summary__row firstout-sale-summary__row--total">
-          <dt>Total incl. VAT</dt><dd>{money(order.total_inc_vat)}</dd>
-        </div>
-        <div className="firstout-sale-summary__row">
-          <dt>{order.status === "invoiced" ? "Deposits taken" : "Paid to date"}</dt><dd>{money(order.amount_paid)}</dd>
-        </div>
-        {remaining !== null && (
-          <div className="firstout-sale-summary__row"><dt>Remaining</dt><dd>{money(remaining)}</dd></div>
-        )}
+        <SummaryRow label="Subtotal excl. VAT">{money(order.subtotal_ex_vat)}</SummaryRow>
+        <SummaryRow label="VAT">{money(order.vat_amount)}</SummaryRow>
+        <SummaryRow label="Total incl. VAT" total>{money(order.total_inc_vat)}</SummaryRow>
+        <SummaryRow label={order.status === "invoiced" ? "Deposits taken" : "Paid to date"}>{money(order.amount_paid)}</SummaryRow>
+        {remaining !== null && <SummaryRow label="Remaining">{money(remaining)}</SummaryRow>}
         {order.status === "invoiced" && order.invoice_id && (
           // The API's balance still reports the remainder; it is owed on the tax invoice now.
-          <div className="firstout-sale-summary__row">
-            <dt>Still owed</dt>
-            <dd><a className="cds--link" href={`/invoices/${order.invoice_id}`}>See the invoice</a></dd>
-          </div>
+          <SummaryRow label="Still owed">
+            <a className="cds--link" href={`/invoices/${order.invoice_id}`}>See the invoice</a>
+          </SummaryRow>
         )}
       </dl>
 
       <section aria-labelledby="order-lines-heading">
         <h2 id="order-lines-heading" className="cds--type-heading-03">Lines</h2>
-        <TableContainer>
-        <Table size="md" aria-labelledby="order-lines-heading">
-          <TableHead>
-            <TableRow>
-              <TableHeader>Product</TableHeader>
-              <TableHeader>Qty</TableHeader>
-              <TableHeader>Unit excl. VAT</TableHeader>
-              <TableHeader>Discount</TableHeader>
-              <TableHeader>Stock</TableHeader>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {order.lines.map((line) => (
-              <TableRow key={line.id}>
-                <TableCell>
+        <DocumentTable
+          table={{ size: "md", "aria-labelledby": "order-lines-heading" }}
+          rows={order.lines}
+          rowKey={(line) => line.id}
+          columns={[
+            {
+              header: "Product",
+              cell: (line) => (
+                <>
                   {line.description}{" "}
                   <SkuLink id={line.sku_id} context={{ ids: order.lines.map((item) => item.sku_id), label: order.so_number }}>
                     {line.our_ref}
                   </SkuLink>
                   {line.price_warning && <div className="cds--type-helper-text-01">{line.price_warning}</div>}
-                </TableCell>
-                <TableCell>{line.qty}</TableCell>
-                <TableCell>{money(line.unit_ex_vat)}</TableCell>
-                <TableCell>{line.discount_percent && Number(line.discount_percent) > 0 ? `${line.discount_percent}%` : "—"}</TableCell>
-                <TableCell><StockCell stock={lineStock(order, line)} locationName={locationName} /></TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        </TableContainer>
+                </>
+              ),
+            },
+            { header: "Qty", cell: (line) => line.qty },
+            { header: "Unit excl. VAT", cell: (line) => money(line.unit_ex_vat) },
+            {
+              header: "Discount",
+              cell: (line) => line.discount_percent && Number(line.discount_percent) > 0 ? `${line.discount_percent}%` : "—",
+            },
+            { header: "Stock", cell: (line) => <StockCell stock={lineStock(order, line)} locationName={locationName} /> },
+          ]}
+        />
       </section>
 
       <section aria-labelledby="order-deposits-heading">
@@ -203,22 +180,16 @@ export default function SalesOrderPage() {
             {actions.storefront && hasDeposits ? `Paid on the storefront (${money(order.amount_paid)}).` : "No deposits yet."}
           </p>
         ) : (
-          <TableContainer>
-          <Table size="sm" aria-labelledby="order-deposits-heading">
-            <TableHead>
-              <TableRow><TableHeader>Date</TableHeader><TableHeader>Tender</TableHeader><TableHeader>Amount</TableHeader></TableRow>
-            </TableHead>
-            <TableBody>
-              {order.payments.map((payment) => (
-                <TableRow key={payment.id}>
-                  <TableCell>{formatDate(payment.paid_on)}</TableCell>
-                  <TableCell>{payment.tender === "eft" ? "EFT" : "Cash"}</TableCell>
-                  <TableCell>{money(payment.amount)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-          </TableContainer>
+          <DocumentTable
+            table={{ size: "sm", "aria-labelledby": "order-deposits-heading" }}
+            rows={order.payments}
+            rowKey={(payment) => payment.id}
+            columns={[
+              { header: "Date", cell: (payment) => formatDate(payment.paid_on) },
+              { header: "Tender", cell: (payment) => (payment.tender === "eft" ? "EFT" : "Cash") },
+              { header: "Amount", cell: (payment) => money(payment.amount) },
+            ]}
+          />
         )}
       </section>
 
@@ -262,7 +233,7 @@ export default function SalesOrderPage() {
           Issues a tax invoice for the full order ({money(order.total_inc_vat)})
           {hasDeposits ? `, applies the ${money(order.amount_paid)} paid in deposits` : ""} and leaves{" "}
           {money(order.balance)} owing on it.
-          {unheldLines > 0 && ` ${unheldLines} unheld line${unheldLines === 1 ? "" : "s"} will be issued. Kits with picks use their confirmed stock location. Other stock comes from ${order.location_name ?? "the order's location"}.`}
+          {unheldLines > 0 && ` ${plural(unheldLines, "unheld line")} will be issued. Kits with picks use their confirmed stock location. Other stock comes from ${order.location_name ?? "the order's location"}.`}
         </p>
       </ActionModal>
 
