@@ -4,6 +4,7 @@ from f0rge_db.organisation import tenant_id_ctx
 
 import uuid
 from collections import defaultdict
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Optional
 
@@ -551,36 +552,31 @@ class PickService:
             existing = await self.delivery_crud.get_active_by_invoice_id(pick.invoice_id)
             if existing is not None:
                 return
-        invoice_id = None
-        layby_id = None
-        sales_order_id = None
-        if (
-            retain_document_source
-            and pick.source_type == PickSourceType.LAYBY
-            and pick.source_id is not None
-        ):
-            existing = await self.delivery_crud.get_active_by_layby_id(pick.source_id)
-            if existing is not None:
+        documents = {
+            PickSourceType.LAYBY: (
+                DeliverySourceType.LAYBY,
+                "layby_id",
+                self.delivery_crud.get_active_by_layby_id,
+            ),
+            PickSourceType.SALES_ORDER: (
+                DeliverySourceType.SALES_ORDER,
+                "sales_order_id",
+                self.delivery_crud.get_active_by_sales_order_id,
+            ),
+        }
+        document = documents.get(pick.source_type) if retain_document_source else None
+        if document is not None and pick.source_id is not None:
+            source_type, id_field, get_active = document
+            if await get_active(pick.source_id) is not None:
                 return
-            source_type = DeliverySourceType.LAYBY
-            layby_id = pick.source_id
-        elif (
-            retain_document_source
-            and pick.source_type == PickSourceType.SALES_ORDER
-            and pick.source_id is not None
-        ):
-            existing = await self.delivery_crud.get_active_by_sales_order_id(pick.source_id)
-            if existing is not None:
-                return
-            source_type = DeliverySourceType.SALES_ORDER
-            sales_order_id = pick.source_id
+            source_id = pick.source_id
         elif pick.invoice_id is not None:
-            source_type = DeliverySourceType.INVOICE
-            invoice_id = pick.invoice_id
+            source_type, id_field = DeliverySourceType.INVOICE, "invoice_id"
+            source_id = pick.invoice_id
         else:
             return
 
-        if invoice_id is None and pick.invoice_id is not None:
+        if source_type != DeliverySourceType.INVOICE and pick.invoice_id is not None:
             from app.services.archive_documents import assert_operational_document
 
             invoice = found(await self.invoice_crud.get_by_id(pick.invoice_id), "Invoice not found")
@@ -604,11 +600,7 @@ class PickService:
         ]
         await self.deliveries.create_from_pick(
             DeliveryCreate(
-                source_type=source_type,
-                invoice_id=invoice_id,
-                layby_id=layby_id,
-                sales_order_id=sales_order_id,
-                location_id=location_id,
+                source_type=source_type, location_id=location_id, **{id_field: source_id}
             ),
             user_id,
             lines_override=overrides,
@@ -998,23 +990,13 @@ class PickService:
 _StockSnapshot = tuple[list[Location], dict[tuple[uuid.UUID, uuid.UUID], LocationStock]]
 
 
+@dataclass
 class _PickOrigin:
-    def __init__(
-        self,
-        source_type: PickSourceType,
-        source_id: Optional[uuid.UUID],
-        kit_sku_id: Optional[uuid.UUID],
-        kit_qty: Optional[int],
-        customer_id: Optional[uuid.UUID],
-        invoice_id: Optional[uuid.UUID],
-        needs: list[ComponentNeed],
-        sales_order_line_id: Optional[uuid.UUID] = None,
-    ) -> None:
-        self.source_type = source_type
-        self.source_id = source_id
-        self.kit_sku_id = kit_sku_id
-        self.kit_qty = kit_qty
-        self.customer_id = customer_id
-        self.invoice_id = invoice_id
-        self.needs = needs
-        self.sales_order_line_id = sales_order_line_id
+    source_type: PickSourceType
+    source_id: Optional[uuid.UUID]
+    kit_sku_id: Optional[uuid.UUID]
+    kit_qty: Optional[int]
+    customer_id: Optional[uuid.UUID]
+    invoice_id: Optional[uuid.UUID]
+    needs: list[ComponentNeed]
+    sales_order_line_id: Optional[uuid.UUID] = None
