@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.found import found
+from app.services.paging import list_page
 from app.shop_dates import shop_today
 from app.crud.account import AccountCRUD
 from app.crud.bill import BillCRUD
@@ -88,17 +89,13 @@ class PaymentService:
         bill_id: Optional[uuid.UUID] = None,
         customer_id: Optional[uuid.UUID] = None,
     ) -> Page[PaymentResponse]:
-        payments, total = await self.crud.list_page(
-            limit=params.limit,
-            offset=params.offset,
-            q=params.q,
+        return await list_page(
+            self.crud.list_page,
+            params,
+            self._to_response,
             invoice_id=invoice_id,
             bill_id=bill_id,
             customer_id=customer_id,
-        )
-        return Page(
-            items=[self._to_response(payment) for payment in payments],
-            total=total,
         )
 
     async def create(

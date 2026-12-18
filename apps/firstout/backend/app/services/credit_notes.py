@@ -8,6 +8,7 @@ from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.found import found
+from app.services.paging import list_page
 from app.shop_dates import shop_today
 from app.crud.credit_note import CreditNoteCRUD
 from app.crud.sku import SkuCRUD
@@ -53,15 +54,8 @@ class CreditNoteService:
     async def list(
         self, params: PageParams, *, invoice_ids: Optional[list[uuid.UUID]] = None
     ) -> Page[CreditNoteResponse]:
-        credit_notes, total = await self.crud.list_page(
-            limit=params.limit,
-            offset=params.offset,
-            q=params.q,
-            invoice_ids=invoice_ids,
-        )
-        return Page(
-            items=[self._to_response(cn) for cn in credit_notes],
-            total=total,
+        return await list_page(
+            self.crud.list_page, params, self._to_response, invoice_ids=invoice_ids
         )
 
     async def list_by_ids(self, credit_note_ids: list[uuid.UUID]) -> list[CreditNoteResponse]:

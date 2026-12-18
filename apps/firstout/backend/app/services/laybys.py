@@ -8,6 +8,7 @@ from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.found import found
+from app.services.paging import list_page
 from app.shop_dates import shop_today
 from app.crud.customer import CustomerCRUD
 from app.services.party_archive import require_active_customer
@@ -77,16 +78,7 @@ class LaybysService:
         params: PageParams,
         status: Optional[LaybyStatus] = None,
     ) -> Page[LaybyListItem]:
-        rows, total = await self.crud.list_page(
-            limit=params.limit,
-            offset=params.offset,
-            q=params.q,
-            status=status,
-        )
-        return Page(
-            items=[self._to_list_item(row) for row in rows],
-            total=total,
-        )
+        return await list_page(self.crud.list_page, params, self._to_list_item, status=status)
 
     async def list_by_ids(self, layby_ids: list[uuid.UUID]) -> list[LaybyListItem]:
         return [self._to_list_item(row) for row in await self.crud.list_by_ids(layby_ids)]

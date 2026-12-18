@@ -39,6 +39,7 @@ from app.services.category_posting import CategoryPostingService
 from app.services.chart_of_accounts import CODE_INVENTORY, LedgerPostingService
 from app.services.credit_notes import CreditNoteService
 from app.services.found import found
+from app.services.paging import list_page
 from app.services.stock_movements import StockCost, StockMovementService
 from app.services.stocktakes import StocktakeService
 from app.services.till_invoice_pick import TillInvoicePick
@@ -75,16 +76,7 @@ class StockReturnsService:
         params: PageParams,
         status: Optional[StockReturnStatus] = None,
     ) -> Page[StockReturnListItem]:
-        rows, total = await self.crud.list_page(
-            limit=params.limit,
-            offset=params.offset,
-            q=params.q,
-            status=status,
-        )
-        return Page(
-            items=[self._to_list_item(row) for row in rows],
-            total=total,
-        )
+        return await list_page(self.crud.list_page, params, self._to_list_item, status=status)
 
     async def list_by_ids(self, return_ids: list[uuid.UUID]) -> list[StockReturnListItem]:
         return [self._to_list_item(row) for row in await self.crud.list_by_ids(return_ids)]

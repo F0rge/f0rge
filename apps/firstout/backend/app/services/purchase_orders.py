@@ -14,6 +14,7 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.found import found
+from app.services.paging import list_page
 from app.shop_dates import shop_today
 from app.crud.location import LocationCRUD
 from app.crud.proforma import ProformaCRUD
@@ -112,16 +113,8 @@ class PurchaseOrderService:
         status: Optional[PurchaseOrderStatus] = None,
         needs_skus: bool = False,
     ) -> Page[PurchaseOrderListItem]:
-        orders, total = await self.crud.list_page(
-            limit=params.limit,
-            offset=params.offset,
-            q=params.q,
-            status=status,
-            needs_skus=needs_skus,
-        )
-        return Page(
-            items=[self._to_list_item(po) for po in orders],
-            total=total,
+        return await list_page(
+            self.crud.list_page, params, self._to_list_item, status=status, needs_skus=needs_skus
         )
 
     async def list_by_ids(self, po_ids: list[uuid.UUID]) -> list[PurchaseOrderListItem]:

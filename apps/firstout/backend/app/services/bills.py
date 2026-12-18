@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.services.found import found
+from app.services.paging import list_page
 from app.shop_dates import shop_today
 from app.crud.account import AccountCRUD
 from app.crud.bill import BillCRUD
@@ -152,15 +153,7 @@ class BillService:
         self.events = BooksEventService(db)
 
     async def list(self, params: PageParams) -> Page[BillListItem]:
-        bills, total = await self.crud.list_page(
-            limit=params.limit,
-            offset=params.offset,
-            q=params.q,
-        )
-        return Page(
-            items=[self._to_list_item(bill) for bill in bills],
-            total=total,
-        )
+        return await list_page(self.crud.list_page, params, self._to_list_item)
 
     async def list_by_ids(self, bill_ids: list[uuid.UUID]) -> list[BillListItem]:
         return [self._to_list_item(bill) for bill in await self.crud.list_by_ids(bill_ids)]

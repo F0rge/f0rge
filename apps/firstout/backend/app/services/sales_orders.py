@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.services.found import found
+from app.services.paging import list_page
 from app.shop_dates import shop_today
 from app.crud.customer import CustomerCRUD
 from app.services.party_archive import assert_customer_active
@@ -93,14 +94,9 @@ class SalesOrdersService:
         status: Optional[SalesOrderStatus] = None,
         customer_id: Optional[uuid.UUID] = None,
     ) -> Page[SalesOrderListItem]:
-        rows, total = await self.crud.list_page(
-            limit=params.limit,
-            offset=params.offset,
-            q=params.q,
-            status=status,
-            customer_id=customer_id,
+        return await list_page(
+            self.crud.list_page, params, self._to_list_item, status=status, customer_id=customer_id
         )
-        return Page(items=[self._to_list_item(row) for row in rows], total=total)
 
     async def list_by_ids(self, sales_order_ids: list[uuid.UUID]) -> list[SalesOrderListItem]:
         return [self._to_list_item(row) for row in await self.crud.list_by_ids(sales_order_ids)]
