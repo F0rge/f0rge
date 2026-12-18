@@ -250,6 +250,8 @@
 }
 .table .check {
   width: 44px;
+  /* width alone is a hint: a table wider than its scroller shrank this cell, and the next sticky header covered the box. */
+  min-width: 44px;
   padding-inline: 14px 0;
 }
 .check :global(.cds--checkbox-label) {
