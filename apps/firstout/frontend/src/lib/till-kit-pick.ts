@@ -35,11 +35,22 @@ export type TillKitSaleState<TCart> = {
   blocks: TillKitBlock[];
 };
 
-/** The kits a sale's `kit_requires_pick` 409 names (the API's KitRequiresPickError); null for any other failure. */
+const KIT_FIELDS = {
+  sku_id: "string", sku_code: "string", sku_name: "string", qty: "number",
+  location_id: "string", location_name: "string", message: "string",
+};
+
+/**
+ * The kits a sale's `kit_requires_pick` 409 names; null for any other failure. Null also when it
+ * names none the till can show, so the sale's error message appears instead of nothing.
+ */
 export function parseKitRequiresPick(error: unknown): { message: string; kits: TillKitBlock[] } | null {
-  return conflictCode(error) === "kit_requires_pick"
-    ? ((error as ApiError).detail as { message: string; kits: TillKitBlock[] })
-    : null;
+  if (conflictCode(error) !== "kit_requires_pick") return null;
+  const { message, kits } = (error as ApiError).detail as { message: string; kits: unknown };
+  const shown = (Array.isArray(kits) ? kits : []).filter((kit) =>
+    ["missing_parts", "split_pick"].includes(kit?.reason) &&
+    Object.entries(KIT_FIELDS).every(([field, type]) => typeof kit[field] === type));
+  return shown.length ? { message, kits: shown } : null;
 }
 
 /** Open-picks link for this block, not whichever kit happens to be first in the cart. */

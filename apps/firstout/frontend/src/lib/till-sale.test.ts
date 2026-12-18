@@ -166,6 +166,11 @@ describe("till sale outcome", () => {
       [new ApiError(409, "Pairs only", { code: "sale_quantity_rule", message: "Pairs only",
         lines: [{ sku_id: "chair", qty: 1, message: "Pairs only" }] }),
         { kind: "quantity_rule", message: "Pairs only", refusal: { message: "Pairs only", lines: { chair: { qty: 1, message: "Pairs only" } } } }],
+      // No kit the till can show: the message appears, never a sale that silently does nothing.
+      ...[[], { kit }, undefined, [null, { sku_id: "kit" }], [{ ...kit, reason: "other" }], [{ ...kit, qty: "1" }]].map((kits): [unknown, unknown] => [
+        new ApiError(409, "Bad kit", { code: "kit_requires_pick", message: "Bad kit", kits }), { kind: "error", message: "Bad kit" }]),
+      [new ApiError(409, "Kit needs a pick.", { code: "kit_requires_pick", message: "Kit needs a pick.", kits: [{ ...kit, sku_name: null }, kit] }),
+        { kind: "kit_requires_pick", kits: [kit] }],
       [new ApiError(409, "Customer is on hold", "Customer is on hold"), { kind: "error", message: "Customer is on hold" }],
       [new ApiError(500, "POST /till/sales failed (500)"), { kind: "error", message: "POST /till/sales failed (500)" }],
       ["boom", { kind: "error", message: "Sale failed." }],
