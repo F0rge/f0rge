@@ -272,3 +272,45 @@ Then add the resource to
 with the list endpoint (`backend/tests/test_record_workspace_reports.py`), and
 regenerate and commit OpenAPI and the generated schema
 (`npx nx run firstout-frontend:codegen:check` fails until they match).
+
+## Document pages
+
+The page of one document (`/invoices/[id]`, `/bills/[id]`,
+`/purchase-orders/[id]`, `/orders/[id]`) is declared once, at module level, with
+`createDocumentPage<T, R>(definition)` from
+`frontend/src/components/document-page/document-page.tsx`, and is the route's
+default export. What belongs in it and what stays outside:
+[ADR 0010](adr/0010-document-pages-come-from-one-factory.md).
+
+**Definition.** `queryKey(id)`, `load(id, client)`, `loadFailure` (shown when
+the error has no message), `refreshes` (query keys a write makes stale),
+`Loading`, `Missing` (gets `error` and `retry`) and `Page`. Optionally
+`useRelated(data, user)`, a hook for queries that must start with the document's
+own, or that the page waits for: return `pending` to keep the skeleton up and
+`error` to join the page's notice. While it is pending the page is already
+mounted, so its own loads are not held back; it returns null after its hooks.
+
+**Page props.** `data`, `related`, `user`, and:
+
+- `current`: false while the document refreshes or after that failed. Disable
+  every write that depends on what is on screen.
+- `latest()`: the document as cached now, or undefined. Check it when a
+  confirmation dialog submits, since the dialog holds an earlier copy.
+- `run(failure, action, { leaves, onError })` and `busy`: one write. `failure:
+  null` throws the error on to the dialog that asked. `leaves` keeps the button
+  busy after success, for an action that ends in a navigation.
+- `save(update)`: put the write's result in the cache and reload `refreshes`.
+  `store(update)` and `refresh()` are its halves, for a page that must do
+  something between them or wait for the reload.
+- `messages` (the success and error notices, to place), `setSuccess`,
+  `setError`.
+
+For a second busy flag on the same page, or on a list or form, call
+`useDocumentAction(setError)`.
+
+**Parts.** `DocumentHeading` and `DocumentLoading` (document-page.tsx);
+`DocumentTable`, `DocumentNotice`, `ImportedHistoryNotice`,
+`DocumentUnavailable`, `SummaryRow`, `PdfField` and `textFields`
+(document-parts.tsx); `LineSkuModal` (line-sku-modal.tsx); `useSaleDraft` for a
+document whose lines are a priced cart (use-sale-draft.ts). In `DocumentTable`,
+write a conditional column as `condition && { header, cell }`.
