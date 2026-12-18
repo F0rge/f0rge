@@ -214,15 +214,16 @@ class SettingsService:
         logo_bytes = await self.load_logo_bytes(settings)
         return seller_details_from_settings(settings, logo_bytes=logo_bytes)
 
-    async def render_document(
+    async def serve_document(
         self, data: DocumentData, template: Optional[DocumentTemplate] = None
-    ) -> bytes:
+    ) -> Response:
         """Print a customer document with the team's saved template, or a draft one."""
         if template is None:
             template = _saved_template(await self._team_settings())
         seller = await self.build_seller_details()
         # ReportLab is CPU-bound: keep it off the event loop. All DB reads happen above.
-        return await asyncio.to_thread(render_document_pdf, data, template, seller)
+        pdf = await asyncio.to_thread(render_document_pdf, data, template, seller)
+        return Response(content=pdf, media_type="application/pdf")
 
     async def get_document_template(self) -> DocumentTemplateResponse:
         settings = await self._team_settings()
@@ -245,8 +246,7 @@ class SettingsService:
         data = sample_document(body.kind)
         if body.sample_id is not None:
             data = await _document_data(self.db, body.kind, body.sample_id)
-        pdf = await self.render_document(data, body.template)
-        return Response(content=pdf, media_type="application/pdf")
+        return await self.serve_document(data, body.template)
 
     async def _validate_default_location(
         self,

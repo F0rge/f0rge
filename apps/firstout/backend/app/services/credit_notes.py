@@ -142,9 +142,9 @@ class CreditNoteService:
         )
 
     async def serve_pdf(self, credit_note_id: uuid.UUID) -> Response:
-        data = await self.document_data(credit_note_id)
-        pdf_bytes = await SettingsService(self.db).render_document(data)
-        return Response(content=pdf_bytes, media_type="application/pdf")
+        return await SettingsService(self.db).serve_document(
+            await self.document_data(credit_note_id)
+        )
 
     async def _team_settings(self):
         team = found(await TeamCRUD(self.db).get_first(), "Team not found")

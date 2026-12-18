@@ -327,9 +327,7 @@ class QuotesService:
         )
 
     async def serve_pdf(self, quote_id: uuid.UUID) -> Response:
-        data = await self.document_data(quote_id)
-        pdf_bytes = await SettingsService(self.db).render_document(data)
-        return Response(content=pdf_bytes, media_type="application/pdf")
+        return await SettingsService(self.db).serve_document(await self.document_data(quote_id))
 
     async def accept(self, quote_id: uuid.UUID, data: QuoteAccept, user_id: uuid.UUID):
         from app.services.sales_orders import SalesOrdersService

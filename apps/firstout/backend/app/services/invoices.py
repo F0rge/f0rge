@@ -373,9 +373,7 @@ class InvoiceService:
         )
 
     async def serve_pdf(self, invoice_id: uuid.UUID) -> Response:
-        data = await self.document_data(invoice_id)
-        pdf_bytes = await SettingsService(self.db).render_document(data)
-        return Response(content=pdf_bytes, media_type="application/pdf")
+        return await SettingsService(self.db).serve_document(await self.document_data(invoice_id))
 
     async def _price_lines(
         self,
