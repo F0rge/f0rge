@@ -12,7 +12,7 @@ import type { AuthUser } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { currentForWrite, getCurrentQueryData } from "@/lib/query-client";
 
-/** Runs one kind of write at a time-of-click: `busy` while it runs, its failure in the page's notice. */
+/** One kind of write on a page: `busy` while it runs, its failure in the page's notice. */
 export function useDocumentAction(setError: (message: string | null) => void) {
   const [busy, setBusy] = useState(false);
 
