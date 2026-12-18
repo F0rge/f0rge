@@ -10,7 +10,6 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
-    Enum,
     Index,
     String,
     text,
@@ -18,6 +17,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
+from app.models.column_types import value_enum
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
@@ -32,14 +32,7 @@ class Location(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     type: Mapped[LocationType] = mapped_column(
-        Enum(
-            LocationType,
-            name="location_type",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(LocationType, "location_type"), nullable=False
     )
     is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     archived_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)

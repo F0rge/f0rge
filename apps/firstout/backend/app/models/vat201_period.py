@@ -9,7 +9,6 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
-    Enum,
     ForeignKey,
     String,
     UniqueConstraint,
@@ -18,6 +17,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.column_types import value_enum
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
@@ -39,13 +39,7 @@ class Vat201Period(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     period_from: Mapped[datetime.date] = mapped_column(Date, nullable=False)
     period_to: Mapped[datetime.date] = mapped_column(Date, nullable=False)
     status: Mapped[Vat201PeriodStatus] = mapped_column(
-        Enum(
-            Vat201PeriodStatus,
-            name="vat201_period_status",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
+        value_enum(Vat201PeriodStatus, "vat201_period_status"),
         nullable=False,
         default=Vat201PeriodStatus.DRAFT,
         server_default="draft",
@@ -90,14 +84,7 @@ class Vat201PeriodEvent(TenantOwnedMixin, UUIDPkMixin, Base):
         index=True,
     )
     action: Mapped[Vat201PeriodEventAction] = mapped_column(
-        Enum(
-            Vat201PeriodEventAction,
-            name="vat201_period_event_action",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(Vat201PeriodEventAction, "vat201_period_event_action"), nullable=False
     )
     snapshot_json: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
     actor_user_id: Mapped[uuid.UUID] = mapped_column(

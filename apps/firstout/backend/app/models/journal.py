@@ -10,7 +10,6 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
-    Enum,
     ForeignKey,
     Numeric,
     String,
@@ -21,6 +20,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.column_types import value_enum
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import UUIDPkMixin
 
@@ -44,25 +44,12 @@ class JournalEntry(TenantOwnedMixin, UUIDPkMixin, Base):
     __tablename__ = "journal_entries"
 
     document_type: Mapped[JournalDocumentType] = mapped_column(
-        Enum(
-            JournalDocumentType,
-            name="journal_document_type",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(JournalDocumentType, "journal_document_type"), nullable=False
     )
     document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
     memo: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     status: Mapped[JournalStatus] = mapped_column(
-        Enum(
-            JournalStatus,
-            name="journal_status",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
+        value_enum(JournalStatus, "journal_status"),
         nullable=False,
         default=JournalStatus.POSTED,
         server_default="posted",

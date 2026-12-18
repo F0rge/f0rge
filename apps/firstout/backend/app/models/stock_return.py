@@ -4,11 +4,12 @@ import enum
 import uuid
 from typing import Optional
 
-from sqlalchemy import CheckConstraint, Enum, ForeignKey, Integer, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, ForeignKey, Integer, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.column_types import value_enum
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
@@ -54,34 +55,13 @@ class StockReturn(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
         index=True,
     )
     reason: Mapped[StockReturnReason] = mapped_column(
-        Enum(
-            StockReturnReason,
-            name="stock_return_reason",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(StockReturnReason, "stock_return_reason"), nullable=False
     )
     disposition: Mapped[StockReturnDisposition] = mapped_column(
-        Enum(
-            StockReturnDisposition,
-            name="stock_return_disposition",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(StockReturnDisposition, "stock_return_disposition"), nullable=False
     )
     status: Mapped[StockReturnStatus] = mapped_column(
-        Enum(
-            StockReturnStatus,
-            name="stock_return_status",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(StockReturnStatus, "stock_return_status"), nullable=False
     )
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_by_user_id: Mapped[uuid.UUID] = mapped_column(

@@ -10,7 +10,6 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
-    Enum,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -23,6 +22,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.column_types import value_enum
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
@@ -37,14 +37,7 @@ class Payment(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
 
     payment_number: Mapped[str] = mapped_column(String(32), nullable=False)
     direction: Mapped[PaymentDirection] = mapped_column(
-        Enum(
-            PaymentDirection,
-            name="payment_direction",
-            native_enum=False,
-            length=8,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(PaymentDirection, "payment_direction", length=8), nullable=False
     )
     invoice_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),

@@ -9,7 +9,6 @@ from typing import Optional
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
-    Enum,
     ForeignKey,
     Index,
     Numeric,
@@ -21,6 +20,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.column_types import value_enum
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
@@ -41,14 +41,7 @@ class Stocktake(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
         index=True,
     )
     status: Mapped[StocktakeStatus] = mapped_column(
-        Enum(
-            StocktakeStatus,
-            name="stocktake_status",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(StocktakeStatus, "stocktake_status"), nullable=False
     )
     started_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False)
     completed_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
