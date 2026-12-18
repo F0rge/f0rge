@@ -25,7 +25,6 @@ import { factoryPrecisionError, isPositiveDecimal } from "@/components/purchase-
 import { createWorkspaceTable, type WorkspaceField, type WorkspaceOption } from "@/components/record-workspace";
 import { SkuLink } from "@/components/sku-link";
 import { useAuth } from "@/lib/auth";
-import { reorderExplanation } from "@/lib/reorder";
 
 type EnteredAmounts = Record<string, { supplier_id: string; amount: string }>;
 interface ReorderContext {
@@ -80,7 +79,7 @@ const ReorderTable = createWorkspaceTable<ReorderRow, ReorderContext>({
     {
       key: "suggested_qty", label: "Suggested qty", numeric: true, sortable: true,
       render: (row) => {
-        const why = reorderExplanation(row);
+        const why = row.suggestion_note;
         return (
           <>
             {row.suggested_qty}

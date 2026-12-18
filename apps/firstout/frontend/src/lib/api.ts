@@ -3,10 +3,6 @@ import { localIsoDate } from "./dates";
 import { staffFetch } from "./staff-fetch";
 import { downloadApiFile } from "./download";
 import {
-  normalizePick,
-  normalizePickList,
-  normalizePickSettings,
-  normalizePreview,
   type CreatePickPayload,
   type PickDefaultAllocations,
   type PickDocument,
@@ -332,7 +328,6 @@ export type {
   PickDocument,
   PickLine,
   PickPreview,
-  PickPreviewLine,
   PickStatus,
   UpdatePickPayload,
 } from "./picks";
@@ -1199,7 +1194,7 @@ export async function downloadTransferPdf(id: string, transferNumber: string): P
   await downloadApiFile(`/api/v1/transfers/${id}/pdf`, `${transferNumber}.pdf`);
 }
 
-/** A `picks` workspace row: the raw pick response (not normalised); `is_closed` drives Open / Closed. */
+/** A `picks` workspace row: the pick response; `is_closed` drives Open / Closed. */
 export type WorkspacePickRow = Schema["WorkspacePickRow"];
 
 export function listPicks(sourceType?: string, filters: { openOnly?: boolean; excludeStatus?: readonly Schema["PickStatus"][] } = {}): Promise<PickDocument[]> {
@@ -1207,11 +1202,11 @@ export function listPicks(sourceType?: string, filters: { openOnly?: boolean; ex
   if (sourceType) query.set("source_type", sourceType);
   if (filters.openOnly) query.set("open_only", "true");
   for (const status of filters.excludeStatus ?? []) query.append("exclude_status", status);
-  return apiFetch<unknown>(`/picks${query.size ? `?${query}` : ""}`).then(normalizePickList);
+  return apiFetch(`/picks${query.size ? `?${query}` : ""}`);
 }
 
 export function getPick(id: string): Promise<PickDocument> {
-  return apiFetch<unknown>(`/picks/${id}`).then(normalizePick);
+  return apiFetch(`/picks/${id}`);
 }
 
 export function getPickDefaultAllocations(id: string): Promise<PickDefaultAllocations> {
@@ -1219,24 +1214,24 @@ export function getPickDefaultAllocations(id: string): Promise<PickDefaultAlloca
 }
 
 export function previewPick(payload: { sku_id: string; qty: number }): Promise<PickPreview> {
-  return apiFetch<unknown>("/picks/preview", {
+  return apiFetch("/picks/preview", {
     method: "POST",
     body: JSON.stringify(payload),
-  }).then(normalizePreview);
+  });
 }
 
 export function createPick(payload: CreatePickPayload): Promise<PickDocument> {
-  return apiFetch<unknown>("/picks", {
+  return apiFetch("/picks", {
     method: "POST",
     body: JSON.stringify(payload),
-  }).then(normalizePick);
+  });
 }
 
 export function updatePick(id: string, payload: UpdatePickPayload): Promise<PickDocument> {
-  return apiFetch<unknown>(`/picks/${id}`, {
+  return apiFetch(`/picks/${id}`, {
     method: "PATCH",
     body: JSON.stringify(payload),
-  }).then(normalizePick);
+  });
 }
 
 export function confirmPick(id: string, confirmSplit?: boolean): Promise<PickDocument> {
@@ -1244,10 +1239,10 @@ export function confirmPick(id: string, confirmSplit?: boolean): Promise<PickDoc
   if (confirmSplit) {
     body.confirm_split = true;
   }
-  return apiFetch<unknown>(`/picks/${id}/confirm`, {
+  return apiFetch(`/picks/${id}/confirm`, {
     method: "POST",
     body: JSON.stringify(body),
-  }).then(normalizePick);
+  });
 }
 
 export function completePick(
@@ -1261,14 +1256,14 @@ export function completePick(
   if (payload.collect_from_showroom) {
     body.collect_from_showroom = true;
   }
-  return apiFetch<unknown>(`/picks/${id}/complete`, {
+  return apiFetch(`/picks/${id}/complete`, {
     method: "POST",
     body: JSON.stringify(body),
-  }).then(normalizePick);
+  });
 }
 
 export function cancelPick(id: string): Promise<PickDocument> {
-  return apiFetch<unknown>(`/picks/${id}/cancel`, { method: "POST" }).then(normalizePick);
+  return apiFetch(`/picks/${id}/cancel`, { method: "POST" });
 }
 
 export async function downloadPickPdf(id: string, _pickNumber: string): Promise<void> {
@@ -2584,15 +2579,6 @@ export type AppSettings = Schema["SettingsResponse"];
 
 export type UnitCostAuditEntry = Schema["UnitCostAuditResponse"];
 
-function withPickSettings(raw: AppSettings): AppSettings {
-  const pick = normalizePickSettings(raw);
-  return {
-    ...raw,
-    always_prefer_warehouse: pick.always_prefer_warehouse,
-    pick_priority: pick.pick_priority,
-  };
-}
-
 export type HomePerformance = Schema["HomePerformanceResponse"];
 
 export function getHomePerformance(days: 7 | 30, locationId: string, signal?: AbortSignal): Promise<HomePerformance> {
@@ -2606,7 +2592,7 @@ export function searchAll(q: string, signal?: AbortSignal): Promise<SearchRespon
 }
 
 export function getSettings(): Promise<AppSettings> {
-  return apiFetch<AppSettings>("/settings").then(withPickSettings);
+  return apiFetch<AppSettings>("/settings");
 }
 
 
@@ -2636,13 +2622,13 @@ export function updateSettings(payload: Partial<import("./label-settings").Label
   return apiFetch<AppSettings>("/settings", {
     method: "PATCH",
     body: JSON.stringify(payload),
-  }).then(withPickSettings);
+  });
 }
 
 export function uploadCompanyLogo(file: File): Promise<AppSettings> {
   const formData = new FormData();
   formData.append("logo", file);
-  return apiUpload<AppSettings>("/settings/logo", formData).then(withPickSettings);
+  return apiUpload<AppSettings>("/settings/logo", formData);
 }
 
 export function settingsLogoUrl(): string {

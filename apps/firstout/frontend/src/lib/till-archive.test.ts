@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { normalizePick } from "./picks";
-import type { Sku } from "./api";
-import { canResumeArchivedTillPick, isPendingTillPick, restoreTillCartSkus } from "./till-archive";
+import type { PickDocument, Sku } from "./api";
+import { canResumeArchivedTillPick, restoreTillCartSkus } from "./till-archive";
 
 const sku: Sku = {
   id: "kit", our_ref: "KIT", our_barcode: "KIT", name: "Kit", design: "Kit", fabric: "None", category: null,
@@ -16,26 +15,18 @@ const sku: Sku = {
   till_no_stock_required: false, exclude_from_commission: false, storefront_hidden: false, average_unit_cost_zar: null,
   stockist_below_cost: false, wholesale_below_cost: false, decorator_below_cost: false, retail_below_cost: false, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-11-15T10:00:00Z",
 };
-const pick = normalizePick({ id: "pick", source_type: "till", kit_sku_id: "kit", kit_qty: 2, status: "staged", invoice_id: null, customer_id: "buyer", created_at: "2026-11-15T09:00:00Z" });
+const pick = { id: "pick", kit_sku_id: "kit", kit_qty: 2, is_till_commitment: true, customer_id: "buyer", created_at: "2026-11-15T09:00:00Z" } as PickDocument;
 const snapshot = { locationId: "showroom", customerId: "buyer", pickId: "pick", linkedPickIds: { kit: "pick" }, lines: [{ skuId: "kit", qty: 2, discountPercent: 0 }] };
 
 describe("archived kit checkout through an existing till pick", () => {
-  it("preserves the exact source fields instead of accepting display SKU fallbacks", () => {
-    expect(pick).toMatchObject({ source_type: "till", kit_sku_id: "kit", kit_qty: 2 });
-    const legacy = normalizePick({ id: "legacy", sku_id: "kit", qty: 2, status: "confirmed" });
-    expect(legacy.sku_id).toBe("kit");
-    expect(isPendingTillPick(legacy)).toBe(false);
+  it("permits a prearchive till commitment at the exact quantity and customer", () => {
+    expect(canResumeArchivedTillPick(sku, pick, 2, "buyer")).toBe(true);
   });
-  it.each(["confirmed", "picking", "staged"])("permits an unconsumed prearchive %s pick at the exact quantity and customer", (status) => {
-    expect(canResumeArchivedTillPick(sku, normalizePick({ ...pick, status }), 2, "buyer")).toBe(true);
-  });
-  it("rejects new quantities, wrong customer, consumed picks, wrong source, postarchive picks and not-for-sale SKUs", () => {
+  it("rejects new quantities, wrong customer, picks that are no open till commitment, postarchive picks and not-for-sale SKUs", () => {
     expect(canResumeArchivedTillPick(sku, pick, 3, "buyer")).toBe(false);
     expect(canResumeArchivedTillPick(sku, pick, 1, "buyer")).toBe(false);
     expect(canResumeArchivedTillPick(sku, pick, 2, "other")).toBe(false);
-    expect(canResumeArchivedTillPick(sku, { ...pick, invoice_id: "invoice" }, 2, "buyer")).toBe(false);
-    expect(canResumeArchivedTillPick(sku, { ...pick, source_type: "sales_order" }, 2, "buyer")).toBe(false);
-    expect(canResumeArchivedTillPick(sku, { ...pick, status: "draft" }, 2, "buyer")).toBe(false);
+    expect(canResumeArchivedTillPick(sku, { ...pick, is_till_commitment: false }, 2, "buyer")).toBe(false);
     expect(canResumeArchivedTillPick(sku, { ...pick, created_at: "2026-11-15T11:00:00Z" }, 2, "buyer")).toBe(false);
     expect(canResumeArchivedTillPick({ ...sku, is_sellable: false }, pick, 2, "buyer")).toBe(false);
     expect(canResumeArchivedTillPick({ ...sku, archived_at: null }, pick, 2, "buyer")).toBe(false);

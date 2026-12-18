@@ -118,7 +118,6 @@ import {
 import { useAuth } from "@/lib/auth";
 import {
   canResumeArchivedTillPick,
-  isPendingTillPick,
   restoreTillCartSkus,
 } from "@/lib/till-archive";
 import { queryKeys, referenceQueries, stockQueries } from "@/lib/queries";
@@ -451,7 +450,7 @@ function TillWorkspace() {
     );
   });
 
-  const pendingTillPicks = tillPicks.filter(isPendingTillPick);
+  const pendingTillPicks = tillPicks.filter((pick) => pick.is_till_commitment);
 
   const cartQtyBySku = useMemo(() => {
     const totals = new Map<string, number>();
@@ -513,7 +512,7 @@ function TillWorkspace() {
           client.setQueryData(stockQueries.tillPicks.queryKey, picks);
           setConfirmedPicks(
             picks.filter(
-              (entry) => isPendingTillPick(entry) && kitIds.has(entry.sku_id),
+              (entry) => entry.is_till_commitment && kitIds.has(entry.sku_id),
             ),
           );
         }

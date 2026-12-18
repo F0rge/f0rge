@@ -4,9 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { SettingsDraftsProvider } from "@/components/settings-drafts";
-import { ApiError, type AppSettings } from "@/lib/api";
+import { ApiError, type AppSettings, type PickDocument, type PickLine } from "@/lib/api";
 import { pickDefaultsQuery, pickDetailQuery, pickPreviewQuery } from "@/lib/pick-queries";
-import { normalizePick } from "@/lib/picks";
 import { referenceQueries } from "@/lib/queries";
 import { createQueryClient } from "@/lib/query-client";
 import PickDetailPage from "./picks/[id]/page";
@@ -28,10 +27,10 @@ function paint(client: QueryClient, screen: ComponentType) {
 }
 
 const pickKey = pickDetailQuery("pick-1").queryKey;
-const pick = normalizePick({
-  id: "pick-1", number: "PICK-EXAMPLE", kit_sku_id: "kit", kit_qty: 1, status: "draft",
-  lines: [{ sku_id: "component", sku_name: "Synthetic component", qty_needed: 1, allocations: [] }],
-});
+const line = { sku_id: "component", sku_our_ref: "", sku_name: "Synthetic component", qty_needed: 1, allocations: [] as PickLine["allocations"] } as PickLine;
+const pick = {
+  id: "pick-1", pick_number: "PICK-EXAMPLE", kit_sku_id: "kit", sku_id: "kit", sku_our_ref: "", qty: 1, status: "draft", lines: [line],
+} as PickDocument;
 const settings: AppSettings = {
   legal_name: "Synthetic retailer", home_currency: "ZAR", address: "", vat_number: "", vat_rate: "0.15",
   financial_year_start_month: 3, vat_percent: "15", trading_name: null, cipc_number: null, bank_name: null, bank_account: null,
@@ -89,12 +88,12 @@ describe("returning to pick and settings screens", () => {
       ...pickPreviewQuery("kit", 1),
       queryFn: async () => { throw new ApiError(400, "SKU is not a kit"); },
     })).rejects.toThrow("SKU is not a kit");
-    client.setQueryData(pickKey, normalizePick({
-      id: "pick-1", kit_sku_id: "kit", kit_qty: 1, status: "draft",
-      lines: [{ sku_id: "original-leg", qty_needed: 2, allocations: [
+    client.setQueryData(pickKey, {
+      ...pick,
+      lines: [{ ...line, sku_id: "original-leg", qty_needed: 2, allocations: [
         { location_id: "wh", location_name: "Warehouse", qty: 2, on_hand: 7 },
       ] }],
-    }));
+    });
     client.setQueryData(referenceQueries.locations.queryKey, []);
     const html = paint(client, PickDetailPage);
     expect(html).toContain("original-leg");

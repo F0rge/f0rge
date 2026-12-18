@@ -1,13 +1,9 @@
 import { apiFetch, ApiError, type Role } from "./api";
+import type { components } from "./generated/api-schema";
 import type { OrganisationInvitation } from "./organisations";
 import { PERMISSION_CATALOG, permissionLabel } from "./permissions";
 
-export type StaffCapacity = {
-  active_count: number;
-  member_count: number;
-  pending_count: number;
-  max_members: number;
-};
+export type StaffCapacity = components["schemas"]["StaffCapacity"];
 
 export const getStaffCapacity = () =>
   apiFetch<StaffCapacity>("/organisations/current/staff-capacity");

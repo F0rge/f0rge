@@ -11,7 +11,6 @@ import {
 import { useAuth } from "@/lib/auth";
 import { currentForWrite, isAccessDenied } from "@/lib/query-client";
 import { queryKeys, referenceQueries } from "@/lib/queries";
-import { isCin7GeneratedPriceList } from "@/lib/price-lists";
 import { workspaceIdentity } from "@/lib/record-workspace";
 import { ServerSearchComboBox } from "@/components/server-search-combo-box";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
@@ -19,7 +18,7 @@ import { PriceListItems } from "./price-list-items";
 import styles from "./price-lists.module.css";
 import { usePageError } from "@/hooks/use-page-error";
 
-type ListSettings = Pick<PriceList, "id" | "name" | "till_require_listed_price">;
+type ListSettings = Pick<PriceList, "id" | "name" | "till_require_listed_price" | "is_cin7_generated">;
 
 function skuChoices(labels: SkuLabel[]) {
   return labels.map((sku) => ({ id: sku.id, label: `${sku.our_ref} — ${sku.name}` }));
@@ -175,7 +174,7 @@ function PriceListsContent() {
       {editing && !denied && <Stack gap={6}>
         {error && <InlineNotification kind="error" title="Could not save price list" subtitle={error} hideCloseButton lowContrast />}
         <TextInput id="price-list-rename" labelText="Name" value={detailName} disabled={busy} onChange={(event) => setDetailName(event.target.value)} />
-        {!isCin7GeneratedPriceList(editing.name) && (
+        {!editing.is_cin7_generated && (
           <Checkbox id="price-list-required" labelText="Require a listed price at the till"
             checked={detailRequirePrice} disabled={busy} onChange={(_, { checked }) => setDetailRequirePrice(checked)} />
         )}

@@ -35,74 +35,11 @@ export type TillKitSaleState<TCart> = {
   blocks: TillKitBlock[];
 };
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
-  }
-  return null;
-}
-
-function parseBlock(value: unknown): TillKitBlock | null {
-  const row = asRecord(value);
-  if (!row) {
-    return null;
-  }
-  const reason = row.reason;
-  if (reason !== "missing_parts" && reason !== "split_pick") {
-    return null;
-  }
-  const skuId = row.sku_id;
-  const skuCode = row.sku_code;
-  const skuName = row.sku_name;
-  const locationId = row.location_id;
-  const locationName = row.location_name;
-  const message = row.message;
-  const qty = row.qty;
-  if (
-    typeof skuId !== "string" ||
-    typeof skuCode !== "string" ||
-    typeof skuName !== "string" ||
-    typeof locationId !== "string" ||
-    typeof locationName !== "string" ||
-    typeof message !== "string" ||
-    typeof qty !== "number"
-  ) {
-    return null;
-  }
-  return {
-    sku_id: skuId,
-    sku_code: skuCode,
-    sku_name: skuName,
-    qty,
-    location_id: locationId,
-    location_name: locationName,
-    reason,
-    message,
-  };
-}
-
-/** The kits a sale's `kit_requires_pick` 409 names; null for any other failure. */
-export function parseKitRequiresPick(
-  error: unknown,
-): { message: string; kits: TillKitBlock[] } | null {
-  if (conflictCode(error) !== "kit_requires_pick") {
-    return null;
-  }
-  const row = asRecord((error as ApiError).detail);
-  if (!row || !Array.isArray(row.kits)) {
-    return null;
-  }
-  const kits = row.kits
-    .map(parseBlock)
-    .filter((kit): kit is TillKitBlock => kit !== null);
-  if (kits.length === 0) {
-    return null;
-  }
-  const message =
-    typeof row.message === "string" && row.message.trim()
-      ? row.message
-      : kits.map((kit) => kit.message).join(" ");
-  return { message, kits };
+/** The kits a sale's `kit_requires_pick` 409 names (the API's KitRequiresPickError); null for any other failure. */
+export function parseKitRequiresPick(error: unknown): { message: string; kits: TillKitBlock[] } | null {
+  return conflictCode(error) === "kit_requires_pick"
+    ? ((error as ApiError).detail as { message: string; kits: TillKitBlock[] })
+    : null;
 }
 
 /** Open-picks link for this block, not whichever kit happens to be first in the cart. */

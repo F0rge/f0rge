@@ -34,7 +34,6 @@ import {
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { queryKeys, referenceQueries } from "@/lib/queries";
-import { isCin7GeneratedPriceList } from "@/lib/price-lists";
 
 function DetailRow({ label, value }: { label: string; value: string }) {
   return (
@@ -49,10 +48,9 @@ function priceListLabel(customer: CustomerCrm, priceLists: PriceListOption[]): s
   if (!customer.price_list_id) {
     return "—";
   }
-  const name =
-    priceLists.find((entry) => entry.id === customer.price_list_id)?.name ??
-    customer.price_list_id;
-  return isCin7GeneratedPriceList(name) ? `${name} · classification sets the price` : name;
+  const list = priceLists.find((entry) => entry.id === customer.price_list_id);
+  const name = list?.name ?? customer.price_list_id;
+  return list?.is_cin7_generated ? `${name} · classification sets the price` : name;
 }
 
 export default function CustomerDetailPage() {

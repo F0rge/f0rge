@@ -86,7 +86,7 @@ function PickDetail({ id }: { id: string }) {
   const retryingStaging = pick?.status === "picking";
   const originalStagingId = retryingStaging ? pick.staging_location_id : null;
   const stagingLocationId = originalStagingId ?? stagingEdit ?? (pick?.staging_location_id || firstWarehouseId(activeLocations));
-  const collectFromShowroom = (retryingStaging ? undefined : collectEdit) ?? pick?.collect_from_showroom ?? false;
+  const collectFromShowroom = (retryingStaging ? undefined : collectEdit) ?? false;
   const qty = qtyMapFromAllocations(wantsDefaults && defaults.data ? defaults.data.lines : lines);
   for (const [skuId, amounts] of Object.entries(edits)) {
     qty[skuId] = { ...qty[skuId], ...amounts };

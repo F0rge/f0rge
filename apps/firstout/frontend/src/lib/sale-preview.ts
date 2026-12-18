@@ -1,7 +1,6 @@
 import type { CustomerCrm, PriceList, SaleLinePrice, SalePricePreview, Sku } from "@/lib/api";
 
 import { permissionLabel } from "./permissions";
-import { isCin7GeneratedPriceList } from "./price-lists";
 
 /**
  * The browser's side of Sale line pricing (Firstout ADR 0001): it never prices a line, it
@@ -61,12 +60,12 @@ const TIER_FIELD = {
 export function mayBePriced(
   sku: Pick<Sku, "retail_ex_vat" | "wholesale_ex_vat" | "stockist_ex_vat" | "decorator_ex_vat">,
   customer: Pick<CustomerCrm, "price_list_id" | "price_classification"> | null | undefined,
-  priceLists: readonly Pick<PriceList, "id" | "name">[],
+  priceLists: readonly Pick<PriceList, "id" | "is_cin7_generated">[],
 ): boolean {
   const list = customer?.price_list_id
     ? priceLists.find((entry) => entry.id === customer.price_list_id)
     : undefined;
-  if (list && !isCin7GeneratedPriceList(list.name)) return true;
+  if (list && !list.is_cin7_generated) return true;
   const tier = TIER_FIELD[customer?.price_classification ?? "Retail"];
   return Number(sku.retail_ex_vat ?? 0) > 0 || Number(sku[tier] ?? 0) > 0;
 }

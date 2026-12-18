@@ -1,15 +1,6 @@
 import type { PickDocument, SaleSku } from "./api";
 import type { TillCartSnapshot } from "./till-kit-pick";
 
-/** Only server-origin till commitments can resume; normalized display fallbacks are insufficient. */
-export function isPendingTillPick(pick: PickDocument): boolean {
-  return pick.source_type === "till"
-    && !!pick.kit_sku_id
-    && typeof pick.kit_qty === "number" && pick.kit_qty > 0
-    && ["confirmed", "picking", "staged"].includes(pick.status)
-    && pick.invoice_id === null;
-}
-
 /** Firstout's timezone-free server datetimes represent UTC, never browser-local time. */
 function serverTimestamp(value: string | null | undefined): number {
   const timestamp = value?.trim();
@@ -24,7 +15,7 @@ export function canResumeArchivedTillPick(
   qty: number,
   customerId: string,
 ): boolean {
-  if (!pick || !sku.is_archived || !sku.is_sellable || !sku.is_kit || !isPendingTillPick(pick)) return false;
+  if (!pick || !sku.is_archived || !sku.is_sellable || !sku.is_kit || !pick.is_till_commitment) return false;
   const archivedAt = serverTimestamp("archived_at" in sku ? sku.archived_at : null);
   const createdAt = serverTimestamp(pick.created_at);
   return pick.kit_sku_id === sku.id && pick.kit_qty === qty
@@ -44,7 +35,7 @@ export async function restoreTillCartSkus(
     if (byId.has(line.skuId)) continue;
     const pickId = snapshot.linkedPickIds[line.skuId] || snapshot.pickId;
     const pick = picks.find((item) => item.id === pickId);
-    if (!pick || !isPendingTillPick(pick) || pick.kit_sku_id !== line.skuId || pick.kit_qty !== line.qty) continue;
+    if (!pick || !pick.is_till_commitment || pick.kit_sku_id !== line.skuId || pick.kit_qty !== line.qty) continue;
     const sku = await getSku(line.skuId);
     if (canResumeArchivedTillPick(sku, pick, line.qty, snapshot.customerId)) byId.set(sku.id, sku);
   }

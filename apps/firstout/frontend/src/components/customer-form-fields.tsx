@@ -18,7 +18,6 @@ import {
   type PriceClassification,
 } from "@/lib/api";
 import { queryKeys, referenceQueries } from "@/lib/queries";
-import { isCin7GeneratedPriceList } from "@/lib/price-lists";
 
 export const emptyCustomerForm: CreateCustomerPayload = {
   name: "",
@@ -162,12 +161,12 @@ export function CustomerFormFields({
     (entry) => entry.id === form.price_list_id,
   );
   const assignedCin7List =
-    assignedList && isCin7GeneratedPriceList(assignedList.name)
+    assignedList?.is_cin7_generated
       ? assignedList
       : null;
   const selectableLists = priceLists.filter(
     (entry) =>
-      (!entry.is_archived && !isCin7GeneratedPriceList(entry.name)) ||
+      (!entry.is_archived && !entry.is_cin7_generated) ||
       entry.id === form.price_list_id,
   );
 

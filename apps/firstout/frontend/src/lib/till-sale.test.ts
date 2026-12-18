@@ -166,8 +166,6 @@ describe("till sale outcome", () => {
       [new ApiError(409, "Pairs only", { code: "sale_quantity_rule", message: "Pairs only",
         lines: [{ sku_id: "chair", qty: 1, message: "Pairs only" }] }),
         { kind: "quantity_rule", message: "Pairs only", refusal: { message: "Pairs only", lines: { chair: { qty: 1, message: "Pairs only" } } } }],
-      [new ApiError(409, "Bad kit", { code: "kit_requires_pick", kits: [{ sku_id: "kit" }] }),
-        { kind: "error", message: "Bad kit" }],
       [new ApiError(409, "Customer is on hold", "Customer is on hold"), { kind: "error", message: "Customer is on hold" }],
       [new ApiError(500, "POST /till/sales failed (500)"), { kind: "error", message: "POST /till/sales failed (500)" }],
       ["boom", { kind: "error", message: "Sale failed." }],
