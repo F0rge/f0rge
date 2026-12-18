@@ -22,9 +22,11 @@ from app.crud.supplier import SupplierCRUD
 from app.crud.user import UserCRUD
 from app.models.customer import Customer
 from app.models.layby import Layby
+from app.models.location import Location
 from app.models.purchase_order import LandingBill
 from app.models.sku import Sku
 from app.models.tax_invoice import InvoiceLine
+from app.models.user import User
 from app.schemas.bank_import import BankImportMatchRequest
 from app.schemas.bill import BillCreate, BillLineCreate
 from app.schemas.customer_crm import CustomerCrmCreate
@@ -133,9 +135,7 @@ class PlaygroundSeedService:
             await self._overwrite_if_stub(bill.pdf_storage_key, pdf)
 
     async def _seed(self) -> None:
-        owner = await self.user_crud.get_by_email(settings.seed_owner_email)
-        if owner is None:
-            raise NotFoundError("Owner user not found for playground seed")
+        owner = await self._owner()
 
         today = shop_today()
         await self._ensure_transaction()
@@ -233,8 +233,7 @@ class PlaygroundSeedService:
             clearance_file=_pdf_upload("clearance.pdf"),
         )
 
-        kramerville = await self._location_by_name(LocationSeedService.SEED_ROWS[0][0])
-        bedfordview = await self._location_by_name(LocationSeedService.SEED_ROWS[1][0])
+        kramerville, bedfordview = await self._locations()
 
         await po_service.receive(
             ReceiveRequest(purchase_order_id=po.id, location_id=kramerville.id),
@@ -367,11 +366,9 @@ class PlaygroundSeedService:
         if await self.sku_crud.get_by_our_ref(PACK_MARKER_REF) is not None:
             return
 
-        owner = await self.user_crud.get_by_email(settings.seed_owner_email)
-        if owner is None:
-            raise NotFoundError("Owner user not found for playground seed")
+        owner = await self._owner()
 
-        bedfordview = await self._location_by_name(LocationSeedService.SEED_ROWS[1][0])
+        _, bedfordview = await self._locations()
         today = shop_today()
 
         await self._ensure_transaction()
@@ -533,11 +530,9 @@ class PlaygroundSeedService:
         if await self.sku_crud.get_by_our_ref(SOFA_PACK_MARKER_REF) is not None:
             return
 
-        owner = await self.user_crud.get_by_email(settings.seed_owner_email)
-        if owner is None:
-            raise NotFoundError("Owner user not found for playground seed")
+        owner = await self._owner()
 
-        bedfordview = await self._location_by_name(LocationSeedService.SEED_ROWS[1][0])
+        _, bedfordview = await self._locations()
         today = shop_today()
 
         await self._ensure_transaction()
@@ -737,6 +732,19 @@ class PlaygroundSeedService:
             if bill.supplier_ref == supplier_ref:
                 return True
         return False
+
+    async def _owner(self, pack: str = "seed") -> User:
+        owner = await self.user_crud.get_by_email(settings.seed_owner_email)
+        if owner is None:
+            raise NotFoundError(f"Owner user not found for playground {pack}")
+        return owner
+
+    async def _locations(self) -> tuple[Location, Location]:
+        """The seeded warehouse (Kramerville) and showroom (Bedfordview)."""
+        warehouse, showroom = [
+            await self._location_by_name(name) for name, _type in LocationSeedService.SEED_ROWS[:2]
+        ]
+        return warehouse, showroom
 
     async def _location_by_name(self, name: str):
         location = await self.location_crud.get_active_by_name_insensitive(name)

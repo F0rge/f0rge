@@ -4,10 +4,8 @@ import datetime
 import uuid
 from collections import defaultdict
 from decimal import Decimal
-from io import BytesIO
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
-from fastapi import UploadFile
 from sqlalchemy import func, select, update
 
 from app.shop_dates import shop_today
@@ -37,7 +35,6 @@ from app.services.bills import BillService
 from app.services.customers_crm import CustomersCrmService
 from app.services.invoices import InvoiceService
 from app.services.laybys import LaybysService
-from app.services.locations import LocationSeedService
 from app.services.payments import PaymentService
 from app.services.playground_bi_catalog import (
     BI_CUSTOMERS,
@@ -51,6 +48,11 @@ from app.services.playground_bi_catalog import (
     qty_for_role,
     sku_barcode,
 )
+from app.services.playground_seed import (
+    PLAYGROUND_PHOTOS_DIR,
+    PlaygroundSeedService,
+    _pdf_upload,
+)
 from app.services.purchase_orders import PurchaseOrderService
 from app.services.sku_classification import seed_categories
 from app.services.skus import SkuService
@@ -58,19 +60,10 @@ from app.services.suppliers import SupplierService
 from app.services.till_orchestrator import TillOrchestrator
 from app.services.transfers import TransferService
 from app.services.vat import CENT, current_vat_rate, ex_to_inc
-from f0rge_core.exceptions import NotFoundError
 from f0rge_db.crud import unit_of_work
 
-if TYPE_CHECKING:
-    from app.services.playground_seed import PlaygroundSeedService
-
 EUR_FX = Decimal("19.50")
-
-
-def _pdf_upload(filename: str) -> UploadFile:
-    from app.services.placeholder_pdf import PLACEHOLDER_PDF
-
-    return UploadFile(file=BytesIO(PLACEHOLDER_PDF), filename=filename)
+REORDER_MIN = {"fast": 6, "normal": 3}
 
 
 def _utc(days_ago: int) -> datetime.datetime:
@@ -91,14 +84,8 @@ class PlaygroundBiPack:
         self.showroom_since_ago: dict[str, int] = {}
 
     async def seed_if_needed(self) -> None:
-        from app.config import settings
-
-        owner = await self.seed.user_crud.get_by_email(settings.seed_owner_email)
-        if owner is None:
-            raise NotFoundError("Owner user not found for playground BI pack")
-
-        kramerville = await self.seed._location_by_name(LocationSeedService.SEED_ROWS[0][0])
-        bedfordview = await self.seed._location_by_name(LocationSeedService.SEED_ROWS[1][0])
+        owner = await self.seed._owner("BI pack")
+        kramerville, bedfordview = await self.seed._locations()
         today = shop_today()
 
         suppliers = await self._ensure_suppliers()
@@ -251,26 +238,8 @@ class PlaygroundBiPack:
                 lead_time_days=lead,
                 supplier_ref=spec["supplier_ref"],
             )
-            if spec["role"] == "fast":
-                sku_update = SkuUpdate(
-                    retail_ex_vat=retail,
-                    wholesale_ex_vat=wholesale,
-                    category=spec["category"],
-                    preferred_supplier_id=suppliers[spec["supplier_key"]],
-                    lead_time_days=lead,
-                    supplier_ref=spec["supplier_ref"],
-                    reorder_min=6,
-                )
-            elif spec["role"] == "normal":
-                sku_update = SkuUpdate(
-                    retail_ex_vat=retail,
-                    wholesale_ex_vat=wholesale,
-                    category=spec["category"],
-                    preferred_supplier_id=suppliers[spec["supplier_key"]],
-                    lead_time_days=lead,
-                    supplier_ref=spec["supplier_ref"],
-                    reorder_min=3,
-                )
+            if spec["role"] in REORDER_MIN:
+                sku_update.reorder_min = REORDER_MIN[spec["role"]]
             await self.seed._ensure_transaction()
             await sku_service.update(created.id, sku_update)
             if photo:
@@ -858,8 +827,6 @@ class PlaygroundBiPack:
                     payment.paid_on = when
 
     def _resolve_photo(self, preferred: str) -> Optional[str]:
-        from app.services.playground_seed import PLAYGROUND_PHOTOS_DIR
-
         preferred_path = PLAYGROUND_PHOTOS_DIR / preferred
         if preferred_path.is_file():
             return preferred
