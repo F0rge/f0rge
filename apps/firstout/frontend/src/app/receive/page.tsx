@@ -56,8 +56,7 @@ function ReceiveForm({ order, onReceived, onError }: {
       });
       const location = locations.find((entry) => entry.id === locationId);
       await onReceived(`Received ${order.po_number} into ${location?.name ?? "location"}. Inventory updated.`);
-      // A 409 (stocktake lock, not landed, already received) carries its reason.
-    }, "Failed to receive purchase order.");
+    }, "Failed to receive purchase order."); // A 409 (stocktake lock, not landed, already received) carries its reason.
   }
 
   return (

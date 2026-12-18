@@ -125,7 +125,7 @@ function TransfersContent() {
         await refresh();
       }
       setSuccess(message);
-    }, moved ? undefined : "Transfer action failed.");
+    }, moved ? null : "Transfer action failed.");
   }
 
   // Archived locations too: old transfers still name them.

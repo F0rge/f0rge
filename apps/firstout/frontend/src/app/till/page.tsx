@@ -1195,7 +1195,7 @@ function TillWorkspace() {
         case "error":
           setError(outcome.message);
       }
-    });
+    }, null);
   }
 
   function rememberConfirmedPick(kit: TillKitBlock, confirmed: PickDocument) {

@@ -189,7 +189,7 @@ export function StocktakeSession({
         await completeStocktake(stocktake.id);
         await onFinished();
       }
-    }, action === "pause" ? "Failed to pause stocktake." : undefined);
+    }, action === "pause" ? "Failed to pause stocktake." : null);
   }
 
   async function handleCancel() {
@@ -199,7 +199,7 @@ export function StocktakeSession({
     await run(async () => {
       await cancelStocktake(stocktake.id);
       await onFinished();
-    });
+    }, null);
   }
 
   return (

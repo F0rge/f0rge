@@ -280,7 +280,7 @@ export function AdjustmentDraft({
       await flushDrafts();
       await completeAdjustment(adjustment.id);
       await onFinished();
-    });
+    }, null);
   }
 
   async function handleCancel() {
@@ -290,7 +290,7 @@ export function AdjustmentDraft({
     await run(async () => {
       await cancelAdjustment(adjustment.id);
       await onFinished();
-    });
+    }, null);
   }
 
   return (

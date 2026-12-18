@@ -112,7 +112,7 @@ function DeliveriesContent() {
       router.replace(`${pathname}?${recordSearch(new URLSearchParams(params.toString()), id, DEFAULT_SORT, closes)}`, { scroll: false });
       await refresh();
       setSuccess(message);
-    }, failure);
+    }, failure ?? null);
   }
 
   const statuses: DeliveryStatus[] = viewingClosed ? ["delivered", "cancelled"] : ["draft", "packed", "loaded"];

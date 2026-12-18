@@ -629,7 +629,7 @@ function CountTab({
       setActiveLine(null);
       onSuccess(`Stocktake at ${stocktake.location_name} completed.`);
       await onReload();
-    });
+    }, null);
   }
 
   if (!stocktake) {
@@ -803,7 +803,7 @@ function TransferTab({
 
   useEffect(() => {
     if (floorLocationId) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- the floor location sets both ends until staff change them
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the floor location sets the source and the inbound destination each time it changes
       setFromLocationId(floorLocationId);
       setInboundDestId(floorLocationId);
     }
@@ -897,7 +897,7 @@ function TransferTab({
           } catch (err) {
             onError(err instanceof Error ? err.message : "Could not refresh transfers.");
           }
-        }, undefined, "dispatch");
+        }, null, "dispatch");
       },
     });
   }
@@ -915,7 +915,7 @@ function TransferTab({
       } catch (err) {
         onError(err instanceof Error ? err.message : "Could not refresh transfers.");
       }
-    }, undefined, entry.id);
+    }, null, entry.id);
   }
 
   async function handleInboundPrint(entry: Transfer) {

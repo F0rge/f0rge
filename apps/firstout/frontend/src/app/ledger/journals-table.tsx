@@ -450,7 +450,7 @@ export function useJournalActions(p: Period) {
     await run(async () => {
       await postJournal(journalId);
       await loadJournals();
-    }, undefined, journalId);
+    }, null, journalId);
   }
 
   async function handleVoid() {

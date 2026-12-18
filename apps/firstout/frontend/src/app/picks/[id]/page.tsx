@@ -176,7 +176,7 @@ function PickDetail({ id }: { id: string }) {
       const updated = await cancelPick(pick.id);
       applyPick(updated);
       setNotice(`${updated.pick_number || "Pick"} cancelled.`);
-    });
+    }, null);
   }
 
   async function handlePrint() {
