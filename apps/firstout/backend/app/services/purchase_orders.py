@@ -345,67 +345,52 @@ class PurchaseOrderService:
         if po.status != PurchaseOrderStatus.ON_WATER:
             raise ConflictError("Purchase order must be on water to land")
 
-        supplier = po.supplier
-        factory_cur = SupplierService.normalize_currency(
-            factory_currency or supplier.default_currency
-        )
-        freight_cur = SupplierService.normalize_currency(freight_currency)
-        clearance_cur = SupplierService.normalize_currency(clearance_currency)
-
-        foreign_currencies = {factory_cur, freight_cur, clearance_cur} - {"ZAR"}
-        if len(foreign_currencies) > 1:
+        bills = [
+            (kind, number, amount, SupplierService.normalize_currency(currency), file)
+            for kind, number, amount, currency, file in (
+                (
+                    LandingBillKind.FACTORY,
+                    factory_invoice_number,
+                    factory_amount,
+                    factory_currency or po.supplier.default_currency,
+                    factory_file,
+                ),
+                (
+                    LandingBillKind.FREIGHT,
+                    freight_invoice_number,
+                    freight_amount,
+                    freight_currency,
+                    freight_file,
+                ),
+                (
+                    LandingBillKind.CLEARANCE,
+                    clearance_invoice_number,
+                    clearance_amount,
+                    clearance_currency,
+                    clearance_file,
+                ),
+            )
+        ]
+        factory_cur = bills[0][3]
+        if len({currency for _, _, _, currency, _ in bills} - {"ZAR"}) > 1:
             raise ValidationError("One exchange rate can only convert one foreign currency.")
 
-        factory_zar = convert_bill_to_zar(factory_amount, factory_cur, fx_to_zar)
-        freight_zar = convert_bill_to_zar(freight_amount, freight_cur, fx_to_zar)
-        clearance_zar = convert_bill_to_zar(clearance_amount, clearance_cur, fx_to_zar)
+        bills_zar = [
+            convert_bill_to_zar(amount, currency, fx_to_zar) for _, _, amount, currency, _ in bills
+        ]
         line_factory_total = sum(
             (Decimal(line.qty) * line.factory_unit_amount for line in po.lines),
             Decimal(0),
         )
         line_zar = convert_bill_to_zar(line_factory_total, factory_cur, fx_to_zar)
-        await self._assert_po_cap(user_id, max(factory_zar, line_zar))
+        await self._assert_po_cap(user_id, max(bills_zar[0], line_zar))
 
-        factory_pdf = await factory_file.read()
-        freight_pdf = await freight_file.read()
-        clearance_pdf = await clearance_file.read()
-        if not factory_pdf or not freight_pdf or not clearance_pdf:
+        pdfs = [await file.read() for *_, file in bills]
+        if not all(pdfs):
             raise ValidationError("All three bill PDFs are required")
 
         line_inputs = [(line.qty, line.factory_unit_amount) for line in po.lines]
-        unit_costs = compute_landed_unit_costs(
-            line_inputs,
-            factory_zar,
-            freight_zar,
-            clearance_zar,
-        )
-
-        bill_specs = [
-            (
-                LandingBillKind.FACTORY,
-                factory_invoice_number,
-                factory_amount,
-                factory_cur,
-                factory_pdf,
-                "factory",
-            ),
-            (
-                LandingBillKind.FREIGHT,
-                freight_invoice_number,
-                freight_amount,
-                freight_cur,
-                freight_pdf,
-                "freight",
-            ),
-            (
-                LandingBillKind.CLEARANCE,
-                clearance_invoice_number,
-                clearance_amount,
-                clearance_cur,
-                clearance_pdf,
-                "clearance",
-            ),
-        ]
+        unit_costs = compute_landed_unit_costs(line_inputs, *bills_zar)
 
         async with unit_of_work(self.db):
             po.fx_to_zar = fx_to_zar
@@ -427,9 +412,9 @@ class PurchaseOrderService:
                     note=f"Landed on {po.po_number}",
                 )
 
-            for kind, invoice_number, amount, currency, pdf_bytes, kind_slug in bill_specs:
+            for (kind, invoice_number, amount, currency, _), pdf_bytes in zip(bills, pdfs):
                 bill_id = uuid.uuid4()
-                relative_path = f"landing-bills/{po_id}/{kind_slug}-{bill_id}.pdf"
+                relative_path = f"landing-bills/{po_id}/{kind.value}-{bill_id}.pdf"
                 storage_key = await asyncio.to_thread(save_bytes, relative_path, pdf_bytes)
 
                 bill = LandingBill(
