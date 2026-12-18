@@ -137,9 +137,9 @@ export function createDocumentPage<T, R extends Related = Related>(definition: D
         <ErrorNotice error={error} onClose={() => setError(null)} />
       </>
     );
-    const content = (
+    const body = (
       <>
-        {missing ? <Missing error={error} retry={() => void detail.refetch()} /> : visible ? null : <Loading user={user} />}
+        {visible || missing ? null : <Loading user={user} />}
         {data === undefined ? null : (
           <Page
             {...action}
@@ -150,17 +150,22 @@ export function createDocumentPage<T, R extends Related = Related>(definition: D
         )}
       </>
     );
-    if (!top) return content;
+    // `Page` keeps its place in the tree in every state: moving it would reset what it holds.
     return (
-      <Stack gap={6}>
-        {missing ? null : (
-          <div style={visible ? undefined : { alignSelf: "flex-start" }}>
-            <BackButton {...top.back} />
-            {visible && data !== undefined ? <top.Heading data={data} /> : null}
-          </div>
-        )}
-        {content}
-      </Stack>
+      <>
+        {missing ? <Missing error={error} retry={() => void detail.refetch()} /> : null}
+        {top ? (
+          <Stack gap={6}>
+            {missing ? null : (
+              <div style={visible ? undefined : { alignSelf: "flex-start" }}>
+                <BackButton {...top.back} />
+                {visible && data !== undefined ? <top.Heading data={data} /> : null}
+              </div>
+            )}
+            {body}
+          </Stack>
+        ) : body}
+      </>
     );
   }
 
