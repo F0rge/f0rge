@@ -46,7 +46,7 @@ function ProfileScreen({ user }: { user: AuthUser }) {
   const { label, description } = ADMIN_DESTINATIONS.profile;
 
   function selectSection(next: "preferences" | "security") {
-    if (!confirmDiscardChanges(dirty)) return;
+    if (saving || !confirmDiscardChanges(dirty)) return;
     setDraft(saved);
     setError("");
     const open = section === next ? null : next;
@@ -56,7 +56,7 @@ function ProfileScreen({ user }: { user: AuthUser }) {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!dirty || !draft.displayName.trim()) return;
+    if (saving || !dirty || !draft.displayName.trim()) return;
     setSuccess(false);
     await run(async () => {
       const payload: Parameters<typeof updateProfile>[0] = { display_name: draft.displayName.trim() };
