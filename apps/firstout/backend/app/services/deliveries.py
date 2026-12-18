@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime
 import uuid
 from collections import Counter
+from collections.abc import Iterable
 from typing import Optional, Union
 
 from sqlalchemy import select
@@ -130,10 +131,23 @@ class DeliveriesService:
                 lines_override = None
 
         if isinstance(source, TaxInvoice):
-            return await self._create_from_invoice(data, user_id, lines_override, invoice=source)
-        if isinstance(source, Layby):
-            return await self._create_from_layby(data, user_id, lines_override, layby=source)
-        return await self._create_from_sales_order(data, user_id, lines_override, order=source)
+            lines = await self._lines_for_invoice(source)
+        elif isinstance(source, Layby):
+            lines = await self._lines_for_layby(source)
+        else:
+            lines = await self._lines_for_sales_order(source)
+        return Delivery(
+            delivery_number="",
+            source_type=data.source_type,
+            invoice_id=data.invoice_id,
+            layby_id=data.layby_id,
+            sales_order_id=data.sales_order_id,
+            location_id=data.location_id,
+            status=DeliveryStatus.DRAFT,
+            notes=data.notes,
+            created_by_user_id=user_id,
+            lines=lines if lines_override is None else lines_override,
+        )
 
     async def _lock_source(self, data: Union[Delivery, DeliveryCreate]) -> DeliverySource:
         if data.invoice_id is not None:
@@ -407,14 +421,7 @@ class DeliveriesService:
             delivery.status = DeliveryStatus.CANCELLED
         return self._to_response(await self._get_or_404(delivery_id))
 
-    async def _create_from_invoice(
-        self,
-        data: DeliveryCreate,
-        user_id: uuid.UUID,
-        lines_override: Optional[list[DeliveryLine]] = None,
-        *,
-        invoice: TaxInvoice,
-    ) -> Delivery:
+    async def _lines_for_invoice(self, invoice: TaxInvoice) -> list[DeliveryLine]:
         from app.services.archive_documents import assert_operational_document
 
         assert_operational_document(invoice)
@@ -427,23 +434,13 @@ class DeliveriesService:
         deliverable = await self.deliverable_invoice_lines(invoice)
         sku_ids = [line.sku_id for line, _qty in deliverable if line.sku_id is not None]
         skus_by_id = await self._load_skus(sku_ids)
-        lines = (
-            lines_override
-            if lines_override is not None
-            else self._lines_from_invoice(deliverable, skus_by_id)
-        )
-
-        return Delivery(
-            delivery_number="",
-            source_type=DeliverySourceType.INVOICE,
-            invoice_id=invoice.id,
-            layby_id=None,
-            sales_order_id=None,
-            location_id=data.location_id,
-            status=DeliveryStatus.DRAFT,
-            notes=data.notes,
-            created_by_user_id=user_id,
-            lines=lines,
+        return self._delivery_lines(
+            (
+                line.sku_id,
+                self._invoice_line_description(line, skus_by_id.get(line.sku_id)),
+                qty,
+            )
+            for line, qty in deliverable
         )
 
     async def deliverable_invoice_lines(self, invoice: TaxInvoice) -> list[tuple[InvoiceLine, int]]:
@@ -464,14 +461,7 @@ class DeliveriesService:
             )
         return lines
 
-    async def _create_from_layby(
-        self,
-        data: DeliveryCreate,
-        user_id: uuid.UUID,
-        lines_override: Optional[list[DeliveryLine]] = None,
-        *,
-        layby: Layby,
-    ) -> Delivery:
+    async def _lines_for_layby(self, layby: Layby) -> list[DeliveryLine]:
         if layby.status == LaybyStatus.CANCELLED:
             raise ConflictError("Layby is cancelled")
 
@@ -479,30 +469,11 @@ class DeliveriesService:
         if existing is not None:
             raise DeliveryStagingConflict("Delivery already exists for this layby")
 
-        lines = (
-            lines_override if lines_override is not None else self._lines_from_layby(layby.lines)
-        )
-        return Delivery(
-            delivery_number="",
-            source_type=DeliverySourceType.LAYBY,
-            invoice_id=None,
-            layby_id=layby.id,
-            sales_order_id=None,
-            location_id=data.location_id,
-            status=DeliveryStatus.DRAFT,
-            notes=data.notes,
-            created_by_user_id=user_id,
-            lines=lines,
+        return self._delivery_lines(
+            (line.sku_id, line.sku.name or line.sku.our_ref, line.qty) for line in layby.lines
         )
 
-    async def _create_from_sales_order(
-        self,
-        data: DeliveryCreate,
-        user_id: uuid.UUID,
-        lines_override: Optional[list[DeliveryLine]] = None,
-        *,
-        order: SalesOrder,
-    ) -> Delivery:
+    async def _lines_for_sales_order(self, order: SalesOrder) -> list[DeliveryLine]:
         from app.services.archive_documents import assert_operational_document
 
         assert_operational_document(order)
@@ -513,22 +484,9 @@ class DeliveriesService:
         if existing is not None:
             raise DeliveryStagingConflict("Delivery already exists for this sales order")
 
-        lines = (
-            lines_override
-            if lines_override is not None
-            else self._lines_from_sales_order(order.lines)
-        )
-        return Delivery(
-            delivery_number="",
-            source_type=DeliverySourceType.SALES_ORDER,
-            invoice_id=None,
-            layby_id=None,
-            sales_order_id=order.id,
-            location_id=data.location_id,
-            status=DeliveryStatus.DRAFT,
-            notes=data.notes,
-            created_by_user_id=user_id,
-            lines=lines,
+        return self._delivery_lines(
+            (line.sku_id, line.description or line.sku.name or line.sku.our_ref, line.qty)
+            for line in order.lines
         )
 
     async def _load_skus(self, sku_ids: list[uuid.UUID]) -> dict[uuid.UUID, Sku]:
@@ -540,54 +498,13 @@ class DeliveriesService:
         return skus_by_id
 
     @staticmethod
-    def _lines_from_invoice(
-        invoice_lines: list[tuple[InvoiceLine, int]],
-        skus_by_id: dict[uuid.UUID, Sku],
+    def _delivery_lines(
+        rows: Iterable[tuple[Optional[uuid.UUID], str, int]],
     ) -> list[DeliveryLine]:
-        models: list[DeliveryLine] = []
-        for sort_order, (line, qty) in enumerate(invoice_lines):
-            sku = skus_by_id.get(line.sku_id) if line.sku_id is not None else None
-            models.append(
-                DeliveryLine(
-                    sku_id=line.sku_id,
-                    description=DeliveriesService._invoice_line_description(line, sku),
-                    qty=qty,
-                    sort_order=sort_order,
-                )
-            )
-        return models
-
-    @staticmethod
-    def _lines_from_layby(layby_lines: list) -> list[DeliveryLine]:
-        models: list[DeliveryLine] = []
-        for sort_order, line in enumerate(layby_lines):
-            sku = line.sku
-            description = sku.name if sku.name else sku.our_ref
-            models.append(
-                DeliveryLine(
-                    sku_id=line.sku_id,
-                    description=description,
-                    qty=line.qty,
-                    sort_order=sort_order,
-                )
-            )
-        return models
-
-    @staticmethod
-    def _lines_from_sales_order(order_lines: list) -> list[DeliveryLine]:
-        models: list[DeliveryLine] = []
-        for sort_order, line in enumerate(order_lines):
-            sku = line.sku
-            description = line.description or (sku.name if sku.name else sku.our_ref)
-            models.append(
-                DeliveryLine(
-                    sku_id=line.sku_id,
-                    description=description,
-                    qty=line.qty,
-                    sort_order=sort_order,
-                )
-            )
-        return models
+        return [
+            DeliveryLine(sku_id=sku_id, description=description, qty=qty, sort_order=sort_order)
+            for sort_order, (sku_id, description, qty) in enumerate(rows)
+        ]
 
     @staticmethod
     def _invoice_line_description(line: InvoiceLine, sku: Optional[Sku]) -> str:
