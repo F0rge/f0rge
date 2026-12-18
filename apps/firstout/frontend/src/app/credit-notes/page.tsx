@@ -23,6 +23,7 @@ import {
   listInvoices,
   type InvoiceListItem,
 } from "@/lib/api";
+import { useAction } from "@/hooks/use-action";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
@@ -45,7 +46,6 @@ export default function CreditNotesPage() {
   const canMutate = canMutateBooks(user);
   const [refreshKey, setRefreshKey] = useState(0);
   const [createOpen, setCreateOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [invoiceId, setInvoiceId] = useState("");
   const [invoiceQuery, setInvoiceQuery] = useState("");
   const debouncedInvoiceQuery = useDebouncedValue(invoiceQuery);
@@ -65,6 +65,7 @@ export default function CreditNotesPage() {
   const availableInvoices = optionsQuery.data ?? [];
 
   const { error, setError } = usePageError(optionsQuery.error, "Failed to load invoices.");
+  const [saving, run] = useAction(setError);
 
   const formValid = createOpen && canMutate && currentForWrite(optionsQuery) && availableInvoices.some((invoice) => invoice.id === invoiceId);
 
@@ -79,9 +80,7 @@ export default function CreditNotesPage() {
     if (!formValid) {
       return;
     }
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       await createCreditNote({
         invoice_id: invoiceId,
         reason: reason.trim() || undefined,
@@ -90,11 +89,7 @@ export default function CreditNotesPage() {
       resetCreateForm();
       // Reloads the table and, through the "credit-notes" key, the invoice choices.
       setRefreshKey((key) => key + 1);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to issue credit note.");
-    } finally {
-      setSaving(false);
-    }
+    }, "Failed to issue credit note.");
   }
 
   async function handleDownload(creditNoteId: string, creditNoteNumber: string) {

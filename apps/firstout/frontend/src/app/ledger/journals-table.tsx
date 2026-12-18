@@ -18,6 +18,7 @@ import {
   TableRow,
   Tag,
 } from "@carbon/react";
+import { useAction } from "@/hooks/use-action";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { ErrorNotice } from "@/components/error-notice";
 import { createWorkspaceTable } from "@/components/record-workspace";
@@ -444,33 +445,23 @@ export function useJournalActions(p: Period) {
     (target?.isConnected ? target : fallback)?.focus();
   }, [record]);
   const { confirm, confirmation } = useActionConfirmation();
-  const [actionId, setActionId] = useState<string | null>(null);
+  const [, run, actionId] = useAction(setError);
   async function handlePost(journalId: string) {
-    setActionId(journalId);
-    setError(null);
-    try {
+    await run(async () => {
       await postJournal(journalId);
       await loadJournals();
-    } finally {
-      setActionId(null);
-    }
+    }, undefined, journalId);
   }
 
   async function handleVoid() {
     if (!voidTarget) {
       return;
     }
-    setActionId(voidTarget.id);
-    setError(null);
-    try {
+    await run(async () => {
       await voidJournal(voidTarget.id);
       setVoidTarget(null);
       await loadJournals();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to void journal.");
-    } finally {
-      setActionId(null);
-    }
+    }, "Failed to void journal.", voidTarget.id);
   }
 
   const post = (entry: JournalListItem, launcher: HTMLElement) =>

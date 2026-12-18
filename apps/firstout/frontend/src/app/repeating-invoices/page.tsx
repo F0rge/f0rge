@@ -27,6 +27,7 @@ import {
   type CreateRepeatingInvoicePayload,
   type RepeatingInvoice,
 } from "@/lib/api";
+import { useAction } from "@/hooks/use-action";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
@@ -84,8 +85,8 @@ function RepeatingInvoicesContent() {
   const { error, setError } = usePageError(loadFailure, "Failed to load repeating invoices.");
   const [success, setSuccess] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [runningId, setRunningId] = useState<string | null>(null);
+  const [saving, runSave] = useAction(setDialogError);
+  const [, run, runningId] = useAction(setDialogError);
   const [customerId, setCustomerId] = useState("");
   const [name, setName] = useState("");
   const [initial, setInitial] = useState(scheduleFields);
@@ -167,10 +168,8 @@ function RepeatingInvoicesContent() {
 
   async function saveSchedule() {
     if (!formValid || typeof dayOfMonth !== "number" || saving) return;
-    setSaving(true);
-    setDialogError(null);
     setSuccess(null);
-    try {
+    await runSave(async () => {
       const payload = {
         customer_id: customerId,
         name: name.trim() || null,
@@ -185,28 +184,20 @@ function RepeatingInvoicesContent() {
       setEditing(null);
       setCreateOpen(false);
       setRefreshKey((value) => value + 1);
-    } catch (err) {
-      setDialogError(err instanceof Error ? err.message : "Could not save schedule.");
-    } finally {
-      setSaving(false);
-    }
+    }, "Could not save schedule.");
   }
 
   async function handleRun(schedule: RepeatingInvoice) {
-    setRunningId(schedule.id);
-    setDialogError(null);
     setSuccess(null);
-    try {
+    await run(async () => {
       const result = await runRepeatingInvoice(schedule.id, schedule.next_date);
       setSuccess(`Created ${result.invoice.invoice_number}.`);
       setRunTarget(null);
       setRefreshKey((value) => value + 1);
-    } catch (err) {
-      setDialogError(err instanceof Error ? err.message : "Failed to run repeating invoice.");
+    }, (err) => {
       setRefreshKey((value) => value + 1);
-    } finally {
-      setRunningId(null);
-    }
+      return err instanceof Error ? err.message : "Failed to run repeating invoice.";
+    }, schedule.id);
   }
 
   function openEdit(item: RepeatingInvoice) {
