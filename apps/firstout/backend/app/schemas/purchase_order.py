@@ -5,7 +5,7 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 
 from app.schemas.quantity import Quantity
@@ -147,6 +147,20 @@ class PurchaseOrderResponse(BaseModel):
     received_at: Optional[datetime.datetime] = None
     created_at: datetime.datetime
     updated_at: datetime.datetime
+
+    # What receiving counts: lines without a SKU are left out. Floats, like the JSON line
+    # quantities, so the totals equal what a client gets by adding up the lines.
+    @computed_field
+    @property
+    def sellable_qty(self) -> float:
+        return sum((float(line.qty) for line in self.lines if line.sku_id), 0.0)
+
+    @computed_field
+    @property
+    def expected_cartons(self) -> float:
+        return sum(
+            (float(line.qty) * (line.carton_count or 1) for line in self.lines if line.sku_id), 0.0
+        )
 
 
 class ReceiveRequest(BaseModel):

@@ -33795,6 +33795,11 @@
             },
             "type": "array",
             "title": "Lines"
+          },
+          "qty_short": {
+            "type": "boolean",
+            "title": "Qty Short",
+            "readOnly": true
           }
         },
         "type": "object",
@@ -33802,7 +33807,8 @@
           "kit_sku_id",
           "kit_qty",
           "needs_confirm",
-          "lines"
+          "lines",
+          "qty_short"
         ],
         "title": "PickPreviewResponse"
       },
@@ -33959,6 +33965,42 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "pick_number": {
+            "type": "string",
+            "title": "Pick Number",
+            "readOnly": true
+          },
+          "sku_id": {
+            "type": "string",
+            "title": "Sku Id",
+            "readOnly": true
+          },
+          "sku_our_ref": {
+            "type": "string",
+            "title": "Sku Our Ref",
+            "readOnly": true
+          },
+          "sku_name": {
+            "type": "string",
+            "title": "Sku Name",
+            "readOnly": true
+          },
+          "qty": {
+            "type": "integer",
+            "title": "Qty",
+            "readOnly": true
+          },
+          "qty_short": {
+            "type": "boolean",
+            "title": "Qty Short",
+            "readOnly": true
+          },
+          "is_till_commitment": {
+            "type": "boolean",
+            "title": "Is Till Commitment",
+            "description": "A confirmed till kit pick that no sale has used yet: the till can resume it.",
+            "readOnly": true
           }
         },
         "type": "object",
@@ -33980,7 +34022,14 @@
           "needs_confirm",
           "lines",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "pick_number",
+          "sku_id",
+          "sku_our_ref",
+          "sku_name",
+          "qty",
+          "qty_short",
+          "is_till_commitment"
         ],
         "title": "PickResponse"
       },
@@ -34833,13 +34882,20 @@
           "till_require_listed_price": {
             "type": "boolean",
             "title": "Till Require Listed Price"
+          },
+          "is_cin7_generated": {
+            "type": "boolean",
+            "title": "Is Cin7 Generated",
+            "description": "An imported Cin7 list: pricing skips it and uses the customer's classification.",
+            "readOnly": true
           }
         },
         "type": "object",
         "required": [
           "id",
           "name",
-          "till_require_listed_price"
+          "till_require_listed_price",
+          "is_cin7_generated"
         ],
         "title": "PriceListOption",
         "description": "An active list without its prices: enough to pick or name it."
@@ -34881,6 +34937,12 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "is_cin7_generated": {
+            "type": "boolean",
+            "title": "Is Cin7 Generated",
+            "description": "An imported Cin7 list: pricing skips it and uses the customer's classification.",
+            "readOnly": true
           }
         },
         "type": "object",
@@ -34891,7 +34953,8 @@
           "till_require_listed_price",
           "items",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "is_cin7_generated"
         ],
         "title": "PriceListResponse"
       },
@@ -35890,6 +35953,16 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "sellable_qty": {
+            "type": "number",
+            "title": "Sellable Qty",
+            "readOnly": true
+          },
+          "expected_cartons": {
+            "type": "number",
+            "title": "Expected Cartons",
+            "readOnly": true
           }
         },
         "type": "object",
@@ -35916,7 +35989,9 @@
           "landed_at",
           "received_at",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "sellable_qty",
+          "expected_cartons"
         ],
         "title": "PurchaseOrderResponse"
       },
@@ -37091,6 +37166,19 @@
               }
             ],
             "title": "Last Landed Cost Zar"
+          },
+          "suggestion_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestion Note",
+            "description": "Why suggested_qty differs from need_qty; None when it does not.",
+            "readOnly": true
           }
         },
         "type": "object",
@@ -37109,7 +37197,8 @@
           "preferred_supplier_id",
           "preferred_supplier_name",
           "requires_factory_unit_amount",
-          "last_landed_cost_zar"
+          "last_landed_cost_zar",
+          "suggestion_note"
         ],
         "title": "ReorderItemResponse"
       },
@@ -49333,6 +49422,42 @@
             "format": "date-time",
             "title": "Updated At"
           },
+          "pick_number": {
+            "type": "string",
+            "title": "Pick Number",
+            "readOnly": true
+          },
+          "sku_id": {
+            "type": "string",
+            "title": "Sku Id",
+            "readOnly": true
+          },
+          "sku_our_ref": {
+            "type": "string",
+            "title": "Sku Our Ref",
+            "readOnly": true
+          },
+          "sku_name": {
+            "type": "string",
+            "title": "Sku Name",
+            "readOnly": true
+          },
+          "qty": {
+            "type": "integer",
+            "title": "Qty",
+            "readOnly": true
+          },
+          "qty_short": {
+            "type": "boolean",
+            "title": "Qty Short",
+            "readOnly": true
+          },
+          "is_till_commitment": {
+            "type": "boolean",
+            "title": "Is Till Commitment",
+            "description": "A confirmed till kit pick that no sale has used yet: the till can resume it.",
+            "readOnly": true
+          },
           "is_closed": {
             "type": "boolean",
             "title": "Is Closed",
@@ -49364,6 +49489,13 @@
           "lines",
           "created_at",
           "updated_at",
+          "pick_number",
+          "sku_id",
+          "sku_our_ref",
+          "sku_name",
+          "qty",
+          "qty_short",
+          "is_till_commitment",
           "is_closed",
           "item_label"
         ],
@@ -49517,6 +49649,12 @@
           "item_count": {
             "type": "integer",
             "title": "Item Count"
+          },
+          "is_cin7_generated": {
+            "type": "boolean",
+            "title": "Is Cin7 Generated",
+            "description": "An imported Cin7 list: pricing skips it and uses the customer's classification.",
+            "readOnly": true
           }
         },
         "type": "object",
@@ -49528,7 +49666,8 @@
           "items",
           "created_at",
           "updated_at",
-          "item_count"
+          "item_count",
+          "is_cin7_generated"
         ],
         "title": "WorkspacePriceListRow",
         "description": "Price lists include their items by default. Summary queries return the count alone."

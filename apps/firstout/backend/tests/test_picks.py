@@ -353,6 +353,18 @@ async def test_till_kit_blocks_list_each_kit_split_and_missing(
     assert sale.status_code == 409
     detail = sale.json()["detail"]
     assert detail["code"] == "kit_requires_pick"
+    # The till reads every one of these without checking it again.
+    for kit in detail["kits"]:
+        assert set(kit) == {
+            "sku_id",
+            "sku_code",
+            "sku_name",
+            "qty",
+            "location_id",
+            "location_name",
+            "reason",
+            "message",
+        }
     by_code = {kit["sku_code"]: kit for kit in detail["kits"]}
     assert set(by_code) == {
         split_kit["parent"]["our_ref"],

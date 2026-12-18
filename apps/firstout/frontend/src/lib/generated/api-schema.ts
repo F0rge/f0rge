@@ -10961,6 +10961,8 @@ export interface components {
             needs_confirm: boolean;
             /** Lines */
             lines: components["schemas"]["PickLineResponse"][];
+            /** Qty Short */
+            readonly qty_short: boolean;
         };
         /** PickResponse */
         PickResponse: {
@@ -11007,6 +11009,23 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Pick Number */
+            readonly pick_number: string;
+            /** Sku Id */
+            readonly sku_id: string;
+            /** Sku Our Ref */
+            readonly sku_our_ref: string;
+            /** Sku Name */
+            readonly sku_name: string;
+            /** Qty */
+            readonly qty: number;
+            /** Qty Short */
+            readonly qty_short: boolean;
+            /**
+             * Is Till Commitment
+             * @description A confirmed till kit pick that no sale has used yet: the till can resume it.
+             */
+            readonly is_till_commitment: boolean;
         };
         /**
          * PickSourceType
@@ -11270,6 +11289,11 @@ export interface components {
             name: string;
             /** Till Require Listed Price */
             till_require_listed_price: boolean;
+            /**
+             * Is Cin7 Generated
+             * @description An imported Cin7 list: pricing skips it and uses the customer's classification.
+             */
+            readonly is_cin7_generated: boolean;
         };
         /** PriceListResponse */
         PriceListResponse: {
@@ -11302,6 +11326,11 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /**
+             * Is Cin7 Generated
+             * @description An imported Cin7 list: pricing skips it and uses the customer's classification.
+             */
+            readonly is_cin7_generated: boolean;
         };
         /** PriceListUpdate */
         PriceListUpdate: {
@@ -11679,6 +11708,10 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Sellable Qty */
+            readonly sellable_qty: number;
+            /** Expected Cartons */
+            readonly expected_cartons: number;
         };
         /** PurchaseOrderSearchHit */
         PurchaseOrderSearchHit: {
@@ -12058,6 +12091,11 @@ export interface components {
             requires_factory_unit_amount: boolean;
             /** Last Landed Cost Zar */
             last_landed_cost_zar: string | null;
+            /**
+             * Suggestion Note
+             * @description Why suggested_qty differs from need_qty; None when it does not.
+             */
+            readonly suggestion_note: string | null;
         };
         /** RepeatingInvoiceCreate */
         RepeatingInvoiceCreate: {
@@ -16123,6 +16161,23 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Pick Number */
+            readonly pick_number: string;
+            /** Sku Id */
+            readonly sku_id: string;
+            /** Sku Our Ref */
+            readonly sku_our_ref: string;
+            /** Sku Name */
+            readonly sku_name: string;
+            /** Qty */
+            readonly qty: number;
+            /** Qty Short */
+            readonly qty_short: boolean;
+            /**
+             * Is Till Commitment
+             * @description A confirmed till kit pick that no sale has used yet: the till can resume it.
+             */
+            readonly is_till_commitment: boolean;
             /** Is Closed */
             readonly is_closed: boolean;
             /** Item Label */
@@ -16199,6 +16254,11 @@ export interface components {
             updated_at: string;
             /** Item Count */
             item_count: number;
+            /**
+             * Is Cin7 Generated
+             * @description An imported Cin7 list: pricing skips it and uses the customer's classification.
+             */
+            readonly is_cin7_generated: boolean;
         };
         /** WorkspaceQuery */
         WorkspaceQuery: {

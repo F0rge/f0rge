@@ -11,6 +11,7 @@ from typing import Optional, Union
 from f0rge_core.exceptions import ValidationError
 from pydantic import BaseModel
 
+from app.schemas.price_list import PriceListResponse
 from app.schemas.record_workspace import WorkspaceDeliveryRow, WorkspaceFilter, WorkspaceQuery
 from app.schemas.sku import SkuResponse
 from app.shop_dates import shop_date
@@ -26,6 +27,8 @@ def revision(row: BaseModel) -> str:
         exclude.add("line_count")
     elif isinstance(row, SkuResponse):
         exclude.add("photo_version")
+    elif isinstance(row, PriceListResponse):
+        exclude.add("is_cin7_generated")
     return payload_hash(_canonical(row.model_dump(mode="python", exclude=exclude)))
 
 

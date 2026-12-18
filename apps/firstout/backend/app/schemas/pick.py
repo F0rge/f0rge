@@ -4,9 +4,9 @@ import datetime
 import uuid
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
-from app.models.pick import PickSourceType, PickStatus
+from app.models.pick import PICK_COMMITMENT_STATUSES, PickSourceType, PickStatus
 
 
 from app.schemas.quantity import Quantity
@@ -105,6 +105,11 @@ class PickPreviewResponse(BaseModel):
     needs_confirm: bool
     lines: list[PickLineResponse] = Field(default_factory=list)
 
+    @computed_field
+    @property
+    def qty_short(self) -> bool:
+        return any(line.qty_short > 0 for line in self.lines)
+
 
 class PickResponse(BaseModel):
     id: uuid.UUID
@@ -127,3 +132,56 @@ class PickResponse(BaseModel):
     updated_at: datetime.datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+    # What the pick is for, as staff read it: the kit, or the first line of a pick that has
+    # no kit. Blank (0 for qty) when it has neither.
+    @property
+    def _first_line(self) -> Optional[PickLineResponse]:
+        return self.lines[0] if self.lines else None
+
+    @computed_field
+    @property
+    def pick_number(self) -> str:
+        return self.number
+
+    @computed_field
+    @property
+    def sku_id(self) -> str:
+        sku_id = self.kit_sku_id or (self._first_line and self._first_line.sku_id)
+        return str(sku_id) if sku_id else ""
+
+    @computed_field
+    @property
+    def sku_our_ref(self) -> str:
+        return self.kit_sku_our_ref or (self._first_line.sku_our_ref if self._first_line else "")
+
+    @computed_field
+    @property
+    def sku_name(self) -> str:
+        return self.kit_sku_name or (self._first_line.sku_name if self._first_line else "")
+
+    @computed_field
+    @property
+    def qty(self) -> int:
+        return self.kit_qty or (self._first_line.qty_needed if self._first_line else 0)
+
+    @computed_field
+    @property
+    def qty_short(self) -> bool:
+        # The listed allocations leave out archived locations, so stock promised from one
+        # counts as short here although the line's own qty_short still includes it.
+        return any(
+            sum(cell.qty for cell in line.allocations) < line.qty_needed for line in self.lines
+        )
+
+    @computed_field
+    @property
+    def is_till_commitment(self) -> bool:
+        """A confirmed till kit pick that no sale has used yet: the till can resume it."""
+        return (
+            self.source_type == PickSourceType.TILL
+            and self.kit_sku_id is not None
+            and (self.kit_qty or 0) > 0
+            and self.status in PICK_COMMITMENT_STATUSES
+            and self.invoice_id is None
+        )

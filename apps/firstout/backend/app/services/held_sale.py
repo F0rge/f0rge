@@ -19,7 +19,7 @@ from app.models.customer import Customer
 from app.models.held_sale import HeldSale as HeldSaleRow
 from app.models.held_sale_operation import HeldSaleOperation
 from app.models.location import Location
-from app.models.pick import Pick, PickSourceType, PickStatus
+from app.models.pick import PICK_COMMITMENT_STATUSES, Pick, PickSourceType
 from app.models.sku import Sku
 from app.models.stock_reservation import HOLDER_BASKET, HOLDER_HELD_SALE
 from app.models.till_basket import TillBasket as TillBasketRow
@@ -59,9 +59,6 @@ def kept_quantities(basket: TillBasketRow) -> dict[str, int]:
 
 def clock(moment: datetime.datetime) -> str:
     return moment.astimezone(_SAST).strftime("%H:%M")
-
-
-_PICK_COMMITMENT_STATUSES = (PickStatus.CONFIRMED, PickStatus.PICKING, PickStatus.STAGED)
 
 
 class HeldSaleService:
@@ -477,7 +474,7 @@ class HeldSaleService:
             and pick.kit_sku_id == sku.id
             and pick.kit_qty == qty
             and pick.invoice_id is None
-            and pick.status in _PICK_COMMITMENT_STATUSES
+            and pick.status in PICK_COMMITMENT_STATUSES
             and sku.archived_at is not None
             and pick.created_at <= sku.archived_at
             and (

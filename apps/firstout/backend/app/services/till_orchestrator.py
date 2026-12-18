@@ -24,7 +24,7 @@ from app.crud.sku import SkuCRUD
 from app.crud.sku_bom_line import SkuBomLineCRUD
 from app.crud.tax_invoice import TaxInvoiceCRUD
 from app.crud.user import TeamCRUD
-from app.models.pick import Pick, PickSourceType, PickStatus
+from app.models.pick import PICK_COMMITMENT_STATUSES, Pick, PickSourceType
 from app.models.books_event import BooksDocumentType, BooksEventAction
 from app.models.journal import JournalDocumentType
 from app.models.location import LocationType
@@ -593,7 +593,7 @@ class TillOrchestrator:
                 or pick.kit_sku_id != sku.id
                 or pick.kit_qty != qty
                 or pick.invoice_id is not None
-                or pick.status not in (PickStatus.CONFIRMED, PickStatus.PICKING, PickStatus.STAGED)
+                or pick.status not in PICK_COMMITMENT_STATUSES
                 or pick.created_at > sku.archived_at
                 or (pick.customer_id is not None and pick.customer_id != customer_id)
             ):
@@ -620,7 +620,7 @@ class TillOrchestrator:
             if (
                 pick is None
                 or pick.source_type != PickSourceType.TILL
-                or pick.status not in (PickStatus.CONFIRMED, PickStatus.PICKING, PickStatus.STAGED)
+                or pick.status not in PICK_COMMITMENT_STATUSES
                 or pick.kit_sku_id != sku_id
                 or pick.kit_qty != line_qty
             ):
