@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { StoreProduct } from "@/lib/medusa";
 import { arrange } from "./arrangement.js";
+import { viewpoints } from "./camera.js";
 import { designFor, designs } from "./designs";
 import { kit } from "./kit.js";
 import { materials } from "./materials.js";
@@ -28,8 +30,17 @@ describe("shoppable room availability", () => {
     expect(fromChair.other).toBeUndefined();
     expect(fromChair.grey).toEqual(fromTable.pictured);
     expect(fromChair.grey.companion).toEqual(expect.objectContaining({
-      name: "Maya · Grey", sku: "P62668X2", href: "/product/firstout-group-chair?variant=grey", photo: "/grey.jpg",
+      name: "Maya · Grey", sku: "P62668X2", href: "/product/firstout-group-chair?variant=grey", photos: ["/grey.jpg"], measurements: [],
     }));
+  });
+
+  it("pairs verified measurements and images with the pictured variant only", async () => {
+    const grey = { ...chair.variants[1], metadata: { dimensions_cm: { width: 52, height: null, depth: null, diameter: null } } };
+    const catalogue = [{ ...chair, variants: [chair.variants[0], grey], images: [{ id: "2", url: "/cream.jpg" }] }];
+    const { pictured } = await productStudies(table, Promise.resolve(catalogue));
+    expect(pictured.companion?.photos).toEqual(["/grey.jpg"]);
+    expect(pictured.companion?.measurements).toEqual([{ axis: "width", value: 52, unit: "cm" }]);
+    expect(pictured.primary.measurements).toEqual([]);
   });
 
   it("omits a missing accessory and never gives an orphaned accessory its own scene", async () => {
@@ -53,9 +64,35 @@ describe("shoppable room availability", () => {
 describe("catalogue geometry", () => {
   const k = kit(materials());
   for (const design of designs) {
+    it(`provides the render gallery for ${design.sku}`, () => {
+      const shots = ["day", "evening", "detail"];
+      if (design.companion) shots.push("companion");
+      for (const shot of shots) {
+        const asset = new URL(`../../../../public/room/studies/${design.sku}/${shot}.webp`, import.meta.url);
+        expect(readFileSync(asset).toString("ascii", 8, 12)).toBe("WEBP");
+      }
+    });
     it(`assembles ${design.sku} with finite bounds at floor level`, async () => {
       const models = await import(`./${design.sku.toLowerCase()}.js`);
-      const { frames, furniture } = arrange(k, models, { design, companion: design.companion }, () => {});
+      const layout = arrange(k, models, { design, companion: design.companion }, () => {});
+      const { frames, furniture } = layout;
+      const { pins, preset } = viewpoints(design, layout);
+      const pieces = design.companion ? ["primary", "companion"] as const : ["primary"] as const;
+      for (const piece of pieces) expect(frames[piece].containsPoint(pins[piece])).toBe(true);
+      for (const aspect of [390 / 844, 1440 / 846]) {
+        const plan = preset("plan", aspect);
+        expect(plan.span).toBeGreaterThan(frames.room.max.z - frames.room.min.z);
+        expect(plan.span! * aspect).toBeGreaterThan(frames.room.max.x - frames.room.min.x);
+        for (const view of ["room", ...pieces] as const) {
+          const full = preset(view, aspect);
+          expect(full.distance).toBeGreaterThan(0);
+          expect(full.target.toArray().every(Number.isFinite)).toBe(true);
+          if (view === "room") continue;
+          const detail = preset(view, aspect, true);
+          expect(detail.distance).toBeLessThan(full.distance!);
+          expect(frames[view].containsPoint(detail.target)).toBe(true);
+        }
+      }
       const copies = "seats" in design ? design.seats : design.type === "bed" ? 2 : 1;
       expect(furniture.children).toHaveLength(1 + copies);
       expect(!!frames.companion).toBe(!!design.companion);

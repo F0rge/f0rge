@@ -2,7 +2,8 @@ import type { Study } from "./products";
 
 export type View = "room" | "plan" | "primary" | "companion";
 export type Controls = {
-  focus: (view: View) => void;
+  lights: (evening: boolean) => void;
+  focus: (view: View, close?: boolean) => void;
   orbit: (dx: number, dy: number) => void;
   zoom: (factor: number) => void;
 };
@@ -13,4 +14,5 @@ export function mountStudy(
   initial: View,
   signal: AbortSignal,
   failed: () => void,
+  markers: Partial<Record<"primary" | "companion", HTMLButtonElement | null>>,
 ): Promise<Controls | undefined>;

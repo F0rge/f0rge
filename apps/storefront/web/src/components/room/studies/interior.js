@@ -1,365 +1,707 @@
 import * as T from "three";
+import { RectAreaLightUniformsLib } from "three/addons/lights/RectAreaLightUniformsLib.js";
+import { random, softShadow, surface } from "../viewer/materials.js";
+import { binding, bookcase, garden, landscape, parquet, plaster, weave } from "./interior-textures.js";
 
 const palettes = {
-  linen: ["#e6dccd", "#b29570", "#cfc2ae", "#74543f", "#975a3c"],
-  slate: ["#777e80", "#957866", "#d9d4c9", "#413127", "#ad8959"],
-  moss: ["#9d9e8d", "#a38a6e", "#c8bcaa", "#694937", "#7c4930"],
-  clay: ["#cfac95", "#856855", "#d7c6ab", "#432f28", "#904a33"],
-  cocoa: ["#927d70", "#b49a7e", "#e0d9ce", "#53382d", "#855f3e"],
+  linen: { wall: "#ddcbb5", trim: "#e8d8c3", wool: "#d9c8ac", timber: "#694433", accent: "#b57943", floor: "#b7825f" },
+  slate: { wall: "#828988", trim: "#a2a19a", wool: "#d6cdbd", timber: "#52372c", accent: "#ac844c", floor: "#946744" },
+  moss: { wall: "#a9aa93", trim: "#c5c1a8", wool: "#d3c4ab", timber: "#754e35", accent: "#866342", floor: "#ba9168" },
+  clay: { wall: "#d2ae96", trim: "#edd2b5", wool: "#dfc8a9", timber: "#603b2d", accent: "#a34d30", floor: "#ac7453" },
+  cocoa: { wall: "#a99180", trim: "#c6b09b", wool: "#dfd3bf", timber: "#553525", accent: "#ad7852", floor: "#bf9169" },
 };
+const sides = [-1, 1];
+const floorY = -.019;
+const pi = Math.PI;
 
-function painting(k, wall, x, y, width, height, palette, seed) {
-  const [, , rug, timber, accent] = palette;
-  const canvas = document.createElement("canvas");
-  canvas.width = 1024;
-  canvas.height = 1024;
-  const c = canvas.getContext("2d");
-  c.fillStyle = "#ebe5d7";
-  c.fillRect(0, 0, 1024, 1024);
-  const tones = [rug, accent, timber, "#302c27", "#b99b6f", "#f7eddc"];
-  for (let i = 0; i < 6; i++) {
-    c.save();
-    c.translate(512 + 401 * Math.cos(seed + i), 525 + 300 * Math.sin(seed * i));
-    c.rotate(seed + .8 * i);
-    c.fillStyle = tones[(i + seed) % tones.length];
-    c.beginPath();
-    c.moveTo(-305, -168);
-    c.bezierCurveTo(219, -565, 460, -132, 307, 74);
-    c.bezierCurveTo(45, 193, -74, 335, -305, -168);
-    c.fill();
-    c.restore();
-  }
-  c.strokeStyle = "#fcf4dd";
-  c.lineWidth = 3;
-  c.beginPath();
-  c.moveTo(0, 512);
-  c.bezierCurveTo(760, -622, 230, 1510, 1024, 622);
-  c.stroke();
-  const map = new T.CanvasTexture(canvas);
-  map.colorSpace = T.SRGBColorSpace;
-  k.box(wall, k.mat("wood", timber), [width + .042, height + .042, .058], [x, y, .056], .006);
-  k.mesh(wall, new T.MeshStandardMaterial({ map }), new T.PlaneGeometry(width, height), [x, y, .088]);
-}
-
-// A diffuse horizon with several ridgelines beyond the glazing.
-function landscape(warm) {
-  const canvas = document.createElement("canvas");
-  canvas.width = 2048;
-  canvas.height = 1024;
-  const c = canvas.getContext("2d");
-  const sky = c.createLinearGradient(0, 0, 0, 960);
-  sky.addColorStop(0, warm ? "#edbe92" : "#b3cad6");
-  sky.addColorStop(.6, "#fff9e9");
-  sky.addColorStop(1, "#f7e6c6");
-  c.fillStyle = sky;
-  c.fillRect(0, 0, 2048, 1024);
-  for (let j = 0; j < 5; j++) {
-    c.fillStyle = ["#c4c6bf", "#b0b7ad", "#9aa28f", "#747c63", "#535c48"][j];
-    c.beginPath();
-    c.moveTo(0, 1024);
-    for (let x = 0; x <= 2048; x++) {
-      const t = x / 1024 + j;
-      const ridge = 63 * Math.sin(4 * t) + 32 * Math.sin(12 * t) + 11 * Math.sin(t * 43);
-      c.lineTo(x, 512 + 87 * j + ridge + .7 * j * Math.cos(1700 * t) + 1.5 * Math.sin(1000 * t));
-    }
-    c.lineTo(2048, 1024);
-    c.fill();
-  }
-  // Out-of-focus canopy against the more distant hills outside the room.
-  let state = 701;
-  const random = () => {
-    state = Math.imul(1664525, state) + 1013904223 >>> 0;
-    return state / 4294967296;
-  };
-  c.globalAlpha = .25;
-  const foliage = ["#343f2f","#52604b","#889273","#b3be8a","#f9f2d3","#c9d2a7"];
-  for (let j = 0; j < 80; j++) {
-    const x = random() * 2048;
-    const y = 597 + 450 * random() - 115 * Math.cos(9 * x / 2048);
-    for (let i = 0; i < 80; i++) {
-      const v = random();
-      c.fillStyle = foliage[Math.floor((1 - v) * 3 + random()*3)];
-      c.beginPath();
-      c.arc(x + 135 * (random() - .5), y + v * 137, 3 + random() * 19, 0, Math.PI * 2);
-      c.fill();
-    }
-  }
-  const map = new T.CanvasTexture(canvas);
-  map.colorSpace = T.SRGBColorSpace;
-  return new T.MeshBasicMaterial({ map, color: new T.Color(1.45, 1.36, 1.21) });
-}
-
-function drape(k, parent, x, height) {
-  const geo = new T.PlaneGeometry(.94, height, 96, 12);
-  const points = geo.attributes.position;
-  for (let i = 0; i < points.count; i++) {
-    const u = points.getX(i);
-    const v = points.getY(i) / height;
-    points.setX(i, u * (1 - .38 * v));
-    points.setZ(i, .057 * Math.sin(u * 42 + v + Math.sin(u * 11)) + .014 * Math.cos(87 * u));
-  }
-  geo.computeVertexNormals();
-  const fabric = k.mat("linen", "#e5d7c4");
-  fabric.side = T.DoubleSide;
-  k.mesh(parent, fabric, geo, [x, height / 2 + .01, .19]);
-}
-
-function windowWall(k, parent, span, height, view, sections) {
-  const bronze = k.mat("metal", "#554438");
-  const glass = k.mesh(parent, view, new T.PlaneGeometry(span + .5, height + .35), [0, height/2, -.09]);
-  glass.castShadow = false;
-  for (let i = 0; i <= sections; i++) {
-    k.box(parent, bronze, [.046, height, .11], [span * (i / sections - .5), height/2, 0]);
-  }
-  for (const y of [.05, height - .58]) k.box(parent, bronze, [span, .055, .1], [0, y, 0]);
-  for (const side of [-1,1]) {
-    drape(k, parent, side * (span / 2 - .48), height - .03);
-    if (sections !== 4) drape(k, parent, side * (span / 2 - 1.24), height - .03);
-  }
-  if (sections === 5) drape(k, parent, .04, height - .03);
-}
-
-function featureWall(k, parent, span, height, design, palette, seed) {
-  const [plaster, , , timber] = palette;
-  const wood = k.mat("wood", timber);
-  const paint = k.mat("stone", plaster);
-  k.box(parent, paint, [span, height, .12], [0, height/2, -.06]);
-  k.box(parent, wood, [span, .083, .025], [0, .043, .014]);
-  if (design.wall === "oak") {
-    const side = seed % 2 ? 1 : -1;
-    const length = span * .37;
-    const pos = side * (span - length) / 2;
-    k.box(parent, wood, [length, height, .06], [pos, height/2, .03]);
-    for (let i = 0; i < 28; i++) {
-      k.box(parent, wood, [length / 42, height, .042], [pos + (i - 13.5) * length / 28, height/2, .081], .004);
-    }
-    if (design.type !== "bed") painting(k, parent, -side * .68, 1.82, 1.56, 1.32, palette, seed);
-  } else if (design.wall === "panels") {
-    const width = (span - .6)/5;
-    for (let i = -2; i < 3; i++) {
-      for (const side of [-1, 1]) {
-        k.box(parent, paint, [.024, height - .64, .022], [(i + .43 * side)*width, height/2, .015], .006);
-        k.box(parent, paint, [width*.86, .024, .022], [i*width, height/2 + side*(height/2 - .32), .015], .006);
-      }
-    }
-    if (design.type !== "bed") for (const side of [-1, 1]) painting(k, parent, side*.53, 1.85, .91, 1.32, palette, seed + side);
-  } else {
-    const arch = new T.Shape();
-    arch.moveTo(-1.85, 0);
-    arch.lineTo(-1.85, 1.22);
-    arch.absarc(0, 1.22, 1.85, Math.PI, 0, true);
-    arch.lineTo(1.85, 0);
-    k.mesh(parent, k.mat("stone", palette[2]), new T.ShapeGeometry(arch, 48), [0,0,.005]);
-    if (design.type !== "bed") painting(k, parent, 0, 1.74, 1.4, 1.35, palette, seed);
-  }
-  for (const side of [-1, 1]) {
-    const x = side * span * .315;
-    k.box(parent, k.mat("brass", "#b49360"), [.082, .74, .11], [x, 1.69, .128], .023);
-    const lit = new T.MeshBasicMaterial({ color: new T.Color(2.5, 1.8, 1.02) });
-    k.box(parent, lit, [.053, .63, .055], [x, 1.69, .196], .022);
-  }
-}
-
-function floor(k, scene, span, palette, stone) {
-  const [, oak] = palette;
-  // Continue the flooring beyond the walls when the camera backs out on a
-  // portrait display. Instance the boards rather than drawing each one.
-  const extent = span * 3;
-  k.box(scene, k.mat("matte", "#67584d"), [extent, .04, extent], [0, -.063, 0]);
-  const rows = stone ? 8 : 32;
-  const columns = stone ? 8 : 3;
-  const d = span / rows, w = span / columns;
-  const colours = [1, .95, .88, .97, .91].map((gain) => {
-    const tone = new T.Color(stone ? "#d6c6af" : oak).multiplyScalar(gain);
-    return k.mat(stone ? "marble" : "wood", "#" + tone.getHexString());
+function finishes(k, palette, seed) {
+  const back = bookcase();
+  const cloth = k.mat("linen", palette.wool).clone();
+  cloth.side = T.DoubleSide;
+  const sheer = surface("#fff9ee", .96, 0, {
+    side: T.DoubleSide, map: cloth.map, emissive: "#fff1d2", transparent: true,
+    opacity: .46, depthWrite: false,
   });
-  const transforms = colours.map(() => []);
-  const plank = new T.Object3D();
-  for (let j = -rows; j < rows * 2; j++) {
-    for (let i = -columns; i < columns * 2; i++) {
-      const offset = ((j + rows) % 3 - 1) * (stone ? 0 : .26);
-      plank.scale.set(w - .002, .02, d - .002);
-      plank.position.set((i + offset + .5)*w - span/2, -.031, (j + .5)*d - span/2);
-      plank.updateMatrix();
-      transforms[(13 * (i + columns) + (j + rows) * 7) % colours.length].push(plank.matrix.clone());
+  sheer.forceSinglePass = true;
+  return {
+    palette, cloth, sheer, lamps: [], rand: random(seed),
+    outside: new T.MeshBasicMaterial({ map: garden(seed) }),
+    wall: surface(palette.wall, .88, 0, { map: plaster() }),
+    trim: surface(palette.trim),
+    brass: k.mat("brass", "#c69659"),
+    bronze: surface("#52382b", .36, .64),
+    opal: new T.MeshBasicMaterial({ color: new T.Color(3, 2, 1.15) }),
+    oak: k.mat("wood", palette.timber),
+    dark: k.mat("wood", "#422c23"),
+    stone: k.mat("stone", "#dac9ad"),
+    clay: k.mat("ceramic", "#e7dccc"),
+    ink: k.mat("matte", "#302922"),
+    shelf: surface("#73523f", .84, 0, { map: back, emissive: "#f6bb83", emissiveMap: back }),
+  };
+}
+
+// A wall and the objects on it cut away together. Submit repeated shapes
+// as a single draw per finish, even in the depth pass.
+function instances(parent, geometry) {
+  const batches = new Map(), pose = new T.Object3D();
+  function add(mat, w, h, d, x, y, z) {
+    if (!batches.has(mat)) batches.set(mat, []);
+    pose.scale.set(w, h, d);
+    pose.position.set(x, y, z);
+    pose.updateMatrix();
+    batches.get(mat).push(pose.matrix.clone());
+  }
+  function build() {
+    for (const [mat, pieces] of batches) {
+      const set = new T.InstancedMesh(geometry, mat, pieces.length);
+      pieces.forEach((matrix, i) => set.setMatrixAt(i, matrix));
+      set.receiveShadow = true;
+      parent.add(set);
     }
   }
-  const geo = new T.BoxGeometry();
-  for (const [i, matrices] of transforms.entries()) {
-    const boards = new T.InstancedMesh(geo, colours[i], matrices.length);
-    matrices.forEach((matrix,index) => boards.setMatrixAt(index, matrix));
-    boards.receiveShadow = true;
-    scene.add(boards);
-  }
+  return { add, build };
 }
 
-function rug(k, scene, width, depth, palette, oval) {
-  const [, , wool] = palette;
-  const border = k.mat("linen", "#" + new T.Color(wool).multiplyScalar(.69).getHexString());
-  const pile = k.mat("fabric", wool);
-  for (const [inset, y, material] of [[0, -.015, pile], [.084, -.013, border], [.102, -.011, pile], [.133, -.009, border], [.139, -.007, pile]]) {
-    if (oval) {
-      const disc = k.cylinder(scene, material, .5, .5, .013, [0, y, 0], 128);
-      disc.scale.set(width - inset * 2, 1, depth - inset * 2);
-    } else {
-      k.box(scene, material, [width - inset * 2, .013, depth - inset * 2], [0, y, 0]);
+function joinery(parent) {
+  const { add: box, build } = instances(parent, new T.BoxGeometry());
+  function frame(mat, w, h, x, y, z, thickness) {
+    for (const sign of sides) {
+      box(mat, thickness, h + thickness, thickness, x + sign * w / 2, y, z);
+      box(mat, w - thickness, thickness, thickness, x, y + sign * h / 2, z);
     }
   }
+  return { box, frame, build };
 }
 
-// A turned ceramic vessel with olive branches, tucked against the wall.
-// Decorative elements never create catalogue links.
-function branches(k, parent, x, z, seed) {
-  const vessel = k.group(parent);
-  vessel.position.set(x, 0, z);
-  const clay = k.mat("ceramic", seed % 2 ? "#b49376" : "#dfd6c6");
-  const profile = [[0,0],[.15,0],[.19,.07],[.224,.21],[.21,.32],[.175,.376],
-    [.103,.42],[.096,.45],[.096,.51],[.082,.51],[.079,.41],[.07,.26],[0,.26]];
-  k.mesh(vessel, clay, new T.LatheGeometry(profile.map(([r,y]) => new T.Vector2(r,y)), 48));
-  const twig = k.mat("wood","#463426");
-  const leaves = new T.InstancedMesh(new T.SphereGeometry(1,10,6),
-    k.mat("linen","#51563a"), 126);
-  const leaf = new T.Object3D();
-  let n = 0;
-  for (let i = -3; i <= 3; i++) {
-    const end = [.156 * i, 1.43 + .26 * Math.cos(i * 5 + seed), .18 * Math.sin(i*3.7)];
-    k.pipe(vessel, twig, [[0,.34,0],[.013*i,.59,0],[end[0]*.63,1,end[2]*.74],end], .006);
-    for (let j = 0; j < 18; j++) {
-      const t = .14 + .86 * j/17;
-      const a = i * 2.37 + j * 2.72;
-      leaf.position.set(end[0]*t + Math.sin(a)*.042, .74 + t*(end[1]-.74), end[2]*t + Math.cos(a)*.043);
-      leaf.scale.set(.023,.078,.007);
-      leaf.rotation.set(.91,a,.16);
-      leaf.updateMatrix();
-      leaves.setMatrixAt(n++,leaf.matrix);
+function vessel(bowl, segments) {
+  const shape = bowl
+    ? [[0, 0], [.35, 0], [.44, .12], [.79, .37], [1, 1], [.94, 1], [.81, .6], [.42, .24], [0, .22]]
+    : [[0, 0], [.54, 0], [.87, .14], [1, .41], [.95, .58], [.75, .74], [.39, .82], [.37, 1],
+      [.3, 1], [.33, .85], [.4, .75], [0, .73]];
+  const profile = new T.SplineCurve(shape.map(([r, y]) => new T.Vector2(r, y)));
+  return new T.LatheGeometry(profile.getPoints(segments - 4), segments);
+}
+
+function pottery(k, group, mat, x, y, z, radius, height, bowl = false) {
+  k.mesh(group, mat, vessel(bowl, 32), [x, y, z]).scale.set(radius, height, radius);
+}
+
+function library(group, m, { box }, x, width, height, bays) {
+  const vases = instances(group, vessel(false, 20));
+  const bowls = instances(group, vessel(true, 20));
+  const step = width / bays, rise = (height - .8) / 5;
+  box(m.dark, width, height, .084, x, height / 2, .042);
+  box(m.dark, width, .1, .43, x, .05, .215);
+  for (let i = 0; i <= bays; i++) {
+    const edge = x - width / 2 + i * step;
+    box(m.oak, .058, height, .448, edge, height / 2, .224);
+    box(m.brass, .012, height - .21, .012, edge, height / 2, .452);
+    if (i === bays) break;
+    for (const t of [.25, .75]) {
+      box(m.oak, step / 2 - .036, .594, .38, edge + t * step, .4, .24);
+      box(m.brass, .103, .013, .028, edge + t * step, .62, .441);
     }
-  }
-  leaves.castShadow = true;
-  vessel.add(leaves);
-}
-
-function pendants(k, parent, x, height, count, seed) {
-  const brass = k.mat("brass", "#b9935f");
-  const opal = new T.MeshStandardMaterial({ color: "#fff7e2", emissive: "#ffdda9", emissiveIntensity: 1.7 });
-  for (let i = 0; i < count; i++) {
-    const pos = x + (i - (count - 1) * .5) * .33;
-    const y = 2.17 + .23 * Math.sin(seed + i * 2);
-    const radius = .22 + (i % 2) * .09;
-    k.rod(parent, brass, [pos, height, 0], [pos, y, 0], .006);
-    k.cylinder(parent, brass, .037, .037, .14, [pos, y + radius*.5, 0]);
-    k.ball(parent, opal, [radius,radius,radius], [pos, y, 0]);
-  }
-}
-
-// Cut away only the near walls as the camera moves beyond the room.
-export function interior(k, scene, design, size) {
-  const seed = Number(design.sku.slice(1,6));
-  const palette = palettes[design.scheme];
-  const dining = design.type === "dining" || design.type === "round";
-  const span = Math.max(8, size.x + 4.1);
-  const height = design.wall === "arch" ? 4.12 : 3.65;
-  const side = seed % 2 ? 1 : -1;
-  const walls = [];
-  const horizon = landscape(design.scheme === "clay" || design.scheme === "cocoa");
-  const back = dining ? -3.2 : -size.z / 2 - .58;
-  for (let i = 0; i < 4; i++) {
-    const wall = k.group(scene);
-    wall.rotation.y = Math.PI * i / 2;
-    const normal = new T.Vector3(0,0,1).applyQuaternion(wall.quaternion);
-    wall.position.copy(normal).multiplyScalar(i === 0 ? back : -span / 2);
-    walls.push({ wall, normal });
-    if (i === 0 && design.wall === "glazing") {
-      windowWall(k, wall, span, height, horizon, 4 + seed % 3);
-      // A low sill and timber screens flank the corner windows.
-      k.box(wall, k.mat("stone", palette[2]), [span,.22,.11], [0,.11,.06]);
-      for (const sign of [-1,1]) {
-        const wood = k.mat("wood", palette[3]);
-        for (let j = 0; j < 9; j++) {
-          const slat = k.box(wall, wood, [.088,height,.06], [sign * (span/2 - j*.121 - .1),height/2,.32]);
-          slat.rotation.y = sign * .57;
+    const mid = edge + step / 2;
+    for (let j = 0; j < 5; j++) {
+      const y = .76 + j * rise;
+      box(m.oak, step - .058, .052, .43, mid, y - .026, .215);
+      box(m.shelf, step - .058, rise - .052, .012, mid, y + (rise - .052) / 2, .092);
+      box(m.opal, step - .09, .005, .012, mid, y + rise - .056, .352);
+      const arrangement = (2 * i + j * 3 + bays) % 7;
+      if (arrangement === 1) {
+        vases.add(m.clay, .117, .29, .117, mid - .09, y, .25);
+        bowls.add(m.brass, .108, .058, .108, mid + .16, y, .296);
+      } else if (arrangement === 4) {
+        vases.add(m.ink, .099, .31, .099, mid + .104, y, .24);
+        vases.add(m.oak, .069, .179, .069, mid - .103, y, .267);
+      } else if (arrangement === 0 || arrangement === 3) {
+        const offset = (m.rand() - .5) * .28;
+        for (let l = 0; l < 3; l++) {
+          const bx = mid + offset + .03 * m.rand();
+          box(l % 2 ? m.ink : m.trim, .353, .05, .24, bx, y + .025 + l * .051, .269);
+          box(m.brass, .105, .004, .002, bx, y + .025 + l * .051, .39);
+        }
+        if (arrangement === 0) bowls.add(m.ink, .117, .058, .117, mid + offset, y + .153, .25);
+      } else {
+        const bindings = [m.ink, m.trim, m.stone, m.oak, m.bronze];
+        let bx = edge + .08 + (step - .55) * m.rand();
+        for (let l = 0; l < 9; l++) {
+          const w = .022 + .026 * m.rand(), h = .232 + .122 * m.rand();
+          box(bindings[Math.floor(m.rand() * bindings.length)], w - .002, h, .226, bx + w / 2, y + h / 2, .265);
+          for (const t of [.13, .77, .83]) box(m.brass, w - .008, .003, .003, bx + w / 2, y + h * t, .379);
+          bx += w;
         }
       }
     }
-    else if (i === 0) featureWall(k, wall, span, height, design, palette, seed);
-    else if (i !== 2 || design.wall === "arch") windowWall(k, wall, span, height, horizon, 4 + seed % 3);
-    else {
-      k.box(wall, k.mat("stone", palette[0]), [span, height, .1], [0,height/2,-.05]);
-      painting(k, wall, 0, 1.74, 2.6, 1.43, palette, seed + 3);
+  }
+  box(m.oak, width + .06, .105, .47, x, height - .066, .235);
+  vases.build();
+  bowls.build();
+}
+
+function picture(k, group, m, { box, frame }, x, y, width, height, seed, pair) {
+  const art = surface("#fffef9", .86, 0, { map: landscape(seed, m.palette) });
+  const panels = pair ? 2 : 1, w = width / panels;
+  for (let i = 0; i < panels; i++) {
+    const mid = x + (i - (panels - 1) / 2) * (w + .098);
+    box(m.dark, w + .052, height + .052, .065, mid, y, .039);
+    frame(m.brass, w + .019, height + .019, mid, y, .075, .021);
+    const canvas = new T.PlaneGeometry(w, height);
+    const uv = canvas.attributes.uv;
+    for (let j = 0; j < uv.count; j++) uv.setX(j, (uv.getX(j) + i) / panels);
+    k.mesh(group, art, canvas, [mid, y, .073]);
+  }
+}
+
+function sconce(k, group, m, { box }, x, z = 0) {
+  const lamp = new T.PointLight(0xffbd71, .42, 2.1, 1.65);
+  lamp.position.copy(group.localToWorld(new T.Vector3(x, 1.84, z + .324)));
+  m.lamps.push(lamp);
+  box(m.bronze, .095, .338, .128, x, 1.78, z + .064);
+  k.cylinder(group, m.opal, .038, .038, .45, [x, 1.8, z + .153], 24);
+  for (const sign of sides) k.cylinder(group, m.brass, .043, .043, .023, [x, 1.8 + sign * .236, z + .153], 24);
+}
+
+function cornice(m, { box }, span, height) {
+  box(m.trim, span, .146, .046, 0, .073, .024);
+  box(m.trim, span, .022, .037, 0, .176, .019);
+  for (const [dy, h, d] of [[.263, .028, .047], [.189, .058, .096], [.092, .136, .175]]) {
+    box(m.trim, span, h, d, 0, height - dy, d / 2);
+  }
+}
+
+// A deep plaster reveal makes the arch legible from either side on orbit.
+function alcove(k, group, m, { box }, span, height, radius) {
+  const rise = height - radius - .34;
+  const arch = new T.Shape();
+  arch.moveTo(-span / 2, 0);
+  arch.lineTo(-radius, 0);
+  arch.lineTo(-radius, rise);
+  arch.absarc(0, rise, radius, pi, 0, true);
+  arch.lineTo(radius, 0);
+  arch.lineTo(span / 2, 0);
+  arch.lineTo(span / 2, height);
+  arch.lineTo(-span / 2, height);
+  arch.closePath();
+  const plasterwork = new T.ExtrudeGeometry(arch, {
+    depth: .206, curveSegments: 48, bevelSize: .008, bevelThickness: .008, bevelSegments: 3,
+  });
+  k.mesh(group, m.trim, plasterwork, [0, 0, 0]);
+  for (const sign of sides) {
+    const w = span / 2 - radius;
+    box(m.stone, w - .01, .154, .066, sign * (radius + w / 2), .077, .23);
+  }
+}
+
+function feature(k, group, m, j, span, height, design, seed, side) {
+  const { box, frame } = j;
+  const bed = design.type === "bed";
+  const arch = design.wall === "arch";
+  const oak = design.wall === "oak";
+  const shelves = ["P20326", "P20331PC6", "P20328", "P62721PC2", "P61602", "P20327"].includes(design.sku);
+  const offset = !bed && !arch && (oak || shelves) ? .46 * side : 0;
+  box(m.wall, span, height, .12, 0, height / 2, -.06);
+  if (arch) {
+    alcove(k, group, m, j, span, height, bed ? 2.28 : 1.88);
+    if (!bed) {
+      box(m.oak, 3.735, .087, .365, 0, .755, .183);
+      pottery(k, group, m.ink, -1.32, .799, .193, .123, .337);
+      pottery(k, group, m.clay, -1.05, .799, .205, .102, .226);
+      pottery(k, group, m.brass, 1.26, .799, .214, .146, .084, true);
     }
-    wall.traverse((part) => { part.castShadow = false; });
-  }
-  floor(k, scene, span + 1.5, palette, design.wall === "arch");
-  rug(k, scene, Math.max(dining ? 4.25 : 3.72, size.x + .99),
-    Math.max(3.2, size.z + 1.28), palette, design.type === "round");
-  if (design.wall !== "arch" || design.type === "bed") {
-    const vase = k.group(scene);
-    branches(k, vase, -side * Math.max(size.x/2 + .48, 1.89), back + .57, seed);
-    // Keep the decorative floor vessel attached to the near wall on cutaway.
-    walls[0].wall.attach(vase);
-  }
-  const lights = k.group(scene);
-  if (design.type === "bed") {
-    for (const sign of [-1,1]) pendants(k, lights, sign * 1.5, height, 1, seed);
-    lights.position.z = back + .94;
-  } else if (dining) {
-    pendants(k, lights, 0, height, 3 + seed % 3, seed);
   } else {
-    pendants(k, lights, side * (size.x / 2 + .47), height, 2, seed);
-    lights.position.z = back + 1.18;
+    cornice(m, j, span, height);
+    if (oak && !shelves) {
+      const width = span * (bed ? .25 : .307);
+      for (const sign of bed ? sides : [-side]) {
+        const start = sign * (span / 2 - width / 2);
+        box(m.dark, width, height, .077, start, height / 2, .04);
+        const count = Math.ceil(width / .089), step = width / count;
+        for (let i = 0; i < count; i++) {
+          box(m.oak, step * .69, height, .045, start - width / 2 + (i + .5) * step, height / 2, .1);
+        }
+        box(m.brass, .022, height, .018, start - sign * width / 2, height / 2, .113);
+      }
+    } else {
+      const centre = bed ? 3.78 : 3.18;
+      for (const [w, depth] of [[centre, .031], [centre - .096, .015]]) {
+        frame(m.trim, w, height - .78 - (centre - w), offset, height / 2 - .048, depth / 2, depth);
+      }
+      for (const sign of sides) {
+        if (shelves && sign !== side) continue;
+        const panel = (span - centre) / 2 - sign * offset;
+        frame(m.trim, panel - .32, height - .78, offset + sign * (centre + panel) / 2, height / 2 - .048, .014, .029);
+      }
+    }
   }
-  const ceiling = k.box(scene, k.mat("stone","#f0e9df"), [span * 4, .04, span * 4], [0,height+.02,0]);
-  ceiling.castShadow = false;
-  const evening = design.scheme === "cocoa" || design.scheme === "slate";
-  const sun = new T.DirectionalLight(evening ? 0xffe0b7 : 0xfff0de, evening ? 1.83 : 2.66);
-  sun.position.set(side * 6, 5, 2.4);
+  if (shelves) {
+    const books = k.group(group);
+    books.position.z = arch ? .215 : 0;
+    const shelf = joinery(books);
+    const width = span / 2 - (arch ? 2.1 : 1.62);
+    library(books, m, shelf, -side * (span / 2 - width / 2 - .068), width, height, 2);
+    shelf.build();
+  }
+  if (!bed) {
+    const compact = ["P20326", "P20328", "P35067", "P61601", "P61399"].includes(design.sku);
+    const y = compact ? arch ? 1.68 : 1.52 : 1.79;
+    picture(k, group, m, j, offset, y, compact ? 2.05 : 2.34, compact ? .976 : 1.22, seed, seed % 3 === 0);
+  }
+  for (const sign of sides) {
+    if (shelves && sign !== side && arch) continue;
+    const x = sign * (arch || bed ? 2.51 : shelves ? 1.83 : 1.96) + offset;
+    sconce(k, group, m, j, x, arch ? .215 : oak && !shelves && (bed || sign === -side) ? .124 : 0);
+  }
+}
+
+function curtain(k, group, fabric, x, z, width, height, folds, depth) {
+  const geo = new T.PlaneGeometry(width, height, folds * 10, 12);
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const u = p.getX(i) / width + .5, drop = .5 - p.getY(i) / height;
+    const a = 2 * pi * folds * u + .7 * Math.cos(22 * u + .7 * drop) + .75 * drop;
+    p.setXYZ(i, p.getX(i) * (1 + .058 * drop), p.getY(i) + .011 * Math.cos(43 * u) * drop,
+      depth * (1 + .23 * drop) * (Math.cos(a) + .17 * Math.cos(2 * a + .31) + .11 * Math.sin(.56 * a)));
+  }
+  geo.computeVertexNormals();
+  k.mesh(group, fabric, geo, [x, height / 2 + .024, z]);
+}
+
+function windows(k, group, m, { box }, span, height, sections) {
+  k.mesh(group, m.outside, new T.PlaneGeometry(span + .16, height + .1), [0, height / 2, -.069]);
+  for (const sign of sides) {
+    box(m.wall, .64, height, .155, sign * (span / 2 - .32), height / 2, -.075);
+    curtain(k, group, m.cloth, sign * (span / 2 - 1.064), .303, 1.114, height - .14, 8, .076);
+  }
+  curtain(k, group, m.sheer, 0, .132, span - 1.84, height - .15, 32, .035);
+  const opening = span - 1.24;
+  for (let i = 0; i <= sections; i++) {
+    box(m.bronze, i % 2 ? .034 : .054, height, .084, opening * (i / sections - .5), height / 2, 0);
+  }
+  for (const y of [.093, .852, height - .838]) box(m.bronze, opening, .037, .106, 0, y, 0);
+  box(m.stone, opening, .094, .225, 0, .047, .02);
+  box(m.trim, span, .167, .526, 0, height - .08, .155);
+}
+
+// Tapered stems, curved olive leaves and a turned pot. All the foliage uses
+// two draws. A leaf curls around its central vein to catch the window light.
+function olive(k, tree, m, sprig = false) {
+  if (!sprig) pottery(k, tree, m.clay, 0, 0, 0, .262, .555);
+  const blade = new T.PlaneGeometry(1, 1, 2, 3);
+  const p = blade.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i);
+    p.setXYZ(i, x * Math.cos(3.12 * y), y, .49 * y * y + .14 * Math.abs(x));
+  }
+  blade.computeVertexNormals();
+  const [trunks, branches, twigs, count] = sprig ? [2, 3, 3, 5] : [4, 6, 7, 8];
+  const leaf = new T.InstancedMesh(blade, surface("#ffffff", .85, 0, { side: T.DoubleSide }), trunks * branches * twigs * count);
+  const bark = new T.InstancedMesh(new T.CylinderGeometry(.63, 1, 1, 6), m.oak, trunks * (2 + branches * (twigs + 1)));
+  tree.add(bark, leaf);
+  leaf.receiveShadow = bark.receiveShadow = true;
+  const { rand } = m;
+  const tones = ["#4c5528", "#666932", "#84863c", "#898f55", "#394122"].map(c => new T.Color(c));
+  const pose = new T.Object3D(), up = new T.Vector3(0, 1, 0);
+  let stems = 0, leaves = 0;
+  function branch(a, b, r) {
+    const axis = b.clone().sub(a);
+    pose.position.lerpVectors(a, b, .5);
+    pose.scale.set(r, axis.length(), r);
+    pose.quaternion.setFromUnitVectors(up, axis.normalize());
+    pose.updateMatrix();
+    bark.setMatrixAt(stems++, pose.matrix);
+  }
+  for (let i = 0; i < trunks; i++) {
+    const base = new T.Vector3(0, .46, 0);
+    const trunk = new T.Vector3((i - (trunks - 1) / 2) * .172, (sprig ? .63 : .992) + rand() * .525, rand() * .32 - .16);
+    const bend = base.clone().lerp(trunk, .39).add(new T.Vector3(-.052, .023, .013));
+    branch(base, bend, .021);
+    branch(bend, trunk, .014);
+    for (let j = 0; j < branches; j++) {
+      const t = rand() * 2 * pi, length = .185 + rand() * .286;
+      const end = trunk.clone().add(new T.Vector3(length * Math.cos(t), .24 + rand() * .553, length * Math.sin(t)));
+      branch(trunk, end, .009);
+      for (let q = 0; q < twigs; q++) {
+        const a = rand() * 2 * pi;
+        const start = trunk.clone().lerp(end, .15 + rand() * .84);
+        const tip = start.clone().add(new T.Vector3(.17 * Math.cos(a), rand() * .27, .17 * Math.sin(a)));
+        branch(start, tip, .003);
+        for (let n = 0; n < count; n++) {
+          const angle = a + 2.4 * n;
+          const v = new T.Vector3(Math.sin(angle), rand() * 1.8 - .5, Math.cos(angle)).normalize();
+          const l = .091 + rand() * .081;
+          pose.position.lerpVectors(start, tip, n / count).addScaledVector(v, l / 2);
+          pose.scale.set(.026 + rand() * .024, l, .064);
+          if (sprig) pose.scale.multiplyScalar(1.42);
+          pose.quaternion.setFromUnitVectors(up, v);
+          pose.rotateY(rand() * pi);
+          pose.updateMatrix();
+          leaf.setColorAt(leaves, tones[Math.floor(rand() * tones.length)]);
+          leaf.setMatrixAt(leaves++, pose.matrix);
+        }
+      }
+    }
+  }
+}
+
+// The styling sits outside the measured products, so it never changes the
+// camera fit, product dimensions or shopping pins. Origins are the measured
+// table centres. The nested tables and recessed tops have their own offsets.
+function tabletop(k, styling, m, design, frames) {
+  const { type, sku } = design;
+  const dining = type === "dining" || type === "round";
+  const top = dining ? frames.primary : frames.companion;
+  if (!top || type === "chair" || sku === "P35067") return;
+  const desk = k.group(styling);
+  top.getCenter(desk.position);
+  desk.position.y = top.max.y;
+  function ground(parent, x, z, w, d, round) {
+    const shade = surfaceShadow(k, m, parent, w, d, .41, round);
+    shade.position.set(x, .001, z);
+  }
+  function books(x, z, scale = 1) {
+    const stack = k.group(desk);
+    stack.position.set(x, 0, z);
+    stack.scale.setScalar(scale);
+    stack.rotation.y = -.13;
+    for (let i = 0; i < 2; i++) {
+      const book = k.group(stack);
+      book.position.set(0, .046 * i, 0);
+      book.rotation.y = i * .193;
+      const cover = i ? m.stone : m.ink, w = .338 - .052 * i, d = .24 - .038 * i;
+      const j = joinery(book);
+      j.box(m.trim, w - .008, .04, d - .008, 0, .023, -.001);
+      j.box(cover, w, .046, .005, 0, .023, d / 2 - .0025);
+      for (const y of [.0015, .0445]) j.box(cover, w, .003, d, 0, y, 0);
+      j.build();
+      const spine = surface("#fffdf8", .68, 0, { map: binding(i === 1) });
+      k.mesh(book, spine, new T.PlaneGeometry(w, .046), [0, .023, d / 2 + .0005]);
+    }
+    pottery(k, stack, m.brass, 0, .092, 0, .069, .037, true);
+    ground(stack, 0, 0, .58, .417, false);
+  }
+  function vase(x, z, scale, paint, stems = false) {
+    const pot = k.group(desk);
+    pot.position.set(x, 0, z);
+    pot.scale.setScalar(scale);
+    pottery(k, pot, paint, 0, 0, 0, .083, .159);
+    if (stems) {
+      const sprig = k.group(pot);
+      sprig.position.y = .059;
+      sprig.scale.setScalar(.193);
+      olive(k, sprig, m, true);
+    }
+    ground(pot, 0, 0, .237, .237, true);
+  }
+  function bowl(x, z, size, paint) {
+    pottery(k, desk, paint, x, 0, z, size, size * .47, true);
+    ground(desk, x, z, size * 2.43, size * 2.43, true);
+  }
+  if (type === "bed") {
+    // The Antoinette stone is inset below its leather rim.
+    if (sku === "P62686PC4") desk.position.y -= .006;
+    books(0, 0, .72);
+    const lamp = k.group(styling);
+    lamp.position.set(-desk.position.x, desk.position.y, desk.position.z - .042);
+    pottery(k, lamp, sku === "P36410PC2" ? m.ink : m.clay, 0, 0, 0, .092, .182);
+    k.cylinder(lamp, m.brass, .018, .018, .084, [0, .212, 0], 24);
+    const linen = surface("#e8d2ac", .98, 0, { map: m.cloth.map, emissive: "#ffcb81", side: T.DoubleSide });
+    m.lampshade = linen;
+    k.mesh(lamp, linen, new T.CylinderGeometry(.113, .154, .183, 48, 1, true), [0, .316, 0]);
+    k.ball(lamp, m.opal, [.087, .108, .087], [0, .285, 0]);
+    const bulb = new T.PointLight(0xffbb75, .21, 1.43, 1.5);
+    bulb.position.copy(lamp.position).y += .309;
+    m.bulb = bulb;
+    ground(lamp, 0, 0, .24, .24, true);
+    return;
+  }
+  switch (sku) {
+    case "P35043PC2": vase(-.359, -.032, 1.29, m.clay, true); bowl(.328, .035, .159, m.ink); break;
+    case "P61399": bowl(-.268, -.03, .14, m.clay); break;
+    case "P61601": vase(.196, -.104, .99, m.ink, true); break;
+    case "P61602": vase(-.467, -.04, 1.37, m.ink, true); vase(-.215, .035, .88, m.clay); break;
+    case "P62721PC2": vase(.481, .04, 1.24, m.clay, true); bowl(-.424, -.048, .18, m.brass); break;
+    case "P62698PC2": vase(.374, -.08, 1.4, m.ink); vase(.113, .014, .82, m.clay); break;
+    case "P62699PC3": bowl(-.206, .106, .164, m.ink); break;
+    case "P20301PC3":
+      desk.position.y -= .001;
+      vase(.433, 0, .81, m.clay, true);
+      break;
+    case "P60867PC2": books(-.252, .025, .81); break;
+    case "P20307PC3": books(-.126, -.347); vase(.366, -.309, .87, m.ink, true); break;
+    case "P20302PC3": vase(.207, -.083, .92, m.clay, true); bowl(-.179, .039, .107, m.brass); break;
+    case "P20328":
+      desk.position.y -= .02;
+      bowl(.092, -.08, .109, m.clay);
+      break;
+    case "P20326": books(-.256, .042); vase(.286, -.071, .86, m.ink, true); break;
+    case "P20327":
+      desk.position.y -= .005;
+      books(.069, 0, .78);
+      break;
+    case "P20329": books(.221, 0, .91); vase(-.229, -.012, .81, m.clay, true); break;
+  }
+}
+
+function flooring(k, scene, m, seed, width, depth, centre, oval) {
+  const parquetMap = parquet(seed);
+  parquetMap.repeat.set(10, 10);
+  const floor = surface(m.palette.floor, .54, 0, { map: parquetMap, bumpMap: parquetMap, bumpScale: .001 });
+  const base = k.mesh(scene, floor, new T.PlaneGeometry(30, 30), [0, floorY, 0]);
+  base.rotation.x = -pi / 2;
+  base.castShadow = false;
+  const map = weave(seed, m.palette.wool, oval, seed % 2);
+  const pile = surface("#fffdf8", .98, 0, { map, bumpMap: map, bumpScale: .0034 });
+  const rug = oval
+    ? new T.CylinderGeometry(.5, .5, -floorY, 128).scale(width, 1, depth)
+    : new T.BoxGeometry(width, -floorY, depth);
+  k.mesh(scene, pile, rug, [centre.x, floorY / 2, centre.z]).castShadow = false;
+}
+
+function pendants(k, group, m, width, height, round) {
+  const count = round ? 3 : width < 2 ? 1 : 5;
+  for (let i = 0; i < count; i++) {
+    const a = 2 * pi * i / count;
+    const x = round ? .264 * Math.cos(a) : .322 * (i - (count - 1) / 2);
+    const z = round ? .264 * Math.sin(a) : 0;
+    const y = 2.42 + .12 * Math.sin(i * 2);
+    k.cylinder(group, m.bronze, .005, .005, height - y, [x, (height + y) / 2, z], 8);
+    k.cylinder(group, m.brass, .042, .042, .12, [x, y + .121, z], 18);
+    k.ball(group, m.opal, [.262, .233, .262], [x, y, z]);
+  }
+}
+
+// A fixed shadow-only copy of the window keeps the afternoon light stationary
+// when the window cuts away. Transparent meshes also skip the depth pass.
+function windowShadows(k, scene, side, span, depth, mid, height, sections) {
+  const shade = new T.MeshBasicMaterial({ colorWrite: false, depthWrite: false, transparent: true });
+  const screen = k.group(scene);
+  screen.position.set(side * span / 2, floorY, mid);
+  screen.rotation.y = -side * pi / 2;
+  const { box, build } = joinery(screen);
+  const opening = depth - 1.24;
+  for (let i = 1; i < sections; i++) {
+    box(shade, .031, height, .038, opening * (i / sections - .5), height / 2, 0);
+  }
+  for (const sign of sides) box(shade, 8, 12, .04, sign * (opening / 2 + 3.28), 5, 0);
+  box(shade, opening, 8, .04, 0, height + 3.83, 0);
+  box(shade, opening, .029, .04, 0, height - .838, 0);
+  build();
+  screen.traverse(part => { part.castShadow = true; });
+}
+
+function lighting(scene, m, side, span, mid, height) {
+  const sun = new T.DirectionalLight();
+  sun.position.set(side * 8, 4.65, 2.18);
   sun.castShadow = true;
-  // A fixed bank of narrow transoms casts broken light from the window.
-  // Its shadows are baked once so orbiting never changes the direction of light.
-  const frame = new T.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
-  for (let i = -3; i <= 3 && (design.wall === "glazing" || design.wall === "panels"); i++) {
-    const bar = k.box(scene, frame, [.034, .016, 24], [i * 1.62 + side * 4.65, 3.8, 0]);
-    bar.rotation.y = .32;
-  }
-  if (evening) {
-    for (const sign of [-1,1]) {
-      const glow = new T.PointLight(0xffc484, 1.1, 3.15, 2);
-      glow.position.set(sign * span * .315,1.64,back + .48);
-      scene.add(glow);
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -5.8, right: 5.8, top: 5.1, bottom: -5.1, near: .1, far: 22 });
+  sun.shadow.bias = -.00015;
+  sun.shadow.normalBias = .004;
+  sun.shadow.radius = 6.7;
+  const sky = new T.HemisphereLight(0xfff9f4, 0xc4997a);
+  RectAreaLightUniformsLib.init();
+  const windowLight = new T.RectAreaLight(0xfff8ef, 4, 4.78, height * .78);
+  windowLight.position.set(side * (span / 2 - .33), height / 2, mid);
+  windowLight.lookAt(0, 1.3, mid);
+  const bounce = new T.PointLight(0xffd69f, 1.86, 8, 2);
+  bounce.position.set(-side * .26, 3.2, .55);
+  scene.add(sun, sky, windowLight, bounce, ...m.lamps);
+  if (m.bulb) scene.add(m.bulb);
+  // Keep the count of lights independent of cutaways and of the light preset.
+  return (evening) => {
+    scene.background?.set(evening ? "#504438" : "#ede6d9");
+    scene.environmentIntensity = evening ? .119 : .194;
+    sky.intensity = evening ? .308 : .62;
+    sky.color.set(evening ? 0xb5c9fb : 0xfff9f4);
+    sun.intensity = evening ? .12 : 4.43;
+    sun.color.set(evening ? 0x9bb7ff : 0xffedcd);
+    bounce.intensity = evening ? 9.71 : 1.83;
+    windowLight.intensity = evening ? .74 : 4.16;
+    windowLight.color.set(evening ? 0x9eb7ff : 0xfff8ef);
+    if (m.bulb) {
+      m.bulb.intensity = evening ? .52 : .078;
+      m.lampshade.emissiveIntensity = evening ? 1.36 : .25;
     }
-  }
-  sun.shadow.mapSize.set(2048,2048);
-  const reach = 4;
-  Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: .5, far: 18 });
-  sun.shadow.normalBias = .006;
-  sun.shadow.bias = -.00012;
-  sun.shadow.radius = 3;
-  scene.add(sun, new T.HemisphereLight(0xfff9f4, 0xb9a890, .86));
-  return (eye) => {
-    for (const { wall, normal } of walls) {
-      wall.visible = eye.dot(normal) > wall.position.dot(normal) + .38;
-    }
-    ceiling.visible = eye.y < height - .12;
-    lights.visible = eye.y < (dining ? 2.41 : 3.2) && eye.z > -.4;
+    for (const lamp of m.lamps) lamp.intensity = evening ? 1.65 : .48;
+    m.shelf.emissiveIntensity = evening ? .43 : .11;
+    m.sheer.emissiveIntensity = evening ? .027 : .42;
+    m.outside.color.setRGB(...(evening ? [.036, .081, .243] : [2.28, 2.19, 2.02]));
   };
 }
 
-// Broad, soft contact under the footprint complements the directional shadow.
-export function contact(k, scene) {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 256;
-  const ctx = canvas.getContext("2d");
-  const gradient = ctx.createRadialGradient(128,128,0,128,128,128);
-  gradient.addColorStop(0,"#2c190ee0");
-  gradient.addColorStop(.64,"#271b1175");
-  gradient.addColorStop(1,"#271b1100");
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0,0,256,256);
-  const shade = new T.MeshBasicMaterial({
-    map: new T.CanvasTexture(canvas), transparent: true, depthWrite: false, opacity: .63,
+export function interior(k, scene, design, size, centre = new T.Vector3(), frames) {
+  const seed = Number(design.sku.slice(1, 6));
+  const m = finishes(k, palettes[design.scheme], seed);
+  const side = seed % 2 ? -1 : 1;
+  const glazed = design.wall === "glazing";
+  const round = design.type === "round";
+  const dining = design.type === "dining" || round;
+  const bed = design.type === "bed";
+  const span = Math.max(7.6, size.x + 4.25);
+  const height = design.wall === "arch" ? 3.94 : 3.63;
+  const width = Math.max(3.41, size.x + 1.26);
+  const length = round ? width : Math.max(2.84, size.z + 1.22);
+  const back = bed ? -size.z / 2 - .76 : Math.min(-2.31, centre.z - length / 2 - .98);
+  const front = Math.max(3.81, centre.z + length / 2 + 1.46);
+  const depth = front - back, mid = (front + back) / 2;
+  const sections = 5 + seed % 3;
+  const architecture = k.group(scene);
+  const walls = [];
+  function wall(x, z, angle, decorate) {
+    const group = k.group(architecture);
+    group.position.set(x, floorY, z);
+    group.rotation.y = angle;
+    const boards = joinery(group);
+    decorate(group, boards);
+    // Portrait cameras may look over the cornice. Continue the plaster so
+    // neither the edge of the sky plane nor the scene background shows.
+    const width = x === 0 ? span : depth;
+    boards.box(m.trim, width + 32, 10, .15, 0, height + 5, -.046);
+    // Keep an adjoining wall continuous in the sliver of view that opens
+    // at a corner when the camera is just beyond one of its neighbours.
+    for (const sign of sides) {
+      const centre = sign * (width / 2 + 8);
+      boards.box(m.wall, 16, height, .1, centre, height / 2, -.05);
+      boards.box(m.trim, 16, .146, .046, centre, .073, .024);
+      boards.box(m.trim, 16, .022, .037, centre, .176, .019);
+    }
+    boards.build();
+    const normal = new T.Vector3(0, 0, 1).applyQuaternion(group.quaternion);
+    walls.push({ group, normal, threshold: group.position.dot(normal) + .58 });
+  }
+  wall(0, back, 0, (g, j) => {
+    if (design.sku === "P20329") {
+      const cabinet = 2.36;
+      const windowGroup = k.group(g);
+      windowGroup.position.x = side * cabinet / 2;
+      const panes = joinery(windowGroup);
+      windows(k, windowGroup, m, panes, span - cabinet, height, sections - 1);
+      panes.build();
+      library(g, m, j, -side * (span - cabinet) / 2, cabinet, height, 2);
+    } else if (glazed) windows(k, g, m, j, span, height, sections + 1);
+    else feature(k, g, m, j, span, height, design, seed, side);
   });
-  return (size, x, z, angle) => {
-    const shadow = k.mesh(scene, shade, new T.PlaneGeometry(size.x*1.45, size.z*1.51), [x,.001,z]);
-    shadow.rotation.order = "YXZ";
-    shadow.rotation.set(-Math.PI/2,angle,0);
+  wall(side * span / 2, mid, -side * pi / 2, (g, j) => windows(k, g, m, j, depth, height, sections));
+  wall(-side * span / 2, mid, side * pi / 2, (g, j) => {
+    j.box(m.wall, depth, height, .12, 0, height / 2, -.06);
+    cornice(m, j, depth, height);
+    library(g, m, j, side * .465, depth - 2.17, height, 4);
+    j.frame(m.trim, 1.08, height - .78, -side * (depth / 2 - .84), height / 2, .012, .024);
+  });
+  wall(0, front, pi, (g, j) => {
+    j.box(m.wall, span, height, .12, 0, height / 2, -.06);
+    cornice(m, j, span, height);
+    picture(k, g, m, j, 0, 1.86, 2.47, 1.21, seed + 17, !glazed);
+    j.frame(m.trim, 3.26, height - .84, 0, height / 2, .014, .028);
+    for (const sign of sides) {
+      j.frame(m.trim, 1.56, height - .84, sign * 2.68, height / 2, .014, .028);
+      if (glazed) sconce(k, g, m, j, sign * 2.68);
+    }
+  });
+
+  flooring(k, scene, m, seed, width, length, centre, round);
+  const styling = k.group(architecture);
+  if (frames) tabletop(k, styling, m, design, frames);
+  const tree = k.group(architecture);
+  tree.position.set(side * Math.min(span / 2 - .93, width / 2 + .47), floorY, back + 1.08);
+  olive(k, tree, m);
+  tree.scale.setScalar(bed ? .86 : dining ? .89 : .96);
+  const foot = surfaceShadow(k, m, tree, .81, .81, .61, true);
+  foot.position.y = .002;
+  const ceiling = k.box(scene, m.trim, [30, .08, 30], [0, height + floorY + .04, mid]);
+  ceiling.castShadow = false;
+  const lamps = k.group(architecture);
+  if (dining) pendants(k, lamps, m, size.x, height, round);
+  windowShadows(k, scene, side, span, depth, mid, height, sections);
+  // The furniture and a fixed window screen cast shadows. Cutaway pieces
+  // have local decals instead, so no ghost silhouettes remain in plan.
+  architecture.traverse(part => { part.castShadow = false; });
+  const cutaway = (eye, overhead = false, detail = false) => {
+    const plan = overhead || (eye.y > height && eye.y > 2.6 * Math.hypot(eye.x, eye.z));
+    architecture.visible = !plan;
+    styling.visible = !detail && !plan;
+    for (const { group, normal, threshold } of walls) group.visible = eye.dot(normal) > threshold;
+    ceiling.visible = !plan && eye.y < height - .13;
+    lamps.visible = eye.y < 2.35;
+    tree.visible = !(side * (eye.x - tree.position.x) > -1 && eye.z < tree.position.z + 1.15);
+  };
+  cutaway.lights = lighting(scene, m, side, span, mid, height);
+  cutaway.lights(false);
+  return cutaway;
+}
+
+function surfaceShadow(k, m, parent, w, d, opacity, circular) {
+  const key = circular ? "roundShadow" : "bookShadow";
+  m[key] ??= softShadow(308, 308, 43, circular ? 154 : 48);
+  const mat = new T.MeshBasicMaterial({
+    color: "#2b180e", map: m[key],
+    transparent: true, depthWrite: false, opacity,
+  });
+  const mesh = k.mesh(parent, mat, new T.PlaneGeometry(w, d));
+  mesh.rotation.x = -pi / 2;
+  return mesh;
+}
+
+// Project just the support geometry into a small local mask. A narrow shadow
+// holds the feet and runners on the rug even when the evening sun is dim.
+function footprint(size, item) {
+  const falloff = softShadow(306, 306, 51, 52);
+  if (!item) return falloff;
+  const canvas = document.createElement("canvas");
+  const support = document.createElement("canvas");
+  const w = canvas.width = support.width = Math.ceil(210 * size.x);
+  const h = canvas.height = support.height = Math.ceil(210 * size.z);
+  const mask = support.getContext("2d");
+  mask.translate(w / 2, h / 2);
+  mask.scale(140, 140);
+  mask.fillStyle = "#fff";
+  item.updateWorldMatrix(true, true);
+  const local = item.matrixWorld.clone().invert();
+  const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3();
+  item.traverse(({ geometry, matrixWorld }) => {
+    if (!geometry) return;
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    const transform = local.clone().multiply(matrixWorld);
+    if (geometry.boundingBox.clone().applyMatrix4(transform).min.y > .025) return;
+    const pos = geometry.attributes.position;
+    const index = geometry.index;
+    function project(point, i) {
+      point.fromBufferAttribute(pos, index ? index.getX(i) : i).applyMatrix4(transform);
+      return point.y < .025;
+    }
+    for (let i = 0; i < (index?.count ?? pos.count); i += 3) {
+      if (!project(a, i) || !project(b, i + 1) || !project(c, i + 2)) continue;
+      mask.beginPath();
+      mask.moveTo(a.x, a.z);
+      mask.lineTo(b.x, b.z);
+      mask.lineTo(c.x, c.z);
+      mask.fill();
+    }
+  });
+  const ctx = canvas.getContext("2d");
+  ctx.globalAlpha = .36;
+  ctx.drawImage(falloff.image, 0, 0, w, h);
+  for (const [blur, opacity] of [[5, .61], [1.4, .8]]) {
+    ctx.globalAlpha = opacity;
+    ctx.filter = "blur(" + blur + "px)";
+    ctx.drawImage(support, 0, 0);
+  }
+  const map = new T.CanvasTexture(canvas);
+  map.anisotropy = 4;
+  return map;
+}
+
+export function contact(k, scene) {
+  // The repeated chairs share a size object, geometry and one contact map.
+  const surfaces = new Map();
+  return (size, x, z, angle, item) => {
+    if (!surfaces.has(size)) {
+      surfaces.set(size, new T.MeshBasicMaterial({
+        color: "#2b180e", map: footprint(size, item), transparent: true, depthWrite: false,
+      }));
+    }
+    const mesh = k.mesh(scene, surfaces.get(size), new T.PlaneGeometry(size.x * 1.5, size.z * 1.5), [x, .001, z]);
+    mesh.rotation.set(-pi / 2, angle, 0, "YXZ");
   };
 }

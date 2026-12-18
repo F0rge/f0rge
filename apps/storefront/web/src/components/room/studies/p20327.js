@@ -1,24 +1,9 @@
+import { serenaTop } from "./living.js";
 import { kidman } from "./p20328.js";
 
 // P20327 Kidman Loveseat, Pebble Grey. The 188 cm frame has three channels.
 export function main(k) {
   return kidman(k, 1.88, "#929094");
-}
-
-// Keep the grey veins running over the polished edge of the stone. Each of the
-// four narrow faces unfolds outwards from the top instead of repeating the map.
-function marbleTop(k, table) {
-  const marble = k.mat("marble", "#fbfaf6");
-  const slab = k.box(table, marble, [0.681, 0.024, 0.363], [0.009, 0.533, 0], 0.0038);
-  // The kit caches box geometry, so customise only this slab's UVs.
-  slab.geometry = slab.geometry.clone();
-  const { position, normal, uv } = slab.geometry.attributes;
-  for (let i = 0; i < position.count; i++) {
-    const drop = 0.012 - position.getY(i);
-    const x = position.getX(i) + drop * normal.getX(i);
-    const z = position.getZ(i) + drop * normal.getZ(i);
-    uv.setXY(i, 0.28 + z + 0.12 * x, 0.5 - 1.05 * x);
-  }
 }
 
 function apron(k, table, chrome) {
@@ -57,12 +42,15 @@ export function accent(k) {
     k.box(table, glide, [width - 0.006, 0.003, depth - 0.006], [x, 0.0015, z], 0.001);
   }
 
+  // The runner is raised off the floor by the three post glides. A fourth
+  // pad carries the inside elbow where the two strips meet.
+  k.box(table, glide, [strap - 0.008, 0.003, strap - 0.008], [right, 0.0015, 0], 0.001);
   const start = left + gauge / 2;
   const end = right - strap / 2;
   k.box(table, chrome, [end - start, gauge, strap], [(start + end) / 2, 0.012, 0], edge);
   k.box(table, chrome, [strap, gauge, 0.364], [right, 0.012, 0], edge);
 
   apron(k, table, chrome);
-  marbleTop(k, table);
+  serenaTop(k, table, "#fbfaf6", [0.681, 0.024, 0.363], [0.009, 0.533, 0], 0.0038);
   return table;
 }

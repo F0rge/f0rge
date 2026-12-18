@@ -1,4 +1,5 @@
 import * as T from "three";
+import { finishChair, glassTop, shaded, topstitch } from "./dining.js";
 
 // Sweep counter-clockwise sections. Separate cap vertices preserve crisp hems
 // while shared vertices over each curved surface keep reflections continuous.
@@ -52,17 +53,22 @@ export function main(k) {
     );
     contour.push(...arc.getPoints(48));
     const { x, y: z } = corner(i, 0, .354);
-    const stile = k.cylinder(g, gold, .045, .045, .744, [x, .372, z], 8);
-    stile.rotation.y = turn * i + Math.PI / 8;
+    // Narrow rolled returns and a recessed foot on each of the three corners.
+    k.cylinder(g, k.mat("metal", "#554535"), .036, .035, .003, [x, .0015, z]);
+    k.cylinder(g, gold, .042, .042, .74, [x, .373, z]);
+    k.cylinder(g, gold, .039, .042, .001, [x, .7435, z]);
   }
-  const shell = [[.002, .989], [.005, 1], [.741, 1], [.744, .989]];
-  k.mesh(g, gold, sweep(shell.map(([y, scale]) =>
-    contour.map(p => [p.x * scale, y, p.y * scale])), plan));
-  k.cylinder(g, k.mat("glass", "#e0f0ef"), .749, .749, .016, [0, .752, 0], 160);
-  // Polished glass looks almost black when viewed through the edge.
-  const edge = [[.7485, .744], [.75, .7455], [.75, .7585], [.7485, .76]];
-  const rim = new T.LatheGeometry(edge.map(p => new T.Vector2(...p)), 160);
-  k.mesh(g, k.mat("chrome", "#414645"), rim);
+  const shell = [[.003, .989], [.004, .997], [.006, 1], [.741, 1], [.743, .997], [.744, .989]];
+  const pedestal = sweep(shell.map(([y, scale]) =>
+    contour.map(p => [p.x * scale, y, p.y * scale])), plan);
+  // Brush the metal vertically. Use real height through the rolled returns
+  // so the narrow end bands and the long faces have the same finish.
+  const grain = pedestal.attributes.uv;
+  for (let i = 0; i < shell.length * contour.length; i++) {
+    grain.setXY(i, pedestal.attributes.position.getY(i), grain.getX(i) * 2.16);
+  }
+  k.mesh(g, gold, pedestal);
+  glassTop(k, g, k.mat("glass", "#e0f0ef"), 1.5, 1.5, .76, .016, .75);
   return g;
 }
 
@@ -78,6 +84,8 @@ export function accent(k) {
       const x = side * offset;
       k.box(g, steel, [.02, .668, .02], [x, .338, z], .0018);
       k.box(g, glide, [.019, .005, .019], [x, .0025, z], .001);
+      // Seat brackets tuck into the pan and sleeve the chrome uprights.
+      k.box(g, steel, [.045, .014, .022], [x - side * .012, .356, z + (z < 0 ? .004 : 0)], .0016);
     }
   }
 
@@ -92,13 +100,21 @@ export function accent(k) {
   seat.lineTo(-.245, -.205);
   seat.quadraticCurveTo(-.245, -.24, -.21, -.24);
   const outline = seat.getSpacedPoints(72).slice(0, -1);
-  function pad(material, levels) {
-    const rings = levels.map(([y, s]) => outline.map(p => [s * p.x, y, -s * p.y]));
-    k.mesh(g, material, sweep(rings, plan));
+  const ring = (y, s) => outline.map(p => [s * p.x, y, -s * p.y]);
+  function pad(levels) {
+    const geo = sweep(levels.map(([y, s]) => ring(y, s)), plan);
+    const { position, uv } = geo.attributes;
+    for (let i = 0; i < position.count; i++) {
+      uv.setXY(i, position.getX(i), position.getZ(i));
+    }
+    return geo;
   }
-  pad(steel, [[.349, .988], [.351, .997], [.364, .997], [.366, .988]]);
-  pad(tweed, [[.365, .969], [.369, .994], [.38, 1], [.399, .978],
+  k.mesh(g, steel, pad([[.349, .988], [.351, .997], [.364, .997], [.366, .988]]));
+  const cushion = pad([[.365, .969], [.369, .994], [.38, 1], [.399, .978],
     [.425, .91], [.448, .79], [.464, .61], [.476, .35], [.48, .1]]);
+  shaded(k, g, tweed, cushion, p => .995 - .3 * (1 - T.MathUtils.smoothstep(p.y, .365, .431)));
+  k.pipe(g, welt, ring(.38, 1), .00165, true);
+  topstitch(k, g, welt, ring(.387, .992), .00056, true);
 
   // The arm return curls outward over the square posts. Sweep it from
   // the left arm around the back to the right, with inset stitched ends.
@@ -117,10 +133,14 @@ export function accent(k) {
     rings.unshift(section(-half, z, scale));
     rings.push(section(half, z, scale));
   }
-  k.mesh(g, tweed, sweep(rings, ([x, y]) => new T.Vector2(Math.abs(x), y)));
+  const roll = sweep(rings, ([x, y]) => new T.Vector2(Math.abs(x), y));
+  const { uv } = roll.attributes;
+  for (let i = 0; i < rings.length * profile.length; i++) uv.setXY(i, uv.getX(i) * .39, uv.getY(i) * 1.14);
+  shaded(k, g, tweed, roll, p => .98 - .21 * (1 - T.MathUtils.smoothstep(p.y, .573, .646)));
   for (const side of [-1, 1]) {
     k.pipe(g, welt, section(side * half, .231, .974), .0015, true);
     k.pipe(g, welt, section(side * Math.PI / 6), .0011, true);
+    topstitch(k, g, welt, section(side * (Math.PI / 6 + .021)), .00051, true);
   }
-  return g;
+  return finishChair(k, g);
 }

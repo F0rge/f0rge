@@ -1,30 +1,30 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { finishChair, glassTop, shaded, topstitch } from "./dining.js";
 
 // Saturn P61399, 180 × 100 × 76 cm. The four mirrored blades flare in both axes.
 export function main(k) {
   const g = k.group();
   const steel = k.mat("chrome", "#f0efed");
   const satin = k.mat("metal", "#e2e4e3");
-  const edge = k.mat("ceramic", "#143e39");
   k.box(g, k.mat("matte", "#373737"), [0.785, 0.005, 0.532], [0, 0.0025, 0], 0.002);
   k.box(g, steel, [0.81, 0.032, 0.56], [0, 0.02, 0], 0.002);
-  k.box(g, k.mat("glass", "#e3efed"), [1.8, 0.012, 1], [0, 0.754, 0], 0.0015);
+  glassTop(k, g, k.mat("glass", "#e3efed"), 1.8, 1, .76, .012, .012);
 
   // Shear the section to leave horizontal mitres against the foot and top plates.
   const blade = new RoundedBoxGeometry(0.113, 0.691, 0.054, 3, 0.0018);
   blade.rotateY(0.75);
   blade.applyMatrix4(new T.Matrix4().makeShear(0, 0, 0.254 / 0.691, 0.189 / 0.691, 0, 0));
   for (const x of [-1, 1]) {
-    k.box(g, edge, [1.797, 0.008, 0.002], [0, 0.754, x * 0.499], 0.0007);
-    k.box(g, edge, [0.002, 0.008, 0.997], [x * 0.899, 0.754, 0], 0.0007);
     for (const z of [-1, 1]) {
       const arm = k.group(g);
       arm.scale.set(x, 1, z);
       k.mesh(arm, steel, blade, [0.229, 0.3815, 0.1835]);
+      // The bottom mitre meets a fine rolled ferrule on the mirrored foot.
+      k.box(arm, satin, [.118, .003, .059], [.102, .0375, .089], .001).rotation.y = .75;
       k.box(arm, steel, [0.116, 0.005, 0.061], [0.356, 0.7295, 0.278], 0.001).rotation.y = 0.75;
-      k.cylinder(arm, satin, 0.031, 0.033, 0.014, [0.356, 0.739, 0.278]);
-      k.cylinder(arm, steel, 0.03, 0.031, 0.002, [0.356, 0.747, 0.278]);
+      k.cylinder(arm, steel, .031, .031, .014, [.356, .739, .278]);
+      k.cylinder(arm, satin, .03, .031, .002, [.356, .747, .278]);
     }
   }
   return g;
@@ -41,7 +41,13 @@ function panel(profile, power, point) {
     for (let i = 0; i < size; i++) {
       const [x, y] = ring(i / count, radius, power);
       vertices.push(...point(x, y, depth));
-      uv.push(0.5 + x / 2, 0.5 + y / 2);
+      // Cut the fabric flat before wrapping it around the shoulders.
+      if (point === wrap) uv.push(x * .52, y * .23);
+      else {
+        // Continue the flat pattern down the vertical band at the seat lip.
+        const roll = radius ? Math.max(0, .452 - depth) / radius : 0;
+        uv.push(x * (.235 + roll), y * (.25 + roll));
+      }
     }
     // A single centre vertex closes each end of the loft.
     for (let i = 0; start && i < count; i++) {
@@ -97,18 +103,25 @@ export function accent(k) {
     [0.966, 0.451], [0.99, 0.44], [1, 0.425], [0.994, 0.412], [0.98, 0.405],
     [0.957, 0.401], [0.967, 0.397], [0.97, 0.387], [0.96, 0.377], [0.927, 0.372], [0, 0.372],
   ];
-  k.mesh(g, weave, panel(cushion, 3.2, seat));
+  shaded(k, g, weave, panel(cushion, 3.2, seat), p =>
+    1 - .25 * T.MathUtils.smoothstep(-p.z, .065, .21)
+      - .22 * Math.exp(-(((p.y - .401) / .006) ** 2))
+      - .18 * (1 - T.MathUtils.smoothstep(p.y, .37, .426)));
   const seam = (r, p, project, depth) =>
     Array.from({ length: 40 }, (_, i) => project(...ring(i / 40, r, p), depth));
-  k.pipe(g, k.mat("fabric", "#918e8a"), seam(0.966, 3.2, seat, 0.451), 0.0013, true);
+  const binding = k.mat("fabric", "#918e8a");
+  k.pipe(g, binding, seam(.966, 3.2, seat, .451), .0013, true);
+  topstitch(k, g, binding, seam(.979, 3.2, seat, .445), .0005, true);
 
   const lining = Array.from({ length: 15 }, (_, i) => [i * 0.06, -0.035 + i * i * 0.000037]);
   lining.push([0.92, -0.024], [0.97, -0.017], [0.993, -0.009], [1, 0],
     [0.992, 0.009], [0.974, 0.016], [0.93, 0.022], [0.88, 0.023]);
-  k.mesh(g, weave, panel(lining, 5, wrap));
+  shaded(k, g, weave, panel(lining, 5, wrap), p =>
+    .99 - .26 * (1 - T.MathUtils.smoothstep(p.y, .43, .56)));
   const outside = Array.from({ length: 17 }, (_, i) => [0.88 - i * 0.055, 0.023 + 0.005 * (1 - (1 - i / 16) ** 2)]);
   k.mesh(g, hide, panel(outside, 5, wrap));
-  k.pipe(g, welt, seam(0.88, 5, wrap, 0.023), 0.0023, true);
+  k.pipe(g, welt, seam(.88, 5, wrap, .023), .0023, true);
+  topstitch(k, g, welt, seam(.856, 5, wrap, .0233), .00048, true);
 
   // The charcoal legs flare into shallow collars beneath the seat.
   const leg = new T.LatheGeometry([
@@ -121,9 +134,10 @@ export function accent(k) {
       const r = (0.58 ** 5 + Math.abs(v) ** 5) ** 0.2;
       return wrap(side * 0.58, v, 0.023 + 0.005 * (1 - (r / 0.88) ** 2));
     });
-    k.pipe(g, welt, stitch, 0.001);
+    k.pipe(g, welt, stitch, .001);
     for (const front of [-1, 1]) {
       const foot = new T.Vector3(side * (front > 0 ? 0.207 : 0.247), 0.005, front * 0.224);
+      k.cylinder(g, graphite, .023, .017, .007, [side * .165, .369, front * .143 + .025], 20);
       const axis = new T.Vector3(side * 0.163, 0.386, front * 0.141 + 0.025).sub(foot);
       const post = k.mesh(g, graphite, leg, foot.toArray());
       post.scale.y = axis.length();
@@ -131,5 +145,5 @@ export function accent(k) {
       k.cylinder(g, rubber, 0.008, 0.007, 0.008, [foot.x, 0.004, foot.z], 20);
     }
   }
-  return g;
+  return finishChair(k, g);
 }

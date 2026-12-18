@@ -1,5 +1,8 @@
 import * as T from "three";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { contactPass } from "../viewer/lighting.js";
+import { liveEnvironment, sceneResources } from "../viewer/resources.js";
+import { direction, viewpoints } from "./camera.js";
+import { gestures } from "./controls.js";
 import { arrange } from "./arrangement.js";
 import { contact, interior } from "./interior.js";
 import { kit } from "./kit.js";
@@ -28,146 +31,207 @@ const models = {
   P35067: () => import("./p35067.js"),
 };
 
-function disposeScene(scene) {
-  const resources = new Set();
-  scene.traverse((part) => {
-    if (part.isInstancedMesh) resources.add(part);
-    if (part.geometry) resources.add(part.geometry);
-    if (part.shadow) resources.add(part.shadow);
-    if (part.material) {
-      resources.add(part.material);
-      for (const texture of Object.values(part.material)) {
-        if (texture?.isTexture) resources.add(texture);
-      }
-    }
+// Keep the full room in the reflection even if an orbit cuts through a wall.
+// A table must not reflect the inside of its own pedestal.
+function reflections(renderer, scene, layout, own) {
+  const { furniture, frames, closest } = layout;
+  const shiny = new Set();
+  furniture.traverse(({ material }) => {
+    if (material && (material.metalness > .5 || material.transparent)) shiny.add(material);
   });
-  for (const item of resources) item.dispose();
+  const primary = furniture.children[0];
+  const table = closest && frames.companion.max.y < .65 ? closest : primary;
+  const box = table === primary ? frames.primary : frames.companion;
+  const probe = box.getCenter(new T.Vector3());
+  probe.y = Math.min(.72, box.max.y * .83);
+  const capture = liveEnvironment(renderer, scene, table, probe.toArray(), own);
+  return (evening) => {
+    if (!shiny.size) return;
+    const texture = capture(evening);
+    for (const material of shiny) material.envMap = texture;
+  };
 }
 
-// Fit the projected corners of the selected piece. This preserves the complete
-// silhouette on narrow screens without making the room look like a fisheye.
-function cameraFit(box, eye, aspect, fov, margin) {
-  const vertical = Math.tan(T.MathUtils.degToRad(fov * .5));
-  const across = new T.Vector3(eye.z, 0, -eye.x).normalize();
-  const up = new T.Vector3().crossVectors(eye, across);
-  const half = box.getSize(new T.Vector3()).multiplyScalar(.5);
-  let distance = 0;
-  for (const x of [-half.x,half.x]) for (const y of [-half.y,half.y]) for (const z of [-half.z,half.z]) {
-    const point = new T.Vector3(x,y,z);
-    const extent = Math.max(Math.abs(point.dot(across)) / aspect, Math.abs(point.dot(up)));
-    distance = Math.max(distance, point.dot(eye) + margin * extent/vertical);
-  }
-  return distance;
-}
-
-export async function mountStudy(canvas, study, initial, signal, failed) {
+export async function mountStudy(canvas, study, initial, signal, failed, markers = {}) {
   const model = await models[study.design.sku]();
   if (signal.aborted) return;
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: false });
   const scene = new T.Scene();
-  scene.background = new T.Color("#ede6d9");
-  let envMap;
-  let pending = 0;
-  let observer;
-  const dispose = () => {
-    cancelAnimationFrame(pending);
+  const { own, release } = sceneResources(renderer, scene);
+  let frame = 0, settle, observer;
+  signal.addEventListener("abort", () => {
+    cancelAnimationFrame(frame);
+    clearTimeout(settle);
     observer?.disconnect();
-    disposeScene(scene);
-    envMap?.dispose();
+    release();
     renderer.dispose();
-    renderer.forceContextLoss();
-  };
-  signal.addEventListener("abort", dispose, { once: true });
+    // React can restart effects on a connected canvas. Losing that context
+    // would leave the next renderer with an unusable WebGL handle.
+    if (!canvas.isConnected) renderer.forceContextLoss();
+  }, { once: true });
   canvas.addEventListener("webglcontextlost", failed, { signal });
   renderer.toneMapping = T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = .92;
+  renderer.toneMappingExposure = 1.02;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
-
-  const environment = new RoomEnvironment();
-  const pmrem = new T.PMREMGenerator(renderer);
-  envMap = pmrem.fromScene(environment, .025);
-  pmrem.dispose();
-  environment.dispose();
-  scene.environment = envMap.texture;
+  scene.background = new T.Color("#ede6d9");
   scene.environmentIntensity = .28;
 
   const k = kit(materials());
-  const { furniture, frames, facing } = arrange(k, model, study, contact(k,scene));
-  scene.add(furniture);
-  const cutaway = interior(k, scene, study.design, frames.room.getSize(new T.Vector3()));
+  const layout = arrange(k, model, study, contact(k, scene));
+  const box = layout.frames.room;
+  scene.add(layout.furniture);
+  const cutaway = interior(k, scene, study.design, box.getSize(new T.Vector3()), box.getCenter(new T.Vector3()), layout.frames);
+  const { pins, preset } = viewpoints(study.design, layout);
   const camera = new T.PerspectiveCamera(42, 1, .035, 65);
-  const target = new T.Vector3();
-  const { design } = study;
-  const dining = design.type === "dining" || design.type === "round";
-  const sign = Number(design.sku.slice(1,6)) % 2 ? 1 : -1;
-  let angle, elevation, distance, current;
-  function direction() {
-    return new T.Vector3().setFromSphericalCoords(1, Math.PI/2 - elevation, angle);
+  const plan = new T.OrthographicCamera(-1, 1, 1, -1, .1, 25);
+  plan.up.set(0, 0, -1);
+  const reflect = reflections(renderer, scene, layout, own);
+  const shade = contactPass(renderer, scene, own);
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let width, height, pose, tween, view = initial, detail = false;
+
+  function project(active) {
+    const placed = [];
+    for (const [id, button] of Object.entries(markers)) {
+      if (!button || !pins[id]) continue;
+      const p = pins[id].clone().project(active);
+      const x = (1 + p.x) * width / 2, y = (1 - p.y) * height / 2;
+      button.hidden = Math.abs(p.z) > 1 || x < 22 || x > width - 22 || y < 54 || y > height - 64
+        || placed.some(([u, v]) => Math.hypot(u - x, v - y) < 44);
+      if (button.hidden) continue;
+      button.style.left = x + "px";
+      button.style.top = y + "px";
+      placed.push([x, y]);
+    }
   }
-  function draw() {
-    pending = 0;
-    camera.position.copy(direction()).multiplyScalar(distance).add(target);
-    camera.lookAt(target);
-    cutaway(camera.position);
-    renderer.render(scene, camera);
+
+  function draw(final = true) {
+    const overhead = view === "plan";
+    const active = overhead ? plan : camera;
+    if (overhead) {
+      plan.top = pose.span / 2;
+      plan.bottom = -plan.top;
+      plan.right = plan.top * camera.aspect;
+      plan.left = -plan.right;
+      plan.position.copy(pose.target).setY(12);
+    } else {
+      camera.fov = pose.fov;
+      camera.position.copy(pose.target).addScaledVector(direction(pose), pose.distance);
+    }
+    active.updateProjectionMatrix();
+    active.lookAt(pose.target);
+    cutaway(active.position, overhead, detail);
+    renderer.render(scene, active);
+    if (final && !overhead) shade(active);
+    project(active);
   }
+
+  function animate(now) {
+    frame = 0;
+    if (signal.aborted) return;
+    if (tween) {
+      const { from, to, start } = tween;
+      const t = T.MathUtils.smoothstep(now - start, 0, 510);
+      pose.target.lerpVectors(from.target, to.target, t);
+      for (const key of ["yaw", "elevation", "distance", "fov"]) {
+        pose[key] = T.MathUtils.lerp(from[key], to[key], t);
+      }
+      if (t < 1) frame = requestAnimationFrame(animate);
+      else tween = undefined;
+    }
+    try {
+      draw(!frame && !settle);
+    } catch (error) {
+      failed(error);
+    }
+  }
+
   function queue() {
-    if (!pending && !signal.aborted) pending = requestAnimationFrame(draw);
+    if (!frame && !signal.aborted) frame = requestAnimationFrame(animate);
   }
-  function focus(view) {
-    current = view;
-    const frame = frames[view] ?? frames.room;
-    const detail = view === "companion";
-    const plan = view === "plan";
-    angle = plan ? 0 : detail ? facing + (dining ? 2.15 : .47) : sign * (dining ? .49 : .29);
-    elevation = plan ? 1.565 : detail ? .35 : dining ? .37 : design.type === "bed" ? .19 : .25;
-    frame.getCenter(target);
-    const margin = view === "room" ? camera.aspect < 1 ? 1.07 : 1.19 : 1.12;
-    distance = cameraFit(frame, direction(), camera.aspect, camera.fov, margin);
+
+  function focus(next, close = false, smooth = true) {
+    clearTimeout(settle);
+    settle = undefined;
+    const dest = preset(next, camera.aspect, close);
+    tween = undefined;
+    if (smooth && pose && !pose.span && !dest.span && !reduced.matches) {
+      const turn = dest.yaw - pose.yaw;
+      dest.yaw = pose.yaw + Math.atan2(Math.sin(turn), Math.cos(turn));
+      tween = { from: { ...pose, target: pose.target.clone() }, to: dest, start: performance.now() };
+    } else pose = dest;
+    view = next;
+    detail = close;
     queue();
   }
-  let width, height;
+
+  function move() {
+    tween = undefined;
+    clearTimeout(settle);
+    // Keep fine contact shading on the settled view without a depth pass on
+    // every pointer update. There is no render loop while the room is idle.
+    settle = setTimeout(() => { settle = undefined; queue(); }, 135);
+    queue();
+  }
+
+  function orbit(dx, dy) {
+    if (view === "plan") {
+      // Keep at least part of the arrangement in view during a long drag.
+      pose.target.x = T.MathUtils.clamp(pose.target.x + dx * pose.span * .24, box.min.x, box.max.x);
+      pose.target.z = T.MathUtils.clamp(pose.target.z - dy * pose.span * .32, box.min.z, box.max.z);
+    } else {
+      pose.yaw += dx;
+      pose.elevation = T.MathUtils.clamp(pose.elevation + dy, .04, 1.53);
+    }
+    move();
+  }
+
+  function zoom(factor) {
+    if (view === "plan") {
+      const fitted = preset("plan", camera.aspect).span;
+      // The floor is 30 m across. Leave room to pan to every outer piece.
+      const limit = Math.min(fitted * 1.65, 24 / Math.max(1, camera.aspect));
+      pose.span = T.MathUtils.clamp(pose.span * factor, .8, Math.max(fitted, limit));
+    } else pose.distance = T.MathUtils.clamp(pose.distance * factor, .48, 18);
+    move();
+  }
+
   function resize() {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h || (w === width && h === height)) return;
     width = w;
     height = h;
-    renderer.setPixelRatio(Math.min(2, Math.max(1.35, window.devicePixelRatio), 2880 / Math.max(w,h)));
-    renderer.setSize(w,h,false);
+    renderer.setPixelRatio(Math.min(2, Math.max(1.35, window.devicePixelRatio), Math.sqrt(3300000 / (w * h))));
+    renderer.setSize(w, h, false);
     camera.aspect = w / h;
-    camera.fov = Math.min(66, Math.max(37, 46 / camera.aspect));
-    camera.updateProjectionMatrix();
-    if (current) focus(current);
+    focus(view, detail, false);
   }
+
+  function lights(evening) {
+    try {
+      cutaway(box.getCenter(new T.Vector3()));
+      cutaway.lights(evening);
+      reflect(evening);
+      queue();
+    } catch (error) {
+      failed(error);
+    }
+  }
+
+  // Populate the fixed shadow map before temporarily hiding the reflective piece.
+  cutaway.lights(false);
+  renderer.setSize(2, 2, false);
+  renderer.render(scene, camera);
+  reflect(false);
   resize();
-  focus(initial);
   observer = new ResizeObserver(resize);
   observer.observe(canvas);
-  let start;
-  canvas.addEventListener("pointerdown", (e) => {
-    if (!e.isPrimary) return;
-    canvas.setPointerCapture(e.pointerId);
-    start = { x: e.clientX, y: e.clientY };
-  }, { signal });
-  canvas.addEventListener("pointermove", (e) => {
-    if (!start || !canvas.hasPointerCapture(e.pointerId)) return;
-    orbit((start.x - e.clientX) * .007, (e.clientY - start.y) * .005);
-    start = { x: e.clientX, y: e.clientY };
-  }, { signal });
-  canvas.addEventListener("lostpointercapture", () => { start = undefined; }, { signal });
-  function orbit(dx,dy) {
-    angle += dx;
-    elevation = T.MathUtils.clamp(elevation + dy, .04, 1.565);
-    queue();
-  }
-  function zoom(factor) {
-    distance = T.MathUtils.clamp(distance * factor, .65, 14);
-    queue();
-  }
-  cancelAnimationFrame(pending);
-  draw();
-  return { focus, orbit, zoom };
+  gestures(canvas, signal, orbit, zoom);
+  cancelAnimationFrame(frame);
+  frame = 0;
+  if (pose) draw();
+  return { focus, orbit, zoom, lights };
 }

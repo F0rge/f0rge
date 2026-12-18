@@ -57,7 +57,7 @@ export function arrange(k, models, study, shadow) {
   const furniture = k.group();
   const primary = measure(models.main(k));
   furniture.add(primary.root);
-  shadow(primary.size, 0,0,0);
+  shadow(primary.size, 0, 0, 0, primary.root);
   let closest;
   if (companion) {
     const piece = measure(models.accent(k));
@@ -66,8 +66,10 @@ export function arrange(k, models, study, shadow) {
       item.position.set(x,0,z);
       item.rotation.y = angle;
       furniture.add(item);
-      shadow(piece.size, x, z, angle);
-      if (!closest || z >= closest.position.z) closest = item;
+      shadow(piece.size, x, z, angle, item);
+      // On a bed the nearer nightstand depends on the opening camera side.
+      if (!closest || z > closest.position.z || (z === closest.position.z &&
+          (design.type !== "bed" || Number(design.sku.slice(1, 6)) % 2))) closest = item;
     }
   }
   const bounds = (obj) => new T.Box3().setFromObject(obj, true);
@@ -78,6 +80,7 @@ export function arrange(k, models, study, shadow) {
       primary: bounds(primary.root),
       companion: closest && bounds(closest),
     },
+    closest,
     facing: closest?.rotation.y ?? 0,
   };
 }

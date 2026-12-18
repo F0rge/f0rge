@@ -1,6 +1,7 @@
 import * as T from "three";
+import { bedding, cloth, pad, sham } from "./bedroom.js";
 
-const { sin, cos, PI } = Math;
+const { PI } = Math;
 
 function profile(points, depth, bevel, lip = bevel) {
   const shape = new T.Shape(points.map(([x, y]) => new T.Vector2(x, y)));
@@ -9,36 +10,33 @@ function profile(points, depth, bevel, lip = bevel) {
   });
 }
 
-// Slightly gathered case with a pinched seam and a fuller upper face.
-function pillowcase(k, parent, side) {
-  const g = k.group(parent);
-  g.position.set(side * .45, .632, -.676);
-  g.rotation.y = side * -.02;
-  const ivory = k.mat("linen", "#fffdf9");
-  function outline(u, v) {
-    return [.43 * u * (1 - .038 * v ** 2), 0, -.252 * v * (1 - .067 * u ** 2)];
-  }
-  for (const sign of [-1, 1]) {
-    const cloth = new T.PlaneGeometry(2, 2, 56, 32);
-    const p = cloth.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      const u = sin(p.getX(i) * PI / 2);
-      const v = sin(p.getY(i) * PI / 2) * sign;
-      const [x, , z] = outline(u, v);
-      const fill = ((1 - u ** 4) * (1 - v ** 4)) ** .63;
-      const fold = .009 * sin(39 * u + 2 * cos(13 * v) + side) + .006 * sin(24 * v + 5 * u);
-      const height = sign > 0 ? .135 + fold * (1 - fill) : -.096;
-      p.setXYZ(i, x, fill * height, z);
+// Olive herringbone with a pair of ivory selvedges. The runner is cut across
+// the full width of the weave, even where it falls over the bed sides.
+function runner(k, depth) {
+  const wool = cloth(k, "fabric", "#fffaf2");
+  const size = 256;
+  const pixels = new Uint8Array(size * size * 4);
+  for (let row = 0; row < size; row++) {
+    const edge = Math.min(row, size - row - 1);
+    const stripe = edge === 4 || (edge >= 9 && edge <= 12) || edge === 16;
+    const yarn = stripe ? [180, 171, 148] : [51, 62, 46];
+    for (let col = 0; col < size; col++) {
+      const chevron = Math.abs(col % 16 - 8);
+      const light = (row + chevron) % 4 < 2 ? .85 : 1.15;
+      const i = 4 * (row * size + col);
+      for (let c = 0; c < 3; c++) pixels[i + c] = light * yarn[c];
+      pixels[i + 3] = 255;
     }
-    cloth.computeVertexNormals();
-    k.mesh(g, ivory, cloth, [0, 0, 0]);
   }
-  const seam = [];
-  for (const s of [-1, 1]) {
-    for (let i = 0; i < 12; i++) seam.push(outline(s * (1 - i / 6), s));
-    for (let i = 0; i < 8; i++) seam.push(outline(-s, s * (1 - i / 4)));
-  }
-  k.pipe(g, k.mat("linen", "#f0eae1"), seam, .0018, true);
+  const map = new T.DataTexture(pixels, size, size);
+  map.wrapS = T.RepeatWrapping;
+  map.repeat.set(2, 1 / depth);
+  map.generateMipmaps = true;
+  map.minFilter = T.LinearMipmapLinearFilter;
+  map.magFilter = T.LinearFilter;
+  map.needsUpdate = true;
+  wool.map = map;
+  return wool;
 }
 
 // P36410PC2 Eva. Scale estimated around a king extra-length mattress.
@@ -46,9 +44,9 @@ export function main(k) {
   const bed = k.group();
   // Retain the pale silver face when the mirror catches a dark wall.
   const chrome = k.mat("chrome", "#f5f9fa").clone();
-  chrome.metalness = .46;
-  const velvet = k.mat("velvet", "#929194").clone();
-  velvet.vertexColors = true;
+  chrome.metalness = .68;
+  chrome.roughness = .085;
+  const velvet = cloth(k, "velvet", "#929194");
   const backing = k.mat("velvet", "#5a5451");
   const linen = k.mat("fabric", "#e7dfd4");
   const graphite = k.mat("matte", "#302f31");
@@ -56,23 +54,10 @@ export function main(k) {
   k.box(bed, backing, [1.84, .347, .06], [0, .375, -.985], .006);
 
   // The seams pull the velvet back to a common dark backing at each edge.
-  const pad = new T.PlaneGeometry(2, 2, 22, 16);
-  const p = pad.attributes.position;
-  const nap = new T.BufferAttribute(new Float32Array(p.count * 3), 3);
-  for (let i = 0; i < p.count; i++) {
-    const x = sin(p.getX(i) * PI / 2);
-    const y = sin(p.getY(i) * PI / 2);
-    const crown = ((1 - x ** 6) * (1 - y ** 6)) ** .36;
-    // Velvet catches the light unevenly, especially near compressed seams.
-    const tone = (.8 + .2 * crown) * (1 + .072 * sin(i * 42.8 + cos(i * 7.3)));
-    nap.setXYZ(i, tone, tone, tone);
-    p.setXYZ(i, x * .23, y * .138, .051 * crown + .009 * (1 - x * x) * (1 - y * y));
-  }
-  pad.setAttribute("color", nap);
-  pad.computeVertexNormals();
+  const tile = pad(.458, .274, .06);
   for (let row = 0; row < 4; row++) {
     for (let column = 0; column < 4; column++) {
-      const panel = k.mesh(bed, velvet, pad, [(column - 1.5) * .46, .678 + row * .276, -1.012]);
+      const panel = k.mesh(bed, velvet, tile, [(column - 1.5) * .46, .678 + row * .276, -1.012]);
       if ((column + row) % 2) panel.rotation.z = PI;
     }
   }
@@ -91,22 +76,21 @@ export function main(k) {
     for (const z of [-.89, .963]) {
       k.mesh(bed, graphite, foot, [s * .793, 0, z]).scale.x = s;
     }
-    pillowcase(k, bed, s);
   }
-  k.box(bed, linen, [1.838, .184, 2.04], [0, .446, .06], .027);
-  const piping = [];
-  for (const [a, b] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) {
-    const start = Math.atan2(b, a) - PI / 4;
-    for (let j = 0; j <= 4; j++) {
-      const angle = start + j * PI / 8;
-      piping.push([a * .892 + .023 * cos(angle), .526, .06 + b * .993 + .023 * sin(angle)]);
-    }
-    // Keep the long, straight runs tangent where they meet each corner.
-    for (const t of [.97, 0, -.97]) {
-      piping.push(a === b ? [a * .892 * t, .526, .06 + b * 1.016] : [a * .915, .526, .06 + b * .993 * t]);
-    }
+  const top = .538, from = .33, to = .932;
+  bedding(k, bed, {
+    top, bottom: .354, foot: 1.08, radius: .064, from, to,
+    throwFabric: runner(k, to - from),
+  });
+  const cotton = cloth(k, "linen", "#fffcf6");
+  const sage = cloth(k, "velvet", "#78836c");
+  const cord = k.mat("linen", "#e4d9c8");
+  for (const s of [-1, 1]) {
+    sham(k, bed, cotton, cord, [.86, .456, .115], [s * .437, top, -.83]);
+    sham(k, bed, sage, cord, [.484, .424, .105], [s * .402, top, -.62], { tuck: .048 });
   }
-  k.pipe(bed, k.mat("fabric", "#cfc5b7"), piping, .0022, true);
+  sham(k, bed, cloth(k, "linen", "#dfcbb1"), k.mat("fabric", "#8d755a"),
+    [.686, .263, .088], [0, top, -.445], { tuck: .012, lean: .27 });
   return bed;
 }
 
@@ -115,7 +99,9 @@ export function accent(k) {
   const table = k.group();
   const brass = k.mat("brass", "#f6ca83").clone();
   brass.metalness = .53;
-  const black = k.mat("ceramic", "#242428");
+  const black = k.mat("ceramic", "#242428").clone();
+  black.roughness = .14;
+  black.normalScale.multiplyScalar(.18);
   const recess = k.mat("matte", "#0f0e10");
   for (const s of [-1, 1]) {
     for (const z of [-.19, .19]) {
@@ -136,8 +122,10 @@ export function accent(k) {
   }
   const drawer = profile([[-.248, -.048], [.248, -.048], [.248, .048], [-.248, .048]], .008, .021, .004);
   k.mesh(table, black, drawer, [0, .511, .188]);
-  k.box(table, brass, [.017, .018, .003], [0, .512, .201], .0007);
-  k.box(table, brass, [.013, .016, .019], [0, .512, .2085], .001);
-  k.mesh(table, brass, new T.TorusGeometry(.02, .0032, 12, 48), [0, .491, .214]);
+  // A small pivot barrel catches the ring above its centre of gravity.
+  k.box(table, brass, [.021, .023, .004], [0, .512, .202], .001);
+  k.box(table, brass, [.012, .015, .012], [0, .512, .208], .0015);
+  k.rod(table, brass, [-.009, .512, .214], [.009, .512, .214], .005, 24);
+  k.mesh(table, brass, new T.TorusGeometry(.021, .0031, 10, 48), [0, .491, .214]);
   return table;
 }

@@ -1,4 +1,5 @@
 import * as T from "three";
+import { finishChair as batch, glassTop } from "./dining.js";
 import { kidman } from "./p20328.js";
 
 // P20329 • Champagne Kidman loveseat, three channels and two round scatters.
@@ -55,7 +56,7 @@ export function accent(k) {
   const g = k.group();
   const gold = k.mat("chrome", "#e7b554");
   const glass = k.mat("glass", "#e3f3f2");
-  const edge = k.mat("glass", "#19524a");
+  const pads = k.mat("matte", "#534937");
   const x = 0.589;
   const z = 0.289;
 
@@ -74,14 +75,15 @@ export function accent(k) {
     g.add(opposite);
   }
 
-  // A clear plate with a narrow, more strongly tinted polished edge.
-  k.box(g, glass, [1.2, 0.012, 0.6], [0, 0.394, 0], 0.0014);
+  // The corner pads sit between the gold frame and the polished plate.
+  // Leave the entire glass perimeter exposed, including the green cut edge.
+  const edge = glassTop(k, g, glass, 1.2, 0.6, 0.4, 0.0105, 0.003);
+  edge.color.set("#19524a");
   for (const sign of [-1, 1]) {
     for (const along of [-z, z]) {
       k.box(g, gold, [0.018, 0.388, 0.018], [sign * x, 0.194, along], 0.001);
+      k.cylinder(g, pads, 0.006, 0.006, 0.0015, [sign * (x - 0.023), 0.38875, along], 16);
     }
-    k.box(g, edge, [1.197, 0.0095, 0.001], [0, 0.394, sign * 0.299]);
-    k.box(g, edge, [0.001, 0.0095, 0.597], [sign * 0.599, 0.394, 0]);
   }
-  return g;
+  return batch(k, g);
 }

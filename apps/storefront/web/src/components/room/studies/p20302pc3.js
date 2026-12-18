@@ -1,4 +1,5 @@
 import * as T from "three";
+import { smoothNormals } from "./kit.js";
 import { corner } from "./p20307pc3.js";
 
 // P20302PC3, Solo 451 taupe upholstery on the shared Kidman frame.
@@ -32,7 +33,7 @@ function scallopedTop() {
     const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
     uv.setXY(i, (x + 0.21 * z) * 0.76, (z - 0.21 * x + y) * 2.45);
   }
-  return slab;
+  return smoothNormals(slab);
 }
 
 // Pale, open pores in the charcoal finish. Both warp terms are periodic
@@ -46,13 +47,15 @@ function grainMap() {
     const v = tau * y / height;
     for (let x = 0; x < width; x++) {
       const u = tau * x / width;
-      const bow = Math.sin(u + 2 * v) + 0.27 * Math.sin(2 * u - 5 * v);
+      const bow = Math.sin(u + 2 * v) + 0.27 * Math.sin(2 * u - 5 * v)
+        + 0.09 * Math.cos(5 * u - 17 * v);
       const rings = Math.sqrt(0.07 + 2 - 2 * Math.cos(v + 0.065 * bow));
       seed = (1664525 * seed + 1013904223) >>> 0;
       const noise = seed / 4294967296;
-      const phase = 98 * rings + 0.57 * Math.sin(31 * v + u) + 0.8 * noise;
+      const phase = 117 * rings + 0.74 * Math.sin(31 * v + u) + 1.36 * noise;
+      const growth = 0.5 + 0.5 * Math.cos(7 * v + 0.41 * bow + Math.sin(3 * v));
       const pore = (0.5 + 0.5 * Math.cos(phase)) ** 6;
-      const shade = 26 + 18 * noise + (90 + 95 * noise) * pore;
+      const shade = 33 + 18 * noise + 8 * growth + (31 + 62 * noise) * pore * (0.32 + 0.68 * growth);
       data[i++] = shade;
       data[i++] = shade;
       data[i++] = shade;
@@ -72,6 +75,8 @@ function grainMap() {
 export function accent(k) {
   const table = k.group();
   const veneer = k.mat("wood", "#778693").clone();
+  // The charcoal open-pore finish has its own grain and relief.
+  veneer.normalMap = null;
   veneer.map = veneer.bumpMap = grainMap();
   veneer.bumpScale = 0.00055;
   k.mesh(table, veneer, scallopedTop(), [0, 0.372, 0]);
@@ -80,7 +85,8 @@ export function accent(k) {
   base.color.set("#52616d");
   const section = [
     [0, 0.012], [0.26, 0.012], [0.265, 0.0125], [0.267, 0.014],
-    [0.267, 0.017], [0.17, 0.363], [0.169, 0.369], [0.168, 0.371], [0, 0.371],
+    [0.267, 0.017], [0.17, 0.36], [0.169, 0.363], [0.167, 0.365],
+    [0.16, 0.366], [0.16, 0.37], [0.158, 0.371], [0, 0.371],
   ];
   const pedestal = new T.LatheGeometry(section.map(([r, h]) => new T.Vector2(r, h)), 112);
   const { position, uv } = pedestal.attributes;
@@ -88,6 +94,10 @@ export function accent(k) {
     uv.setXY(i, position.getY(i) * 1.3, uv.getX(i) * 4);
   }
   k.mesh(table, base, pedestal, [0, 0, 0]);
-  k.cylinder(table, k.mat("brass", "#d4aa60"), 0.268, 0.268, 0.012, [0, 0.006, 0], 112);
+  // Only the rolled brass lip is visible above the recessed underside.
+  const lip = [[0, 0], [0.251, 0], [0.253, 0.001], [0.253, 0.002],
+    [0.266, 0.002], [0.268, 0.0035], [0.268, 0.011], [0.266, 0.0125], [0, 0.0125]];
+  k.mesh(table, k.mat("brass", "#d4aa60"),
+    new T.LatheGeometry(lip.map(([r, h]) => new T.Vector2(r, h)), 112));
   return table;
 }
