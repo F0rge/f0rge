@@ -345,6 +345,27 @@ BI_CUSTOMERS: list[CustomerSpec] = [
 ]
 
 
+EUR_SUPPLIER_KEYS = frozenset(
+    {"poliform", "bbitalia", "cassina", "flexform", "natuzzi", "roche", "linea"}
+)
+LOCAL_SUPPLIER_KEYS = frozenset({"ethnicraft", "kramlight", "patio", "weylandts", "dstore"})
+
+
+def lead_days_for(supplier_key: str, category: str) -> int:
+    """Canonical lead time: Italy/EU 6–14 weeks, local SA freight 2–5 weeks."""
+    if supplier_key in EUR_SUPPLIER_KEYS:
+        if category in ("Seating", "Bedroom"):
+            return 90
+        if category in ("Dining", "Tables", "Storage"):
+            return 75
+        return 49
+    if category == "Decor":
+        return 14
+    if category == "Outdoor":
+        return 28
+    return 21
+
+
 def _sku(
     our_ref: str,
     name: str,
@@ -356,7 +377,6 @@ def _sku(
     supplier_key: str,
     role: str,
     supplier_ref: str,
-    lead_days: int,
 ) -> SkuSpec:
     return {
         "our_ref": our_ref,
@@ -369,7 +389,7 @@ def _sku(
         "supplier_key": supplier_key,
         "role": role,
         "supplier_ref": supplier_ref,
-        "lead_days": lead_days,
+        "lead_days": lead_days_for(supplier_key, category),
     }
 
 
@@ -386,7 +406,6 @@ BI_SKUS: list[SkuSpec] = [
         "poliform",
         "overstock",
         "PF-VERONA-SEC",
-        90,
     ),
     _sku(
         "VEL-BI-SOF-02",
@@ -399,7 +418,6 @@ BI_SKUS: list[SkuSpec] = [
         "poliform",
         "fast",
         "PF-BERGAMO-3S",
-        75,
     ),
     _sku(
         "VEL-BI-SOF-03",
@@ -412,7 +430,6 @@ BI_SKUS: list[SkuSpec] = [
         "bbitalia",
         "overstock",
         "BB-LECCE-C",
-        100,
     ),
     _sku(
         "VEL-BI-SOF-04",
@@ -425,7 +442,6 @@ BI_SKUS: list[SkuSpec] = [
         "cassina",
         "overstock",
         "CA-TORINO-3S",
-        110,
     ),
     _sku(
         "VEL-BI-SOF-05",
@@ -438,7 +454,6 @@ BI_SKUS: list[SkuSpec] = [
         "natuzzi",
         "fast",
         "NA-PARMA-DS",
-        60,
     ),
     _sku(
         "VEL-BI-SOF-06",
@@ -451,7 +466,6 @@ BI_SKUS: list[SkuSpec] = [
         "roche",
         "normal",
         "RB-SIENA-2S",
-        80,
     ),
     _sku(
         "VEL-BI-SOF-07",
@@ -464,7 +478,6 @@ BI_SKUS: list[SkuSpec] = [
         "flexform",
         "normal",
         "FX-RAVENNA-CH",
-        85,
     ),
     _sku(
         "VEL-BI-SOF-08",
@@ -477,7 +490,6 @@ BI_SKUS: list[SkuSpec] = [
         "flexform",
         "dead",
         "FX-UDINE-LG",
-        85,
     ),
     _sku(
         "VEL-BI-SOF-09",
@@ -490,7 +502,6 @@ BI_SKUS: list[SkuSpec] = [
         "roche",
         "normal",
         "RB-TREVISO-ARC",
-        90,
     ),
     _sku(
         "VEL-BI-SOF-10",
@@ -503,7 +514,6 @@ BI_SKUS: list[SkuSpec] = [
         "cassina",
         "normal",
         "CA-VICENZA-CL",
-        95,
     ),
     _sku(
         "VEL-BI-SOF-11",
@@ -516,7 +526,6 @@ BI_SKUS: list[SkuSpec] = [
         "natuzzi",
         "fast",
         "NA-PADOVA-3S",
-        55,
     ),
     _sku(
         "VEL-BI-SOF-12",
@@ -529,7 +538,6 @@ BI_SKUS: list[SkuSpec] = [
         "poliform",
         "overstock",
         "PF-LIVORNO-4",
-        100,
     ),
     _sku(
         "VEL-BI-SOF-13",
@@ -542,7 +550,6 @@ BI_SKUS: list[SkuSpec] = [
         "weylandts",
         "cheap",
         "WY-PERUGIA-SL",
-        35,
     ),
     _sku(
         "VEL-BI-SOF-14",
@@ -555,7 +562,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "fast",
         "DS-TRENTO-2S",
-        40,
     ),
     _sku(
         "VEL-BI-SOF-15",
@@ -568,7 +574,6 @@ BI_SKUS: list[SkuSpec] = [
         "bbitalia",
         "steep",
         "BB-BOLZANO-LL",
-        120,
     ),
     _sku(
         "VEL-BI-SOF-16",
@@ -581,7 +586,6 @@ BI_SKUS: list[SkuSpec] = [
         "natuzzi",
         "fast",
         "NA-MODENA-FAM",
-        50,
     ),
     _sku(
         "VEL-BI-SOF-17",
@@ -594,7 +598,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "dead",
         "DS-RIMINI-LS",
-        45,
     ),
     _sku(
         "VEL-BI-SOF-18",
@@ -607,7 +610,6 @@ BI_SKUS: list[SkuSpec] = [
         "poliform",
         "normal",
         "PF-ANCONA-L",
-        80,
     ),
     _sku(
         "VEL-BI-SOF-19",
@@ -620,7 +622,6 @@ BI_SKUS: list[SkuSpec] = [
         "ethnicraft",
         "dead",
         "ET-PESCARA-DB",
-        40,
     ),
     _sku(
         "VEL-BI-SOF-20",
@@ -633,7 +634,6 @@ BI_SKUS: list[SkuSpec] = [
         "natuzzi",
         "fast",
         "NA-SALERNO-3S",
-        55,
     ),
     _sku(
         "VEL-BI-SOF-21",
@@ -646,7 +646,6 @@ BI_SKUS: list[SkuSpec] = [
         "roche",
         "normal",
         "RB-BARI-2S",
-        70,
     ),
     _sku(
         "VEL-BI-SOF-22",
@@ -659,7 +658,6 @@ BI_SKUS: list[SkuSpec] = [
         "bbitalia",
         "overstock",
         "BB-CATANIA-XL",
-        120,
     ),
     # Dining chairs
     _sku(
@@ -673,7 +671,6 @@ BI_SKUS: list[SkuSpec] = [
         "ethnicraft",
         "fast",
         "ET-ASTI-CH",
-        30,
     ),
     _sku(
         "VEL-BI-DCH-02",
@@ -686,7 +683,6 @@ BI_SKUS: list[SkuSpec] = [
         "ethnicraft",
         "fast",
         "ET-ALBA-CH",
-        30,
     ),
     _sku(
         "VEL-BI-DCH-03",
@@ -699,7 +695,6 @@ BI_SKUS: list[SkuSpec] = [
         "cassina",
         "normal",
         "CA-BAROLO-CH",
-        55,
     ),
     _sku(
         "VEL-BI-DCH-04",
@@ -712,7 +707,6 @@ BI_SKUS: list[SkuSpec] = [
         "weylandts",
         "fast",
         "WY-CHIANTI-CH",
-        25,
     ),
     _sku(
         "VEL-BI-DCH-05",
@@ -725,7 +719,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "fast",
         "DS-STELLEN-CH",
-        21,
     ),
     _sku(
         "VEL-BI-DCH-06",
@@ -738,7 +731,6 @@ BI_SKUS: list[SkuSpec] = [
         "ethnicraft",
         "normal",
         "ET-FRANSCH-CV",
-        35,
     ),
     _sku(
         "VEL-BI-DCH-07",
@@ -751,7 +743,6 @@ BI_SKUS: list[SkuSpec] = [
         "weylandts",
         "normal",
         "WY-CONST-CH",
-        28,
     ),
     _sku(
         "VEL-BI-DCH-08",
@@ -764,7 +755,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "cheap",
         "DS-KRAM-ST",
-        14,
     ),
     _sku(
         "VEL-BI-DCH-09",
@@ -777,7 +767,6 @@ BI_SKUS: list[SkuSpec] = [
         "linea",
         "dead",
         "LP-MILANO-CN",
-        50,
     ),
     _sku(
         "VEL-BI-DCH-10",
@@ -790,7 +779,6 @@ BI_SKUS: list[SkuSpec] = [
         "cassina",
         "fast",
         "CA-COMO-BW",
-        40,
     ),
     _sku(
         "VEL-BI-DCH-11",
@@ -803,7 +791,6 @@ BI_SKUS: list[SkuSpec] = [
         "weylandts",
         "fast",
         "WY-PARK-CH",
-        21,
     ),
     _sku(
         "VEL-BI-DCH-12",
@@ -816,7 +803,6 @@ BI_SKUS: list[SkuSpec] = [
         "roche",
         "steep",
         "RB-SAND-HOST",
-        70,
     ),
     # Dining tables
     _sku(
@@ -830,7 +816,6 @@ BI_SKUS: list[SkuSpec] = [
         "ethnicraft",
         "fast",
         "ET-ASTI-240",
-        45,
     ),
     _sku(
         "VEL-BI-DTB-02",
@@ -843,7 +828,6 @@ BI_SKUS: list[SkuSpec] = [
         "ethnicraft",
         "normal",
         "ET-ALBA-RD",
-        45,
     ),
     _sku(
         "VEL-BI-DTB-03",
@@ -856,7 +840,6 @@ BI_SKUS: list[SkuSpec] = [
         "cassina",
         "overstock",
         "CA-BAROLO-280",
-        80,
     ),
     _sku(
         "VEL-BI-DTB-04",
@@ -869,7 +852,6 @@ BI_SKUS: list[SkuSpec] = [
         "weylandts",
         "fast",
         "WY-STEL-FARM",
-        30,
     ),
     _sku(
         "VEL-BI-DTB-05",
@@ -882,7 +864,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "normal",
         "DS-FRANSCH-EX",
-        35,
     ),
     _sku(
         "VEL-BI-DTB-06",
@@ -895,7 +876,6 @@ BI_SKUS: list[SkuSpec] = [
         "linea",
         "steep",
         "LP-CONST-MAR",
-        90,
     ),
     _sku(
         "VEL-BI-DTB-07",
@@ -908,7 +888,6 @@ BI_SKUS: list[SkuSpec] = [
         "ethnicraft",
         "fast",
         "ET-PARK-8",
-        40,
     ),
     _sku(
         "VEL-BI-DTB-08",
@@ -921,7 +900,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "cheap",
         "DS-MELV-CMP",
-        18,
     ),
     _sku(
         "VEL-BI-DTB-09",
@@ -934,7 +912,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "dead",
         "DS-WATER-GL",
-        40,
     ),
     _sku(
         "VEL-BI-DTB-10",
@@ -947,7 +924,6 @@ BI_SKUS: list[SkuSpec] = [
         "linea",
         "normal",
         "LP-ILLOVO-CER",
-        60,
     ),
     # Beds
     _sku(
@@ -961,7 +937,6 @@ BI_SKUS: list[SkuSpec] = [
         "natuzzi",
         "fast",
         "NA-LUCCA-K",
-        50,
     ),
     _sku(
         "VEL-BI-BED-02",
@@ -974,7 +949,6 @@ BI_SKUS: list[SkuSpec] = [
         "roche",
         "normal",
         "RB-SIENA-Q",
-        55,
     ),
     _sku(
         "VEL-BI-BED-03",
@@ -987,7 +961,6 @@ BI_SKUS: list[SkuSpec] = [
         "poliform",
         "normal",
         "PF-COMO-PK",
-        70,
     ),
     _sku(
         "VEL-BI-BED-04",
@@ -1000,7 +973,6 @@ BI_SKUS: list[SkuSpec] = [
         "ethnicraft",
         "fast",
         "ET-KAROO-K",
-        30,
     ),
     _sku(
         "VEL-BI-BED-05",
@@ -1013,7 +985,6 @@ BI_SKUS: list[SkuSpec] = [
         "weylandts",
         "fast",
         "WY-DRAK-ST",
-        28,
     ),
     _sku(
         "VEL-BI-BED-06",
@@ -1026,7 +997,6 @@ BI_SKUS: list[SkuSpec] = [
         "linea",
         "dead",
         "LP-WINE-4P",
-        75,
     ),
     _sku(
         "VEL-BI-BED-07",
@@ -1039,7 +1009,6 @@ BI_SKUS: list[SkuSpec] = [
         "natuzzi",
         "normal",
         "NA-SAND-WG",
-        50,
     ),
     _sku(
         "VEL-BI-BED-08",
@@ -1052,7 +1021,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "cheap",
         "DS-BROOK-LW",
-        16,
     ),
     _sku(
         "VEL-BI-BED-09",
@@ -1065,7 +1033,6 @@ BI_SKUS: list[SkuSpec] = [
         "roche",
         "normal",
         "RB-WATER-UPH",
-        60,
     ),
     _sku(
         "VEL-BI-BED-10",
@@ -1078,7 +1045,6 @@ BI_SKUS: list[SkuSpec] = [
         "weylandts",
         "dead",
         "WY-MENLYN-RT",
-        35,
     ),
     _sku(
         "VEL-BI-BED-11",
@@ -1091,7 +1057,6 @@ BI_SKUS: list[SkuSpec] = [
         "cassina",
         "steep",
         "CA-HYDE-LTH",
-        90,
     ),
     _sku(
         "VEL-BI-BED-12",
@@ -1104,7 +1069,6 @@ BI_SKUS: list[SkuSpec] = [
         "natuzzi",
         "fast",
         "NA-PARK-Q",
-        45,
     ),
     # Outdoor
     _sku(
@@ -1118,7 +1082,6 @@ BI_SKUS: list[SkuSpec] = [
         "patio",
         "fast",
         "PL-CLIFTON-SF",
-        40,
     ),
     _sku(
         "VEL-BI-OUT-02",
@@ -1131,7 +1094,6 @@ BI_SKUS: list[SkuSpec] = [
         "patio",
         "fast",
         "PL-HERM-DIN",
-        40,
     ),
     _sku(
         "VEL-BI-OUT-03",
@@ -1144,7 +1106,6 @@ BI_SKUS: list[SkuSpec] = [
         "patio",
         "normal",
         "PL-PLETT-LG",
-        35,
     ),
     _sku(
         "VEL-BI-OUT-04",
@@ -1157,7 +1118,6 @@ BI_SKUS: list[SkuSpec] = [
         "patio",
         "normal",
         "PL-CAMPS-DB",
-        35,
     ),
     _sku(
         "VEL-BI-OUT-05",
@@ -1170,7 +1130,6 @@ BI_SKUS: list[SkuSpec] = [
         "patio",
         "fast",
         "PL-KNYSNA-PR",
-        25,
     ),
     _sku(
         "VEL-BI-OUT-06",
@@ -1183,7 +1142,6 @@ BI_SKUS: list[SkuSpec] = [
         "patio",
         "fast",
         "PL-UMHL-SL",
-        25,
     ),
     _sku(
         "VEL-BI-OUT-07",
@@ -1196,7 +1154,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "dead",
         "DS-HART-LS",
-        30,
     ),
     _sku(
         "VEL-BI-OUT-08",
@@ -1209,7 +1166,6 @@ BI_SKUS: list[SkuSpec] = [
         "weylandts",
         "dead",
         "WY-MAGAL-BAR",
-        30,
     ),
     _sku(
         "VEL-BI-OUT-09",
@@ -1222,7 +1178,6 @@ BI_SKUS: list[SkuSpec] = [
         "patio",
         "normal",
         "PL-BALL-RP",
-        40,
     ),
     _sku(
         "VEL-BI-OUT-10",
@@ -1235,7 +1190,6 @@ BI_SKUS: list[SkuSpec] = [
         "patio",
         "normal",
         "PL-IRENE-DN",
-        30,
     ),
     _sku(
         "VEL-BI-OUT-11",
@@ -1248,7 +1202,6 @@ BI_SKUS: list[SkuSpec] = [
         "linea",
         "steep",
         "LP-BRYAN-FIRE",
-        70,
     ),
     _sku(
         "VEL-BI-OUT-12",
@@ -1261,7 +1214,6 @@ BI_SKUS: list[SkuSpec] = [
         "patio",
         "cheap",
         "PL-FOUR-PAR",
-        20,
     ),
     # Coffee / side tables
     _sku(
@@ -1275,7 +1227,6 @@ BI_SKUS: list[SkuSpec] = [
         "linea",
         "fast",
         "LP-CARR-NEST",
-        40,
     ),
     _sku(
         "VEL-BI-CTB-02",
@@ -1288,7 +1239,6 @@ BI_SKUS: list[SkuSpec] = [
         "linea",
         "normal",
         "LP-TRAV-CF",
-        50,
     ),
     _sku(
         "VEL-BI-CTB-03",
@@ -1301,7 +1251,6 @@ BI_SKUS: list[SkuSpec] = [
         "ethnicraft",
         "fast",
         "ET-OAK-DRM",
-        25,
     ),
     _sku(
         "VEL-BI-CTB-04",
@@ -1314,7 +1263,6 @@ BI_SKUS: list[SkuSpec] = [
         "ethnicraft",
         "fast",
         "ET-WAL-SIDE",
-        25,
     ),
     _sku(
         "VEL-BI-CTB-05",
@@ -1327,7 +1275,6 @@ BI_SKUS: list[SkuSpec] = [
         "kramlight",
         "fast",
         "KL-BRASS-DR",
-        20,
     ),
     _sku(
         "VEL-BI-CTB-06",
@@ -1340,7 +1287,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "normal",
         "DS-CONC-BLK",
-        22,
     ),
     _sku(
         "VEL-BI-CTB-07",
@@ -1353,7 +1299,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "dead",
         "DS-GLASS-WF",
-        35,
     ),
     _sku(
         "VEL-BI-CTB-08",
@@ -1366,7 +1311,6 @@ BI_SKUS: list[SkuSpec] = [
         "weylandts",
         "cheap",
         "WY-RATT-SIDE",
-        14,
     ),
     _sku(
         "VEL-BI-CTB-09",
@@ -1379,7 +1323,6 @@ BI_SKUS: list[SkuSpec] = [
         "linea",
         "overstock",
         "LP-PIETRA-OV",
-        60,
     ),
     _sku(
         "VEL-BI-CTB-10",
@@ -1392,7 +1335,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "fast",
         "DS-PARK-NEST",
-        18,
     ),
     _sku(
         "VEL-BI-CTB-11",
@@ -1405,7 +1347,6 @@ BI_SKUS: list[SkuSpec] = [
         "linea",
         "normal",
         "LP-SAND-CON",
-        55,
     ),
     _sku(
         "VEL-BI-CTB-12",
@@ -1418,7 +1359,6 @@ BI_SKUS: list[SkuSpec] = [
         "weylandts",
         "normal",
         "WY-LIND-LE",
-        30,
     ),
     # Lighting
     _sku(
@@ -1432,7 +1372,6 @@ BI_SKUS: list[SkuSpec] = [
         "kramlight",
         "fast",
         "KL-ARCO-FL",
-        25,
     ),
     _sku(
         "VEL-BI-LMP-02",
@@ -1445,7 +1384,6 @@ BI_SKUS: list[SkuSpec] = [
         "kramlight",
         "fast",
         "KL-FONT-TB",
-        20,
     ),
     _sku(
         "VEL-BI-LMP-03",
@@ -1458,7 +1396,6 @@ BI_SKUS: list[SkuSpec] = [
         "kramlight",
         "normal",
         "KL-CAST-PD",
-        30,
     ),
     _sku(
         "VEL-BI-LMP-04",
@@ -1471,7 +1408,6 @@ BI_SKUS: list[SkuSpec] = [
         "kramlight",
         "fast",
         "KL-KRAM-TRI",
-        14,
     ),
     _sku(
         "VEL-BI-LMP-05",
@@ -1484,7 +1420,6 @@ BI_SKUS: list[SkuSpec] = [
         "linea",
         "steep",
         "LP-MURANO-CL",
-        70,
     ),
     _sku(
         "VEL-BI-LMP-06",
@@ -1497,7 +1432,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "cheap",
         "DS-PAPER-TRI",
-        10,
     ),
     _sku(
         "VEL-BI-LMP-07",
@@ -1510,7 +1444,6 @@ BI_SKUS: list[SkuSpec] = [
         "kramlight",
         "fast",
         "KL-BRASS-PIC",
-        14,
     ),
     _sku(
         "VEL-BI-LMP-08",
@@ -1523,7 +1456,6 @@ BI_SKUS: list[SkuSpec] = [
         "kramlight",
         "normal",
         "KL-ALA-SC",
-        25,
     ),
     _sku(
         "VEL-BI-LMP-09",
@@ -1536,7 +1468,6 @@ BI_SKUS: list[SkuSpec] = [
         "weylandts",
         "fast",
         "WY-OVER-RAT",
-        18,
     ),
     _sku(
         "VEL-BI-LMP-10",
@@ -1549,7 +1480,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "dead",
         "DS-CHROME-FL",
-        20,
     ),
     _sku(
         "VEL-BI-LMP-11",
@@ -1562,7 +1492,6 @@ BI_SKUS: list[SkuSpec] = [
         "kramlight",
         "fast",
         "KL-PARK-CER",
-        16,
     ),
     _sku(
         "VEL-BI-LMP-12",
@@ -1575,7 +1504,6 @@ BI_SKUS: list[SkuSpec] = [
         "linea",
         "overstock",
         "LP-SAND-CH12",
-        80,
     ),
     # Accessories
     _sku(
@@ -1589,7 +1517,6 @@ BI_SKUS: list[SkuSpec] = [
         "weylandts",
         "fast",
         "WY-KILIM-FC",
-        10,
     ),
     _sku(
         "VEL-BI-ACC-02",
@@ -1602,7 +1529,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "fast",
         "DS-MOHAIR-SD",
-        10,
     ),
     _sku(
         "VEL-BI-ACC-03",
@@ -1615,7 +1541,6 @@ BI_SKUS: list[SkuSpec] = [
         "linea",
         "fast",
         "LP-MURANO-VS",
-        25,
     ),
     _sku(
         "VEL-BI-ACC-04",
@@ -1628,7 +1553,6 @@ BI_SKUS: list[SkuSpec] = [
         "linea",
         "fast",
         "LP-TRAV-BWL",
-        20,
     ),
     _sku(
         "VEL-BI-ACC-05",
@@ -1641,7 +1565,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "fast",
         "DS-CER-SET",
-        12,
     ),
     _sku(
         "VEL-BI-ACC-06",
@@ -1654,7 +1577,6 @@ BI_SKUS: list[SkuSpec] = [
         "ethnicraft",
         "fast",
         "ET-WAL-TRAY",
-        14,
     ),
     _sku(
         "VEL-BI-ACC-07",
@@ -1667,7 +1589,6 @@ BI_SKUS: list[SkuSpec] = [
         "natuzzi",
         "normal",
         "NA-LTH-CUBE",
-        30,
     ),
     _sku(
         "VEL-BI-ACC-08",
@@ -1680,7 +1601,6 @@ BI_SKUS: list[SkuSpec] = [
         "kramlight",
         "normal",
         "KL-SUN-120",
-        25,
     ),
     _sku(
         "VEL-BI-ACC-09",
@@ -1693,7 +1613,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "dead",
         "DS-NEON-WD",
-        20,
     ),
     _sku(
         "VEL-BI-ACC-10",
@@ -1706,7 +1625,6 @@ BI_SKUS: list[SkuSpec] = [
         "weylandts",
         "fast",
         "WY-ALPACA-CH",
-        12,
     ),
     _sku(
         "VEL-BI-ACC-11",
@@ -1719,7 +1637,6 @@ BI_SKUS: list[SkuSpec] = [
         "linea",
         "fast",
         "LP-MARB-BK",
-        18,
     ),
     _sku(
         "VEL-BI-ACC-12",
@@ -1732,7 +1649,6 @@ BI_SKUS: list[SkuSpec] = [
         "weylandts",
         "dead",
         "WY-WOVEN-WH",
-        20,
     ),
     # Storage
     _sku(
@@ -1746,7 +1662,6 @@ BI_SKUS: list[SkuSpec] = [
         "poliform",
         "normal",
         "PF-VERONA-SB",
-        70,
     ),
     _sku(
         "VEL-BI-STO-02",
@@ -1759,7 +1674,6 @@ BI_SKUS: list[SkuSpec] = [
         "cassina",
         "normal",
         "CA-BERG-DR",
-        65,
     ),
     _sku(
         "VEL-BI-STO-03",
@@ -1772,7 +1686,6 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "fast",
         "DS-KRAM-BK",
-        21,
     ),
     _sku(
         "VEL-BI-STO-04",
@@ -1785,7 +1698,6 @@ BI_SKUS: list[SkuSpec] = [
         "ethnicraft",
         "fast",
         "ET-TV-180",
-        30,
     ),
     _sku(
         "VEL-BI-STO-05",
@@ -1798,7 +1710,6 @@ BI_SKUS: list[SkuSpec] = [
         "weylandts",
         "normal",
         "WY-PARK-TB",
-        25,
     ),
     _sku(
         "VEL-BI-STO-06",
@@ -1811,34 +1722,12 @@ BI_SKUS: list[SkuSpec] = [
         "dstore",
         "dead",
         "DS-GLOSS-CAB",
-        30,
     ),
 ]
 
 
-EUR_SUPPLIER_KEYS = frozenset(
-    {"poliform", "bbitalia", "cassina", "flexform", "natuzzi", "roche", "linea"}
-)
-LOCAL_SUPPLIER_KEYS = frozenset({"ethnicraft", "kramlight", "patio", "weylandts", "dstore"})
-
-
 def sku_barcode(index: int) -> str:
     return f"600124{index:07d}"
-
-
-def lead_days_for(supplier_key: str, category: str) -> int:
-    """Canonical lead time: Italy/EU 6–14 weeks, local SA freight 2–5 weeks."""
-    if supplier_key in EUR_SUPPLIER_KEYS:
-        if category in ("Seating", "Bedroom"):
-            return 90
-        if category in ("Dining", "Tables", "Storage"):
-            return 75
-        return 49
-    if category == "Decor":
-        return 14
-    if category == "Outdoor":
-        return 28
-    return 21
 
 
 def qty_for_role(role: str) -> tuple[int, int, int]:
@@ -1901,7 +1790,3 @@ def po_waves(role: str) -> list[tuple[int, int]]:
     if role == "cheap":
         return [(po_qty, 140)]
     return [(po_qty, 170)]
-
-
-for _spec in BI_SKUS:
-    _spec["lead_days"] = lead_days_for(_spec["supplier_key"], _spec["category"])
