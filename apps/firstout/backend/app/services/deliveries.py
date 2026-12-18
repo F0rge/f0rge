@@ -8,6 +8,7 @@ from typing import Optional, Union
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.found import found
 from app.shop_dates import shop_today
 from app.crud.delivery import DeliveryCRUD
 from app.crud.layby import LaybyCRUD
@@ -43,7 +44,7 @@ from app.schemas.page import Page, PageParams
 from app.services.pick_staging import staging_coverage
 from app.services.storefront_fulfillment import StorefrontFulfillmentService
 from app.services.settlement import assert_invoice_fulfillable
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -116,9 +117,7 @@ class DeliveriesService:
         user_id: uuid.UUID,
         lines_override: Optional[list[DeliveryLine]] = None,
     ) -> Delivery:
-        location = await self.location_crud.get_by_id(data.location_id)
-        if location is None:
-            raise NotFoundError("Location not found")
+        location = found(await self.location_crud.get_by_id(data.location_id), "Location not found")
         if location.is_archived:
             raise ConflictError("Cannot deliver from archived location")
 
@@ -139,21 +138,22 @@ class DeliveriesService:
     async def _lock_source(self, data: Union[Delivery, DeliveryCreate]) -> DeliverySource:
         if data.invoice_id is not None:
             await self.crud.lock_invoice_origins(data.invoice_id)
-            invoice = await self.invoice_crud.get_by_id(data.invoice_id, for_update=True)
-            if invoice is None:
-                raise NotFoundError("Invoice not found")
-            return invoice
+            return found(
+                await self.invoice_crud.get_by_id(data.invoice_id, for_update=True),
+                "Invoice not found",
+            )
 
         source: Optional[Union[Layby, SalesOrder]]
         if data.layby_id is not None:
-            source = await self.layby_crud.get_by_id(data.layby_id, for_update=True)
-            if source is None:
-                raise NotFoundError("Layby not found")
+            source = found(
+                await self.layby_crud.get_by_id(data.layby_id, for_update=True), "Layby not found"
+            )
         else:
             assert data.sales_order_id is not None
-            source = await self.sales_order_crud.get_by_id(data.sales_order_id, for_update=True)
-            if source is None:
-                raise NotFoundError("Sales order not found")
+            source = found(
+                await self.sales_order_crud.get_by_id(data.sales_order_id, for_update=True),
+                "Sales order not found",
+            )
         if source.invoice_id is not None:
             await self.db.execute(
                 select(TaxInvoice.id).where(TaxInvoice.id == source.invoice_id).with_for_update()
@@ -598,10 +598,9 @@ class DeliveriesService:
         return line.description
 
     async def _get_or_404(self, delivery_id: uuid.UUID, *, for_update: bool = False) -> Delivery:
-        delivery = await self.crud.get_by_id(delivery_id, for_update=for_update)
-        if delivery is None:
-            raise NotFoundError("Delivery not found")
-        return delivery
+        return found(
+            await self.crud.get_by_id(delivery_id, for_update=for_update), "Delivery not found"
+        )
 
     def _source_fields(
         self, delivery: Delivery

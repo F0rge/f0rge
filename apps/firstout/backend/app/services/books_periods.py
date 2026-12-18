@@ -24,7 +24,8 @@ from app.schemas.books_period import (
     BooksPeriodReopen,
     BooksPeriodResponse,
 )
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from app.services.found import found
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 from f0rge_db.organisation import tenant_id_ctx
 
@@ -210,10 +211,9 @@ class BooksPeriodService:
         return self._to_response(period)
 
     async def _get_or_404(self, period_id: uuid.UUID, *, for_update: bool = False) -> BooksPeriod:
-        period = await self.crud.get_by_id(period_id, for_update=for_update)
-        if period is None:
-            raise NotFoundError("Books period not found")
-        return period
+        return found(
+            await self.crud.get_by_id(period_id, for_update=for_update), "Books period not found"
+        )
 
     @staticmethod
     def _validate_range(period_from: datetime.date, period_to: datetime.date) -> None:

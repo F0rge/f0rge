@@ -12,7 +12,8 @@ from app.crud.location_bin import LocationBinCRUD
 from app.models.location import Location, LocationType
 from app.models.location_bin import new_floor_bin
 from app.schemas.location import LocationCreate, LocationUpdate
-from f0rge_core.exceptions import ConflictError, NotFoundError
+from app.services.found import found
+from f0rge_core.exceptions import ConflictError
 from f0rge_db.crud import unit_of_work
 
 
@@ -42,9 +43,7 @@ class LocationService:
         return reloaded
 
     async def update(self, location_id: uuid.UUID, data: LocationUpdate) -> Location:
-        location = await self.crud.get_by_id(location_id)
-        if location is None:
-            raise NotFoundError("Location not found")
+        location = found(await self.crud.get_by_id(location_id), "Location not found")
 
         if data.name is not None:
             await self._ensure_unique_active_name(data.name, exclude_id=location.id)

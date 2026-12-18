@@ -13,6 +13,7 @@ from fastapi.responses import Response
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.found import found
 from app.shop_dates import shop_today
 from app.crud.location import LocationCRUD
 from app.crud.proforma import ProformaCRUD
@@ -66,7 +67,7 @@ from app.services.suppliers import SupplierService, require_proforma_currency
 from app.permissions import USERS_MANAGE
 from app.services.permissions import PermissionService
 from app.services.sku_archive import SkuArchiveService
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -139,9 +140,7 @@ class PurchaseOrderService:
         return response
 
     async def create(self, data: PurchaseOrderCreate, user_id: uuid.UUID) -> PurchaseOrderResponse:
-        user = await self.user_crud.get_by_id(user_id)
-        if user is None:
-            raise NotFoundError("User not found")
+        user = found(await self.user_crud.get_by_id(user_id), "User not found")
         # A missing settings row is committed by get_or_create. Initialize it
         # before taking proforma/catalogue locks, and reuse it below.
         team_settings = await TeamSettingsCRUD(self.db).get_or_create_for_team(
@@ -150,9 +149,10 @@ class PurchaseOrderService:
         supplier = await require_active_supplier(self.db, data.supplier_id)
 
         if data.proforma_id is not None:
-            proforma = await self.proforma_crud.get_by_id(data.proforma_id, for_update=True)
-            if proforma is None:
-                raise NotFoundError("Proforma not found")
+            proforma = found(
+                await self.proforma_crud.get_by_id(data.proforma_id, for_update=True),
+                "Proforma not found",
+            )
             if proforma.is_archived:
                 raise ValidationError(
                     "Restore the proforma before using it on a new purchase order"
@@ -219,9 +219,7 @@ class PurchaseOrderService:
                 if item.id is None:
                     await self.crud.add_and_flush(_po_line_from_write(po.id, item, supplier_code))
                     continue
-                row = existing.get(item.id)
-                if row is None:
-                    raise NotFoundError("Purchase order line not found")
+                row = found(existing.get(item.id), "Purchase order line not found")
                 _apply_line_write(row, item, supplier_code)
                 seen.add(item.id)
             for line_id, row in existing.items():
@@ -240,9 +238,10 @@ class PurchaseOrderService:
         assert_operational_document(po)
         if po.status != PurchaseOrderStatus.PENDING_APPROVAL:
             raise ConflictError("Only a purchase order waiting for approval can be edited.")
-        line = next((row for row in po.lines if row.id == line_id), None)
-        if line is None:
-            raise NotFoundError("Purchase order line not found")
+        line = found(
+            next((row for row in po.lines if row.id == line_id), None),
+            "Purchase order line not found",
+        )
         if line.sku_id is not None:
             raise ConflictError("This line already has a SKU.")
         supplier_code = _blank_to_none(line.supplier_code)
@@ -260,17 +259,16 @@ class PurchaseOrderService:
         # SKU creation committed independently. Reacquire and refresh before
         # assigning it: it may have been archived during that commit boundary.
         await SkuArchiveService(self.db).lock_skus([created.id])
-        created_sku = await self.sku_crud.get_by_id(created.id)
-        if created_sku is None:
-            raise NotFoundError("SKU not found")
+        created_sku = found(await self.sku_crud.get_by_id(created.id), "SKU not found")
         if created_sku.is_archived:
             raise ValidationError(
                 f"Restore SKU {created_sku.our_ref} before assigning it to a purchase order"
             )
         po = await self._reload(po_id)
-        current = next((row for row in po.lines if row.id == line_id), None)
-        if current is None:
-            raise NotFoundError("Purchase order line not found")
+        current = found(
+            next((row for row in po.lines if row.id == line_id), None),
+            "Purchase order line not found",
+        )
         price = SkuSupplierPrice(
             sku_id=created.id,
             supplier_id=po.supplier_id,
@@ -541,9 +539,7 @@ class PurchaseOrderService:
         if po.status != PurchaseOrderStatus.LANDED:
             raise ConflictError("Landed cost is required before receive")
 
-        location = await self.location_crud.get_by_id(data.location_id)
-        if location is None:
-            raise NotFoundError("Location not found")
+        location = found(await self.location_crud.get_by_id(data.location_id), "Location not found")
         if location.is_archived:
             raise ConflictError("Cannot receive into archived location")
 
@@ -632,9 +628,7 @@ class PurchaseOrderService:
             if line.sku_id is None and not (line.description or "").strip():
                 raise ValidationError("A line without a SKU needs a description.")
             if line.sku_id is not None:
-                sku = await self.sku_crud.get_by_id(line.sku_id)
-                if sku is None:
-                    raise NotFoundError("SKU not found")
+                sku = found(await self.sku_crud.get_by_id(line.sku_id), "SKU not found")
                 if sku.is_archived:
                     prior = previous.get(getattr(line, "id", None))
                     if prior is None or prior.sku_id != sku.id or line.qty > prior.qty:
@@ -658,10 +652,9 @@ class PurchaseOrderService:
         return await self._get_po_or_404(po_id)
 
     async def _get_po_or_404(self, po_id: uuid.UUID, *, for_update: bool = False) -> PurchaseOrder:
-        po = await self.crud.get_by_id(po_id, for_update=for_update)
-        if po is None:
-            raise NotFoundError("Purchase order not found")
-        return po
+        return found(
+            await self.crud.get_by_id(po_id, for_update=for_update), "Purchase order not found"
+        )
 
     async def _factory_total_zar(
         self,
@@ -696,9 +689,7 @@ class PurchaseOrderService:
         return PurchaseOrderStatus.PENDING_APPROVAL
 
     async def _assert_po_cap(self, user_id: uuid.UUID, total_zar: Optional[Decimal]) -> None:
-        user = await self.user_crud.get_by_id(user_id)
-        if user is None:
-            raise NotFoundError("User not found")
+        user = found(await self.user_crud.get_by_id(user_id), "User not found")
         team_settings = await TeamSettingsCRUD(self.db).get_or_create_for_team(
             (tenant_id_ctx.get() or user.team_id)
         )

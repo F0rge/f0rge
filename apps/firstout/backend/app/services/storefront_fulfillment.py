@@ -12,7 +12,8 @@ from app.models.delivery import DeliveryStatus
 from app.models.ops_commerce_fulfillment_event import OpsCommerceFulfillmentEvent
 from app.models.ops_commerce_order import OpsCommerceOrder
 from app.schemas.ops_commerce_order import FulfillmentStatus, FulfillmentType
-from f0rge_core.exceptions import ConflictError, NotFoundError
+from app.services.found import found
+from f0rge_core.exceptions import ConflictError
 from f0rge_db.crud import unit_of_work
 
 CollectionStatus = Literal["ready_for_collection", "collected"]
@@ -31,9 +32,10 @@ class StorefrontFulfillmentService:
         status: CollectionStatus,
     ) -> OpsCommerceOrder:
         async with unit_of_work(self.db):
-            handoff = await self.orders.get_by_id(handoff_id, for_update=True)
-            if handoff is None:
-                raise NotFoundError("Storefront order not found")
+            handoff = found(
+                await self.orders.get_by_id(handoff_id, for_update=True),
+                "Storefront order not found",
+            )
             if self._fulfillment_type(handoff) != "collection":
                 raise ConflictError("This Storefront order is not for collection")
             if handoff.status != "imported":

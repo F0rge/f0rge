@@ -18,9 +18,10 @@ from app.models.sku_supplier_price import SkuSupplierPrice
 from app.models.supplier import Supplier
 from app.permissions import STOCK_COST_VIEW
 from app.schemas.sku_overview import SkuSupplierPriceResponse, SkuSupplierPricesReplace
+from app.services.found import found
 from app.services.permissions import PermissionService
 from app.services.skus import field_errors
-from f0rge_core.exceptions import ConflictError, NotFoundError
+from f0rge_core.exceptions import ConflictError
 from f0rge_db.crud import unit_of_work
 from f0rge_db.organisation import tenant_id_ctx
 
@@ -140,10 +141,7 @@ class SkuSupplierPriceService:
         return await self.rows_for(sku, sees_cost=sees_cost)
 
     async def _sku(self, sku_id: uuid.UUID) -> Sku:
-        sku = await self.sku_crud.get_by_id(sku_id)
-        if sku is None:
-            raise NotFoundError("SKU not found")
-        return sku
+        return found(await self.sku_crud.get_by_id(sku_id), "SKU not found")
 
     async def _sees_cost(self, user_id: Optional[uuid.UUID]) -> bool:
         if user_id is None:

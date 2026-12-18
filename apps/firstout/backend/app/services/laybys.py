@@ -7,6 +7,7 @@ from typing import Optional
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.found import found
 from app.shop_dates import shop_today
 from app.crud.customer import CustomerCRUD
 from app.services.party_archive import require_active_customer
@@ -53,7 +54,7 @@ from app.services.sale_line_pricing import (
     SaleLineRequest,
     line_amounts,
 )
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -122,9 +123,7 @@ class LaybysService:
     async def create(self, data: LaybyCreate, user_id: uuid.UUID) -> LaybyResponse:
         customer = await require_active_customer(self.db, data.customer_id)
 
-        location = await self.location_crud.get_by_id(data.location_id)
-        if location is None:
-            raise NotFoundError("Location not found")
+        location = found(await self.location_crud.get_by_id(data.location_id), "Location not found")
         if location.is_archived:
             raise ConflictError("Cannot create layby at archived location")
 
@@ -411,9 +410,7 @@ class LaybysService:
     ) -> SalePricePreview:
         requests = []
         for line in lines:
-            sku = await self.sku_crud.get_by_id(line.sku_id)
-            if sku is None:
-                raise NotFoundError("SKU not found")
+            sku = found(await self.sku_crud.get_by_id(line.sku_id), "SKU not found")
             assert_sku_sellable(sku)
             # Layby lines carry no discount or price override.
             requests.append(SaleLineRequest(sku=sku, qty=line.qty))
@@ -454,10 +451,7 @@ class LaybysService:
         )
 
     async def _get_or_404(self, layby_id: uuid.UUID, *, for_update: bool = False) -> Layby:
-        layby = await self.crud.get_by_id(layby_id, for_update=for_update)
-        if layby is None:
-            raise NotFoundError("Layby not found")
-        return layby
+        return found(await self.crud.get_by_id(layby_id, for_update=for_update), "Layby not found")
 
     async def _require_active(self, layby_id: uuid.UUID) -> Layby:
         layby = await self._get_or_404(layby_id, for_update=True)

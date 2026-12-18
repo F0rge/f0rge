@@ -9,6 +9,7 @@ from fastapi.responses import Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.found import found
 from app.shop_dates import shop_today
 from app.crud.books_period import BooksPeriodCRUD
 from app.crud.vat201_period import Vat201PeriodCRUD
@@ -33,7 +34,7 @@ from app.services.vat201_control import visible_pending_purchases, visible_works
 from app.services.vat201_export import build_vat201_csv, build_vat201_pdf
 from app.services.vat201_fields import AS_FILED, legacy_fields
 from app.services.vat201_sales import pending_sales
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -199,10 +200,7 @@ class Vat201PeriodService:
             raise ConflictError("Books period overlaps an existing period") from exc
 
     async def _get_or_404(self, period_id: uuid.UUID) -> Vat201Period:
-        period = await self.crud.get_by_id(period_id)
-        if period is None:
-            raise NotFoundError("VAT201 period not found")
-        return period
+        return found(await self.crud.get_by_id(period_id), "VAT201 period not found")
 
     async def _draft_for(self, period: Vat201Period) -> Vat201Draft:
         if period.status == Vat201PeriodStatus.LOCKED:

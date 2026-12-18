@@ -20,6 +20,7 @@ from app.permissions import SLUG_OWNER, role_slug
 from app.schemas.user import ProfileUpdate, UserCreate, UserUpdate, UserResponse
 from app.schemas.team import TeamBrief
 from app.services.auth import hash_password
+from app.services.found import found
 from app.services.permissions import PermissionService
 from app.services.staff_identity import staff_identity_ctx
 from app.services.user_default_location import (
@@ -214,9 +215,7 @@ class ProfileService:
         data: ProfileUpdate,
         response: Response,
     ) -> User:
-        user = await self.crud.get_by_id(user_id)
-        if user is None:
-            raise NotFoundError("User not found")
+        user = found(await self.crud.get_by_id(user_id), "User not found")
 
         if data.display_name is not None:
             user.display_name = data.display_name

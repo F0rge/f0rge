@@ -11,6 +11,7 @@ from app.crud.location import LocationCRUD
 from app.crud.location_bin import LocationBinCRUD
 from app.models.location_bin import LocationBin, grid_bin_code, new_floor_bin
 from app.schemas.location_bin import BinCreate, BinGridCreate, BinUpdate, LocationBinResponse
+from app.services.found import found
 from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
 
@@ -176,10 +177,7 @@ class LocationBinService:
         return bin_row
 
     async def _get_location_or_404(self, location_id: uuid.UUID):
-        location = await self.location_crud.get_by_id(location_id)
-        if location is None:
-            raise NotFoundError("Location not found")
-        return location
+        return found(await self.location_crud.get_by_id(location_id), "Location not found")
 
     async def _get_bin_or_404(self, location_id: uuid.UUID, bin_id: uuid.UUID) -> LocationBin:
         bin_row = await self.crud.get_by_id(bin_id)

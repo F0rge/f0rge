@@ -7,6 +7,7 @@ from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.found import found
 from app.shop_dates import shop_today
 from app.crud.account import AccountCRUD
 from app.crud.category_account_map import CategoryAccountMapCRUD
@@ -15,7 +16,7 @@ from app.models.category_account_map import CategoryAccountMap
 from app.models.journal import JournalDocumentType, JournalEntry, JournalLine, JournalStatus
 from app.services.accounts import require_postable_account
 from app.services.books_periods import assert_date_postable
-from f0rge_core.exceptions import NotFoundError, ValidationError
+from f0rge_core.exceptions import ValidationError
 from f0rge_db.crud import unit_of_work
 
 # Seeded chart-of-accounts codes (S6).
@@ -247,9 +248,7 @@ class LedgerPostingService:
         codes = {code for code, _, _ in lines}
         accounts = await self.account_crud.lock_posting_accounts_by_code(codes)
         for code, _, _ in lines:
-            account = accounts.get(code)
-            if account is None:
-                raise NotFoundError(f"Account {code} not found")
+            account = found(accounts.get(code), f"Account {code} not found")
             require_postable_account(account)
 
         entry = JournalEntry(

@@ -16,9 +16,10 @@ from app.models.stock_reservation import HOLDER_BASKET
 from app.models.till_basket import TillBasket as TillBasketRow
 from app.schemas.held_sale import TillBasket, TillBasketUpdate
 from app.schemas.till_reservation import BlockingReservation, TillReservation
+from app.services.found import found
 from app.services.held_sale import HeldSaleService, clock as _clock, kept_quantities
 from app.services.stock_availability import StockAvailability, StockUnavailable
-from f0rge_core.exceptions import NotFoundError, ValidationError
+from f0rge_core.exceptions import ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -77,10 +78,9 @@ class TillBasketService:
     async def get_owned(
         self, basket_id: uuid.UUID, user_id: uuid.UUID, *, lock: bool = False
     ) -> TillBasketRow:
-        row = await self.crud.owned(user_id, basket_id=basket_id, lock=lock)
-        if row is None:
-            raise NotFoundError("Basket not found")
-        return row
+        return found(
+            await self.crud.owned(user_id, basket_id=basket_id, lock=lock), "Basket not found"
+        )
 
     async def lock_live(
         self,

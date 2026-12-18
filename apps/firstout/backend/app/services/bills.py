@@ -12,6 +12,7 @@ from sqlalchemy import func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.services.found import found
 from app.shop_dates import shop_today
 from app.crud.account import AccountCRUD
 from app.crud.bill import BillCRUD
@@ -557,9 +558,7 @@ class BillService:
     async def _load(
         self, bill_id: uuid.UUID, *, operational: bool = False, for_update: bool = False
     ) -> Bill:
-        bill = await self.crud.get_by_id(bill_id, for_update=for_update)
-        if bill is None:
-            raise NotFoundError("Bill not found")
+        bill = found(await self.crud.get_by_id(bill_id, for_update=for_update), "Bill not found")
         if operational:
             assert_operational_document(bill)
             if bill.archived_at is not None:

@@ -7,6 +7,7 @@ from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.found import found
 from app.shop_dates import shop_today
 from app.crud.customer import CustomerCRUD
 from app.services.party_archive import require_active_customer
@@ -22,7 +23,7 @@ from app.schemas.repeating_invoice import (
     RepeatingInvoiceUpdate,
 )
 from app.services.invoices import InvoiceService
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -174,10 +175,10 @@ class RepeatingInvoiceService:
     async def _get_or_404(
         self, schedule_id: uuid.UUID, *, for_update: bool = False
     ) -> RepeatingInvoice:
-        schedule = await self.crud.get_by_id(schedule_id, for_update=for_update)
-        if schedule is None:
-            raise NotFoundError("Repeating invoice not found")
-        return schedule
+        return found(
+            await self.crud.get_by_id(schedule_id, for_update=for_update),
+            "Repeating invoice not found",
+        )
 
     @classmethod
     def _to_response(cls, schedule: RepeatingInvoice) -> RepeatingInvoiceResponse:

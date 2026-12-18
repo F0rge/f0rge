@@ -11,8 +11,9 @@ from app.crud.sku import SkuCRUD
 from app.crud.sku_bom_line import SkuBomLineCRUD
 from app.models.sku_bom_line import SkuBomLine
 from app.schemas.sku_bom import SkuBomLineResponse, SkuBomReplace
+from app.services.found import found
 from app.services.sku_archive import SkuArchiveService
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -49,9 +50,7 @@ class SkuBomService:
     ) -> list[SkuBomLineResponse]:
         archive = SkuArchiveService(self.db)
         await archive.lock_skus([parent_sku_id] + [line.component_sku_id for line in data.lines])
-        parent = await self.sku_crud.get_by_id(parent_sku_id)
-        if parent is None:
-            raise NotFoundError("SKU not found")
+        parent = found(await self.sku_crud.get_by_id(parent_sku_id), "SKU not found")
         if parent.is_archived:
             raise ConflictError("Restore the kit before editing its recipe")
         if parent.till_no_stock_required and data.lines:
@@ -77,9 +76,7 @@ class SkuBomService:
                 raise ValidationError("BOM cannot include the parent SKU as a component")
             if line.component_sku_id in seen:
                 raise ValidationError("Duplicate component SKU in BOM")
-            component = await self.sku_crud.get_by_id(line.component_sku_id)
-            if component is None:
-                raise NotFoundError("SKU not found")
+            component = found(await self.sku_crud.get_by_id(line.component_sku_id), "SKU not found")
             if component.is_archived:
                 raise ConflictError("Restore the component before adding it to a kit")
             if not removal_only and await self.crud.list_by_parent(component.id):
@@ -113,6 +110,4 @@ class SkuBomService:
         return [SkuBomLineResponse.model_validate(row) for row in created]
 
     async def _get_sku_or_404(self, sku_id: uuid.UUID) -> None:
-        sku = await self.sku_crud.get_by_id(sku_id)
-        if sku is None:
-            raise NotFoundError("SKU not found")
+        found(await self.sku_crud.get_by_id(sku_id), "SKU not found")

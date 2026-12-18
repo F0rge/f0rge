@@ -11,6 +11,7 @@ from sqlalchemy import String, and_, case, cast, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.services.found import found
 from app.shop_dates import shop_today
 from app.crud.customer import CustomerCRUD
 from app.crud.sku import SkuCRUD
@@ -57,7 +58,7 @@ from app.services.settlement import SettlementStatus, cents, is_fully_credited
 from app.services.sale_line_pricing import PricingAuthority, SaleLinePricing, SaleLineRequest
 from app.services.tax_invoice_issue import TaxInvoiceIssue
 from app.services.vat import CENT, ex_to_inc
-from f0rge_core.exceptions import NotFoundError, ValidationError
+from f0rge_core.exceptions import ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -148,9 +149,9 @@ class InvoiceService:
     ) -> InvoiceResponse:
         """Hide an invoice from the active list. It stays in the books, VAT and reports."""
         async with unit_of_work(self.db):
-            invoice = await self.crud.get_by_id(invoice_id, for_update=True)
-            if invoice is None:
-                raise NotFoundError("Invoice not found")
+            invoice = found(
+                await self.crud.get_by_id(invoice_id, for_update=True), "Invoice not found"
+            )
             assert_operational_document(invoice)
             if (invoice.archived_at is not None) == archived:
                 raise ValidationError(
@@ -168,9 +169,7 @@ class InvoiceService:
         invoice_id: uuid.UUID,
         viewer_user_id: Optional[uuid.UUID] = None,
     ) -> InvoiceResponse:
-        invoice = await self.crud.get_by_id(invoice_id)
-        if invoice is None:
-            raise NotFoundError("Invoice not found")
+        invoice = found(await self.crud.get_by_id(invoice_id), "Invoice not found")
         return await self._to_response(invoice, viewer_user_id)
 
     async def _staff_name(self, staff_id: Optional[uuid.UUID]) -> str:
@@ -181,9 +180,9 @@ class InvoiceService:
         self, invoice_id: uuid.UUID, data: InvoiceUpdate, user_id: uuid.UUID
     ) -> InvoiceResponse:
         async with unit_of_work(self.db):
-            invoice = await self.crud.get_by_id(invoice_id, for_update=True)
-            if invoice is None:
-                raise NotFoundError("Invoice not found")
+            invoice = found(
+                await self.crud.get_by_id(invoice_id, for_update=True), "Invoice not found"
+            )
             assert_operational_document(invoice)
             if "note_internal" in data.model_fields_set:
                 invoice.note_internal = data.note_internal
@@ -303,9 +302,7 @@ class InvoiceService:
         return invoice
 
     async def document_data(self, invoice_id: uuid.UUID) -> DocumentData:
-        invoice = await self.crud.get_by_id(invoice_id)
-        if invoice is None:
-            raise NotFoundError("Invoice not found")
+        invoice = found(await self.crud.get_by_id(invoice_id), "Invoice not found")
         assert_operational_document(invoice)
 
         lines = []
@@ -393,9 +390,7 @@ class InvoiceService:
         for line in lines:
             sku = None
             if line.sku_id is not None:
-                sku = await self.sku_crud.get_by_id(line.sku_id)
-                if sku is None:
-                    raise NotFoundError("SKU not found")
+                sku = found(await self.sku_crud.get_by_id(line.sku_id), "SKU not found")
                 assert_sku_sellable(sku)
             requests.append(
                 SaleLineRequest(

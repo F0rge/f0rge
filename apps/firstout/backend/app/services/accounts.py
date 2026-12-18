@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.crud.account import AccountCRUD
 from app.models.account import Account, AccountType, default_tax_treatment
 from app.schemas.account import AccountCreate, AccountOption, AccountResponse, AccountUpdate
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from app.services.found import found
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -43,9 +44,7 @@ class AccountService:
         return [AccountOption(**row._mapping) for row in await self.crud.list_options()]
 
     async def get(self, account_id: uuid.UUID) -> AccountResponse:
-        account = await self.crud.get_by_id(account_id)
-        if account is None:
-            raise NotFoundError("Account not found")
+        account = found(await self.crud.get_by_id(account_id), "Account not found")
         balances = await self.crud.get_balances(account_id)
         return self._to_response(account, balances.get(account.id, Decimal(0)))
 
@@ -77,9 +76,10 @@ class AccountService:
 
     async def update(self, account_id: uuid.UUID, data: AccountUpdate) -> AccountResponse:
         async with unit_of_work(self.db):
-            account = await self.crud.get_by_id(account_id, for_update=data.is_archived is not None)
-            if account is None:
-                raise NotFoundError("Account not found")
+            account = found(
+                await self.crud.get_by_id(account_id, for_update=data.is_archived is not None),
+                "Account not found",
+            )
 
             if data.is_archived:
                 balances = await self.crud.get_balances(account_id)

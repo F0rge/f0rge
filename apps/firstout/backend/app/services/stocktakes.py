@@ -20,6 +20,7 @@ from app.schemas.stocktake import (
     StocktakeLookupRequest,
     StocktakeResponse,
 )
+from app.services.found import found
 from app.services.stock_movements import StockMovementService
 from f0rge_core.exceptions import ConflictError, NotFoundError
 from f0rge_db.crud import unit_of_work
@@ -63,9 +64,7 @@ class StocktakeService:
 
     async def start(self, data: StocktakeCreate, user_id: uuid.UUID) -> StocktakeResponse:
         await self.assert_location_unlocked(data.location_id, starting=True)
-        location = await self.location_crud.get_by_id(data.location_id)
-        if location is None:
-            raise NotFoundError("Location not found")
+        location = found(await self.location_crud.get_by_id(data.location_id), "Location not found")
         if location.is_archived:
             raise ConflictError("Cannot stocktake archived location")
 
@@ -109,9 +108,9 @@ class StocktakeService:
         data: StocktakeLineCountUpdate,
     ) -> StocktakeLineResponse:
         stocktake = await self._require_in_progress(stocktake_id)
-        line = await self.line_crud.get_by_id(stocktake.id, line_id)
-        if line is None:
-            raise NotFoundError("Stocktake line not found")
+        line = found(
+            await self.line_crud.get_by_id(stocktake.id, line_id), "Stocktake line not found"
+        )
 
         async with unit_of_work(self.db):
             line.counted_qty = data.counted_qty
@@ -126,9 +125,10 @@ class StocktakeService:
         data: StocktakeLookupRequest,
     ) -> StocktakeLineResponse:
         await self._get_or_404(stocktake_id)
-        line = await self.line_crud.get_by_barcode(stocktake_id, data.barcode)
-        if line is None:
-            raise NotFoundError("Stocktake line not found")
+        line = found(
+            await self.line_crud.get_by_barcode(stocktake_id, data.barcode),
+            "Stocktake line not found",
+        )
         return self._line_response(line)
 
     async def complete(self, stocktake_id: uuid.UUID, user_id: uuid.UUID) -> StocktakeResponse:
@@ -159,10 +159,9 @@ class StocktakeService:
         return self._to_response(await self._get_or_404(stocktake.id))
 
     async def _get_or_404(self, stocktake_id: uuid.UUID, *, for_update: bool = False) -> Stocktake:
-        stocktake = await self.crud.get_by_id(stocktake_id, for_update=for_update)
-        if stocktake is None:
-            raise NotFoundError("Stocktake not found")
-        return stocktake
+        return found(
+            await self.crud.get_by_id(stocktake_id, for_update=for_update), "Stocktake not found"
+        )
 
     async def _require_in_progress(self, stocktake_id: uuid.UUID) -> Stocktake:
         stocktake = await self._get_or_404(stocktake_id, for_update=True)

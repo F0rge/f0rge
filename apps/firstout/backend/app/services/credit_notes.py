@@ -7,6 +7,7 @@ from typing import Optional
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.found import found
 from app.shop_dates import shop_today
 from app.crud.credit_note import CreditNoteCRUD
 from app.crud.sku import SkuCRUD
@@ -36,7 +37,7 @@ from app.services.pricing import (
 )
 from app.services.settings import SettingsService
 from app.services.settlement import cents
-from f0rge_core.exceptions import ConflictError, NotFoundError
+from f0rge_core.exceptions import ConflictError
 from f0rge_db.crud import unit_of_work
 
 
@@ -67,15 +68,13 @@ class CreditNoteService:
         return [self._to_response(row) for row in await self.crud.list_by_ids(credit_note_ids)]
 
     async def get(self, credit_note_id: uuid.UUID) -> CreditNoteResponse:
-        credit_note = await self.crud.get_by_id(credit_note_id)
-        if credit_note is None:
-            raise NotFoundError("Credit note not found")
+        credit_note = found(await self.crud.get_by_id(credit_note_id), "Credit note not found")
         return self._to_response(credit_note)
 
     async def create(self, data: CreditNoteCreate) -> CreditNoteResponse:
-        invoice = await self.invoice_crud.get_by_id(data.invoice_id, for_update=True)
-        if invoice is None:
-            raise NotFoundError("Invoice not found")
+        invoice = found(
+            await self.invoice_crud.get_by_id(data.invoice_id, for_update=True), "Invoice not found"
+        )
         from app.services.archive_documents import assert_operational_document
 
         assert_operational_document(invoice)
@@ -100,9 +99,7 @@ class CreditNoteService:
         return self._to_response(reloaded)
 
     async def document_data(self, credit_note_id: uuid.UUID) -> DocumentData:
-        credit_note = await self.crud.get_by_id(credit_note_id)
-        if credit_note is None:
-            raise NotFoundError("Credit note not found")
+        credit_note = found(await self.crud.get_by_id(credit_note_id), "Credit note not found")
         invoice = credit_note.invoice
         customer = invoice.customer
         lines = []
@@ -156,9 +153,7 @@ class CreditNoteService:
         return Response(content=pdf_bytes, media_type="application/pdf")
 
     async def _team_settings(self):
-        team = await TeamCRUD(self.db).get_first()
-        if team is None:
-            raise NotFoundError("Team not found")
+        team = found(await TeamCRUD(self.db).get_first(), "Team not found")
         return await TeamSettingsCRUD(self.db).get_or_create_for_team(team.id)
 
     async def create_for_return(

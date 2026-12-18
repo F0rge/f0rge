@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.services.found import found
 from app.shop_dates import shop_date, shop_today
 from app.crud.customer import CustomerCRUD
 from app.services.party_archive import assert_customer_active
@@ -339,10 +340,7 @@ class QuotesService:
         return await SalesOrdersService(self.db).create_from_quote(quote, data, user_id)
 
     async def _require_customer(self, customer_id: uuid.UUID):
-        customer = await self.customer_crud.get_by_id(customer_id)
-        if customer is None:
-            raise NotFoundError("Customer not found")
-        return customer
+        return found(await self.customer_crud.get_by_id(customer_id), "Customer not found")
 
     async def _build_line_models(
         self,
@@ -368,9 +366,7 @@ class QuotesService:
         skus = []
         requests = []
         for line in lines:
-            sku = await self.sku_crud.get_by_id(line.sku_id)
-            if sku is None:
-                raise NotFoundError("SKU not found")
+            sku = found(await self.sku_crud.get_by_id(line.sku_id), "SKU not found")
             prior = next((row for row in unmatched if row.sku_id == sku.id), None)
             if prior is None:
                 assert_sku_sellable(sku)
@@ -410,10 +406,7 @@ class QuotesService:
         return models, preview
 
     async def _get_or_404(self, quote_id: uuid.UUID) -> Quote:
-        quote = await self.crud.get_by_id(quote_id)
-        if quote is None:
-            raise NotFoundError("Quote not found")
-        return quote
+        return found(await self.crud.get_by_id(quote_id), "Quote not found")
 
     @staticmethod
     def _items_label(quote: Quote) -> str:

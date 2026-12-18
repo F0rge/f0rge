@@ -10,7 +10,8 @@ from app.crud.customer import CustomerCRUD
 from app.crud.supplier import SupplierCRUD
 from app.models.customer import Customer
 from app.models.supplier import Supplier
-from f0rge_core.exceptions import NotFoundError, ValidationError
+from app.services.found import found
+from f0rge_core.exceptions import ValidationError
 
 
 def assert_customer_active(customer: Customer) -> None:
@@ -28,16 +29,12 @@ def assert_supplier_active(supplier: Supplier) -> None:
 
 
 async def require_active_customer(db: AsyncSession, customer_id: uuid.UUID) -> Customer:
-    customer = await CustomerCRUD(db).get_by_id(customer_id)
-    if customer is None:
-        raise NotFoundError("Customer not found")
+    customer = found(await CustomerCRUD(db).get_by_id(customer_id), "Customer not found")
     assert_customer_active(customer)
     return customer
 
 
 async def require_active_supplier(db: AsyncSession, supplier_id: uuid.UUID) -> Supplier:
-    supplier = await SupplierCRUD(db).get_by_id(supplier_id)
-    if supplier is None:
-        raise NotFoundError("Supplier not found")
+    supplier = found(await SupplierCRUD(db).get_by_id(supplier_id), "Supplier not found")
     assert_supplier_active(supplier)
     return supplier

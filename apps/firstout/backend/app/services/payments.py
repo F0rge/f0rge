@@ -9,6 +9,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.found import found
 from app.shop_dates import shop_today
 from app.crud.account import AccountCRUD
 from app.crud.bill import BillCRUD
@@ -193,9 +194,9 @@ class PaymentService:
         return payment, invoice
 
     async def _invoice_for_allocation(self, invoice_id: uuid.UUID, amount: Decimal) -> TaxInvoice:
-        invoice = await self.invoice_crud.get_by_id(invoice_id, for_update=True)
-        if invoice is None:
-            raise NotFoundError("Invoice not found")
+        invoice = found(
+            await self.invoice_crud.get_by_id(invoice_id, for_update=True), "Invoice not found"
+        )
         assert_operational_document(invoice)
         remaining = await self.assert_invoice_owing(invoice)
         if amount > remaining:
@@ -267,9 +268,7 @@ class PaymentService:
     async def _bill_for_allocation(
         self, bill_id: uuid.UUID, amount: Decimal, currency: str
     ) -> tuple[Bill, Decimal]:
-        bill = await self.bill_crud.get_by_id(bill_id, for_update=True)
-        if bill is None:
-            raise NotFoundError("Bill not found")
+        bill = found(await self.bill_crud.get_by_id(bill_id, for_update=True), "Bill not found")
         assert_operational_document(bill)
         if bill.approval_status != BillApprovalStatus.APPROVED:
             raise ValidationError("Approve this bill before recording a payment against it.")
@@ -515,10 +514,9 @@ class PaymentService:
         return self._to_response(await self._get_payment(payment_id))
 
     async def _get_payment(self, payment_id: uuid.UUID, *, for_update: bool = False) -> Payment:
-        payment = await self.crud.get_by_id(payment_id, for_update=for_update)
-        if payment is None:
-            raise NotFoundError("Payment not found")
-        return payment
+        return found(
+            await self.crud.get_by_id(payment_id, for_update=for_update), "Payment not found"
+        )
 
     async def void(
         self, payment_id: uuid.UUID, reason: str, user_id: Optional[uuid.UUID] = None
@@ -648,9 +646,7 @@ class PaymentService:
         )
 
     async def document_data(self, payment_id: uuid.UUID) -> DocumentData:
-        payment = await self.crud.get_by_id(payment_id)
-        if payment is None:
-            raise NotFoundError("Payment not found")
+        payment = found(await self.crud.get_by_id(payment_id), "Payment not found")
         received = payment.direction == PaymentDirection.IN
         amount = f"{payment.amount:.2f} {payment.currency}"
         details: list[tuple[str, str]] = []
@@ -726,9 +722,7 @@ class PaymentService:
         return Response(content=pdf_bytes, media_type="application/pdf")
 
     async def _team_settings(self):
-        team = await TeamCRUD(self.db).get_first()
-        if team is None:
-            raise NotFoundError("Team not found")
+        team = found(await TeamCRUD(self.db).get_first(), "Team not found")
         return await TeamSettingsCRUD(self.db).get_or_create_for_team(team.id)
 
     @staticmethod

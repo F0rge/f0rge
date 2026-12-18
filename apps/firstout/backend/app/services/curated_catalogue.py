@@ -30,11 +30,12 @@ from app.services.curated_catalogue_archive import (
     read_catalogue_archive,
     validate_jpeg,
 )
+from app.services.found import found
 from app.services.object_storage import read_bytes, save_bytes, tenant_storage_ref
 from app.services.permissions import PermissionService
 from app.services.sku_archive import SkuArchiveService
 from app.services.sku_classification import categories_by_id
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 from f0rge_db.organisation import tenant_id_ctx
 
@@ -81,9 +82,10 @@ class CuratedCatalogueService:
                 await self._require_owner(user_id)
                 skus = await self._catalogue_skus(team_id, manifest)
                 receipt = self._receipt(reviewed, skus, applied=True)
-                team = await self.db.get(Team, team_id, populate_existing=True)
-                if team is None:
-                    raise NotFoundError("Organisation not found")
+                team = found(
+                    await self.db.get(Team, team_id, populate_existing=True),
+                    "Organisation not found",
+                )
                 for sku in skus.values():
                     sku.storefront_catalogue_selected = False
                 for row in manifest.skus:

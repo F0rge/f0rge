@@ -31,6 +31,7 @@ from app.schemas.settings import (
 )
 from app.services.document_numbering import DocumentNumberingService
 from app.services.document_pdf import DocumentData, render_document_pdf, sample_document
+from app.services.found import found
 from app.services.invoice_pdf import SellerDetails, seller_details_from_settings
 from app.services.object_storage import (
     delete_object,
@@ -39,7 +40,7 @@ from app.services.object_storage import (
 )
 from app.services.stored_image import serve_stored_image
 from app.services.vat import vat_percent
-from f0rge_core.exceptions import NotFoundError, ValidationError
+from f0rge_core.exceptions import ValidationError
 from f0rge_db.crud import unit_of_work
 from f0rge_storage.images import resize_image
 
@@ -205,9 +206,7 @@ class SettingsService:
     async def _team_settings(self) -> TeamSettings:
         from app.crud.user import TeamCRUD
 
-        team = await TeamCRUD(self.db).get_first()
-        if team is None:
-            raise NotFoundError("Team not found")
+        team = found(await TeamCRUD(self.db).get_first(), "Team not found")
         return await self.crud.get_or_create_for_team(team.id)
 
     async def build_seller_details(self) -> SellerDetails:
@@ -280,10 +279,7 @@ class SettingsService:
                 row.padding = item.padding
 
     async def _get_user(self, user_id: uuid.UUID):
-        user = await self.user_crud.get_by_id(user_id)
-        if user is None:
-            raise NotFoundError("User not found")
-        return user
+        return found(await self.user_crud.get_by_id(user_id), "User not found")
 
     async def _to_response(
         self,

@@ -34,6 +34,7 @@ from app.models.ops_commerce_order import OpsCommerceOrder
 from app.models.storefront_stock_request_report import StorefrontStockRequestReport
 from app.models.sales_order import SalesOrder, SalesOrderLine, SalesOrderStatus
 from app.models.sku import Sku
+from app.services.found import found
 from app.shop_dates import shop_date
 from app.models.team import Team
 from f0rge_db.organisation import apply_tenant_context, tenant_id_ctx
@@ -632,9 +633,10 @@ class OpsCommerceService:
     ) -> StorefrontHandoffResponse:
         now = datetime.utcnow()
         async with unit_of_work(self.db):
-            handoff = await self.orders.get_by_id(handoff_id, for_update=True)
-            if handoff is None:
-                raise NotFoundError("Storefront handoff not found")
+            handoff = found(
+                await self.orders.get_by_id(handoff_id, for_update=True),
+                "Storefront handoff not found",
+            )
             if handoff.status == "imported":
                 return self._response(handoff)
             if (
@@ -676,9 +678,10 @@ class OpsCommerceService:
                         quantity=line.quantity,
                     )
                 )
-            current = await self.orders.get_by_id(handoff_id, for_update=True)
-            if current is None:
-                raise NotFoundError("Storefront handoff not found")
+            current = found(
+                await self.orders.get_by_id(handoff_id, for_update=True),
+                "Storefront handoff not found",
+            )
             current.status = "imported"
             current.failure_code = None
             current.imported_at = datetime.utcnow()
@@ -807,9 +810,7 @@ class OpsCommerceService:
             handoff.failure_code = code
 
     async def _response_for(self, handoff_id: uuid.UUID) -> StorefrontHandoffResponse:
-        handoff = await self.orders.get_by_id(handoff_id)
-        if handoff is None:
-            raise NotFoundError("Storefront handoff not found")
+        handoff = found(await self.orders.get_by_id(handoff_id), "Storefront handoff not found")
         return self._response(handoff)
 
     async def _authorize(

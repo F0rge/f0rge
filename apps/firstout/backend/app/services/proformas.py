@@ -12,13 +12,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.proforma import ProformaCRUD
 from app.crud.supplier import SupplierCRUD
+from app.services.found import found
 from app.services.party_archive import require_active_supplier
 from app.models.proforma import Proforma
 from app.schemas.proforma import ProformaOption, ProformaResponse
 from app.services.object_storage import save_bytes
 from app.services.stored_pdf import serve_stored_pdf
 from app.services.suppliers import SupplierService
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 
 
 class ProformaService:
@@ -43,17 +44,15 @@ class ProformaService:
         return [self._to_response(p) for p in await self.crud.list_by_ids(proforma_ids)]
 
     async def set_archived(self, proforma_id: uuid.UUID, is_archived: bool) -> ProformaResponse:
-        proforma = await self.crud.get_by_id(proforma_id, for_update=True)
-        if proforma is None:
-            raise NotFoundError("Proforma not found")
+        proforma = found(
+            await self.crud.get_by_id(proforma_id, for_update=True), "Proforma not found"
+        )
         proforma.is_archived = is_archived
         await self.crud.commit_refresh(proforma)
         return self._to_response(proforma)
 
     async def get(self, proforma_id: uuid.UUID) -> ProformaResponse:
-        proforma = await self.crud.get_by_id(proforma_id)
-        if proforma is None:
-            raise NotFoundError("Proforma not found")
+        proforma = found(await self.crud.get_by_id(proforma_id), "Proforma not found")
         return self._to_response(proforma)
 
     async def create(
@@ -98,9 +97,7 @@ class ProformaService:
         return self._to_response(reloaded)
 
     async def serve_file(self, proforma_id: uuid.UUID) -> Response:
-        proforma = await self.crud.get_by_id(proforma_id)
-        if proforma is None:
-            raise NotFoundError("Proforma not found")
+        proforma = found(await self.crud.get_by_id(proforma_id), "Proforma not found")
         return await serve_stored_pdf(
             proforma.pdf_storage_key,
             f"{proforma.invoice_number}.pdf",
