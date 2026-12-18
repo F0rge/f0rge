@@ -7,6 +7,7 @@ from fastapi import Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.dependencies.provide import provide
 from app.middleware.auth import get_current_user_id
 from app.permissions import (
     BOOKS_MUTATE,
@@ -82,232 +83,61 @@ from app.services.books_periods import BooksPeriodService
 from app.services.audit_hub import AuditHubService
 
 
-def get_auth_service(db: AsyncSession = Depends(get_db)) -> AuthService:
-    return AuthService(db)
-
-
-def get_password_reset_service(db: AsyncSession = Depends(get_db)) -> PasswordResetService:
-    return PasswordResetService(db)
-
-
-def get_user_service(db: AsyncSession = Depends(get_db)) -> UserService:
-    return UserService(db)
-
-
-def get_profile_service(db: AsyncSession = Depends(get_db)) -> ProfileService:
-    return ProfileService(db)
-
-
-def get_bootstrap_service(db: AsyncSession = Depends(get_db)) -> BootstrapService:
-    return BootstrapService(db)
-
-
-def get_location_service(db: AsyncSession = Depends(get_db)) -> LocationService:
-    return LocationService(db)
-
-
-def get_location_bin_service(db: AsyncSession = Depends(get_db)) -> LocationBinService:
-    return LocationBinService(db)
-
-
-def get_supplier_service(db: AsyncSession = Depends(get_db)) -> SupplierService:
-    return SupplierService(db)
-
-
-def get_price_list_service(db: AsyncSession = Depends(get_db)) -> PriceListService:
-    return PriceListService(db)
-
-
-def get_proforma_service(db: AsyncSession = Depends(get_db)) -> ProformaService:
-    return ProformaService(db)
-
-
-def get_document_intake_service(db: AsyncSession = Depends(get_db)) -> DocumentIntakeService:
-    return DocumentIntakeService(db)
-
-
-def get_sku_service(db: AsyncSession = Depends(get_db)) -> SkuService:
-    return SkuService(db)
-
-
-def get_sku_bom_service(db: AsyncSession = Depends(get_db)) -> SkuBomService:
-    return SkuBomService(db)
-
-
-def get_purchase_order_service(db: AsyncSession = Depends(get_db)) -> PurchaseOrderService:
-    return PurchaseOrderService(db)
-
-
-def get_reorder_service(db: AsyncSession = Depends(get_db)) -> ReorderService:
-    return ReorderService(db)
-
-
-def get_inventory_service(db: AsyncSession = Depends(get_db)) -> InventoryService:
-    return InventoryService(db)
-
-
-def get_home_service(db: AsyncSession = Depends(get_db)) -> HomeService:
-    return HomeService(db)
-
-
-def get_home_layout_service(db: AsyncSession = Depends(get_db)) -> HomeLayoutService:
-    return HomeLayoutService(db)
-
-
-def get_home_widgets_service(db: AsyncSession = Depends(get_db)) -> HomeWidgetsService:
-    return HomeWidgetsService(db)
-
-
-def get_home_performance_service(db: AsyncSession = Depends(get_db)) -> HomePerformanceService:
-    return HomePerformanceService(db)
-
-
-def get_search_service(db: AsyncSession = Depends(get_db)) -> SearchService:
-    return SearchService(db)
-
-
-def get_settings_service(db: AsyncSession = Depends(get_db)) -> SettingsService:
-    return SettingsService(db)
-
-
-def get_cost_audit_service(db: AsyncSession = Depends(get_db)) -> CostAuditService:
-    return CostAuditService(db)
-
-
-def get_account_service(db: AsyncSession = Depends(get_db)) -> AccountService:
-    return AccountService(db)
-
-
-def get_category_map_service(db: AsyncSession = Depends(get_db)) -> CategoryMapService:
-    return CategoryMapService(db)
-
-
-def get_customers_crm_service(db: AsyncSession = Depends(get_db)) -> CustomersCrmService:
-    return CustomersCrmService(db)
-
-
-def get_invoice_service(db: AsyncSession = Depends(get_db)) -> InvoiceService:
-    return InvoiceService(db)
-
-
-def get_repeating_invoice_service(
-    db: AsyncSession = Depends(get_db),
-) -> RepeatingInvoiceService:
-    return RepeatingInvoiceService(db)
-
-
-def get_journal_service(db: AsyncSession = Depends(get_db)) -> JournalService:
-    return JournalService(db)
-
-
-def get_journal_import_service(
-    db: AsyncSession = Depends(get_db),
-) -> JournalImportService:
-    return JournalImportService(db)
-
-
-def get_credit_note_service(db: AsyncSession = Depends(get_db)) -> CreditNoteService:
-    return CreditNoteService(db)
-
-
-def get_bill_service(db: AsyncSession = Depends(get_db)) -> BillService:
-    return BillService(db)
-
-
-def get_books_event_service(db: AsyncSession = Depends(get_db)) -> BooksEventService:
-    return BooksEventService(db)
-
-
-def get_payment_service(db: AsyncSession = Depends(get_db)) -> PaymentService:
-    return PaymentService(db)
-
-
-def get_bank_import_service(db: AsyncSession = Depends(get_db)) -> BankImportService:
-    return BankImportService(db)
-
-
-def get_bank_rule_service(db: AsyncSession = Depends(get_db)) -> BankRuleService:
-    return BankRuleService(db)
-
-
-def get_catalogue_import_service(
-    db: AsyncSession = Depends(get_db),
-) -> CatalogueImportService:
-    return CatalogueImportService(db)
-
-
-def get_reports_service(db: AsyncSession = Depends(get_db)) -> ReportsService:
-    return ReportsService(db)
-
-
-def get_books_reports(db: AsyncSession = Depends(get_db)) -> BooksReports:
-    return BooksReports(db)
-
-
-def get_vat201_period_service(db: AsyncSession = Depends(get_db)) -> Vat201PeriodService:
-    return Vat201PeriodService(db)
-
-
-def get_books_period_service(db: AsyncSession = Depends(get_db)) -> BooksPeriodService:
-    return BooksPeriodService(db)
-
-
-def get_audit_hub_service(db: AsyncSession = Depends(get_db)) -> AuditHubService:
-    return AuditHubService(db)
-
-
-def get_transfer_service(db: AsyncSession = Depends(get_db)) -> TransferService:
-    return TransferService(db)
-
-
-def get_stocktake_service(db: AsyncSession = Depends(get_db)) -> StocktakeService:
-    return StocktakeService(db)
-
-
-def get_adjustment_service(db: AsyncSession = Depends(get_db)) -> StockAdjustmentService:
-    return StockAdjustmentService(db)
-
-
-def get_stock_returns_service(db: AsyncSession = Depends(get_db)) -> StockReturnsService:
-    return StockReturnsService(db)
-
-
-def get_deliveries_service(db: AsyncSession = Depends(get_db)) -> DeliveriesService:
-    return DeliveriesService(db)
-
-
-def get_layby_service(db: AsyncSession = Depends(get_db)) -> LaybysService:
-    return LaybysService(db)
-
-
-def get_quote_service(db: AsyncSession = Depends(get_db)) -> QuotesService:
-    return QuotesService(db)
-
-
-def get_sales_order_service(db: AsyncSession = Depends(get_db)) -> SalesOrdersService:
-    return SalesOrdersService(db)
-
-
-def get_storefront_refund_workflow_service(
-    db: AsyncSession = Depends(get_db),
-) -> StorefrontRefundWorkflowService:
-    return StorefrontRefundWorkflowService(db)
-
-
-def get_till_orchestrator(db: AsyncSession = Depends(get_db)) -> TillOrchestrator:
-    return TillOrchestrator(db)
-
-
-def get_pick_service(db: AsyncSession = Depends(get_db)) -> PickService:
-    return PickService(db)
-
-
-def get_sales_staff_service(db: AsyncSession = Depends(get_db)) -> SalesStaffService:
-    return SalesStaffService(db)
-
-
-def get_role_service(db: AsyncSession = Depends(get_db)) -> RoleService:
-    return RoleService(db)
+get_auth_service = provide(AuthService)
+get_password_reset_service = provide(PasswordResetService)
+get_user_service = provide(UserService)
+get_profile_service = provide(ProfileService)
+get_bootstrap_service = provide(BootstrapService)
+get_location_service = provide(LocationService)
+get_location_bin_service = provide(LocationBinService)
+get_supplier_service = provide(SupplierService)
+get_price_list_service = provide(PriceListService)
+get_proforma_service = provide(ProformaService)
+get_document_intake_service = provide(DocumentIntakeService)
+get_sku_service = provide(SkuService)
+get_sku_bom_service = provide(SkuBomService)
+get_purchase_order_service = provide(PurchaseOrderService)
+get_reorder_service = provide(ReorderService)
+get_inventory_service = provide(InventoryService)
+get_home_service = provide(HomeService)
+get_home_layout_service = provide(HomeLayoutService)
+get_home_widgets_service = provide(HomeWidgetsService)
+get_home_performance_service = provide(HomePerformanceService)
+get_search_service = provide(SearchService)
+get_settings_service = provide(SettingsService)
+get_cost_audit_service = provide(CostAuditService)
+get_account_service = provide(AccountService)
+get_category_map_service = provide(CategoryMapService)
+get_customers_crm_service = provide(CustomersCrmService)
+get_invoice_service = provide(InvoiceService)
+get_repeating_invoice_service = provide(RepeatingInvoiceService)
+get_journal_service = provide(JournalService)
+get_journal_import_service = provide(JournalImportService)
+get_credit_note_service = provide(CreditNoteService)
+get_bill_service = provide(BillService)
+get_books_event_service = provide(BooksEventService)
+get_payment_service = provide(PaymentService)
+get_bank_import_service = provide(BankImportService)
+get_bank_rule_service = provide(BankRuleService)
+get_catalogue_import_service = provide(CatalogueImportService)
+get_reports_service = provide(ReportsService)
+get_books_reports = provide(BooksReports)
+get_vat201_period_service = provide(Vat201PeriodService)
+get_books_period_service = provide(BooksPeriodService)
+get_audit_hub_service = provide(AuditHubService)
+get_transfer_service = provide(TransferService)
+get_stocktake_service = provide(StocktakeService)
+get_adjustment_service = provide(StockAdjustmentService)
+get_stock_returns_service = provide(StockReturnsService)
+get_deliveries_service = provide(DeliveriesService)
+get_layby_service = provide(LaybysService)
+get_quote_service = provide(QuotesService)
+get_sales_order_service = provide(SalesOrdersService)
+get_storefront_refund_workflow_service = provide(StorefrontRefundWorkflowService)
+get_till_orchestrator = provide(TillOrchestrator)
+get_pick_service = provide(PickService)
+get_sales_staff_service = provide(SalesStaffService)
+get_role_service = provide(RoleService)
 
 
 async def _require_keys(

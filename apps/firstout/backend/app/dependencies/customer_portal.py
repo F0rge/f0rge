@@ -7,6 +7,7 @@ from fastapi import Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.dependencies.provide import provide
 from app.dependencies.tenant_signup import get_clerk_api
 from app.middleware.auth import _bearer_token
 from app.services.clerk import ClerkSession, verify_clerk_session
@@ -17,8 +18,7 @@ from app.services.tenant_host import request_tenant_slug
 from f0rge_core.exceptions import UnauthorizedError
 
 
-def get_portal_service(db: AsyncSession = Depends(get_db)) -> CustomerPortalService:
-    return CustomerPortalService(db)
+get_portal_service = provide(CustomerPortalService)
 
 
 def get_portal_identity_service(
