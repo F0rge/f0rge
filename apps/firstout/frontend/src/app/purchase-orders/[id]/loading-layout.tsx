@@ -5,7 +5,7 @@ import Link from "next/link";
 import { LoadingRegion, LoadingTableRows } from "@/components/page-loading";
 import styles from "@/components/purchase-orders/purchase-orders.module.css";
 
-export const purchaseOrderLineColumns = [
+const purchaseOrderLineColumns = [
   "Our ref",
   "Supplier code",
   "Description",
@@ -15,7 +15,7 @@ export const purchaseOrderLineColumns = [
   "Factory unit",
   "Unit cost ZAR",
 ];
-export const landingBillColumns = ["Kind", "Invoice number", "Amount", "Currency", "Books bill"];
+const landingBillColumns = ["Kind", "Invoice number", "Amount", "Currency", "Books bill"];
 
 export function PurchaseOrderDetailLoading() {
   return (

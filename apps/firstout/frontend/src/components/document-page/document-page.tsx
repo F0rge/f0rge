@@ -44,27 +44,29 @@ export function useDocumentAction(setError: (message: string | null) => void) {
   return { busy, run };
 }
 
-/**
- * What a page loads beside its document. `error` joins the page's notice. While `pending`, the
- * skeleton stays up over a page that is already mounted, so the page's own loads are not held back:
- * it returns null until then.
- */
+/** What a page loads beside its document. `pending` keeps the skeleton up; `error` joins the page's notice. */
 type Related = { pending?: boolean; error?: Error | null; [extra: string]: unknown };
 
 export type DocumentPageProps<T, R = Related> = ReturnType<typeof useDocumentAction> & {
+  /** The document; the last one loaded while `visible` is false. */
   data: T;
+  /**
+   * False while a related load is pending, or after the API denied a refresh. The page stays
+   * mounted, so nothing typed is lost: after its hooks it returns null, and it must not query.
+   */
+  visible: boolean;
   related: R;
   user: AuthUser | null;
   /** False while the document refreshes or after that failed: writes based on it wait. */
   current: boolean;
   /** The document as cached now, undefined unless current: check it when a dialog submits. */
   latest: () => T | undefined;
-  /** Show a write's result without another read. */
-  store: (update: (data: T) => T) => T | undefined;
+  /** Show a write's result without another read. `data` is undefined if access was denied meanwhile. */
+  store: (update: (data: T | undefined) => T | undefined) => T | undefined;
   /** Reload everything the document appears in; also restarts a load from before the write. */
   refresh: () => Promise<unknown>;
   /** `store`, then `refresh` without waiting for it. */
-  save: (update: (data: T) => T) => T | undefined;
+  save: DocumentPageProps<T, R>["store"];
   setError: (message: string | null) => void;
   setSuccess: (message: string | null) => void;
   /** The success and error notices, for the page to place. */
@@ -81,6 +83,11 @@ type DocumentDefinition<T, R extends Related> = {
   /** A hook: queries that start with the document's own, or that the page waits for. */
   useRelated?: (data: T | undefined, user: AuthUser | null) => R;
   Loading: ComponentType<{ user: AuthUser | null }>;
+  /**
+   * Set when the back button lives through the load, so focus or a click on it is not lost. The
+   * factory then draws the page's stack, the button and this heading; `Loading` and `Page` only what follows.
+   */
+  top?: { back: Back; Heading: ComponentType<{ data: T }> };
   Missing: ComponentType<{ error: string | null; retry: () => void }>;
   /** The loaded page; it only ever sees a document. */
   Page: ComponentType<DocumentPageProps<T, R>>;
@@ -90,7 +97,7 @@ const nothingRelated = () => ({});
 
 /** Declare a document's `[id]` page once, at module level (ADR 0010). */
 export function createDocumentPage<T, R extends Related = Related>(definition: DocumentDefinition<T, R>) {
-  const { Loading, Missing, Page, refreshes } = definition;
+  const { Loading, Missing, Page, refreshes, top } = definition;
   const useRelated = definition.useRelated ?? (nothingRelated as () => R);
 
   function Content({ id }: { id: string }) {
@@ -103,14 +110,15 @@ export function createDocumentPage<T, R extends Related = Related>(definition: D
     const [success, setSuccess] = useState<string | null>(null);
     const action = useDocumentAction(setError);
 
-    const data = detail.data;
-
-    if (detail.isError && data === undefined) return <Missing error={error} retry={() => void detail.refetch()} />;
+    // A denied refresh wipes the cached document. The page keeps the last one, hidden, for what was typed on it.
+    const [data, setData] = useState(detail.data);
+    if (detail.data !== undefined && detail.data !== data) setData(detail.data);
+    const missing = detail.isError && detail.data === undefined;
+    const visible = detail.data !== undefined && !related.pending;
 
     const refresh = () => Promise.all(refreshes.map((key) => client.invalidateQueries({ queryKey: key })));
-    const store = (update: (data: T) => T) =>
-      client.setQueryData<T>(queryKey, (cached) => (cached === undefined ? undefined : update(cached)));
-    const save = (update: (data: T) => T) => {
+    const store: DocumentPageProps<T, R>["store"] = (update) => client.setQueryData<T>(queryKey, update);
+    const save: DocumentPageProps<T, R>["store"] = (update) => {
       const saved = store(update);
       void refresh();
       return saved;
@@ -129,18 +137,30 @@ export function createDocumentPage<T, R extends Related = Related>(definition: D
         <ErrorNotice error={error} onClose={() => setError(null)} />
       </>
     );
-    return (
+    const content = (
       <>
-        {data === undefined || related.pending ? <Loading user={user} /> : null}
+        {missing ? <Missing error={error} retry={() => void detail.refetch()} /> : visible ? null : <Loading user={user} />}
         {data === undefined ? null : (
           <Page
             {...action}
-            {...{ data, related, user, store, refresh, save, setError, setSuccess, messages }}
+            {...{ data, visible, related, user, store, refresh, save, setError, setSuccess, messages }}
             current={currentForWrite(detail)}
             latest={() => getCurrentQueryData<T>(client, queryKey)}
           />
         )}
       </>
+    );
+    if (!top) return content;
+    return (
+      <Stack gap={6}>
+        {missing ? null : (
+          <div style={visible ? undefined : { alignSelf: "flex-start" }}>
+            <BackButton {...top.back} />
+            {visible && data !== undefined ? <top.Heading data={data} /> : null}
+          </div>
+        )}
+        {content}
+      </Stack>
     );
   }
 
@@ -157,46 +177,36 @@ export function BackButton({ href, label }: Back) {
   return <Button kind="ghost" size="sm" onClick={() => router.push(href)}>{`← ${label}`}</Button>;
 }
 
-/** Back link, number and party line of a books document; tags and extra lines follow as children. */
-export function DocumentHeading({ back, number, party, children }: {
-  back: Back;
-  number: string;
-  party: ReactNode;
-  children?: ReactNode;
-}) {
+/** Number and party line of a books document; tags and extra lines follow as children. */
+export function DocumentTitle({ number, party, children }: { number: string; party: ReactNode; children?: ReactNode }) {
   return (
-    <div>
-      <BackButton {...back} />
+    <>
       <h1 className="cds--type-productive-heading-04" style={{ marginTop: "0.5rem" }}>{number}</h1>
       <p className="cds--type-body-01">{party}</p>
       {children}
-    </div>
+    </>
   );
 }
 
-/** The skeleton under that heading: the same back link, an action row, then the document's own sections. */
-export function DocumentLoading({ back, label, actionWidths, children }: {
-  back: Back;
+/** The skeleton under the back button: the title, an action row, then the document's own sections. */
+export function DocumentLoading({ label, actionWidths, children }: {
   label: string;
   actionWidths: readonly string[];
   children: ReactNode;
 }) {
   return (
-    <Stack gap={6}>
-      <div style={{ alignSelf: "flex-start" }}><BackButton {...back} /></div>
-      <LoadingRegion label={label}>
-        <Stack gap={6}>
-          <div aria-hidden="true">
-            <SkeletonText heading width="14rem" />
-            <SkeletonText width="min(24rem, 85%)" />
-            <SkeletonText width="5rem" />
-          </div>
-          <Stack gap={4} orientation="horizontal" aria-hidden="true">
-            {actionWidths.map((width, index) => <LoadingField key={index} width={width} height="3rem" />)}
-          </Stack>
-          {children}
+    <LoadingRegion label={label}>
+      <Stack gap={6}>
+        <div aria-hidden="true">
+          <SkeletonText heading width="14rem" />
+          <SkeletonText width="min(24rem, 85%)" />
+          <SkeletonText width="5rem" />
+        </div>
+        <Stack gap={4} orientation="horizontal" aria-hidden="true">
+          {actionWidths.map((width, index) => <LoadingField key={index} width={width} height="3rem" />)}
         </Stack>
-      </LoadingRegion>
-    </Stack>
+        {children}
+      </Stack>
+    </LoadingRegion>
   );
 }

@@ -27,8 +27,8 @@ import { ArchiveInvoiceModal } from "@/components/archive-invoice-modal";
 import { BooksHistory } from "@/components/books-history";
 import {
   createDocumentPage,
-  DocumentHeading,
   DocumentLoading,
+  DocumentTitle,
   useDocumentAction,
   type DocumentPageProps,
 } from "@/components/document-page/document-page";
@@ -59,8 +59,6 @@ import { formatDiscount } from "@/lib/sale-preview";
 import { formatDate, localIsoDate } from "@/lib/dates";
 import { formatArchiveCurrency, formatSettlementAmount } from "@/lib/source-history";
 import { invoiceBalance, invoiceStatusTag, partialPaymentError } from "@/lib/payment-status";
-
-const back = { href: "/invoices", label: "Back to invoices" };
 
 async function loadInvoice(id: string, client: QueryClient) {
   const invoice = await getInvoice(id);
@@ -94,14 +92,27 @@ export default createDocumentPage({
   refreshes: [["invoices"], ["books-events"]],
   useRelated: useColleagues,
   Loading: InvoiceLoading,
+  top: { back: { href: "/invoices", label: "Back to invoices" }, Heading: InvoiceHeading },
   Missing: () => <DocumentNotice kind="error" title="Not found" subtitle="Invoice could not be loaded." />,
   Page: InvoiceDetail,
 });
 
+function InvoiceHeading({ data: { invoice } }: { data: InvoiceData }) {
+  const statusTag = invoiceStatusTag(invoice);
+  return (
+    <DocumentTitle
+      number={invoice.invoice_number}
+      party={<>{invoice.customer_name} · Issued {formatDate(invoice.issue_date)}</>}
+    >
+      <Tag type={statusTag.type} size="sm">{statusTag.label}</Tag>
+      {invoice.is_archived ? <Tag type="outline" size="sm">Archived</Tag> : null}
+    </DocumentTitle>
+  );
+}
+
 function InvoiceLoading({ user }: { user: AuthUser | null }) {
   return (
     <DocumentLoading
-      back={back}
       label="Loading invoice…"
       actionWidths={canMutateBooks(user) ? ["9rem", "8rem", "10rem"] : ["9rem", "8rem"]}
     >
@@ -135,7 +146,7 @@ function InvoiceLoading({ user }: { user: AuthUser | null }) {
 }
 
 function InvoiceDetail({
-  data, related: { colleagues }, user, current, busy, run, refresh, save, setError, setSuccess, messages,
+  data, visible, related: { colleagues }, user, current, busy, run, refresh, save, setError, setSuccess, messages,
 }: DocumentPageProps<InvoiceData, ReturnType<typeof useColleagues>>) {
   const { invoice, customer, creditNote, companySettings, payments = [] } = data;
   const router = useRouter();
@@ -204,7 +215,7 @@ function InvoiceDetail({
     setArchiveOpen(false);
     await run("Failed to change the invoice.", async () => {
       const saved = await invoiceAction(invoice.id, archived ? "archive" : "restore");
-      save((data) => ({ ...data, invoice: saved }));
+      save((data) => data && { ...data, invoice: saved });
       setSuccess(
         archived
           ? `${saved.invoice_number} archived. It still counts in the books, VAT and reports.`
@@ -217,7 +228,7 @@ function InvoiceDetail({
     if (!current) return;
     await colleague.run("Failed to change the sales colleague.", async () => {
       const saved = await updateInvoiceSalesStaff(invoice.id, staffId || null);
-      save((data) => ({ ...data, invoice: saved }));
+      save((data) => data && { ...data, invoice: saved });
       setSuccess(
         saved.sales_staff_name
           ? `Commission on ${saved.invoice_number} now goes to ${saved.sales_staff_name}.`
@@ -230,7 +241,7 @@ function InvoiceDetail({
     if (!current) return;
     await note.run("Failed to save the internal note.", async () => {
       const saved = await updateInvoiceNote(invoice.id, noteText.trim());
-      save((data) => ({ ...data, invoice: saved }));
+      save((data) => data && { ...data, invoice: saved });
       setNoteDraft(null);
       setSuccess("Internal note saved.");
     });
@@ -250,9 +261,10 @@ function InvoiceDetail({
     });
   }
 
+  if (!visible) return null;
+
   const showPayment = !invoice.is_archive && canMutate && Number(invoice.balance) > 0;
   const showCreditNote = !invoice.is_archive && canMutate && !creditNote;
-  const statusTag = invoiceStatusTag(invoice);
   const balance = invoiceBalance(invoice.balance);
   const formatInvoiceAmount = invoice.is_archive ? formatArchiveCurrency : formatZarAmount;
   const vatLabel = invoice.is_archive ? "VAT" : `VAT (${vatPercentLabel(invoice.vat_rate)})`;
@@ -260,16 +272,7 @@ function InvoiceDetail({
   const noteChanged = noteText.trim() !== (invoice.note_internal ?? "");
 
   return (
-    <Stack gap={6}>
-      <DocumentHeading
-        back={back}
-        number={invoice.invoice_number}
-        party={<>{invoice.customer_name} · Issued {formatDate(invoice.issue_date)}</>}
-      >
-        <Tag type={statusTag.type} size="sm">{statusTag.label}</Tag>
-        {invoice.is_archived ? <Tag type="outline" size="sm">Archived</Tag> : null}
-      </DocumentHeading>
-
+    <>
       {invoice.is_archived ? (
         <DocumentNotice
           kind="info"
@@ -575,6 +578,6 @@ function InvoiceDetail({
           subtitle={`${lastPayment.payment_number} — ${formatZarAmount(lastPayment.amount_zar)} on ${formatDate(lastPayment.paid_on)}.`}
         />
       ) : null}
-    </Stack>
+    </>
   );
 }

@@ -157,7 +157,8 @@ function OrderOverview({
     queryKey: ["purchase-orders", "counts"],
     queryFn: async () => {
       const totals = await Promise.all(
-        stages.map(async ({ status }) => [status, (await listPurchaseOrders({ status, limit: 1 })).total]),
+        (["pending_approval", "open", "on_water", "landed"] as const)
+          .map(async (status) => [status, (await listPurchaseOrders({ status, limit: 1 })).total]),
       );
       return Object.fromEntries(totals) as Counts;
     },

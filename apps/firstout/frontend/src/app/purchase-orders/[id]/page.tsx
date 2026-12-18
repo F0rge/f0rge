@@ -5,11 +5,7 @@ import { BILL_STATUS } from "@/lib/payment-status";
 import Link from "next/link";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { currentForWrite } from "@/lib/query-client";
-import {
-  landingBillColumns,
-  purchaseOrderLineColumns,
-  PurchaseOrderDetailLoading,
-} from "./loading-layout";
+import { PurchaseOrderDetailLoading } from "./loading-layout";
 import {
   Button,
   Modal,
@@ -22,12 +18,12 @@ import {
 } from "@carbon/react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 
 import {
   BackButton,
   createDocumentPage,
-  DocumentHeading,
+  DocumentTitle,
   type DocumentPageProps,
 } from "@/components/document-page/document-page";
 import { DocumentNotice, DocumentTable, PdfField, textFields, type DocumentColumn } from "@/components/document-page/document-parts";
@@ -157,27 +153,28 @@ function useOrderSupplier(order: PurchaseOrder | undefined) {
 
 type OrderLine = PurchaseOrder["lines"][number];
 
-/** Pairs a table's cells with the headers its skeleton shows. */
-function withHeaders<T>(headers: readonly string[], cells: ((row: T) => ReactNode)[]): DocumentColumn<T>[] {
-  return cells.map((cell, index) => ({ header: headers[index], cell }));
-}
-
 function lineColumns(order: PurchaseOrder): DocumentColumn<OrderLine>[] {
   const ids = order.lines.flatMap((row) => (row.sku_id ? [row.sku_id] : []));
-  return withHeaders(purchaseOrderLineColumns, [
-    (line) => line.sku_id && line.our_ref
-      ? <SkuLink id={line.sku_id} context={{ ids, label: order.po_number }}>{line.our_ref}</SkuLink>
-      : (line.our_ref ?? "—"),
-    (line) => line.supplier_code ?? "—",
-    (line) => line.description ?? line.name,
-    (line) => line.name,
-    (line) => displayFabric(line.fabric) ?? "",
-    (line) => line.qty,
-    (line) => formatSourceAmount(line.factory_unit_amount, order, (value) => value),
-    (line) => !order.source_amounts_known
-      ? "Not provided in source"
-      : line.unit_cost_zar ?? (order.is_archive ? "Not provided in source" : "—"),
-  ]);
+  return [
+    {
+      header: "Our ref",
+      cell: (line) => line.sku_id && line.our_ref
+        ? <SkuLink id={line.sku_id} context={{ ids, label: order.po_number }}>{line.our_ref}</SkuLink>
+        : (line.our_ref ?? "—"),
+    },
+    { header: "Supplier code", cell: (line) => line.supplier_code ?? "—" },
+    { header: "Description", cell: (line) => line.description ?? line.name },
+    { header: "Name", cell: (line) => line.name },
+    { header: "Finish", cell: (line) => displayFabric(line.fabric) ?? "" },
+    { header: "Qty", cell: (line) => line.qty },
+    { header: "Factory unit", cell: (line) => formatSourceAmount(line.factory_unit_amount, order, (value) => value) },
+    {
+      header: "Unit cost ZAR",
+      cell: (line) => !order.source_amounts_known
+        ? "Not provided in source"
+        : line.unit_cost_zar ?? (order.is_archive ? "Not provided in source" : "—"),
+    },
+  ];
 }
 
 /** An imported order's own cost figures, as the source report printed them. */
@@ -217,7 +214,7 @@ export default createDocumentPage({
 });
 
 function PurchaseOrderDetail({
-  data: order, related: { supplier, supplierCurrent, pending }, user, current, latest, busy, run, save, setError, messages,
+  data: order, visible, related: { supplier, supplierCurrent }, user, current, latest, busy, run, save, setError, messages,
 }: DocumentPageProps<PurchaseOrder, ReturnType<typeof useOrderSupplier>>) {
   const router = useRouter();
   const canRaise = canRaisePo(user);
@@ -447,7 +444,7 @@ function PurchaseOrderDetail({
     );
   }
 
-  if (pending) return null;
+  if (!visible) return null;
 
   const poWorkflowOpen =
     !order.is_archive && order.status !== "pending_approval" && order.status !== "rejected";
@@ -456,30 +453,32 @@ function PurchaseOrderDetail({
   return (
     <Stack gap={6}>
       {confirmation}
-      <DocumentHeading
-        back={back}
-        number={order.po_number}
-        party={<>{order.supplier_name} · {PO_STATUS_LABELS[order.status]}</>}
-      >
-        {order.supplier_ref ? (
-          <p className="cds--type-body-01">Supplier reference {order.supplier_ref}</p>
-        ) : null}
-        {order.notes ? <p className="cds--type-body-01">{order.notes}</p> : null}
-        {order.status !== "rejected" && order.source_currency_known ? (
-          <div style={{ marginTop: "1rem" }}>
-            <Button
-              kind="secondary"
-              disabled={busy}
-              onClick={() => void run(
-                "Failed to download the purchase order.",
-                () => downloadPurchaseOrder(order.id, order.po_number),
-              )}
-            >
-              Download purchase order
-            </Button>
-          </div>
-        ) : null}
-      </DocumentHeading>
+      <div>
+        <BackButton {...back} />
+        <DocumentTitle
+          number={order.po_number}
+          party={<>{order.supplier_name} · {PO_STATUS_LABELS[order.status]}</>}
+        >
+          {order.supplier_ref ? (
+            <p className="cds--type-body-01">Supplier reference {order.supplier_ref}</p>
+          ) : null}
+          {order.notes ? <p className="cds--type-body-01">{order.notes}</p> : null}
+          {order.status !== "rejected" && order.source_currency_known ? (
+            <div style={{ marginTop: "1rem" }}>
+              <Button
+                kind="secondary"
+                disabled={busy}
+                onClick={() => void run(
+                  "Failed to download the purchase order.",
+                  () => downloadPurchaseOrder(order.id, order.po_number),
+                )}
+              >
+                Download purchase order
+              </Button>
+            </div>
+          ) : null}
+        </DocumentTitle>
+      </div>
 
       {order.is_archive ? (
         <DocumentNotice
@@ -734,20 +733,23 @@ function PurchaseOrderDetail({
           description="Factory, freight, and clearance"
           rows={order.bills}
           rowKey={(bill, index) => `${bill.kind}-${index}`}
-          columns={withHeaders<PurchaseOrder["bills"][number]>(landingBillColumns, [
-            (bill) => bill.kind,
-            (bill) => bill.invoice_number,
-            (bill) => formatCurrencyAmount(bill.amount, bill.currency),
-            (bill) => bill.currency,
-            // One Books bill per landing invoice: link it, or offer to capture it.
-            (bill) => bill.bill_id ? (
-              <Link href={`/bills/${bill.bill_id}`}>
-                {order.linked_bills?.find((link) => link.id === bill.bill_id)?.bill_number ?? "Open bill"}
-              </Link>
-            ) : canMutateBooks(user) && !order.is_archive ? (
-              <Link href={`/bills/new?po=${order.id}&landing=${bill.kind}`}>Create bill</Link>
-            ) : "—",
-          ])}
+          columns={[
+            { header: "Kind", cell: (bill) => bill.kind },
+            { header: "Invoice number", cell: (bill) => bill.invoice_number },
+            { header: "Amount", cell: (bill) => formatCurrencyAmount(bill.amount, bill.currency) },
+            { header: "Currency", cell: (bill) => bill.currency },
+            {
+              header: "Books bill",
+              // One Books bill per landing invoice: link it, or offer to capture it.
+              cell: (bill) => bill.bill_id ? (
+                <Link href={`/bills/${bill.bill_id}`}>
+                  {order.linked_bills?.find((link) => link.id === bill.bill_id)?.bill_number ?? "Open bill"}
+                </Link>
+              ) : canMutateBooks(user) && !order.is_archive ? (
+                <Link href={`/bills/new?po=${order.id}&landing=${bill.kind}`}>Create bill</Link>
+              ) : "—",
+            },
+          ]}
         />
       ) : null}
       {order.linked_bills?.length ? (

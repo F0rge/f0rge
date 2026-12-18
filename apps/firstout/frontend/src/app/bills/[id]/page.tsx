@@ -22,9 +22,10 @@ import { useState } from "react";
 import { BillPaymentModal } from "@/components/bill-payment-modal";
 import { BooksHistory } from "@/components/books-history";
 import {
+  BackButton,
   createDocumentPage,
-  DocumentHeading,
   DocumentLoading,
+  DocumentTitle,
   type DocumentPageProps,
 } from "@/components/document-page/document-page";
 import { DocumentNotice, DocumentTable, ImportedHistoryNotice, plural } from "@/components/document-page/document-parts";
@@ -81,27 +82,30 @@ export default createDocumentPage({
 
 function BillLoading({ user }: { user: AuthUser | null }) {
   return (
-    <DocumentLoading back={back} label="Loading bill…" actionWidths={canMutateBooks(user) ? ["10rem", "10rem"] : ["10rem"]}>
-      <div className="firstout-bill-summary">
-        {["Total", "FX to ZAR", "Total ZAR", "Paid", "Balance owing", "Issue date", "Due date"].map((label) => (
-          <Stack key={label} gap={2} orientation="horizontal">
-            <span className="cds--type-body-01">{label}:</span>
-            <SkeletonText width="5rem" />
-          </Stack>
-        ))}
-      </div>
-      <TableContainer title="Payments" description="Money paid against this bill">
-        <LoadingTableRows columns={["Number", "Paid on", "Amount", "ZAR"]} rows={2} />
-      </TableContainer>
-      <TableContainer title="Lines" description="Bill line items">
-        <LoadingTableRows columns={["Description", "Qty", "Unit", "Amount"]} />
-      </TableContainer>
-    </DocumentLoading>
+    <Stack gap={6}>
+      <div style={{ alignSelf: "flex-start" }}><BackButton {...back} /></div>
+      <DocumentLoading label="Loading bill…" actionWidths={canMutateBooks(user) ? ["10rem", "10rem"] : ["10rem"]}>
+        <div className="firstout-bill-summary">
+          {["Total", "FX to ZAR", "Total ZAR", "Paid", "Balance owing", "Issue date", "Due date"].map((label) => (
+            <Stack key={label} gap={2} orientation="horizontal">
+              <span className="cds--type-body-01">{label}:</span>
+              <SkeletonText width="5rem" />
+            </Stack>
+          ))}
+        </div>
+        <TableContainer title="Payments" description="Money paid against this bill">
+          <LoadingTableRows columns={["Number", "Paid on", "Amount", "ZAR"]} rows={2} />
+        </TableContainer>
+        <TableContainer title="Lines" description="Bill line items">
+          <LoadingTableRows columns={["Description", "Qty", "Unit", "Amount"]} />
+        </TableContainer>
+      </DocumentLoading>
+    </Stack>
   );
 }
 
 function BillDetail({
-  data: { bill, payments }, user, current, latest, busy, run, refresh, save, setError, setSuccess, messages,
+  data: { bill, payments }, visible, user, current, latest, busy, run, refresh, save, setError, setSuccess, messages,
 }: DocumentPageProps<Awaited<ReturnType<typeof loadBill>>>) {
   const router = useRouter();
   const canMutate = canMutateBooks(user);
@@ -110,9 +114,9 @@ function BillDetail({
   const order = useQuery({
     queryKey: ["purchase-orders", "detail", bill.purchase_order_id],
     queryFn: () => getPurchaseOrder(bill.purchase_order_id!),
-    enabled: Boolean(bill.purchase_order_id),
+    enabled: visible && Boolean(bill.purchase_order_id),
   });
-  const periods = useQuery({ queryKey: ["books-periods"], queryFn: listBooksPeriods, enabled: unposted });
+  const periods = useQuery({ queryKey: ["books-periods"], queryFn: listBooksPeriods, enabled: visible && unposted });
   const lockedPeriod = unposted
     ? periods.data?.find(
         (period) =>
@@ -133,7 +137,7 @@ function BillDetail({
     if (!current) return false;
     return run(failure, async () => {
       const saved = await action();
-      save((data) => ({ ...data, bill: saved }));
+      save((data) => data && { ...data, bill: saved });
       setSuccess(message);
     });
   }
@@ -164,6 +168,8 @@ function BillDetail({
     }
   }
 
+  if (!visible) return null;
+
   const imported = bill.is_archive;
   const editable = canMutate && !imported && !bill.is_archived;
   const approved = bill.approval_status === "approved";
@@ -181,14 +187,16 @@ function BillDetail({
   return (
     <Stack gap={6}>
       {confirmation}
-      <DocumentHeading
-        back={back}
-        number={bill.bill_number}
-        party={<>{bill.supplier_name}{bill.supplier_ref ? ` · Ref ${bill.supplier_ref}` : ""}</>}
-      >
-        <Tag type={status.tag} size="sm">{status.label}</Tag>
-        {bill.is_archived ? <Tag type="gray" size="sm">Archived</Tag> : null}
-      </DocumentHeading>
+      <div>
+        <BackButton {...back} />
+        <DocumentTitle
+          number={bill.bill_number}
+          party={<>{bill.supplier_name}{bill.supplier_ref ? ` · Ref ${bill.supplier_ref}` : ""}</>}
+        >
+          <Tag type={status.tag} size="sm">{status.label}</Tag>
+          {bill.is_archived ? <Tag type="gray" size="sm">Archived</Tag> : null}
+        </DocumentTitle>
+      </div>
 
       {canMutate && !imported ? (
         <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem" }}>

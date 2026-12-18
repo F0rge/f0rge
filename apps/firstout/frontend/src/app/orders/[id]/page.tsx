@@ -53,11 +53,13 @@ export default createDocumentPage({
 });
 
 function SalesOrderDetail({
-  data: order, related: { locations }, user, store, refresh,
+  data: order, visible, related: { locations }, user, store, refresh,
 }: DocumentPageProps<SalesOrder, ReturnType<typeof useLocationNames>>) {
   const [dialog, setDialog] = useState<"confirm" | "deposit" | "invoice" | "cancel" | null>(null);
   const [amount, setAmount] = useState("");
   const [tender, setTender] = useState<"cash" | "eft">("eft");
+
+  if (!visible) return null;
 
   const actions = salesOrderActions(order, user);
   const money = (value: string) => formatSourceAmount(value, order);

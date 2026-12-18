@@ -23,14 +23,15 @@ describe("createDocumentPage", () => {
     useRelated: () => related,
     Loading: () => "skeleton",
     Missing: ({ error }) => `missing: ${error}`,
-    Page: ({ data, current }: DocumentPageProps<Doc>) => `${data.number} ${current ? "current" : "refreshing"}`,
+    Page: ({ data, visible, current }: DocumentPageProps<Doc>) =>
+      visible ? `${data.number} ${current ? "current" : "refreshing"}` : "(mounted)",
   });
 
-  function paint(prepare: (client: ReturnType<typeof createQueryClient>) => void = () => {}) {
+  function paint(prepare: (client: ReturnType<typeof createQueryClient>) => void = () => {}, Screen = Page) {
     const client = createQueryClient();
     client.setDefaultOptions({ queries: { retry: false, retryOnMount: false } });
     prepare(client);
-    return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Page)));
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Screen)));
   }
 
   it("shows the skeleton without a document, and the kept copy while it refreshes", () => {
@@ -40,8 +41,20 @@ describe("createDocumentPage", () => {
 
   it("keeps the skeleton over the mounted page while a related load is pending", () => {
     related.pending = true;
-    expect(paint((client) => client.setQueryData(["documents", "7"], { number: "DOC-7" }))).toMatch(/^skeleton.*DOC-7/);
+    expect(paint((client) => client.setQueryData(["documents", "7"], { number: "DOC-7" }))).toBe("skeleton(mounted)");
     related.pending = false;
+  });
+
+  it("with `top`, draws the one back button around the skeleton and around the page", () => {
+    const Framed = createDocumentPage<Doc>({
+      queryKey: (id) => ["documents", id], load: async () => ({ number: "never" }), loadFailure: "Failed.", refreshes: [],
+      Loading: () => "skeleton", Missing: () => "missing",
+      top: { back: { href: "/documents", label: "Back to documents" }, Heading: ({ data }) => `<${data.number}>` },
+      Page: () => "page",
+    });
+    expect(paint(undefined, Framed)).toMatch(/<div style="align-self:flex-start"><button[^>]*>← Back to documents<\/button><\/div>skeleton/);
+    expect(paint((client) => client.setQueryData(["documents", "7"], { number: "DOC-7" }), Framed))
+      .toMatch(/<div><button[^>]*>← Back to documents<\/button>&lt;DOC-7&gt;<\/div>page/);
   });
 
   it("says why a document could not load", () => {
