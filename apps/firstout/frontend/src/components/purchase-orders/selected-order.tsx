@@ -2,11 +2,10 @@
 
 import { formatDate } from "@/lib/dates";
 import { useQuery } from "@tanstack/react-query";
-import { Fragment, useState } from "react";
+import { Fragment } from "react";
 import { ArrowRight, Document } from "@carbon/icons-react";
 import {
   Button,
-  InlineNotification,
   ProgressIndicator,
   ProgressStep,
   SkeletonPlaceholder,
@@ -15,6 +14,8 @@ import {
   Tile,
 } from "@carbon/react";
 import { useRouter } from "next/navigation";
+import { useDocumentAction } from "@/components/document-page/document-page";
+import { DocumentNotice } from "@/components/document-page/document-parts";
 import { LoadingRegion } from "@/components/page-loading";
 import {
   downloadPackingSheet,
@@ -81,7 +82,6 @@ export function SelectedOrderLoading({ announce = true }: { announce?: boolean }
 /** The caller keys this panel by order ID. */
 export function SelectedOrder({ id }: { id: string }) {
   const router = useRouter();
-  const [downloading, setDownloading] = useState(false);
   const orderQuery = useQuery({
     queryKey: ["purchase-orders", "detail", id],
     queryFn: () => getPurchaseOrder(id),
@@ -103,33 +103,16 @@ export function SelectedOrder({ id }: { id: string }) {
     void orderQuery.refetch();
     if (supplierQuery.isEnabled) void supplierQuery.refetch();
   };
-  async function packingSheet() {
-    if (!order || order.is_archive || downloading) return;
-    setDownloading(true);
-    setError(null);
-    try {
-      await downloadPackingSheet(order.id, order.po_number);
-    } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Could not download the packing sheet.",
-      );
-    } finally {
-      setDownloading(false);
-    }
-  }
+  const { busy: downloading, run } = useDocumentAction(setError);
   if (loading)
     return <SelectedOrderLoading />;
   if (!order)
     return (
       <div className={styles.stack}>
-        <InlineNotification
+        <DocumentNotice
           kind="error"
-          lowContrast
           title="Purchase order unavailable"
           subtitle={error || "Could not load this purchase order."}
-          hideCloseButton
         />
         <Button kind="tertiary" onClick={retry}>
           Try again
@@ -163,22 +146,18 @@ export function SelectedOrder({ id }: { id: string }) {
             </p>
           </div>
           {error && (
-            <InlineNotification
+            <DocumentNotice
               kind="error"
-              lowContrast
               title="Could not complete action"
               subtitle={error}
-              hideCloseButton
             />
           )}
           {currencyError && (
             <div className={styles.smallStack}>
-              <InlineNotification
+              <DocumentNotice
                 kind="warning"
-                lowContrast
                 title="Supplier currency unavailable"
                 subtitle={currencyError}
-                hideCloseButton
               />
               <Button
                 kind="ghost"
@@ -237,12 +216,10 @@ export function SelectedOrder({ id }: { id: string }) {
             )}
           </dl>
           {order.is_archive ? (
-            <InlineNotification
+            <DocumentNotice
               kind="info"
-              lowContrast
               title="Imported history"
               subtitle="This order is read-only. Open it to see the original source details and amounts."
-              hideCloseButton
             />
           ) : step >= 0 ? (
             <div className={styles.progress}>
@@ -260,9 +237,8 @@ export function SelectedOrder({ id }: { id: string }) {
               </ProgressIndicator>
             </div>
           ) : (
-            <InlineNotification
+            <DocumentNotice
               kind={order.needs_sku_count ? "warning" : "info"}
-              lowContrast
               title={
                 order.status === "pending_approval"
                   ? "Waiting for approval"
@@ -273,7 +249,6 @@ export function SelectedOrder({ id }: { id: string }) {
                   ? `${order.needs_sku_count} order lines need a SKU before approval.`
                   : "Open the purchase order to review its full details and available actions."
               }
-              hideCloseButton
             />
           )}
           {order.notes && (
@@ -300,7 +275,10 @@ export function SelectedOrder({ id }: { id: string }) {
                 kind="tertiary"
                 renderIcon={Document}
                 disabled={downloading}
-                onClick={() => void packingSheet()}
+                onClick={() => void run(
+                  "Could not download the packing sheet.",
+                  () => downloadPackingSheet(order.id, order.po_number),
+                )}
               >
                 {downloading ? "Downloading…" : "Packing sheet"}
               </Button>

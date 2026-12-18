@@ -122,6 +122,12 @@ const OrdersTable = createWorkspaceTable<SalesOrderListItem, OrdersContext>({
   ],
 });
 
+/** What staff do next with a storefront order collected in the shop. */
+const COLLECTION_STEPS = [
+  { from: "confirmed", to: "ready_for_collection", label: "Ready for collection" },
+  { from: "ready_for_collection", to: "collected", label: "Collected" },
+] as const;
+
 function selectedLineRefund(status: StorefrontRefundStatus, quantities: Record<string, string>): {
   valid: boolean;
   lines: { external_line_id: string; quantity: number }[];
@@ -198,6 +204,19 @@ export default function OrdersPage() {
         await loadOrders();
       })
       .catch((err) => setError(err instanceof ApiError ? err.message : "Pick failed"));
+
+  const actOnHandoff = (
+    handoff: StorefrontHandoff,
+    setActing: (id: string | null) => void,
+    action: (id: string) => Promise<unknown>,
+    failure: string,
+  ) => {
+    setActing(handoff.id);
+    void action(handoff.id)
+      .then(loadOrders)
+      .catch((err) => setError(err instanceof ApiError ? err.message : failure))
+      .finally(() => setActing(null));
+  };
 
   const openRefund = (handoff: StorefrontHandoff) => {
     const sequence = ++refundViewSequence.current;
@@ -347,61 +366,30 @@ export default function OrdersPage() {
                     size="sm"
                     kind="secondary"
                     disabled={!handoffsCurrent || retryingHandoffId === handoff.id}
-                    onClick={() => {
-                      setRetryingHandoffId(handoff.id);
-                      void retryStorefrontHandoff(handoff.id)
-                        .then(async () => {
-                          await loadOrders();
-                        })
-                        .catch((err) =>
-                          setError(err instanceof ApiError ? err.message : "Storefront retry failed"),
-                        )
-                        .finally(() => setRetryingHandoffId(null));
-                    }}
+                    onClick={() => actOnHandoff(
+                      handoff, setRetryingHandoffId, retryStorefrontHandoff, "Storefront retry failed",
+                    )}
                   >
                     Retry
                   </Button>
                 ) : null}
-                {canCollect && handoff.status === "imported" && handoff.fulfillment_type === "collection" && handoff.fulfillment_status === "confirmed" ? (
+                {canCollect && handoff.status === "imported" && handoff.fulfillment_type === "collection" &&
+                  COLLECTION_STEPS.filter((step) => step.from === handoff.fulfillment_status).map((step) => (
                   <Button
+                    key={step.to}
                     size="sm"
                     kind="secondary"
                     disabled={!handoffsCurrent || collectingHandoffId === handoff.id}
-                    onClick={() => {
-                      setCollectingHandoffId(handoff.id);
-                      void updateStorefrontCollectionStatus(handoff.id, "ready_for_collection")
-                        .then(async () => {
-                          await loadOrders();
-                        })
-                        .catch((err) =>
-                          setError(err instanceof ApiError ? err.message : "Collection status could not be updated"),
-                        )
-                        .finally(() => setCollectingHandoffId(null));
-                    }}
+                    onClick={() => actOnHandoff(
+                      handoff,
+                      setCollectingHandoffId,
+                      (id) => updateStorefrontCollectionStatus(id, step.to),
+                      "Collection status could not be updated",
+                    )}
                   >
-                    Ready for collection
+                    {step.label}
                   </Button>
-                ) : null}
-                {canCollect && handoff.status === "imported" && handoff.fulfillment_type === "collection" && handoff.fulfillment_status === "ready_for_collection" ? (
-                  <Button
-                    size="sm"
-                    kind="secondary"
-                    disabled={!handoffsCurrent || collectingHandoffId === handoff.id}
-                    onClick={() => {
-                      setCollectingHandoffId(handoff.id);
-                      void updateStorefrontCollectionStatus(handoff.id, "collected")
-                        .then(async () => {
-                          await loadOrders();
-                        })
-                        .catch((err) =>
-                          setError(err instanceof ApiError ? err.message : "Collection status could not be updated"),
-                        )
-                        .finally(() => setCollectingHandoffId(null));
-                    }}
-                  >
-                    Collected
-                  </Button>
-                ) : null}
+                ))}
                 {canRefund && handoff.status === "imported" ? (
                   <Button size="sm" kind="secondary" disabled={!handoffsCurrent} onClick={() => openRefund(handoff)}>
                     Refund

@@ -10,24 +10,17 @@ import {
   ComboBox,
   Dropdown,
   IconButton,
-  InlineNotification,
   Modal,
   NumberInput,
   ProgressIndicator,
   ProgressStep,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableHeader,
-  TableRow,
   Tag,
   TextArea,
   TextInput,
   Tile,
 } from "@carbon/react";
 
+import { DocumentNotice, DocumentTable, textFields } from "@/components/document-page/document-parts";
 import { LoadingField, LoadingRegion } from "@/components/page-loading";
 import {
   createPurchaseOrder,
@@ -175,6 +168,7 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
     setDirty(true);
     setDraft((current) => ({ ...current, ...patch }));
   }
+  const text = textFields(draft, patch);
   function updateLine(key: string, patch: Partial<OrderLine>) {
     setDirty(true);
     setLines((lines) =>
@@ -359,12 +353,10 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
           </div>
           {loadError && (
             <div className={styles.stack}>
-              <InlineNotification
-                lowContrast
+              <DocumentNotice
                 kind="error"
                 title={choices ? "Suppliers and products may be out of date" : "Order form unavailable"}
                 subtitle={loadError}
-                hideCloseButton
               />
               <Button
                 kind="tertiary"
@@ -375,32 +367,26 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
             </div>
           )}
           {prefill === "missing" && (
-            <InlineNotification
-              lowContrast
+            <DocumentNotice
               kind="warning"
               title="That SKU can't be ordered"
               subtitle="It is archived or no longer exists. Choose a product on the order lines."
-              hideCloseButton
             />
           )}
           {serverError && (
             <div id="po-create-server-error" tabIndex={-1}>
-              <InlineNotification
-                lowContrast
+              <DocumentNotice
                 kind="error"
                 title="Could not create purchase order"
                 subtitle={serverError}
-                hideCloseButton
               />
             </div>
           )}
           {!!Object.keys(errors).length && (
-            <InlineNotification
-              lowContrast
+            <DocumentNotice
               kind="error"
               title="Check the highlighted fields"
               subtitle="Complete the required information before continuing."
-              hideCloseButton
             />
           )}
           {loading ? (
@@ -453,10 +439,7 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
                         id="po-supplier-ref"
                         labelText="Supplier reference (optional)"
                         maxLength={128}
-                        value={draft.supplier_ref}
-                        onChange={(event) =>
-                          patch({ supplier_ref: event.target.value })
-                        }
+                        {...text("supplier_ref")}
                         helperText="The supplier’s reference. Your PO number is assigned on creation."
                         invalid={!!errors["po-supplier-ref"]}
                         invalidText={errors["po-supplier-ref"]}
@@ -496,8 +479,7 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
                       id="po-notes"
                       labelText="Order notes (optional)"
                       rows={3}
-                      value={draft.notes}
-                      onChange={(event) => patch({ notes: event.target.value })}
+                      {...text("notes")}
                     />
                     <Checkbox
                       id="po-submit-for-approval"
@@ -536,6 +518,7 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
                         (item) => item.id === line.sku_id,
                       );
                       const fabric = displayFabric(sku?.fabric);
+                      const lineText = textFields<OrderLine>(line, (patch) => updateLine(line.key, patch));
                       return (
                         <Tile key={line.key}>
                           <div className={styles.stack}>
@@ -641,14 +624,9 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
                                   ? "Line description (optional)"
                                   : "Item description (required without a SKU)"
                               }
-                              value={line.description}
                               maxLength={512}
                               placeholder={sku?.name}
-                              onChange={(event) =>
-                                updateLine(line.key, {
-                                  description: event.target.value,
-                                })
-                              }
+                              {...lineText("description")}
                               invalid={
                                 !!errors[lineFieldId(line, "description")]
                               }
@@ -682,13 +660,8 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
                               <TextInput
                                 id={lineFieldId(line, "factory")}
                                 labelText={`Factory unit amount (${currency}, required)`}
-                                value={line.factory_unit_amount}
                                 inputMode="decimal"
-                                onChange={(event) =>
-                                  updateLine(line.key, {
-                                    factory_unit_amount: event.target.value,
-                                  })
-                                }
+                                {...lineText("factory_unit_amount")}
                                 invalid={!!errors[lineFieldId(line, "factory")]}
                                 invalidText={
                                   errors[lineFieldId(line, "factory")]
@@ -710,12 +683,7 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
                             <TextInput
                               id={lineFieldId(line, "notes")}
                               labelText="Line note (optional)"
-                              value={line.notes}
-                              onChange={(event) =>
-                                updateLine(line.key, {
-                                  notes: event.target.value,
-                                })
-                              }
+                              {...lineText("notes")}
                             />
                             {!sku && (
                               <p className="cds--type-helper-text-01">
@@ -769,84 +737,32 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
                         </div>
                       </div>
                     </Tile>
-                    <TableContainer
+                    <DocumentTable
                       title="Order lines"
                       description="Factory amounts in the supplier’s currency"
-                    >
-                      <div className={styles.tableScroll}>
-                        <Table aria-label="Review purchase order lines">
-                          <TableHead>
-                            <TableRow>
-                              <TableHeader>Item</TableHeader>
-                              <TableHeader>Supplier code</TableHeader>
-                              <TableHeader className={styles.numeric}>
-                                Qty
-                              </TableHeader>
-                              <TableHeader className={styles.numeric}>
-                                Unit amount
-                              </TableHeader>
-                              <TableHeader className={styles.numeric}>
-                                Line total
-                              </TableHeader>
-                            </TableRow>
-                          </TableHead>
-                          <TableBody>
-                            {draft.lines.map((line) => {
-                              const sku = choices.skus.find(
-                                (item) => item.id === line.sku_id,
-                              );
-                              return (
-                                <TableRow key={line.key}>
-                                  <TableCell>
-                                    <p className="cds--type-body-01">
-                                      {sku
-                                        ? `${sku.our_ref} · ${sku.name}`
-                                        : line.description}
-                                    </p>
-                                    {sku && displayFabric(sku.fabric) && (
-                                      <p className="cds--type-label-01">
-                                        {displayFabric(sku.fabric)}
-                                      </p>
-                                    )}
-                                    {!sku && (
-                                      <Tag type="warm-gray">Needs SKU</Tag>
-                                    )}
-                                    {sku && line.description && (
-                                      <p className="cds--type-label-01">
-                                        {line.description}
-                                      </p>
-                                    )}
-                                    {line.notes && (
-                                      <p className="cds--type-label-01">
-                                        Note: {line.notes}
-                                      </p>
-                                    )}
-                                  </TableCell>
-                                  <TableCell>
-                                    {line.supplier_code || "—"}
-                                  </TableCell>
-                                  <TableCell className={styles.numeric}>
-                                    {line.qty}
-                                  </TableCell>
-                                  <TableCell className={styles.numeric}>
-                                    {formatFactoryAmount(
-                                      line.factory_unit_amount,
-                                      currency,
-                                    )}
-                                  </TableCell>
-                                  <TableCell className={styles.numeric}>
-                                    {formatFactoryAmount(
-                                      factoryTotal([line]),
-                                      currency,
-                                    )}
-                                  </TableCell>
-                                </TableRow>
-                              );
-                            })}
-                          </TableBody>
-                        </Table>
-                      </div>
-                    </TableContainer>
+                      scrollClassName={styles.tableScroll}
+                      table={{ "aria-label": "Review purchase order lines" }}
+                      rows={draft.lines}
+                      rowKey={(line) => line.key}
+                      columns={[
+                        {
+                          header: "Item",
+                          cell: (line) => <ReviewItem line={line} sku={choices.skus.find((item) => item.id === line.sku_id)} />,
+                        },
+                        { header: "Supplier code", cell: (line) => line.supplier_code || "—" },
+                        { header: "Qty", className: styles.numeric, cell: (line) => line.qty },
+                        {
+                          header: "Unit amount",
+                          className: styles.numeric,
+                          cell: (line) => formatFactoryAmount(line.factory_unit_amount, currency),
+                        },
+                        {
+                          header: "Line total",
+                          className: styles.numeric,
+                          cell: (line) => formatFactoryAmount(factoryTotal([line]), currency),
+                        },
+                      ]}
+                    />
                     <div className={styles.between}>
                       <p className="cds--type-body-01">
                         {draft.lines.length}{" "}
@@ -871,9 +787,7 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
                         </p>
                       </div>
                     )}
-                    <InlineNotification
-                      lowContrast
-                      hideCloseButton
+                    <DocumentNotice
                       kind={unlinked ? "warning" : "info"}
                       title={
                         requiresApproval
@@ -901,5 +815,18 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
         </div>
       )}
     </Modal>
+  );
+}
+
+function ReviewItem({ line, sku }: { line: OrderLine; sku: SkuOption | undefined }) {
+  const details = sku
+    ? [displayFabric(sku.fabric), line.description, line.notes && `Note: ${line.notes}`]
+    : [line.notes && `Note: ${line.notes}`];
+  return (
+    <>
+      <p className="cds--type-body-01">{sku ? skuLabel(sku) : line.description}</p>
+      {!sku && <Tag type="warm-gray">Needs SKU</Tag>}
+      {details.filter(Boolean).map((text, index) => <p key={index} className="cds--type-label-01">{text}</p>)}
+    </>
   );
 }

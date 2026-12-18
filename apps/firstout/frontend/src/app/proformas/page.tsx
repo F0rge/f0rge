@@ -6,8 +6,6 @@ import { referenceQueries } from "@/lib/queries";
 import { ErrorNotice } from "@/components/error-notice";
 import {
   Button,
-  FileUploaderDropContainer,
-  FileUploaderItem,
   Modal,
   Select,
   SelectItem,
@@ -17,6 +15,8 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { useDocumentAction } from "@/components/document-page/document-page";
+import { PdfField, textFields } from "@/components/document-page/document-parts";
 import {
   canMutateCatalogue,
   createProforma,
@@ -28,19 +28,7 @@ import { useAuth } from "@/lib/auth";
 import { workspaceIdentity } from "@/lib/record-workspace";
 import { RecordWorkspace, RecordDetails, RecordDetail, type RecordWorkspaceAdapter } from "@/components/record-workspace";
 
-type ProformaForm = {
-  supplier_id: string;
-  invoice_number: string;
-  invoice_date: string;
-  currency: string;
-};
-
-const emptyForm: ProformaForm = {
-  supplier_id: "",
-  invoice_number: "",
-  invoice_date: "",
-  currency: "",
-};
+const emptyForm = { supplier_id: "", invoice_number: "", invoice_date: "", currency: "" };
 
 export default function ProformasPage() {
   const { user } = useAuth();
@@ -55,9 +43,10 @@ function ProformasContent() {
   const suppliersQuery = useQuery({ ...referenceQueries.suppliers, enabled: createOpen && canMutate });
   const suppliers = suppliersQuery.data ?? [];
   const { error, setError } = usePageError(suppliersQuery.error, "Failed to load suppliers.");
-  const [form, setForm] = useState<ProformaForm>(emptyForm);
+  const [form, setForm] = useState(emptyForm);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, run } = useDocumentAction(setError);
+  const field = textFields(form, (patch) => setForm((current) => ({ ...current, ...patch })));
 
   function resetForm() {
     setForm(emptyForm);
@@ -75,9 +64,7 @@ function ProformasContent() {
       setError("A PDF file is required.");
       return;
     }
-    setSaving(true);
-    setError(null);
-    try {
+    await run("Failed to file proforma invoice.", async () => {
       await createProforma({
         supplier_id: form.supplier_id,
         invoice_number: form.invoice_number.trim(),
@@ -88,11 +75,7 @@ function ProformasContent() {
       setCreateOpen(false);
       resetForm();
       setRefreshKey((value) => value + 1);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to file proforma invoice.");
-    } finally {
-      setSaving(false);
-    }
+    });
   }
 
   async function handleDownload(proformaId: string, invoiceNumber: string) {
@@ -157,10 +140,7 @@ function ProformasContent() {
           <Select
             id="proforma-supplier"
             labelText="Supplier"
-            value={form.supplier_id}
-            onChange={(event) =>
-              setForm((current) => ({ ...current, supplier_id: event.target.value }))
-            }
+            {...field("supplier_id")}
           >
             <SelectItem value="" text="Select a supplier" />
             {suppliers.map((supplier) => (
@@ -170,54 +150,28 @@ function ProformasContent() {
           <TextInput
             id="proforma-invoice-number"
             labelText="Invoice number"
-            value={form.invoice_number}
-            onChange={(event) =>
-              setForm((current) => ({ ...current, invoice_number: event.target.value }))
-            }
+            {...field("invoice_number")}
             required
           />
           <TextInput
             id="proforma-invoice-date"
             labelText="Invoice date"
             type="date"
-            value={form.invoice_date}
-            onChange={(event) =>
-              setForm((current) => ({ ...current, invoice_date: event.target.value }))
-            }
+            {...field("invoice_date")}
             required
           />
           <TextInput
             id="proforma-currency"
             labelText="Currency"
             helperText="Defaults to USD"
-            value={form.currency}
-            onChange={(event) =>
-              setForm((current) => ({ ...current, currency: event.target.value }))
-            }
+            {...field("currency")}
           />
-          <div>
-            <p className="cds--label">PDF</p>
-            <FileUploaderDropContainer
-              disabled={saving}
-              accept={["application/pdf", ".pdf"]}
-              labelText="Drag and drop a PDF here or click to upload"
-              multiple={false}
-              onAddFiles={(_, { addedFiles }) => {
-                if (saving) return;
-                const file = addedFiles[0];
-                if (file && !file.invalidFileType) {
-                  setPdfFile(file);
-                }
-              }}
-            />
-            {pdfFile ? (
-              <FileUploaderItem
-                name={pdfFile.name}
-                status="complete"
-                onDelete={() => { if (!saving) setPdfFile(null); }}
-              />
-            ) : null}
-          </div>
+          <PdfField
+            file={pdfFile}
+            onChange={setPdfFile}
+            labelText="Drag and drop a PDF here or click to upload"
+            disabled={saving}
+          />
         </Stack></fieldset>
       </Modal>
     </Stack>
