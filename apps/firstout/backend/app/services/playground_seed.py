@@ -52,7 +52,6 @@ from app.services.locations import LocationSeedService
 from app.services.payments import PaymentService
 from app.services.object_storage import overwrite_bytes, read_bytes
 from app.services.placeholder_pdf import PLACEHOLDER_PDF, is_openable_pdf
-from app.services.playground_bi_catalog import load_rows
 from app.services.proformas import ProformaService
 from app.services.purchase_orders import PurchaseOrderService
 from app.services.sku_classification import seed_categories
@@ -656,6 +655,9 @@ class PlaygroundSeedService:
         self, sku_service: SkuService, owner_id: uuid.UUID, filename: str
     ) -> dict[str, Sku]:
         """Create one SKU with opening stock per CSV row, keyed by ``our_ref``."""
+        # Imported here so the API never reads the demo CSVs unless the seed runs.
+        from app.services.playground_bi_catalog import load_rows
+
         rows = load_rows(filename)
         location_ids = {
             name: (await self._location_by_name(name)).id for name in {r["location"] for r in rows}
