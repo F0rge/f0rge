@@ -107,7 +107,8 @@ class PickPreviewResponse(BaseModel):
 
     @computed_field
     @property
-    def qty_short(self) -> bool:
+    def has_short_line(self) -> bool:
+        """Any line's qty_short is above zero: there is not enough stock for this quantity."""
         return any(line.qty_short > 0 for line in self.lines)
 
 
@@ -167,9 +168,12 @@ class PickResponse(BaseModel):
 
     @computed_field
     @property
-    def qty_short(self) -> bool:
-        # The listed allocations leave out archived locations, so stock promised from one
-        # counts as short here although the line's own qty_short still includes it.
+    def listed_allocations_short(self) -> bool:
+        """The allocations listed on some line add up to less than it needs.
+
+        Archived locations are not listed, so stock allocated from one counts as short here,
+        while that line's qty_short still counts it as allocated and confirming is not refused.
+        """
         return any(
             sum(cell.qty for cell in line.allocations) < line.qty_needed for line in self.lines
         )

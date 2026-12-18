@@ -90,17 +90,19 @@ def test_pick_without_a_kit_is_for_its_first_line() -> None:
 def test_pick_with_neither_kit_nor_lines_is_blank() -> None:
     body = _pick(**NO_KIT).model_dump(mode="json")
     assert (body["sku_id"], body["sku_our_ref"], body["sku_name"], body["qty"]) == ("", "", "", 0)
-    assert body["qty_short"] is False
+    assert body["listed_allocations_short"] is False
 
 
 def test_pick_is_short_when_the_listed_allocations_do_not_cover_a_line() -> None:
-    assert _pick(lines=[_line("LEG", 8, 6, 2), _line("TOP", 2, 2)]).qty_short is False
-    assert _pick(lines=[_line("LEG", 8, 6, 2), _line("TOP", 2, 1)]).qty_short is True
-    assert _pick(lines=[_line("LEG", 1)]).qty_short is True
+    assert (
+        _pick(lines=[_line("LEG", 8, 6, 2), _line("TOP", 2, 2)]).listed_allocations_short is False
+    )
+    assert _pick(lines=[_line("LEG", 8, 6, 2), _line("TOP", 2, 1)]).listed_allocations_short is True
+    assert _pick(lines=[_line("LEG", 1)]).listed_allocations_short is True
     # Allocated from an archived location: not listed, so short, though the line is not.
     archived = _line("LEG", 2, 0)
     assert archived.qty_short == 0
-    assert _pick(lines=[archived]).qty_short is True
+    assert _pick(lines=[archived]).listed_allocations_short is True
 
 
 @pytest.mark.parametrize("shorts, expected", [((2, 0), True), ((0, 1), True), ((0, 0), False)])
@@ -111,7 +113,7 @@ def test_pick_preview_is_short_when_any_line_is(shorts: tuple[int, int], expecte
         needs_confirm=False,
         lines=[_line("LEG", 8, 8, short=shorts[0]), _line("TOP", 2, 2, short=shorts[1])],
     )
-    assert preview.model_dump()["qty_short"] is expected
+    assert preview.model_dump()["has_short_line"] is expected
 
 
 @pytest.mark.parametrize("status", list(PickStatus))

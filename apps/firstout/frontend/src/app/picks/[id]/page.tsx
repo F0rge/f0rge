@@ -93,7 +93,7 @@ function PickDetail({ id }: { id: string }) {
   }
   const onHand = onHandFromLines(lines);
   const needsConfirm = pick?.needs_confirm;
-  const qtyShort = pick?.qty_short;
+  const qtyShort = pick?.listed_allocations_short;
 
   const current = !!user && !denied && currentForWrite(detail);
   const allocationCurrent = current && currentForWrite(locations) && (!wantsDefaults || currentForWrite(defaults));

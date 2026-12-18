@@ -7,7 +7,14 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, selectinload
 
-from app.models.pick import Pick, PickAllocation, PickLine, PickSourceType, PickStatus
+from app.models.pick import (
+    PICK_COMMITMENT_STATUSES,
+    Pick,
+    PickAllocation,
+    PickLine,
+    PickSourceType,
+    PickStatus,
+)
 from app.models.transfer import Transfer
 from f0rge_db.crud import BaseCRUD
 
@@ -114,7 +121,7 @@ class PickCRUD(BaseCRUD):
                 Pick.source_id == source_id,
                 Pick.kit_sku_id.is_not(None),
                 key_column.in_(line_keys),
-                Pick.status.in_((PickStatus.CONFIRMED, PickStatus.PICKING, PickStatus.STAGED)),
+                Pick.status.in_(PICK_COMMITMENT_STATUSES),
             )
             .order_by(Pick.id)
             .with_for_update()

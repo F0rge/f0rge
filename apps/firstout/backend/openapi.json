@@ -33796,9 +33796,10 @@
             "type": "array",
             "title": "Lines"
           },
-          "qty_short": {
+          "has_short_line": {
             "type": "boolean",
-            "title": "Qty Short",
+            "title": "Has Short Line",
+            "description": "Any line's qty_short is above zero: there is not enough stock for this quantity.",
             "readOnly": true
           }
         },
@@ -33808,7 +33809,7 @@
           "kit_qty",
           "needs_confirm",
           "lines",
-          "qty_short"
+          "has_short_line"
         ],
         "title": "PickPreviewResponse"
       },
@@ -33991,9 +33992,10 @@
             "title": "Qty",
             "readOnly": true
           },
-          "qty_short": {
+          "listed_allocations_short": {
             "type": "boolean",
-            "title": "Qty Short",
+            "title": "Listed Allocations Short",
+            "description": "The allocations listed on some line add up to less than it needs.\n\nArchived locations are not listed, so stock allocated from one counts as short here,\nwhile that line's qty_short still counts it as allocated and confirming is not refused.",
             "readOnly": true
           },
           "is_till_commitment": {
@@ -34028,7 +34030,7 @@
           "sku_our_ref",
           "sku_name",
           "qty",
-          "qty_short",
+          "listed_allocations_short",
           "is_till_commitment"
         ],
         "title": "PickResponse"
@@ -49447,9 +49449,10 @@
             "title": "Qty",
             "readOnly": true
           },
-          "qty_short": {
+          "listed_allocations_short": {
             "type": "boolean",
-            "title": "Qty Short",
+            "title": "Listed Allocations Short",
+            "description": "The allocations listed on some line add up to less than it needs.\n\nArchived locations are not listed, so stock allocated from one counts as short here,\nwhile that line's qty_short still counts it as allocated and confirming is not refused.",
             "readOnly": true
           },
           "is_till_commitment": {
@@ -49494,7 +49497,7 @@
           "sku_our_ref",
           "sku_name",
           "qty",
-          "qty_short",
+          "listed_allocations_short",
           "is_till_commitment",
           "is_closed",
           "item_label"

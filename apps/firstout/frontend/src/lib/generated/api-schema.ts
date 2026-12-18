@@ -10961,8 +10961,11 @@ export interface components {
             needs_confirm: boolean;
             /** Lines */
             lines: components["schemas"]["PickLineResponse"][];
-            /** Qty Short */
-            readonly qty_short: boolean;
+            /**
+             * Has Short Line
+             * @description Any line's qty_short is above zero: there is not enough stock for this quantity.
+             */
+            readonly has_short_line: boolean;
         };
         /** PickResponse */
         PickResponse: {
@@ -11019,8 +11022,14 @@ export interface components {
             readonly sku_name: string;
             /** Qty */
             readonly qty: number;
-            /** Qty Short */
-            readonly qty_short: boolean;
+            /**
+             * Listed Allocations Short
+             * @description The allocations listed on some line add up to less than it needs.
+             *
+             *     Archived locations are not listed, so stock allocated from one counts as short here,
+             *     while that line's qty_short still counts it as allocated and confirming is not refused.
+             */
+            readonly listed_allocations_short: boolean;
             /**
              * Is Till Commitment
              * @description A confirmed till kit pick that no sale has used yet: the till can resume it.
@@ -16171,8 +16180,14 @@ export interface components {
             readonly sku_name: string;
             /** Qty */
             readonly qty: number;
-            /** Qty Short */
-            readonly qty_short: boolean;
+            /**
+             * Listed Allocations Short
+             * @description The allocations listed on some line add up to less than it needs.
+             *
+             *     Archived locations are not listed, so stock allocated from one counts as short here,
+             *     while that line's qty_short still counts it as allocated and confirming is not refused.
+             */
+            readonly listed_allocations_short: boolean;
             /**
              * Is Till Commitment
              * @description A confirmed till kit pick that no sale has used yet: the till can resume it.

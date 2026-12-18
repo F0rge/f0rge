@@ -37,7 +37,7 @@ class PickStatus(str, enum.Enum):
     CANCELLED = "cancelled"
 
 
-# The pick is confirmed and its stock is promised to the sale it was made for.
+# Confirmed and not cancelled: the stock is promised to the document the pick was made for.
 PICK_COMMITMENT_STATUSES = (PickStatus.CONFIRMED, PickStatus.PICKING, PickStatus.STAGED)
 
 

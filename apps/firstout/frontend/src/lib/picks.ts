@@ -9,8 +9,13 @@ export type PickAllocation = Schema["PickAllocationResponse"];
 export type PickLine = Schema["PickLineResponse"];
 export type PickDocument = Schema["PickResponse"];
 export type PickPreview = Schema["PickPreviewResponse"];
-export type CreatePickPayload = Schema["PickCreate"];
-export type UpdatePickPayload = Schema["PickUpdate"];
+/** One origin per pick: the schema cannot say so, the API refuses anything else. */
+export type CreatePickPayload =
+  | { sku_id: string; qty: number; customer_id?: string }
+  | { invoice_id: string }
+  | { layby_id: string }
+  | { sales_order_line_id: string };
+export type UpdatePickPayload = { lines: Required<Schema["PickLineUpdate"]>[] };
 /** The allocator's choice on live stock for a draft pick, not saved (GET /picks/{id}/default-allocations). */
 export type PickDefaultAllocations = Schema["PickDefaultAllocationsResponse"];
 
