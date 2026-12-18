@@ -247,7 +247,8 @@ async def test_price_list_options_are_the_active_lists_by_name(owner_client, asy
     await async_db.flush()
     full = await _get(owner_client, "/api/v1/price-lists")
     assert await _get(owner_client, "/api/v1/price-lists/options") == [
-        {key: row[key] for key in ("id", "name", "till_require_listed_price")} for row in full
+        {key: row[key] for key in ("id", "name", "till_require_listed_price", "is_cin7_generated")}
+        for row in full
     ]
     assert [row["name"] for row in full if row["name"].startswith("Light")] == [
         "Light A",
