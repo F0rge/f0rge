@@ -26,6 +26,13 @@ const statement = { closing_balance_zar: "0.00", closing_date: "2026-01-31" };
 const AUTH = { authorization: "Bearer token", "x-firstout-tab": "tab-1" };
 const JSON_HEADERS = { ...AUTH, "content-type": "application/json" };
 
+const sku = { our_ref: "R1", name: "Oak table", design: "Oak" };
+const route = { from_location_id: "l1", to_location_id: "l2" };
+const item = { sku_id: "s1", qty: 2 };
+const sources = { location_id: "l1", invoice_id: "i1", layby_id: "lb1", sales_order_id: "so1" };
+const goodsBack: api.CreateStockReturnPayload = { invoice_id: "i1", location_id: "l1", reason: "damaged", disposition: "restock", lines: [] };
+const layby: api.CreateLaybyPayload = { customer_id: "c1", location_id: "l1", due_date: "2026-02-01", hold_stock: false, deposit_amount: "0", tender: "cash", lines: [] };
+
 /** What each kind of endpoint helper puts on the wire: method, path and query, headers, body. */
 it.each<[string, () => Promise<unknown>, string, unknown?]>([
   ["get", () => api.listLocations(), "GET /locations"],
@@ -44,6 +51,31 @@ it.each<[string, () => Promise<unknown>, string, unknown?]>([
   ["free text", () => api.searchAll("oak & ash"), "GET /search?q=oak%20%26%20ash"],
   ["blank optional fields", () => api.startStocktake({ location_id: "l1", category: " " }), "POST /stocktakes", { location_id: "l1" }],
   ["empty body", () => api.confirmPick("k1"), "POST /picks/k1/confirm", {}],
+  // Functions that build their own body: blank fields stay out, set ones are trimmed, and a 0 that means something is kept.
+  ["product, blank optionals", () => api.createSku({ ...sku, our_barcode: " ", category: "", opening_date: "", carton_count: 0 }), "POST /skus", sku],
+  ["product, all set", () => api.createSku({ ...sku, our_barcode: " 6001 ", category: " Sofas ", opening_date: " 2026-01-05 ", carton_count: 1 }), "POST /skus", { ...sku, our_barcode: "6001", category: "Sofas", opening_date: "2026-01-05", carton_count: 1 }],
+  ["transfer, blank bins and notes", () => api.createTransfer({ ...route, lines: [{ ...item, from_bin_id: " ", to_bin_id: "" }], notes: "  " }), "POST /transfers", { ...route, lines: [item] }],
+  ["transfer, bins and notes", () => api.createTransfer({ ...route, lines: [{ ...item, from_bin_id: " b1 ", to_bin_id: " b2 " }], notes: " fragile " }), "POST /transfers", { ...route, lines: [{ ...item, from_bin_id: "b1", to_bin_id: "b2" }], notes: "fragile" }],
+  ["delivery for an invoice", () => api.createDelivery({ ...sources, source_type: "invoice", notes: " gate 2 " }), "POST /deliveries", { source_type: "invoice", location_id: "l1", invoice_id: "i1", notes: "gate 2" }],
+  ["delivery for a layby", () => api.createDelivery({ ...sources, source_type: "layby", notes: " " }), "POST /deliveries", { source_type: "layby", location_id: "l1", layby_id: "lb1" }],
+  ["delivery for a sales order", () => api.createDelivery({ ...sources, source_type: "sales_order" }), "POST /deliveries", { source_type: "sales_order", location_id: "l1", sales_order_id: "so1" }],
+  ["delivered, nothing filled in", () => api.completeDelivery("d1", { delivery_date: " ", tracking_number: "", carrier: "" }), "POST /deliveries/d1/complete", {}],
+  ["delivered, all filled in", () => api.completeDelivery("d1", { delivery_date: " 2026-01-05 ", tracking_number: "T1", carrier: "DHL" }), "POST /deliveries/d1/complete", { delivery_date: "2026-01-05", tracking_number: "T1", carrier: "DHL" }],
+  ["packed without a carton count", () => api.packDelivery("d1"), "POST /deliveries/d1/pack", {}],
+  ["packed with 0 cartons", () => api.packDelivery("d1", 0), "POST /deliveries/d1/pack", { carton_count: 0 }],
+  ["return, blank notes", () => api.createReturn({ ...goodsBack, notes: " " }), "POST /returns", goodsBack],
+  ["return, notes", () => api.createReturn({ ...goodsBack, notes: " scratched " }), "POST /returns", { ...goodsBack, notes: "scratched" }],
+  ["layby, blank notes", () => api.createLayby({ ...layby, notes: "" }), "POST /laybys", layby],
+  ["layby, notes", () => api.createLayby({ ...layby, notes: " ring first " }), "POST /laybys", { ...layby, notes: "ring first" }],
+  ["adjustment", () => api.createAdjustment({ location_id: "l1", reason: "damage", notes: " " }), "POST /adjustments", { location_id: "l1", reason: "damage" }],
+  ["adjustment line without a cost", () => api.addAdjustmentLine("a1", { sku_id: "s1", qty_delta: -2, unit_cost_zar: " " }), "POST /adjustments/a1/lines", { sku_id: "s1", qty_delta: -2 }],
+  ["adjustment line with a cost", () => api.addAdjustmentLine("a1", { sku_id: "s1", qty_delta: 2, unit_cost_zar: " 4.50 " }), "POST /adjustments/a1/lines", { sku_id: "s1", qty_delta: 2, unit_cost_zar: "4.50" }],
+  ["adjustment line at 0", () => api.patchAdjustmentLine("a1", "n1", { qty_delta: 0, unit_cost_zar: "" }), "PATCH /adjustments/a1/lines/n1", { qty_delta: 0 }],
+  ["VAT lock alone", () => api.lockVat201Period("v1", { lock_books: false }), "POST /vat201/periods/v1/lock", {}],
+  ["VAT lock with the books", () => api.lockVat201Period("v1", { lock_books: true }), "POST /vat201/periods/v1/lock", { lock_books: true }],
+  ["pick staged, nothing chosen", () => api.completePick("k1", { staging_location_id: "", collect_from_showroom: false }), "POST /picks/k1/complete", {}],
+  ["receipt without a bin", () => api.receivePurchaseOrder({ purchase_order_id: "po1", location_id: "l1", bin_id: " " }), "POST /receive", { purchase_order_id: "po1", location_id: "l1" }],
+  ["journal", () => api.createJournal({ entry_date: " 2026-01-05 ", source: "", memo: " ", lines: [] }), "POST /journals", { entry_date: "2026-01-05", source: "manual", lines: [] }],
 ])("%s", async (_kind, send, request, body) => {
   await send();
   expect(fetch).toHaveBeenCalledTimes(1);
