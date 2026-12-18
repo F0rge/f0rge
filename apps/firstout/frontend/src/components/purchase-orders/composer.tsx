@@ -169,9 +169,12 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
     setDraft((current) => ({ ...current, ...patch }));
   }
   const text = textFields(draft, patch);
-  function updateLine(key: string, patch: Partial<OrderLine>) {
+  function editLines(update: (lines: OrderLine[]) => OrderLine[]) {
     setDirty(true);
-    setLines((lines) =>
+    setLines(update);
+  }
+  function updateLine(key: string, patch: Partial<OrderLine>) {
+    editLines((lines) =>
       lines.map((line) => (line.key === key ? { ...line, ...patch } : line)),
     );
   }
@@ -200,8 +203,7 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
   function chooseSku(line: OrderLine, sku: SkuOption | null | undefined) {
     const id = sku?.id || "";
     if (id === line.sku_id) return;
-    setDirty(true);
-    setLines((current) =>
+    editLines((current) =>
       current.map((item) =>
         item.key === line.key
           ? { ...changeSupplierCodeSku(item, id), factory_unit_amount: "" }
@@ -532,8 +534,7 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
                                 label={`Remove line ${index + 1}`}
                                 disabled={draft.lines.length === 1}
                                 onClick={() => {
-                                  setDirty(true);
-                                  setLines((current) =>
+                                  editLines((current) =>
                                     current.filter(
                                       (item) => item.key !== line.key,
                                     ),
@@ -573,8 +574,7 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
                                 maxLength={128}
                                 value={line.supplier_code}
                                 onChange={(event) => {
-                                  setDirty(true);
-                                  setLines((current) =>
+                                  editLines((current) =>
                                     current.map((item) =>
                                       item.key === line.key
                                         ? editSupplierCode(
@@ -700,8 +700,7 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
                         kind="tertiary"
                         renderIcon={Add}
                         onClick={() => {
-                          setDirty(true);
-                          setLines((current) => [...current, newOrderLine()]);
+                          editLines((current) => [...current, newOrderLine()]);
                         }}
                       >
                         Add order line

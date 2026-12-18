@@ -250,27 +250,31 @@ export default function OrdersPage() {
     setError(null);
   };
 
+  const refundAmountMinor = zarToMinorUnits(refundAmount);
+  const availableRefundMinor = refundStatus?.available_refund_minor ?? 0;
+  const refundLimitMinor = refundStatus?.invoice_id
+    ? refundStatus.invoice_refund_available_minor
+    : availableRefundMinor;
+  const selectedRefund = refundStatus ? selectedLineRefund(refundStatus, refundLineQuantities) : null;
+  const selectedAmountMinor = refundMethod === "amount" ? refundAmountMinor : selectedRefund?.amountMinor ?? null;
+  const refundFormValid = Boolean(refundStatus) && selectedAmountMinor !== null && selectedAmountMinor > 0 &&
+    selectedAmountMinor <= refundLimitMinor &&
+    (!refundStatus?.invoice_id || (refundStatus.invoice_refund_eligible && refundMethod === "amount" && !refundCancelOrder)) &&
+    (!refundCancelOrder || selectedAmountMinor === availableRefundMinor) &&
+    (refundMethod !== "lines" || selectedRefund?.valid === true);
+
   const submitRefund = async () => {
-    if (!handoffsCurrent || !refundHandoff || !refundStatus) return;
+    if (!handoffsCurrent || !refundHandoff || !selectedRefund || selectedAmountMinor === null || !refundFormValid) return;
     const handoffId = refundHandoff.id;
     const sequence = refundViewSequence.current;
     const isCurrentView = () => refundViewSequence.current === sequence && activeRefundHandoffId.current === handoffId;
-    const lineRefund = selectedLineRefund(refundStatus, refundLineQuantities);
-    const amountMinor = refundMethod === "amount" ? zarToMinorUnits(refundAmount) : lineRefund.amountMinor;
-    const refundLimit = refundStatus.invoice_id
-      ? refundStatus.invoice_refund_available_minor
-      : refundStatus.available_refund_minor;
-    if (amountMinor === null || amountMinor <= 0 || amountMinor > refundLimit ||
-      (refundStatus.invoice_id && (!refundStatus.invoice_refund_eligible || refundMethod !== "amount" || refundCancelOrder)) ||
-      (refundCancelOrder && amountMinor !== refundStatus.available_refund_minor) ||
-      (refundMethod === "lines" && !lineRefund.valid)) return;
     setRefundSaving(true);
     setError(null);
     try {
       const request = {
         idempotency_key: refundIdempotencyKey,
         cancel_order: refundCancelOrder,
-        ...(refundMethod === "amount" ? { amount_minor: amountMinor } : { selected_lines: lineRefund.lines }),
+        ...(refundMethod === "amount" ? { amount_minor: selectedAmountMinor } : { selected_lines: selectedRefund.lines }),
       };
       let result: StorefrontRefund;
       try {
@@ -310,19 +314,6 @@ export default function OrdersPage() {
       setRefundSaving(false);
     }
   };
-
-  const refundAmountMinor = zarToMinorUnits(refundAmount);
-  const availableRefundMinor = refundStatus?.available_refund_minor ?? 0;
-  const refundLimitMinor = refundStatus?.invoice_id
-    ? refundStatus.invoice_refund_available_minor
-    : availableRefundMinor;
-  const selectedRefund = refundStatus ? selectedLineRefund(refundStatus, refundLineQuantities) : null;
-  const selectedAmountMinor = refundMethod === "amount" ? refundAmountMinor : selectedRefund?.amountMinor ?? null;
-  const refundFormValid = Boolean(refundStatus) && selectedAmountMinor !== null && selectedAmountMinor > 0 &&
-    selectedAmountMinor <= refundLimitMinor &&
-    (!refundStatus?.invoice_id || (refundStatus.invoice_refund_eligible && refundMethod === "amount" && !refundCancelOrder)) &&
-    (!refundCancelOrder || selectedAmountMinor === availableRefundMinor) &&
-    (refundMethod !== "lines" || selectedRefund?.valid === true);
 
   return (
     <Stack gap={5}>
