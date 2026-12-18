@@ -20,10 +20,9 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
-from app.models.catalogue_list import Material, SkuCategory, SkuMaterial
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
@@ -115,30 +114,6 @@ class Sku(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     archived_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     archived_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
-    )
-
-    # View-only: services write the *_id columns and reload. Names avoid response fields.
-    category_ref: Mapped[Optional[SkuCategory]] = relationship(
-        primaryjoin="Sku.category_id == SkuCategory.id",
-        foreign_keys="[Sku.category_id]",
-        viewonly=True,
-    )
-    subcategory_ref: Mapped[Optional[SkuCategory]] = relationship(
-        primaryjoin="Sku.subcategory_id == SkuCategory.id",
-        foreign_keys="[Sku.subcategory_id]",
-        viewonly=True,
-    )
-    main_material_ref: Mapped[Optional[Material]] = relationship(
-        primaryjoin="Sku.main_material_id == Material.id",
-        foreign_keys="[Sku.main_material_id]",
-        viewonly=True,
-    )
-    # Other materials in order, read-only: services replace the rows with statements.
-    material_links: Mapped[list[SkuMaterial]] = relationship(
-        primaryjoin="Sku.id == SkuMaterial.sku_id",
-        foreign_keys="[SkuMaterial.sku_id]",
-        order_by="SkuMaterial.position",
-        viewonly=True,
     )
 
     __table_args__ = (
