@@ -1,4 +1,6 @@
 import * as T from "three";
+import { openingSide } from "./camera.js";
+import { applyVisibility } from "./shading.js";
 
 function measure(group) {
   const box = new T.Box3().setFromObject(group, true);
@@ -52,29 +54,34 @@ function positions(design, size, piece) {
   }
 }
 
-export function arrange(k, models, study, shadow) {
+export function arrange(k, models, study, shadow, visibility) {
   const { design, companion } = study;
   const furniture = k.group();
-  const primary = measure(models.main(k));
+  const main = models.main(k);
+  const light = visibility && applyVisibility(main, visibility);
+  const primary = measure(main);
   furniture.add(primary.root);
-  shadow(primary.size, 0, 0, 0, primary.root);
-  let closest;
+  shadow(primary.size, 0, 0, 0, primary.root, light?.ground);
+  let closest, companionLight;
   if (companion) {
-    const piece = measure(models.accent(k));
+    const accent = models.accent(k);
+    companionLight = light && applyVisibility(accent, light.remaining);
+    const piece = measure(accent);
     for (const [x, z, angle] of positions(design, primary.size, piece.size)) {
       const item = piece.root.clone();
       item.position.set(x,0,z);
       item.rotation.y = angle;
       furniture.add(item);
-      shadow(piece.size, x, z, angle, item);
+      shadow(piece.size, x, z, angle, item, companionLight?.ground);
       // On a bed the nearer nightstand depends on the opening camera side.
       if (!closest || z > closest.position.z || (z === closest.position.z &&
-          (design.type !== "bed" || Number(design.sku.slice(1, 6)) % 2))) closest = item;
+          (design.type !== "bed" || openingSide(design.sku) > 0))) closest = item;
     }
   }
   const bounds = (obj) => new T.Box3().setFromObject(obj, true);
   return {
     furniture,
+    baked: Boolean(light && (!companion || companionLight)),
     frames: {
       room: bounds(furniture),
       primary: bounds(primary.root),

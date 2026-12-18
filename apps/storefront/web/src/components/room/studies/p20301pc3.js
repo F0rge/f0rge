@@ -26,12 +26,16 @@ export function main(k) {
         const u = 2 * p.x / w, v = 2 * p.y / h, t = 2 * p.z / d;
         const seat = crown > 0.01;
         const fold = sin(17 * u + 2 * t + x) * cos(11 * t + 3 * u);
-        const load = seat ? Math.exp(-((p.z + z + 0.65) ** 2) / 0.036) : 0;
+        const load = seat ? Math.exp(-((p.z + z + 0.65) ** 2) / 0.027) : 0;
+        const seam = Math.exp(-(((p.y - h / 2 + r) / .019) ** 2)) * (t ** 8 + u ** 8);
+        const tension = seat ? .5 * (1 + fold) * (t ** 8 + u ** 8) : 0;
         const rise = (1 - t * t) * (1 - u * u);
         p.y += Math.max(0, v) * rise * (crown + 0.003 * fold - 0.012 * load);
         p.z += z + 0.006 * t * (1 - v * v) * (1 - u * u) * (seat ? 1 : 0);
+        p.y -= .004 * tension * v;
         shape(p);
-        return 1 - 0.27 * load - 0.24 * Math.max(0, -v) ** 4 - 0.12 * u ** 8;
+        return 1 - 0.36 * load - 0.31 * Math.max(0, -v) ** 4 - 0.14 * u ** 8
+          - .095 * tension - (seat ? .12 * seam : 0);
       }
       const grid = d < 0.2 ? [20, 10, 4] : [24, 4, d > 1 ? 24 : 14];
       const slab = k.mesh(part, ivory, padded([w, h, d], r, grid, fill), [0, y, 0]);
@@ -57,15 +61,22 @@ export function main(k) {
       const armWidth = left ? 0.209 : 0.175;
       const armX = (left ? -1 : 1) * (w / 2 + armWidth / 2 - 0.002);
       const run = (depth - (left ? 0 : 0.145)) / panels;
-      const sleeve = padded([armWidth, 0.48, run + 0.002], 0.038, [6, 12, 10], p => {
+      function sleeveFill(p) {
         const u = 2 * p.x / armWidth, v = p.y / 0.24, t = 2 * p.z / run;
         p.x += 0.013 * u * (1 - v * v) * (1 - t * t);
         p.y += 0.008 * v * (1 - u * u) * (1 - t * t);
-        return 0.99 - 0.24 * t ** 8 - 0.23 * Math.max(0, -v) ** 3;
+        return 0.99 - 0.31 * t ** 8 - 0.24 * Math.max(0, -v) ** 3;
+      }
+      const sleeve = padded([armWidth, 0.48, run + 0.002], 0.038, [6, 12, 10], sleeveFill);
+      const join = perimeter(armWidth, .48, .038, (x, y) => {
+        const p = new T.Vector3(x, y, run / 2 - .037);
+        sleeveFill(p);
+        return p;
       });
       for (let i = 0; i < panels; i++) {
         const z = -1 + (i + 0.5) * run;
-        k.mesh(part, ivory, sleeve, [armX, 0.361, z]);
+        const cover = k.mesh(part, ivory, sleeve, [armX, 0.361, z]);
+        welt(k, cover, ivory, join, .00165, true);
       }
       // A recessed return carries the lower arm to the foot of the chaise.
       const railX = (left ? -1 : 1) * (w / 2 + 0.028);
@@ -83,11 +94,15 @@ export function main(k) {
     function fill(p) {
       const u = 2 * p.x / width, v = p.y / 0.2455, t = p.z / 0.082;
       const face = (1 - u * u) * (1 - v * v);
-      const pull = Math.exp(-((p.y / 0.022) ** 2));
-      const folds = (0.5 + 0.5 * cos(27 * u + x * 14 + 4 * v)) ** 4 * (v ** 8 + pull);
-      p.z += 0.021 * t * face - Math.max(0, t) * ((0.011 + face * 0.014) * pull + 0.003 * folds);
+      // Concentrate the two rows either side of the drawn-in seam.
+      const faceWeight = Math.max(0, t);
+      p.y *= 1 - .72 * Math.exp(-((p.y / .039) ** 2)) * faceWeight;
+      const pull = Math.exp(-((p.y / 0.014) ** 2));
+      const folds = (0.5 + 0.5 * cos(31 * u + x * 14 + 6 * v + 1.8 * cos(7 * u))) ** 4
+        * (v ** 8 + Math.exp(-((p.y / .062) ** 2)));
+      p.z += 0.024 * t * face - faceWeight * ((0.011 + face * 0.013) * pull + 0.006 * folds);
       p.y += 0.008 * v * (1 - u * u) * (1 - t * t);
-      return 1 - 0.22 * pull * Math.max(0, t) - 0.08 * folds - 0.12 * u ** 8 - 0.28 * Math.max(0, -v) ** 4;
+      return 1 - 0.44 * pull * faceWeight - 0.17 * folds - 0.16 * u ** 8 - 0.37 * Math.max(0, -v) ** 4;
     }
     const geo = padded([width, 0.491, 0.164], radius, [26, 22, 4], fill);
     const rest = k.mesh(part, ivory, geo, [x, 0.628, z]);
@@ -97,7 +112,7 @@ export function main(k) {
       fill(p);
       return p;
     });
-    topstitch(k, rest, k.mat("linen", "#b4a694"), path.map(p => p.toArray()), 0.00084).castShadow = false;
+    topstitch(k, rest, k.mat("linen", "#b4a694"), path.map(p => p.toArray()), 0.00105).castShadow = false;
     const rim = perimeter(width, 0.491, radius, (x, y) => {
       const p = new T.Vector3(x, y, 0.044);
       fill(p);
@@ -172,10 +187,15 @@ export function accent(k) {
       leg.rotation.y = a;
       k.box(leg, brass, [0.055, h - 0.02, 0.012], [r - 0.0275, h / 2 - 0.007, 0], 0.002);
       const length = split ? r : 0.055;
-      k.box(leg, brass, [length, 0.019, 0.012], [r - length / 2, h - 0.0095, 0], 0.001);
-      // The stone bears on a narrow return under the radial divider.
-      k.box(leg, brass, [length - 0.01, 0.003, 0.024], [r - length / 2, h - 0.0185, 0], 0.0007);
-      if (split || !i) plate(leg, marble, stone, 0.016, h - 0.017, 0.0018, split ? i : 3);
+      if (split) {
+        k.box(leg, brass, [length, 0.019, 0.012], [r - length / 2, h - 0.0095, 0], 0.0015);
+        // The stone bears on a narrow return under the radial divider.
+        k.box(leg, brass, [length - .01, .003, .024], [r - length / 2, h - .0185, 0], .0007);
+      } else {
+        // The small plate is a continuous disc, carried from below.
+        k.box(leg, brass, [.055, .004, .028], [r - .028, h - .018, 0], .001);
+      }
+      if (split || !i) plate(leg, marble, stone, 0.016, h - (split ? .017 : .016), 0.0018, split ? i : 3);
     }
     plate(g, brass, base, 0.006, 0, 0.001);
   }

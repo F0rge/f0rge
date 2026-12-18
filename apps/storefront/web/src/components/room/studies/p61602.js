@@ -1,7 +1,7 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
-import { finishChair, glassTop } from "./dining.js";
+import { finishChair, glassTop, topstitch } from "./dining.js";
 import { smoothNormals } from "./kit.js";
 
 // P61602 Chela. The 260 × 120 cm top is specified, height estimated at 76 cm.
@@ -25,18 +25,28 @@ function pedestal() {
   solid.deleteAttribute("normal");
   const shell = mergeVertices(solid);
   shell.computeVertexNormals();
-  return shell.rotateX(-Math.PI / 2);
+  return { shell: shell.rotateX(-Math.PI / 2), shape };
 }
 
 export function main(k) {
   const table = k.group();
   const gold = k.mat("chrome", "#f7cd79");
-  const shell = pedestal();
+  const { shell, shape } = pedestal();
   const foot = k.mat("matte", "#51422d");
-  const inset = shell.clone().translate(0, .002, 0).scale(.974, .0045, .974);
+  const base = k.group();
+  const inset = new T.ExtrudeGeometry(shape, { depth: .007, bevelEnabled: false, curveSegments: 16 })
+    .rotateX(-Math.PI / 2).scale(.97, 1, .97);
+  k.mesh(base, foot, inset);
+  k.mesh(base, gold, shell.scale(1, .728 / .74, 1), [0, .008, 0]);
+  // The stepped cap leaves a fine recess under the polished top rim.
+  const cap = new T.ExtrudeGeometry(shape, {
+    depth: .006, bevelThickness: .0015, bevelSize: .0015, bevelSegments: 2, curveSegments: 24,
+  }).rotateX(-Math.PI / 2);
+  k.mesh(base, k.mat("brass", "#deb466"), cap, [0, .7355, 0]);
   for (const x of [-.61, .61]) {
-    k.mesh(table, foot, inset, [x, 0, .07]);
-    k.mesh(table, gold, shell, [x, .005, .07]);
+    const copy = base.clone();
+    copy.position.set(x, 0, .07);
+    table.add(copy);
   }
   glassTop(k, table, k.mat("glass", "#e0f0ef"), 2.6, 1.2, .76, .017, .05);
   return table;
@@ -64,7 +74,7 @@ function upholstery(back) {
     const y = point.y - (back ? .015 : 0);
     const d1 = Math.abs(Math.abs(y + 1.5 * x) - .129);
     const d2 = Math.abs(Math.abs(y - 1.5 * x) - .129);
-    const seam = Math.exp(-((Math.min(d1, d2) / .012) ** 2));
+    const seam = Math.exp(-((Math.min(d1, d2) / .021) ** 2));
     const tuft = Math.exp(-(d1 * d1 + d2 * d2) / .002);
     const face = T.MathUtils.smoothstep(point.z, 0, depth / 2);
     const puff = (1 - (point.x / .235) ** 2) * (1 - (2 * point.y / height) ** 2);
@@ -72,9 +82,9 @@ function upholstery(back) {
     // the back board. Leave the borders full enough to carry the piping.
     const inset = T.MathUtils.smoothstep(puff, 0, .16);
     const pull = .0016 * Math.sin(150 * (x + y)) * tuft;
-    const z = point.z + face * (.012 * puff - (.006 * seam + .012 * tuft + pull) * inset)
+    const z = point.z + face * (.016 * puff - (.008 * seam + .014 * tuft + pull) * inset)
       - (back ? .004 * (1 - face) * puff : 0);
-    const shade = 1 - face * (.29 * seam + .15 * tuft) * inset
+    const shade = 1 - face * (.18 * seam + .24 * tuft) * inset
       - .22 * (back ? (1 - T.MathUtils.smoothstep(v, .09, .26)) : v ** 6);
     const n = geo.attributes.normal;
     geo.attributes.uv.setXY(i, n.getX(i) ? point.z : x, n.getY(i) ? point.z : point.y);
@@ -106,6 +116,7 @@ export function accent(k) {
       const z = back ? -.167 : .266;
       k.mesh(chair, silver, leg, [x, .195, z]);
       k.box(chair, k.mat("matte", "#292625"), [.022, .005, .022], [x, .0025, z - (back ? .07 : 0)]);
+      k.box(chair, silver, [.043, .013, .043], [x, .379, z], .001);
     }
   }
   k.box(chair, silver, [.454, .018, .493], [0, .392, .039], .005);
@@ -130,7 +141,19 @@ export function accent(k) {
       else add(sx * .213 * t, sy * .255);
     }
   }
-  k.pipe(chair, welt, rim, .00145, true);
+  k.pipe(chair, welt, rim, .0019, true);
+  // A second cord follows the seat boxing, including its taper at the back.
+  const lip = [];
+  for (let i = 0; i < 4; i++) {
+    for (let j = 0; j <= 7; j++) {
+      const a = (i + j / 7) * Math.PI / 2;
+      const x = (i === 0 || i === 3 ? .2 : -.2) + .035 * Math.cos(a);
+      const z = (i < 2 ? .205 : -.205) + .035 * Math.sin(a);
+      lip.push([x * (.97 + .06 * z / .48), .446, .06 + z]);
+    }
+  }
+  k.pipe(chair, welt, lip, .0019, true);
+  topstitch(k, chair, welt, lip.map(([x, y, z]) => [x, y - .006, z]), .00064, true);
   const button = new T.SphereGeometry(1, 16, 10).scale(.012, .012, .007);
   const uv = button.attributes.uv;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, .075 * uv.getX(i), .038 * uv.getY(i));

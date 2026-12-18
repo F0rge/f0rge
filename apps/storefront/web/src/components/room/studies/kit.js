@@ -157,7 +157,9 @@ export function kit(material) {
   }
 
   function cylinder(parent, paint, top, bottom, height, at, sides = 48) {
-    const mode = mapping(paint), polish = paint.metalness > .4;
+    // Reflective glass uses the same lighting control as metal, but its
+    // turned profile and UVs must keep the original square-cut ends.
+    const mode = mapping(paint), polish = !paint.transparent && paint.metalness > .4;
     const geo = shape(`post-${top}-${bottom}-${height}-${sides}-${mode}-${polish}`,
       () => post(top, bottom, height, sides, mode, polish));
     return mesh(parent, paint, geo, at);

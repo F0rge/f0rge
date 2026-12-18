@@ -22,13 +22,16 @@ export function main(k) {
     function fill(p) {
       const u = 2 * p.x / width, v = 2 * p.y / height, t = 2 * p.z / depth;
       const front = Math.max(0, t);
-      const pull = tucked ? Math.exp(-2600 * p.y ** 2) * (1 - T.MathUtils.smoothstep(abs(u), .54, .74)) : 0;
-      const fold = .5 + .5 * sin(27 * u + 2 * v + 3 * t + width);
+      if (tucked) p.y *= 1 - .55 * front * Math.exp(-((p.y / .034) ** 2));
+      const pull = tucked ? Math.exp(-6000 * p.y ** 2) * (1 - T.MathUtils.smoothstep(abs(u), .57, .81)) : 0;
+      const fold = .5 + .5 * sin(21 * u + 3 * v + 5 * t + width + 1.5 * cos(6 * u + at[2]));
       const crease = fold ** 4 * (pull + v ** 8) * front;
-      p.z += front * (.021 * (1 - u * u) * (1 - v * v) - .01 * pull - .0025 * crease);
+      const load = flat && depth > .5 && height > .1 ? Math.exp(-(((t + .54) / .32) ** 2)) * (1 - u * u) : 0;
+      p.z += front * (.021 * (1 - u * u) * (1 - v * v) - .015 * pull - .0045 * crease);
       p.y += Math.max(0, v) * (flat ? .014 : .006) * (1 - u * u) * (1 - t * t);
+      if (flat) p.y -= Math.max(0, v) * (.009 * load + .003 * fold ** 4 * (u ** 8 + t ** 8));
       if (miter) p.x += (at[2] + p.z * cos(tilt) + p.y * sin(tilt)) * (.5 - p.x / width);
-      return 1 - .14 * pull * front - .09 * crease - .18 * u ** 8
+      return 1 - .33 * pull * front - .13 * crease - .2 * u ** 8 - .22 * load
         - .21 * Math.max(0, -v) ** 4 - .15 * Math.max(0, -t) ** 4;
     }
     const grid = [miter ? 26 : 16, tucked ? 18 : 6, flat ? 12 : 4];
@@ -102,7 +105,7 @@ export function main(k) {
     const arm = end + .82;
     for (const z of [.08,.955]) foot(row,arm,z);
     k.box(row,frame,[.238,.613,1.044],[arm,.35,.525],.042);
-    k.pillow(row,frame,[.236,.035,1.03],[arm,.645,.525],.017);
+    panel(row,.236,.035,1.03,[arm,.645,.525],0);
     k.box(row,dark,[.004,.012,.482],[arm+.119,.34,.525],.0018);
     k.box(row,nickel,[.012,.037,.087],[arm-.119,.561,.763],.005);
     for (const z of [.747,.779]) k.cylinder(row,dark,.007,.007,.005,[arm-.127,.561,z],16).rotation.z = PI / 2;
@@ -140,11 +143,16 @@ export function main(k) {
       [.045,.532],[.044,.529],[.044,.467],[.046,.467]];
     k.mesh(consoleUnit,nickel,new T.LatheGeometry(ring.map(([r,y]) => new T.Vector2(r,y)),48),[x,0,.915]);
     k.cylinder(consoleUnit,dark,.045,.045,.021,[x,.459,.915],48);
+    // Recessed anti-slip insert, clear of the polished wall.
+    k.cylinder(consoleUnit,dark,.039,.041,.002,[x,.4705,.915],48);
+    k.cylinder(consoleUnit,nickel,.043,.043,.001,[x,.4698,.915],48);
   }
   const cover = new T.ExtrudeGeometry(tray, {
     depth: .066, bevelSize: .004, bevelThickness: .005, bevelSegments: 3, curveSegments: 20,
   }).rotateX(-PI / 2);
   k.mesh(consoleUnit,frame,cover,[0,.456,.888]);
+  const edging = perimeter(.318,.318,.025,(x,z) => new T.Vector3(x,.518,z + .888));
+  welt(k,consoleUnit,linen,edging,.0017,true);
   k.cylinder(consoleUnit,nickel,.048,.048,.004,[0,.528,.801]);
   g.add(batch(k, consoleUnit));
   consoleUnit.position.x = 2.24;
@@ -182,11 +190,13 @@ export function accent(k) {
     const a = T.MathUtils.clamp(p.x / .383, -PI / 2, PI / 2);
     const v = p.y / .277, t = p.z / .057;
     const gather = sin(39 * a + v * 4) * cos(17 * a - 3 * v) * v ** 8;
-    const r = .376 - p.z + .007 * (1 - v * v) + .0013 * gather;
-    p.y += .372 + .006 * v * (1 - t * t) + .0014 * gather;
+    const seam = Math.exp(-(((abs(p.z) - .019) / .009) ** 2));
+    const contact = Math.exp(-((a / .7) ** 2)) * Math.max(0, t);
+    const r = .376 - p.z + .007 * (1 - v * v) + .0025 * gather;
+    p.y += .372 + .006 * v * (1 - t * t) + .0024 * gather - .002 * seam * v;
     p.z = -r * cos(a) + abs(p.x - .383 * a);
     p.x = r * sin(a);
-    return .99 - .14 * t - .23 * Math.max(0, -v) ** 3;
+    return .99 - .14 * t - .22 * contact - .15 * seam * v ** 8 - .23 * Math.max(0, -v) ** 3;
   }
   const barrel = padded([1.564,.554,.114],.036,[86,12,4],wrap);
   k.mesh(g,cloth,barrel);

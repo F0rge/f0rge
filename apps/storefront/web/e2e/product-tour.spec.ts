@@ -33,6 +33,7 @@ test("rooms load on demand, link to the exact chair and open on that chair from 
   await open(page).click();
   const tour = page.getByRole("dialog", { name: "Hamilton Dining Room" });
   await expect(view(page, "Room")).toHaveAttribute("aria-pressed", "true", opening);
+  expect(assets.some(url => url.endsWith("/room/visibility/P62698PC2.bin"))).toBe(true);
   await view(page, "Floor plan").click();
   await expect(view(page, "Floor plan")).toHaveAttribute("aria-pressed", "true");
   await tour.locator("canvas").press("ArrowLeft");
@@ -118,6 +119,17 @@ test("lighting, pins, detail cameras and photographs work in the expanded tour",
   await expect(view(page, /Focus on Maya/)).toHaveAttribute("aria-pressed", "true");
   await expect(view(page, "Whole piece")).toBeVisible();
   await expect(view(page, "Daylight")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a failed lighting download leaves the 3D tour interactive", async ({ page }) => {
+  await page.route("**/room/visibility/P62698PC2.bin", route => route.abort());
+  await page.goto(hamilton);
+  await open(page).click();
+  await expect(view(page, "Room")).toHaveAttribute("aria-pressed", "true", opening);
+  await view(page, /Focus on Maya/).click();
+  await expect(page.getByRole("heading", { name: /Maya/ })).toBeFocused();
+  await view(page, "Close-up").click();
+  await expect(view(page, "Whole piece")).toBeVisible();
 });
 
 test("a device without WebGL skips a missing render and can still browse the room", async ({ page }) => {

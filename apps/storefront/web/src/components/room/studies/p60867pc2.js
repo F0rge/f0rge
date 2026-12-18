@@ -19,13 +19,17 @@ function upholstery(k, parent, paint, size, channels, sculpt) {
     const seam = fluted ? (1 - wave) ** 3 : 0;
     // Pull the sampling grid towards each needle line so it stays narrow
     // even on the broad seat. Keep the outside edges on the frame.
-    if (fluted) p.x -= .63 * sin(phase) * span / (2 * PI * channels);
-    const loose = .0015 * sin(u * 21 + 4 * z) * cos(12 * z + 3 * y);
-    const loft = .014 * wave - .004 * seam + loose;
+    if (fluted) p.x -= .57 * sin(phase) * span / (2 * PI * channels);
+    // A sewn flute is taut at the seam, then relaxes as it passes
+    // over the waterfall. Small gathers radiate from the top corner.
+    const roll = Math.max(0, y) ** 4 * Math.max(0, z) ** 4;
+    const gather = (.5 + .5 * sin(43 * u + 8 * z - 6 * y)) ** 4 * roll;
+    const loose = .0028 * sin(u * 21 + 4 * z) * cos(12 * z + 3 * y) - .005 * gather;
+    const loft = .016 * wave - .005 * seam + loose;
     p.y += Math.max(0, y) * (loft + .011 * (1 - z * z));
     p.z += z * (.56 * loft + .007 * (1 - y * y));
     sculpt?.(p, y, z);
-    return 1 - .35 * seam - .23 * Math.max(0, -y) ** 4
+    return 1 - .46 * seam - .16 * gather - .28 * Math.max(0, -y) ** 4
       - .18 * Math.max(0, -z) ** 4 - .16 * (2 * p.x / width) ** 8;
   }
   const geo = padded(size, radius, [channels ? channels * 10 : 24, 8, depth > .4 ? 14 : 6], fill);
@@ -54,7 +58,7 @@ function upholstery(k, parent, paint, size, channels, sculpt) {
       point(top + radius * sin(a), front + radius * cos(a));
     }
     for (let i = 0; i <= 14; i++) point(height / 2, front * (1 - i / 7));
-    welt(k, piece, paint, path, .0013);
+    welt(k, piece, paint, path, .00145);
   }
 }
 
@@ -78,7 +82,8 @@ export function main(k) {
   // Low backs meet at the joint of the two modules and lean away at the crest.
   for (const [x, width] of [[-.571, 1.938], [.969, 1.142]]) {
     pad([width, .632, .265], [x, .346, -.7425], 0, (p, y, z) => {
-      p.z += Math.max(0, z) * (.025 - .066 * Math.max(0, y));
+      const load = Math.exp(-((p.y - .044) ** 2) / .006);
+      p.z += Math.max(0, z) * (.025 - .066 * Math.max(0, y) - .009 * load);
     });
   }
 
@@ -97,7 +102,7 @@ export function main(k) {
   }
 
   cushion(k, sofa, fabric(k, "#534f52"), [.47, .47, .156], [-1.101, .593, -.461], [-.29, .33, .082]);
-  cushion(k, sofa, fabric(k, "#d4d0cf"), [.433, .433, .147], [-.8, .574, -.343], [-.34, .23, .045]);
+  cushion(k, sofa, fabric(k, "#d4d0cf"), [.433, .433, .147], [-.8, .58, -.326], [-.34, .23, -.067]);
   return sofa;
 }
 
@@ -135,6 +140,9 @@ export function accent(k) {
   // Silvered glass shelf has a pale green cast even at a shallow viewing angle.
   const shelf = k.mat("mirror", "#bad4d3").clone();
   shelf.metalness = .54;
-  k.box(table, shelf, [1.167, .006, .567], [0, .114, 0], .001);
+  // Expose the green cut of the silvered lower plate above its backing.
+  const silver = k.mat("chrome", "#698782");
+  k.box(table, silver, [1.167, .004, .567], [0, .113, 0], .0009);
+  k.box(table, shelf, [1.165, .002, .565], [0, .116, 0], .0008);
   return batch(k, table);
 }

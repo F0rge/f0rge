@@ -21,6 +21,7 @@ function tabletop() {
     depth: .008, bevelSize: .032, bevelThickness: .034, bevelSegments: 1,
   });
   const { position, uv } = slab.attributes;
+  const colors = [];
   for (let i = 0; i < position.count; i++) {
     // Compress only the upper bevel to a two-millimetre edge break.
     if (position.getZ(i) > .009) {
@@ -29,7 +30,11 @@ function tabletop() {
     // Run the veneer along the length of the slab. The bevel follows
     // the same board instead of restarting the print at the edge.
     uv.setXY(i, position.getX(i) + .18, position.getY(i) + position.getZ(i) * .27);
+    // The end grain and the board's edge are lighter than the stained face.
+    const edge = position.getZ(i) < .009 ? 1.48 : 1;
+    colors.push(edge, edge, edge);
   }
+  slab.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
   slab.computeVertexNormals();
   return slab.rotateX(-Math.PI/2);
 }
@@ -37,7 +42,9 @@ function tabletop() {
 export function main(k) {
   const table = k.group();
   const gold = k.mat("brass", "#d4a465");
-  k.mesh(table, k.mat("wood", "#372f32"), tabletop(), [0, .74, 0]);
+  const veneer = k.mat("wood", "#403538").clone();
+  veneer.vertexColors = true;
+  k.mesh(table, veneer, tabletop(), [0, .74, 0]);
 
   // A folded strap continues along the floor to meet each open trestle.
   const strap = new T.Shape();
@@ -46,6 +53,7 @@ export function main(k) {
   strap.lineTo(.83, .013).lineTo(.483, .013);
   strap.quadraticCurveTo(.474, .013, .474, .022).lineTo(.474, .707);
   const fold = profile(strap, .032, .0008);
+  const polish = k.mat("chrome", "#e6b874");
   for (const side of [-1, 1]) {
     const base = k.group(table);
     if (side < 0) base.rotation.y = Math.PI;
@@ -59,10 +67,14 @@ export function main(k) {
     k.box(base, gold, [.063, .012, .682], [.86, .008, 0], .002);
     for (const z of [-.322, .322]) {
       k.box(base, gold, [.063, .683, .038], [.86, .354, z], .003);
+      for (const y of [.022, .686]) {
+        k.box(base, polish, [.065, .016, .04], [.86, y, z], .001);
+      }
+      k.box(base, gold, [.11, .006, .087], [.86, .705, z], .0015);
       k.box(base, k.mat("matte", "#302522"), [.054, .003, .032], [.86, .0015, z], .001);
     }
   }
-  return table;
+  return finishChair(k, table);
 }
 
 // P62696 Minelli. A superellipse keeps the cushions broad and gently crowned.
@@ -75,20 +87,21 @@ function pad(back, angle, h) {
   const x = radius * round(Math.cos(angle), .54);
   const v = radius * round(Math.sin(angle), .54);
   // The filling compresses slightly where the cover turns under the cord.
-  const pinch = 1 - .009 * Math.exp(-((h / .09) ** 2));
+  const pinch = 1 - .018 * Math.exp(-((h / .09) ** 2));
   if (back) {
     // Tuck the rear face inside the bow of the timber rail.
     return [.233*x*pinch, .115*v*pinch, -.053*round(h, .85) + .061*x*x - .015*v];
   }
-  return [.256*x*pinch, .051*round(h, .91) + .011*x*x, .249*v*pinch];
+  const crown = .009 * (1 - x * x) * (1 - v * v);
+  return [.256*x*pinch, (.051 + crown)*round(h, .91) + .011*x*x, .249*v*pinch];
 }
 
 export function accent(k) {
   const chair = k.group();
-  const ebony = k.mat("wood", "#1e1d20");
+  const ebony = k.mat("wood", "#29272a");
   const cream = k.mat("fabric", "#fff2dd");
   const gold = k.mat("brass", "#e0b56d");
-  const trim = k.mat("fabric", "#e7d4b8");
+  const trim = k.mat("fabric", "#cdbda8");
   for (const back of [false, true]) {
     const geo = new T.SphereGeometry(1, 64, 32);
     const { position, uv } = geo.attributes;
@@ -101,10 +114,11 @@ export function accent(k) {
     }
     const at = back ? [0, .673, -.203] : [0, .42, .021];
     const cover = shaded(k, chair, cream, smoothNormals(geo), p =>
-      .985 - .2 * (1 - T.MathUtils.smoothstep(p.y, back ? -.115 : -.043, 0)), at);
+      .985 - .27 * (1 - T.MathUtils.smoothstep(p.y, back ? -.115 : -.043, 0))
+        - (back ? 0 : .19 * T.MathUtils.smoothstep(-p.z, .105, .244)), at);
     const loop = h => Array.from({ length: 64 }, (_, i) => pad(back, i * Math.PI / 32, h));
     k.pipe(cover, trim, loop(0), .0021, true);
-    if (back) topstitch(k, cover, trim, loop(-.098), .00053, true);
+    topstitch(k, cover, trim, loop(back ? -.098 : .098), .00065, true);
   }
 
   const wrap = new T.Shape();
@@ -141,6 +155,9 @@ export function accent(k) {
   for (const y of [.105, .488]) {
     for (const face of [-1, 1]) {
       k.box(chair, gold, [.07, .028, .004], [0, y, -.245 + face*.015], .001);
+      for (const x of [-.025, .025]) {
+        k.rod(chair, gold, [x, y, -.245 + face*.016], [x, y, -.245 + face*.018], .0035, 12);
+      }
     }
   }
   return finishChair(k, chair);

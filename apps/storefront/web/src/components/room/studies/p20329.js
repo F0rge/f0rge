@@ -82,7 +82,10 @@ export function accent(k) {
   for (const sign of [-1, 1]) {
     for (const along of [-z, z]) {
       k.box(g, gold, [0.018, 0.388, 0.018], [sign * x, 0.194, along], 0.001);
-      k.cylinder(g, pads, 0.006, 0.006, 0.0015, [sign * (x - 0.023), 0.38875, along], 16);
+      // Each bearing pad locates in a shallow polished socket.
+      const seat = sign * (x - .023);
+      k.cylinder(g, gold, .008, .0085, .001, [seat, .3885, along], 20);
+      k.cylinder(g, pads, .006, .006, .0005, [seat, .38925, along], 20);
     }
   }
   return batch(k, g);

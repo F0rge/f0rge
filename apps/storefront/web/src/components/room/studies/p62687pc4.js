@@ -33,14 +33,21 @@ function headboard(k, g, velvet, backing) {
     step(.676, .902, 1.332), step(.926, 1.112, 1.096),
     [new T.Vector2(edge, base)],
   ];
-  k.box(g, backing, [3.177, 1.786, .113], [0, .926, -1.0635], .016);
+  // The channels expose only the compressed pile between neighbouring
+  // panels. Keep it dark even when the light shines into a joint.
+  const lining = backing.clone();
+  lining.color.multiplyScalar(.23);
+  k.box(g, lining, [3.177, 1.786, .113], [0, .926, -1.0635], .016);
   function fan(points, mirror) {
     // Stretch the front bevel wide so the velvet curves gently into each seam.
     // The compressed nap in the grooves stays dark from either side of the bed.
-    const geo = tailor(panel(points, .048, .022, .0007, .034), (p, uv, i) => {
-      const lift = Math.max(0, (p.z - .026) / .022);
+    const geo = tailor(panel(points, .055, .025, .0017, .043), (p, uv, i) => {
+      const lift = Math.max(0, (p.z - .03) / .025);
+      // The nap changes direction as the fabric turns the shoulder.
+      // Let a narrow highlight precede the darker hollow of the seam.
+      const shoulder = Math.exp(-(((lift - .94) / .051) ** 2));
       uv.setXY(i, p.x, p.y);
-      return .29 + .71 * lift ** 2;
+      return .17 + .83 * lift ** 2.4 + .20 * shoulder;
     });
     k.mesh(g, velvet, geo, [0, 0, -1.011]);
     if (mirror) k.mesh(g, velvet, geo, [0, 0, -1.011]).scale.x = -1;
@@ -110,7 +117,7 @@ export function simone(k, finish) {
   const mink = pile(k);
   headboard(k, g, velvet, backing);
   k.box(g, backing, [1.958, .288, .076], [0, .178, 1.042], .014);
-  const channel = pad(.216, .286, .041);
+  const channel = pad(.214, .284, .048);
   for (let i = -4; i <= 4; i++) {
     k.mesh(g, velvet, channel, [i * .217, .178, 1.079]);
   }
@@ -126,10 +133,10 @@ export function simone(k, finish) {
     k.box(g, feet, [.169, .035, .109], [s * 1.483, .0175, -1.047], .004);
     k.box(g, feet, [.132, .035, .126], [s * .879, .0175, 1.024], .004);
     k.box(g, backing, [.076, .288, 1.988], [s * .943, .178, .019], .016);
-    sham(k, g, linen, k.mat("linen", "#e9dfd4"), [.855, .432, .111], [s * .433, top, -.839]);
+    sham(k, g, linen, k.mat("linen", "#b9a891"), [.855, .432, .111], [s * .433, top, -.839]);
     sham(k, g, patterned, k.mat("linen", "#392e29"), [.508, .518, .112], [s * .413, top, -.635],
       { tuck: .067 });
-    sham(k, g, mink, k.mat("fabric", "#b2a292"), [.428, .399, .103], [s * .299, top, -.44],
+    sham(k, g, mink, k.mat("fabric", "#8e7967"), [.428, .399, .103], [s * .299, top, -.44],
       { pile: true, tuck: .022 });
   }
   return g;
@@ -165,19 +172,27 @@ export function accent(k) {
   const reveal = k.mat("matte", "#130f0d");
   slab(brushed, .46, .363, 0, .043, .032);
   slab(reveal, .45, .353, .043, .003, .03);
-  slab(k.mat("wood", "#423936"), .55, .447, .046, .444, .04, "vertical");
-  slab(k.mat("marble", "#f4efe9"), .55, .45, .49, .01, .04, "veins");
-  k.box(g, reveal, [.467, .39, .003], [0, .268, .2227], .001);
+  // The stone projects a little over the curved end grain. An inset
+  // bedding strip separates the two eased edges around the perimeter.
+  slab(k.mat("wood", "#403633"), .55, .447, .046, .439, .04, "vertical");
+  slab(reveal, .545, .442, .485, .002, .038);
+  slab(k.mat("marble", "#f4efe9"), .553, .45, .487, .013, .041, "veins");
+  k.box(g, reveal, [.47, .392, .003], [0, .268, .2227], .001);
+  const veneer = k.mat("wood", "#53443e").clone();
+  veneer.vertexColors = true;
   // Continue the veneer across the drawer fronts. Keep the end grain on the
   // bevels in register with the two broad faces.
   for (const y of [.1715, .3645]) {
-    const drawer = panel([[-.23, -.094], [.23, -.094], [.23, .094], [-.23, .094]]
-      .map(([x, y]) => new T.Vector2(x, y)), .014, .002, 0, .003);
-    const { uv, position } = drawer.attributes;
-    for (let i = 0; i < uv.count; i++) {
-      uv.setXY(i, position.getX(i) + .5, (position.getY(i) + y) * 1.8);
-    }
-    k.mesh(g, k.mat("wood", "#4a403e"), drawer, [0, y, .214]);
+    const corners = [[-.23, -.093], [.23, -.093], [.23, .093], [-.23, .093]];
+    const drawer = panel(corners.map(([x, y]) => new T.Vector2(x, y)), .017, .004, 0, .006);
+    // Rebate the underside of each handleless front into the shadow gap.
+    tailor(drawer, (p, uv, i) => {
+      uv.setXY(i, p.x + .5, (p.y + y) * 1.8);
+      const lip = Math.max(0, (p.z - .013) / .004);
+      p.z -= .003 * Math.max(0, (-p.y - .087) / .006);
+      return .46 + .54 * lip;
+    });
+    k.mesh(g, veneer, drawer, [0, y, .214]);
   }
   return g;
 }

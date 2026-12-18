@@ -4,7 +4,7 @@ import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometr
 // The face and the green cut edge share the same outline. A bevel at each
 // lip catches the room reflection even when the top is seen almost edge-on.
 export function glassTop(k, table, glass, width, depth, height, thickness, radius) {
-  const bevel = .00135;
+  const bevel = Math.min(.0026, thickness * .17);
   const shape = new T.Shape();
   if (radius === width / 2 && width === depth) {
     shape.absarc(0, 0, radius - bevel, 0, Math.PI * 2);
@@ -23,7 +23,7 @@ export function glassTop(k, table, glass, width, depth, height, thickness, radiu
   const [faces, sides] = slab.groups;
   slab.setDrawRange(faces.start, faces.count);
   const facesPaint = glass.clone();
-  facesPaint.opacity = .2;
+  facesPaint.opacity = .22;
   k.mesh(table, facesPaint, slab);
   const strip = new T.BufferGeometry();
   strip.setAttribute("position", new T.BufferAttribute(slab.attributes.position.array.slice(sides.start * 3), 3));
@@ -31,10 +31,22 @@ export function glassTop(k, table, glass, width, depth, height, thickness, radiu
   edge.computeVertexNormals();
   // The long optical path through the edge reads almost opaque. The inner
   // surface on the far side is visible through the top, even from above.
-  const polish = k.mat("chrome", "#456f61").clone();
+  // Shorter paths at the two polished lips transmit more light. Grade the
+  // cut itself, leaving the broad faces clear and the lower arris darker.
+  const polish = k.mat("chrome", "#669689").clone();
   polish.side = T.DoubleSide;
-  polish.metalness = .18;
-  polish.roughness = .105;
+  polish.metalness = .52;
+  polish.roughness = .085;
+  polish.vertexColors = true;
+  const { position } = edge.attributes;
+  const tones = [];
+  for (let i = 0; i < position.count; i++) {
+    const y = height - position.getY(i);
+    const lip = 1 - T.MathUtils.smoothstep(Math.min(y, thickness - y), 0, bevel);
+    const light = .81 - .39 * y / thickness + lip * 1.65;
+    tones.push(light, light, light);
+  }
+  edge.setAttribute("color", new T.Float32BufferAttribute(tones, 3));
   k.mesh(table, polish, edge);
   return polish;
 }

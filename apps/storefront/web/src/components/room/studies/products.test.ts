@@ -6,6 +6,7 @@ import { viewpoints } from "./camera.js";
 import { designFor, designs } from "./designs";
 import { kit } from "./kit.js";
 import { materials } from "./materials.js";
+import { applyVisibility, groundSize } from "./shading.js";
 import { productStudies } from "./products";
 
 vi.mock("server-only", () => ({}));
@@ -63,6 +64,26 @@ describe("shoppable room availability", () => {
 
 describe("catalogue geometry", () => {
   const k = kit(materials());
+  it("discards truncated and mismatched lighting without changing the model", async () => {
+    const { main } = await import("./p35067.js");
+    const model = main(k);
+    const bytes = readFileSync(new URL("../../../../public/room/visibility/P35067.bin", import.meta.url));
+    expect(applyVisibility(model, bytes.subarray(0, -1))).toBeUndefined();
+    bytes[0] ^= 1;
+    expect(applyVisibility(model, bytes)).toBeUndefined();
+    bytes[0] ^= 1;
+    expect(applyVisibility(model, bytes)?.remaining.length).toBe(0);
+  });
+
+  it("reports partial lighting when only the companion block is unavailable", async () => {
+    const models = await import("./p62698pc2.js");
+    const design = designFor("P62698PC2")!;
+    const bytes = readFileSync(new URL("../../../../public/room/visibility/P62698PC2.bin", import.meta.url));
+    const partial = bytes.subarray(0, -1);
+    expect(arrange(k, models, { design, companion: design.companion }, () => {}, partial).baked).toBe(false);
+    expect(arrange(k, models, { design }, () => {}, partial).baked).toBe(true);
+  });
+
   for (const design of designs) {
     it(`provides the render gallery for ${design.sku}`, () => {
       const shots = ["day", "evening", "detail"];
@@ -73,8 +94,18 @@ describe("catalogue geometry", () => {
       }
     });
     it(`assembles ${design.sku} with finite bounds at floor level`, async () => {
-      const models = await import(`./${design.sku.toLowerCase()}.js`);
-      const layout = arrange(k, models, { design, companion: design.companion }, () => {});
+      const models = await import(`./p${design.sku.slice(1).toLowerCase()}.js`);
+      const bytes = readFileSync(new URL(`../../../../public/room/visibility/${design.sku}.bin`, import.meta.url));
+      const shadow = vi.fn();
+      const layout = arrange(k, models, { design, companion: design.companion }, shadow, bytes);
+      expect(layout.baked).toBe(true);
+      expect(shadow).toHaveBeenCalled();
+      for (const call of shadow.mock.calls) {
+        const ground = call[5] as Uint8Array;
+        expect(ground).toHaveLength(groundSize ** 2);
+        expect(ground.some(shade => shade > 0)).toBe(true);
+        expect(ground[0]).toBe(0);
+      }
       const { frames, furniture } = layout;
       const { pins, preset } = viewpoints(design, layout);
       const pieces = design.companion ? ["primary", "companion"] as const : ["primary"] as const;

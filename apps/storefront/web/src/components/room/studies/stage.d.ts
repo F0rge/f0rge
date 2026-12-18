@@ -2,6 +2,7 @@ import type { Study } from "./products";
 
 export type View = "room" | "plan" | "primary" | "companion";
 export type Controls = {
+  readonly baked: boolean;
   lights: (evening: boolean) => void;
   focus: (view: View, close?: boolean) => void;
   orbit: (dx: number, dy: number) => void;

@@ -67,17 +67,22 @@ function tile(width, height, metres, slope, sample) {
 
 function cloth(linen) {
   const noise = field(842);
-  // Slightly uneven spun yarn, with alternating over-under crossings and
-  // longer slubs of lighter and darker thread in the two directions.
-  return tile(384, 384, linen ? .23 : .31, linen ? .22 : .32, (u, v, fuzz, relief, i) => {
-    const a = u + .005 * noise(u, v, 32, 8);
-    const b = v + .005 * noise(v, u, 32, 8);
-    const weave = Math.cos(96 * Math.PI * a) * Math.cos(96 * Math.PI * b);
-    const slub = noise(a, b, 128, 16) + noise(b, a, 128, 8);
-    const fibre = noise(a, b, 64) + .55 * noise(a, b, 32);
-    relief[i] = .31 * weave + .4 * slub + .55 * fuzz + .46 * fibre;
-    const colour = 43 * slub + 44 * fibre + 64 * fuzz + 22 * weave;
-    return linen ? 234 + .62 * colour : 225 + colour;
+  return tile(384, 384, linen ? .245 : .34, linen ? .26 : .36, (u, v, fuzz, relief, i) => {
+    // Alternate which yarn sits on top. Let individual strands wander
+    // slightly so the intersections don't form a rigid diagonal screen.
+    const a = u + .009 * noise(u, v, 32, 8) + .002 * fuzz;
+    const b = v + .009 * noise(u, v, 8, 32) + .0015 * noise(u, v, 128);
+    const warp = Math.cos(96 * Math.PI * a), weft = Math.cos(88 * Math.PI * b);
+    const over = .5 + .5 * warp * weft;
+    const thread = over * warp * warp + (1 - over) * weft * weft;
+    // Clusters of spun fibres remain visible after the individual yarns
+    // filter away. Deeper interstices take more dye than the rounded tops.
+    const slub = noise(a, b, 128, 16) + noise(a, b, 16, 128);
+    const twist = noise(a, b, 64) + .58 * noise(a, b, 32, 16) + .52 * noise(a, b, 16, 32);
+    const gap = Math.max(0, .54 - thread - .18 * slub - .27 * twist);
+    relief[i] = .54 * thread + .52 * slub + .55 * fuzz + .7 * twist;
+    const dye = 34 * slub + 46 * twist + 62 * fuzz - 139 * gap;
+    return linen ? 250 + .68 * dye : 248 + dye;
   });
 }
 
@@ -87,7 +92,7 @@ function leather() {
   const rand = random(1034);
   const seeds = new Float32Array(64 * 64 * 2);
   for (let i = 0; i < seeds.length; i++) seeds[i] = .08 + .84 * rand();
-  return tile(384, 384, .165, .24, (u, v, grain, relief, i) => {
+  return tile(384, 384, .205, .28, (u, v, grain, relief, i) => {
     const a = 64 * u + .7 * noise(u, v, 16) + .19 * grain;
     const b = 64 * v + .7 * noise(v, u, 32) + .16 * noise(u, v, 128);
     let first = 5, second = 5;
@@ -102,37 +107,44 @@ function leather() {
         } else second = Math.min(d, second);
       }
     }
-    const ridge = Math.min(1, (Math.sqrt(second) - Math.sqrt(first)) * 4);
-    relief[i] = .72 * ridge - .5 * first + .25 * grain;
-    return 222 + 20 * ridge + 13 * grain + 17 * noise(u, v, 8);
+    const ridge = Math.min(1, (Math.sqrt(second) - Math.sqrt(first)) * 3.4);
+    const hide = noise(u, v, 8) + .72 * noise(u, v, 32);
+    relief[i] = .87 * ridge - .54 * first + .28 * grain + .56 * hide;
+    return 207 + 40 * ridge + 17 * grain + 24 * hide;
   });
 }
 
 function veneer() {
   const noise = field(324);
-  return tile(1024, 512, 1.44, .095, (u, v, grain, relief, i) => {
-    const t = v + .034 * noise(u, v, 4, 8) + .006 * noise(u, v, 8, 32) + .0013 * noise(u, v, 32, 64);
-    const rings = noise(u, t, 2, 32) + .66 * noise(u, t, 4, 64) + .45 * noise(u, t, 4, 128);
-    const fibres = noise(u, 2 * t, 16, 256) + .64 * noise(u, t, 32, 256);
-    const pores = Math.max(0, noise(u, 2 * t, 128, 256) - .21);
-    relief[i] = fibres - 2.8 * pores + .33 * grain;
-    return 215 + 54 * rings + 56 * fibres - 112 * pores + 24 * grain;
+  return tile(768, 384, 1.44, .133, (u, v, grain, relief, i) => {
+    // Darker, narrow latewood follows each year's broader growth.
+    const t = v + .13 * noise(u, v, 2, 4) + .018 * noise(u, v, 4, 16) + .002 * noise(u, v, 16, 64);
+    const rings = noise(u, t, 2, 32) + .65 * noise(u, t, 4, 64);
+    const late = .5 + .5 * Math.cos(2 * Math.PI * (38 * t + .74 * rings));
+    const line = late * late * late * late;
+    const fibres = noise(u, t, 16, 256) + .59 * noise(u, t, 32, 128);
+    const pores = Math.max(0, noise(u, t, 64, 256) - .19);
+    relief[i] = fibres - 3.2 * pores + .32 * grain - .44 * line;
+    return 238 + 90 * rings + 73 * fibres - 147 * pores - 54 * line + 27 * grain;
   });
 }
 
 function marble() {
   const noise = field(572);
-  // Follow warped mineral bands with a finer, branching seam. The veins
-  // lie beneath the polished surface, so they don't emboss the reflection.
-  return tile(768, 768, 1, 0, (u, v, grain) => {
-    const cloud = noise(u, v, 8) + .44 * noise(u, v, 32);
-    const fault = noise(u, v, 64) + .36 * noise(u, v, 128) + .18 * grain;
-    const a = u + .24 * noise(v, u, 4) + .086 * cloud + .018 * fault;
-    const b = v + .12 * noise(u, v, 4) + .044 * cloud + .012 * fault;
-    const band = noise(a, b, 4, 2) + .14 * noise(a, b, 8) + .009 * fault;
-    const split = Math.abs(band + .26 * noise(a, b, 4, 8) + .02 * cloud);
-    const vein = 100 / (1 + 130 * Math.abs(band)) + 53 / (1 + 240 * split);
-    return 250 + 15 * cloud + 9 * grain - vein * (.95 + .55 * fault);
+  // Measure distance to a repeating seam. A diffuse halo survives even
+  // at room scale, with a much finer mineral core under the polished face.
+  const seam = (t, width) => 1 / (1 + width * Math.abs(t - Math.round(t)));
+  return tile(640, 640, 1, 0, (u, v, grain) => {
+    const cloud = noise(u, v, 8) + .48 * noise(u, v, 16);
+    const fleck = noise(u, v, 64) + .58 * noise(u, v, 128) + .32 * grain;
+    const drift = .72 * noise(u, v, 4) + .24 * cloud + .082 * noise(u, v, 32) + .047 * fleck;
+    const fault = 2 * u - v + drift + .27;
+    const fork = fault + .51 * noise(u, v, 4, 8) + .09 * cloud;
+    const hair = 2 * u + v + .55 * noise(v, u, 4) + .5 * drift;
+    const band = 98 * seam(fault, 17) + 103 * seam(fault, 160);
+    const thread = 145 * seam(fork, 75) + 137 * seam(hair, 97);
+    const mineral = band * (.96 + .59 * fleck) + thread * (.96 - .72 * cloud);
+    return 270 + 39 * cloud + 18 * fleck - Math.min(205, mineral);
   });
 }
 
@@ -143,17 +155,19 @@ export function surface(kind) {
   if (kind === "marble") return marble();
   const noise = field(317);
   if (kind === "metal") {
-    return tile(256, 128, .18, .046, (u, v, grain, relief, i) => {
-      const brush = noise(u, v, 8, 128) + .42 * noise(u, v, 32, 128);
-      relief[i] = brush;
-      return 244 + 23 * brush + 5 * grain;
+    return tile(256, 128, .145, .052, (u, v, grain, relief, i) => {
+      const brush = noise(u, v, 8, 128) + .54 * noise(u, v, 32, 128);
+      const streak = noise(u, v, 4, 32);
+      relief[i] = brush + .52 * streak + .21 * grain;
+      return 245 + 31 * brush + 16 * streak + 8 * grain;
     });
   }
   if (kind === "velvet") {
-    return tile(256, 256, .36, .12, (u, v, fuzz, relief, i) => {
-      const pile = noise(u, v, 64, 32) + .7 * noise(u, v, 16);
-      relief[i] = fuzz + .55 * pile;
-      return 229 + 43 * pile + 44 * fuzz;
+    return tile(256, 256, .36, .18, (u, v, fuzz, relief, i) => {
+      const lay = noise(u, v, 8) + .47 * noise(u, v, 32);
+      const pile = noise(u + .032 * lay, v, 128, 32) + .64 * noise(u, v, 64);
+      relief[i] = fuzz + .85 * pile + .46 * lay;
+      return 233 + 56 * pile + 27 * lay + 51 * fuzz;
     });
   }
   // Fine trowel marks in lime plaster and sparse flecks in glazed clay.

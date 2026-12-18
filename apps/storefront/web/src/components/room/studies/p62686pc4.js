@@ -17,7 +17,7 @@ function wrap(angle, height) {
   const geometry = new T.BoxGeometry(2, 2, 2, segments, 7, 7);
   const { position, normal, uv } = geometry.attributes;
   const shade = new T.BufferAttribute(new Float32Array(position.count * 3), 3);
-  const roll = .0024;
+  const roll = .0032;
   const core = new T.Vector3(width, height, thickness).multiplyScalar(.5).subScalar(roll);
   const min = core.clone().negate();
   const point = new T.Vector3();
@@ -46,7 +46,7 @@ function wrap(angle, height) {
     normal.setXYZ(i, point.x * c + point.z * s, point.y, point.z * c - point.x * s);
     // Continue the hide over the rolled seam, with a darker cut edge where
     // each drawer turns back toward the cabinet lining.
-    const tone = .45 + .55 * Math.max(0, point.z);
+    const tone = .28 + .72 * Math.max(0, point.z) ** 2;
     shade.setXYZ(i, tone, tone, tone);
     uv.setXY(i, a * radius, y);
   }
@@ -64,7 +64,7 @@ function stitching(angle, height) {
   function row(u, v, length, horizontal) {
     const count = Math.round(length / .0048);
     const step = length / count;
-    const width = .00048;
+    const width = .00058;
     const run = step * .39;
     const corners = [[-run, 0], [0, -width], [run, 0], [0, width], [0, 0]];
     for (let i = 0; i < count; i++) {
@@ -132,14 +132,26 @@ export function accent(k) {
   const g = k.group();
   const leather = k.mat("leather", "#d9c9b5").clone();
   leather.vertexColors = true;
-  const thread = k.mat("matte", "#9d866f");
+  const thread = k.mat("matte", "#927961");
   const lining = k.mat("matte", "#392e28");
-  const bronze = k.mat("brass", "#c5a479").clone();
+  const bronze = k.mat("brass", "#d4ae79").clone();
   bronze.metalness = .72;
   const recess = k.mat("matte", "#241a12");
-  k.cylinder(g, lining, .217, .217, .007, [0, .0035, 0], 96);
+  k.cylinder(g, lining, .217, .211, .007, [0, .0035, 0], 96);
   k.cylinder(g, lining, .2354, .2354, .465, [0, .2385, 0], 112);
-  k.cylinder(g, inset(k), .2345, .2345, .009, [0, .4695, 0], 112);
+  // A small eased edge on the stone picks up the light inside the
+  // stitched rim. The top stays six millimetres below the leather.
+  const stone = new T.CylinderGeometry(.2345, .2345, .009, 112, 2);
+  const { position, normal, uv } = stone.attributes;
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), z = position.getZ(i);
+    if (position.getY(i) > .004) {
+      position.setXYZ(i, x * .993, .0045, z * .993);
+      normal.setXYZ(i, 0, 1, 0);
+    } else if (position.getY(i) === 0) position.setY(i, .0028);
+    uv.setXY(i, .5 + z / .469, .5 + x / .469);
+  }
+  k.mesh(g, inset(k), stone, [0, .4695, 0]);
 
   function panel(angle, height) {
     const p = k.group();
@@ -154,11 +166,22 @@ export function accent(k) {
   g.add(back);
 
   const drawer = panel(opening - .009, .156);
-  k.box(drawer, bronze, [.015, .052, .002], [0, 0, .2454], .0009);
-  k.box(drawer, recess, [.0105, .047, .001], [0, 0, .2466], .0004);
-  // The inset bronze tab tips out just below the pivot.
-  k.box(drawer, bronze, [.007, .038, .0018], [0, 0, .2476], .0008).rotation.x = -.03;
-  k.rod(drawer, bronze, [-.0048, .019, .2474], [.0048, .019, .2474], .0014, 12);
+  k.box(drawer, bronze, [.016, .054, .0028], [0, 0, .2456], .0013);
+  k.box(drawer, recess, [.012, .049, .0014], [0, 0, .247], .0006);
+  // The tab pivots at the top. Ease out its bottom edge so a finger can
+  // lift it from the dark recess, leaving a glint on the polished return.
+  const tab = new T.Shape();
+  tab.moveTo(-.001, .019);
+  tab.lineTo(.001, .019);
+  tab.lineTo(.002, -.012);
+  tab.quadraticCurveTo(.002, -.017, .004, -.018);
+  tab.lineTo(.003, -.020);
+  tab.quadraticCurveTo(0, -.019, 0, -.012);
+  const handle = new T.ExtrudeGeometry(tab, {
+    depth: .0075, bevelSize: .00035, bevelThickness: .00035, bevelSegments: 2, curveSegments: 4,
+  });
+  k.mesh(drawer, bronze, handle, [.00375, 0, .249]).rotation.y = -Math.PI / 2;
+  k.rod(drawer, bronze, [-.0055, .019, .249], [.0055, .019, .249], .00175, 16);
   for (const y of [.084, .243, .402]) {
     const face = drawer.clone();
     face.position.y = y;

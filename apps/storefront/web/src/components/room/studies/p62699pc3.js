@@ -7,9 +7,13 @@ export function main(k) {
   const g = k.group();
   const rim = k.mat("metal", "#212126");
   const plate = k.mat("metal", "#393939");
-  k.cylinder(g, rim, .75, .748, .04, [0, .718, 0], 160);
-  k.cylinder(g, plate, .742, .741, .002, [0, .739, 0], 160);
-  k.cylinder(g, rim, .736, .728, .006, [0, .696, 0], 160);
+  // The rolled lower lip tucks back before the stepped metal carrier.
+  const polish = k.mat("chrome", "#4d4b49");
+  k.cylinder(g, rim, .75, .748, .032, [0, .719, 0], 128);
+  k.cylinder(g, polish, .748, .75, .003, [0, .7365, 0], 128);
+  k.cylinder(g, plate, .742, .741, .002, [0, .739, 0], 128);
+  k.cylinder(g, polish, .748, .743, .005, [0, .7005, 0], 128);
+  k.cylinder(g, rim, .736, .728, .006, [0, .696, 0], 128);
   for (let i = 0; i < 4; i++) {
     const wing = k.group(g);
     wing.rotation.y = Math.PI * i / 2;
@@ -17,16 +21,19 @@ export function main(k) {
     // meeting at the hub instead of four overlapping bottom faces.
     k.box(wing, rim, [.041, .691, .418], [0, .348, .251], .002);
     k.box(wing, rim, [.045, .003, .398], [0, .0015, .25], .001);
+    k.box(wing, polish, [.061, .011, .422], [0, .6875, .253], .0015);
+    k.box(wing, polish, [.045, .675, .006], [0, .344, .46], .001);
     for (const side of [-1, 1]) {
       k.box(wing, plate, [.009, .689, .422], [.024 * side, .348, .253], .0015);
     }
   }
   k.cylinder(g, plate, .055, .055, .694, [0, .347, 0]);
 
+  finishChair(k, g);
   // Roll the stone surface over the edge with a continuous planar UV projection.
   const profile = [[0, .74], [.739, .74], [.742, .741], [.743, .743], [.743, .757], [.742, .759]];
-  for (let i = 42; i >= 0; i--) profile.push([.74 * i / 42, .76]);
-  const top = new T.LatheGeometry(profile.map(p => new T.Vector2(...p)), 160);
+  for (let i = 34; i >= 0; i--) profile.push([.74 * i / 34, .76]);
+  const top = new T.LatheGeometry(profile.map(p => new T.Vector2(...p)), 128);
   const { position, uv } = top.attributes;
   const colors = [];
   for (let i = 0; i < position.count; i++) {
@@ -36,7 +43,8 @@ export function main(k) {
     const warp = .024 * Math.sin(14 * x + 7 * z) + .011 * Math.cos(51 * x - 34 * z);
     const vein = Math.min(Math.abs(z + .18 * x - .165 + warp), Math.abs(x + .3 * z - .22 + warp));
     const tint = Math.exp(-vein * 45) * (.75 + .25 * Math.sin(34 * x));
-    colors.push(1 - .24 * tint, 1 - .4 * tint, 1 - .61 * tint);
+    const shade = .71 + .29 * T.MathUtils.smoothstep(position.getY(i), .741, .759);
+    colors.push(shade * (1 - .24 * tint), shade * (1 - .4 * tint), shade * (1 - .61 * tint));
   }
   top.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
   const stone = k.mat("marble", "#fffef9").clone();
@@ -50,7 +58,9 @@ export function main(k) {
 function shell(u, v, side) {
   const a = u * Math.PI / 2, t = v * Math.PI;
   const x = Math.sin(a), h = (1 - Math.cos(t)) / 2;
-  const loft = .026 * side * Math.sqrt((1 - x ** 20) * (1 - (2 * h - 1) ** 14));
+  const dart = side < 0 ? Math.exp(-(((Math.abs(u) - .25) / .04) ** 2)) : 0;
+  const loft = side * (.026 + .006 * Math.sin(t) - .005 * dart) *
+    Math.sqrt((1 - x ** 20) * (1 - (2 * h - 1) ** 14));
   const crest = .568 + .279 * (1 - x * x) ** 2;
   return [
     .226 * Math.sin(a + .28 * x * (1 - x * x)) + x * loft,
@@ -79,8 +89,11 @@ function upholstery(k, g, material, side, from, to, segments) {
   geo.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
-  shaded(k, g, material, geo, p =>
-    1 - (side < 0 ? .29 : .14) * (1 - T.MathUtils.smoothstep(p.y, .408, .514)));
+  shaded(k, g, material, geo, (p, i) => {
+    const v = (i % 25) / 24;
+    return 1 - (side < 0 ? .32 : .22) * (1 - T.MathUtils.smoothstep(p.y, .408, .514))
+      - .18 * T.MathUtils.smoothstep(v, .84, 1);
+  });
 }
 
 // P62662 Winona. One chair for the radial arrangement.
@@ -107,17 +120,21 @@ export function accent(k) {
     k.box(g, gold, [.034, .005, .07], [s * .211, .334, .065], .0016);
     k.rod(g, gold, [s * .224, .482, .065], [s * .257, .482, .065], .016, 32);
     k.rod(g, gold, [s * .256, .482, .065], [s * .26, .482, .065], .012, 28);
+    k.rod(g, gold, [s * .259, .482, .065], [s * .261, .482, .065], .007, 20);
+    const hem = Array.from({ length: 33 }, (_, i) => shell(s * i / 32, .947, 1));
+    topstitch(k, g, taupe, hem, .0007);
     for (const z of [-1, 1]) {
       const leg = k.group(g);
       leg.position.set(s * .195, .0035, z * .194 + .03);
       leg.rotation.set(z < 0 ? .208 : -.133, 0, s * .105);
       k.cylinder(leg, taupe, .022, .013, .29, [0, .211, 0], 24);
       k.cylinder(leg, gold, .0133, .011, .065, [0, .0345, 0], 24);
+      k.cylinder(leg, gold, .014, .014, .005, [0, .068, 0], 16);
       // The posts splay in both axes but the glides sit flat on the floor.
       k.cylinder(g, k.mat("matte", "#302d29"), .01, .009, .007, [leg.position.x, .0035, leg.position.z], 16);
     }
   }
-  k.pipe(g, cream, edge, .003, true);
+  k.pipe(g, thread, edge, .003, true);
 
   // The seat has a broad, nearly flat front and a narrower elliptical rear.
   const profile = [[0, .334], [.96, .334], [.991, .337], [1, .343], [1, .356],

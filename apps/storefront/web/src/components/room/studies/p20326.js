@@ -1,4 +1,5 @@
 import * as T from "three";
+import { finishChair as batch } from "./dining.js";
 import { smoothNormals } from "./kit.js";
 import { serenaTop } from "./living.js";
 import { kidman } from "./p20328.js";
@@ -56,9 +57,11 @@ export function accent(k) {
 
     // The central spine meets each runner in the same plane at floor level.
     k.box(g, chrome, [0.231, 0.019, 0.078], [sign * 0.5645, 0.0155, 0], 0.002);
-    k.box(g, chrome, [0.02, 0.392, 0.078], [sign * 0.69, 0.202, 0], 0.002);
+    // The thin recessed joint shows where the upright is capped.
+    k.box(g, chrome, [0.02, 0.387, 0.078], [sign * 0.69, 0.1995, 0], 0.002);
+    k.box(g, chrome, [0.02, 0.005, 0.078], [sign * 0.69, 0.3955, 0], 0.001);
     k.box(g, glide, [0.056, 0.006, 0.071], [sign * 0.667, 0.003, 0], 0.002);
   }
   k.box(g, chrome, [0.742, 0.019, 0.078], [0, 0.0155, 0], 0.002);
-  return g;
+  return batch(k, g);
 }

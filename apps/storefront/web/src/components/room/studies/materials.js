@@ -3,11 +3,11 @@ import { surface } from "./surfaces.js";
 
 // Roughness, metalness, reflected light and the shared surface tile.
 const finish = {
-  fabric: [.9, 0, 1, "fabric"], linen: [.88, 0, 1, "linen"], velvet: [.76, 0, 1, "velvet"],
+  fabric: [.83, 0, 1, "fabric"], linen: [.85, 0, 1, "linen"], velvet: [.72, 0, 1, "velvet"],
   leather: [.51, 0, 1, "leather"], wood: [.43, 0, 1, "wood"], marble: [.19, 0, 1.12, "marble"],
   stone: [.87, 0, 1, "stone"], ceramic: [.25, 0, 1, "ceramic"], matte: [.77, 0, 1],
-  metal: [.29, .88, 1.1, "metal"], brass: [.26, .84, 1.27, "metal"],
-  chrome: [.105, .98, 1.1], mirror: [.055, 1, 1.24],
+  metal: [.26, .91, 1.12, "metal"], brass: [.205, .91, 1.14, "metal"],
+  chrome: [.088, .98, 1.18], mirror: [.055, 1, 1.24],
 };
 
 export function materials() {
@@ -18,13 +18,14 @@ export function materials() {
     if (paints.has(key)) return paints.get(key);
     let paint;
     if (kind === "glass") {
-      // Both sides of the clear panes contribute tint. Dark polished edges
-      // model a longer optical path without a full-frame transmission pass.
+      // Both sides contribute tint. Bias clear panes toward the reflected
+      // room to avoid a milky diffuse layer without a transmission pass.
       const tint = new T.Color(color);
+      const smoked = tint.g < .22;
       paint = new T.MeshPhysicalMaterial({
-        color: tint, transparent: true, opacity: tint.g < .22 ? .58 : .11,
-        depthWrite: false, side: T.DoubleSide, roughness: .055, metalness: .14,
-        clearcoat: .85, clearcoatRoughness: .075, envMapIntensity: 1.45,
+        color: tint, transparent: true, opacity: smoked ? .58 : .11,
+        depthWrite: false, side: T.DoubleSide, roughness: .036, metalness: smoked ? .1 : .65,
+        clearcoat: 1, clearcoatRoughness: .045, envMapIntensity: 1.3,
       });
     } else {
       const [roughness, metalness, envMapIntensity, tile] = finish[kind];
@@ -32,13 +33,13 @@ export function materials() {
       const spec = { color, metalness, roughness, envMapIntensity, ...textures.get(tile) };
       if (kind === "velvet" || kind === "fabric" || kind === "linen") {
         paint = new T.MeshPhysicalMaterial({
-          ...spec, sheen: kind === "velvet" ? .62 : kind === "fabric" ? .22 : .12,
-          sheenRoughness: kind === "velvet" ? .58 : .79,
+          ...spec, sheen: kind === "velvet" ? .76 : kind === "fabric" ? .31 : .16,
+          sheenRoughness: kind === "velvet" ? .51 : .69,
           sheenColor: new T.Color(color).lerp(new T.Color(0xffffff), .23),
         });
       } else if (kind === "leather") {
         paint = new T.MeshPhysicalMaterial({
-          ...spec, roughnessMap: spec.map, clearcoat: .14, clearcoatRoughness: .43,
+          ...spec, roughnessMap: spec.map, clearcoat: .18, clearcoatRoughness: .4,
         });
       } else {
         paint = new T.MeshStandardMaterial(spec);

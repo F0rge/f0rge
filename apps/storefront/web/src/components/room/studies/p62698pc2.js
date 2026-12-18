@@ -35,7 +35,12 @@ export function main(k) {
     const x = position.getX(i), z = position.getZ(i), y = position.getY(i);
     uv.setXY(i, x * .307 + z * .063 + .5, x * .051 - z * .48 + y + .5);
   }
-  k.mesh(table, stone, top, [0, .743, 0]);
+  shaded(k, table, stone, top, p => .64 + .36 * T.MathUtils.smoothstep(p.y, .002, .017), [0, .743, 0]);
+  // An inset support follows the bow of the stone, exposing the polished lip.
+  const liner = new T.ExtrudeGeometry(slab, {
+    depth: .006, bevelThickness: .0015, bevelSize: .0015, bevelSegments: 2, curveSegments: 12,
+  }).rotateX(-Math.PI / 2).scale(.971, 1, .957);
+  k.mesh(table, k.mat("metal", "#73624a"), liner, [0, .7355, 0]);
 
   // The gold blades have a fuller curved outside and a shallow inside face.
   const profile = new T.Shape();
@@ -44,17 +49,23 @@ export function main(k) {
   profile.quadraticCurveTo(-.023, .25, -.026, .228);
   profile.bezierCurveTo(-.062, .067, -.062, -.067, -.026, -.228);
   profile.quadraticCurveTo(-.023, -.25, -.006, -.238);
-  const blade = solid(profile, .74, .004);
-  const foot = blade.clone().scale(.89, .0045, .978);
+  const blade = solid(profile, .714, .004);
+  const foot = new T.ExtrudeGeometry(profile, { depth: .007, bevelEnabled: false, curveSegments: 12 })
+    .rotateX(-Math.PI / 2).scale(.89, 1, .978);
+  const collar = solid(profile, .011, .0015).scale(1.065, 1, 1.022);
+  const polished = k.mat("chrome", "#ddb464");
   const grain = blade.attributes.uv, p = blade.attributes.position;
   for (let i = 0; i < p.count; i++) {
     grain.setXY(i, p.getY(i), p.getZ(i) + p.getX(i) * .37);
   }
   for (const [x, yaw] of [[-1.026, Math.PI + .36], [0, .21], [1.026, -.36]]) {
     k.mesh(table, k.mat("matte", "#53402c"), foot, [x, 0, 0]).rotation.y = yaw;
-    k.mesh(table, gold, blade, [x, .003, 0]).rotation.y = yaw;
+    k.mesh(table, gold, blade, [x, .016, 0]).rotation.y = yaw;
+    for (const y of [.006, .729]) {
+      k.mesh(table, polished, collar, [x, y, 0]).rotation.y = yaw;
+    }
   }
-  return table;
+  return finishChair(k, table);
 }
 
 function rounded(n) {
@@ -79,6 +90,8 @@ function cushion(form, rings) {
 
 function shell(t, vertical, inward) {
   const angle = 1.86 * t;
+  const dart = Math.exp(-(((Math.abs(t) - .435) / .037) ** 2));
+  inward *= 1 - .084 * dart;
   const x = (.26091 + .005 * vertical - .039 * inward) * Math.sin(angle);
   const y = .575 + (.145 - .074 * t * t) * vertical;
   const z = .029 - (.2283 + .009 * vertical - .038 * inward) * Math.cos(angle) + .125 * t ** 4;
@@ -86,7 +99,7 @@ function shell(t, vertical, inward) {
 }
 
 function seat(t, across, height) {
-  const crown = .006 * (1 - t * t) * (1 - across * across);
+  const crown = .012 * (1 - t * t) * (1 - across * across);
   return [-(.227 + .013 * t) * across, .408 - .006 * t - (.044 + crown) * height, .023 + .217 * t];
 }
 
@@ -123,8 +136,8 @@ export function accent(k) {
       const a = i * Math.PI / 16;
       return shell(side * t, rounded(Math.cos(a)), rounded(Math.sin(a)));
     });
-    k.pipe(chair, thread, join(.435), .00095, true);
-    topstitch(k, chair, thread, join(.445), .00048, true);
+    k.pipe(chair, thread, join(.435), .0015, true);
+    topstitch(k, chair, thread, join(.449), .00065, true);
     for (let i = 0; i < 40; i++) {
       const t = side * Math.cos(i * Math.PI / 40);
       lip.push(seat(t, side * (1 - t ** 16) ** .45, 0));
@@ -151,9 +164,12 @@ export function accent(k) {
       const mid = foot.clone().addScaledVector(direction, .5);
       const leg = k.cylinder(chair, frame, .012, .007, direction.length(), mid.toArray(), 20);
       leg.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), direction.normalize());
+      const sleeve = k.cylinder(chair, frame, .0084, .008, .016,
+        foot.clone().addScaledVector(direction, .009).toArray(), 16);
+      sleeve.quaternion.copy(leg.quaternion);
       k.cylinder(chair, glides, .007, .006, .006, [foot.x, .003, foot.z], 16);
     }
   }
-  k.pipe(chair, thread, lip, .00115, true);
+  k.pipe(chair, thread, lip, .00165, true);
   return finishChair(k, chair);
 }

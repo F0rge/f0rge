@@ -1,10 +1,12 @@
 import * as T from "three";
+import { finishChair } from "./dining.js";
 
 // P35067. Three square beams intersect at right angles. The cube diagonal
 // points up, so each of the six tips has the same horizontal cut.
 // Dimensions are estimated from the catalogue photography.
 const halfWidth = .034;
 const height = .73;
+const land = height / 2 - .001;
 const radius = .004;
 
 function beamArm() {
@@ -13,7 +15,7 @@ function beamArm() {
   const a = halfWidth + radius;
   const b = .595 - radius;
   const r = halfWidth - radius;
-  const cut = b + 2 * r - (height / 2 - radius) * Math.sqrt(3);
+  const cut = b + 2 * r - (land - radius) * Math.sqrt(3);
   const corners = [
     [a, -r, -r], [a, r, -r], [a, r, r], [a, -r, r],
     [b, -r, -r], [b, r, -r], [b, r, r - cut], [b, r - cut, r],
@@ -96,7 +98,11 @@ function beamArm() {
   const cap = new T.ExtrudeGeometry(outline, {
     depth: .00035, bevelThickness: .00028, bevelSize: .00028, bevelSegments: 2,
   }).rotateY(Math.PI / 2).translate(b + radius - .0003, 0, 0);
-  return { geometry, cap };
+  // A second, inset face leaves the rolled cap visible at the perimeter.
+  const inset = cap.clone().scale(1, .9, .9).translate(.00065, 0, 0);
+  const centre = new T.Triangle(...faces[6].map(i => corners[i])).getMidpoint(new T.Vector3());
+  centre.addScaledVector(new T.Vector3(1, 1, 1).normalize(), radius);
+  return { geometry, cap, inset, centre };
 }
 
 export function main(k) {
@@ -110,13 +116,17 @@ export function main(k) {
   hub.quaternion.setFromUnitVectors(diagonal, new T.Vector3(0, 1, 0));
   hub.rotateOnWorldAxis(new T.Vector3(0, 1, 0), -Math.PI / 4);
 
-  const { geometry, cap } = beamArm();
+  const { geometry, cap, inset, centre } = beamArm();
   const satin = k.mat("metal", "#e4e6e9");
   function arm(group) {
     k.mesh(group, chrome, geometry);
-    k.mesh(group, satin, cap);
+    k.mesh(group, steel, cap);
+    k.mesh(group, satin, inset);
+    // A close-fitting sleeve at the hub catches light around all four
+    // faces without breaking the long reflection on the rest of the arm.
+    k.box(group, satin, [.008, .069, .069], [.0395, 0, 0], .0015);
   }
-  k.box(hub, chrome, Array(3).fill(2 * halfWidth), [0, 0, 0], .001);
+  k.box(hub, satin, Array(3).fill(2 * halfWidth), [0, 0, 0], .001);
   for (let i = 0; i < 3; i++) {
     const pair = k.group(hub);
     pair.quaternion.setFromAxisAngle(diagonal, i * Math.PI * 2 / 3);
@@ -125,10 +135,20 @@ export function main(k) {
     foot.quaternion.setFromAxisAngle(new T.Vector3(0, 1, -1).normalize(), Math.PI);
     arm(foot);
 
-    // Small socket fastener under the joint.
-    k.cylinder(foot, socket, .0076, .0076, .0006, [.071, halfWidth, 0], 32);
+    // The triangular land is horizontal in world space. Keep the centre
+    // and radius inside its three edges, clear of the polished bevels.
+    const pad = k.group(foot);
+    pad.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), diagonal);
+    pad.position.copy(centre).addScaledVector(diagonal, .001);
+    const rest = pad.clone();
+    pair.add(rest);
+    k.cylinder(rest, satin, .006, .007, .0013, [0, -.00065, 0], 20);
+    k.cylinder(pad, socket, .006, .007, .001, [0, -.0005, 0], 20);
+    // Small socket fastener and washer under the joint.
+    k.cylinder(foot, satin, .009, .01, .001, [.071, halfWidth, 0], 32);
+    k.cylinder(foot, socket, .0076, .0076, .0006, [.071, halfWidth + .0005, 0], 32);
     k.cylinder(foot, steel, .0057, .007, .0016, [.071, halfWidth + .001, 0], 32);
     k.cylinder(foot, socket, .0025, .0025, .0005, [.071, halfWidth + .0019, 0], 6);
   }
-  return base;
+  return finishChair(k, base);
 }

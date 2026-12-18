@@ -8,23 +8,30 @@ export function main(k) {
   const steel = k.mat("chrome", "#f0efed");
   const satin = k.mat("metal", "#e2e4e3");
   k.box(g, k.mat("matte", "#373737"), [0.785, 0.005, 0.532], [0, 0.0025, 0], 0.002);
-  k.box(g, steel, [0.81, 0.032, 0.56], [0, 0.02, 0], 0.002);
+  k.box(g, steel, [.81, .026, .56], [0, .023, 0], .003);
+  k.box(g, satin, [.802, .006, .552], [0, .007, 0], .0015);
   glassTop(k, g, k.mat("glass", "#e3efed"), 1.8, 1, .76, .012, .012);
 
   // Shear the section to leave horizontal mitres against the foot and top plates.
   const blade = new RoundedBoxGeometry(0.113, 0.691, 0.054, 3, 0.0018);
   blade.rotateY(0.75);
   blade.applyMatrix4(new T.Matrix4().makeShear(0, 0, 0.254 / 0.691, 0.189 / 0.691, 0, 0));
+  const arm = k.group();
+  k.mesh(arm, steel, blade, [.229, .3815, .1835]);
+  // Step the socket down to the stem and inset the fixing in its top disk.
+  k.box(arm, satin, [.127, .005, .068], [.102, .0385, .089], .0015).rotation.y = .75;
+  k.box(arm, steel, [.12, .005, .063], [.104, .043, .091], .001).rotation.y = .75;
+  k.box(arm, satin, [.118, .005, .062], [.356, .7295, .278], .001).rotation.y = .75;
+  k.cylinder(arm, steel, .024, .031, .006, [.356, .735, .278], 32);
+  k.cylinder(arm, steel, .035, .034, .008, [.356, .742, .278], 32);
+  k.cylinder(arm, satin, .031, .031, .002, [.356, .747, .278], 32);
+  k.cylinder(arm, steel, .007, .008, .001, [.356, .7476, .278], 24);
+  finishChair(k, arm);
   for (const x of [-1, 1]) {
     for (const z of [-1, 1]) {
-      const arm = k.group(g);
-      arm.scale.set(x, 1, z);
-      k.mesh(arm, steel, blade, [0.229, 0.3815, 0.1835]);
-      // The bottom mitre meets a fine rolled ferrule on the mirrored foot.
-      k.box(arm, satin, [.118, .003, .059], [.102, .0375, .089], .001).rotation.y = .75;
-      k.box(arm, steel, [0.116, 0.005, 0.061], [0.356, 0.7295, 0.278], 0.001).rotation.y = 0.75;
-      k.cylinder(arm, steel, .031, .031, .014, [.356, .739, .278]);
-      k.cylinder(arm, satin, .03, .031, .002, [.356, .747, .278]);
+      const copy = arm.clone();
+      copy.scale.set(x, 1, z);
+      g.add(copy);
     }
   }
   return g;
@@ -118,8 +125,22 @@ export function accent(k) {
     [0.992, 0.009], [0.974, 0.016], [0.93, 0.022], [0.88, 0.023]);
   shaded(k, g, weave, panel(lining, 5, wrap), p =>
     .99 - .26 * (1 - T.MathUtils.smoothstep(p.y, .43, .56)));
-  const outside = Array.from({ length: 17 }, (_, i) => [0.88 - i * 0.055, 0.023 + 0.005 * (1 - (1 - i / 16) ** 2)]);
-  k.mesh(g, hide, panel(outside, 5, wrap));
+  const outside = Array.from({ length: 17 }, (_, i) => [.88 - i * .055, .023]);
+  // The leather eases into a narrow seam over each shoulder.
+  const leather = panel(outside, 5, wrap);
+  const { position, uv } = leather.attributes;
+  const dart = u => Math.exp(-(((Math.abs(u) - .58) / .026) ** 2));
+  function cover(u, v, allowance = 0) {
+    const r = (Math.abs(u) ** 5 + Math.abs(v) ** 5) ** .2;
+    const loft = .01 * (1 - (r / .88) ** 2);
+    return wrap(u, v, .023 + loft * (1 - .7 * dart(u)) + allowance);
+  }
+  for (let i = 0; i < position.count; i++) {
+    position.setXYZ(i, ...cover(uv.getX(i) / .52, uv.getY(i) / .23));
+  }
+  leather.computeVertexNormals();
+  shaded(k, g, hide, leather, (p, i) =>
+    1 - .23 * dart(uv.getX(i) / .52) - .25 * (1 - T.MathUtils.smoothstep(p.y, .38, .55)));
   k.pipe(g, welt, seam(.88, 5, wrap, .023), .0023, true);
   topstitch(k, g, welt, seam(.856, 5, wrap, .0233), .00048, true);
 
@@ -129,12 +150,9 @@ export function accent(k) {
   ].map(([r, y]) => new T.Vector2(r, y)), 20);
   leg.normalizeNormals();
   for (const side of [-1, 1]) {
-    const stitch = Array.from({ length: 13 }, (_, i) => {
-      const v = (i - 6) * 0.142;
-      const r = (0.58 ** 5 + Math.abs(v) ** 5) ** 0.2;
-      return wrap(side * 0.58, v, 0.023 + 0.005 * (1 - (r / 0.88) ** 2));
-    });
-    k.pipe(g, welt, stitch, .001);
+    const stitch = u => Array.from({ length: 13 }, (_, i) => cover(side * u, (i - 6) * .142, .001));
+    k.pipe(g, welt, stitch(.58), .0017);
+    topstitch(k, g, welt, stitch(.593), .00065);
     for (const front of [-1, 1]) {
       const foot = new T.Vector3(side * (front > 0 ? 0.207 : 0.247), 0.005, front * 0.224);
       k.cylinder(g, graphite, .023, .017, .007, [side * .165, .369, front * .143 + .025], 20);

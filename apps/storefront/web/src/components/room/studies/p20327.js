@@ -1,3 +1,4 @@
+import { finishChair as batch } from "./dining.js";
 import { serenaTop } from "./living.js";
 import { kidman } from "./p20328.js";
 
@@ -38,7 +39,8 @@ export function accent(k) {
     [right, 0.191, strap, gauge],
   ];
   for (const [x, z, width, depth] of posts) {
-    k.box(table, chrome, [width, 0.547, depth], [x, 0.2765, z], edge);
+    k.box(table, chrome, [width, 0.542, depth], [x, 0.274, z], edge);
+    k.box(table, chrome, [width, 0.005, depth], [x, 0.5475, z], .001);
     k.box(table, glide, [width - 0.006, 0.003, depth - 0.006], [x, 0.0015, z], 0.001);
   }
 
@@ -52,5 +54,5 @@ export function accent(k) {
 
   apron(k, table, chrome);
   serenaTop(k, table, "#fbfaf6", [0.681, 0.024, 0.363], [0.009, 0.533, 0], 0.0038);
-  return table;
+  return batch(k, table);
 }

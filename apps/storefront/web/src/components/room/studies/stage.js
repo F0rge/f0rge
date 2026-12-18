@@ -52,8 +52,22 @@ function reflections(renderer, scene, layout, own) {
   };
 }
 
+// Fetch only on entry, in parallel with the selected model. A slow or
+// unavailable lighting asset must not take away the interactive tour.
+async function visibilityFor(sku, signal) {
+  try {
+    const response = await fetch("/room/visibility/" + sku + ".bin", {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(1800)]),
+    });
+    if (response.ok) return new Uint8Array(await response.arrayBuffer());
+  } catch {
+    // The live contact pass and direct lighting work independently.
+  }
+}
+
 export async function mountStudy(canvas, study, initial, signal, failed, markers = {}) {
-  const model = await models[study.design.sku]();
+  const sku = study.design.sku;
+  const [model, visibility] = await Promise.all([models[sku](), visibilityFor(sku, signal)]);
   if (signal.aborted) return;
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: false });
   const scene = new T.Scene();
@@ -80,7 +94,7 @@ export async function mountStudy(canvas, study, initial, signal, failed, markers
   scene.environmentIntensity = .28;
 
   const k = kit(materials());
-  const layout = arrange(k, model, study, contact(k, scene));
+  const layout = arrange(k, model, study, contact(k, scene), visibility);
   const box = layout.frames.room;
   scene.add(layout.furniture);
   const cutaway = interior(k, scene, study.design, box.getSize(new T.Vector3()), box.getCenter(new T.Vector3()), layout.frames);
@@ -233,5 +247,5 @@ export async function mountStudy(canvas, study, initial, signal, failed, markers
   cancelAnimationFrame(frame);
   frame = 0;
   if (pose) draw();
-  return { focus, orbit, zoom, lights };
+  return { focus, orbit, zoom, lights, baked: layout.baked };
 }
