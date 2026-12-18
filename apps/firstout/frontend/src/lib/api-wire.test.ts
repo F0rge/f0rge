@@ -38,7 +38,7 @@ it.each<[string, () => Promise<unknown>, string, unknown?]>([
   ["wrapped payload", () => api.voidPayment("p1", "wrong"), "POST /payments/p1/void", { reason: "wrong" }],
   ["list defaults", () => api.listInvoices(), "GET /invoices?limit=50&offset=0"],
   ["list filters", () => api.listInvoices({ limit: 10, offset: 0, q: " a & b ", status: " ", needs_skus: false, bill_id: "b" }), "GET /invoices?limit=10&offset=0&q=a+%26+b&bill_id=b"],
-  ["optional filters", () => api.listSkus({ q: "  ", category: " sofas ", lifecycle: "all" }), "GET /skus?lifecycle=all&category=sofas"],
+  ["optional filters", () => api.listSkuUnitCosts({ q: "  ", category: " sofas ", lifecycle: "all" }), "GET /skus/unit-costs?lifecycle=all&category=sofas"],
   ["false is sent", () => api.listSupplierOptions(), "GET /suppliers/options?archived=false"],
   ["repeated filter", () => api.listPicks("till", { openOnly: false, excludeStatus: ["staged", "cancelled"] }), "GET /picks?source_type=till&exclude_status=staged&exclude_status=cancelled"],
   ["free text", () => api.searchAll("oak & ash"), "GET /search?q=oak%20%26%20ash"],

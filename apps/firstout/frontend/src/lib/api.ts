@@ -385,8 +385,6 @@ export type Supplier = Schema["SupplierResponse"];
 
 export type CreateSupplierPayload = Schema["SupplierCreate"];
 
-export type ArchiveCounts = Schema["PartyArchiveCounts"];
-
 export const listSupplierOptions = (archived: boolean | "all" = false) =>
   call("GET /suppliers/options", { query: { archived: `${archived}` } })();
 
@@ -510,8 +508,6 @@ export type SkuListParams = {
   preferred_supplier_id?: string;
 };
 
-export type SkuListPage = Schema["SkuListPage"];
-
 function skuListQuery({ lifecycle, limit, offset, q, category, preferred_supplier_id }: SkuListParams = {}) {
   return {
     lifecycle,
@@ -533,12 +529,6 @@ export async function getSkuByBarcode(barcode: string): Promise<SkuOption | null
   const options = await apiFetch<SkuOption[]>(`/skus/options?lifecycle=all&our_barcode=${encodeURIComponent(barcode)}`);
   return options[0] ?? null;
 }
-
-export const listSkus = (options?: Pick<SkuListParams, "category" | "q" | "preferred_supplier_id" | "lifecycle">) =>
-  apiFetch<Sku[]>(`/skus${queryString(skuListQuery(options))}`);
-
-export const listSkusPage = (options: SkuListParams & { limit: number }) =>
-  apiFetch<SkuListPage>(`/skus${queryString(skuListQuery(options))}`);
 
 export const listSkuUnitCosts = (options?: SkuListParams) =>
   call("GET /skus/unit-costs", { query: skuListQuery(options) })();
@@ -953,7 +943,7 @@ export type InvoiceLine = Schema["InvoiceLineResponse"];
 export type InvoiceListItem = Schema["InvoiceListItem"];
 
 /** Where an invoice was made; Cin7 history is "imported". */
-export type InvoiceSource = "till" | "manual" | "imported";
+export type InvoiceSource = Schema["InvoiceResponse"]["source"];
 
 export type Invoice = Schema["InvoiceResponse"];
 
@@ -1043,18 +1033,10 @@ export const createCreditNote = send("POST /credit-notes");
 export const downloadCreditNotePdf = downloadPdf("GET /credit-notes/{credit_note_id}/pdf");
 export const downloadLaybyPdf = downloadPdf("GET /laybys/{layby_id}/pdf");
 
-export type BillApprovalStatus = "draft" | "awaiting_approval" | "approved";
+export type BillApprovalStatus = Schema["BillResponse"]["approval_status"];
 
 /** Approval first, then settlement. Imported Cin7 bills are "unknown". */
-export type BillStatus =
-  | "draft"
-  | "awaiting_approval"
-  | "unpaid"
-  | "partially_paid"
-  | "overdue"
-  | "paid"
-  | "void"
-  | "unknown";
+export type BillStatus = Schema["BillResponse"]["status"];
 
 export type BillAttachment = Schema["BillAttachmentResponse"];
 
@@ -1088,7 +1070,7 @@ export const downloadBillAttachment = (billId: string, attachment: BillAttachmen
 
 export const deleteBillAttachment = call("DELETE /bills/{bill_id}/attachments/{attachment_id}");
 
-export type PaymentDirection = "in" | "out";
+export type PaymentDirection = Schema["PaymentResponse"]["direction"];
 
 export type PaymentMethod = "eft" | "card" | "cash" | "other";
 
@@ -1143,13 +1125,7 @@ export const downloadPaymentPdf = downloadPdf("GET /payments/{payment_id}/pdf");
 
 export type JournalStatus = Schema["JournalStatus"];
 
-export type JournalDocumentType =
-  | "invoice"
-  | "credit_note"
-  | "bill"
-  | "payment"
-  | "stock_adjustment"
-  | "manual";
+export type JournalDocumentType = Schema["JournalDocumentType"];
 
 export type Journal = Schema["JournalResponse"];
 
@@ -1569,7 +1545,7 @@ export const createReturn = (payload: CreateStockReturnPayload) =>
 export const completeReturn = call("POST /returns/{return_id}/complete");
 export const cancelReturn = call("POST /returns/{return_id}/cancel");
 
-export type LaybyTender = "cash" | "card";
+export type LaybyTender = Schema["LaybyCreate"]["tender"];
 
 export type LaybyListItem = Schema["LaybyListItem"];
 

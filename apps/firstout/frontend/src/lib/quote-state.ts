@@ -3,9 +3,9 @@ import { localIsoDate } from "./dates";
 import { can, type PermissionHolder } from "./permissions";
 import { statementDueDate } from "./till-statement";
 
-export const QUOTE_VALID_DAYS = 14;
+const QUOTE_VALID_DAYS = 14;
 
-export const QUOTE_STATES: readonly {
+const QUOTE_STATES: readonly {
   value: QuoteState;
   label: string;
   tag: "blue" | "gray" | "green" | "purple" | "red";

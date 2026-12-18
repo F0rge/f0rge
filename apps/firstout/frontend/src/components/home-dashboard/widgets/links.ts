@@ -11,7 +11,7 @@ export function canOpen(user: PermissionHolder, href: string) {
 }
 
 /** A list page with filters set. `prefix` is the table's URL prefix (orders, purchase-orders); RecordWorkspace pages have none. */
-export function filtered(path: string, filters: WorkspaceFilter[], prefix = "") {
+function filtered(path: string, filters: WorkspaceFilter[], prefix = "") {
   return `${path}?${new URLSearchParams({ [prefix ? `${prefix}.filters` : "filters"]: JSON.stringify(filters) })}`;
 }
 

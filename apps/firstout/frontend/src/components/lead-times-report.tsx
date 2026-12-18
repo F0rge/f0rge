@@ -71,7 +71,7 @@ export const SupplierLeadTimesTable = createWorkspaceTable<SupplierLeadTimeRow>(
   ],
 });
 
-export const SkuLeadTimesTable = createWorkspaceTable<SkuLeadTimeRow>({
+const SkuLeadTimesTable = createWorkspaceTable<SkuLeadTimeRow>({
   id: "sku-lead-times",
   title: "SKU lead times",
   plural: "SKUs",

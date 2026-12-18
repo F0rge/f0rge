@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 
 import { isActiveLocation, type Location, type LocationType } from "@/lib/api";
 
-export const WMS_LOCATION_STORAGE_KEY = "firstout-wms-location-id";
+const WMS_LOCATION_STORAGE_KEY = "firstout-wms-location-id";
 
 /** Active warehouse and showroom locations for the floor sticky bar. */
 export type WmsFloorLocations = Location[];

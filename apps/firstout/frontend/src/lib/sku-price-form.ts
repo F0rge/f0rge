@@ -1,7 +1,7 @@
 import type { Sku } from "./api";
 import { exVatToIncVat, formatPriceAmount, incVatToExVat, roundHalfUp } from "./money";
 
-export const SKU_PRICE_FIELDS = [
+const SKU_PRICE_FIELDS = [
   "stockist_ex_vat",
   "wholesale_ex_vat",
   "decorator_ex_vat",

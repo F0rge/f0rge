@@ -27,7 +27,7 @@ import { formatExpectedCartons } from "@/lib/carton-helpers";
 import { formatQuantity } from "@/lib/quantity";
 import { inboundStatusOptions } from "@/lib/warehouse";
 
-export function PoStatusTag({ status }: { status: PurchaseOrderStatus }) {
+function PoStatusTag({ status }: { status: PurchaseOrderStatus }) {
   return <Tag size="sm" type={statusPresentation(status).tag}>{PO_STATUS_LABELS[status]}</Tag>;
 }
 

@@ -6,7 +6,7 @@ import { COLS, insert, pack, type Item, type Mode, type PhoneRows } from "./pack
 export interface Grid { left: number; top: number; width: number; gap: number; rowH: number; mode: Mode; phoneRows?: PhoneRows }
 
 /** Pixels a new spot must win by before the placeholder moves, so nothing flickers between two spots. */
-export const HYSTERESIS = 24;
+const HYSTERESIS = 24;
 
 /** Where `key` is drawn when the page is `list`. */
 export function rectOf(list: Item[], key: Item["key"], g: Grid) {

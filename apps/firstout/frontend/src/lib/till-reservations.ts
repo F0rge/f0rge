@@ -151,7 +151,7 @@ export function heldExpiryNotice(expiresAt: string, now: number): TillNotice | n
   };
 }
 
-export function expiredMessage(expiredAt: string): string {
+function expiredMessage(expiredAt: string): string {
   return `Your sale expired on ${expiryDateTime(expiredAt)}. Its items were released. Add them again.`;
 }
 

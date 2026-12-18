@@ -1,7 +1,7 @@
 import { conflictCode, type ApiError } from "@/lib/api";
 import { picksCreateHref } from "@/lib/picks";
 
-export type TillKitPickReason = "missing_parts" | "split_pick";
+type TillKitPickReason = "missing_parts" | "split_pick";
 
 export type TillKitBlock = {
   sku_id: string;

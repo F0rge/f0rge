@@ -1,5 +1,4 @@
-export const KIT_REQUIRES_PICK_MESSAGE = "Kit requires pick";
-export const CONFIRM_SPLIT_REQUIRED_MESSAGE = "confirm_split required";
+const CONFIRM_SPLIT_REQUIRED_MESSAGE = "confirm_split required";
 
 export type PickStatus = "draft" | "confirmed" | "picking" | "staged" | "cancelled";
 
@@ -41,14 +40,14 @@ export type PickDocument = {
   updated_at: string;
 };
 
-export type PickPreviewLocation = {
+type PickPreviewLocation = {
   location_id: string;
   location_name: string;
   on_hand: number;
   suggested_qty: number;
 };
 
-export type PickPreviewLine = {
+type PickPreviewLine = {
   sku_id: string;
   sku_our_ref: string;
   sku_name: string;
@@ -111,10 +110,6 @@ export function pickStatusTagType(
     return "green";
   }
   return "gray";
-}
-
-export function isKitRequiresPickMessage(message: string): boolean {
-  return message === KIT_REQUIRES_PICK_MESSAGE || message.includes(KIT_REQUIRES_PICK_MESSAGE);
 }
 
 export function isConfirmSplitRequiredMessage(message: string): boolean {
@@ -337,28 +332,6 @@ export function qtyMapFromAllocations(lines: UpdatePickPayload["lines"]): PickQt
     next[line.sku_id] = {};
     for (const allocation of line.allocations) {
       next[line.sku_id][allocation.location_id] = allocation.qty;
-    }
-  }
-  return next;
-}
-
-export function qtyMapFromPreview(preview: PickPreview): PickQtyMap {
-  const next: PickQtyMap = {};
-  for (const line of preview.lines) {
-    next[line.sku_id] = {};
-    for (const location of line.locations) {
-      next[line.sku_id][location.location_id] = location.suggested_qty;
-    }
-  }
-  return next;
-}
-
-export function onHandFromPreview(preview: PickPreview): Record<string, Record<string, number>> {
-  const next: Record<string, Record<string, number>> = {};
-  for (const line of preview.lines) {
-    next[line.sku_id] = {};
-    for (const location of line.locations) {
-      next[line.sku_id][location.location_id] = location.on_hand;
     }
   }
   return next;

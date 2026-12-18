@@ -2,7 +2,7 @@ import type { InventoryLevel } from "./api";
 import type { TillAvailability } from "./till-reservations";
 
 // ponytail: a guess at "low" (one or fewer left at the showroom); tune it once the showrooms say what they need.
-export const LOW_STOCK_THRESHOLD = 1;
+const LOW_STOCK_THRESHOLD = 1;
 
 /** One SKU's stock as the till sees it; staff-only, never printed on the invoice. */
 export type TillStock = {
