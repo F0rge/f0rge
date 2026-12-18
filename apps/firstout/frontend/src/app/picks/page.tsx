@@ -29,9 +29,9 @@ import {
   type RecordWorkspaceAdapter,
 } from "@/components/record-workspace";
 import { SkuLink } from "@/components/sku-link";
+import { apiMessage, useAction } from "@/hooks/use-action";
 import { usePageError } from "@/hooks/use-page-error";
 import {
-  ApiError,
   canMutatePicks,
   createPick,
   type PickPreview,
@@ -160,13 +160,13 @@ function PicksContent() {
   const canMutate = canMutatePicks(user);
   const client = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [skuId, setSkuId] = useState("");
   const [qty, setQty] = useState<number | "">(1);
   const prefillConsumed = useRef(false);
 
   const skusQuery = useQuery({ ...referenceQueries.skus, enabled: Boolean(user) && createOpen });
   const { error, setError } = usePageError(skusQuery.error, "Failed to load kits.");
+  const [saving, run] = useAction(setError);
   const kits = useMemo(() => (skusQuery.data ?? []).filter((sku) => sku.is_kit), [skusQuery.data]);
   const selectedSku = kits.find((sku) => sku.id === skuId) ?? null;
   const numericQty = typeof qty === "number" ? qty : 0;
@@ -178,6 +178,7 @@ function PicksContent() {
     const qtyPrefill = Number(searchParams.get("qty") ?? "");
     if (!skuPrefill) return;
     prefillConsumed.current = true;
+// eslint-disable-next-line react-hooks/set-state-in-effect -- takes the prefill from the URL once
     setSkuId(skuPrefill);
     setQty(Number.isFinite(qtyPrefill) && qtyPrefill > 0 ? qtyPrefill : 1);
     setCreateOpen(true);
@@ -199,20 +200,14 @@ function PicksContent() {
 
   async function handleCreate() {
     if (!canCreate) return;
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       const created = await createPick({ sku_id: skuId, qty: numericQty });
       client.setQueryData(pickDetailQuery(created.id).queryKey, created);
       setCreateOpen(false);
       setSkuId("");
       setQty(1);
       router.push(`/picks/${created.id}`);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to create pick.");
-    } finally {
-      setSaving(false);
-    }
+    }, apiMessage("Failed to create pick."));
   }
 
   return (

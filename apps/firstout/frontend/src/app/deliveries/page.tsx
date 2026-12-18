@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDate, formatDateTime } from "@/lib/dates";
+import { useAction } from "@/hooks/use-action";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { Button, InlineNotification, SkeletonText, Stack, Tag } from "@carbon/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -87,7 +88,7 @@ function DeliveriesContent() {
   const [success, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { confirm, confirmation } = useActionConfirmation();
-  const [busy, setBusy] = useState(false);
+  const [busy, runAction] = useAction(setError);
   const openCreate = useCallback(() => setCreateOpen(true), []);
 
   // Refetch in place (no skeleton), the open delivery's lines included.
@@ -101,22 +102,17 @@ function DeliveriesContent() {
    * cancelled) and its actions stay disabled until the new status is on screen.
    */
   async function run(id: string, closes: boolean, work: () => Promise<string>, failure?: string) {
-    setBusy(true);
-    setError(null);
     setSuccess(null);
-    try {
-      const message = await work();
+    await runAction(async () => {
+      const message = await work().catch((err) => {
+        setDeliveryToRebook(conflictCode(err) === "delivery_rebooking_required" ? id : null);
+        throw err;
+      });
       setDeliveryToRebook(null);
       router.replace(`${pathname}?${recordSearch(new URLSearchParams(params.toString()), id, DEFAULT_SORT, closes)}`, { scroll: false });
       await refresh();
       setSuccess(message);
-    } catch (err) {
-      setDeliveryToRebook(conflictCode(err) === "delivery_rebooking_required" ? id : null);
-      if (!failure) throw err;
-      setError(err instanceof Error ? err.message : failure);
-    } finally {
-      setBusy(false);
-    }
+    }, failure);
   }
 
   const statuses: DeliveryStatus[] = viewingClosed ? ["delivered", "cancelled"] : ["draft", "packed", "loaded"];

@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDateTime } from "@/lib/dates";
+import { useAction } from "@/hooks/use-action";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import {
   Button,
@@ -102,7 +103,7 @@ function TransfersContent() {
   const [success, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { confirm, confirmation } = useActionConfirmation();
-  const [busy, setBusy] = useState(false);
+  const [busy, runAction] = useAction(setError);
 
   // Refetch in place (no skeleton), stock figures included.
   const refresh = () => Promise.all([
@@ -115,10 +116,8 @@ function TransfersContent() {
    * view when it closes it) and keeps actions disabled until its new status is on screen.
    */
   async function run(work: () => Promise<string>, moved?: { id: string; closes: boolean }) {
-    setBusy(true);
-    setError(null);
     setSuccess(null);
-    try {
+    await runAction(async () => {
       const message = await work();
       if (moved) {
         const search = recordSearch(new URLSearchParams(params.toString()), moved.id, DEFAULT_SORT, moved.closes);
@@ -126,12 +125,7 @@ function TransfersContent() {
         await refresh();
       }
       setSuccess(message);
-    } catch (err) {
-      if (moved) throw err;
-      setError(err instanceof Error ? err.message : "Transfer action failed.");
-    } finally {
-      setBusy(false);
-    }
+    }, moved ? undefined : "Transfer action failed.");
   }
 
   // Archived locations too: old transfers still name them.

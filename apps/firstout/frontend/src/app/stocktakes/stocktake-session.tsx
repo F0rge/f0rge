@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDateTime } from "@/lib/dates";
+import { useAction } from "@/hooks/use-action";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { Button, InlineNotification, Stack, TextInput } from "@carbon/react";
 import { Checkmark } from "@carbon/icons-react";
@@ -9,7 +10,6 @@ import { usePathname, useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
 
 import {
-  ApiError,
   cancelStocktake,
   completeStocktake,
   lookupStocktakeBarcode,
@@ -26,7 +26,7 @@ type StocktakeSessionProps = {
   onLinePatched: (line: StocktakeLine) => void;
   onFinished: () => Promise<void>;
   onPause: () => void;
-  onError: (message: string) => void;
+  onError: (message: string | null) => void;
 };
 
 function draftsFromLines(lines: StocktakeLine[]): Record<string, DraftQty> {
@@ -62,8 +62,8 @@ export function StocktakeSession({
   const pendingSaves = useRef(new Map<string, Promise<void>>());
   const router = useRouter();
   const pathname = usePathname();
-  const [lookingUp, setLookingUp] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [lookingUp, runLookup] = useAction(onError, { keepError: true });
+  const [busy, run] = useAction(onError, { keepError: true });
   // The line the last scan found.
   const [highlightedLineId, setHighlightedLineId] = useState<string | null>(null);
 
@@ -168,30 +168,20 @@ export function StocktakeSession({
     if (!canMutate || !trimmed) {
       return;
     }
-    setLookingUp(true);
-    try {
+    await runLookup(async () => {
       const line = await lookupStocktakeBarcode(stocktake.id, { barcode: trimmed });
       setBarcode("");
       showLine(line);
       setHighlightedLineId(line.id);
       focusCounted(line.id);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        onError(err.message || "No line matches that barcode.");
-      } else {
-        onError(err instanceof Error ? err.message : "Barcode lookup failed.");
-      }
-    } finally {
-      setLookingUp(false);
-    }
+    }, "Barcode lookup failed.");
   }
 
   async function handleFinish(action: "complete" | "pause") {
     if (!canMutate) {
       return;
     }
-    setBusy(true);
-    try {
+    await run(async () => {
       await flushDrafts();
       if (action === "pause") {
         onPause();
@@ -199,25 +189,17 @@ export function StocktakeSession({
         await completeStocktake(stocktake.id);
         await onFinished();
       }
-    } catch (err) {
-      if (action === "complete") throw err;
-      onError(err instanceof Error ? err.message : `Failed to ${action} stocktake.`);
-    } finally {
-      setBusy(false);
-    }
+    }, action === "pause" ? "Failed to pause stocktake." : undefined);
   }
 
   async function handleCancel() {
     if (!canMutate) {
       return;
     }
-    setBusy(true);
-    try {
+    await run(async () => {
       await cancelStocktake(stocktake.id);
       await onFinished();
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (

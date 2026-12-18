@@ -10,6 +10,7 @@ import { ErrorNotice } from "@/components/error-notice";
 import { InboundOrderLines, InboundOrderSummary, inboundOrdersAdapter } from "@/components/inbound-orders";
 import { RecordWorkspace } from "@/components/record-workspace";
 import { WorkspaceLoader } from "@/components/workspace-loader";
+import { useAction } from "@/hooks/use-action";
 import { useLocationBins } from "@/hooks/use-location-bins";
 import { canReceive, isActiveLocation, receivePurchaseOrder, type WorkspaceInboundOrderRow } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -32,7 +33,7 @@ function ReceiveForm({ order, onReceived, onError }: {
   // null until the user picks; then their choice wins while it is still an active location.
   const [chosenLocationId, setLocationId] = useState<string | null>(null);
   const [binId, setBinId] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [submitting, run] = useAction(onError);
   const locationId =
     chosenLocationId !== null && (chosenLocationId === "" || locations.some((entry) => entry.id === chosenLocationId))
       ? chosenLocationId
@@ -41,14 +42,13 @@ function ReceiveForm({ order, onReceived, onError }: {
         : "";
   const { activeBins, defaultBinId, current: binsCurrent } = useLocationBins(locationId);
   useEffect(() => {
+// eslint-disable-next-line react-hooks/set-state-in-effect -- a new location starts on its default bin
     setBinId(defaultBinId);
   }, [locationId, defaultBinId]);
 
   async function receive() {
     if (!locationId || (binId && !binsCurrent)) return;
-    setSubmitting(true);
-    onError(null);
-    try {
+    await run(async () => {
       await receivePurchaseOrder({
         purchase_order_id: order.id,
         location_id: locationId,
@@ -56,12 +56,7 @@ function ReceiveForm({ order, onReceived, onError }: {
       });
       const location = locations.find((entry) => entry.id === locationId);
       await onReceived(`Received ${order.po_number} into ${location?.name ?? "location"}. Inventory updated.`);
-    } catch (err) {
-      // A 409 (stocktake lock, not landed, already received) carries its reason.
-      onError(err instanceof Error ? err.message : "Failed to receive purchase order.");
-    } finally {
-      setSubmitting(false);
-    }
+    }, "Failed to receive purchase order.");
   }
 
   return (
