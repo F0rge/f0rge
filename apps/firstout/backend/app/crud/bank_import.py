@@ -9,7 +9,6 @@ from typing import Optional
 
 from sqlalchemy import Select, case, delete, func, select
 from sqlalchemy.engine import RowMapping
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload, selectinload
 from sqlalchemy.sql.selectable import CTE
 
@@ -30,9 +29,6 @@ BankLineKey = tuple[datetime.date, Decimal, str, str | None]
 
 
 class BankImportCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def lock_import(self, import_id: uuid.UUID) -> BankImport | None:
         return await self.db.scalar(
             select(BankImport)
@@ -145,9 +141,6 @@ class BankImportCRUD(BaseCRUD):
 
 
 class BankImportLineCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(
         self,
         line_id: uuid.UUID,

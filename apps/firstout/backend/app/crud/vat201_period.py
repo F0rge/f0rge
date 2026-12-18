@@ -5,7 +5,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.vat201_period import Vat201Period, Vat201PeriodEvent
 from f0rge_db.crud import BaseCRUD
@@ -13,9 +12,6 @@ from f0rge_db.organisation import tenant_id_ctx
 
 
 class Vat201PeriodCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def serialize_changes(self) -> None:
         # A lock claims documents across periods. Serialize create, lock and
         # reopen per team before reading which period is next or already filed.

@@ -102,9 +102,6 @@ def _below_reorder_min():
 
 
 class ReorderCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def list_below_min(
         self,
         sku_ids: Optional[list[uuid.UUID]] = None,

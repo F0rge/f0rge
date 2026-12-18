@@ -4,16 +4,12 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.bank_rule import BankRule
 from f0rge_db.crud import BaseCRUD
 
 
 class BankRuleCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(self, rule_id: uuid.UUID) -> Optional[BankRule]:
         return (
             await self.db.execute(select(BankRule).where(BankRule.id == rule_id))

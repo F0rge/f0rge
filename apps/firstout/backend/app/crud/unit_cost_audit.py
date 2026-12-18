@@ -5,16 +5,12 @@ from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.unit_cost_audit import UnitCostAudit, UnitCostAuditSource
 from f0rge_db.crud import BaseCRUD
 
 
 class UnitCostAuditCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def list_for_sku(
         self,
         sku_id: uuid.UUID,

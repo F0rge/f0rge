@@ -5,7 +5,6 @@ from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import Row, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload
 
 from app.models.customer import Customer
@@ -17,9 +16,6 @@ from f0rge_db.organisation import tenant_id_ctx
 
 
 class PriceListCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(self, price_list_id: uuid.UUID, *, for_update: bool = False) -> PriceList:
         statement = (
             select(PriceList)

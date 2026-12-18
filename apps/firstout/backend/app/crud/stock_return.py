@@ -4,7 +4,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.stock_return import StockReturn, StockReturnLine, StockReturnStatus
@@ -13,9 +12,6 @@ from f0rge_db.crud import BaseCRUD
 
 
 class StockReturnCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(
         self, return_id: uuid.UUID, *, for_update: bool = False
     ) -> Optional[StockReturn]:

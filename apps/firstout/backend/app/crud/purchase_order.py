@@ -6,7 +6,6 @@ from typing import Optional
 
 from sqlalchemy import Row, Select, any_, bindparam, func, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.models.inventory import LocationStock, SkuStock
@@ -19,9 +18,6 @@ from f0rge_db.organisation import current_tenant_id
 
 
 class PurchaseOrderCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(
         self, po_id: uuid.UUID, *, for_update: bool = False
     ) -> Optional[PurchaseOrder]:
@@ -204,9 +200,6 @@ class PurchaseOrderCRUD(BaseCRUD):
 
 
 class SkuStockCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_sku_id(self, sku_id: uuid.UUID) -> Optional[SkuStock]:
         return (
             await self.db.execute(select(SkuStock).where(SkuStock.sku_id == sku_id))
@@ -223,9 +216,6 @@ class SkuStockCRUD(BaseCRUD):
 
 
 class LocationStockCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_sku_and_location(
         self,
         sku_id: uuid.UUID,

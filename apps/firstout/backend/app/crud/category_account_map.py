@@ -4,16 +4,12 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.category_account_map import CategoryAccountMap
 from f0rge_db.crud import BaseCRUD
 
 
 class CategoryAccountMapCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(self, map_id: uuid.UUID) -> Optional[CategoryAccountMap]:
         return (
             await self.db.execute(select(CategoryAccountMap).where(CategoryAccountMap.id == map_id))

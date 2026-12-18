@@ -4,7 +4,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.bill import Bill
@@ -15,9 +14,6 @@ _DETAIL = (selectinload(Bill.supplier), selectinload(Bill.lines), selectinload(B
 
 
 class BillCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(self, bill_id: uuid.UUID, *, for_update: bool = False) -> Optional[Bill]:
         # Always fresh: the session may already hold this bill with an older collection.
         stmt = (
