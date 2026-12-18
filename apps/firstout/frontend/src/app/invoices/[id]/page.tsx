@@ -264,7 +264,7 @@ function InvoiceDetail({
       <DocumentHeading
         back={back}
         number={invoice.invoice_number}
-        party={`${invoice.customer_name} · Issued ${formatDate(invoice.issue_date)}`}
+        party={<>{invoice.customer_name} · Issued {formatDate(invoice.issue_date)}</>}
       >
         <Tag type={statusTag.type} size="sm">{statusTag.label}</Tag>
         {invoice.is_archived ? <Tag type="outline" size="sm">Archived</Tag> : null}

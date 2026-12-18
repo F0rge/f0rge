@@ -818,14 +818,14 @@ function ComposerSession({ onClose, onCreated, prefillSkuId }: Omit<Props, "open
 }
 
 function ReviewItem({ line, sku }: { line: OrderLine; sku: SkuOption | undefined }) {
-  const details = sku
-    ? [displayFabric(sku.fabric), line.description, line.notes && `Note: ${line.notes}`]
-    : [line.notes && `Note: ${line.notes}`];
+  const fabric = displayFabric(sku?.fabric);
   return (
     <>
       <p className="cds--type-body-01">{sku ? skuLabel(sku) : line.description}</p>
+      {fabric && <p className="cds--type-label-01">{fabric}</p>}
       {!sku && <Tag type="warm-gray">Needs SKU</Tag>}
-      {details.filter(Boolean).map((text, index) => <p key={index} className="cds--type-label-01">{text}</p>)}
+      {sku && line.description && <p className="cds--type-label-01">{line.description}</p>}
+      {line.notes && <p className="cds--type-label-01">Note: {line.notes}</p>}
     </>
   );
 }

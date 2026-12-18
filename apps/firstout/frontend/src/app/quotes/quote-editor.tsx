@@ -429,7 +429,7 @@ function QuoteSummary({ quote }: { quote: Quote }) {
     <dl className="firstout-sale-summary">
       <SummaryRow label="Customer">{quote.customer_name}</SummaryRow>
       {quote.lines.map((line) => (
-        <SummaryRow key={line.id} label={`${line.qty} × ${line.description} (${line.our_ref})`}>
+        <SummaryRow key={line.id} label={<>{line.qty} × {line.description} ({line.our_ref})</>}>
           {Number(line.discount_percent) > 0 ? `${line.discount_percent}% off` : ""}
         </SummaryRow>
       ))}

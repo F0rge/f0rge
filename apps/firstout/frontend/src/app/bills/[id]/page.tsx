@@ -184,7 +184,7 @@ function BillDetail({
       <DocumentHeading
         back={back}
         number={bill.bill_number}
-        party={`${bill.supplier_name}${bill.supplier_ref ? ` · Ref ${bill.supplier_ref}` : ""}`}
+        party={<>{bill.supplier_name}{bill.supplier_ref ? ` · Ref ${bill.supplier_ref}` : ""}</>}
       >
         <Tag type={status.tag} size="sm">{status.label}</Tag>
         {bill.is_archived ? <Tag type="gray" size="sm">Archived</Tag> : null}

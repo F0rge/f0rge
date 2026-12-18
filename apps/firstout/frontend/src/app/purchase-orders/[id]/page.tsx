@@ -459,7 +459,7 @@ function PurchaseOrderDetail({
       <DocumentHeading
         back={back}
         number={order.po_number}
-        party={`${order.supplier_name} · ${PO_STATUS_LABELS[order.status]}`}
+        party={<>{order.supplier_name} · {PO_STATUS_LABELS[order.status]}</>}
       >
         {order.supplier_ref ? (
           <p className="cds--type-body-01">Supplier reference {order.supplier_ref}</p>
