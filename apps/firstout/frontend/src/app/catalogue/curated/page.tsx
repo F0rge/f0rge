@@ -14,9 +14,10 @@ import {
 } from "@carbon/react";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 import { PageLoading } from "@/components/page-loading";
+import { useAction } from "@/hooks/use-action";
 import {
   canMutateCatalogue,
   uploadCuratedCatalogue,
@@ -71,10 +72,9 @@ export default function CuratedCataloguePage() {
   const [archive, setArchive] = useState<File | null>(null);
   const [scope, setScope] = useState<CuratedCatalogueScope>("catalogue");
   const [result, setResult] = useState<CuratedCatalogueResult | null>(null);
-  const [error, setError] = useState("");
-  const [stage, setStage] = useState<"preview" | "apply" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [, run, stage] = useAction(setError, { once: true });
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const pending = useRef(false);
   const copy = scopeCopy[scope];
 
   function chooseArchive(file: File | null) {
@@ -89,11 +89,8 @@ export default function CuratedCataloguePage() {
   }
 
   async function upload(dryRun: boolean) {
-    if (pending.current || !archive || (!dryRun && (!result || result.applied))) return;
-    pending.current = true;
-    setStage(dryRun ? "preview" : "apply");
-    setError("");
-    try {
+    if (!archive || (!dryRun && (!result || result.applied))) return;
+    await run(async () => {
       const response = await uploadCuratedCatalogue(archive, dryRun, scope);
       if (response.applied === dryRun) throw new Error("Firstout returned an unexpected import result. Check the catalogue before trying again.");
       if (response.applied) {
@@ -103,13 +100,10 @@ export default function CuratedCataloguePage() {
       }
       setResult(response);
       setConfirmOpen(false);
-    } catch (reason) {
+    }, (reason) => {
       setConfirmOpen(false);
-      setError(reason instanceof Error ? reason.message : "The catalogue upload could not be completed.");
-    } finally {
-      pending.current = false;
-      setStage(null);
-    }
+      return reason instanceof Error ? reason.message : "The catalogue upload could not be completed.";
+    }, dryRun ? "preview" : "apply");
   }
 
   if (loading) return <PageLoading label="Loading catalogue import…" />;

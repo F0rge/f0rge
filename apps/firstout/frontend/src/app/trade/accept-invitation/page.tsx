@@ -5,6 +5,7 @@ import { Button, InlineNotification, SkeletonText, Stack } from "@carbon/react";
 import { useAuth as useClerkAuth, useUser } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { useAction } from "@/hooks/use-action";
 import { ApiError, acceptPortalInvitation } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { ClerkAccountButton } from "@/components/clerk-account-button";
@@ -20,8 +21,8 @@ export default function AcceptTradeInvitationPage() {
   const router = useRouter();
   const [ready, setReady] = useState(false);
   const [token, setToken] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saving, run] = useAction(setError);
 
   useEffect(() => {
     const fragmentToken = invitationTokenFromHash(window.location.hash);
@@ -38,19 +39,18 @@ export default function AcceptTradeInvitationPage() {
 
   async function accept() {
     if (!token) return;
-    setSaving(true); setError(null);
-    try {
+    await run(async () => {
       const access = await acceptPortalInvitation(token);
       try { clearPortalInvitation(window.sessionStorage); } catch { /* Acceptance already consumed the one-use invitation. */ }
       setToken(null);
       router.replace(portalAccessUrl(access.id));
-    } catch (err) {
+    }, (err) => {
       if (err instanceof ApiError && err.status === 400) {
         try { clearPortalInvitation(window.sessionStorage); } catch { /* No persistent fallback. */ }
         setToken(null);
       }
-      setError(err instanceof Error ? err.message : "Could not accept the invitation.");
-    } finally { setSaving(false); }
+      return err instanceof Error ? err.message : "Could not accept the invitation.";
+    });
   }
 
   return <main className="firstout-onboarding-page"><section className="firstout-onboarding-content"><Stack gap={5}>

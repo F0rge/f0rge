@@ -61,6 +61,7 @@ import {
   type CartLine,
 } from "@/components/cart-editor";
 import { TillScanner } from "@/components/till-scanner";
+import { useAction } from "@/hooks/use-action";
 import {
   getMobileScanServerSnapshot,
   getMobileScanSnapshot,
@@ -317,8 +318,8 @@ function TillWorkspace() {
   const [basketNotice, setBasketNotice] = useState<BasketConflict | null>(null);
   const [tender, setTender] = useState<TillTender>("statement");
   const [amountTendered, setAmountTendered] = useState("");
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [submitting, runSale] = useAction(setError);
   const [quantityRefusal, setQuantityRefusal] = useState<QuantityRuleRefusal | null>(null);
   const [lastSale, setLastSale] = useState<TillSaleResult | null>(null);
   const [lastBuyerName, setLastBuyerName] = useState(WALK_IN_CUSTOMER_NAME);
@@ -328,7 +329,7 @@ function TillWorkspace() {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [confirmedPicks, setConfirmedPicks] = useState<PickDocument[]>([]);
   const [resumePickId, setResumePickId] = useState("");
-  const [resumingPick, setResumingPick] = useState(false);
+  const [resumingPick, runResume] = useAction(setError);
   const [pickDraft, setPickDraft] = useState<{
     kit: TillKitBlock;
     pick: PickDocument | null;
@@ -831,10 +832,9 @@ function TillWorkspace() {
   async function resumeExistingPick() {
     const pick = pendingTillPicks.find((item) => item.id === resumePickId);
     if (!pick?.kit_sku_id || !cartReady || resumingPick) return;
-    setResumingPick(true);
-    setError(null);
-    try {
-      const sku = await getSku(pick.kit_sku_id);
+    const kitSkuId = pick.kit_sku_id;
+    await runResume(async () => {
+      const sku = await getSku(kitSkuId);
       const nextCustomerId = pick.customer_id || customerId;
       if (cart.some((line) => line.sku.id === sku.id))
         throw new Error(
@@ -870,13 +870,7 @@ function TillWorkspace() {
         pickId: pick.id,
       }));
       setResumePickId("");
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not resume this pick.",
-      );
-    } finally {
-      setResumingPick(false);
-    }
+    }, "Could not resume this pick.");
   }
 
   useEffect(() => {
@@ -1148,11 +1142,9 @@ function TillWorkspace() {
       setError(dueDateError);
       return;
     }
-    setSubmitting(true);
-    setError(null);
     edit({ creditBlock: null, kitBlocks: [] });
     setLastSale(null);
-    try {
+    await runSale(async () => {
       const outcome = await completeTillSale({ flush: () => saver.flush(), create: createTillSale }, sale, {
         locationId,
         tender,
@@ -1203,9 +1195,7 @@ function TillWorkspace() {
         case "error":
           setError(outcome.message);
       }
-    } finally {
-      setSubmitting(false);
-    }
+    });
   }
 
   function rememberConfirmedPick(kit: TillKitBlock, confirmed: PickDocument) {

@@ -8,6 +8,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { AdminPageHeader } from "@/components/administration";
 import { AdminSaveActions, confirmDiscardChanges } from "@/components/admin-save-actions";
 import { ClerkAccountButton } from "@/components/clerk-account-button";
+import { useAction } from "@/hooks/use-action";
 import { ADMIN_DESTINATIONS } from "@/lib/admin-navigation";
 import { isActiveLocation, updateProfile, type AuthUser } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -31,11 +32,10 @@ function ProfileScreen({ user }: { user: AuthUser }) {
     ? adminError(locationsQuery.error, "Could not load locations.")
     : "";
   const [section, setSection] = useState<"preferences" | "security" | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [saving, run] = useAction(setError, { once: true });
   const displayNameInput = useRef<HTMLInputElement>(null);
-  const busy = useRef(false);
   const email = clerkUser?.primaryEmailAddress?.emailAddress ?? user.email;
   const dirty = draft.displayName !== saved.displayName || draft.defaultLocationId !== saved.defaultLocationId;
   const activeLocations = locations?.filter(isActiveLocation) ?? [];
@@ -46,7 +46,7 @@ function ProfileScreen({ user }: { user: AuthUser }) {
   const { label, description } = ADMIN_DESTINATIONS.profile;
 
   function selectSection(next: "preferences" | "security") {
-    if (busy.current || !confirmDiscardChanges(dirty)) return;
+    if (!confirmDiscardChanges(dirty)) return;
     setDraft(saved);
     setError("");
     const open = section === next ? null : next;
@@ -56,12 +56,9 @@ function ProfileScreen({ user }: { user: AuthUser }) {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy.current || !dirty || !draft.displayName.trim()) return;
-    busy.current = true;
-    setSaving(true);
-    setError("");
+    if (!dirty || !draft.displayName.trim()) return;
     setSuccess(false);
-    try {
+    await run(async () => {
       const payload: Parameters<typeof updateProfile>[0] = { display_name: draft.displayName.trim() };
       if (draft.defaultLocationId !== saved.defaultLocationId) {
         payload.default_location_id = draft.defaultLocationId || null;
@@ -71,12 +68,7 @@ function ProfileScreen({ user }: { user: AuthUser }) {
       setDraft(updated);
       setSuccess(true);
       await refreshUser();
-    } catch (reason) {
-      setError(adminError(reason, "Could not update your profile."));
-    } finally {
-      busy.current = false;
-      setSaving(false);
-    }
+    }, (reason) => adminError(reason, "Could not update your profile."));
   }
 
   return (
