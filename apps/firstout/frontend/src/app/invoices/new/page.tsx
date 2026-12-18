@@ -4,7 +4,6 @@ import { normalizeMoneyInput, roundDecimalToCents } from "@/lib/money";
 import { ErrorNotice } from "@/components/error-notice";
 import {
   Button,
-  InlineNotification,
   Modal,
   NumberInput,
   RadioButton,
@@ -15,13 +14,15 @@ import {
 import { Add, TrashCan } from "@carbon/icons-react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 
-import { CartEditor, mergeCartBySku, type CartLine } from "@/components/cart-editor";
+import { CartEditor, type CartLine } from "@/components/cart-editor";
+import { useDocumentAction } from "@/components/document-page/document-page";
+import { DocumentNotice, DocumentUnavailable } from "@/components/document-page/document-parts";
+import { useSaleDraft } from "@/components/document-page/use-sale-draft";
 import { PageLoading } from "@/components/page-loading";
 import { PaymentMethodFields } from "@/components/payment-method-fields";
 import {
-  can,
   canMutateBooks,
   createInvoice,
   formatZarAmount,
@@ -32,13 +33,12 @@ import {
   type PaymentMethod,
   type SalesStaffOption,
   type SkuOption,
-  type SalePricePreview,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { quantityRuleRefusal, type QuantityRuleRefusal } from "@/lib/sale-quantity-rule";
+import { quantityRuleRefusal } from "@/lib/sale-quantity-rule";
 import { referenceQueries, useSaleReference } from "@/lib/queries";
 import { rememberedColleague } from "@/lib/sales-staff";
-import { alignPreviewLines, anyLineBlocked, mayBePriced } from "@/lib/sale-preview";
+import { alignPreviewLines, anyLineBlocked } from "@/lib/sale-preview";
 import { addIsoDays, localIsoDate } from "@/lib/dates";
 
 type Loaded = {
@@ -69,74 +69,38 @@ export default function NewInvoicePage() {
 
   if (loadError) {
     return (
-      <Stack gap={5}>
-        <h1 className="cds--type-heading-05">Create invoice</h1>
-        <InlineNotification kind="error" title="Could not load the invoice form" subtitle={loadError} hideCloseButton lowContrast />
-        <div><Button kind="tertiary" href="/invoices">Back to invoices</Button></div>
-      </Stack>
+      <DocumentUnavailable
+        heading="Create invoice"
+        notice={<DocumentNotice kind="error" title="Could not load the invoice form" subtitle={loadError} />}
+        back={{ href: "/invoices", label: "Back to invoices" }}
+      />
     );
   }
   if (user && !canCreate) {
     return (
-      <InlineNotification
+      <DocumentNotice
         kind="warning"
         title="You can't create invoices"
         subtitle="Creating invoices needs the books permission."
-        hideCloseButton
-        lowContrast
       />
     );
   }
   if (!loaded) return <PageLoading label="Loading invoice form…" />;
-  return (
-    <InvoiceForm
-      loaded={loaded}
-      colleagues={colleagues}
-      colleaguesError={colleaguesError}
-      canDiscount={can(user, "till.discount")}
-    />
-  );
+  return <InvoiceForm loaded={loaded} colleagues={colleagues} colleaguesError={colleaguesError} />;
 }
 
 function InvoiceForm({
-  loaded, colleagues, colleaguesError, canDiscount,
+  loaded, colleagues, colleaguesError,
 }: {
   loaded: Loaded;
   colleagues: SalesStaffOption[] | null;
   colleaguesError: boolean;
-  canDiscount: boolean;
 }) {
   const router = useRouter();
-  const { skus, customers, priceLists } = loaded;
-  const [customerId, setCustomerId] = useState("");
-  const [cart, setCart] = useState<CartLine[]>([]);
   const [freeLines, setFreeLines] = useState<FreeLine[]>([]);
   const [freeOpen, setFreeOpen] = useState(false);
-  const [salesStaffId, setSalesStaffId] = useState(rememberedColleague);
-  const [notePrinted, setNotePrinted] = useState("");
-  const [noteInternal, setNoteInternal] = useState("");
-  const [issueDate, setIssueDate] = useState(localIsoDate);
-  const [dueOverride, setDueOverride] = useState("");
-  const [paid, setPaid] = useState(false);
-  const [method, setMethod] = useState<PaymentMethod>("eft");
-  const [reference, setReference] = useState("");
-  const [paidOn, setPaidOn] = useState(localIsoDate);
-  const [skuId, setSkuId] = useState("");
-  const [qty, setQty] = useState<number | "">(1);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [refusal, setRefusal] = useState<QuantityRuleRefusal | null>(null);
-  const canBreakBatches = can(useAuth().user, "sales.price_override");
-  const [pricing, setPricing] = useState<{ key: string; preview?: SalePricePreview; error?: string } | null>(null);
-  const [pricingAttempt, setPricingAttempt] = useState(0);
-
-  const selectedCustomer = customers.find((row) => row.id === customerId) ?? null;
-  const products = useMemo(
-    () => skus.filter((sku) => !sku.is_archived && sku.is_sellable && mayBePriced(sku, selectedCustomer, priceLists)),
-    [priceLists, selectedCustomer, skus],
-  );
   // SKU lines first, in cart order, so the preview's lines line up with the cart.
-  const lines = useMemo<CreateInvoiceLinePayload[]>(() => [
+  const toLines = useCallback((cart: CartLine[]): CreateInvoiceLinePayload[] => [
     ...cart.map((line) => ({
       description: line.sku.name,
       sku_id: line.sku.id,
@@ -148,30 +112,28 @@ function InvoiceForm({
       qty: line.qty,
       unit_ex_vat: line.unitExVat,
     })),
-  ], [cart, freeLines]);
-  const pricingKey = JSON.stringify({ customerId, lines, pricingAttempt });
-  const preview = pricing?.key === pricingKey ? pricing.preview : undefined;
-  const pricingError = pricing?.key === pricingKey ? pricing.error : undefined;
-
-  useEffect(() => {
-    if (!customerId || !lines.length) return;
-    const controller = new AbortController();
-    previewInvoicePrices({ customer_id: customerId, lines }, controller.signal)
-      .then((result) => {
-        if (!controller.signal.aborted) setPricing({ key: pricingKey, preview: result });
-      })
-      .catch((err: unknown) => {
-        if (!controller.signal.aborted) {
-          setPricing({ key: pricingKey, error: err instanceof Error ? err.message : "Could not check the invoice prices." });
-        }
-      });
-    return () => controller.abort();
-  }, [customerId, lines, pricingKey]);
+  ], [freeLines]);
+  const { editor, lines, setRefusal } = useSaleDraft({
+    reference: loaded,
+    initial: () => ({ customerId: "", cart: [], salesStaffId: rememberedColleague(), notePrinted: "", noteInternal: "" }),
+    toLines,
+    previewPrices: previewInvoicePrices,
+    pricingFailure: "Could not check the invoice prices.",
+  });
+  const { customerId, selectedCustomer, preview } = editor;
+  const [issueDate, setIssueDate] = useState(localIsoDate);
+  const [dueOverride, setDueOverride] = useState("");
+  const [paid, setPaid] = useState(false);
+  const [method, setMethod] = useState<PaymentMethod>("eft");
+  const [reference, setReference] = useState("");
+  const [paidOn, setPaidOn] = useState(localIsoDate);
+  const [error, setError] = useState<string | null>(null);
+  const { busy: saving, run } = useDocumentAction(setError);
 
   const termsDays = selectedCustomer?.payment_terms_days ?? loaded.termsDays;
   const dueDate = dueOverride || addIsoDays(issueDate, termsDays);
   const dueInvalid = dueDate < issueDate;
-  const colleagueChosen = !colleagues?.length || colleagues.some((item) => item.id === salesStaffId);
+  const colleagueChosen = !colleagues?.length || colleagues.some((item) => item.id === editor.salesStaffId);
   const missing = [
     !customerId && "a customer",
     !lines.length && "at least one line",
@@ -181,29 +143,23 @@ function InvoiceForm({
 
   async function create() {
     if (!valid || saving) return;
-    setSaving(true);
-    setError(null);
-    try {
+    await run("Could not create the invoice.", async () => {
       const created = await createInvoice({
         customer_id: customerId,
         issue_date: issueDate,
         lines,
-        note_printed: notePrinted.trim() || null,
-        note_internal: noteInternal.trim() || null,
+        note_printed: editor.notePrinted.trim() || null,
+        note_internal: editor.noteInternal.trim() || null,
         ...(dueOverride ? { due_date: dueOverride } : {}),
-        sales_staff_id: salesStaffId || null,
+        sales_staff_id: editor.salesStaffId || null,
         payment: paid ? { tender: method, reference: reference.trim() || undefined, paid_on: paidOn } : null,
       });
       router.push(`/invoices/${created.id}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create the invoice.");
-      setRefusal(quantityRuleRefusal(err));
-      setSaving(false);
-    }
+    }, { leaves: true, onError: (err) => setRefusal(quantityRuleRefusal(err)) });
   }
 
   // Free-text lines follow the cart's lines in the request, so their prices follow in the preview.
-  const freePrices = alignPreviewLines(lines.map((line) => line.sku_id ?? null), preview).slice(cart.length);
+  const freePrices = alignPreviewLines(lines.map((line) => line.sku_id ?? null), preview).slice(editor.cart.length);
   const total = preview ? formatZarAmount(preview.total_inc_vat) : null;
 
   return (
@@ -220,38 +176,9 @@ function InvoiceForm({
       <CartEditor
         mode="invoice"
         title="Invoice lines"
-        canBreakBatches={canBreakBatches}
-        quantityRefusal={refusal}
-        products={products}
-        cart={cart}
-        onAdd={(sku, quantity) => {
-          setCart((current) => mergeCartBySku(current, sku, quantity));
-          return true;
-        }}
-        onUpdateLine={(key, patch) =>
-          setCart((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)))
-        }
-        onRemoveLine={(key) => setCart((current) => current.filter((line) => line.key !== key))}
-        skuId={skuId}
-        onSkuIdChange={setSkuId}
-        qty={qty}
-        onQtyChange={setQty}
-        customers={customers}
-        customerId={customerId}
-        onCustomerChange={setCustomerId}
-        selectedCustomer={selectedCustomer}
-        preview={preview}
-        pricingError={pricingError}
-        onRetryPricing={() => setPricingAttempt((attempt) => attempt + 1)}
-        canDiscount={canDiscount}
+        {...editor}
         colleagues={colleagues}
         colleaguesError={colleaguesError}
-        salesStaffId={salesStaffId}
-        onSalesStaffChange={setSalesStaffId}
-        notePrinted={notePrinted}
-        onNotePrintedChange={setNotePrinted}
-        noteInternal={noteInternal}
-        onNoteInternalChange={setNoteInternal}
         lineCount={lines.length}
         afterLines={
           <Stack gap={4}>

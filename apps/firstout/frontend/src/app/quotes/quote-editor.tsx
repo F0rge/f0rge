@@ -1,20 +1,21 @@
 "use client";
 
 import { formatDate } from "@/lib/dates";
-import { Button, InlineNotification, Modal, Stack, Tag, TextInput } from "@carbon/react";
+import { Button, Modal, Stack, Tag, TextInput } from "@carbon/react";
 import { Checkmark, Close, Copy, Download, Purchase, Send, TrashCan, View } from "@carbon/icons-react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { ActionModal, StockLocationFields, type StockChoice } from "@/app/orders/order-dialogs";
-import { CartEditor, mergeCartBySku, type CartLine } from "@/components/cart-editor";
+import { CartEditor, type CartLine } from "@/components/cart-editor";
+import { useDocumentAction } from "@/components/document-page/document-page";
+import { DocumentNotice, DocumentUnavailable, SummaryRow } from "@/components/document-page/document-parts";
+import { useSaleDraft } from "@/components/document-page/use-sale-draft";
 import { ErrorNotice } from "@/components/error-notice";
 import { PageLoading } from "@/components/page-loading";
 import {
   acceptQuote,
-  ApiError,
-  can,
   cancelQuote,
   canMutateQuotes,
   canUseTill,
@@ -35,12 +36,11 @@ import {
   type Quote,
   type SalesStaffOption,
   type SkuOption,
-  type SalePricePreview,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { quantityRuleRefusal, type QuantityRuleRefusal } from "@/lib/sale-quantity-rule";
+import { quantityRuleRefusal } from "@/lib/sale-quantity-rule";
 import { referenceQueries, useSaleReference } from "@/lib/queries";
-import { anyLineBlocked, mayBePriced } from "@/lib/sale-preview";
+import { anyLineBlocked } from "@/lib/sale-preview";
 import {
   acceptedQuoteOrderLink,
   defaultValidUntil,
@@ -89,11 +89,11 @@ export function QuoteEditor({ id }: { id?: string }) {
 
   if (loadError) {
     return (
-      <Stack gap={5}>
-        <h1 className="cds--type-heading-05">{id ? "Quote" : "New quote"}</h1>
-        <InlineNotification kind="error" title="Could not load the quote" subtitle={loadError} hideCloseButton lowContrast />
-        <div><Button kind="tertiary" href="/quotes">Back to quotes</Button></div>
-      </Stack>
+      <DocumentUnavailable
+        heading={id ? "Quote" : "New quote"}
+        notice={<DocumentNotice kind="error" title="Could not load the quote" subtitle={loadError} />}
+        back={{ href: "/quotes", label: "Back to quotes" }}
+      />
     );
   }
   if (!loaded) return <PageLoading label="Loading quote…" />;
@@ -106,7 +106,6 @@ export function QuoteEditor({ id }: { id?: string }) {
       colleaguesError={colleaguesError}
       canMutate={canMutate}
       canSell={canUseTill(user)}
-      canDiscount={can(user, "till.discount")}
       onSaved={(quote) => {
         client.setQueryData(["quotes", quote.id], quote);
         setQuoteId(quote.id);
@@ -116,44 +115,55 @@ export function QuoteEditor({ id }: { id?: string }) {
   );
 }
 
+const quoteLines = (cart: CartLine[]) =>
+  cart.map((line) => ({ sku_id: line.sku.id, qty: line.qty, discount_percent: line.discountPercent }));
+
 function QuoteForm({
-  loaded, colleagues, colleaguesError, canMutate, canSell, canDiscount, onSaved,
+  loaded, colleagues, colleaguesError, canMutate, canSell, onSaved,
 }: {
   loaded: Loaded;
   colleagues: SalesStaffOption[] | null;
   colleaguesError: boolean;
   canMutate: boolean;
   canSell: boolean;
-  canDiscount: boolean;
   onSaved: (quote: Quote) => void;
 }) {
   const router = useRouter();
-  const { skus, customers, priceLists, quote } = loaded;
-  const editable = canMutate && (!quote || isQuoteOpen(quote));
-  const walkIn = customers.find((row) => row.name === WALK_IN_CUSTOMER_NAME);
-  const [customerId, setCustomerId] = useState(quote?.customer_id ?? walkIn?.id ?? "");
-  const [cart, setCart] = useState<CartLine[]>(() => (quote?.lines ?? []).flatMap((line) => {
-    const sku = skus.find((item) => item.id === line.sku_id);
-    return sku ? [{ key: line.id, sku, qty: line.qty, discountPercent: Number(line.discount_percent) }] : [];
-  }));
-  const [salesStaffId, setSalesStaffId] = useState(quote ? quote.sales_staff_id ?? "" : rememberedColleague());
-  const [notePrinted, setNotePrinted] = useState(quote?.notes ?? "");
-  const [noteInternal, setNoteInternal] = useState(quote?.internal_note ?? "");
-  const [validUntil, setValidUntil] = useState(quote ? quote.valid_until ?? "" : defaultValidUntil());
-  const [skuId, setSkuId] = useState("");
-  const [qty, setQty] = useState<number | "">(1);
-  const [dirty, setDirty] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [refusal, setRefusal] = useState<QuantityRuleRefusal | null>(null);
   const { user } = useAuth();
-  const canBreakBatches = can(user, "sales.price_override");
+  const { skus, customers, quote } = loaded;
+  const editable = canMutate && (!quote || isQuoteOpen(quote));
+  const [dirty, setDirty] = useState(false);
+  // Prices again when the saved quote changes: it keeps its own VAT rate and prices.
+  const previewPrices = useCallback(
+    (payload: Parameters<typeof previewQuotePrices>[0], signal: AbortSignal) =>
+      previewQuotePrices({ ...payload, ...(quote ? { quote_id: quote.id } : {}) }, signal),
+    [quote],
+  );
+  const { editor, lines, setCart, setRefusal } = useSaleDraft({
+    reference: loaded,
+    initial: () => ({
+      customerId: quote?.customer_id ?? customers.find((row) => row.name === WALK_IN_CUSTOMER_NAME)?.id ?? "",
+      cart: (quote?.lines ?? []).flatMap((line) => {
+        const sku = skus.find((item) => item.id === line.sku_id);
+        return sku ? [{ key: line.id, sku, qty: line.qty, discountPercent: Number(line.discount_percent) }] : [];
+      }),
+      salesStaffId: quote ? quote.sales_staff_id ?? "" : rememberedColleague(),
+      notePrinted: quote?.notes ?? "",
+      noteInternal: quote?.internal_note ?? "",
+    }),
+    toLines: quoteLines,
+    previewPrices,
+    pricingFailure: "Could not check the quote prices.",
+    onEdit: () => setDirty(true),
+    readOnly: !editable,
+  });
+  const [validUntil, setValidUntil] = useState(quote ? quote.valid_until ?? "" : defaultValidUntil());
+  const [error, setError] = useState<string | null>(null);
+  const { busy: saving, run } = useDocumentAction(setError);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [acceptOpen, setAcceptOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [stock, setStock] = useState<StockChoice>({ holdStock: true, locationId: "" });
-  const [pricing, setPricing] = useState<{ key: string; preview?: SalePricePreview; error?: string } | null>(null);
-  const [pricingAttempt, setPricingAttempt] = useState(0);
   const missingLines = (quote?.lines ?? []).filter((line) => !skus.some((sku) => sku.id === line.sku_id));
 
   // Lines on an archived SKU are not in the catalogue list; fetch them once.
@@ -173,69 +183,30 @@ function QuoteForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per loaded quote
   }, [quote?.id]);
 
-  const selectedCustomer = customers.find((row) => row.id === customerId) ?? null;
-  const products = useMemo(
-    () => skus.filter((sku) => !sku.is_archived && sku.is_sellable && mayBePriced(sku, selectedCustomer, priceLists)),
-    [priceLists, selectedCustomer, skus],
-  );
-  const lines = useMemo(() => cart.map((line) => ({
-    sku_id: line.sku.id, qty: line.qty, discount_percent: line.discountPercent,
-  })), [cart]);
-  const pricingKey = JSON.stringify({ customerId, lines, pricingAttempt });
-  const preview = pricing?.key === pricingKey ? pricing.preview : undefined;
-  const pricingError = pricing?.key === pricingKey ? pricing.error : undefined;
-
-  useEffect(() => {
-    if (!customerId || !lines.length) return;
-    const controller = new AbortController();
-    previewQuotePrices(
-      { customer_id: customerId, lines, ...(quote ? { quote_id: quote.id } : {}) },
-      controller.signal,
-    ).then((result) => {
-      if (!controller.signal.aborted) setPricing({ key: pricingKey, preview: result });
-    }).catch((err: unknown) => {
-      if (!controller.signal.aborted) {
-        setPricing({ key: pricingKey, error: err instanceof Error ? err.message : "Could not check the quote prices." });
-      }
-    });
-    return () => controller.abort();
-  }, [customerId, lines, pricingKey, quote]);
-
-  const change = <T,>(setter: (value: T) => void) => (value: T) => {
-    setter(value);
-    setDirty(true);
-  };
-  const colleagueChosen = !colleagues?.length || colleagues.some((item) => item.id === salesStaffId);
-  const valid = editable && !!customerId && cart.length > 0 && colleagueChosen && !!validUntil &&
-    !anyLineBlocked(preview);
+  const colleagueChosen = !colleagues?.length || colleagues.some((item) => item.id === editor.salesStaffId);
+  const valid = editable && !!editor.customerId && lines.length > 0 && colleagueChosen && !!validUntil &&
+    !anyLineBlocked(editor.preview);
 
   function payload(): CreateQuotePayload {
     return {
-      customer_id: customerId,
+      customer_id: editor.customerId,
       lines: lines.map((line) => ({ ...line, discount_percent: String(line.discount_percent) })),
-      notes: notePrinted.trim() || null,
-      internal_note: noteInternal.trim() || null,
+      notes: editor.notePrinted.trim() || null,
+      internal_note: editor.noteInternal.trim() || null,
       valid_until: validUntil || null,
-      sales_staff_id: salesStaffId || null,
+      sales_staff_id: editor.salesStaffId || null,
     };
   }
 
   async function save(): Promise<Quote | null> {
     if (!valid || saving) return null;
-    setSaving(true);
-    setError(null);
-    try {
-      const saved = quote ? await replaceQuote(quote.id, payload()) : await createQuote(payload());
+    let saved: Quote | null = null;
+    await run("Could not save the quote.", async () => {
+      saved = quote ? await replaceQuote(quote.id, payload()) : await createQuote(payload());
       setDirty(false);
       onSaved(saved);
-      return saved;
-    } catch (err) {
-      setError(err instanceof ApiError || err instanceof Error ? err.message : "Could not save the quote.");
-      setRefusal(quantityRuleRefusal(err));
-      return null;
-    } finally {
-      setSaving(false);
-    }
+    }, { onError: (err) => setRefusal(quantityRuleRefusal(err)) });
+    return saved;
   }
 
   /** Saved changes first, so the PDF and the till see what is on screen. */
@@ -349,10 +320,8 @@ function QuoteForm({
 
       {quote && !isQuoteOpen(quote) ? (
         <Stack gap={5}>
-          <InlineNotification
+          <DocumentNotice
             kind="info"
-            lowContrast
-            hideCloseButton
             title={quote.status === "converted"
               ? "Converted to an invoice."
               : quote.status === "accepted"
@@ -379,52 +348,17 @@ function QuoteForm({
           <CartEditor
             mode="quote"
             title="Quote lines"
-            canBreakBatches={canBreakBatches}
-            quantityRefusal={refusal}
-            products={products}
-            cart={cart}
+            {...editor}
             addDisabled={!editable}
-            onAdd={(sku, quantity) => {
-              if (!editable) return false;
-              setCart((current) => mergeCartBySku(current, sku, quantity));
-              setDirty(true);
-              return true;
-            }}
-            onUpdateLine={(key, patch) => {
-              setCart((current) => current.map((line) => line.key === key ? { ...line, ...patch } : line));
-              setDirty(true);
-            }}
-            onRemoveLine={(key) => {
-              setCart((current) => current.filter((line) => line.key !== key));
-              setDirty(true);
-            }}
-            skuId={skuId}
-            onSkuIdChange={setSkuId}
-            qty={qty}
-            onQtyChange={setQty}
-            customers={customers}
-            customerId={customerId}
-            onCustomerChange={change(setCustomerId)}
-            selectedCustomer={selectedCustomer}
-            preview={preview}
-            pricingError={pricingError}
-            onRetryPricing={() => setPricingAttempt((attempt) => attempt + 1)}
-            canDiscount={canDiscount}
             colleagues={colleagues}
             colleaguesError={colleaguesError}
-            salesStaffId={salesStaffId}
-            onSalesStaffChange={change(setSalesStaffId)}
-            notePrinted={notePrinted}
-            onNotePrintedChange={change(setNotePrinted)}
-            noteInternal={noteInternal}
-            onNoteInternalChange={change(setNoteInternal)}
           >
             <TextInput
               id="quote-valid-until"
               labelText="Valid until"
               type="date"
               value={validUntil}
-              onChange={(event) => change(setValidUntil)(event.target.value)}
+              onChange={(event) => { setValidUntil(event.target.value); setDirty(true); }}
               invalid={!validUntil}
               invalidText="Choose the last day this quote is valid."
               helperText="Usually 14 days from the issue date."
@@ -493,32 +427,15 @@ function QuoteForm({
 function QuoteSummary({ quote }: { quote: Quote }) {
   return (
     <dl className="firstout-sale-summary">
-      <div className="firstout-sale-summary__row">
-        <dt>Customer</dt>
-        <dd>{quote.customer_name}</dd>
-      </div>
+      <SummaryRow label="Customer">{quote.customer_name}</SummaryRow>
       {quote.lines.map((line) => (
-        <div className="firstout-sale-summary__row" key={line.id}>
-          <dt>{line.qty} × {line.description} ({line.our_ref})</dt>
-          <dd>{Number(line.discount_percent) > 0 ? `${line.discount_percent}% off` : ""}</dd>
-        </div>
+        <SummaryRow key={line.id} label={`${line.qty} × ${line.description} (${line.our_ref})`}>
+          {Number(line.discount_percent) > 0 ? `${line.discount_percent}% off` : ""}
+        </SummaryRow>
       ))}
-      {quote.notes && (
-        <div className="firstout-sale-summary__row">
-          <dt>Note on quote</dt>
-          <dd>{quote.notes}</dd>
-        </div>
-      )}
-      {quote.internal_note && (
-        <div className="firstout-sale-summary__row">
-          <dt>Internal note</dt>
-          <dd>{quote.internal_note}</dd>
-        </div>
-      )}
-      <div className="firstout-sale-summary__row firstout-sale-summary__row--total">
-        <dt>Total incl. VAT</dt>
-        <dd>{formatZarAmount(quote.total_inc_vat)}</dd>
-      </div>
+      {quote.notes && <SummaryRow label="Note on quote">{quote.notes}</SummaryRow>}
+      {quote.internal_note && <SummaryRow label="Internal note">{quote.internal_note}</SummaryRow>}
+      <SummaryRow label="Total incl. VAT" total>{formatZarAmount(quote.total_inc_vat)}</SummaryRow>
     </dl>
   );
 }
