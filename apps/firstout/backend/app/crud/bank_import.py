@@ -127,18 +127,6 @@ class BankImportCRUD(BaseCRUD):
         )
         return list(result.scalars().all())
 
-    async def get_line_by_id(self, line_id: uuid.UUID) -> Optional[BankImportLine]:
-        return (
-            await self.db.execute(
-                select(BankImportLine)
-                .options(
-                    selectinload(BankImportLine.matched_payment),
-                    selectinload(BankImportLine.allocations),
-                )
-                .where(BankImportLine.id == line_id)
-            )
-        ).scalar_one_or_none()
-
 
 class BankImportLineCRUD(BaseCRUD):
     async def get_by_id(

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import datetime
 import uuid
-from typing import Optional
 
 from sqlalchemy import select, update
 
@@ -12,15 +11,6 @@ from app.models.password_reset_token import PasswordResetToken
 
 
 class PasswordResetTokenCRUD(ScopedDirectoryCRUD):
-    async def get_by_hash_for_update(self, token_hash: str) -> Optional[PasswordResetToken]:
-        """Pre-auth capability lookup by high-entropy token hash, never enumeration."""
-        result = await self.db.execute(
-            select(PasswordResetToken)
-            .where(PasswordResetToken.token_hash == token_hash)
-            .with_for_update()
-        )
-        return result.scalar_one_or_none()
-
     async def invalidate_unused(self, user_id: uuid.UUID, now: datetime.datetime) -> None:
         await self.db.execute(
             update(PasswordResetToken)

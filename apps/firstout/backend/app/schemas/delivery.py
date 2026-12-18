@@ -49,10 +49,6 @@ class DeliveryPack(BaseModel):
     carton_count: Optional[int] = Field(default=None, ge=0)
 
 
-class DeliveryLoad(BaseModel):
-    pass
-
-
 class DeliveryTrackingUpdate(BaseModel):
     tracking_number: Optional[str] = None
     carrier: Optional[str] = None

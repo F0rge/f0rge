@@ -77,7 +77,7 @@ from app.services.picks import PickService
 from app.services.till_orchestrator import TillOrchestrator
 from app.services.roles import RoleService
 from app.services.sales_staff import SalesStaffService
-from app.services.users import BootstrapService, ProfileService, UserService
+from app.services.users import ProfileService, UserService
 from app.services.vat201_periods import Vat201PeriodService
 from app.services.books_periods import BooksPeriodService
 from app.services.audit_hub import AuditHubService
@@ -87,7 +87,6 @@ get_auth_service = provide(AuthService)
 get_password_reset_service = provide(PasswordResetService)
 get_user_service = provide(UserService)
 get_profile_service = provide(ProfileService)
-get_bootstrap_service = provide(BootstrapService)
 get_location_service = provide(LocationService)
 get_location_bin_service = provide(LocationBinService)
 get_supplier_service = provide(SupplierService)

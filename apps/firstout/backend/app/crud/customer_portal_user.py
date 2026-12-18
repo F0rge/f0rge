@@ -19,12 +19,3 @@ class CustomerPortalUserCRUD(BaseCRUD):
                 .where(CustomerPortalUser.id == portal_user_id)
             )
         ).scalar_one_or_none()
-
-    async def get_by_email(self, email: str) -> Optional[CustomerPortalUser]:
-        return (
-            await self.db.execute(
-                select(CustomerPortalUser)
-                .options(selectinload(CustomerPortalUser.customer))
-                .where(CustomerPortalUser.email == email.strip().lower())
-            )
-        ).scalar_one_or_none()
