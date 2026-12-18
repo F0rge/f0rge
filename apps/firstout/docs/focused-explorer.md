@@ -287,11 +287,16 @@ the error has no message), `refreshes` (query keys a write makes stale),
 `Loading`, `Missing` (gets `error` and `retry`) and `Page`. Optionally
 `useRelated(data, user)`, a hook for queries that must start with the document's
 own, or that the page waits for: return `pending` to keep the skeleton up and
-`error` to join the page's notice. While it is pending the page is already
-mounted, so its own loads are not held back; it returns null after its hooks.
+`error` to join the page's notice. And optionally `top`, when the back button
+must live through the load (invoices): the factory then draws the page's stack,
+the button and `Heading`, and `Loading` and `Page` only what follows.
 
 **Page props.** `data`, `related`, `user`, and:
 
+- `visible`: false while a related load is pending, or after the API denied a
+  refresh. The page stays mounted so its state survives: after its hooks, write
+  `if (!visible) return null;`, and add `visible &&` to the `enabled` of any
+  query built from the document.
 - `current`: false while the document refreshes or after that failed. Disable
   every write that depends on what is on screen.
 - `latest()`: the document as cached now, or undefined. Check it when a
@@ -301,14 +306,15 @@ mounted, so its own loads are not held back; it returns null after its hooks.
   busy after success, for an action that ends in a navigation.
 - `save(update)`: put the write's result in the cache and reload `refreshes`.
   `store(update)` and `refresh()` are its halves, for a page that must do
-  something between them or wait for the reload.
+  something between them or wait for the reload. `update` gets undefined when
+  access was denied during the save.
 - `messages` (the success and error notices, to place), `setSuccess`,
   `setError`.
 
 For a second busy flag on the same page, or on a list or form, call
 `useDocumentAction(setError)`.
 
-**Parts.** `DocumentHeading` and `DocumentLoading` (document-page.tsx);
+**Parts.** `BackButton`, `DocumentTitle` and `DocumentLoading` (document-page.tsx);
 `DocumentTable`, `DocumentNotice`, `ImportedHistoryNotice`,
 `DocumentUnavailable`, `SummaryRow`, `PdfField` and `textFields`
 (document-parts.tsx); `LineSkuModal` (line-sku-modal.tsx); `useSaleDraft` for a
