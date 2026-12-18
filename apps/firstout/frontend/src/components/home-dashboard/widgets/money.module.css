@@ -1,0 +1,5 @@
+/* Money owed to you. */
+.owed { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: .75rem; }
+.tallWrap { position: relative; min-width: 0; }
+.payers { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: .25rem; min-height: 0; }
+.caption { font-size: .75rem; color: var(--cds-text-secondary); }

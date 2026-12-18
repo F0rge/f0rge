@@ -76,7 +76,7 @@ const invoice = { id: "1", invoice_number: "INV-1", customer_id: "c", customer_n
 
 describe("screens with data from an earlier visit", () => {
   it.each<[string, string, () => string]>([
-    ["home", "5 low-stock", () => paint(HomePage, [[["home-summary"], { on_hand_qty: 1, on_order_qty: 1, low_stock_count: 5, open_laybys_count: 0, needs_attention: [], recent_movements: [], open_returns_count: 0, home_currency: "ZAR" }]])],
+    ["home", "Orders in progress", () => paint(HomePage, [[["home-layout"], { widgets: [{ key: "orders", size: "m" }], running_low: { max_on_hand: 2, days: 60, include_do_not_reorder: false } }]])],
     ["reorder", "SKU-1", () => paint(ReorderPage, [[["reorder"], [{ sku_id: "1", our_ref: "SKU-1", name: "Table", order_up_to: null, min_order_qty: null, pack_multiple: null }]]])],
     ["journals", "JNL-1", () => paint(LedgerPage, [[["record-workspace", owner, "journals", readWorkspaceQuery(new URLSearchParams(), "-entry_date", "journals"), 0], { ...list({ id: "1", journal_number: "JNL-1", status: "posted", document_type: "manual", entry_date: "2026-12-01", debit_total_zar: "1", credit_total_zar: "1" }), counts: { active: 1, archived: 0 }, revisions: {}, selection_token: null, selection_count: 0, selection_ids: [], bulk_available: false }]])],
     ["returns", "RET-1", () => paint(ReturnsPage, [workspacePage("returns", "-created_at", "returns", { id: "1", return_number: "RET-1", status: "draft", reason: "damaged", created_at: "2026-12-01" })])],

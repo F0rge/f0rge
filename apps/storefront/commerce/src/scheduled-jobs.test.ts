@@ -27,5 +27,6 @@ test("discovered jobs retain commerce processing without the retired Firstout ex
     "sync-storefront-fulfillment-events",
     "retry-storefront-notifications",
     "dispatch-stock-alerts",
+    "report-stock-requests",
   ]));
 });

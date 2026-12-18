@@ -214,7 +214,8 @@ async def test_distinct_runtime_role_can_read_but_cannot_mutate_receipts(
                     "REVOKE ALL ON TABLE held_sales, held_sale_operations, till_baskets, stock_reservations, "
                     "stock_reservation_changes, sales_staff, bill_attachments, "
                     "sku_categories, materials, sku_materials, "
-                    f'mcp_operations, mcp_action_activity, books_period_events FROM "{name}"'
+                    "mcp_operations, mcp_action_activity, books_period_events, payment_allocations, "
+                    f'home_layouts, storefront_stock_request_reports FROM "{name}"'
                 )
             )
         assert (await migrate(url, runtime_url, COMMIT))["replayed"] is True
@@ -265,6 +266,9 @@ async def test_distinct_runtime_role_can_read_but_cannot_mutate_receipts(
                 "mcp_operations",
                 "mcp_action_activity",
                 "books_period_events",
+                "payment_allocations",
+                "home_layouts",
+                "storefront_stock_request_reports",
             ):
                 for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
                     assert await conn.scalar(

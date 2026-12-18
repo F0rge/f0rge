@@ -101,6 +101,8 @@ EXCLUDED_TAGS: dict[str, str] = {
 EXCLUDED_PATHS: dict[str, str] = {
     "/api/v1/skus/curated-catalogue": "files",
     "/api/v1/skus/{sku_id}/price-preview": "ui-preview",
+    # How one person arranges their own Home page.
+    "/api/v1/home/layout": "ui-preference",
     # Customer portal logins, invitations and access grants.
     "/api/v1/customers/{customer_id}/portal-": "identity",
 }

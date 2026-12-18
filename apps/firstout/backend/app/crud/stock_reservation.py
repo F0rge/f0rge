@@ -46,9 +46,16 @@ class StockReservationCRUD(BaseCRUD):
             select(func.pg_advisory_xact_lock(sku_lock_key(tenant_id_ctx.get(), sku_id)))
         )
 
-    async def company_on_hand(self, sku_ids: list[uuid.UUID]) -> dict[uuid.UUID, Decimal]:
+    async def company_on_hand(
+        self, sku_ids: list[uuid.UUID], *, positive_only: bool = False
+    ) -> dict[uuid.UUID, Decimal]:
+        """``positive_only``: an oversold branch does not cancel stock at another."""
+        balance = LocationStock.on_hand
         rows = await self.db.execute(
-            select(LocationStock.sku_id, func.sum(LocationStock.on_hand))
+            select(
+                LocationStock.sku_id,
+                func.sum(func.greatest(balance, 0) if positive_only else balance),
+            )
             .join(Location, Location.id == LocationStock.location_id)
             .where(
                 LocationStock.team_id == tenant_id_ctx.get(),

@@ -13,6 +13,7 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Numeric,
     String,
     Text,
@@ -121,6 +122,7 @@ class Payment(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
             ["suppliers.team_id", "suppliers.id"],
             name="fk_payments_supplier_tenant",
         ),
+        Index("ix_payments_team_paid_on", "team_id", "paid_on"),
         UniqueConstraint("payment_number", name="uq_payments_payment_number"),
         CheckConstraint(
             "(direction = 'in' AND bill_id IS NULL AND supplier_id IS NULL "

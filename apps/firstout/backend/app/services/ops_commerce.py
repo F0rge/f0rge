@@ -14,6 +14,7 @@ from typing import Optional
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,6 +31,7 @@ from app.models.journal import JournalDocumentType
 from app.models.location import LocationType
 from app.models.ops_commerce_acknowledgement import OpsCommerceAcknowledgement
 from app.models.ops_commerce_order import OpsCommerceOrder
+from app.models.storefront_stock_request_report import StorefrontStockRequestReport
 from app.models.sales_order import SalesOrder, SalesOrderLine, SalesOrderStatus
 from app.models.sku import Sku
 from app.shop_dates import shop_date
@@ -40,6 +42,8 @@ from app.schemas.ops_commerce import (
     OpsProductResponse,
     OpsProductsResponse,
     StorefrontCheckoutSafetyResponse,
+    StorefrontStockRequest,
+    StorefrontStockRequestsResponse,
 )
 from app.schemas.ops_commerce_order import (
     StorefrontCollectionStatusUpdate,
@@ -368,6 +372,41 @@ class OpsCommerceService:
             reason=None,
             paid_recovery_retained=True,
         )
+
+    async def replace_stock_requests(
+        self,
+        items: list[StorefrontStockRequest],
+        *,
+        authorization: Optional[str],
+        requested_company: Optional[str],
+        request_host: str,
+    ) -> StorefrontStockRequestsResponse:
+        """Keep only the shop's latest report. Products are matched when Home reads it."""
+        company_id = await self._authorize(
+            authorization=authorization,
+            requested_company=requested_company,
+            request_host=request_host,
+        )
+        values = {
+            "received_at": datetime.now(timezone.utc),
+            "items": [
+                {
+                    "sku_id": str(item.source_sku_id),
+                    "waiting": item.waiting,
+                    "oldest_at": item.oldest_at.isoformat(),
+                }
+                for item in items
+            ],
+        }
+        async with unit_of_work(self.db):
+            await self.db.execute(
+                insert(StorefrontStockRequestReport)
+                .values(team_id=company_id, **values)
+                .on_conflict_do_update(
+                    constraint="uq_storefront_stock_request_reports_team", set_=values
+                )
+            )
+        return StorefrontStockRequestsResponse(products=len(items))
 
     async def retry_handoff(
         self,

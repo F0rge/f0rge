@@ -63,7 +63,16 @@ def test_every_api_operation_is_offered_or_excluded_with_a_reason():
     )
     # A new router must be added to TABS or to an exclusion table before it ships.
     assert [key for key, reason in reasons.items() if reason == UNCLASSIFIED] == []
-    assert set(reasons.values()) == {None, "identity", "files", "non-staff", "ui-preview"}
+    assert set(reasons.values()) == {
+        None,
+        "identity",
+        "files",
+        "non-staff",
+        "ui-preference",
+        "ui-preview",
+    }
+    assert reasons["PUT", "/api/v1/home/layout"] == "ui-preference"
+    assert reasons["PUT", "/api/v1/ops-commerce/v1/stock-requests"] == "non-staff"
     assert reasons["POST", "/api/v1/skus/{sku_id}/price-preview"] == "ui-preview"
     offered = {key for key, reason in reasons.items() if reason is None}
     assert offered == {

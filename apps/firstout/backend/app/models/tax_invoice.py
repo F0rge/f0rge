@@ -148,6 +148,7 @@ class TaxInvoice(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
             ondelete="RESTRICT",
         ),
         Index("ix_tax_invoices_sales_staff", "team_id", "sales_staff_id"),
+        Index("ix_tax_invoices_team_issue_date", "team_id", "issue_date"),
     )
 
 
