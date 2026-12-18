@@ -136,32 +136,21 @@ class ChartOfAccountsSeedService:
                 await self.crud.add_and_flush(self._system_account(code, name, account_type))
 
     async def ensure_opening_equity(self) -> None:
-        if await self.crud.get_by_code(CODE_OPENING) is not None:
-            return
-        async with unit_of_work(self.db):
-            await self.crud.add_and_flush(
-                self._system_account(CODE_OPENING, "Opening balances", AccountType.EQUITY)
-            )
+        await self._ensure(CODE_OPENING)
 
     async def ensure_customer_deposits(self) -> None:
-        if await self.crud.get_by_code(CODE_DEPOSITS) is not None:
-            return
-        async with unit_of_work(self.db):
-            await self.crud.add_and_flush(
-                self._system_account(CODE_DEPOSITS, "Customer deposits", AccountType.LIABILITY)
-            )
+        await self._ensure(CODE_DEPOSITS)
 
     async def ensure_storefront_gateway_clearing(self) -> None:
-        if await self.crud.get_by_code(CODE_STOREFRONT_CLEARING) is not None:
+        await self._ensure(CODE_STOREFRONT_CLEARING)
+
+    async def _ensure(self, code: str) -> None:
+        """Add one ``CHART_OF_ACCOUNTS`` account when the books lack it."""
+        if await self.crud.get_by_code(code) is not None:
             return
+        account = next(row for row in CHART_OF_ACCOUNTS if row[0] == code)
         async with unit_of_work(self.db):
-            await self.crud.add_and_flush(
-                self._system_account(
-                    CODE_STOREFRONT_CLEARING,
-                    "Storefront gateway clearing",
-                    AccountType.ASSET,
-                )
-            )
+            await self.crud.add_and_flush(self._system_account(*account))
 
     async def ensure_category_chart(self) -> None:
         async with unit_of_work(self.db):

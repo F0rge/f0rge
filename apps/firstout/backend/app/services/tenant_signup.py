@@ -278,8 +278,6 @@ class TenantSignupService:
             CATEGORY_MAPS,
             CHART_OF_ACCOUNTS,
             CODE_BANK,
-            CODE_OPENING,
-            CODE_DEPOSITS,
             AccountType,
             CategoryAccountMap,
             ChartOfAccountsSeedService,
@@ -288,8 +286,6 @@ class TenantSignupService:
         records = {
             code: (name, kind) for code, name, kind in (*CHART_OF_ACCOUNTS, *CATEGORY_ACCOUNTS)
         }
-        records[CODE_OPENING] = ("Opening balances", AccountType.EQUITY)
-        records[CODE_DEPOSITS] = ("Customer deposits", AccountType.LIABILITY)
         records.update({code: (name, AccountType.ASSET) for code, name in BANK_ACCOUNT_SEEDS})
         bank_codes = {CODE_BANK, *(code for code, _name in BANK_ACCOUNT_SEEDS)}
         for code, (name, kind) in records.items():

@@ -259,9 +259,7 @@ class BankImportService:
                 assert data.journal_id is not None
                 await self._match_journal(bank_import, line, data.journal_id)
 
-        reloaded = await self.line_crud.get_by_id(line_id)
-        assert reloaded is not None
-        return await self._line_to_response(reloaded)
+        return await self._reloaded_line(line_id)
 
     async def apply_rule(
         self,
@@ -284,9 +282,7 @@ class BankImportService:
                 bank_import, line, rule.target_account_id, line.description, "bank-rule", user_id
             )
 
-        reloaded = await self.line_crud.get_by_id(line_id)
-        assert reloaded is not None
-        return await self._line_to_response(reloaded)
+        return await self._reloaded_line(line_id)
 
     async def create_journal(
         self,
@@ -303,9 +299,7 @@ class BankImportService:
             require_bank_coding_account(account)
             memo = (data.memo or "").strip() or line.description
             await self._post_line_journal(bank_import, line, account.id, memo, "bank-line", user_id)
-        reloaded = await self.line_crud.get_by_id(line_id)
-        assert reloaded is not None
-        return await self._line_to_response(reloaded)
+        return await self._reloaded_line(line_id)
 
     async def _post_line_journal(
         self,
@@ -413,9 +407,7 @@ class BankImportService:
                     note=note,
                 )
 
-        reloaded = await self.line_crud.get_by_id(line_id)
-        assert reloaded is not None
-        return await self._line_to_response(reloaded)
+        return await self._reloaded_line(line_id)
 
     async def unmatch(
         self, import_id: uuid.UUID, line_id: uuid.UUID, user_id: uuid.UUID
@@ -659,6 +651,11 @@ class BankImportService:
             account_name=bank_import.account.name,
             created_at=bank_import.created_at,
         )
+
+    async def _reloaded_line(self, line_id: uuid.UUID) -> BankImportLineResponse:
+        reloaded = await self.line_crud.get_by_id(line_id)
+        assert reloaded is not None
+        return await self._line_to_response(reloaded)
 
     async def _line_to_response(
         self,
