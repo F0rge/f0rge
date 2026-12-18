@@ -178,7 +178,7 @@ export function SkuBomEditor({
 
   // Every render: handleSave closes over the current lines.
   useEffect(() => {
-// eslint-disable-next-line react-hooks/immutability -- `control` is a ref the parent saves through
+    // eslint-disable-next-line react-hooks/immutability -- `control` is a ref the parent saves through
     if (control) control.current = { save: handleSave };
   });
 

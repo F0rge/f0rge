@@ -373,7 +373,7 @@ function ReceiveTab({
   const { activeBins, defaultBinId, current: binsCurrent } = useLocationBins(locationId);
 
   useEffect(() => {
-// eslint-disable-next-line react-hooks/set-state-in-effect -- a new location starts on its default bin
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a new location starts on its default bin
     setBinId(defaultBinId);
   }, [locationId, defaultBinId]);
 
@@ -803,7 +803,7 @@ function TransferTab({
 
   useEffect(() => {
     if (floorLocationId) {
-// eslint-disable-next-line react-hooks/set-state-in-effect -- the floor location sets both ends until staff change them
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the floor location sets both ends until staff change them
       setFromLocationId(floorLocationId);
       setInboundDestId(floorLocationId);
     }

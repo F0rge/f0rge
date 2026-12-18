@@ -81,7 +81,7 @@ export function BankRulesModal({
 
   useEffect(() => {
     if (open) {
-// eslint-disable-next-line react-hooks/set-state-in-effect -- reloads the rules each time the modal opens
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reloads the rules each time the modal opens
       void loadRules();
     }
   }, [open, loadRules]);

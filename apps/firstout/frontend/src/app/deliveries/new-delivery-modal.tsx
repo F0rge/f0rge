@@ -110,7 +110,7 @@ export function NewDeliveryModal({ open, onOpen, onClose, onCreated, onError }: 
     if (!invoicePrefill && !laybyPrefill && !orderPrefill) return;
     prefillConsumed.current = true;
     if (invoicePrefill) {
-// eslint-disable-next-line react-hooks/set-state-in-effect -- takes the prefill from the URL once
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- takes the prefill from the URL once
       setSourceType("invoice");
       setInvoiceId(invoicePrefill);
     } else if (laybyPrefill) {

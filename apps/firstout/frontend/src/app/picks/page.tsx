@@ -178,7 +178,7 @@ function PicksContent() {
     const qtyPrefill = Number(searchParams.get("qty") ?? "");
     if (!skuPrefill) return;
     prefillConsumed.current = true;
-// eslint-disable-next-line react-hooks/set-state-in-effect -- takes the prefill from the URL once
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- takes the prefill from the URL once
     setSkuId(skuPrefill);
     setQty(Number.isFinite(qtyPrefill) && qtyPrefill > 0 ? qtyPrefill : 1);
     setCreateOpen(true);

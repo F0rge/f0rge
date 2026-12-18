@@ -42,7 +42,7 @@ function ReceiveForm({ order, onReceived, onError }: {
         : "";
   const { activeBins, defaultBinId, current: binsCurrent } = useLocationBins(locationId);
   useEffect(() => {
-// eslint-disable-next-line react-hooks/set-state-in-effect -- a new location starts on its default bin
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a new location starts on its default bin
     setBinId(defaultBinId);
   }, [locationId, defaultBinId]);
 
@@ -56,6 +56,7 @@ function ReceiveForm({ order, onReceived, onError }: {
       });
       const location = locations.find((entry) => entry.id === locationId);
       await onReceived(`Received ${order.po_number} into ${location?.name ?? "location"}. Inventory updated.`);
+      // A 409 (stocktake lock, not landed, already received) carries its reason.
     }, "Failed to receive purchase order.");
   }
 
