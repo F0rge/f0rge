@@ -39,7 +39,7 @@ class StockReturnLineResponse(OrmModel):
     unit_ex_vat: Decimal
 
 
-class StockReturnListItem(OrmModel):
+class StockReturnHeader(OrmModel):
     id: uuid.UUID
     return_number: str
     invoice_id: uuid.UUID
@@ -51,22 +51,14 @@ class StockReturnListItem(OrmModel):
     disposition: StockReturnDisposition
     status: StockReturnStatus
     notes: Optional[str]
+
+
+class StockReturnListItem(StockReturnHeader):
     created_at: datetime.datetime
     updated_at: datetime.datetime
 
 
-class StockReturnResponse(OrmModel):
-    id: uuid.UUID
-    return_number: str
-    invoice_id: uuid.UUID
-    invoice_number: str
-    location_id: uuid.UUID
-    location_name: str
-    credit_note_id: Optional[uuid.UUID]
-    reason: StockReturnReason
-    disposition: StockReturnDisposition
-    status: StockReturnStatus
-    notes: Optional[str]
+class StockReturnResponse(StockReturnHeader):
     lines: list[StockReturnLineResponse]
     created_at: datetime.datetime
     updated_at: datetime.datetime

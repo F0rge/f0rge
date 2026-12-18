@@ -144,7 +144,7 @@ class InvoiceLineResponse(OrmModel):
     suspect_price_warning: Optional[str] = None
 
 
-class InvoiceListItem(OrmModel):
+class InvoiceHeader(OrmModel):
     is_archive: bool
     id: uuid.UUID
     invoice_number: str
@@ -155,6 +155,9 @@ class InvoiceListItem(OrmModel):
     subtotal_ex_vat: Decimal
     vat_amount: Decimal
     total_inc_vat: Decimal
+
+
+class InvoiceListItem(InvoiceHeader):
     amount_paid: Decimal
     # Credit notes against the invoice; balance = total_inc_vat - amount_paid - amount_credited,
     # negative when the customer is in credit.
@@ -174,17 +177,7 @@ class InvoiceListItem(OrmModel):
     updated_at: datetime.datetime
 
 
-class InvoiceResponse(OrmModel):
-    is_archive: bool
-    id: uuid.UUID
-    invoice_number: str
-    customer_id: uuid.UUID
-    customer_name: str
-    issue_date: datetime.date
-    due_date: Optional[datetime.date] = None
-    subtotal_ex_vat: Decimal
-    vat_amount: Decimal
-    total_inc_vat: Decimal
+class InvoiceResponse(InvoiceHeader):
     # The rate the amounts use (0.15 is 15%), stored with the document (ADR 0003).
     vat_rate: Decimal
     amount_paid: Decimal

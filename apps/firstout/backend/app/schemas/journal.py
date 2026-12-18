@@ -42,7 +42,7 @@ class JournalLineResponse(OrmModel):
     credit_zar: Decimal
 
 
-class JournalListItem(OrmModel):
+class JournalHeader(OrmModel):
     id: uuid.UUID
     document_type: JournalDocumentType
     document_id: uuid.UUID
@@ -54,21 +54,13 @@ class JournalListItem(OrmModel):
     voided_by_id: Optional[uuid.UUID]
     debit_total_zar: Decimal
     credit_total_zar: Decimal
+
+
+class JournalListItem(JournalHeader):
     created_at: datetime.datetime
 
 
-class JournalResponse(OrmModel):
-    id: uuid.UUID
-    document_type: JournalDocumentType
-    document_id: uuid.UUID
-    memo: Optional[str]
-    status: JournalStatus
-    source: Optional[str]
-    journal_number: Optional[str]
-    entry_date: datetime.date
-    voided_by_id: Optional[uuid.UUID]
-    debit_total_zar: Decimal
-    credit_total_zar: Decimal
+class JournalResponse(JournalHeader):
     lines: list[JournalLineResponse]
     created_at: datetime.datetime
     # Set on the reversing entry a void posted: the journal it reverses.

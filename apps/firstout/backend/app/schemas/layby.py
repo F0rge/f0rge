@@ -55,7 +55,7 @@ class LaybyPaymentResponse(OrmModel):
     paid_on: datetime.date
 
 
-class LaybyListItem(OrmModel):
+class LaybyHeader(OrmModel):
     id: uuid.UUID
     layby_number: str
     customer_id: uuid.UUID
@@ -70,6 +70,9 @@ class LaybyListItem(OrmModel):
     subtotal_ex_vat: Decimal
     vat_amount: Decimal
     total_inc_vat: Decimal
+
+
+class LaybyListItem(LaybyHeader):
     amount_paid: Decimal
     balance: Decimal
     notes: Optional[str]
@@ -78,21 +81,7 @@ class LaybyListItem(OrmModel):
     updated_at: datetime.datetime
 
 
-class LaybyResponse(OrmModel):
-    id: uuid.UUID
-    layby_number: str
-    customer_id: uuid.UUID
-    customer_name: str
-    customer_email: Optional[str] = None
-    location_id: uuid.UUID
-    location_name: str
-    invoice_id: Optional[uuid.UUID]
-    due_date: datetime.date
-    hold_stock: bool
-    status: LaybyStatus
-    subtotal_ex_vat: Decimal
-    vat_amount: Decimal
-    total_inc_vat: Decimal
+class LaybyResponse(LaybyHeader):
     # The rate the amounts use (0.15 is 15%), stored with the document (ADR 0003).
     vat_rate: Decimal
     amount_paid: Decimal

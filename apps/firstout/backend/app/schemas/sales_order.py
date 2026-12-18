@@ -59,7 +59,7 @@ class SalesOrderPaymentResponse(OrmModel):
     paid_on: datetime.date
 
 
-class SalesOrderListItem(OrmModel):
+class SalesOrderHeader(OrmModel):
     is_archive: bool = False
     source_amounts_known: bool = True
     source_currency_known: bool = True
@@ -71,6 +71,9 @@ class SalesOrderListItem(OrmModel):
     location_id: Optional[uuid.UUID]
     location_name: Optional[str]
     invoice_id: Optional[uuid.UUID]
+
+
+class SalesOrderListItem(SalesOrderHeader):
     hold_stock: bool
     awaiting_stock: bool
     status: SalesOrderStatus
@@ -85,18 +88,7 @@ class SalesOrderListItem(OrmModel):
     updated_at: datetime.datetime
 
 
-class SalesOrderResponse(OrmModel):
-    is_archive: bool = False
-    source_amounts_known: bool = True
-    source_currency_known: bool = True
-    id: uuid.UUID
-    so_number: str
-    customer_id: uuid.UUID
-    customer_name: str
-    quote_id: Optional[uuid.UUID]
-    location_id: Optional[uuid.UUID]
-    location_name: Optional[str]
-    invoice_id: Optional[uuid.UUID]
+class SalesOrderResponse(SalesOrderHeader):
     # The tax invoice's number once the order is invoiced.
     invoice_number: Optional[str] = None
     # Storefront orders only: the handoff's status (pending, processing, stock_conflict,

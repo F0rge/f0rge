@@ -84,7 +84,7 @@ class QuoteLineResponse(OrmModel):
     suspect_price_warning: Optional[str] = None
 
 
-class QuoteListItem(OrmModel):
+class QuoteHeader(OrmModel):
     id: uuid.UUID
     quote_number: str
     customer_id: uuid.UUID
@@ -93,6 +93,9 @@ class QuoteListItem(OrmModel):
     subtotal_ex_vat: Decimal
     vat_amount: Decimal
     total_inc_vat: Decimal
+
+
+class QuoteListItem(QuoteHeader):
     notes: Optional[str]
     sales_staff_id: Optional[uuid.UUID] = None
     sales_staff_name: Optional[str] = None
@@ -113,15 +116,7 @@ class QuoteListItem(OrmModel):
     updated_at: datetime.datetime
 
 
-class QuoteResponse(OrmModel):
-    id: uuid.UUID
-    quote_number: str
-    customer_id: uuid.UUID
-    customer_name: str
-    status: QuoteStatus
-    subtotal_ex_vat: Decimal
-    vat_amount: Decimal
-    total_inc_vat: Decimal
+class QuoteResponse(QuoteHeader):
     # The rate the amounts use (0.15 is 15%), stored with the document (ADR 0003).
     vat_rate: Decimal
     notes: Optional[str]
