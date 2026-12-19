@@ -245,17 +245,27 @@ pub fn confirm(
     data: ConfirmOrder,
     user: Uuid,
 ) -> Result<SalesOrderResponse> {
-    stage_confirm(tx, id, data, user)?;
-    get(tx, id, Some(user))
+    let paid = stage_confirm(tx, id, data, user)?;
+    after_payment(tx, paid, user)
 }
 
-pub fn stage_confirm(tx: &mut Tx<'_>, id: Uuid, data: ConfirmOrder, user: Uuid) -> Result<()> {
+pub fn stage_confirm(
+    tx: &mut Tx<'_>,
+    id: Uuid,
+    data: ConfirmOrder,
+    user: Uuid,
+) -> Result<OrderAfterPayment> {
     let order = find(tx, id, true)?;
     assert_operational_document(order.is_archive)?;
     if order.status != SalesOrderStatus::Draft {
         return Err(Error::conflict("Sales order is not a draft"));
     }
-    apply_confirmation(tx, order, data, user)
+    let earlier_payments = payment_responses(tx, id)?;
+    let order = apply_confirmation(tx, order, data, user)?;
+    Ok(OrderAfterPayment {
+        order,
+        earlier_payments,
+    })
 }
 
 fn apply_confirmation(
@@ -263,7 +273,7 @@ fn apply_confirmation(
     before: SalesOrder,
     data: ConfirmOrder,
     user: Uuid,
-) -> Result<()> {
+) -> Result<SalesOrder> {
     let mut order = before.clone();
     order.status = SalesOrderStatus::Open;
     order.location_id = data.location_id;
@@ -274,9 +284,9 @@ fn apply_confirmation(
     if let Some(deposit) = data.deposit {
         add_deposit(tx, &mut order, deposit)?;
     }
-    let now = tx.now();
-    db::save(tx, &before, &order, now)?;
-    Ok(())
+    order.updated_at = tx.now();
+    db::save(tx, &before, &order, order.updated_at)?;
+    Ok(order)
 }
 
 /// Holds eligible lines while the caller owns the order transaction. Storefront can exclude
@@ -361,20 +371,48 @@ pub fn add_payment(
     data: DepositPayment,
     user: Uuid,
 ) -> Result<SalesOrderResponse> {
-    stage_add_payment(tx, id, data)?;
-    get(tx, id, Some(user))
+    let paid = stage_add_payment(tx, id, data)?;
+    after_payment(tx, paid, user)
 }
 
-pub fn stage_add_payment(tx: &mut Tx<'_>, id: Uuid, data: DepositPayment) -> Result<()> {
+/// What the reply to a payment shows: the order as this request saved it, with the payments
+/// it read under the order lock. The new payment appears on the next read, as in Python.
+pub struct OrderAfterPayment {
+    order: SalesOrder,
+    earlier_payments: Vec<SalesOrderPaymentResponse>,
+}
+
+/// The reply to a payment or a confirmation. Call it after the checkpoint.
+pub fn after_payment(
+    tx: &mut Tx<'_>,
+    paid: OrderAfterPayment,
+    user: Uuid,
+) -> Result<SalesOrderResponse> {
+    find(tx, paid.order.id, false)?;
+    Ok(SalesOrderResponse {
+        payments: paid.earlier_payments,
+        ..response(tx, paid.order, Some(user))?
+    })
+}
+
+pub fn stage_add_payment(
+    tx: &mut Tx<'_>,
+    id: Uuid,
+    data: DepositPayment,
+) -> Result<OrderAfterPayment> {
     let before = require_open(tx, id)?;
     if before.amount_paid + data.amount > before.total_inc_vat {
         return Err(Error::validation("Payment would exceed sales order total"));
     }
+    let earlier_payments = payment_responses(tx, id)?;
     let mut order = before.clone();
     add_deposit(tx, &mut order, data)?;
-    let now = tx.now();
-    db::save(tx, &before, &order, now)?;
-    Ok(())
+    order.updated_at = tx.now();
+    db::save(tx, &before, &order, order.updated_at)?;
+    Ok(OrderAfterPayment {
+        order,
+        earlier_payments,
+    })
 }
 
 fn add_deposit(tx: &mut Tx<'_>, order: &mut SalesOrder, data: DepositPayment) -> Result<()> {
@@ -406,7 +444,10 @@ fn add_deposit(tx: &mut Tx<'_>, order: &mut SalesOrder, data: DepositPayment) ->
         tx,
         &Posting::new(JournalDocumentType::Payment, id, &memo, &lines).on(date),
     )?;
+    // Adding to 0.00 drops the decimals that Python's sum keeps.
+    let places = order.amount_paid.scale().max(data.amount.scale());
     order.amount_paid += data.amount;
+    order.amount_paid.rescale(places);
     Ok(())
 }
 
@@ -710,15 +751,7 @@ fn response(tx: &mut Tx<'_>, order: SalesOrder, user: Option<Uuid>) -> Result<Sa
             })
         })
         .collect::<Result<_>>()?;
-    let payments = db::payments(tx, &[order.id])?
-        .into_iter()
-        .map(|payment| SalesOrderPaymentResponse {
-            id: payment.id,
-            amount: payment.amount,
-            tender: payment.tender,
-            paid_on: payment.paid_on,
-        })
-        .collect();
+    let payments = payment_responses(tx, order.id)?;
     let flags = source_document_flags(order.is_archive, order.cin7_source_payload.as_ref());
     Ok(SalesOrderResponse {
         is_archive: flags.is_archive,
@@ -750,6 +783,18 @@ fn response(tx: &mut Tx<'_>, order: SalesOrder, user: Option<Uuid>) -> Result<Sa
         created_at: order.created_at,
         updated_at: order.updated_at,
     })
+}
+
+fn payment_responses(tx: &mut Tx<'_>, id: Uuid) -> Result<Vec<SalesOrderPaymentResponse>> {
+    Ok(db::payments(tx, &[id])?
+        .into_iter()
+        .map(|payment| SalesOrderPaymentResponse {
+            id: payment.id,
+            amount: payment.amount,
+            tender: payment.tender,
+            paid_on: payment.paid_on,
+        })
+        .collect())
 }
 
 pub fn invoice(tx: &mut Tx<'_>, id: Uuid, user: Uuid) -> Result<SalesOrderResponse> {

@@ -179,8 +179,24 @@ pub fn add_payment(
     amount: Decimal,
     tender: LaybyTender,
 ) -> Result<LaybyResponse> {
-    stage_add_payment(tx, id, amount, tender)?;
-    get(tx, id)
+    let paid = stage_add_payment(tx, id, amount, tender)?;
+    after_payment(tx, paid)
+}
+
+/// What the reply to a payment shows: the layby as this request saved it, with the payments
+/// it read under the layby lock. The new payment appears on the next read, as in Python.
+pub struct LaybyAfterPayment {
+    layby: Layby,
+    earlier_payments: Vec<LaybyPaymentResponse>,
+}
+
+/// The reply to a payment. Call it after the checkpoint.
+pub fn after_payment(tx: &mut Tx<'_>, paid: LaybyAfterPayment) -> Result<LaybyResponse> {
+    find(tx, paid.layby.id, false)?;
+    Ok(LaybyResponse {
+        payments: paid.earlier_payments,
+        ..response(tx, paid.layby)?
+    })
 }
 
 pub fn stage_add_payment(
@@ -188,7 +204,7 @@ pub fn stage_add_payment(
     id: Uuid,
     amount: Decimal,
     tender: LaybyTender,
-) -> Result<()> {
+) -> Result<LaybyAfterPayment> {
     let before = find(tx, id, true)?;
     if !before.is_active() {
         return Err(Error::conflict("Layby is not active"));
@@ -197,12 +213,16 @@ pub fn stage_add_payment(
     if total > before.total_inc_vat {
         return Err(Error::validation("Payment would exceed layby total"));
     }
+    let earlier_payments = payment_responses(tx, id)?;
     post_deposit(tx, &before, amount, tender)?;
-    let mut next = before.clone();
-    next.record_payment(total);
-    let now = tx.now();
-    db::save(tx, &before, &next, now)?;
-    Ok(())
+    let mut layby = before.clone();
+    layby.record_payment(total);
+    layby.updated_at = tx.now();
+    db::save(tx, &before, &layby, layby.updated_at)?;
+    Ok(LaybyAfterPayment {
+        layby,
+        earlier_payments,
+    })
 }
 
 fn post_deposit(
@@ -519,6 +539,11 @@ fn list_items(tx: &mut Tx<'_>, rows: Vec<Layby>) -> Result<Vec<LaybyListItem>> {
 
 pub fn get(tx: &mut Tx<'_>, id: Uuid) -> Result<LaybyResponse> {
     let layby = find(tx, id, false)?;
+    response(tx, layby)
+}
+
+fn response(tx: &mut Tx<'_>, layby: Layby) -> Result<LaybyResponse> {
+    let id = layby.id;
     let customer = quotes::customer(tx, layby.customer_id)?;
     let team = tx.team_id()?;
     let location = locations::by_id(tx, team, layby.location_id)?.found("Location not found")?;
@@ -538,15 +563,7 @@ pub fn get(tx: &mut Tx<'_>, id: Uuid) -> Result<LaybyResponse> {
             })
         })
         .collect::<Result<_>>()?;
-    let payments = db::payments(tx, &[id])?
-        .into_iter()
-        .map(|payment| LaybyPaymentResponse {
-            id: payment.id,
-            amount: payment.amount,
-            tender: payment.tender,
-            paid_on: payment.paid_on,
-        })
-        .collect();
+    let payments = payment_responses(tx, id)?;
     Ok(LaybyResponse {
         id,
         layby_number: layby.layby_number,
@@ -571,6 +588,18 @@ pub fn get(tx: &mut Tx<'_>, id: Uuid) -> Result<LaybyResponse> {
         created_at: layby.created_at,
         updated_at: layby.updated_at,
     })
+}
+
+fn payment_responses(tx: &mut Tx<'_>, id: Uuid) -> Result<Vec<LaybyPaymentResponse>> {
+    Ok(db::payments(tx, &[id])?
+        .into_iter()
+        .map(|payment| LaybyPaymentResponse {
+            id: payment.id,
+            amount: payment.amount,
+            tender: payment.tender,
+            paid_on: payment.paid_on,
+        })
+        .collect())
 }
 
 pub fn build_pdf(tx: &mut Tx<'_>, id: Uuid) -> Result<(Vec<u8>, String)> {

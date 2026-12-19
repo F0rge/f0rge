@@ -152,9 +152,9 @@ async fn add_layby_payment(staff: Staff, id: Path<Uuid>, body: Json<LaybyPayment
     created(
         staff
             .run(Require::LAYBYS, (id, body), |tx, (id, body)| {
-                laybys::stage_add_payment(tx, id, body.amount, body.tender)?;
+                let paid = laybys::stage_add_payment(tx, id, body.amount, body.tender)?;
                 tx.checkpoint()?;
-                laybys::get(tx, id)
+                laybys::after_payment(tx, paid)
             })
             .await?,
     )

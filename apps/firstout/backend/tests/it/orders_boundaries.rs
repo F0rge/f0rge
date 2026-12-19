@@ -237,6 +237,7 @@ async fn final_layby_payment_post_keeps_the_prior_collection_and_updates_ready_t
     let layby = sale.create_layby(&owner).await;
     let path = format!("/api/v1/laybys/{}", text(&layby["id"]));
     let previous = owner.get(&path).await.expect(200);
+    assert_eq!(layby["payments"], previous["payments"]);
     let deposits = balance(&owner, "2300").await;
     app.fakes().clock.freeze("2026-10-15T10:00:00Z");
     let response = owner
