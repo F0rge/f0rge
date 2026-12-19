@@ -489,6 +489,12 @@ async fn populated_portal_catalogues_and_histories_respect_customer_and_business
         .clone()
         .with_header("Host", "other-portal-business.app.firstout.co.za");
     assert_eq!(wrong_host.get(orders).await.status(), 403);
+    let placed = count(&app, "sales_orders");
+    let own_sku = own.get(catalogue).await.expect(200)[0].clone();
+    assert_eq!(
+        wrong_host.post(orders, body(&own_sku)).await.expect(403),
+        wrong_host.get(orders).await.expect(403),
+    );
     let revoke = format!(
         "/api/v1/customers/{own_customer}/portal-access/{}",
         id(&own_access)
@@ -496,6 +502,11 @@ async fn populated_portal_catalogues_and_histories_respect_customer_and_business
     assert_eq!(owner.delete(&revoke).await.status(), 204);
     assert_eq!(own.get(orders).await.status(), 401);
     assert_eq!(own.get(catalogue).await.status(), 401);
+    assert_eq!(
+        own.post(orders, body(&own_sku)).await.expect(401),
+        own.get(orders).await.expect(401),
+    );
+    assert_eq!(count(&app, "sales_orders"), placed);
     assert_eq!(
         other
             .get(orders)
@@ -506,4 +517,30 @@ async fn populated_portal_catalogues_and_histories_respect_customer_and_business
             .len(),
         1
     );
+}
+
+#[actix_web::test]
+async fn portal_logout_clears_the_retired_cookie_with_the_configured_security() {
+    let app = TestApp::new().await;
+    for secure in [false, true] {
+        let client = app
+            .reconfigured(|config| config.cookie_secure = secure)
+            .await;
+        let response = client.post("/api/v1/portal/logout", Value::Null).await;
+        assert_eq!(response.status(), 204);
+        let cookie = response.header("set-cookie").unwrap().to_owned();
+        assert!(
+            cookie.starts_with(&format!("{RETIRED_COOKIE}=\"\";")),
+            "{cookie}"
+        );
+        let mut attributes: Vec<_> = cookie
+            .split("; ")
+            .skip(1)
+            .filter(|part| !part.starts_with("expires="))
+            .collect();
+        attributes.sort_unstable();
+        let mut expected = vec!["Max-Age=0", "Path=/", "SameSite=lax"];
+        expected.extend(secure.then_some("Secure"));
+        assert_eq!(attributes, expected, "{cookie}");
+    }
 }
