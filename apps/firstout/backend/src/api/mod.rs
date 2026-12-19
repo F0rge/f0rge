@@ -22,18 +22,21 @@ use input::REQUEST_MODEL;
 // Routes. One line per module, sorted.
 pub mod accounts;
 pub mod auth;
+pub mod bills;
 pub mod books_events;
 pub mod books_periods;
 pub mod catalogue_lists;
 pub mod category_accounts;
 pub mod clerk_webhooks;
 pub mod cost_audit;
+pub mod credit_notes;
 pub mod customers;
 pub mod health;
 pub mod inventory;
 pub mod journal_import;
 pub mod journals;
 pub mod locations;
+pub mod payments;
 pub mod price_lists;
 pub mod roles;
 pub mod sales_staff;
@@ -42,6 +45,7 @@ pub mod skus;
 pub mod stock_adjustments;
 pub mod stocktakes;
 pub mod suppliers;
+pub mod tax_invoices;
 pub mod tenant_signup;
 pub mod users;
 
@@ -51,18 +55,21 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
     // One line per module, sorted.
     cfg.configure(accounts::configure)
         .configure(auth::configure)
+        .configure(bills::configure)
         .configure(books_events::configure)
         .configure(books_periods::configure)
         .configure(catalogue_lists::configure)
         .configure(category_accounts::configure)
         .configure(clerk_webhooks::configure)
         .configure(cost_audit::configure)
+        .configure(credit_notes::configure)
         .configure(customers::configure)
         .configure(health::configure)
         .configure(inventory::configure)
         .configure(journal_import::configure)
         .configure(journals::configure)
         .configure(locations::configure)
+        .configure(payments::configure)
         .configure(price_lists::configure)
         .configure(roles::configure)
         .configure(sales_staff::configure)
@@ -71,6 +78,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(stock_adjustments::configure)
         .configure(stocktakes::configure)
         .configure(suppliers::configure)
+        .configure(tax_invoices::configure)
         .configure(tenant_signup::configure)
         .configure(users::configure);
 }
