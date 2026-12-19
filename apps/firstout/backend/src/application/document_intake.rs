@@ -164,7 +164,7 @@ fn model(tx: &Tx<'_>, parts: Vec<Value>, hint: bool) -> Result<(Value, ModelUsag
             .filter_map(|part| part["text"].as_str())
             .collect(),
         Value::String(text) => text.clone(),
-        value => value.to_string(),
+        _ => return Err(Error::validation(UNREADABLE)),
     };
     let text = content.trim();
     let text = if text.starts_with("```") {
