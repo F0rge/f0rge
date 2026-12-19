@@ -407,7 +407,8 @@ async fn heic_photos_are_stored_upright_as_jpegs() {
     const BLUE: bool = false;
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let files: [(&str, &[u8], (u16, u16), [bool; 2]); 5] = [
+    type Photo = (&'static str, &'static [u8], (u16, u16), [bool; 2]);
+    let files: [Photo; 5] = [
         (
             "plain",
             include_bytes!("fixtures/heic/plain.heic"),
