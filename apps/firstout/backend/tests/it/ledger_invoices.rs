@@ -10,32 +10,8 @@ use crate::support::{
         ledger::{account_balances, id_of},
         skus::{set_retail_price, sku},
     },
+    pdf,
 };
-
-/// The text of each page as pypdf's `extract_text` gives it: one line per drawn string.
-// harness: proposed `support::pdf::pages(&[u8]) -> Vec<String>`. Every PDF test of lane
-// t-books reads through here; see "Harness needs" in its notes.
-pub fn pdf_pages(pdf: &[u8]) -> Vec<String> {
-    panic!(
-        "the harness cannot read PDFs yet: call support::pdf::pages here ({} bytes)",
-        pdf.len()
-    )
-}
-
-/// Python's `_pdf_text`: the pages joined by a line break.
-pub fn pdf_text(pdf: &[u8]) -> String {
-    pdf_pages(pdf).join("\n")
-}
-
-/// Python's `tests/pdf_fixture.py::assert_pdf_openable`.
-#[track_caller]
-pub fn assert_pdf_openable(pdf: &[u8]) {
-    let marker = b"startxref";
-    assert!(
-        pdf.starts_with(b"%PDF") && pdf.windows(marker.len()).any(|part| part == marker),
-        "PDF missing %PDF header or startxref"
-    );
-}
 
 #[actix_web::test]
 async fn test_create_invoice_posts_journal_and_pdf() {
@@ -59,8 +35,8 @@ async fn test_create_invoice_posts_journal_and_pdf() {
         .await;
     assert_eq!(pdf.status(), 200);
     assert_eq!(pdf.header("content-type"), Some("application/pdf"));
-    assert_pdf_openable(pdf.bytes());
-    let text = pdf_text(pdf.bytes());
+    pdf::assert_openable(pdf.bytes());
+    let text = pdf::text(pdf.bytes());
     for wanted in ["INV-0001", "150.00", "1150.00", "Tax invoice"] {
         assert!(text.contains(wanted), "{wanted} not in {text}");
     }
@@ -102,6 +78,6 @@ async fn test_invoice_pdf_generated_carton_text() {
         .get(&format!("/api/v1/invoices/{invoice_id}/pdf"))
         .await;
     assert_eq!(pdf.status(), 200);
-    let text = pdf_text(pdf.bytes());
+    let text = pdf::text(pdf.bytes());
     assert!(text.contains("Ships in 6 cartons"), "{text}");
 }

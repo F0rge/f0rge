@@ -4,14 +4,30 @@
 //! through HTTP, so the data passes the same rules as real data. Where the route belongs to
 //! a later lane, a function writes the rows with `app.sql` instead and says so.
 
+pub mod accounts;
+pub mod bills;
+pub mod books;
+pub mod catalogue;
 pub mod clerk;
+pub mod concurrency;
 pub mod customers;
 pub mod invoices;
+pub mod kits;
+pub mod laybys;
 pub mod ledger;
 pub mod locations;
+pub mod orders;
+pub mod parties;
+pub mod portal;
+pub mod price_lists;
 pub mod purchasing;
+pub mod record_workspace;
 pub mod roles;
+pub mod rows;
 pub mod skus;
 pub mod stock;
+pub mod storefront;
+pub mod till;
 pub mod transfers;
+pub mod values;
 pub mod vat201;

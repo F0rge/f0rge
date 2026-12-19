@@ -141,7 +141,13 @@ impl Storage for LocalStorage {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(Error::internal)?;
         }
-        fs::write(path, data).map_err(Error::internal)
+        // Readers see the previous file or the whole new one, also after a crash.
+        let unfinished = path.with_extension(format!("{}.part", Uuid::new_v4()));
+        let written = fs::write(&unfinished, data).and_then(|()| fs::rename(&unfinished, &path));
+        if written.is_err() {
+            let _ = fs::remove_file(&unfinished);
+        }
+        written.map_err(Error::internal)
     }
 
     fn delete(&self, tenant: Uuid, reference: &str) -> Result<()> {

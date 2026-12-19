@@ -9,7 +9,8 @@ use crate::support::{
     factories::{
         customers::create_customer,
         invoices::invoice_body,
-        ledger::{dec, id_of, list, money, post_empty},
+        ledger::{id_of, list, post_empty},
+        values::{dec, decimal},
     },
     row,
 };
@@ -60,7 +61,7 @@ async fn test_system_account_cannot_be_archived_even_at_zero() {
     let owner = app.owner().await;
     let sales = account_by_code(&owner, "4000").await;
     assert_eq!(sales["is_system"], json!(true));
-    assert_eq!(money(&sales["balance_zar"]), dec("0"));
+    assert_eq!(decimal(&sales["balance_zar"]), dec("0"));
     let refused = set_archived(&owner, &sales, true).await;
     assert_eq!(refused.status(), 409);
     assert_eq!(refused.detail(), "System posting accounts are protected");
@@ -84,7 +85,7 @@ async fn test_nonzero_debit_and_credit_block_archive() {
 
     for (code, balance) in [("9901", "75.00"), ("9902", "-75.00")] {
         let account = account_by_code(&owner, code).await;
-        assert_eq!(money(&account["balance_zar"]), dec(balance));
+        assert_eq!(decimal(&account["balance_zar"]), dec(balance));
         assert_eq!(account["is_archived"], json!(false));
     }
 }
@@ -163,12 +164,12 @@ async fn test_historical_reports_include_accounts_archived_after_they_net_to_zer
             .expect(200);
         let seventy_five = dec("75.00");
         let line = row(&body[section], "code", code);
-        assert_eq!(money(&line[amount_key]), seventy_five, "{report}");
+        assert_eq!(decimal(&line[amount_key]), seventy_five, "{report}");
         if report == "trial-balance" {
             let income = row(&body["lines"], "code", "9902");
-            assert_eq!(money(&income["credit_zar"]), seventy_five);
-            assert_eq!(money(&body["total_debit_zar"]), seventy_five);
-            assert_eq!(money(&body["total_credit_zar"]), seventy_five);
+            assert_eq!(decimal(&income["credit_zar"]), seventy_five);
+            assert_eq!(decimal(&body["total_debit_zar"]), seventy_five);
+            assert_eq!(decimal(&body["total_credit_zar"]), seventy_five);
             let current = owner
                 .get("/api/v1/reports/trial-balance?as_of=2026-10-31")
                 .await
@@ -178,13 +179,13 @@ async fn test_historical_reports_include_accounts_archived_after_they_net_to_zer
                 .map(|line| line["code"].as_str().unwrap())
                 .collect();
             assert_eq!(codes, BTreeSet::from(["9901", "9902"]));
-            assert_eq!(money(&current["total_debit_zar"]), dec("0"));
-            assert_eq!(money(&current["total_credit_zar"]), dec("0"));
+            assert_eq!(decimal(&current["total_debit_zar"]), dec("0"));
+            assert_eq!(decimal(&current["total_credit_zar"]), dec("0"));
         }
         if report == "balance-sheet" {
-            assert_eq!(money(&body["total_assets_zar"]), seventy_five);
-            assert_eq!(money(&body["equity_zar"]), seventy_five);
-            assert_eq!(money(&body["total_liabilities_zar"]), dec("0"));
+            assert_eq!(decimal(&body["total_assets_zar"]), seventy_five);
+            assert_eq!(decimal(&body["equity_zar"]), seventy_five);
+            assert_eq!(decimal(&body["total_liabilities_zar"]), dec("0"));
         }
     }
 }
@@ -255,8 +256,8 @@ async fn test_cash_summary_retains_activity_on_archived_bank_account() {
     ] {
         let cash = owner.get(&path).await.expect(200);
         let archived = row(&cash["accounts"], "code", "9901");
-        assert_eq!(money(&archived["cash_in_zar"]), dec("75.00"), "{path}");
-        assert_eq!(money(&archived["cash_out_zar"]), dec("75.00"), "{path}");
+        assert_eq!(decimal(&archived["cash_in_zar"]), dec("75.00"), "{path}");
+        assert_eq!(decimal(&archived["cash_out_zar"]), dec("75.00"), "{path}");
     }
 }
 

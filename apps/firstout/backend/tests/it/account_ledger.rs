@@ -11,8 +11,9 @@ use crate::support::{
     factories::{
         customers::create_customer,
         invoices::create_invoice,
-        ledger::{account_ids, dec, foreign_account, id_of, list, money, post_empty},
+        ledger::{account_ids, foreign_account, id_of, list, post_empty},
         roles::create_role,
+        values::{dec, decimal},
     },
 };
 
@@ -74,7 +75,7 @@ fn balance(app: &TestApp, account_id: &str, from: &str, as_of: &str) -> Decimal 
            AND e.entry_date >= $2::date AND e.entry_date <= $3::date",
         &[account_id, from, as_of],
     );
-    money(&net)
+    decimal(&net)
 }
 
 #[actix_web::test]
@@ -133,16 +134,19 @@ async fn test_account_ledger_running_balance_is_right_for_every_row() {
     let memos: Vec<&Value> = rows.iter().map(|row| &row["memo"]).collect();
     let void_memo = format!("Void of {}", rent["journal_number"].as_str().unwrap());
     assert_eq!(memos, ["Cash sale", "Rent", &void_memo, "Wages"]);
-    assert_eq!(money(&page["opening_zar"]), dec("1000"));
-    let balances: Vec<Decimal> = rows.iter().map(|row| money(&row["balance_zar"])).collect();
+    assert_eq!(decimal(&page["opening_zar"]), dec("1000"));
+    let balances: Vec<Decimal> = rows
+        .iter()
+        .map(|row| decimal(&row["balance_zar"]))
+        .collect();
     assert_eq!(balances, [1200, 1150, 1200, 1170].map(Decimal::from));
     // Each row's balance is the opening plus every posting up to and including it.
-    let mut running = money(&page["opening_zar"]);
+    let mut running = decimal(&page["opening_zar"]);
     for row in rows {
-        running += money(&row["debit_zar"]) - money(&row["credit_zar"]);
-        assert_eq!(money(&row["balance_zar"]), running);
+        running += decimal(&row["debit_zar"]) - decimal(&row["credit_zar"]);
+        assert_eq!(decimal(&row["balance_zar"]), running);
     }
-    assert_eq!(running, money(&page["closing_zar"]));
+    assert_eq!(running, decimal(&page["closing_zar"]));
     assert_eq!(running, dec("1170"));
     assert_eq!(rows[1]["status"], "voided");
     assert_eq!(rows[2]["status"], "posted");
@@ -151,13 +155,13 @@ async fn test_account_ledger_running_balance_is_right_for_every_row() {
 
     let closing = balance(&app, &ids["1100"], "-infinity", "2026-09-30");
     let movement = balance(&app, &ids["1100"], "2026-09-01", "2026-09-30");
-    assert_eq!(money(&page["closing_zar"]), closing);
+    assert_eq!(decimal(&page["closing_zar"]), closing);
     assert_eq!(
-        money(&page["closing_zar"]) - money(&page["opening_zar"]),
+        decimal(&page["closing_zar"]) - decimal(&page["opening_zar"]),
         movement
     );
     assert_eq!(
-        money(&page["debit_zar"]) - money(&page["credit_zar"]),
+        decimal(&page["debit_zar"]) - decimal(&page["credit_zar"]),
         movement
     );
 
@@ -247,6 +251,6 @@ async fn test_account_ledger_follows_cost_access_and_tenancy() {
         .map(|row| &row["memo"])
         .collect();
     assert_eq!(memos, ["Rent"]);
-    assert_eq!(money(&bank["closing_zar"]), dec("-10"));
+    assert_eq!(decimal(&bank["closing_zar"]), dec("-10"));
     assert_eq!(ledger(&clerk, &ids["1300"]).await.status(), 404);
 }

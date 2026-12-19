@@ -45,9 +45,11 @@ pub struct TestApp {
     team_id: Uuid,
 }
 
-/// Python's `clerk_test_verification` fixture: enforced tenancy and the synthetic issuer.
+/// Python's `conftest.py`: the secret it sets for every test, and the `clerk_test_verification`
+/// fixture, enforced tenancy and the synthetic issuer.
 fn test_config() -> Config {
     Config {
+        jwt_secret: "test-jwt-secret-for-tests-only-32b".into(),
         tenant_isolation_mode: TenantIsolation::Enforced,
         frontend_proxy_secret: "synthetic-proxy-secret".into(),
         clerk_enabled: true,

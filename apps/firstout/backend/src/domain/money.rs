@@ -1,0 +1,74 @@
+//! Rounding and printing of amounts.
+
+use rust_decimal::{Decimal, RoundingStrategy};
+
+pub const HALF_UP: RoundingStrategy = RoundingStrategy::MidpointAwayFromZero;
+/// Python's default, `ROUND_HALF_EVEN`.
+pub const HALF_EVEN: RoundingStrategy = RoundingStrategy::MidpointNearestEven;
+/// Towards zero, Python's `ROUND_DOWN`.
+pub const DOWN: RoundingStrategy = RoundingStrategy::ToZero;
+
+/// Python's `value.quantize(Decimal("0.01"), rounding=...)`: exactly `places` decimals, so
+/// `5` becomes `5.00`. Each call site keeps the rounding its Python has.
+pub fn quantize(value: Decimal, places: u32, rounding: RoundingStrategy) -> Decimal {
+    let mut rounded = value.round_dp_with_strategy(places, rounding);
+    rounded.rescale(places);
+    rounded
+}
+
+/// Two decimals, half up.
+pub fn cents(value: Decimal) -> Decimal {
+    quantize(value, 2, HALF_UP)
+}
+
+/// `R 1 234.50` for rand, `USD 1,234.50` for the rest.
+pub fn format_money(amount: Decimal, currency: &str) -> String {
+    let currency = currency.to_uppercase();
+    let (symbol, separator) = if currency == "ZAR" {
+        ("R", ' ')
+    } else {
+        (currency.as_str(), ',')
+    };
+    let text = cents(amount).to_string();
+    let (whole, fraction) = text.split_once('.').unwrap_or((&text, "00"));
+    let (sign, digits) = whole
+        .strip_prefix('-')
+        .map_or(("", whole), |digits| ("-", digits));
+    let mut grouped = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(separator);
+        }
+        grouped.push(digit);
+    }
+    format!("{symbol} {sign}{grouped}.{fraction}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(value: &str, places: u32, rounding: RoundingStrategy) -> String {
+        quantize(value.parse().unwrap(), places, rounding).to_string()
+    }
+
+    /// Expected values from Python's `decimal`.
+    #[test]
+    fn quantize_matches_python() {
+        assert_eq!(text("5", 2, HALF_UP), "5.00");
+        assert_eq!(text("2.005", 2, HALF_UP), "2.01");
+        assert_eq!(text("-2.005", 2, HALF_UP), "-2.01");
+        assert_eq!(text("2.005", 2, HALF_EVEN), "2.00");
+        assert_eq!(text("2.015", 2, HALF_EVEN), "2.02");
+        assert_eq!(text("2.0099", 2, DOWN), "2.00");
+    }
+
+    #[test]
+    fn money_prints_with_groups() {
+        let money = |value: &str, currency| format_money(value.parse().unwrap(), currency);
+        assert_eq!(money("1234567.5", "zar"), "R 1 234 567.50");
+        assert_eq!(money("1234.5", "usd"), "USD 1,234.50");
+        assert_eq!(money("-100", "ZAR"), "R -100.00");
+        assert_eq!(money("0.005", "ZAR"), "R 0.01");
+    }
+}

@@ -5,19 +5,18 @@ use std::collections::BTreeMap;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
-use super::{
-    ledger_invoices::pdf_pages,
-    vat201_late::{MAR, MAY, PERIODS, change, draft, pending},
-};
+use super::vat201_late::{MAR, MAY, PERIODS, change, draft, pending};
 use crate::support::{
     Client, Response, TestApp,
     factories::{
         customers::create_customer,
         invoices::create_invoice,
-        ledger::{account_ids, dec, id_of, list, money, post_empty, signed_journal},
+        ledger::{account_ids, id_of, list, post_empty, signed_journal},
         roles::create_role,
+        values::{dec, decimal},
         vat201::{create_vat_period, foreign_vat_period},
     },
+    pdf,
 };
 
 const JUL: (&str, &str) = ("2026-07-01", "2026-08-31");
@@ -29,24 +28,24 @@ fn check(draft: &Value, amount: &str, timing: &str) {
     let control = &draft["control"];
     let fields: BTreeMap<&str, Decimal> = list(&draft["fields"])
         .iter()
-        .map(|field| (field["number"].as_str().unwrap(), money(&field["amount"])))
+        .map(|field| (field["number"].as_str().unwrap(), decimal(&field["amount"])))
         .collect();
-    assert_eq!(money(&draft["input_tax"]), amount);
+    assert_eq!(decimal(&draft["input_tax"]), amount);
     assert_eq!(fields["15"], amount);
     assert_eq!(fields["19"], amount);
     let payable = fields["20"];
-    assert_eq!(payable, money(&draft["net_vat_payable"]));
-    assert_eq!(payable, money(&draft["output_tax"]) - amount);
-    assert_eq!(money(&control["sales_difference"]), dec("0"));
-    assert_eq!(money(&control["timing"]), timing);
+    assert_eq!(payable, decimal(&draft["net_vat_payable"]));
+    assert_eq!(payable, decimal(&draft["output_tax"]) - amount);
+    assert_eq!(decimal(&control["sales_difference"]), dec("0"));
+    assert_eq!(decimal(&control["timing"]), timing);
     assert_eq!(
-        money(&control["difference"]),
-        money(&control["closing"]) - payable
+        decimal(&control["difference"]),
+        decimal(&control["closing"]) - payable
     );
     assert_eq!(
-        money(&control["closing"]),
-        money(&control["opening"]) + payable - money(&control["settlements"])
-            + money(&control["other_total"])
+        decimal(&control["closing"]),
+        decimal(&control["opening"]) + payable - decimal(&control["settlements"])
+            + decimal(&control["other_total"])
             + timing
     );
     assert!(control.get("purchase_ids").is_none());
@@ -108,11 +107,11 @@ async fn test_void_after_lock_takes_back_claimed_vat() {
         };
         let a = period(&client, MAR).await;
         let frozen = change(&client, &a, "lock").await;
-        assert_eq!(money(&frozen["input_tax"]), dec("150"));
+        assert_eq!(decimal(&frozen["input_tax"]), dec("150"));
         act(&client, kind, &bought, "void").await;
         assert_eq!(draft(&client, &a).await, frozen);
         let b = period(&client, MAY).await;
-        assert_eq!(money(&b["draft"]["input_tax"]), dec("-150"));
+        assert_eq!(decimal(&b["draft"]["input_tax"]), dec("-150"));
         check(&b["draft"], "-150", "-150");
         let items = &b["draft"]["control"]["late_purchases"];
         assert_eq!(list(items).len(), 1, "{kind}");
@@ -121,7 +120,7 @@ async fn test_void_after_lock_takes_back_claimed_vat() {
         assert_eq!(item["source_id"], a["id"]);
         assert_eq!(item["target_id"], b["id"]);
         assert_eq!(item["date"], "2026-03-15");
-        assert_eq!(money(&item["amount"]), dec("-150"));
+        assert_eq!(decimal(&item["amount"]), dec("-150"));
         assert!(item["memo"].as_str().unwrap().starts_with("Void of "));
         client
             .get(&format!("/api/v1/journals/{}", id_of(item)))
@@ -151,11 +150,11 @@ async fn test_late_journal_adds_input() {
     let client = app.owner().await;
     let a = period(&client, MAR).await;
     let frozen = change(&client, &a, "lock").await;
-    assert_eq!(money(&frozen["input_tax"]), dec("0"));
+    assert_eq!(decimal(&frozen["input_tax"]), dec("0"));
     let entry = purchase(&client).await;
     assert_eq!(draft(&client, &a).await, frozen);
     let b = period(&client, MAY).await;
-    assert_eq!(money(&b["draft"]["input_tax"]), dec("150"));
+    assert_eq!(decimal(&b["draft"]["input_tax"]), dec("150"));
     check(&b["draft"], "150", "150");
     let late = &b["draft"]["control"]["late_purchases"][0];
     assert_eq!(id_of(late), id_of(&entry));
@@ -245,7 +244,7 @@ async fn test_vt1_lock_identifies_claims_and_legacy_lock_uses_posting_events() {
         check(&result, "0", "0");
         let late: BTreeMap<String, Decimal> = list(&result["control"]["late_purchases"])
             .iter()
-            .map(|item| (id_of(item).to_owned(), money(&item["amount"])))
+            .map(|item| (id_of(item).to_owned(), decimal(&item["amount"])))
             .collect();
         assert_eq!(late, expected, "without control: {without_control}");
     }
@@ -287,7 +286,7 @@ async fn test_late_sales_and_purchases_reconcile_together_and_export() {
     );
     let pdf = client.get(&format!("{url}/pdf")).await;
     assert_eq!(pdf.status(), 200);
-    assert!(pdf_pages(pdf.bytes()).concat().contains(number));
+    assert!(pdf::pages(pdf.bytes()).concat().contains(number));
 }
 
 #[actix_web::test]
@@ -316,7 +315,7 @@ async fn test_inventory_entry_hidden_in_notice_live_exports_and_lock() {
         assert!(csv.contains("150.00") && !csv.contains(number), "{csv}");
         let pdf = clerk.get(&format!("{path}/pdf{query}")).await;
         assert_eq!(pdf.status(), 200);
-        assert!(!pdf_pages(pdf.bytes()).concat().contains(number));
+        assert!(!pdf::pages(pdf.bytes()).concat().contains(number));
     };
 
     let check_hidden = |response: Response| {
@@ -354,7 +353,7 @@ async fn test_late_bill_and_its_void_both_listed_once() {
     check(&result, "0", "0");
     let amounts: Vec<Decimal> = list(&result["control"]["late_purchases"])
         .iter()
-        .map(|item| money(&item["amount"]))
+        .map(|item| decimal(&item["amount"]))
         .collect();
     assert_eq!(amounts, [dec("150"), dec("-150")]);
     assert_eq!(pending(&client).await, json!([]));

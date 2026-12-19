@@ -18,7 +18,10 @@ diesel_migrations = "~2.3"
 firstout-schema = { path = "schema" }
 futures-util = { version = "0.3", default-features = false }
 hmac = "0.12"
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 jsonwebtoken = { version = "10.4.0", features = ["rust_crypto"] }
+lopdf = { version = "0.47", default-features = false }
+printpdf = { version = "0.13.4", default-features = false, features = ["jpeg", "png"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 rust_decimal = { version = "1", features = ["db-diesel2-postgres"] }
 serde = { version = "1", features = ["derive"] }
@@ -26,6 +29,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 subtle = "2"
 thiserror = "2"
+tokio = { version = "1", features = ["sync"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 utoipa = { version = "6", features = ["actix_extras", "chrono", "decimal", "preserve_order", "uuid"] }
@@ -42,6 +46,11 @@ incremental = false
 [profile.dev.package.bcrypt]
 opt-level = 3
 [profile.dev.package.blowfish]
+opt-level = 3
+# So does resizing a photo.
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
 opt-level = 3
 
 [profile.release]
