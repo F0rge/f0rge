@@ -56,6 +56,7 @@ mod list_pagination;
 mod locations;
 mod mcp_actor;
 mod migration_002;
+mod parties;
 mod party_archive;
 mod password_reset;
 mod permissions;

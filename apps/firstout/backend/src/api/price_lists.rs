@@ -236,3 +236,27 @@ async fn delete_price_list_item(staff: Staff, ids: Path<(Uuid, Uuid)>) -> Reply 
         .await?;
     ok(PriceListResponse::from(list))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_price_list_says_whether_cin7_generated_it() {
+        for (name, generated) in [
+            ("Cin7 Retail", true),
+            ("Cin7 Tier 10", true),
+            (" Cin7 Tier 4 ", true),
+            ("Cin7 Tier 0", false),
+            ("Decorator", false),
+        ] {
+            let option = PriceListOption::from(PriceListSummary {
+                id: Uuid::nil(),
+                name: name.into(),
+                till_require_listed_price: false,
+            });
+            let shown = serde_json::json!(option);
+            assert_eq!(shown["is_cin7_generated"], generated, "{name}");
+        }
+    }
+}
