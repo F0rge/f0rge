@@ -250,7 +250,7 @@ impl<'a> Layout<'a> {
             Some(DocumentStatus::Paid) => ("PAID", Colour::hex(0x19_80_38)),
             Some(DocumentStatus::OnStatement) => ("ON STATEMENT", Colour::hex(0x0F_62_FE)),
             Some(DocumentStatus::Void) => ("VOID", Colour::hex(0xDA_1E_28)),
-            // Python has no colour for this stamp and fails (document_pdf.py:209, KeyError).
+            // Python has no colour for this stamp and fails (document_pdf.py:186, KeyError).
             Some(DocumentStatus::Credited) => {
                 return Err(Error::internal("the Credited stamp has no colour"));
             }
