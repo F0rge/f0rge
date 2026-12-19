@@ -415,12 +415,13 @@ async fn test_pending_line_ids_are_resolved_before_flushing_the_batch() {
         json!({"notes": "Must roll back", "lines": lines})
     };
     let path = order_path(&order);
+    let before = owner.get(&path).await.expect(200);
     let response = owner.patch(&path, changes(false)).await;
     assert_eq!(response.status(), 404, "{}", response.text());
     assert_eq!(response.detail(), "Purchase order line not found");
     let response = owner.patch(&path, changes(true)).await;
     assert_eq!(response.status(), 500, "{}", response.text());
     let stored = owner.get(&path).await.expect(200);
-    assert_eq!(stored["lines"], order["lines"]);
-    assert_eq!(stored["notes"], order["notes"]);
+    assert_eq!(stored["lines"], before["lines"]);
+    assert_eq!(stored["notes"], before["notes"]);
 }

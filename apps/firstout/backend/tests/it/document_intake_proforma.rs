@@ -1049,11 +1049,7 @@ async fn test_pdf_text_and_file_parts_match_the_reference_for_varied_pages() {
             wanted.push(("text".into(), json!({"type":"text", "text":expected})));
         }
         if raw {
-            let filename = if name.is_empty() {
-                "document.pdf"
-            } else {
-                name
-            };
+            let filename = if name.is_empty() { "proforma" } else { name };
             let encoded = format!("data:application/pdf;base64,{}", STANDARD.encode(data));
             wanted.push((
                 "file".into(),
