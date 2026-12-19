@@ -147,15 +147,20 @@ impl Flow {
         }
     }
 
-    /// Cuts it so that the first part is no higher than `height`. Gives it back when it cannot
-    /// be cut there.
-    fn split(self, available: f64, height: f64) -> Result<(Self, Self), Self> {
+    /// Cuts it so that the first part is no higher than `height`.
+    fn split(self, available: f64, height: f64) -> Split {
         match self {
             Self::Paragraph(paragraph) => paragraph.split(available, height),
             Self::Table(table) => table.split(height),
-            other => Err(other),
+            other => Split::Uncut(other),
         }
     }
+}
+
+enum Split {
+    Cut(Flow, Flow),
+    /// It cannot be cut there.
+    Uncut(Flow),
 }
 
 // Paragraphs.
@@ -413,12 +418,12 @@ impl Paragraph {
         }
     }
 
-    fn split(self, available: f64, height: f64) -> Result<(Flow, Flow), Flow> {
+    fn split(self, available: f64, height: f64) -> Split {
         let fitting = (height / self.style.leading) as usize;
         let lines = self.lines(available);
         // A single line never stays behind.
         if fitting <= 1 || lines.len() <= fitting {
-            return Err(Flow::Paragraph(self));
+            return Split::Uncut(Flow::Paragraph(self));
         }
         let mut kept = lines;
         let rest = kept.split_off(fitting);
@@ -443,7 +448,7 @@ impl Paragraph {
             })
         };
         let gap = if gap { vec![Word::NewLine] } else { Vec::new() };
-        Ok((part(Vec::new(), kept), part(gap, rest)))
+        Split::Cut(part(Vec::new(), kept), part(gap, rest))
     }
 }
 
@@ -625,7 +630,7 @@ impl Table {
     }
 
     /// Splits between two rows. When not one row fits below the header, inside a row.
-    fn split(mut self, height: f64) -> Result<(Flow, Flow), Flow> {
+    fn split(mut self, height: f64) -> Split {
         let header = usize::from(self.has_header);
         let (mut used, mut fitting) = (0.0, 0);
         for row in self.heights() {
@@ -636,16 +641,16 @@ impl Table {
             fitting += 1;
         }
         if fitting == self.rows.len() || fitting < header {
-            return Err(Flow::Table(self));
+            return Split::Uncut(Flow::Table(self));
         }
         if fitting <= header {
             if !self.split_in_row || !self.halve_row(fitting, height - used) {
-                return Err(Flow::Table(self));
+                return Split::Uncut(Flow::Table(self));
             }
             fitting += 1;
         }
         let (first, rest) = self.cut_before(fitting);
-        Ok((Flow::Table(first), Flow::Table(rest)))
+        Split::Cut(Flow::Table(first), Flow::Table(rest))
     }
 
     /// Makes two rows of one, the first no higher than `height`. Contents that hang only.
@@ -729,12 +734,12 @@ fn halves(cell: &Cell, room: f64, available: f64) -> Option<(Cell, Cell)> {
             above.push(flow.clone());
         } else {
             match flow.clone().split(available, room - top) {
-                Ok((first, rest)) => {
+                Split::Cut(first, rest) => {
                     above.push(first);
                     below.push(rest);
                 }
-                Err(_) if above.is_empty() => return None,
-                Err(whole) => below.push(whole),
+                Split::Uncut(_) if above.is_empty() => return None,
+                Split::Uncut(whole) => below.push(whole),
             }
         }
     }
@@ -872,12 +877,12 @@ impl Place {
             return Put::All;
         }
         match flow.split(self.frame.width, room) {
-            Ok((first, rest)) => {
+            Split::Cut(first, rest) => {
                 let (_, high) = first.measure(self.frame.width);
                 self.draw(canvas, &first, high.min(room));
                 Put::Part(rest)
             }
-            Err(flow) => Put::Nothing(flow),
+            Split::Uncut(flow) => Put::Nothing(flow),
         }
     }
 
