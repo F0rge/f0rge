@@ -1,9 +1,10 @@
 //! Python's `prepare` and `execute` from `test_record_workspace.py`.
 
-use serde_json::{Value, json};
-use uuid::Uuid;
-
 use crate::support::Client;
+use crate::support::TestApp;
+use serde_json::Value;
+use serde_json::json;
+use uuid::Uuid;
 
 const PREFIX: &str = "/api/v1/record-workspaces";
 
@@ -21,6 +22,14 @@ pub async fn execute(client: &Client, resource: &str, prepared: &Value) -> Value
     });
     client
         .post(&format!("{PREFIX}/{resource}/execute"), body)
+        .await
+        .expect(200)
+}
+
+/// Python's `query`: the rows of a workspace.
+pub async fn query(client: &Client, resource: &str, body: Value) -> Value {
+    client
+        .post(&format!("{PREFIX}/{resource}/query"), body)
         .await
         .expect(200)
 }
