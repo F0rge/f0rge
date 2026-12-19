@@ -270,7 +270,7 @@ tests/test_held_sales.py,test_resume_and_current_basket_are_atomic_and_actor_ide
 tests/test_held_sales.py,test_delete_exact_batch_fails_closed_when_list_changes,tests/it/held_sales.rs,ported,
 tests/test_held_sales.py,test_resume_preserves_hold_when_sku_is_archived_after_save,tests/it/held_sales.rs,ported,
 tests/test_held_sales.py,test_exact_unconsumed_archived_kit_commitment_can_be_held_and_resumed,tests/it/held_sales.rs,ported,
-tests/test_held_sales_migration.py,test_migrated_held_sales_respect_rls_and_serialize_concurrent_consumption,tests/it/held_sales_migration.rs,,
+tests/test_held_sales_migration.py,test_migrated_held_sales_respect_rls_and_serialize_concurrent_consumption,tests/it/held_sales_migration.rs,ported,
 tests/test_home_kpis.py,test_draft_return_increments_open_returns_count,tests/it/home_kpis.rs,ported,
 tests/test_home_kpis.py,test_low_stock_attention_order_links_to_reorder,tests/it/home_kpis.rs,ported,
 tests/test_home_performance.py,test_empty_days_and_invalid_filters,tests/it/home_performance.rs,ported,
@@ -527,11 +527,11 @@ tests/test_picks.py,test_does_not_patch_invoice_description,tests/it/picks.rs,,
 tests/test_picks.py,test_non_kit_sales_order_pick_confirms,tests/it/picks.rs,,
 tests/test_picks.py,test_kit_sales_order_pick_explodes,tests/it/picks.rs,,
 tests/test_picks.py,test_pick_list_reads_stock_once_and_matches_each_pick,tests/it/picks.rs,,
-tests/test_playground_bi_catalog.py,test_bi_catalog_scale_and_uniqueness,tests/it/playground_bi_catalog.rs,,
-tests/test_playground_bi_catalog.py,test_bi_catalog_photos_exist_or_fallback_dir,tests/it/playground_bi_catalog.rs,,
-tests/test_playground_bi_catalog.py,test_bi_pricing_markup_and_outliers,tests/it/playground_bi_catalog.rs,,
-tests/test_playground_bi_catalog.py,test_bi_po_waves_respect_lead_and_qty,tests/it/playground_bi_catalog.rs,,
-tests/test_playground_seed.py,test_playground_seed_creates_demo_path_and_is_idempotent,tests/it/playground_seed.rs,,
+tests/test_playground_bi_catalog.py,test_bi_catalog_scale_and_uniqueness,src/domain/playground.rs,unit_pending,"i-playground: app.services.playground_bi_catalog BI_SKUS, BI_SUPPLIERS, BI_CUSTOMERS, sku_barcode, qty_for_role, po_waves, lead_days_for"
+tests/test_playground_bi_catalog.py,test_bi_catalog_photos_exist_or_fallback_dir,src/domain/playground.rs,unit_pending,"i-playground: app.services.playground_bi_catalog BI_SKUS, playground_seed.PLAYGROUND_PHOTOS_DIR"
+tests/test_playground_bi_catalog.py,test_bi_pricing_markup_and_outliers,src/domain/playground.rs,unit_pending,i-playground: app.services.playground_bi_catalog pricing_for_role
+tests/test_playground_bi_catalog.py,test_bi_po_waves_respect_lead_and_qty,src/domain/playground.rs,unit_pending,"i-playground: app.services.playground_bi_catalog qty_for_role, po_waves"
+tests/test_playground_seed.py,test_playground_seed_creates_demo_path_and_is_idempotent,tests/it/playground_seed.rs,ported,
 tests/test_po_approval_inbox.py,test_owner_approves_pending_po,tests/it/po_approval_inbox.rs,,
 tests/test_po_approval_inbox.py,test_cannot_approve_after_reject,tests/it/po_approval_inbox.rs,,
 tests/test_po_approval_inbox.py,test_buyer_cannot_approve_pending_po,tests/it/po_approval_inbox.rs,,
@@ -781,7 +781,7 @@ tests/test_sku_catalogue_fields.py,test_search_hits_carry_selling_fields_and_esc
 tests/test_sku_catalogue_fields.py,test_packing_sheet_labels_finish_and_hides_placeholder,src/infrastructure/pdf/packing_sheet.rs,unit,
 tests/test_sku_catalogue_fields.py,test_resending_unchanged_colour_or_material_keeps_legacy_label,tests/it/sku_catalogue_fields.rs,ported,
 tests/test_sku_catalogue_fields.py,test_startup_relink_repairs_old_backend_category_writes,tests/it/sku_catalogue_fields.rs,ported,runs the whole startup; the returned counts (4 then 0 fixed) are checked as changed rows; the 2 unmatched names are only logged
-tests/test_sku_catalogue_lists_migration.py,test_frozen_materials_match_the_model_at_this_revision,tests/it/sku_catalogue_lists_migration.rs,,
+tests/test_sku_catalogue_lists_migration.py,test_frozen_materials_match_the_model_at_this_revision,tests/it/sku_catalogue_lists_migration.rs,ported,
 tests/test_sku_catalogue_lists_migration.py,test_frozen_shop_sections_match_the_live_shop_categories,src/domain/shop_categories.rs,unit,
 tests/test_sku_catalogue_page.py,test_sku_list_without_limit_stays_an_array,tests/it/sku_catalogue_page.rs,ported,
 tests/test_sku_catalogue_page.py,test_sku_page_and_unit_costs_share_filters,tests/it/sku_catalogue_page.rs,ported,
@@ -930,9 +930,9 @@ tests/test_tenant_database.py,test_only_an_approved_invitation_can_be_accepted,t
 tests/test_tenant_database.py,test_runtime_role_rejects_the_database_owner,tests/it/tenant_database.rs,ported,
 tests/test_tenant_database.py,test_tenant_storage_branding_and_document_paths,tests/it/tenant_database.rs,ported,
 tests/test_tenant_database.py,test_marrow_user_rls_remains_independent_of_firstout_tenant,,dropped,Tests libs/backend/db Marrow user scope next to Firstout's SQLAlchemy hooks; neither is in the Rust app
-tests/test_tenant_database.py,test_duplicate_sku_invoice_keys_and_authenticated_uuid_idor,tests/it/tenant_database.rs,,
-tests/test_tenant_database.py,test_http_directory_media_trade_inverse_and_public_isolation,tests/it/tenant_database.rs,,
-tests/test_tenant_database.py,test_photos_wait_for_storage_without_a_database_connection,tests/it/tenant_database.rs,,
+tests/test_tenant_database.py,test_duplicate_sku_invoice_keys_and_authenticated_uuid_idor,tests/it/tenant_database.rs,ported,
+tests/test_tenant_database.py,test_http_directory_media_trade_inverse_and_public_isolation,tests/it/tenant_database.rs,ported,
+tests/test_tenant_database.py,test_photos_wait_for_storage_without_a_database_connection,tests/it/tenant_database.rs,ported,
 tests/test_tenant_database.py,test_default_location_cross_tenant_foreign_key,tests/it/tenant_database.rs,ported,
 tests/test_tenant_database.py,test_prod_shaped_boot_staff_proxy_and_cutover_rollback,tests/it/tenant_database.rs,ported,
 tests/test_tenant_database.py,test_enforced_startup_rejects_policy_tampering,tests/it/tenant_database.rs,ported,
@@ -949,7 +949,7 @@ tests/test_tenant_identity_units.py,test_staff_import_username_is_stable_when_pr
 tests/test_tenant_identity_units.py,test_already_linked_staff_does_not_replace_provider_username,src/application/operator_commands.rs,unit,
 tests/test_tenant_identity_units.py,test_permission_inventory_comparison_never_exposes_hashes,src/domain/operator_commands.rs,unit,
 tests/test_tenant_identity_units.py,test_pending_token_is_rejected_for_identity_and_business,tests/it/tenant_identity_units.rs,ported,
-tests/test_tenant_media.py,test_remote_media_returns_authenticated_bytes_without_redirect,tests/it/tenant_media.rs,,2 cases
+tests/test_tenant_media.py,test_remote_media_returns_authenticated_bytes_without_redirect,tests/it/tenant_media.rs,ported,2 cases
 tests/test_tenant_signup.py,test_no_org_signup_is_idempotent_and_bootstraps_empty_business,tests/it/tenant_signup.rs,ported,
 tests/test_tenant_signup.py,test_new_organisation_can_save_and_clear_optional_business_details,tests/it/tenant_signup.rs,ported,
 tests/test_tenant_signup.py,test_signup_rejects_existing_email_without_immutable_clerk_link,tests/it/tenant_signup.rs,ported,
