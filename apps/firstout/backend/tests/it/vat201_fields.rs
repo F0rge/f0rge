@@ -4,15 +4,17 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use super::{csv_export::csv_rows, ledger_invoices::pdf_pages};
+use super::csv_export::csv_rows;
 use crate::support::{
     TestApp,
     factories::{
         customers::create_customer,
         invoices::create_invoice,
-        ledger::{account_ids, dec, id_of, list, money, post_empty, signed_journal},
+        ledger::{account_ids, id_of, list, post_empty, signed_journal},
+        values::{dec, decimal},
         vat201::{create_vat_period, set_vat_rate},
     },
+    pdf,
 };
 
 const RANGE: &str = "/api/v1/reports/vat201?from=2026-03-01&to=2026-04-30";
@@ -25,7 +27,7 @@ async fn test_zero_rated_sale_is_excluded_from_standard_sales() {
     create_invoice(&client, &customer, "2026-03-01", "100", "Standard sale").await;
     set_vat_rate(&app, "0");
     let zero = create_invoice(&client, &customer, "2026-03-02", "200", "Zero-rated sale").await;
-    assert_eq!(money(&zero["vat_rate"]), dec("0"));
+    assert_eq!(decimal(&zero["vat_rate"]), dec("0"));
     let draft = client.get(RANGE).await.expect(200);
     assert_eq!(draft["standard_rated_supplies_ex_vat"], "100.00");
 }
@@ -104,7 +106,10 @@ async fn test_sars_fields_follow_document_rates_and_survive_lock_and_export() {
     assert_eq!(draft["output_tax"], "194.00");
     assert_eq!(draft["input_tax"], "30.00");
     assert_eq!(draft["net_vat_payable"], "164.00");
-    assert_eq!(money(&draft["standard_rated_supplies_ex_vat"]), dec("1300"));
+    assert_eq!(
+        decimal(&draft["standard_rated_supplies_ex_vat"]),
+        dec("1300")
+    );
     assert_eq!(draft["control"]["sales_difference"], "0.00");
     let late: Vec<Value> = list(&draft["late_items"])
         .iter()
@@ -151,7 +156,7 @@ async fn test_sars_fields_follow_document_rates_and_survive_lock_and_export() {
 
     let pdf = client.get(&format!("{path}/pdf")).await;
     assert_eq!(pdf.status(), 200);
-    let pages = pdf_pages(pdf.bytes()).join(" ");
+    let pages = pdf::pages(pdf.bytes()).join(" ");
     let printed = pages.split_whitespace().collect::<Vec<_>>().join(" ");
     for field in fields {
         for name in ["label", "amount"] {

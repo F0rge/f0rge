@@ -6,18 +6,20 @@
 
 use serde_json::{Value, json};
 
-use super::{ledger_credit_notes::sofa_invoice, ledger_invoices::pdf_text};
+use super::ledger_credit_notes::sofa_invoice;
 use crate::support::{
     Client, TestApp,
     factories::{
         customers::create_customer,
         invoices::create_invoice,
-        ledger::{dec, id_of, money, post_empty},
+        ledger::{id_of, post_empty},
         purchasing::receive,
         skus::set_retail_price,
         stock::stocked_at_bedford,
+        values::{dec, decimal},
         vat201::set_vat_rate,
     },
+    pdf,
 };
 
 async fn change_rate(owner: &Client, rate: &str) {
@@ -25,14 +27,14 @@ async fn change_rate(owner: &Client, rate: &str) {
         .patch("/api/v1/settings", json!({"vat_rate": rate}))
         .await
         .expect(200);
-    assert_eq!(money(&settings["vat_rate"]), dec(rate));
+    assert_eq!(decimal(&settings["vat_rate"]), dec(rate));
 }
 
 async fn printed(client: &Client, document: &str, record: &Value) -> String {
     let path = format!("/api/v1/{document}/{}/pdf", id_of(record));
     let pdf = client.get(&path).await;
     assert_eq!(pdf.status(), 200);
-    pdf_text(pdf.bytes())
+    pdf::text(pdf.bytes())
 }
 
 #[actix_web::test]
@@ -40,7 +42,7 @@ async fn test_reprint_and_credit_note_keep_the_invoice_rate() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
     let invoice = sofa_invoice(&owner).await; // R2000.00 ex VAT
-    assert_eq!(money(&invoice["vat_rate"]), dec("0.15"));
+    assert_eq!(decimal(&invoice["vat_rate"]), dec("0.15"));
     assert_eq!(invoice["vat_amount"], "300.00");
 
     change_rate(&owner, "0.16").await;
@@ -58,7 +60,7 @@ async fn test_reprint_and_credit_note_keep_the_invoice_rate() {
         )
         .await
         .expect(201);
-    assert_eq!(money(&credit["vat_rate"]), dec("0.15"));
+    assert_eq!(decimal(&credit["vat_rate"]), dec("0.15"));
     assert_eq!(credit["vat_amount"], "300.00");
     let credit_text = printed(&owner, "credit-notes", &credit).await;
     assert!(credit_text.contains("VAT (15%)"), "{credit_text}");
@@ -66,7 +68,7 @@ async fn test_reprint_and_credit_note_keep_the_invoice_rate() {
     // A new document takes the new rate.
     let customer = invoice["customer_id"].as_str().unwrap();
     let fresh = create_invoice(&owner, customer, "2026-09-02", "2000.00", "Sofa").await;
-    assert_eq!(money(&fresh["vat_rate"]), dec("0.16"));
+    assert_eq!(decimal(&fresh["vat_rate"]), dec("0.16"));
     assert_eq!(fresh["vat_amount"], "320.00");
     assert_eq!(fresh["total_inc_vat"], "2320.00");
     let fresh_text = printed(&owner, "invoices", &fresh).await;
@@ -93,7 +95,7 @@ async fn test_quote_to_order_to_invoice_keeps_the_quote_rate() {
         )
         .await
         .expect(201);
-    assert_eq!(money(&quote["vat_rate"]), dec("0.15"));
+    assert_eq!(decimal(&quote["vat_rate"]), dec("0.15"));
 
     change_rate(&owner, "0.16").await;
 
@@ -105,7 +107,7 @@ async fn test_quote_to_order_to_invoice_keeps_the_quote_rate() {
         )
         .await
         .expect(200);
-    assert_eq!(money(&order["vat_rate"]), dec("0.15"));
+    assert_eq!(decimal(&order["vat_rate"]), dec("0.15"));
     assert_eq!(order["vat_amount"], "150.00");
 
     let invoiced = post_empty(&owner, &format!("/api/v1/orders/{}/invoice", id_of(&order)))
@@ -120,7 +122,7 @@ async fn assert_invoiced_at_15_percent(client: &Client, document: &Value) {
         .get(&format!("/api/v1/invoices/{invoice_id}"))
         .await
         .expect(200);
-    assert_eq!(money(&invoice["vat_rate"]), dec("0.15"));
+    assert_eq!(decimal(&invoice["vat_rate"]), dec("0.15"));
     assert_eq!(invoice["vat_amount"], "150.00");
     assert_eq!(invoice["total_inc_vat"], "1150.00");
 }
@@ -147,7 +149,7 @@ async fn test_layby_completion_invoices_at_the_rate_it_was_concluded_at() {
         )
         .await
         .expect(201);
-    assert_eq!(money(&layby["vat_rate"]), dec("0.15"));
+    assert_eq!(decimal(&layby["vat_rate"]), dec("0.15"));
 
     // The till cannot edit settings, so the rate changes behind it in the database.
     set_vat_rate(&app, "0.16");

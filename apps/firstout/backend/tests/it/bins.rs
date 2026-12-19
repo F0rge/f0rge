@@ -6,11 +6,11 @@ use serde_json::{Value, json};
 use crate::support::{
     Client, TestApp,
     factories::{
-        accounts::decimal,
         purchasing::{LANDING, create_supplier, landed_order},
         rows::create,
         skus::sku,
         stock::inventory_location,
+        values::decimal,
     },
     row,
 };

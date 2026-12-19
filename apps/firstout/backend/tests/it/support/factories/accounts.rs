@@ -1,16 +1,8 @@
 use rust_decimal::Decimal;
 use serde_json::Value;
 
+use super::values::decimal;
 use crate::support::{Client, row};
-
-/// A money or cost field: a JSON string.
-#[track_caller]
-pub fn decimal(value: &Value) -> Decimal {
-    let text = value
-        .as_str()
-        .unwrap_or_else(|| panic!("not a decimal string: {value}"));
-    text.parse().unwrap()
-}
 
 /// The balance of an account as `GET /accounts` gives it. Python's `_account_balance`.
 pub async fn balance(client: &Client, code: &str) -> Decimal {

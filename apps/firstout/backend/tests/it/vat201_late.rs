@@ -10,7 +10,8 @@ use crate::support::{
     factories::{
         customers::create_customer,
         invoices::create_invoice,
-        ledger::{dec, id_of, list, money, post_empty},
+        ledger::{id_of, list, post_empty},
+        values::{dec, decimal},
         vat201::{create_vat_period, foreign_vat_period},
     },
 };
@@ -68,19 +69,22 @@ async fn test_late_sales_count_once_even_after_original_relocks() {
     assert_eq!(draft(&client, &a).await, frozen);
     create_invoice(&client, &customer, MAR.0, "100", "Current").await;
     let march = draft(&client, &b).await;
-    assert_eq!(money(&march["output_tax"]), dec("135"));
-    assert_eq!(money(&march["standard_rated_supplies_ex_vat"]), dec("900"));
+    assert_eq!(decimal(&march["output_tax"]), dec("135"));
+    assert_eq!(
+        decimal(&march["standard_rated_supplies_ex_vat"]),
+        dec("900")
+    );
     assert_eq!(march["invoice_count"], 2);
     assert_eq!(march["credit_note_count"], 1);
     let control = &march["control"];
-    assert_eq!(money(&control["timing"]), dec("-120"));
-    assert_eq!(money(&control["sales_difference"]), dec("0"));
-    assert_eq!(money(&control["closing"]), dec("165"));
-    assert_eq!(money(&control["difference"]), dec("30"));
+    assert_eq!(decimal(&control["timing"]), dec("-120"));
+    assert_eq!(decimal(&control["sales_difference"]), dec("0"));
+    assert_eq!(decimal(&control["closing"]), dec("165"));
+    assert_eq!(decimal(&control["difference"]), dec("30"));
     let items = &march["late_items"];
     let vat: BTreeMap<&str, Decimal> = list(items)
         .iter()
-        .map(|item| (id_of(item), money(&item["vat"])))
+        .map(|item| (id_of(item), decimal(&item["vat"])))
         .collect();
     let expected = [(id_of(&late), dec("150")), (id_of(&credit), dec("-30"))];
     assert_eq!(vat, BTreeMap::from(expected));
@@ -103,9 +107,9 @@ async fn test_late_sales_count_once_even_after_original_relocks() {
     change(&client, &a, "reopen").await;
     let january = change(&client, &a, "lock").await;
     assert_eq!(january["document_ids"], json!([original["id"]]));
-    assert_eq!(money(&january["output_tax"]), dec("30"));
-    assert_eq!(money(&january["control"]["timing"]), dec("120"));
-    assert_eq!(money(&january["control"]["sales_difference"]), dec("0"));
+    assert_eq!(decimal(&january["output_tax"]), dec("30"));
+    assert_eq!(decimal(&january["control"]["timing"]), dec("120"));
+    assert_eq!(decimal(&january["control"]["sales_difference"]), dec("0"));
     assert_eq!(draft(&client, &b).await, march);
     assert_eq!(draft(&client, &c).await["late_items"], json!([]));
     for (period, expected) in [(&a, &january), (&b, &march)] {
@@ -180,7 +184,7 @@ async fn test_repeating_run_waits_for_first_later_open_return() {
     assert_eq!(list(&waiting).len(), 1);
     assert_eq!(waiting[0].get("target_id"), Some(&Value::Null));
     let c = create_vat_period(&client, MAY.0, MAY.1).await;
-    assert_eq!(money(&c["draft"]["output_tax"]), dec("15"));
+    assert_eq!(decimal(&c["draft"]["output_tax"]), dec("15"));
     assert_eq!(id_of(&c["draft"]["late_items"][0]), id_of(&invoice));
     assert_eq!(
         change(&client, &c, "lock").await["document_ids"],

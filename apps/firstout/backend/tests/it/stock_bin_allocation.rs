@@ -8,11 +8,12 @@ use serde_json::{Value, json};
 use crate::support::{
     Client, TestApp,
     factories::{
-        accounts::{balance, decimal},
+        accounts::balance,
         concurrency::RowLock,
         rows::create,
         skus::sku,
         stock::{add_receipt, inventory_location},
+        values::decimal,
     },
 };
 

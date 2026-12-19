@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use super::ledger_invoices::assert_pdf_openable;
 use crate::support::{
     Client, Response, TestApp,
     factories::{
@@ -13,6 +12,7 @@ use crate::support::{
         ledger::{id_of, list, post_empty},
         vat201::create_vat_period,
     },
+    pdf,
 };
 
 const PERIODS: &str = "/api/v1/vat201/periods";
@@ -75,7 +75,7 @@ async fn test_lock_freezes_one_period_other_stays_live() {
     let pdf = owner.get(&format!("{july}/pdf")).await;
     assert_eq!(pdf.status(), 200);
     assert_eq!(pdf.header("content-type"), Some("application/pdf"));
-    assert_pdf_openable(pdf.bytes());
+    pdf::assert_openable(pdf.bytes());
 
     let live_may = owner.get(&path_of(&may_jun)).await.expect(200);
     assert_not_locked(&live_may);
