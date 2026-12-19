@@ -17,8 +17,6 @@ use libheif_rs::{
     ColorSpace, DecodingOptions, FileTypeResult, HeifContext, LibHeif, RgbChroma, check_file_type,
 };
 
-use super::images_tiff;
-
 pub const DEFAULT_LONGEST_EDGE: u32 = 2048;
 const QUALITY: u8 = 85;
 const MIB: u64 = 1024 * 1024;
@@ -159,6 +157,8 @@ impl Write for JpegBuffer {
 }
 
 fn read_standard_image(bytes: &[u8], budget: DecodeBudget) -> Result<RgbImage, ImageError> {
+    use super::images_tiff;
+
     let input = Cursor::new(bytes);
     let tiff = images_tiff::looks_like_tiff(bytes);
     let mut reader = if tiff {
