@@ -1,0 +1,6 @@
+# Run cargo from this directory so this file applies.
+# Homebrew keeps libpq out of the default linker path. Linux ignores these two
+# variables and finds libpq through libpq-dev.
+[env]
+PQ_LIB_DIR_AARCH64_APPLE_DARWIN = "/opt/homebrew/opt/libpq/lib"
+PQ_LIB_DIR_X86_64_APPLE_DARWIN = "/usr/local/opt/libpq/lib"

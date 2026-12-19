@@ -1,0 +1,89 @@
+use serde_json::{Value, json};
+
+use crate::support::{TestApp, clerk::Token};
+
+/// Verifies a token with the settings of production: only the main application's origin.
+fn verify(app: &TestApp, token: &str, needs: SessionNeeds) -> Result<ClerkSession> {
+    app.state().ports().sessions.verify(token, needs)
+}
+
+use firstout_backend::domain::{
+    error::{Kind, Result},
+    identity::{ClerkSession, SessionNeeds},
+};
+
+async fn production_origins() -> TestApp {
+    TestApp::with_config(|config| {
+        config.clerk_authorized_parties = vec!["https://app.firstout.co.za".into()]
+    })
+    .await
+}
+
+fn synthetic(subject: &str) -> Token {
+    Token::new(subject)
+        .claim("sid", "sess_synthetic")
+        .claim("azp", "https://app.firstout.co.za")
+}
+
+#[actix_web::test]
+async fn test_signed_clerk_jwt_and_bad_signature() {
+    let app = production_origins().await;
+    for status in [Value::Null, json!("active")] {
+        let token = synthetic("user_synthetic")
+            .organisation("org_synthetic", "firstout")
+            .claim("sts", status);
+        let session = verify(&app, &token.sign(), SessionNeeds::Organisation).unwrap();
+        assert_eq!(
+            (session.org_id.as_str(), session.session_id.as_str()),
+            ("org_synthetic", "sess_synthetic")
+        );
+
+        let without_session = token.clone().claim("sid", Value::Null);
+        let refused =
+            verify(&app, &without_session.sign(), SessionNeeds::Organisation).unwrap_err();
+        assert!(refused.to_string().contains("Clerk session ID required"));
+
+        let tenant_origin = token
+            .clone()
+            .claim("azp", "https://firstout.app.firstout.co.za");
+        let session = verify(&app, &tenant_origin.sign(), SessionNeeds::Organisation).unwrap();
+        assert_eq!(session.org_slug, "firstout");
+        for origin in [
+            "https://other.app.firstout.co.za",
+            "https://firstout.app.firstout.co.za.evil.example",
+            "https://firstout.app.firstout.co.za:444",
+            "https://evil.example",
+        ] {
+            let foreign = token.clone().claim("azp", origin);
+            assert!(
+                verify(&app, &foreign.sign(), SessionNeeds::Organisation).is_err(),
+                "{origin}"
+            );
+        }
+        assert!(verify(&app, &token.sign_with_secret(), SessionNeeds::Organisation).is_err());
+        let mut tampered = token.sign();
+        tampered.replace_range(tampered.len() - 8.., "AAAAAAAA");
+        assert!(verify(&app, &tampered, SessionNeeds::Organisation).is_err());
+    }
+}
+
+#[actix_web::test]
+async fn test_pending_token_is_rejected_for_identity_and_business() {
+    let app = production_origins().await;
+    for has_org in [false, true] {
+        let mut token = synthetic("user_pending").claim("sts", "pending");
+        if has_org {
+            token = token.organisation("org_synthetic", "firstout");
+        }
+        let pending = verify(&app, &token.sign(), SessionNeeds::ActiveSession).unwrap_err();
+        assert_eq!(pending.kind(), Some(Kind::Unauthorized));
+        let pending = verify(&app, &token.sign(), SessionNeeds::Organisation).unwrap_err();
+        assert!(pending.to_string().contains("Invalid Clerk session"));
+
+        let active = token.claim("sts", "active");
+        let session = verify(&app, &active.sign(), SessionNeeds::ActiveSession).unwrap();
+        assert_eq!(session.user_id, "user_pending");
+        let untrusted = active.claim("azp", "https://untrusted.example");
+        assert!(verify(&app, &untrusted.sign(), SessionNeeds::ActiveSession).is_err());
+    }
+}
