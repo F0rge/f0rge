@@ -153,3 +153,185 @@ async fn test_increase_from_zero_without_cost_errors() {
     assert_eq!(commit.status(), 400);
     assert!(commit.detail().to_lowercase().contains("unit cost"));
 }
+
+#[actix_web::test]
+async fn catalogue_csv_rejects_the_final_wrong_part_before_writes() {
+    let app = app_with_dining().await;
+    let owner = app.owner().await;
+    let csv = inventory("ORDERED-PARTS");
+    let soh = "SKU,Location,Qty,Unit Cost\nORDERED-PARTS,Kramerville,2,100.00\n";
+    let request = |step: &str, parts: Vec<(&str, Option<&str>, &str)>| {
+        let mut body = String::new();
+        for (name, filename, data) in parts {
+            body.push_str(&format!(
+                "--ordered\r\nContent-Disposition: form-data; name=\"{name}\""
+            ));
+            if let Some(filename) = filename {
+                body.push_str(&format!(
+                    "; filename=\"{filename}\"\r\nContent-Type: text/plain"
+                ));
+            }
+            body.push_str(&format!("\r\n\r\n{data}\r\n"));
+        }
+        body.push_str("--ordered--\r\n");
+        owner
+            .request(Method::POST, &format!("/api/v1/imports/{step}"))
+            .bytes("multipart/form-data; boundary=ordered", body.into_bytes())
+    };
+    let inventory = ("inventory", Some("inventory.csv"), csv.as_str());
+    for step in ["preview", "commit"] {
+        for name in ["inventory_map", "soh_map"] {
+            let refused = request(
+                step,
+                vec![
+                    inventory,
+                    (name, None, "{}"),
+                    (name, Some("map.json"), "{}"),
+                ],
+            )
+            .send()
+            .await
+            .expect(422);
+            assert_eq!(
+                refused["detail"][0]["loc"],
+                serde_json::json!(["body", name])
+            );
+            assert_eq!(refused["detail"][0]["type"], "string_type");
+            assert_eq!(
+                refused["detail"][0]["msg"],
+                "Input should be a valid string"
+            );
+        }
+        let refused = request(
+            step,
+            vec![
+                inventory,
+                ("soh", Some("soh.csv"), soh),
+                ("soh", None, "invalid"),
+            ],
+        )
+        .send()
+        .await
+        .expect(422);
+        assert_eq!(
+            refused["detail"][0]["loc"],
+            serde_json::json!(["body", "soh"])
+        );
+        assert_eq!(
+            refused["detail"][0]["msg"],
+            "Value error, Expected UploadFile, received: <class 'str'>"
+        );
+    }
+    assert_eq!(
+        owner
+            .get("/api/v1/search?q=ORDERED-PARTS")
+            .await
+            .expect(200)["skus"],
+        serde_json::json!([])
+    );
+    let preview = request(
+        "preview",
+        vec![
+            inventory,
+            ("soh", Some("soh.csv"), soh),
+            ("soh", None, ""),
+            ("inventory_map", Some("map.json"), "invalid"),
+            ("inventory_map", None, ""),
+        ],
+    )
+    .send()
+    .await
+    .expect(200);
+    assert_eq!(preview["ok"], true);
+    assert_eq!(preview["soh"], Value::Null);
+    let commit = request(
+        "commit",
+        vec![inventory, ("soh", Some("soh.csv"), soh), ("soh", None, "")],
+    )
+    .send()
+    .await
+    .expect(200);
+    assert_eq!(commit["created_skus"], 1);
+    assert_eq!(commit["soh_rows"], 0);
+    let listed = owner
+        .get("/api/v1/search?q=ORDERED-PARTS")
+        .await
+        .expect(200);
+    assert_eq!(listed["skus"][0]["available"], 0.0);
+    let applied = request(
+        "commit",
+        vec![
+            inventory,
+            ("soh", None, "invalid"),
+            ("soh", Some("soh.csv"), soh),
+        ],
+    )
+    .send()
+    .await
+    .expect(200);
+    assert_eq!(applied["soh_rows"], 1);
+    let listed = owner
+        .get("/api/v1/search?q=ORDERED-PARTS")
+        .await
+        .expect(200);
+    assert_eq!(listed["skus"][0]["available"], 2.0);
+}
+
+#[actix_web::test]
+async fn catalogue_csv_accepts_python_decimal_and_carton_digits() {
+    let app = app_with_dining().await;
+    let owner = app.owner().await;
+    let csv = "SKU,Name,Category,Retail Price,Carton Count\nPYTHON-DIGITS,Unicode table,Dining,١_١٥.٠٠,1٢\n";
+    import(&owner, "commit", csv, None).await.expect(200);
+    let rows = owner.get("/api/v1/skus?q=PYTHON-DIGITS").await.expect(200);
+    let item = row(&rows, "our_ref", "PYTHON-DIGITS");
+    assert_eq!(item["carton_count"], 12);
+    assert_eq!(item["retail_inc_vat"], "115.00");
+}
+
+#[test]
+fn imports_contract_keeps_validation_responses_and_query_constraints() {
+    let old: Value = serde_json::from_str(include_str!("../../openapi.json")).unwrap();
+    let new = serde_json::to_value(firstout_backend::app::openapi()).unwrap();
+    for (method, path) in [
+        ("get", "/api/v1/audit/events"),
+        ("get", "/api/v1/customers/{customer_id}/addresses"),
+        ("get", "/api/v1/customers/{customer_id}/contacts"),
+        ("get", "/api/v1/history/purchases"),
+        ("get", "/api/v1/history/sales"),
+        ("post", "/api/v1/imports/commit"),
+        ("post", "/api/v1/imports/preview"),
+        ("get", "/api/v1/search"),
+        ("post", "/api/v1/skus/curated-catalogue"),
+        ("get", "/api/v1/stock/by-bin"),
+        ("get", "/api/v1/supplier-prices"),
+        ("get", "/api/v1/suppliers/{supplier_id}/addresses"),
+        ("get", "/api/v1/suppliers/{supplier_id}/contacts"),
+    ] {
+        let (old, new) = (&old["paths"][path][method], &new["paths"][path][method]);
+        assert_eq!(old["operationId"], new["operationId"], "{method} {path}");
+        assert_eq!(
+            old["responses"]["422"], new["responses"]["422"],
+            "{method} {path}"
+        );
+        assert_eq!(old["requestBody"], new["requestBody"], "{method} {path}");
+        for parameter in old["parameters"].as_array().into_iter().flatten() {
+            let actual = new["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|candidate| {
+                    candidate["name"] == parameter["name"] && candidate["in"] == parameter["in"]
+                })
+                .unwrap();
+            assert_eq!(parameter["required"], actual["required"], "{path}");
+            for keyword in ["default", "minimum", "maximum", "minLength"] {
+                assert_eq!(
+                    parameter["schema"][keyword], actual["schema"][keyword],
+                    "{path} {} {keyword}",
+                    parameter["name"]
+                );
+            }
+        }
+    }
+}

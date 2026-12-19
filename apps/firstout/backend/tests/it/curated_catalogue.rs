@@ -717,3 +717,299 @@ async fn curated_scopes_preserve_group_and_setting_without_storefront_routes() {
     assert_image(&staff_photo(&owner, &first, 6).await, &second_detail);
     assert_eq!(links(), initial_links);
 }
+
+#[actix_web::test]
+async fn curated_denies_before_reading_the_upload_and_releases_the_connection() {
+    use crate::support::OWNER_EMAIL;
+    use std::{
+        io::{Read, Write},
+        net::TcpStream,
+        time::Duration,
+    };
+
+    let app = TestApp::new().await;
+    let state = app.state_with_pool(1);
+    let server = actix_web::HttpServer::new(move || firstout_backend::app::create(state.clone()))
+        .workers(1)
+        .bind(("127.0.0.1", 0))
+        .unwrap();
+    let address = server.addrs()[0];
+    let running = server.run();
+    let handle = running.handle();
+    rt::spawn(running);
+    let upload = move |token: Option<String>| {
+        let mut socket = TcpStream::connect(address).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let auth = token.map_or_else(String::new, |token| {
+            format!("Authorization: Bearer {token}\r\n")
+        });
+        write!(socket, "POST /api/v1/skus/curated-catalogue HTTP/1.1\r\nHost: test\r\n{auth}Content-Type: multipart/form-data; boundary=held\r\nContent-Length: 100\r\n\r\n--held\r\n").unwrap();
+        socket
+    };
+    let till = app.token_for("till@example.com").sign();
+    let check = actix_web::web::block(move || {
+        for (token, status) in [(None, 401), (Some(till), 403)] {
+            let mut socket = upload(token);
+            let mut buf = [0; 128];
+            let got = socket.read(&mut buf).unwrap();
+            let response = String::from_utf8_lossy(&buf[..got]);
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {status} ")),
+                "{response}"
+            );
+        }
+    })
+    .await;
+    let owner = app.token_for(OWNER_EMAIL).sign();
+    let pending = upload(Some(owner.clone()));
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap()
+        .get(format!("http://{address}/api/v1/search?q=fixture"))
+        .header("host", "test")
+        .bearer_auth(owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    drop(pending);
+    handle.stop(false).await;
+    check.unwrap();
+}
+
+#[actix_web::test]
+async fn curated_refuses_invalid_manifest_before_staging_or_writing() {
+    use crate::support::factories::curated_archive::zip;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let id = create(&app, &owner, "MANIFEST-REFUSAL", "33", None).await;
+    let reviewed = json!({"sku_id": id, "our_ref":"MANIFEST-REFUSAL"});
+    let base = json!({"schema_version":1,"skus":[reviewed],"groups":[]});
+    let exact = |field: &str, message: &str| json!({"detail":format!("Invalid catalogue manifest ({field}): {message}")});
+    let mut cases = vec![
+        (
+            b"{".to_vec(),
+            exact(
+                "",
+                "Invalid JSON: EOF while parsing an object at line 1 column 1",
+            ),
+            Vec::new(),
+        ),
+        (
+            b"[]".to_vec(),
+            exact("", "Input should be an object"),
+            Vec::new(),
+        ),
+    ];
+    for (field, value, location, message) in [
+        (
+            "detail_photo",
+            Value::Null,
+            "skus.0",
+            "Value error, Supplemental photo rows allow only SKU identifiers and new photos",
+        ),
+        (
+            "retain_current_photo_as_setting",
+            Value::Null,
+            "skus.0.retain_current_photo_as_setting",
+            "Input should be a valid boolean",
+        ),
+        ("gallery", json!([]), "skus.0.gallery.0", "Field required"),
+        (
+            "gallery",
+            json!(1),
+            "skus.0.gallery",
+            "Input should be a valid array",
+        ),
+    ] {
+        let mut manifest = base.clone();
+        manifest["skus"][0][field] = value;
+        cases.push((
+            serde_json::to_vec(&manifest).unwrap(),
+            exact(location, message),
+            Vec::new(),
+        ));
+    }
+    let mut manifest = base.clone();
+    manifest["groups"] = json!([{"title":"Fixture", "variants":[
+        {"sku_id": id, "options":{"Colour":42}},
+        {"sku_id": id, "options":{"Colour":"Blue"}}
+    ]}]);
+    cases.push((
+        serde_json::to_vec(&manifest).unwrap(),
+        exact(
+            "groups.0.variants.0.options.Colour",
+            "Input should be a valid string",
+        ),
+        Vec::new(),
+    ));
+    let mut manifest = base;
+    let photos: Vec<_> = [35, 45, 55]
+        .into_iter()
+        .enumerate()
+        .map(|(slot, shade)| (format!("photo{slot}.jpg"), photo(shade)))
+        .collect();
+    let gallery: Vec<_> = photos
+        .iter()
+        .map(|(name, data)| json!({"filename":name,"sha256":sha256(data)}))
+        .collect();
+    manifest["skus"][0]["gallery"] = json!(gallery);
+    manifest["skus"][0]["name"] = json!("An edited name");
+    manifest["skus"][0]["setting_photo"] = Value::Null;
+    cases.push((
+        serde_json::to_vec(&manifest).unwrap(),
+        exact(
+            "skus.0",
+            "Value error, Supplemental photo rows allow only SKU identifiers and new photos",
+        ),
+        photos,
+    ));
+
+    for (body, expected, mut files) in cases {
+        files.push(("manifest.json".into(), body));
+        let answer = upload_archive(&owner, &zip(&files), true, None)
+            .await
+            .expect(400);
+        assert_eq!(answer, expected);
+    }
+    assert_eq!(stored_jpegs(&app, "curated"), 0);
+    assert_eq!(stored_jpegs(&app, "setting"), 0);
+    let current = owner.get(&format!("/api/v1/skus/{id}")).await.expect(200);
+    assert_eq!(current["name"], "Original MANIFEST-REFUSAL");
+    assert_eq!(current["gallery_photo_count"], 0);
+    assert_eq!(
+        column(&app, "skus", "storefront_catalogue_selected", &id),
+        "false"
+    );
+}
+
+#[actix_web::test]
+async fn curated_reuses_python_unicode_group_and_updates_team_once() {
+    use crate::support::factories::curated_archive::zip;
+    use uuid::Uuid;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let first = create(&app, &owner, "UNICODE-A", "50", None).await;
+    let second = create(&app, &owner, "UNICODE-B", "50", None).await;
+    let team = app.team_id();
+    // CPython 3.11 Unicode 14 leaves U+A7CB unchanged. Rust lowercase can use a newer table.
+    let title = "\u{a7cb} Table";
+    let legacy = Uuid::new_v5(&team, "curated-catalogue:\u{a7cb} table".as_bytes()).to_string();
+    crate::support::factories::rows::insert(
+        &app,
+        "product_groups",
+        json!({
+            "id":legacy, "title":"Stored Unicode group", "options":{}, "storefront_published":true
+        }),
+    );
+    let mut files = Vec::new();
+    let mut skus = Vec::new();
+    for (index, (id, code)) in [(&first, "UNICODE-A"), (&second, "UNICODE-B")]
+        .into_iter()
+        .enumerate()
+    {
+        let gallery: Vec<_> = (0..3)
+            .map(|slot| {
+                let data = photo(30 + (index * 3 + slot) as u8 * 10);
+                let filename = format!("{code}-{slot}.jpg");
+                let hash = sha256(&data);
+                files.push((filename.clone(), data));
+                json!({"filename":filename,"sha256":hash})
+            })
+            .collect();
+        skus.push(json!({"sku_id":id,"our_ref":code,"name":code,"gallery":gallery}));
+    }
+    files.push((
+        "manifest.json".to_owned(),
+        serde_json::to_vec(&json!({
+            "schema_version":1,"skus":skus,"groups":[{"title":title,"variants":[
+                {"sku_id":first,"options":{"Colour":"A"}},
+                {"sku_id":second,"options":{"Colour":"B"}}
+            ]}]
+        }))
+        .unwrap(),
+    ));
+    let archive = zip(&files);
+    let reset_timestamp = || {
+        app.sql(
+            "UPDATE teams SET updated_at = '2000-01-01' WHERE id = $1::uuid",
+            &[&team.to_string()],
+        );
+    };
+    let timestamp_is_old = || {
+        app.value(
+            "SELECT to_jsonb(updated_at = '2000-01-01') AS value FROM teams WHERE id = $1::uuid",
+            &[&team.to_string()],
+        )
+    };
+    reset_timestamp();
+    upload_archive(&owner, &archive, true, None)
+        .await
+        .expect(200);
+    assert_eq!(column(&app, "product_groups", "title", &legacy), title);
+    assert_eq!(timestamp_is_old(), false);
+    reset_timestamp();
+    upload_archive(&owner, &archive, true, None)
+        .await
+        .expect(200);
+    assert_eq!(timestamp_is_old(), true);
+    assert_eq!(app.value("SELECT to_jsonb(count(*)) AS value FROM product_group_variants WHERE product_group_id = $1::uuid", &[&legacy]), 2);
+}
+
+#[actix_web::test]
+async fn curated_validates_duplicate_archive_parts_before_staging() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let product = create(&app, &owner, "DUPLICATE-ARCHIVE", "50", None).await;
+    let photos = [photo(37), photo(54), photo(71)];
+    let bytes = catalogue(&[(&product, "DUPLICATE-ARCHIVE", &photos)]).build();
+    let part = ("archive", "review.zip", "application/zip", bytes.as_slice());
+    let path = "/api/v1/skus/curated-catalogue";
+    let duplicate = owner
+        .request(Method::POST, path)
+        .multipart(&[("dry_run", "false")], &[part, part])
+        .send()
+        .await
+        .expect(400);
+    assert_eq!(
+        duplicate["detail"],
+        "Too many files. Maximum number of files is 1."
+    );
+    let mut body = b"--review\r\nContent-Disposition: form-data; name=\"dry_run\"\r\n\r\nfalse\r\n--review\r\nContent-Disposition: form-data; name=\"archive\"; filename=\"review.zip\"\r\n\r\n".to_vec();
+    body.extend(&bytes);
+    body.extend(b"\r\n--review\r\nContent-Disposition: form-data; name=\"archive\"\r\n\r\nlate text\r\n--review--\r\n");
+    let late = owner
+        .request(Method::POST, path)
+        .bytes("multipart/form-data; boundary=review", body)
+        .send()
+        .await
+        .expect(400);
+    assert_eq!(
+        late["detail"],
+        "Provide an archive file and a true or false dry_run value"
+    );
+    let empty = owner
+        .request(Method::POST, path)
+        .bytes(
+            "multipart/form-data; boundary=review",
+            b"--review--\r\n".to_vec(),
+        )
+        .send()
+        .await
+        .expect(400);
+    assert_eq!(
+        empty["detail"],
+        "Provide an archive file and a true or false dry_run value"
+    );
+    assert_eq!(stored_jpegs(&app, "curated"), 0);
+    assert_eq!(
+        column(&app, "skus", "storefront_catalogue_selected", &product),
+        "false"
+    );
+}

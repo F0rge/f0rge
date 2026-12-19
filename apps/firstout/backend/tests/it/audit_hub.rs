@@ -167,3 +167,79 @@ async fn audit_scopes_both_mcp_tables_and_pages_the_union() {
     assert_eq!(found["items"][1]["href"], "/bank-reconciliation");
     assert_eq!(found["items"][1]["summary"], "Updated batch");
 }
+
+#[actix_web::test]
+async fn audit_names_a_former_member_only_through_the_tenants_events() {
+    use crate::support::{OWNER_EMAIL, factories::rows::business_with_owner};
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let till = app.sign_in("till@example.com").await;
+    let (other_team, other_owner) = business_with_owner(&app, "former-home");
+    let (_, _) = business_with_owner(&app, "unrelated-home");
+    let team = app.team_id().to_string();
+    let former = app.person("former-home-owner@example.com").to_string();
+    let unrelated = app.person("unrelated-home-owner@example.com").to_string();
+    let owner_id = app.person(OWNER_EMAIL).to_string();
+    for (id, name) in [
+        (&former, "Fictional Former Clerk"),
+        (&unrelated, "Fictional Unrelated Person"),
+    ] {
+        app.sql(
+            "UPDATE users SET display_name = $2 WHERE id = $1::uuid",
+            &[id, name],
+        );
+    }
+    app.sql(
+        "INSERT INTO memberships (id, user_id, team_id, role, permission_source, is_disabled, is_legacy_home, created_at, updated_at)
+        VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'till', 'legacy', false, false, now(), now())",
+        &[&former, &team],
+    );
+    let place = app.location_id(&owner, "Kramerville").await;
+    let product = sku("FORMER-ACTOR-AUDIT").create(&owner).await;
+    app.sql(
+        "INSERT INTO books_events (id, team_id, document_type, document_id, action, actor_user_id, note, created_at)
+         VALUES (gen_random_uuid(), $1::uuid, 'bank_import', gen_random_uuid(), 'updated', $2::uuid, 'Local history fixture', now()),
+                (gen_random_uuid(), $3::uuid, 'bank_import', gen_random_uuid(), 'updated', $4::uuid, 'Foreign history fixture', now()),
+                (gen_random_uuid(), $3::uuid, 'bank_import', gen_random_uuid(), 'updated', $5::uuid, 'Foreign unrelated actor fixture', now())",
+        &[&team, &former, &other_team, &owner_id, &unrelated],
+    );
+    app.sql(
+        "INSERT INTO unit_cost_audit (id, team_id, sku_id, location_id, new_cost_zar, changed_by_user_id, source, created_at, updated_at)
+        VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, 20, $4::uuid, 'correction', now(), now())",
+        &[&team, id_of(&product), &place, &former],
+    );
+    app.sql(
+        "DELETE FROM memberships WHERE user_id = $1::uuid AND team_id = $2::uuid",
+        &[&former, &team],
+    );
+    let found = owner
+        .get(&format!("{EVENTS}?q=Fictional%20Former"))
+        .await
+        .expect(200);
+    assert_eq!(found["total"], 2);
+    assert!(
+        list(&found["items"])
+            .iter()
+            .all(|row| row["actor"] == "Fictional Former Clerk")
+    );
+    let hidden_cost = till
+        .get(&format!("{EVENTS}?q=Fictional%20Former"))
+        .await
+        .expect(200);
+    assert_eq!(hidden_cost["total"], 1);
+    assert_eq!(hidden_cost["items"][0]["summary"], "Local history fixture");
+    for q in ["Foreign%20history", "Fictional%20Unrelated"] {
+        assert_eq!(
+            owner.get(&format!("{EVENTS}?q={q}")).await.expect(200)["total"],
+            0
+        );
+    }
+    assert_eq!(
+        other_owner
+            .get(&format!("{EVENTS}?q=Local%20history"))
+            .await
+            .expect(200)["total"],
+        0
+    );
+}
