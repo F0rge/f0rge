@@ -224,11 +224,19 @@ async fn signing_up_and_inviting_answer_as_python_did() {
         let body = json!({"name": format!("Shop {slug}"), "slug": slug, "legal_name": " Legal ", "address": " A "});
         let answer = one.post(SIGNUP, body).await;
         log.add(slug, &answer);
+        if slug == "one" {
+            log.add("who now", &one.get(&format!("{SIGNUP}/me")).await);
+        }
         shops.push(answer);
     }
     let other = json!({"name": "Other", "slug": "one"});
     log.add("the same address", &one.post(SIGNUP, other).await);
-    log.add("who now", &one.get(&format!("{SIGNUP}/me")).await);
+    // Their order is the database's choice, in Python too.
+    let me = one.get(&format!("{SIGNUP}/me")).await.expect(200);
+    let found = me["organisations"].as_array().unwrap().iter();
+    let mut slugs: Vec<&str> = found.map(|row| row["slug"].as_str().unwrap()).collect();
+    slugs.sort_unstable();
+    assert_eq!(slugs, ["one", "three", "two"]);
     let token = Token::new("user_one").organisation("org_1", "one").sign();
     let owner = nobody.clone().with_bearer(&token);
     for path in [
