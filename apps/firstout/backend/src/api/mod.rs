@@ -41,6 +41,7 @@ pub mod payments;
 pub mod price_lists;
 pub mod proformas;
 pub mod purchase_orders;
+pub mod reorder;
 pub mod roles;
 pub mod sales_staff;
 pub mod settings;
@@ -76,6 +77,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(price_lists::configure)
         .configure(proformas::configure)
         .configure(purchase_orders::configure)
+        .configure(reorder::configure)
         .configure(roles::configure)
         .configure(sales_staff::configure)
         .configure(settings::configure)

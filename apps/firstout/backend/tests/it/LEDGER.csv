@@ -657,7 +657,7 @@ tests/test_reorder.py,test_reorder_landed_cost_requires_stock_cost_view,tests/it
 tests/test_reorder.py,test_reorder_requires_explicit_factory_amount_without_trustworthy_history,tests/it/reorder.rs,ported,2 cases
 tests/test_reorder.py,test_reorder_only_reuses_history_from_the_preferred_supplier,tests/it/reorder.rs,ported,
 tests/test_reorder.py,test_draft_po_missing_preferred_supplier_returns_400,tests/it/reorder.rs,ported,
-tests/test_reorder.py,test_suggest_qty_rounds_for_the_supplier,src/domain/reorder.rs,unit_pending,app.crud.reorder.suggest_qty; lane i-purchasing; 9 cases
+tests/test_reorder.py,test_suggest_qty_rounds_for_the_supplier,src/domain/reorder.rs::test_suggest_qty_rounds_for_the_supplier,unit,app.crud.reorder.suggest_qty; 9 cases
 tests/test_reorder.py,test_order_up_to_and_supplier_rounding_shape_the_suggestion,tests/it/reorder.rs,ported,
 tests/test_reorder.py,test_reorder_on_order_matches_the_shared_on_order_figure,tests/it/reorder.rs,ported,
 tests/test_repeating_invoices.py,test_run_creates_posted_invoice,tests/it/repeating_invoices.rs,ported,
