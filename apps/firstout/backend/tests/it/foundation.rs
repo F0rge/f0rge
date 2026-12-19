@@ -143,6 +143,54 @@ async fn a_wrong_method_is_told_the_first_routes_methods() {
     assert_eq!((wrong.status(), wrong.header("allow")), (405, Some("GET")));
 }
 
+/// Where the first route of a path is not its `GET`, in the Python's order. One of them is the
+/// first route of another path that matches too: `PATCH /till/held-sales/{held_id}`.
+const NOT_GET_FIRST: [(&str, &str); 13] = [
+    (
+        "/api/v1/adjustments/{adjustment_id}/lines/{line_id}",
+        "PATCH",
+    ),
+    ("/api/v1/auth/staff-tab", "POST"),
+    ("/api/v1/bank-rules/{rule_id}", "PATCH"),
+    ("/api/v1/customers/{customer_id}/portal-invitations", "POST"),
+    ("/api/v1/picks", "POST"),
+    ("/api/v1/portal/orders", "POST"),
+    ("/api/v1/purchase-orders/{po_id}", "PATCH"),
+    ("/api/v1/roles/{role_id}", "PATCH"),
+    ("/api/v1/sales-staff/{staff_id}", "PATCH"),
+    ("/api/v1/settings/logo", "POST"),
+    ("/api/v1/skus/{sku_id}/photo", "POST"),
+    ("/api/v1/storefront/orders/{handoff_id}/refunds", "POST"),
+    ("/api/v1/till/held-sales/delete", "PATCH"),
+];
+
+#[actix_web::test]
+async fn every_path_tells_a_wrong_method_its_first_route() {
+    let app = TestApp::new().await;
+    let client = app.anonymous();
+    let document = client.get("/openapi.json").await.expect(200);
+    for (path, item) in document["paths"].as_object().unwrap() {
+        let known = NOT_GET_FIRST.iter().find(|(other, _)| other == path);
+        let wanted = match known {
+            Some((_, method)) => (*method).to_owned(),
+            None if item.get("get").is_some() => "GET".to_owned(),
+            None => {
+                let methods: Vec<&String> = item.as_object().unwrap().keys().collect();
+                assert_eq!(methods.len(), 1, "{path}: which one is first?");
+                methods[0].to_uppercase()
+            }
+        };
+        let segments = path.split('/').map(|segment| match segment {
+            parameter if parameter.starts_with('{') => "11111111-1111-1111-1111-111111111111",
+            fixed => fixed,
+        });
+        let address = segments.collect::<Vec<_>>().join("/");
+        let wrong = client.request(Method::TRACE, &address).send().await;
+        let answer = (wrong.status(), wrong.header("allow"));
+        assert_eq!(answer, (405, Some(wanted.as_str())), "{path}");
+    }
+}
+
 #[actix_web::test]
 async fn cors_answers_like_starlette() {
     let app = TestApp::new().await;
