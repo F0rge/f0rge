@@ -398,6 +398,38 @@ async fn test_reversal_of_an_adjustment_does_not_create_purchase_vat() {
 }
 
 #[actix_web::test]
+async fn test_historical_cross_date_vat_void_matches_legacy_range_boundary() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let original = purchase(&owner).await;
+    act(&owner, "journals", &original, "void").await;
+    assert_eq!(
+        app.sql(
+            "UPDATE journal_entries SET entry_date = '2026-04-04'
+             WHERE id = (SELECT voided_by_id FROM journal_entries WHERE id = $1::uuid)",
+            &[id_of(&original)],
+        ),
+        1
+    );
+    let report = "/api/v1/reports/vat201";
+    let original_only = owner
+        .get(&format!("{report}?from=2026-03-01&to=2026-03-31"))
+        .await;
+    assert_eq!(original_only.status(), 500, "{}", original_only.text());
+    let reversal_only = owner
+        .get(&format!("{report}?from=2026-04-01&to=2026-04-30"))
+        .await
+        .expect(200);
+    assert_eq!(reversal_only["input_tax"], "0.00");
+    let paired = owner
+        .get(&format!("{report}?from=2026-03-01&to=2026-04-30"))
+        .await
+        .expect(200);
+    assert_eq!(paired["input_tax"], "0.00");
+    assert_eq!(paired["control"]["purchases"], json!([]));
+}
+
+#[actix_web::test]
 async fn test_late_vat_materializes_only_unfiled_candidates_across_many_locks() {
     use chrono::{Months, NaiveDate};
     use diesel::{
@@ -479,21 +511,9 @@ async fn test_late_vat_materializes_only_unfiled_candidates_across_many_locks() 
     );
     assert_eq!(preview["late_items"], now["draft"]["late_items"]);
 
-    let lock_started = std::time::Instant::now();
-    let filed = change(&client, &now, "lock").await;
-    println!(
-        "Worksheet lock across 24 locks took {:?}",
-        lock_started.elapsed()
-    );
-    assert_eq!(filed["late_items"], preview["late_items"]);
-    assert_eq!(
-        filed["control"]["late_purchases"],
-        preview["control"]["late_purchases"]
-    );
-
     // The paired HTTP oracle executes all the membership assertions above.
     // On Rust also assert the actual number of rows crossing the DB boundary.
-    if std::env::var_os("FO_BRIDGE").is_none() {
+    let rows = if std::env::var_os("FO_BRIDGE").is_none() {
         #[derive(QueryableByName)]
         struct Plan {
             #[diesel(column_name = "QUERY PLAN", sql_type = Json)]
@@ -534,6 +554,23 @@ async fn test_late_vat_materializes_only_unfiled_candidates_across_many_locks() 
             })
             .collect();
         println!("Late-items request across 24 locks took {elapsed:?}; rows emitted {rows:?}");
+        Some(rows)
+    } else {
+        None
+    };
+    let lock_started = std::time::Instant::now();
+    let filed = change(&client, &now, "lock").await;
+    println!(
+        "Worksheet lock across 24 locks took {:?}",
+        lock_started.elapsed()
+    );
+    assert_eq!(filed["late_items"], preview["late_items"]);
+    assert_eq!(
+        filed["control"]["late_purchases"],
+        preview["control"]["late_purchases"]
+    );
+
+    if let Some(rows) = rows {
         assert_eq!(rows, [1.0, 1.0]);
     }
 }

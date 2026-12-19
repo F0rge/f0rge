@@ -239,6 +239,190 @@ async fn test_vat_period_over_loopback_serializes_lock_and_refuses_unsigned_post
     serving.await.unwrap().unwrap();
 }
 
+/// Run this through the bridge as well: the harness client switches to Python,
+/// while the loopback client is always the Rust app on the same restricted DB.
+#[actix_web::test]
+async fn test_vat_worksheets_cross_runtime_reopen_and_contended_claims() {
+    use crate::support::factories::ledger::{account_ids, signed_journal};
+    use actix_web::HttpServer;
+    use firstout_backend::app::create;
+    use futures_util::future::join;
+    use std::{net::TcpListener, time::Duration};
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let accounts = account_ids(&owner).await;
+    let purchase = signed_journal(
+        &owner,
+        &accounts,
+        &[("5000", "100"), ("2200", "15"), ("1100", "-115")],
+        "2026-03-15",
+        "posted",
+    )
+    .await;
+    let march = create_vat_period(&owner, "2026-03-01", "2026-04-30").await;
+    let march_url = path_of(&march);
+    let original = post_empty(&owner, &format!("{march_url}/lock"))
+        .await
+        .expect(200);
+    assert_eq!(original["draft"]["input_tax"], "15.00");
+    // Historical VT1 rows carried claims in purchases only.
+    app.sql(
+        "UPDATE vat201_periods SET snapshot_json = snapshot_json #- '{control,purchase_ids}'
+         WHERE id = $1::uuid",
+        &[id_of(&march)],
+    );
+    post_empty(
+        &owner,
+        &format!("/api/v1/journals/{}/void", id_of(&purchase)),
+    )
+    .await
+    .expect(200);
+    let customer = create_customer(&owner, "Two runtimes VAT").await;
+    let sale = create_invoice(&owner, &customer, "2026-03-10", "100.00", "Late sale").await;
+    let may = create_vat_period(&owner, "2026-05-01", "2026-06-30").await;
+    let july = create_vat_period(&owner, "2026-07-01", "2026-08-31").await;
+    let may_url = path_of(&may);
+    let july_url = path_of(&july);
+    let reversal = may["draft"]["control"]["late_purchases"][0]["id"].clone();
+    assert!(reversal.is_string());
+    assert_eq!(may["draft"]["document_ids"], json!([sale["id"]]));
+    assert_eq!(may["draft"]["input_tax"], "-15.00");
+
+    let state = app.state().clone();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = HttpServer::new(move || create(state.clone()))
+        .workers(2)
+        .disable_signals()
+        .listen(listener)
+        .unwrap()
+        .run();
+    let handle = server.handle();
+    let serving = actix_web::rt::spawn(server);
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    let token = app.token_for("owner@example.com").sign();
+    let rust_request = |method, path: &str| {
+        http.request(method, format!("{base}{path}"))
+            .header("Host", "test")
+            .bearer_auth(&token)
+    };
+    let rust_get = async |path: &str| {
+        rust_request(reqwest::Method::GET, path)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let rust_post =
+        |path: &str, body: Value| rust_request(reqwest::Method::POST, path).json(&body).send();
+    assert_eq!(rust_get(&march_url).await["draft"], original["draft"]);
+    assert_eq!(rust_get(&may_url).await["draft"], may["draft"]);
+
+    let may_lock = format!("{may_url}/lock");
+    let july_lock = format!("{july_url}/lock");
+    let filing = json!({"lock_books":true});
+    let (a, (b, july_locked)) = join(
+        owner.post(&may_lock, filing.clone()),
+        join(
+            rust_post(&may_lock, filing.clone()),
+            rust_post(&july_lock, filing.clone()),
+        ),
+    )
+    .await;
+    let mut same_period = [a.status(), b.unwrap().status().as_u16()];
+    same_period.sort();
+    assert_eq!(same_period, [200, 409]);
+    assert_eq!(july_locked.unwrap().status(), 200);
+    let may_saved = rust_get(&may_url).await;
+    assert_eq!(may_saved["draft"], may["draft"]);
+    assert_eq!(
+        owner.get(&may_url).await.expect(200)["draft"],
+        may_saved["draft"]
+    );
+    assert_eq!(
+        rust_get(&july_url).await["draft"]["document_ids"],
+        json!([])
+    );
+    let before = app.rows(
+        "SELECT period_id AS period, actor_user_id AS actor, snapshot_json->'document_ids' AS sales,
+                snapshot_json->'control'->'purchase_ids' AS purchases
+         FROM vat201_period_events WHERE team_id = $1::uuid
+           AND period_id IN ($2::uuid,$3::uuid) ORDER BY period_id",
+        &[&app.team_id().to_string(), id_of(&may), id_of(&july)],
+    );
+    assert_eq!(before.len(), 2);
+    for row in &before {
+        assert_eq!(row["actor"], original["locked_by_user_id"]);
+        if row["period"] == may["id"] {
+            assert_eq!(row["sales"], json!([sale["id"]]));
+            assert_eq!(row["purchases"], json!([reversal]));
+        } else {
+            assert_eq!(row["period"], july["id"]);
+            assert_eq!(row["sales"], json!([]));
+            assert_eq!(row["purchases"], json!([]));
+        }
+    }
+
+    let reopen = |reason| json!({"reason":reason});
+    let may_reopen = format!("{may_url}/reopen");
+    let reason = "Reconcile mixed runtime filing";
+    let answer = rust_post(&may_reopen, reopen(reason)).await.unwrap();
+    assert_eq!(answer.status(), 200);
+    assert_eq!(
+        answer.json::<Value>().await.unwrap()["reopen_reason"],
+        reason
+    );
+    let refiled = owner.post(&may_lock, filing.clone()).await.expect(200);
+    assert_eq!(refiled["draft"], may_saved["draft"]);
+    let reopened = owner.post(&may_reopen, reopen(reason)).await.expect(200);
+    assert_eq!(reopened["draft"], may_saved["draft"]);
+    let answer = rust_post(&may_lock, filing).await.unwrap();
+    assert_eq!(answer.status(), 200);
+    assert_eq!(
+        answer.json::<Value>().await.unwrap()["draft"],
+        may_saved["draft"]
+    );
+
+    let events = app.rows(
+        "SELECT action, reason, snapshot_json->'document_ids' AS sales,
+                snapshot_json->'control'->'purchase_ids' AS purchases
+         FROM vat201_period_events WHERE period_id = $1::uuid ORDER BY created_at",
+        &[id_of(&may)],
+    );
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event["action"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["lock", "reopen", "lock", "reopen", "lock"]
+    );
+    for event in events {
+        assert_eq!(event["sales"], json!([sale["id"]]));
+        assert_eq!(event["purchases"], json!([reversal]));
+        if event["action"] == "reopen" {
+            assert_eq!(event["reason"], reason);
+        }
+    }
+    let books = rust_get("/api/v1/books-periods").await;
+    assert_eq!(list(&books).len(), 2);
+    assert!(
+        list(&books)
+            .iter()
+            .all(|period| period["status"] == "locked")
+    );
+    handle.stop(true).await;
+    serving.await.unwrap().unwrap();
+}
+
 #[actix_web::test]
 async fn test_lock_refuses_invalid_bytes_without_filing() {
     use actix_web::http::Method;
