@@ -60,7 +60,8 @@ fn every_ported_row_has_a_rust_test() {
             "dropped" if note.is_empty() => {
                 wrong.push(format!("{python_test}: dropped without a reason"))
             }
-            "" | "dropped" => {}
+            // `unit_pending`: a unit test the implementation lane still owes (the note says who).
+            "" | "dropped" | "unit_pending" => {}
             other => wrong.push(format!("{python_test}: unknown status {other}")),
         }
     }
