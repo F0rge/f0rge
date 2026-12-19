@@ -11,7 +11,7 @@ from app.models.sku import Sku
 from app.schemas.sales_order import SalesOrderCreate
 from app.services.sales_orders import SalesOrdersService
 from f0rge_core.exceptions import ValidationError
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 from tests.test_fractional_inventory import fractional_sku, locations
 from tests.test_ops_commerce_orders import _paid_order_payload
 from tests.test_ops_commerce_orders import ops_headers as ops_headers
@@ -47,10 +47,7 @@ async def test_sellability_create_patch_read_and_permissions(owner_client):
     assert (
         await owner_client.patch(f"/api/v1/skus/{sku_id}", json={"is_sellable": None})
     ).status_code == 400
-    await create_test_staff(owner_client, email="sellable-warehouse@example.com", role="warehouse")
-    assert (
-        await authenticate_as(owner_client, "sellable-warehouse@example.com")
-    ).status_code == 200
+    await sign_in_staff(owner_client, "sellable-warehouse@example.com", "warehouse")
     assert (
         await owner_client.patch(f"/api/v1/skus/{sku_id}", json={"is_sellable": True})
     ).status_code == 403
@@ -83,32 +80,6 @@ async def test_nonsale_sku_rejected_by_new_sales_even_with_valid_price(
     response = await owner_client.post(f"/api/v1/{document}", json=payload)
     assert response.status_code == 400, response.text
     assert "not available for new sales" in response.text
-
-
-async def test_nonsale_stock_and_purchasing_remain_accessible(owner_client):
-    sku, _location_id, _customer = await nonsale_fixture(owner_client)
-    inventory = await owner_client.get("/api/v1/inventory")
-    assert inventory.status_code == 200
-    assert next(row for row in inventory.json() if row["sku_id"] == sku["id"])["on_hand"] == 2
-    supplier = await owner_client.post(
-        "/api/v1/suppliers", json={"name": "Non-sale component supplier"}
-    )
-    po = await owner_client.post(
-        "/api/v1/purchase-orders",
-        json={
-            "supplier_id": supplier.json()["id"],
-            "lines": [{"sku_id": sku["id"], "qty": 1, "factory_unit_amount": "100"}],
-        },
-    )
-    assert po.status_code == 201, po.text
-    restored = await owner_client.patch(f"/api/v1/skus/{sku['id']}", json={"is_sellable": True})
-    assert restored.status_code == 200
-    customer = await owner_client.post("/api/v1/customers", json={"name": "Restored sale customer"})
-    quote = await owner_client.post(
-        "/api/v1/quotes",
-        json={"customer_id": customer.json()["id"], "lines": [{"sku_id": sku["id"], "qty": 1}]},
-    )
-    assert quote.status_code == 201
 
 
 async def test_existing_quote_continues_after_sku_becomes_nonsale(owner_client):

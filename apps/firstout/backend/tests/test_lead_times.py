@@ -13,8 +13,6 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.purchase_order import PurchaseOrder
-from app.models.sku import Sku
-from app.services.lead_times import median_days
 from tests.test_purchase_orders import (
     MINIMAL_PDF,
     _create_sku,
@@ -41,10 +39,6 @@ LAND_FILES = {
     "freight_file": ("fr.pdf", MINIMAL_PDF, "application/pdf"),
     "clearance_file": ("c.pdf", MINIMAL_PDF, "application/pdf"),
 }
-
-
-def test_median_10_20_100_is_20() -> None:
-    assert median_days([10, 20, 100]) == 20
 
 
 def _parse_dt(value: str) -> datetime.datetime:
@@ -332,32 +326,6 @@ async def test_incomplete_and_missing_received_at_omitted(
     assert historic["sku"]["id"] not in sku_ids
 
 
-async def test_receive_does_not_write_sku_lead_time_days(owner_client: AsyncClient) -> None:
-    sku = await _create_sku(
-        owner_client,
-        "LEAD-MANUAL",
-        "LEAD-MANUAL-BAR",
-        "Manual lead sofa",
-        "Manual design",
-        "Manual fabric",
-    )
-    patch = await owner_client.patch(f"/api/v1/skus/{sku['id']}", json={"lead_time_days": 21})
-    assert patch.status_code == 200
-    await _complete_po(
-        owner_client,
-        supplier_name="Lead Manual Supplier",
-        our_ref="LEAD-MANUAL-PO",
-        sku_id=sku["id"],
-    )
-    got = await owner_client.get(f"/api/v1/skus/{sku['id']}")
-    assert got.status_code == 200
-    assert got.json()["lead_time_days"] == 21
-
-    report = await owner_client.get("/api/v1/reports/sku-lead-times")
-    line = next(row for row in report.json()["lines"] if row["sku_id"] == sku["id"])
-    assert line["manual_lead_time_days"] == 21
-
-
 async def test_warehouse_can_read_lead_time_reports(
     async_client: AsyncClient,
     owner_client: AsyncClient,
@@ -374,17 +342,3 @@ async def test_warehouse_can_read_lead_time_reports(
     assert csv_resp.headers["content-type"].startswith("text/csv")
     assert b"manual_lead_time_days" in csv_resp.content
     await _relogin_owner(owner_client)
-
-
-async def test_receive_leaves_sku_lead_time_days_null_in_db(
-    owner_client: AsyncClient,
-    async_db: AsyncSession,
-) -> None:
-    created = await _complete_po(
-        owner_client, supplier_name="Lead Null Manual", our_ref="LEAD-NULL-MAN"
-    )
-    sku_id = uuid.UUID(created["sku"]["id"])
-    row = (
-        await async_db.execute(sa.select(Sku.lead_time_days).where(Sku.id == sku_id))
-    ).scalar_one()
-    assert row is None

@@ -9,7 +9,11 @@ from decimal import Decimal
 from httpx import AsyncClient
 
 from tests.test_purchase_orders import _create_till, _location_id_by_name, _relogin_owner
-from tests.test_till_basket import BASKET, HELD, SALES, _fill, _get, _line, _stocked
+from tests.test_till_basket import SALES, _line, _stocked
+from tests.test_till_basket import _fill
+from tests.test_till_basket import _get
+from tests.test_till_basket import HELD
+from tests.test_till_basket import BASKET
 
 STAFF = "/api/v1/sales-staff"
 REPORT = "/api/v1/reports/commission"

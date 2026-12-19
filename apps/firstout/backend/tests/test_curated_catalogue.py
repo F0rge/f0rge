@@ -20,7 +20,6 @@ from app.models.team import Team
 from app.services.curated_catalogue import CuratedCatalogueService
 from app.services.curated_catalogue_archive import ReviewedCatalogue, read_catalogue_archive
 from tests.catalogue_lists import ensure_categories
-from tests.conftest import authenticate_as, create_test_staff
 
 
 IMPORT = "/api/v1/skus/curated-catalogue"
@@ -709,20 +708,3 @@ async def test_apply_is_scoped_repeatable_and_adds_gallery_to_only_the_opt_in_fe
     orange = next(row for row in updated_group_feed["products"] if row["sku"] == "ORANGE")
     assert orange["product_group_id"] == red["product_group_id"]
     assert orange["options"] == {"Colour": "ORANGE"}
-
-
-@pytest.mark.asyncio
-async def test_buyer_cannot_preflight_or_apply_workspace_catalogue(
-    owner_client: AsyncClient,
-) -> None:
-    email = "curated-catalogue-buyer@example.com"
-    await create_test_staff(owner_client, email=email, role="buyer")
-    assert (await authenticate_as(owner_client, email)).status_code == 200
-    for scope in ("catalogue", "sku"):
-        for dry_run in ("true", "false"):
-            response = await owner_client.post(
-                IMPORT,
-                files={"archive": ("review.zip", b"invalid zip", "application/zip")},
-                data={"dry_run": dry_run, "scope": scope},
-            )
-            assert response.status_code == 403

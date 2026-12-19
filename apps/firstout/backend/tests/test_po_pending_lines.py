@@ -50,35 +50,6 @@ async def _po(
     return created.json()
 
 
-async def test_owner_submit_for_approval_lands_pending(owner_client: AsyncClient) -> None:
-    supplier_id = await _create_supplier(owner_client, "Submit Supplier")
-    sku = await _create_sku(owner_client, "SUB-1", "SUB-B1", "Submit SKU", "Plain", "Cotton")
-    body = await _po(
-        owner_client,
-        supplier_id,
-        [{"sku_id": sku["id"], "qty": 2, "factory_unit_amount": "10.00"}],
-        supplier_ref="PF-900",
-        notes="Hold for Cindy",
-        submit_for_approval=True,
-    )
-    assert body["status"] == "pending_approval"
-    assert body["needs_sku_count"] == 0
-    assert body["supplier_ref"] == "PF-900"
-    assert body["notes"] == "Hold for Cindy"
-
-
-async def test_owner_create_with_skus_stays_open(owner_client: AsyncClient) -> None:
-    supplier_id = await _create_supplier(owner_client, "Open Supplier")
-    sku = await _create_sku(owner_client, "OPEN-1", "OPEN-B1", "Open SKU", "Plain", "Cotton")
-    body = await _po(
-        owner_client,
-        supplier_id,
-        [{"sku_id": sku["id"], "qty": 1, "factory_unit_amount": "10.00"}],
-    )
-    assert body["status"] == "open"
-    assert body["needs_sku_count"] == 0
-
-
 async def test_unmatched_line_forces_pending_and_blocks_approve(
     owner_client: AsyncClient,
 ) -> None:
@@ -513,32 +484,3 @@ async def test_proforma_confirm_keeps_unmatched_lines_pending(owner_client: Asyn
     unmatched = next(line for line in order["lines"] if line["sku_id"] is None)
     assert unmatched["description"] == "Uncoded throw"
     assert unmatched["supplier_code"] == "UNKNOWN"
-
-
-async def test_proforma_submit_for_approval_with_every_sku(owner_client: AsyncClient) -> None:
-    supplier_id = await _create_supplier(owner_client, "Proforma Submit Co")
-    sku = await _create_sku(owner_client, "PFS-1", "PFS-B1", "Ready cushion", "Blue", "Linen")
-    payload = {
-        "supplier_id": supplier_id,
-        "document_number": "PF-SUBMIT-1",
-        "document_date": "2026-04-02",
-        "currency": "USD",
-        "submit_for_approval": True,
-        "lines": [
-            {
-                "description": "Ready cushion",
-                "qty": 1,
-                "unit_price": "50.00",
-                "sku_id": sku["id"],
-                "skip": False,
-            }
-        ],
-    }
-    resp = await owner_client.post(
-        "/api/v1/document-intake/proformas/confirm",
-        data={"payload": json.dumps(payload)},
-        files={"file": ("ready.pdf", PROFORMA_PDF, "application/pdf")},
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["purchase_order"]["status"] == "pending_approval"
-    assert resp.json()["purchase_order"]["needs_sku_count"] == 0

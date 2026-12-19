@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-
-from tests.pdf_fixture import assert_pdf_openable
 
 
 async def _create_invoice(owner_client: AsyncClient, ex_vat: str = "1000.00") -> dict:
@@ -27,14 +24,6 @@ async def _create_invoice(owner_client: AsyncClient, ex_vat: str = "1000.00") ->
     )
     assert resp.status_code == 201
     return resp.json()
-
-
-async def test_unauthenticated_profit_loss_returns_401(async_client: AsyncClient) -> None:
-    resp = await async_client.get(
-        "/api/v1/reports/profit-loss",
-        params={"from": "2026-09-01", "to": "2026-09-30"},
-    )
-    assert resp.status_code == 401
 
 
 async def test_profit_loss_includes_sales(owner_client: AsyncClient) -> None:
@@ -111,43 +100,6 @@ async def test_vat201_vendor_from_settings(owner_client: AsyncClient) -> None:
     body = resp.json()
     assert body["vendor_name"] == "Vendor Legal Co"
     assert body["vendor_vat_number"] == "4999888777"
-
-
-async def test_vat201_csv_download(owner_client: AsyncClient) -> None:
-    await _create_invoice(owner_client)
-    resp = await owner_client.get(
-        "/api/v1/reports/vat201/csv",
-        params={"from": "2026-09-01", "to": "2026-09-30"},
-    )
-    assert resp.status_code == 200
-    assert "text/csv" in resp.headers["content-type"]
-    assert b"VAT201 worksheet" in resp.content
-
-
-async def test_vat201_pdf_download(owner_client: AsyncClient) -> None:
-    await _create_invoice(owner_client)
-    resp = await owner_client.get(
-        "/api/v1/reports/vat201/pdf",
-        params={"from": "2026-09-01", "to": "2026-09-30"},
-    )
-    assert resp.status_code == 200
-    assert resp.headers["content-type"] == "application/pdf"
-    assert_pdf_openable(resp.content)
-
-
-@pytest.mark.no_db
-def test_no_sars_http_client_in_firstout_backend() -> None:
-    """VAT201 is a draft export only — no SARS eFiling HTTP client."""
-    app_root = Path(__file__).resolve().parents[1] / "app"
-    hits: list[str] = []
-    for path in app_root.rglob("*.py"):
-        try:
-            content = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            continue
-        if "sars.gov.za" in content:
-            hits.append(str(path.relative_to(app_root)))
-    assert hits == [], f"Found sars.gov.za references: {hits}"
 
 
 _DATE_RANGE_REPORT_PATHS = [

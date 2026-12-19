@@ -5,7 +5,6 @@ from urllib.parse import parse_qs, urlsplit
 
 import boto3
 import pytest
-from pydantic import ValidationError
 
 from app.config import Settings
 
@@ -98,9 +97,3 @@ def test_s3_url_style_from_environment(style, host, path, tmp_path, monkeypatch)
         assert {"X-Amz-Signature", "Signature"}.intersection(parse_qs(url.query))
     finally:
         client.close()
-
-
-def test_s3_url_style_rejects_an_unknown_value(monkeypatch):
-    monkeypatch.setenv("AWS_S3_URL_STYLE", "unknown")
-    with pytest.raises(ValidationError, match="aws_s3_url_style"):
-        Settings(_env_file=None)

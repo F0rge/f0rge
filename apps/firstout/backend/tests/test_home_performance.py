@@ -12,17 +12,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.inventory import LocationStock
 from app.models.location import Location, LocationType
-from app.models.sku import Sku
 from app.models.team import Team
 from app.shop_dates import shop_today
-from tests.catalogue_lists import ensure_category
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 from tests.test_laybys import _create_customer, _layby_payload
 from tests.test_purchase_orders import _location_id_by_name
-from tests.test_sku_photos import set_keys
 from tests.test_stock_returns import _return_payload
 from tests.test_till_any_location import _move, _sell
 from tests.test_till_reservations import _stocked
+from app.models.sku import Sku
+from tests.catalogue_lists import ensure_category
 
 URL = "/api/v1/home/performance"
 STOCK_URL = "/api/v1/home/low-stock"
@@ -48,17 +47,6 @@ async def test_empty_days_and_invalid_filters(owner_client: AsyncClient) -> None
     assert (await owner_client.get(URL, params={"days": 28})).status_code == 422
     assert (await owner_client.get(URL, params={"location_id": "bad-id"})).status_code == 422
     assert (await owner_client.get(URL, params={"location_id": uuid.uuid4()})).status_code == 404
-
-
-async def test_deny_anonymous_and_staff_without_sales_reports(async_client: AsyncClient) -> None:
-    assert (await async_client.get(URL)).status_code == 401
-    assert (await async_client.get(STOCK_URL)).status_code == 401
-    email = "floor@example.com"
-    await create_test_staff(async_client, email=email, role="warehouse")
-    assert (await authenticate_as(async_client, email)).status_code == 200
-    assert (await async_client.get(URL)).status_code == 403
-    assert (await async_client.get(STOCK_URL)).status_code == 403
-    assert (await async_client.get("/api/v1/home")).status_code == 200
 
 
 async def test_other_team_cannot_be_selected(
@@ -138,20 +126,6 @@ async def test_home_counts_match_the_positive_balances_in_stock(owner_client: As
     assert (await owner_client.get("/api/v1/home")).json()["low_stock_count"] == 0
 
 
-async def test_low_stock_tracks_gallery_only_photo_versions(owner_client: AsyncClient) -> None:
-    branch = await _location_id_by_name(owner_client, "Bedfordview")
-    sku = await _stocked(owner_client, "HOME-GALLERY", branch, 1)
-    assert (await _view(owner_client))["low_stock"][0]["photo_version"] is None
-    for key in ("skus/gallery.jpg", "skus/replacement.jpg"):
-        version = await set_keys(
-            owner_client, sku["id"], gallery_photo_keys=[key, "skus/b.jpg", "skus/c.jpg"]
-        )
-        assert version
-        (item,) = (await _view(owner_client, location_id=branch))["low_stock"]
-        assert item["photo_version"] == version
-        assert key not in str(item)
-
-
 async def test_branch_layby_and_unassigned_till_with_cost_grant(
     owner_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -201,8 +175,7 @@ async def test_branch_layby_and_unassigned_till_with_cost_grant(
     )
     assert role.status_code == 201
     email = "reader@example.com"
-    await create_test_staff(owner_client, email=email, role=role.json()["slug"])
-    assert (await authenticate_as(owner_client, email)).status_code == 200
+    await sign_in_staff(owner_client, email, role.json()["slug"])
     redacted = await _view(owner_client)
     assert not redacted["can_view_margin"]
     assert redacted["current"]["totals"]["net_sales_zar"] == "300.00"

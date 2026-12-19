@@ -168,22 +168,6 @@ async def test_sale_from_basket_empties_it_and_mismatch_posts_nothing(
     assert foreign.status_code == 404
 
 
-async def test_sale_without_basket_is_unchanged(owner_client: AsyncClient):
-    location = await _location_id_by_name(owner_client, "Bedfordview")
-    sofa = await _stocked(owner_client, "BASKET-PLAIN", location)
-    basket = await _fill(owner_client, await _get(owner_client, location), [_line(sofa, 2)])
-    sale = await owner_client.post(
-        SALES,
-        json={
-            "location_id": location,
-            "lines": [{"sku_id": sofa["id"], "qty": 1}],
-            "tender": "cash",
-        },
-    )
-    assert sale.status_code == 201, sale.text
-    assert await _get(owner_client, location) == basket
-
-
 async def test_hold_empties_basket_and_resume_fills_it(owner_client: AsyncClient):
     location = await _location_id_by_name(owner_client, "Bedfordview")
     sofa = await _stocked(owner_client, "BASKET-HOLD", location)

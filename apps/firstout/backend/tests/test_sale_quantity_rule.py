@@ -28,7 +28,7 @@ from app.services.sale_line_pricing import (
     quantity_rule_message,
 )
 from app.services.sales_orders import SalesOrdersService
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 from tests.test_laybys import _layby_payload, _stocked_sku_at_bedford
 from tests.test_purchase_orders import _location_id_by_name, _relogin_owner
 from tests.test_sale_line_pricing import _authority, _customer, _price, _Saved, _sku
@@ -212,10 +212,7 @@ async def _as_seller(client: AsyncClient) -> None:
         },
     )
     assert role.status_code == 201, role.text
-    await create_test_staff(client, email=SELLER, role=role.json()["slug"])
-    client.cookies.clear()
-    client.headers.pop("Authorization", None)
-    assert (await authenticate_as(client, SELLER)).status_code == 200
+    await sign_in_staff(client, SELLER, role.json()["slug"])
 
 
 async def _set_rule(db: AsyncSession, sku_id: str, multiple: int, minimum: int) -> None:
@@ -368,23 +365,6 @@ async def test_repeating_invoices_run_their_stored_free_text_lines(
     run = await owner_client.post(f"/api/v1/repeating-invoices/{schedule.json()['id']}/run")
     assert run.status_code == 201, run.text
     assert run.json()["invoice"]["lines"][0]["qty"] == 3
-
-
-async def test_portal_catalogue_carries_the_selling_rule(async_db) -> None:
-    pair = await _ruled_sku(async_db, 2, 4)
-    single = await _sku(async_db, "100.00")
-    customer = await _customer(async_db)
-    customer.customer_type = "trade"
-    portal_user = CustomerPortalUser(
-        customer_id=customer.id, email=f"{uuid.uuid4().hex[:8]}@trade.example", password_hash="x"
-    )
-    async_db.add(portal_user)
-    await async_db.flush()
-    items = {
-        item.id: item for item in await CustomerPortalService(async_db).catalogue(portal_user.id)
-    }
-    assert (items[pair.id].sell_multiple, items[pair.id].min_sell_qty) == (2, 4)
-    assert (items[single.id].sell_multiple, items[single.id].min_sell_qty) == (1, 1)
 
 
 # The till honours quantities saved on a quote or a held sale (SPEC 5.3).

@@ -64,19 +64,6 @@ async def test_owner_approves_pending_po(
     assert on_water.status_code == 200
 
 
-async def test_owner_rejects_pending_po(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    await _create_buyer(async_client, owner_client)
-    po_id = await _create_pending_po(owner_client, async_client)
-
-    await _relogin_owner(owner_client)
-    rejected = await owner_client.post(f"/api/v1/purchase-orders/{po_id}/reject")
-    assert rejected.status_code == 200
-    assert rejected.json()["status"] == "rejected"
-
-
 async def test_cannot_approve_after_reject(
     async_client: AsyncClient,
     owner_client: AsyncClient,

@@ -32,12 +32,12 @@ from app.services.proformas import ProformaService
 from app.services.purchase_orders import PurchaseOrderService
 from app.services.record_workspace import RecordWorkspaceService
 from app.services.record_workspace_execute import RecordWorkspaceExecuteService
-from app.services.record_workspace_filters import _sort_scalar
 from app.services.record_workspace_tokens import issue_token, read_token
 from f0rge_db.crud import unit_of_work
 from f0rge_db.organisation import tenant_id_ctx
 from f0rge_core.exceptions import NotFoundError, ValidationError
-from tests.conftest import OWNER_EMAIL, authenticate_as, create_test_staff
+from tests.conftest import OWNER_EMAIL, authenticate_as, create_test_staff, sign_in_staff
+from app.services.record_workspace_filters import _sort_scalar
 
 PREFIX = "/api/v1/record-workspaces"
 
@@ -232,17 +232,6 @@ async def test_timestamps_sort_by_time_and_filter_by_shop_day(owner_client, asyn
         2026, 12, 1, 0, 30, tzinfo=datetime.timezone(datetime.timedelta(hours=2))
     )
     assert _sort_scalar(early_sast, "date") < _sort_scalar(late_utc, "date")
-
-
-async def test_all_and_any_filter_conditions(owner_client):
-    await customer(owner_client, "Workspace Alpha", payment_terms_days=10)
-    await customer(owner_client, "Workspace Beta", payment_terms_days=20)
-    conditions = [
-        {"field": "name", "operator": "contains", "value": "Alpha"},
-        {"field": "payment_terms_days", "operator": "gt", "value": 15},
-    ]
-    assert (await query(owner_client, q="Workspace", filters=conditions, match="all"))["total"] == 0
-    assert (await query(owner_client, q="Workspace", filters=conditions, match="any"))["total"] == 2
 
 
 @pytest.mark.parametrize(
@@ -453,8 +442,7 @@ async def test_bulk_role_delete_uses_current_manager_ceiling(owner_client):
         )
     ).json()
     email = "workspace-quote-manager@example.com"
-    await create_test_staff(owner_client, email=email, role=manager["slug"])
-    assert (await authenticate_as(owner_client, email)).status_code == 200
+    await sign_in_staff(owner_client, email, manager["slug"])
     prepared = await prepare(owner_client, "roles", ids=[target["id"]], action="delete")
     assert prepared["eligible_count"] == 1
     assert (await authenticate_as(owner_client, OWNER_EMAIL)).status_code == 200

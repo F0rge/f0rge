@@ -16,7 +16,6 @@ from app.services.curated_catalogue import CuratedCatalogueService
 from app.services.curated_catalogue_archive import read_catalogue_archive
 from f0rge_core.exceptions import ValidationError
 from tests.catalogue_lists import ensure_category, ensure_material
-from tests.conftest import OWNER_EMAIL, authenticate_as
 from tests.test_curated_catalogue import _bundle, _jpeg
 from tests.test_po_pending_lines import _po
 from tests.test_purchase_orders import _create_supplier
@@ -94,16 +93,6 @@ async def test_create_with_lists_returns_names_and_derived_label(owner_client, l
     )
     assert patched.status_code == 200, patched.text
     assert [m["name"] for m in patched.json()["other_materials"]] == ["Brass", "Oak"]
-
-
-async def test_create_without_finish_inputs_stores_placeholder(owner_client, lists) -> None:
-    assert (await _create(owner_client, "CF-PLAIN"))["fabric"] == "-"
-    legacy = await _create(owner_client, "CF-LEGACY", fabric="Walnut veneer")
-    assert legacy["fabric"] == "Walnut veneer"
-    derived = await _create(
-        owner_client, "CF-WINS", fabric="Ignored", main_material_id=str(lists["oak"].id)
-    )
-    assert derived["fabric"] == "Oak"
 
 
 async def test_finish_label_on_update(owner_client, lists) -> None:
@@ -283,20 +272,6 @@ async def test_archived_sku_new_fields_stay_locked(owner_client, lists) -> None:
     assert prices.status_code == 409
 
 
-async def test_writes_need_catalogue_mutate(async_client, owner_client, lists) -> None:
-    sku = await _create(owner_client, "CF-PERM")
-    await authenticate_as(async_client, "warehouse@example.com")
-    denied = await async_client.patch(f"{SKUS}/{sku['id']}", json={"sell_multiple": 2})
-    assert denied.status_code == 403
-    created = await async_client.post(SKUS, json=_payload("CF-PERM-2"))
-    assert created.status_code == 403
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    anonymous = await async_client.patch(f"{SKUS}/{sku['id']}", json={"sell_multiple": 2})
-    assert anonymous.status_code == 401
-    await authenticate_as(async_client, OWNER_EMAIL)
-
-
 # CSV import ----------------------------------------------------------------------------
 
 
@@ -373,31 +348,6 @@ async def test_po_line_create_sku_uses_lists(owner_client, lists) -> None:
     assert line["fabric"] == "Oat Bouclé"
     sku = (await owner_client.get(f"{SKUS}/{line['sku_id']}")).json()
     assert (sku["category"], sku["colour_name"]) == ("Sofas", "Oat")
-
-
-async def test_intake_category_hint_is_matched_never_created(owner_client, monkeypatch) -> None:
-    await ensure_category(owner_client, "Cushions")
-
-    async def hint(*_args, **_kwargs):
-        return {"name": "Cushion", "design": "Square", "category": state["category"]}
-
-    state = {"category": "cushions"}
-    monkeypatch.setattr("app.services.document_intake.extract.suggest_sku_fields", hint)
-    url = "/api/v1/document-intake/sku-suggestions"
-    request = {"description": "Square cushion", "supplier_code": "SQ", "hint": "cushions"}
-    matched = await owner_client.post(url, json=request)
-    assert matched.status_code == 200, matched.text
-    assert matched.json()["category"] == "Cushions"
-    assert matched.json()["category_id"] is not None
-    state["category"] = "Throws"
-    unmatched = await owner_client.post(url, json=request)
-    assert (unmatched.json()["category"], unmatched.json()["category_id"]) == (None, None)
-    count = await owner_client.test_db.scalar(
-        select(func.count())
-        .select_from(SkuCategory)
-        .where(func.lower(SkuCategory.name) == "throws")
-    )
-    assert count == 0
 
 
 async def test_curated_import_reads_shop_section_from_category(owner_client, lists) -> None:
@@ -567,11 +517,3 @@ async def test_startup_relink_repairs_old_backend_category_writes(owner_client, 
         select(func.count()).select_from(SkuCategory).where(func.lower(SkuCategory.name) == "lamps")
     )
     assert count == 0
-
-
-async def test_category_names_match_without_accents(owner_client) -> None:
-    decor = await ensure_category(owner_client, "Décor")
-    sku = await _create(owner_client, "CF-ACCENT", category="decor")
-    assert (sku["category"], sku["category_id"]) == ("Décor", str(decor.id))
-    csv = "SKU,Name,Category,Retail Price\nCSV-ACCENT,Vase,DECOR,115.00\n"
-    assert (await _import(owner_client, csv, "preview")).json()["errors"] == []

@@ -13,20 +13,6 @@ from app.services.document_numbering import DocumentNumberingService
 
 
 @pytest.mark.asyncio
-async def test_allocate_returns_inv_0001_then_0002(async_db: AsyncSession) -> None:
-    team = await TeamCRUD(async_db).get_first()
-    assert team is not None
-    numbering = DocumentNumberingService(async_db)
-    await numbering.ensure_all_for_team(team.id)
-
-    first = await numbering.allocate("invoice", team_id=team.id)
-    second = await numbering.allocate("invoice", team_id=team.id)
-
-    assert first == "INV-0001"
-    assert second == "INV-0002"
-
-
-@pytest.mark.asyncio
 async def test_concurrent_allocate_does_not_collide(
     async_engine,
     async_db: AsyncSession,

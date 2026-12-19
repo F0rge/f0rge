@@ -36,7 +36,7 @@ from app.schemas.ops_commerce import StorefrontStockRequest
 from app.shop_dates import shop_today
 from f0rge_db.organisation import tenant_id_ctx
 from app.database import TenantSession
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 from tests.test_laybys import _create_customer
 from tests.test_purchase_orders import _location_id_by_name
 
@@ -231,8 +231,7 @@ async def test_each_role_sees_only_its_widgets(
     for path in (*WIDGETS, "layout"):
         assert (await async_client.get(f"{HOME}/{path}")).status_code == 401
     email = f"home-{role}@example.com"
-    await create_test_staff(async_client, email=email, role=role)
-    assert (await authenticate_as(async_client, email)).status_code == 200
+    await sign_in_staff(async_client, email, role)
     expected = {path: 200 for path in WIDGETS}
     expected["best-sellers"] = 200 if sales else 403
     for path in ("owed", "bills-to-pay", "cash"):
@@ -756,8 +755,7 @@ async def test_layout_is_per_person_and_drops_retired_widgets(
         assert (await owner_client.put(f"{HOME}/layout", json=bad)).status_code == 422
 
     # owner_client is async_client signed in as the owner; now it is someone else.
-    await create_test_staff(async_client, email="home-layout@example.com", role="till")
-    assert (await authenticate_as(async_client, "home-layout@example.com")).status_code == 200
+    await sign_in_staff(async_client, "home-layout@example.com", "till")
     assert (await async_client.get(f"{HOME}/layout")).json() == default
     assert (await async_client.put(f"{HOME}/layout", json={"widgets": []})).status_code == 200
     rows = (await db.execute(sa.select(HomeLayoutRecord.widgets))).scalars().all()

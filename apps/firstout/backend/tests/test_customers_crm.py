@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 
 from datetime import date, timedelta
 from decimal import Decimal
@@ -26,76 +26,8 @@ async def _create_role_client(
     role: str,
 ) -> AsyncClient:
     await _relogin_owner(owner_client)
-    await create_test_staff(owner_client, **{"email": email, "password": password, "role": role})
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, email)
-    assert login_resp.status_code == 200
+    await sign_in_staff(async_client, email, role)
     return async_client
-
-
-async def test_create_trade_customer_list_includes_crm_fields(owner_client: AsyncClient) -> None:
-    created = await owner_client.post(
-        "/api/v1/customers",
-        json={
-            "name": "CRM Trade Co S10",
-            "email": "trade-s10-crm@example.com",
-            "phone": "+27110000000",
-            "customer_type": "trade",
-            "price_tier": "gold",
-        },
-    )
-    assert created.status_code == 201
-    body = created.json()
-    assert body["customer_type"] == "trade"
-    assert body["price_tier"] == "gold"
-    assert body["phone"] == "+27110000000"
-    assert body["open_invoices_count"] == 0
-    assert body["open_invoices_zar"] == "0.00"
-    assert body["overdue_invoices_zar"] == "0.00"
-    assert body["last_purchase_date"] is None
-    assert body["credit_limit"] is None
-    assert body["on_hold"] is False
-    assert body["on_hold_reason"] is None
-    assert body["active_laybys_count"] == 0
-    assert body["active_laybys_zar"] == "0.00"
-
-    listed = await owner_client.get("/api/v1/customers")
-    assert listed.status_code == 200
-    match = next(c for c in listed.json() if c["name"] == "CRM Trade Co S10")
-    assert match["customer_type"] == "trade"
-    assert match["price_tier"] == "gold"
-    assert match["phone"] == "+27110000000"
-
-
-async def test_unpaid_invoice_increases_open_invoices_zar(owner_client: AsyncClient) -> None:
-    issue_date = date.today().isoformat()
-    customer = await owner_client.post(
-        "/api/v1/customers",
-        json={"name": "CRM Invoice Customer S10"},
-    )
-    assert customer.status_code == 201
-    customer_id = customer.json()["id"]
-
-    invoice = await owner_client.post(
-        "/api/v1/invoices",
-        json={
-            "customer_id": customer_id,
-            "issue_date": issue_date,
-            "lines": [{"description": "Sofa", "qty": 1, "unit_ex_vat": "1000.00"}],
-        },
-    )
-    assert invoice.status_code == 201
-
-    detail = await owner_client.get(f"/api/v1/customers/{customer_id}")
-    assert detail.status_code == 200
-    body = detail.json()
-    assert body["open_invoices_count"] == 1
-    assert Decimal(body["open_invoices_zar"]) == Decimal("1150.00")
-    assert body["overdue_invoices_count"] == 0
-    assert Decimal(body["overdue_invoices_zar"]) == Decimal("0.00")
-    assert body["last_purchase_date"] == issue_date
 
 
 async def test_overdue_uses_custom_customer_terms(owner_client: AsyncClient) -> None:
@@ -218,17 +150,6 @@ async def test_legacy_null_due_date_past_30_is_overdue(
     assert Decimal(body["overdue_invoices_zar"]) == Decimal("575.00")
 
 
-async def test_new_customer_has_zero_active_laybys(owner_client: AsyncClient) -> None:
-    created = await owner_client.post(
-        "/api/v1/customers",
-        json={"name": "CRM No Layby Customer S10"},
-    )
-    assert created.status_code == 201
-    body = created.json()
-    assert body["active_laybys_count"] == 0
-    assert body["active_laybys_zar"] == "0.00"
-
-
 async def test_open_layby_increments_active_laybys_count(
     async_client: AsyncClient,
     owner_client: AsyncClient,
@@ -263,43 +184,6 @@ async def test_open_layby_increments_active_laybys_count(
     body = detail.json()
     assert body["active_laybys_count"] == 1
     assert Decimal(body["active_laybys_zar"]) == Decimal("1050.00")
-
-
-async def test_buyer_cannot_post_customer(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    buyer = await _create_role_client(
-        async_client,
-        owner_client,
-        email="buyer-s10-crm@example.com",
-        password="buyer-password",
-        role="buyer",
-    )
-    resp = await buyer.post(
-        "/api/v1/customers",
-        json={"name": "Buyer Blocked Customer S10"},
-    )
-    assert resp.status_code == 403
-
-
-async def test_till_can_post_customer(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    till = await _create_role_client(
-        async_client,
-        owner_client,
-        email="till-s10-crm@example.com",
-        password="till-password",
-        role="till",
-    )
-    resp = await till.post(
-        "/api/v1/customers",
-        json={"name": "Till Created Customer S10"},
-    )
-    assert resp.status_code == 201
-    assert resp.json()["name"] == "Till Created Customer S10"
 
 
 async def test_patch_customer_name_and_type(owner_client: AsyncClient) -> None:

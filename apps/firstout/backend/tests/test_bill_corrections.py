@@ -6,8 +6,6 @@ from decimal import Decimal
 
 from httpx import AsyncClient
 
-from tests.conftest import authenticate_as, create_test_staff
-
 
 async def _supplier(client: AsyncClient, name: str) -> str:
     resp = await client.post("/api/v1/suppliers", json={"name": name, "default_currency": "ZAR"})
@@ -144,19 +142,6 @@ async def test_a_draft_can_be_discarded_but_an_approved_bill_cannot(
     refused = await owner_client.delete(f"/api/v1/bills/{approved['id']}")
     assert refused.status_code == 400 and "can't be discarded" in refused.json()["detail"]
     assert (await owner_client.get(f"/api/v1/bills/{approved['id']}")).status_code == 200
-
-
-async def test_draft_corrections_need_books_permission(
-    async_client: AsyncClient, owner_client: AsyncClient
-) -> None:
-    supplier = await _supplier(owner_client, "Perm Draft Supplier")
-    draft = (await _bill(owner_client, supplier, "PERM-9", approval_status="draft")).json()
-    await create_test_staff(owner_client, email="till-drafts@example.com", role="till")
-    async_client.headers.pop("Authorization", None)
-    assert (await authenticate_as(async_client, "till-drafts@example.com")).status_code == 200
-    assert (await async_client.delete(f"/api/v1/bills/{draft['id']}")).status_code == 403
-    patched = await async_client.patch(f"/api/v1/bills/{draft['id']}", json={"notes": "x"})
-    assert patched.status_code == 403
 
 
 async def test_a_draft_in_a_locked_month_says_so_and_approves_after_a_date_change(

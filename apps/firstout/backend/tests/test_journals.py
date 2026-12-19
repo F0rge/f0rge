@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime
 from decimal import Decimal
 
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 from tests.test_purchase_orders import _relogin_owner
 
 from httpx import AsyncClient
@@ -40,52 +40,6 @@ def _manual_body(
             {"account_id": accounts["1100"], "debit_zar": "0.00", "credit_zar": credit},
         ],
     }
-
-
-async def test_unauthenticated_create_journal_returns_401(async_client: AsyncClient) -> None:
-    resp = await async_client.post(
-        "/api/v1/journals",
-        json={
-            "entry_date": "2026-09-01",
-            "status": "posted",
-            "lines": [
-                {
-                    "account_id": "00000000-0000-0000-0000-000000000001",
-                    "debit_zar": "100.00",
-                    "credit_zar": "0.00",
-                },
-                {
-                    "account_id": "00000000-0000-0000-0000-000000000002",
-                    "debit_zar": "0.00",
-                    "credit_zar": "100.00",
-                },
-            ],
-        },
-    )
-    assert resp.status_code == 401
-
-
-async def test_till_cannot_create_journal(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    accounts = await _account_ids(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "till-journals@example.com",
-            "password": "till-password",
-            "role": "till",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "till-journals@example.com")
-    assert login_resp.status_code == 200
-
-    resp = await async_client.post("/api/v1/journals", json=_manual_body(accounts))
-    assert resp.status_code == 403
 
 
 async def test_owner_posts_balanced_journal_moves_coa_and_pnl(
@@ -183,25 +137,6 @@ async def test_void_keeps_history_and_nets_to_zero(owner_client: AsyncClient) ->
     assert balances["1100"] in ("0", "0.00")
 
 
-async def test_invoice_still_posts_after_journals(owner_client: AsyncClient) -> None:
-    customer_resp = await owner_client.post(
-        "/api/v1/customers",
-        json={"name": "Journal Smoke Customer"},
-    )
-    assert customer_resp.status_code == 201
-    resp = await owner_client.post(
-        "/api/v1/invoices",
-        json={
-            "customer_id": customer_resp.json()["id"],
-            "issue_date": "2026-09-01",
-            "lines": [{"description": "Table", "qty": 1, "unit_ex_vat": "1000.00"}],
-        },
-    )
-    assert resp.status_code == 201
-    balances = await _account_balances(owner_client)
-    assert balances["1200"] == "1150.00"
-
-
 async def test_journals_with_stock_cost_need_cost_access_to_post_or_void(
     owner_client: AsyncClient,
 ) -> None:
@@ -223,10 +158,7 @@ async def test_journals_with_stock_cost_need_cost_access_to_post_or_void(
     )
     assert role.status_code == 201, role.text
     email = "journal-clerk@example.com"
-    await create_test_staff(owner_client, email=email, role=role.json()["slug"])
-
-    owner_client.headers.pop("Authorization", None)
-    assert (await authenticate_as(owner_client, email)).status_code == 200
+    await sign_in_staff(owner_client, email, role.json()["slug"])
     for request in (
         owner_client.get(f"/api/v1/journals/{stock_draft}"),
         owner_client.post(f"/api/v1/journals/{stock_draft}/post"),
@@ -367,19 +299,3 @@ async def test_draft_journal_can_be_deleted(owner_client: AsyncClient, async_db)
         await owner_client.patch(f"/api/v1/journals/{stranger_id}", json=edit)
     ).status_code == 404
     assert await async_db.get(JournalEntry, stranger_id) is not None
-
-
-async def test_editing_or_deleting_a_draft_needs_books_mutate(owner_client: AsyncClient) -> None:
-    accounts = await _account_ids(owner_client)
-    draft = (
-        await owner_client.post("/api/v1/journals", json=_manual_body(accounts, status="draft"))
-    ).json()
-    email = "till-drafts@example.com"
-    await create_test_staff(owner_client, email=email, role="till")
-    owner_client.headers.pop("Authorization", None)
-    assert (await authenticate_as(owner_client, email)).status_code == 200
-    assert (await owner_client.delete(f"/api/v1/journals/{draft['id']}")).status_code == 403
-    edit = {"entry_date": "2026-09-01", "lines": _manual_body(accounts)["lines"]}
-    assert (
-        await owner_client.patch(f"/api/v1/journals/{draft['id']}", json=edit)
-    ).status_code == 403

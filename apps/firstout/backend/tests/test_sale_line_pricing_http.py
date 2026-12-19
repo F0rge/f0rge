@@ -5,7 +5,7 @@ from io import BytesIO
 from httpx import AsyncClient
 from pypdf import PdfReader
 
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import authenticate_as, sign_in_staff
 from tests.test_laybys import _layby_payload, _stocked_sku_at_bedford
 from tests.test_purchase_orders import _create_sku, _location_id_by_name, _relogin_owner
 from tests.test_till import _inventory_on_hand
@@ -192,8 +192,7 @@ async def test_custom_role_with_till_discount_discounts_a_quote_but_cannot_overr
         json={"name": "Quote desk", "permissions": ["sales.quotes", "till.discount"]},
     )
     assert role.status_code == 201, role.text
-    await create_test_staff(owner_client, email="quote-desk@example.com", role=role.json()["slug"])
-    assert (await authenticate_as(async_client, "quote-desk@example.com")).status_code == 200
+    await sign_in_staff(async_client, "quote-desk@example.com", role.json()["slug"])
 
     line = {"sku_id": sku["id"], "qty": 3, "discount_percent": "10"}
     quote = await async_client.post(
