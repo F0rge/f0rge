@@ -188,10 +188,14 @@ impl Mcp {
                 let page = self
                     .call("find_actions", json!({"tab": tab, "offset": offset}))
                     .await;
-                for action in page["actions"].as_array().unwrap() {
+                let actions = page["actions"].as_array().unwrap();
+                assert!(actions.len() <= 3, "oversized page in {tab} at {offset}");
+                for action in actions {
                     let name = text(&action["name"]);
                     assert!(names.insert(name.to_owned()), "duplicate {name} in {tab}");
-                    offered.insert(name.to_owned(), action.clone());
+                    if let Some(previous) = offered.insert(name.to_owned(), action.clone()) {
+                        assert_eq!(&previous, action, "inconsistent {name} in {tab}");
+                    }
                 }
                 let next = page.get("next_offset").expect("missing next_offset");
                 if next.is_null() {
@@ -200,7 +204,9 @@ impl Mcp {
                 let next = next
                     .as_u64()
                     .expect("next_offset must be a nonnegative integer");
-                assert!(next > offset && next <= 10_000, "{tab}: {offset} -> {next}");
+                assert_eq!(actions.len(), 3, "short nonterminal page in {tab}");
+                assert_eq!(next, offset + 3, "wrong offset in {tab}");
+                assert!(next <= 10_000, "too many pages in {tab}");
                 offset = next;
             }
         }
@@ -434,7 +440,12 @@ pub fn remove_trigger(app: &TestApp) {
 /// Stops every request that is about to add a row to this table, until `release`. The
 /// trigger stays: `remove_trigger` takes it away.
 pub fn pause_inserts(app: &TestApp, table: &str) -> RowLock {
+    pause_inserts_after(app, table, "")
+}
+
+/// Check the writing transaction's view immediately before pausing the insert.
+pub fn pause_inserts_after(app: &TestApp, table: &str, check: &str) -> RowLock {
     let wait = "PERFORM pg_advisory_xact_lock_shared(hashtext(TG_TABLE_NAME));";
-    on_write(app, "BEFORE INSERT", table, wait);
+    on_write(app, "BEFORE INSERT", table, &format!("{check} {wait}"));
     RowLock::hold_as_written(app, "SELECT pg_advisory_xact_lock(hashtext($1))", table)
 }

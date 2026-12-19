@@ -13,7 +13,10 @@ use futures_util::future::join;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::support::{OWNER_EMAIL, TestApp};
+use crate::support::{
+    OWNER_EMAIL, TestApp,
+    factories::mcp::{pause_inserts, remove_trigger},
+};
 
 const ME: &str = "/api/v1/auth/me";
 const LOCATIONS: &str = "/api/v1/locations";
@@ -83,10 +86,20 @@ async fn test_external_request_cannot_become_an_actor() {
         assert_eq!(forged.get(ME).await.status(), 401);
     }
 
-    // An actor on another request at the same time is not visible here.
+    // Hold the actor inside an authorised write for the entire external request.
     let tool = app.anonymous().acting_as(owner);
-    let (tool, external) = join(tool.get(ME), hostile.get(ME)).await;
-    assert_eq!((tool.status(), external.status()), (200, 401));
+    let mut write = pause_inserts(&app, "locations");
+    let bay = json!({"name":"Overlap bay", "type":"warehouse"});
+    let (created, external) = join(tool.post(LOCATIONS, bay), async {
+        write.wait_for_waiting(1).await;
+        let response = hostile.get(ME).await;
+        write.release();
+        response
+    })
+    .await;
+    remove_trigger(&app);
+    assert_eq!((created.status(), external.status()), (201, 401));
+    assert_eq!(tool.get(ME).await.status(), 200);
 }
 
 #[actix_web::test]
@@ -103,6 +116,17 @@ async fn test_actor_ends_with_its_block_and_never_combines_with_a_bearer() {
             .status(),
         200
     );
+    assert_eq!(client.get(ME).await.status(), 401);
+
+    // A conflict inside the authenticated handler also ends the actor's scope.
+    let duplicate = json!({"name":"Bedfordview", "type":"warehouse"});
+    let refused = client
+        .clone()
+        .acting_as(warehouse.clone())
+        .post(LOCATIONS, duplicate)
+        .await;
+    assert_eq!(refused.status(), 409);
+    assert_eq!(refused.detail(), "A location with this name already exists");
     assert_eq!(client.get(ME).await.status(), 401);
 
     // A valid sign-in for someone else neither wins nor is silently ignored.

@@ -457,11 +457,13 @@ async fn test_route_refusals_are_reported_and_saved_as_failed() {
         json!({"state": "failed", "http_status": 409, "message": message})
     );
     // The request ID is spent. A replay reports the refusal and changes nothing.
+    it.app.take_statements();
     let replay = mcp.write(&duplicate).await;
     assert_eq!(replay["status"], "failed");
     let told = text(&replay["message"]);
     assert!(told.starts_with(message) && told.contains("new request ID"));
     assert_eq!(mcp.lookup(&duplicate["request_id"]).await, replay);
+    assert_eq!(it.supplier_statements(), (0, 0));
     assert_eq!(it.suppliers("Archive race supplier"), 1);
     // Never a success for a write that failed.
     assert_eq!(
