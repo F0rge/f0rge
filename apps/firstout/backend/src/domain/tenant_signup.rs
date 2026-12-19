@@ -21,28 +21,6 @@ pub const MAX_BUSINESSES: i64 = 3;
 /// In place of a password digest. It matches no password.
 pub const NO_PASSWORD: &str = "!clerk-only";
 
-/// The materials a new business starts with, and their families.
-pub const DEFAULT_MATERIALS: [(&str, &str); 18] = [
-    ("Bouclé", "fabric"),
-    ("Velvet", "fabric"),
-    ("Linen", "fabric"),
-    ("Wool", "fabric"),
-    ("Leather", "leather"),
-    ("Oak", "wood"),
-    ("Ash", "wood"),
-    ("Teak", "wood"),
-    ("Beech", "wood"),
-    ("Walnut", "wood"),
-    ("Pine", "wood"),
-    ("Travertine", "stone"),
-    ("Marble", "stone"),
-    ("Brass", "metal"),
-    ("Steel", "metal"),
-    ("Aluminium", "metal"),
-    ("Glass", "glass"),
-    ("Rattan", "woven"),
-];
-
 /// The marker Clerk keeps on a membership that came from one of our invitations.
 const MARKER: &str = "firstout_invitation_id";
 

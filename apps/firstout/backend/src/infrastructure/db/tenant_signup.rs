@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::{
     functions::{hashtextextended, pg_advisory_xact_lock},
     schema::{
-        clerk_webhook_events, materials, memberships, sku_categories, tenant_invitations,
+        clerk_webhook_events, memberships, tenant_invitations,
         tenant_provisioning_attempts as attempts, users,
     },
 };
@@ -235,46 +235,6 @@ pub fn disable_membership(conn: &mut PgConnection, id: Uuid, now: Timestamp) -> 
         .set((
             memberships::is_disabled.eq(true),
             memberships::updated_at.eq(now),
-        ))
-        .execute(conn)?;
-    Ok(())
-}
-
-// The lists a new business starts with.
-
-pub fn insert_category(
-    conn: &mut PgConnection,
-    name: &str,
-    shop_category: Option<&str>,
-    now: Timestamp,
-) -> QueryResult<()> {
-    diesel::insert_into(sku_categories::table)
-        .values((
-            sku_categories::id.eq(Uuid::new_v4()),
-            sku_categories::name.eq(name),
-            sku_categories::shop_category.eq(shop_category),
-            sku_categories::is_archived.eq(false),
-            sku_categories::created_at.eq(now),
-            sku_categories::updated_at.eq(now),
-        ))
-        .execute(conn)?;
-    Ok(())
-}
-
-pub fn insert_material(
-    conn: &mut PgConnection,
-    name: &str,
-    family: &str,
-    now: Timestamp,
-) -> QueryResult<()> {
-    diesel::insert_into(materials::table)
-        .values((
-            materials::id.eq(Uuid::new_v4()),
-            materials::name.eq(name),
-            materials::family.eq(family),
-            materials::is_archived.eq(false),
-            materials::created_at.eq(now),
-            materials::updated_at.eq(now),
         ))
         .execute(conn)?;
     Ok(())

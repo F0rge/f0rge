@@ -11,6 +11,7 @@ use crate::{
     config::Config,
     domain::{
         accounts::CATEGORY_MAPS,
+        catalogue_lists::DEFAULT_MATERIALS,
         clerk_profile::{display_name, verified_primary_email},
         customers::WALK_IN_CUSTOMER_NAME,
         error::{Error, Result},
@@ -19,13 +20,12 @@ use crate::{
         permissions::SLUG_OWNER,
         shop_categories::default_section,
         tenant_signup::{
-            DEFAULT_MATERIALS, MAX_BUSINESSES, MAX_MEMBERS, NO_PASSWORD, Organisation,
-            SignupAttempt, SignupIntent,
+            MAX_BUSINESSES, MAX_MEMBERS, NO_PASSWORD, Organisation, SignupAttempt, SignupIntent,
         },
         users::{Membership, Team, User},
     },
     infrastructure::db::{
-        Tx, directory, locations, portal, team_settings,
+        Tx, catalogue_lists, directory, locations, portal, team_settings,
         tenant_signup::{self as rows, NewClerkUser},
     },
     state::AppState,
@@ -264,10 +264,10 @@ fn fill(
     accounts::ensure_bank_accounts(tx)?;
     for codes in &CATEGORY_MAPS {
         let section = default_section(codes.category);
-        rows::insert_category(tx, codes.category, section, now)?;
+        catalogue_lists::insert_category(tx, codes.category, None, section, now)?;
     }
     for (name, family) in DEFAULT_MATERIALS {
-        rows::insert_material(tx, name, family, now)?;
+        catalogue_lists::insert_material(tx, name, family, now)?;
     }
     numbering::ensure_sequences(tx)?;
     portal::insert_named_customer_once(tx, WALK_IN_CUSTOMER_NAME, now)?;

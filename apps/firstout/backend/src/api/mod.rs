@@ -23,14 +23,18 @@ pub mod accounts;
 pub mod auth;
 pub mod books_events;
 pub mod books_periods;
+pub mod catalogue_lists;
 pub mod category_accounts;
 pub mod clerk_webhooks;
+pub mod cost_audit;
 pub mod health;
+pub mod inventory;
 pub mod journal_import;
 pub mod journals;
 pub mod locations;
 pub mod roles;
 pub mod settings;
+pub mod stocktakes;
 pub mod tenant_signup;
 pub mod users;
 
@@ -42,14 +46,18 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(auth::configure)
         .configure(books_events::configure)
         .configure(books_periods::configure)
+        .configure(catalogue_lists::configure)
         .configure(category_accounts::configure)
         .configure(clerk_webhooks::configure)
+        .configure(cost_audit::configure)
         .configure(health::configure)
+        .configure(inventory::configure)
         .configure(journal_import::configure)
         .configure(journals::configure)
         .configure(locations::configure)
         .configure(roles::configure)
         .configure(settings::configure)
+        .configure(stocktakes::configure)
         .configure(tenant_signup::configure)
         .configure(users::configure);
 }

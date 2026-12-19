@@ -4,7 +4,7 @@
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
-use super::time::Timestamp;
+use super::{money::divide, time::Timestamp};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LocationStock {
@@ -55,16 +55,19 @@ pub fn sku_level_unit_cost(
             value += on_hand * unit_cost;
         }
     }
-    (!quantity.is_zero()).then(|| value / quantity)
+    divide(value, quantity)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn d(value: &str) -> Decimal {
+        value.parse().unwrap()
+    }
+
     #[test]
     fn the_average_skips_empty_and_unpriced_locations() {
-        let d = |value: &str| value.parse::<Decimal>().unwrap();
         let rows = [
             (d("2.0000"), Some(d("10.0000"))),
             (d("6.0000"), Some(d("20.0000"))),
@@ -73,5 +76,22 @@ mod tests {
         ];
         assert_eq!(sku_level_unit_cost(rows), Some(d("17.5")));
         assert_eq!(sku_level_unit_cost([(d("5"), None)]), None);
+    }
+
+    /// Expected texts from Python's `sku_level_unit_cost`.
+    #[test]
+    fn the_average_prints_like_the_pythons() {
+        let text = |rows: &[(&str, &str)]| {
+            let rows = rows
+                .iter()
+                .map(|(on_hand, cost)| (d(on_hand), Some(d(cost))));
+            sku_level_unit_cost(rows).unwrap().to_string()
+        };
+        let rows = [("4.2500", "85.2941"), ("4.0000", "33.3333")];
+        assert_eq!(text(&rows), "60.10098484848484848484848485");
+        assert_eq!(
+            text(&[("2.0000", "10.0000"), ("2.0000", "30.0000")]),
+            "20.0000"
+        );
     }
 }
