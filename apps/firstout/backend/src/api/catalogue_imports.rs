@@ -3,7 +3,7 @@ use utoipa::ToSchema;
 use utoipa_actix_web::service_config::ServiceConfig;
 
 use super::{
-    extract::{Form, FormFields, Uploads},
+    extract::{Form, FormFields, validate},
     reply::{Reply, ok},
     session::Staff,
 };
@@ -13,7 +13,7 @@ use crate::{
         catalogue_imports::{
             CatalogueImportCommitResponse, CatalogueImportPreviewResponse, ImportUpload,
         },
-        error::{Error, Issue, Result},
+        error::{Error, Result},
         permissions::Require,
     },
     input,
@@ -27,7 +27,6 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
 input! {
     #[derive(Debug)]
     struct CatalogueImportForm {
-        pub soh: Option<String> = None;
         pub inventory_map: Option<String> = None;
         pub soh_map: Option<String> = None;
     }
@@ -35,6 +34,7 @@ input! {
 
 impl FormFields for CatalogueImportForm {
     const REQUIRED_FILES: &'static [&'static str] = &["inventory"];
+    const OPTIONAL_FILES: &'static [&'static str] = &["soh"];
 }
 
 fn upload_schema() -> utoipa::openapi::RefOr<utoipa::openapi::Schema> {
@@ -93,27 +93,28 @@ named_upload!(
     "Body_commit_catalogue_import_api_v1_imports_commit_post"
 );
 
-fn upload(form: CatalogueImportForm, mut files: Uploads) -> Result<ImportUpload> {
-    let inventory = files
-        .take_all("inventory")
-        .pop()
-        .map(|file| file.data)
-        .unwrap_or_default();
-    let soh = files.take_all("soh").pop().map(|file| file.data);
-    if soh.is_none()
-        && let Some(text) = form.soh
-    {
-        return Err(Error::Invalid(vec![Issue {
-            kind: "value_error".into(),
-            loc: vec!["body".into(), "soh".into()],
-            msg: "Value error, Expected UploadFile, received: <class 'str'>".into(),
-            input: text.into(),
-            ctx: Some(serde_json::json!({"error": {}})),
-        }]));
-    }
+fn upload(form: Form<CatalogueImportForm>) -> Result<ImportUpload> {
+    let (form, mut files) = validate(form).map_err(|mut error| {
+        // FastAPI reports multipart faults in the endpoint's parameter order.
+        if let Error::Invalid(issues) = &mut error {
+            let parameters = ["inventory", "soh", "inventory_map", "soh_map"];
+            issues.sort_by_key(|issue| {
+                issue
+                    .loc
+                    .get(1)
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|field| parameters.iter().position(|name| *name == field))
+                    .unwrap_or(parameters.len())
+            });
+        }
+        error
+    })?;
     Ok(ImportUpload {
-        inventory,
-        soh,
+        inventory: files
+            .take("inventory")
+            .map(|file| file.data)
+            .unwrap_or_default(),
+        soh: files.take("soh").map(|file| file.data),
         inventory_map: form.inventory_map,
         soh_map: form.soh_map,
     })
@@ -127,8 +128,8 @@ fn upload(form: CatalogueImportForm, mut files: Uploads) -> Result<ImportUpload>
 #[post("/api/v1/imports/preview")]
 async fn preview_catalogue_import(staff: Staff, form: Form<CatalogueImportForm>) -> Reply {
     ok(staff
-        .run(Require::CATALOGUE_MUTATE, form, |tx, (form, files)| {
-            catalogue_imports::preview(tx, &upload(form, files)?)
+        .run(Require::CATALOGUE_MUTATE, (), move |tx, ()| {
+            catalogue_imports::preview(tx, &upload(form)?)
         })
         .await?)
 }
@@ -141,8 +142,8 @@ async fn preview_catalogue_import(staff: Staff, form: Form<CatalogueImportForm>)
 #[post("/api/v1/imports/commit")]
 async fn commit_catalogue_import(staff: Staff, form: Form<CatalogueImportForm>) -> Reply {
     ok(staff
-        .run(Require::CATALOGUE_MUTATE, form, |tx, (form, files)| {
-            catalogue_imports::commit(tx, &upload(form, files)?)
+        .run(Require::CATALOGUE_MUTATE, (), move |tx, ()| {
+            catalogue_imports::commit(tx, &upload(form)?)
         })
         .await?)
 }

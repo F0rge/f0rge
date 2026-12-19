@@ -180,6 +180,18 @@ async fn catalogue_csv_rejects_the_final_wrong_part_before_writes() {
     };
     let inventory = ("inventory", Some("inventory.csv"), csv.as_str());
     for step in ["preview", "commit"] {
+        let combined = request(step, vec![("inventory_map", Some("map.json"), "{}")])
+            .send()
+            .await
+            .expect(422);
+        assert_eq!(
+            combined["detail"][0]["loc"],
+            serde_json::json!(["body", "inventory"])
+        );
+        assert_eq!(
+            combined["detail"][1]["loc"],
+            serde_json::json!(["body", "inventory_map"])
+        );
         for name in ["inventory_map", "soh_map"] {
             let refused = request(
                 step,
@@ -289,6 +301,87 @@ async fn catalogue_csv_accepts_python_decimal_and_carton_digits() {
     assert_eq!(item["retail_inc_vat"], "115.00");
 }
 
+// Compare the accepted JSON shapes. The exporters express nullable scalars either as a
+// type array or a union with null. Numeric formats and descriptions are annotations.
+fn import_schema(document: &Value, schema: &Value) -> Value {
+    use serde_json::json;
+
+    if let Some(reference) = schema["$ref"].as_str() {
+        return import_schema(
+            document,
+            document
+                .pointer(reference.strip_prefix('#').unwrap())
+                .unwrap(),
+        );
+    }
+    let Some(fields) = schema.as_object() else {
+        return schema.clone();
+    };
+    let mut fields = fields.clone();
+    for key in ["title", "description"] {
+        fields.remove(key);
+    }
+    if fields.get("propertyNames") == Some(&json!({"type":"string"})) {
+        fields.remove("propertyNames");
+    }
+    if fields
+        .get("format")
+        .and_then(Value::as_str)
+        .is_some_and(|format| matches!(format, "int32" | "int64" | "float" | "double"))
+    {
+        fields.remove("format");
+    }
+    if let Some(Value::Array(types)) = fields.get("type") {
+        let options: Vec<_> = types
+            .iter()
+            .map(|kind| {
+                if kind == "null" {
+                    json!({"type":"null"})
+                } else {
+                    let mut branch = fields.clone();
+                    branch.insert("type".to_owned(), kind.clone());
+                    import_schema(document, &Value::Object(branch))
+                }
+            })
+            .collect();
+        return json!({"anyOf":options});
+    }
+    if let Some(variants) = fields.remove("oneOf") {
+        assert!(
+            variants
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|schema| schema["type"] == "null")
+        );
+        fields.insert("anyOf".into(), variants);
+    }
+    for key in ["properties", "additionalProperties", "items"] {
+        let Some(value) = fields.get_mut(key) else {
+            continue;
+        };
+        if key == "properties" {
+            for item in value.as_object_mut().unwrap().values_mut() {
+                *item = import_schema(document, item);
+            }
+        } else {
+            *value = import_schema(document, value);
+        }
+    }
+    if let Some(items) = fields.get_mut("anyOf").and_then(Value::as_array_mut) {
+        for item in items {
+            *item = import_schema(document, item);
+        }
+    }
+    if let Some(required) = fields.get_mut("required").and_then(Value::as_array_mut) {
+        required.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
+    }
+    if fields.get("default").and_then(Value::as_f64) == Some(0.0) {
+        fields.insert("default".into(), json!(0));
+    }
+    Value::Object(fields)
+}
+
 #[test]
 fn imports_contract_keeps_validation_responses_and_query_constraints() {
     let old: Value = serde_json::from_str(include_str!("../../openapi.json")).unwrap();
@@ -308,6 +401,7 @@ fn imports_contract_keeps_validation_responses_and_query_constraints() {
         ("get", "/api/v1/suppliers/{supplier_id}/addresses"),
         ("get", "/api/v1/suppliers/{supplier_id}/contacts"),
     ] {
+        let (old_document, new_document) = (&old, &new);
         let (old, new) = (&old["paths"][path][method], &new["paths"][path][method]);
         assert_eq!(old["operationId"], new["operationId"], "{method} {path}");
         assert_eq!(
@@ -315,6 +409,17 @@ fn imports_contract_keeps_validation_responses_and_query_constraints() {
             "{method} {path}"
         );
         assert_eq!(old["requestBody"], new["requestBody"], "{method} {path}");
+        let schema = |document: &Value, operation: &Value, status: &str| {
+            import_schema(
+                document,
+                &operation["responses"][status]["content"]["application/json"]["schema"],
+            )
+        };
+        assert_eq!(
+            schema(old_document, old, "200"),
+            schema(new_document, new, "200"),
+            "{method} {path} success schema"
+        );
         for parameter in old["parameters"].as_array().into_iter().flatten() {
             let actual = new["parameters"]
                 .as_array()

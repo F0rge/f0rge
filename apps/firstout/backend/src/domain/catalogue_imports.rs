@@ -11,6 +11,7 @@ use super::{
     csv_reader,
     error::{Error, Kind, Result},
     quantity::parse_exact_quantity,
+    text::{is_space, strip},
     vat::validate_non_negative_price,
 };
 
@@ -61,6 +62,7 @@ crate::text_enum! {
 pub struct CatalogueImportRowError {
     #[schema(inline)]
     pub file: ImportFile,
+    #[schema(value_type = i64)]
     pub row: usize,
     pub message: String,
 }
@@ -81,8 +83,11 @@ pub struct CatalogueImportFilePreview {
     pub suggested_map: BTreeMap<String, String>,
     pub applied_map: BTreeMap<String, String>,
     pub sample_row: BTreeMap<String, String>,
+    #[schema(value_type = i64)]
     pub row_count: usize,
+    #[schema(value_type = i64, default = 0)]
     pub create_count: usize,
+    #[schema(value_type = i64, default = 0)]
     pub update_count: usize,
 }
 
@@ -92,6 +97,7 @@ pub struct CatalogueImportSohPreview {
     pub suggested_map: BTreeMap<String, String>,
     pub applied_map: BTreeMap<String, String>,
     pub sample_row: BTreeMap<String, String>,
+    #[schema(value_type = i64)]
     pub row_count: usize,
 }
 
@@ -105,8 +111,11 @@ pub struct CatalogueImportPreviewResponse {
 
 #[derive(Debug, Default, Serialize, ToSchema)]
 pub struct CatalogueImportCommitResponse {
+    #[schema(value_type = i64)]
     pub created_skus: usize,
+    #[schema(value_type = i64)]
     pub updated_skus: usize,
+    #[schema(value_type = i64)]
     pub soh_rows: usize,
 }
 
@@ -146,12 +155,11 @@ pub struct SohRow {
 
 fn normalized(header: &str) -> String {
     let mut previous_space = false;
-    header
-        .trim()
+    strip(header)
         .to_lowercase()
         .chars()
         .filter_map(|ch| {
-            if ch == '_' || ch.is_whitespace() {
+            if ch == '_' || is_space(ch) {
                 if std::mem::replace(&mut previous_space, true) {
                     return None;
                 }
@@ -190,7 +198,7 @@ fn column_maps(
     }
 
     let mut errors = Vec::new();
-    let applied = if let Some(text) = raw.filter(|text| !text.trim().is_empty()) {
+    let applied = if let Some(text) = raw.filter(|text| !strip(text).is_empty()) {
         let map = serde_json::from_str::<Value>(text)
             .ok()
             .and_then(|value| match value {
@@ -200,11 +208,7 @@ fn column_maps(
             .ok_or_else(|| Error::validation("Invalid column map JSON"))?;
         let mut applied = Columns::new();
         for (field, header) in map {
-            let Some(name) = header
-                .as_str()
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-            else {
+            let Some(name) = header.as_str().map(strip).filter(|name| !name.is_empty()) else {
                 continue;
             };
             if !aliases.iter().any(|(allowed, _)| *allowed == field) {
@@ -214,7 +218,7 @@ fn column_maps(
             let matched = headers
                 .iter()
                 .rev()
-                .find(|header| !header.trim().is_empty() && normalized(header) == key);
+                .find(|header| !strip(header).is_empty() && normalized(header) == key);
             if matched.is_none() {
                 errors.push(CatalogueImportRowError::new(
                     file,
@@ -275,7 +279,7 @@ fn parse<T>(
         .map(|(index, name)| {
             (
                 name.clone(),
-                sample.get(index).map_or("", |text| text.trim()).into(),
+                sample.get(index).map_or("", |text| strip(text)).into(),
             )
         })
         .collect();
@@ -325,6 +329,35 @@ struct CsvRow<'a> {
     errors: &'a mut Vec<CatalogueImportRowError>,
 }
 
+// CPython 3.11 uses Unicode 14 decimal digits. Each block contains 0 through 9.
+// These are the non-ASCII characters for which unicodedata.decimal returns zero.
+const DECIMAL_ZEROES: &[u32] = &[
+    0x660, 0x6F0, 0x7C0, 0x966, 0x9E6, 0xA66, 0xAE6, 0xB66, 0xBE6, 0xC66, 0xCE6, 0xD66, 0xDE6,
+    0xE50, 0xED0, 0xF20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90, 0x1B50,
+    0x1BB0, 0x1C40, 0x1C50, 0xA620, 0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0, 0xFF10,
+    0x104A0, 0x10D30, 0x11066, 0x110F0, 0x11136, 0x111D0, 0x112F0, 0x11450, 0x114D0, 0x11650,
+    0x116C0, 0x11730, 0x118E0, 0x11950, 0x11C50, 0x11D50, 0x11DA0, 0x16A60, 0x16AC0, 0x16B50,
+    0x1D7CE, 0x1D7D8, 0x1D7E2, 0x1D7EC, 0x1D7F6, 0x1E140, 0x1E2F0, 0x1E950, 0x1FBF0,
+];
+
+/// Decimal input accepts Unicode decimal digits and ignores underscores.
+pub(crate) fn decimal_input(text: &str) -> String {
+    text.chars()
+        .filter(|&ch| ch != '_')
+        .map(|ch| ascii_digit(ch).unwrap_or(ch))
+        .collect()
+}
+
+fn ascii_digit(ch: char) -> Option<char> {
+    if ch.is_ascii_digit() {
+        return Some(ch);
+    }
+    let code = u32::from(ch);
+    let at = DECIMAL_ZEROES.partition_point(|zero| *zero <= code);
+    let offset = code - DECIMAL_ZEROES.get(at.checked_sub(1)?)?;
+    (offset < 10).then(|| char::from(b'0' + offset as u8))
+}
+
 impl CsvRow<'_> {
     fn error(&mut self, message: impl Into<String>) {
         self.errors.push(CatalogueImportRowError::new(
@@ -339,7 +372,7 @@ impl CsvRow<'_> {
             .positions
             .get(field)
             .and_then(|&position| self.cells.get(position))
-            .map(|cell| cell.trim())
+            .map(|cell| strip(cell))
             .filter(|value| !value.is_empty());
         if value.is_none() && required && self.applied.contains_key(field) {
             let label = if field == "category" {
@@ -375,7 +408,7 @@ impl CsvRow<'_> {
         let Some(value) = self.cell(field, required) else {
             return Ok(None);
         };
-        let cleaned = value.replace([' ', ','], "");
+        let cleaned = decimal_input(&value.replace([' ', ','], ""));
         let amount = Decimal::from_str_exact(&cleaned)
             .or_else(|_| Decimal::from_scientific(&cleaned))
             .map_err(|_| Error::validation(format!("Invalid {field}: {value}")))
@@ -393,13 +426,14 @@ impl CsvRow<'_> {
         let value = self
             .cell("carton_count", false)
             .unwrap_or_else(|| "1".into());
-        if !value.starts_with(|ch| matches!(ch, '1'..='9'))
-            || !value.bytes().all(|ch| ch.is_ascii_digit())
-        {
+        let digits = value
+            .starts_with(|ch| matches!(ch, '1'..='9'))
+            .then(|| value.chars().map(ascii_digit).collect::<Option<String>>())
+            .flatten();
+        if digits.is_none() {
             self.error(format!("carton_count must be an integer ≥ 1: {value}"));
-            return None;
         }
-        Some(value)
+        digits
     }
 }
 
@@ -427,7 +461,7 @@ pub fn parse_soh(content: &[u8], map: Option<&str>) -> Result<Parsed<SohRow>> {
         let qty = row
             .cell("qty", true)
             .map(|text| {
-                let qty = parse_exact_quantity(&text).and_then(|qty| {
+                let qty = parse_exact_quantity(&decimal_input(&text)).and_then(|qty| {
                     if qty < Decimal::ZERO {
                         return Err(Error::validation("qty must be nonnegative"));
                     }
