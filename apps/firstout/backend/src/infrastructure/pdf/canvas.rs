@@ -6,7 +6,7 @@ pub use printpdf::BuiltinFont as Font;
 use printpdf::{
     Codepoint, Color, ImageOptimizationOptions, Line, LineCapStyle, LineJoinStyle, LinePoint, Op,
     PaintMode, PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions, Point, Pt, RawImage, Rect, Rgb,
-    TextItem, WindingOrder, XObjectTransform,
+    TextItem, TextMatrix, WindingOrder, XObjectTransform,
 };
 
 use crate::domain::error::{Error, Result};
@@ -135,7 +135,13 @@ impl Canvas {
 
     /// One line of text with its baseline starting at `x`, `y`.
     pub fn draw_string(&mut self, mut x: f32, y: f32, text: &str) {
+        if text.is_empty() {
+            return;
+        }
         let (font, size) = self.font;
+        // A font change can occur in the middle of a word. Keep one text object
+        // for the whole string so readers don't interpret it as a new line.
+        self.ops.push(Op::StartTextSection);
         let mut glyphs = text.char_indices().peekable();
         while let Some(&(start, first)) = glyphs.peek() {
             let run_font = glyph(font, first).font;
@@ -162,22 +168,21 @@ impl Canvas {
                 self.used_native_font = true;
                 TextItem::GlyphIds(codes)
             };
-            self.draw_run(x, y, run_font, size, item);
+            self.ops.push(Op::SetFont {
+                font: PdfFontHandle::Builtin(run_font),
+                size: Pt(size),
+            });
+            self.ops.push(if start == 0 {
+                Op::SetTextCursor { pos: point(x, y) }
+            } else {
+                Op::SetTextMatrix {
+                    matrix: TextMatrix::Translate(Pt(x), Pt(y)),
+                }
+            });
+            self.ops.push(Op::ShowText { items: vec![item] });
             x += width * size / 1000.0 + self.word_spacing * blanks as f32;
         }
-    }
-
-    fn draw_run(&mut self, x: f32, y: f32, font: Font, size: f32, item: TextItem) {
-        self.ops.extend([
-            Op::StartTextSection,
-            Op::SetFont {
-                font: PdfFontHandle::Builtin(font),
-                size: Pt(size),
-            },
-            Op::SetTextCursor { pos: point(x, y) },
-            Op::ShowText { items: vec![item] },
-            Op::EndTextSection,
-        ]);
+        self.ops.push(Op::EndTextSection);
     }
 
     /// The same, ending at `x`.
@@ -370,6 +375,38 @@ fn glyph(font: Font, ch: char) -> Glyph {
 /// built-in encodings, and the Unicode map keeps those glyphs searchable.
 fn native_font_pdf(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut pdf = lopdf::Document::load_mem(bytes).map_err(Error::internal)?;
+    // printpdf emits raw character codes as a TJ array. For runs without
+    // positioning offsets, a single Tj preserves the same bytes and prevents
+    // text extractors from adding a space in the middle of a word.
+    for page in pdf.get_pages().into_values() {
+        let mut content = pdf
+            .get_and_decode_page_content(page)
+            .map_err(Error::internal)?;
+        let mut changed = false;
+        for op in &mut content.operations {
+            if op.operator == "TJ"
+                && let [lopdf::Object::Array(parts)] = op.operands.as_slice()
+                && let Ok(strings) = parts
+                    .iter()
+                    .map(lopdf::Object::as_str)
+                    .collect::<lopdf::Result<Vec<_>>>()
+            {
+                let bytes = strings.concat();
+                *op = lopdf::content::Operation::new(
+                    "Tj",
+                    vec![lopdf::Object::String(
+                        bytes,
+                        lopdf::StringFormat::Hexadecimal,
+                    )],
+                );
+                changed = true;
+            }
+        }
+        if changed {
+            pdf.change_page_content(page, content.encode().map_err(Error::internal)?)
+                .map_err(Error::internal)?;
+        }
+    }
     for font in [Font::Symbol, Font::ZapfDingbats] {
         let font_objects: Vec<_> = pdf
             .objects

@@ -720,8 +720,8 @@ mod tests {
             if name.ends_with(" unicode") {
                 let parsed = lopdf::Document::load_mem(&pdf).unwrap();
                 let text = parsed.extract_text(&[1]).unwrap();
-                for glyph in ['Ω', 'α', '✓'] {
-                    assert!(text.contains(glyph), "{name} lost {glyph}: {text}");
+                for phrase in ["Synthetic Ωmega & Sons", "Synthetic printed α and ✓."] {
+                    assert!(text.contains(phrase), "{name} lost {phrase}: {text}");
                 }
                 let fonts = parsed.get_page_fonts(parsed.get_pages()[&1]).unwrap();
                 for font in fonts.values() {
