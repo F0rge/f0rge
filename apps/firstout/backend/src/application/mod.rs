@@ -3,19 +3,28 @@
 // One line per module, sorted.
 pub mod accounts;
 pub mod auth;
+pub mod customer_credit;
+pub mod customers;
+pub mod draft_reprice;
 pub mod locations;
 pub mod numbering;
 pub mod party_archive;
 pub mod permissions;
 pub mod portal_identity;
 pub mod ports;
+pub mod price_lists;
+pub mod pricing;
 pub mod record_tokens;
 pub mod roles;
+pub mod sale_line_pricing;
+pub mod sales_staff;
 pub mod skus;
 pub mod staff_access;
 pub mod staff_tab;
 pub mod startup;
 pub mod stored_files;
+pub mod suppliers;
+pub mod suspect_price;
 pub mod team_settings;
 pub mod users;
 

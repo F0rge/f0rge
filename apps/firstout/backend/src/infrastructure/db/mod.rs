@@ -10,13 +10,17 @@ pub mod types;
 
 // Repositories. One line per module, sorted.
 pub mod accounts;
+pub mod customers;
 pub mod directory;
 pub mod document_sequences;
+pub mod draft_documents;
 pub mod location_stock;
 pub mod locations;
 pub mod payment_terms;
 pub mod portal;
+pub mod price_lists;
 pub mod roles;
+pub mod sales_staff;
 pub mod skus;
 pub mod suppliers;
 pub mod team_settings;
