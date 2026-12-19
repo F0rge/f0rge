@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::{
     extract::{Json, Path, Query},
-    input::{DateInput, Fault, gt, le, max_length, min_length, pattern},
+    input::{DateInput, Fault, gt, le, matches_pattern, max_length, min_length},
     ops_commerce::{EventQuery, machine_request},
     reply::{Reply, ok},
     session::{Public, Staff},
@@ -106,16 +106,14 @@ input! {
         pub currency_code: StorefrontCurrency;
         pub result_code: String, [min_length(1), max_length(32)];
         pub outcome: ProviderOutcome;
-        pub canonical_sha256: String, [canonical_sha256];
+        pub canonical_sha256: String, [matches_pattern("^[a-f0-9]{64}$", is_sha256)];
         pub signature_verified: bool;
     }
     strict
 }
 
-fn canonical_sha256(value: String) -> Result<String, Fault> {
-    pattern(value, "^[a-f0-9]{64}$", |text| {
-        text.len() == 64 && text.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
-    })
+fn is_sha256(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 impl From<StorefrontRefundProviderEvent> for ProviderEvent {

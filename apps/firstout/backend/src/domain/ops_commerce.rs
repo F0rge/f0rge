@@ -20,8 +20,11 @@ pub struct ProductOptions {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct OpsMadeToOrderOfferResponse {
     pub id: Uuid,
+    #[schema(minimum = 0)]
     pub capacity: i32,
+    #[schema(minimum = 1)]
     pub min_lead_time_days: i32,
+    #[schema(minimum = 1)]
     pub max_lead_time_days: i32,
     pub expires_at: UtcTimestamp,
 }
@@ -109,6 +112,7 @@ pub struct OpsProductResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shop_category: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, min_length = 1, max_length = 64)]
     pub shop_subcategory: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dimensions_cm: Option<Option<OpsCatalogueDimensions>>,

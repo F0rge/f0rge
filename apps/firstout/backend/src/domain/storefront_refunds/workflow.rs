@@ -154,7 +154,9 @@ pub struct StorefrontRefundResponse {
     pub amount_minor: i64,
     pub provider_amount_minor: Option<i64>,
     pub currency_code: String,
+    #[schema(inline)]
     pub allocation: Allocation,
+    #[schema(inline)]
     pub selected_lines: Allocation,
     pub cancel_order: bool,
     pub status: RefundStatus,
@@ -308,6 +310,7 @@ pub struct StorefrontRefundCommand {
     pub amount_minor: i64,
     pub currency_code: String,
     pub cancel_order: bool,
+    #[schema(inline)]
     pub allocation: Allocation,
     pub status: CommandStatus,
 }

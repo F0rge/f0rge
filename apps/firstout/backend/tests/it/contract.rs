@@ -343,3 +343,99 @@ fn an_enum_that_requests_name_is_a_legacy_schema() {
     sent.retain(|name, _| !known.contains(name));
     assert!(sent.is_empty(), "{sent:#?}");
 }
+
+/// What a client of the storefront routes can rely on beyond field names. Every value is also
+/// in the Python document, where a nullable field wraps it in `anyOf`.
+#[test]
+fn storefront_schemas_keep_the_legacy_limits() {
+    let (old, new) = (legacy(), rust());
+    let mut wrong = Vec::new();
+    for (path, limit) in [
+        (
+            "OpsMadeToOrderOfferResponse/properties/capacity/minimum",
+            json!(0),
+        ),
+        (
+            "OpsMadeToOrderOfferResponse/properties/min_lead_time_days/minimum",
+            json!(1),
+        ),
+        (
+            "OpsMadeToOrderOfferResponse/properties/max_lead_time_days/minimum",
+            json!(1),
+        ),
+        (
+            "OpsProductResponse/properties/options/additionalProperties/type",
+            json!("string"),
+        ),
+        (
+            "OpsProductResponse/properties/shop_subcategory/minLength",
+            json!(1),
+        ),
+        (
+            "OpsProductResponse/properties/shop_subcategory/maxLength",
+            json!(64),
+        ),
+        (
+            "StorefrontCheckoutSafetyResponse/properties/paid_recovery_retained/enum",
+            json!([true]),
+        ),
+        (
+            "StorefrontFulfillmentEvent/additionalProperties",
+            json!(false),
+        ),
+        (
+            "StorefrontFulfillmentEvent/properties/external_order_id/minLength",
+            json!(1),
+        ),
+        (
+            "StorefrontFulfillmentEvent/properties/external_order_id/maxLength",
+            json!(255),
+        ),
+        (
+            "StorefrontFulfillmentEvent/properties/revision/exclusiveMinimum",
+            json!(0),
+        ),
+        (
+            "StorefrontRefundCommand/properties/allocation/additionalProperties/type",
+            json!("integer"),
+        ),
+        (
+            "StorefrontRefundProviderEvent/additionalProperties",
+            json!(false),
+        ),
+        (
+            "StorefrontRefundProviderEvent/properties/canonical_sha256/pattern",
+            json!("^[a-f0-9]{64}$"),
+        ),
+        (
+            "StorefrontRefundResponse/properties/allocation/additionalProperties/type",
+            json!("integer"),
+        ),
+        (
+            "StorefrontRefundResponse/properties/selected_lines/additionalProperties/type",
+            json!("integer"),
+        ),
+    ] {
+        let at = |document: &Value, path: &str| {
+            let place = format!("/components/schemas/{path}");
+            document.pointer(&place).cloned().unwrap_or_default()
+        };
+        let python = match path.rsplit_once('/').unwrap() {
+            (field, "enum") => json!([at(&old, &format!("{field}/const"))]),
+            (field, limit) if at(&old, path).is_null() => {
+                at(&old, &format!("{field}/anyOf/0/{limit}"))
+            }
+            _ => at(&old, path),
+        };
+        let same =
+            |value: &Value| *value == limit || value.is_f64() && value.as_f64() == limit.as_f64();
+        assert!(same(&python), "{path}: the Python says {python}");
+        let rust = at(&new, path);
+        if !same(&rust) {
+            wrong.push(format!("{path}: {rust}, not {limit}"));
+        }
+    }
+    let shared = object(&new, "/components/schemas").contains_key("BTreeMap");
+    assert!(!shared, "a map is written inline, not under a shared name");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

@@ -179,10 +179,13 @@ pub struct StorefrontFulfillmentEventAckResponse {
 }
 
 #[derive(Serialize, ToSchema)]
+#[serde(deny_unknown_fields)] // Only for the schema: Python's model is strict.
 pub struct StorefrontFulfillmentEvent {
     event_id: Uuid,
     company_id: Uuid,
+    #[schema(min_length = 1, max_length = 255)]
     external_order_id: String,
+    #[schema(exclusive_minimum = 0)]
     revision: i32,
     fulfillment_type: FulfillmentType,
     status: FulfillmentStatus,
