@@ -402,45 +402,45 @@ tests/test_mcp_actor.py,test_actor_is_refused_when_current_access_is_gone,tests/
 tests/test_mcp_actor.py,test_actor_needs_a_user_id_an_organisation_and_a_team,src/domain/identity.rs::actor_needs_a_user_id_an_organisation_and_a_team,unit,The types refuse a missing or textual user and team ID
 tests/test_mcp_actor.py,test_every_require_dependency_exposes_catalog_keys,src/domain/permissions.rs::every_requirement_names_catalogue_keys,unit,
 tests/test_mcp_actor.py,test_exposed_keys_are_the_keys_each_dependency_enforces,tests/it/mcp_actor.rs,ported,
-tests/test_mcp_actor.py,test_signed_in_requests_are_forbidden_exactly_without_an_exposed_key,tests/it/mcp_actor.rs,,3 cases
-tests/test_mcp_catalogue.py,test_every_api_operation_is_offered_or_excluded_with_a_reason,tests/it/mcp_catalogue.rs,,
-tests/test_mcp_catalogue.py,test_expected_actions_exist_and_identity_file_and_non_staff_routes_do_not,tests/it/mcp_catalogue.rs,,
-tests/test_mcp_catalogue.py,test_route_action_permissions_are_the_route_dependency_keys,tests/it/mcp_catalogue.rs,,
-tests/test_mcp_catalogue.py,test_every_offered_input_schema_is_closed_at_every_depth,tests/it/mcp_catalogue.rs,,
-tests/test_mcp_catalogue.py,test_unknown_body_keys_are_refused_at_any_depth_not_dropped,tests/it/mcp_catalogue.rs,,
-tests/test_mcp_catalogue.py,test_route_inputs_are_strict_self_contained_schemas_of_the_route_parameters,tests/it/mcp_catalogue.rs,,
-tests/test_mcp_catalogue.py,test_underivable_or_unclassified_routes_fail_closed,tests/it/mcp_catalogue.rs,,
-tests/test_mcp_catalogue.py,test_route_action_names_are_pinned,tests/it/mcp_catalogue.rs,,
-tests/test_mcp_catalogue.py,test_a_parameter_value_cannot_change_which_route_is_called,tests/it/mcp_catalogue.rs,,
-tests/test_mcp_catalogue.py,test_route_answers_map_to_denial_refusal_unknown_and_size_limit,tests/it/mcp_catalogue.rs,,
-tests/test_mcp_catalogue.py,test_receipt_keeps_top_level_identifiers_only,tests/it/mcp_catalogue.rs,,
-tests/test_mcp_domains.py,test_discovery_catalogue_matches_sidebar_and_rejects_unexpected_filters,tests/it/mcp_domains.rs,,
-tests/test_mcp_domains.py,test_scoped_read_catalogue_and_safe_transfer_line_pagination,tests/it/mcp_domains.rs,,
-tests/test_mcp_operations.py,test_old_unconfirmed_operation_is_terminal_and_staff_confirm_route_is_retired,tests/it/mcp_operations.rs,,2 cases
-tests/test_mcp_operations.py,test_completed_receipt_revalidates_scope_token_version_and_current_permissions,tests/it/mcp_operations.rs,,
-tests/test_mcp_route_actions.py,test_route_read_write_receipt_replay_and_audit,tests/it/mcp_route_actions.rs,,
-tests/test_mcp_route_actions.py,test_route_permissions_exclusions_and_paused_writes,tests/it/mcp_route_actions.rs,,
-tests/test_mcp_route_actions.py,test_list_transfers_hides_line_cost_without_stock_cost_view,tests/it/mcp_route_actions.rs,,
-tests/test_mcp_route_actions.py,test_journal_reads_follow_cost_visibility,tests/it/mcp_route_actions.rs,,
-tests/test_mcp_route_actions.py,test_route_refusals_are_reported_and_saved_as_failed,tests/it/mcp_route_actions.rs,,
-tests/test_mcp_route_actions.py,test_unrecorded_outcome_is_unknown_and_never_runs_twice,tests/it/mcp_route_actions.rs,,
-tests/test_mcp_route_actions.py,test_same_request_id_in_parallel_makes_one_record_and_holds_no_lock,tests/it/mcp_route_actions.rs,,
-tests/test_mcp_route_actions.py,test_unknown_body_keys_are_refused_before_the_route_runs,tests/it/mcp_route_actions.rs,,
-tests/test_mcp_route_actions.py,test_route_writes_keep_a_digest_and_identifiers_only,tests/it/mcp_route_actions.rs,,
-tests/test_mcp_route_actions.py,test_instructions_and_actions_resource_on_both_protocols,tests/it/mcp_route_actions.rs,,2 cases
-tests/test_mcp_route_actions.py,test_route_actions_stay_inside_the_token_business,tests/it/mcp_route_actions.rs,,
-tests/test_mcp_tokens.py,test_token_lifecycle_secret_isolation_mcp_audit_and_current_permissions,tests/it/mcp_tokens.rs,,
-tests/test_mcp_tokens.py,test_duplicate_and_stale_rotations_have_one_winner,tests/it/mcp_tokens.rs,,
-tests/test_mcp_tokens.py,test_disabled_or_expired_credential_is_rejected,tests/it/mcp_tokens.rs,,
-tests/test_mcp_tokens.py,test_clerk_removal_blocks_legacy_home_token_without_changing_local_grant,tests/it/mcp_tokens.rs,,
-tests/test_mcp_tokens.py,test_token_issuance_requires_clerk_server_key,tests/it/mcp_tokens.rs,,
-tests/test_mcp_tokens.py,test_discovery_paging_and_runners_follow_current_membership,tests/it/mcp_tokens.rs,,
-tests/test_mcp_transfers.py,test_mcp_and_staff_competing_for_stock,tests/it/mcp_transfers.rs,,2 cases
-tests/test_mcp_transfers.py,test_stocktake_start_waits_for_committed_dispatch,tests/it/mcp_transfers.rs,,
-tests/test_mcp_transfers.py,test_direct_dispatch_keeps_nonstandalone_or_large_transfers_in_warehouse,tests/it/mcp_transfers.rs,,
-tests/test_mcp_transfers.py,test_cancel_draft_leaves_shipped_and_pick_linked_transfers,tests/it/mcp_transfers.rs,,
-tests/test_mcp_transfers.py,test_catalogue_fails_closed,tests/it/mcp_transfers.rs,,
-tests/test_mcp_workflow.py,test_personal_token_domain_workflow,tests/it/mcp_workflow.rs,,
+tests/test_mcp_actor.py,test_signed_in_requests_are_forbidden_exactly_without_an_exposed_key,tests/it/mcp_actor.rs,ported,3 cases
+tests/test_mcp_catalogue.py,test_every_api_operation_is_offered_or_excluded_with_a_reason,tests/it/mcp_catalogue.rs,unit_pending,HTTP partition ported; i-mcp owes unit checks of app.services.mcp_routes.exclusion against the reason fixture and of the tag partition and exclusion prefixes
+tests/test_mcp_catalogue.py,test_expected_actions_exist_and_identity_file_and_non_staff_routes_do_not,tests/it/mcp_catalogue.rs,ported,Through POST /mcp
+tests/test_mcp_catalogue.py,test_route_action_permissions_are_the_route_dependency_keys,tests/it/mcp_catalogue.rs,unit_pending,"HTTP permissions ported; i-mcp owes unit checks for at most one route guard and refusal of a hand-written write without permission (app.services.mcp_routes.route_actions, app.services.mcp_action_types.Action)"
+tests/test_mcp_catalogue.py,test_every_offered_input_schema_is_closed_at_every_depth,tests/it/mcp_catalogue.rs,ported,Through find_actions
+tests/test_mcp_catalogue.py,test_unknown_body_keys_are_refused_at_any_depth_not_dropped,tests/it/mcp_catalogue.rs,ported,Through run_write
+tests/test_mcp_catalogue.py,test_route_inputs_are_strict_self_contained_schemas_of_the_route_parameters,tests/it/mcp_catalogue.rs,unit_pending,HTTP validation and schema shape ported; i-mcp owes full Draft 2020-12 validation and an exact profit_loss parsed argument object with from_date and to_date (app.services.mcp_routes.route_actions)
+tests/test_mcp_catalogue.py,test_underivable_or_unclassified_routes_fail_closed,,unit_pending,app.services.mcp_routes.exclusion and route_actions on made-up routes; written by i-mcp with the code
+tests/test_mcp_catalogue.py,test_route_action_names_are_pinned,tests/it/mcp_catalogue.rs,ported,Through the actions resource
+tests/test_mcp_catalogue.py,test_a_parameter_value_cannot_change_which_route_is_called,,unit_pending,app.services.mcp_route_runner.run_route and route_path; written by i-mcp with the code
+tests/test_mcp_catalogue.py,test_route_answers_map_to_denial_refusal_unknown_and_size_limit,,unit_pending,app.services.mcp_route_runner.run_route; written by i-mcp with the code
+tests/test_mcp_catalogue.py,test_receipt_keeps_top_level_identifiers_only,,unit_pending,app.services.mcp_route_runner.receipt_fields; written by i-mcp with the code
+tests/test_mcp_domains.py,test_discovery_catalogue_matches_sidebar_and_rejects_unexpected_filters,tests/it/mcp_domains.rs,ported,Through POST /mcp; the 46 names are pinned too
+tests/test_mcp_domains.py,test_scoped_read_catalogue_and_safe_transfer_line_pagination,tests/it/mcp_domains.rs,ported,Through run_read
+tests/test_mcp_operations.py,test_old_unconfirmed_operation_is_terminal_and_staff_confirm_route_is_retired,tests/it/mcp_operations.rs,ported,2 cases
+tests/test_mcp_operations.py,test_completed_receipt_revalidates_scope_token_version_and_current_permissions,tests/it/mcp_operations.rs,ported,
+tests/test_mcp_route_actions.py,test_route_read_write_receipt_replay_and_audit,tests/it/mcp_route_actions.rs,ported,
+tests/test_mcp_route_actions.py,test_route_permissions_exclusions_and_paused_writes,tests/it/mcp_route_actions.rs,ported,The role changes between the two checks (trigger) instead of a patched check
+tests/test_mcp_route_actions.py,test_list_transfers_hides_line_cost_without_stock_cost_view,tests/it/mcp_route_actions.rs,ported,
+tests/test_mcp_route_actions.py,test_journal_reads_follow_cost_visibility,tests/it/mcp_route_actions.rs,ported,
+tests/test_mcp_route_actions.py,test_route_refusals_are_reported_and_saved_as_failed,tests/it/mcp_route_actions.rs,ported,
+tests/test_mcp_route_actions.py,test_unrecorded_outcome_is_unknown_and_never_runs_twice,tests/it/mcp_route_actions.rs,ported,Database triggers fail the writes; the lost race is a real one
+tests/test_mcp_route_actions.py,test_same_request_id_in_parallel_makes_one_record_and_holds_no_lock,tests/it/mcp_route_actions.rs,ported,The locks are checked while the route waits to write
+tests/test_mcp_route_actions.py,test_unknown_body_keys_are_refused_before_the_route_runs,tests/it/mcp_route_actions.rs,ported,
+tests/test_mcp_route_actions.py,test_route_writes_keep_a_digest_and_identifiers_only,tests/it/mcp_route_actions.rs,ported,
+tests/test_mcp_route_actions.py,test_instructions_and_actions_resource_on_both_protocols,tests/it/mcp_route_actions.rs,ported,2 cases
+tests/test_mcp_route_actions.py,test_route_actions_stay_inside_the_token_business,tests/it/mcp_route_actions.rs,ported,
+tests/test_mcp_tokens.py,test_token_lifecycle_secret_isolation_mcp_audit_and_current_permissions,tests/it/mcp_tokens.rs,ported,
+tests/test_mcp_tokens.py,test_duplicate_and_stale_rotations_have_one_winner,tests/it/mcp_tokens.rs,ported,
+tests/test_mcp_tokens.py,test_disabled_or_expired_credential_is_rejected,tests/it/mcp_tokens.rs,ported,
+tests/test_mcp_tokens.py,test_clerk_removal_blocks_legacy_home_token_without_changing_local_grant,tests/it/mcp_tokens.rs,ported,"Banned, locked and deprovisioned are in mcp_tokens::clerk_removals_and_restrictions_end_staff_access"
+tests/test_mcp_tokens.py,test_token_issuance_requires_clerk_server_key,tests/it/mcp_tokens.rs,ported,
+tests/test_mcp_tokens.py,test_discovery_paging_and_runners_follow_current_membership,tests/it/mcp_tokens.rs,ported,
+tests/test_mcp_transfers.py,test_mcp_and_staff_competing_for_stock,tests/it/mcp_transfers.rs,ported,"2 cases, over HTTP"
+tests/test_mcp_transfers.py,test_stocktake_start_waits_for_committed_dispatch,tests/it/mcp_transfers.rs,ported,The count is seen waiting instead of a 200 ms lock timeout
+tests/test_mcp_transfers.py,test_direct_dispatch_keeps_nonstandalone_or_large_transfers_in_warehouse,tests/it/mcp_transfers.rs,ported,
+tests/test_mcp_transfers.py,test_cancel_draft_leaves_shipped_and_pick_linked_transfers,tests/it/mcp_transfers.rs,ported,
+tests/test_mcp_transfers.py,test_catalogue_fails_closed,tests/it/mcp_transfers.rs,unit_pending,"HTTP half ported in mcp_transfers.rs; i-mcp owes the unit test of refused declarations (app.services.mcp_action_types.mcp_action and mcp_actions.catalogue), then sets ported"
+tests/test_mcp_workflow.py,test_personal_token_domain_workflow,tests/it/mcp_workflow.rs,ported,
 tests/test_migration_002.py,test_migration_002_seed_stores_lowercase_role,tests/it/migration_002.rs,ported,
 tests/test_ops_commerce_catalogue.py,test_published_sku_is_scoped_and_does_not_leak_operational_fields,tests/it/ops_commerce_catalogue.rs,ported,
 tests/test_ops_commerce_catalogue.py,test_machine_photo_route_serves_only_published_photos_and_token_tracks_the_photo,tests/it/ops_commerce_catalogue.rs,ported,

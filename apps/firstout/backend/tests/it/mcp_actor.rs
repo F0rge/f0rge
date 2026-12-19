@@ -1,5 +1,6 @@
 //! The in-process MCP actor seam and the permission keys each requirement enforces.
 
+use actix_web::http::Method;
 use firstout_backend::{
     application::staff_access::{self, Credential},
     domain::{
@@ -206,6 +207,32 @@ async fn test_exposed_keys_are_the_keys_each_dependency_enforces() {
                 );
             }
             assert_eq!(answer.is_ok(), permitted, "{role} {name}");
+        }
+    }
+}
+
+#[actix_web::test]
+async fn test_signed_in_requests_are_forbidden_exactly_without_an_exposed_key() {
+    let app = TestApp::new().await;
+    let customer = format!("/api/v1/customers/{}", Uuid::from_u128(1));
+    for role in STAFF_ROLES {
+        let client = app
+            .staff(&format!("mcp-actor-{role}@example.com"), role)
+            .await;
+        for (require, method, path) in [
+            (Require::TRANSFER, Method::POST, "/api/v1/transfers"),
+            (Require::BOOKS_MUTATE, Method::POST, "/api/v1/accounts"),
+            (Require::CUSTOMERS_PATCH, Method::PATCH, customer.as_str()),
+        ] {
+            let response = client.request(method, path).json(json!({})).send().await;
+            let held = role_preset(role).unwrap().keys;
+            let permitted = require.0.iter().any(|key| held.contains(key));
+            assert_eq!(
+                response.status() != 403,
+                permitted,
+                "{role} {path} {}",
+                response.text()
+            );
         }
     }
 }
