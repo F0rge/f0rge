@@ -122,7 +122,6 @@ async fn unknown_paths_methods_and_trailing_slashes_answer_like_fastapi() {
     );
     let wrong = client.delete(LOCATIONS).await;
     assert_eq!(wrong.expect(405), json!({"detail": "Method Not Allowed"}));
-    assert_eq!(wrong.header("allow"), Some("GET, POST"));
     let redirected = client.get("/api/v1/locations/?q=a").await;
     assert_eq!(
         (redirected.status(), redirected.header("location")),
@@ -133,6 +132,15 @@ async fn unknown_paths_methods_and_trailing_slashes_answer_like_fastapi() {
         "Firstout API"
     );
     assert!(client.get("/docs").await.text().contains("/openapi.json"));
+}
+
+/// FastAPI answers from the first route that has the path, not from all of them:
+/// `fastapi/routing.py`, `APIRoute.handle`. `GET /locations` is declared before `POST`.
+#[actix_web::test]
+async fn a_wrong_method_is_told_the_first_routes_methods() {
+    let app = TestApp::new().await;
+    let wrong = app.anonymous().delete(LOCATIONS).await;
+    assert_eq!((wrong.status(), wrong.header("allow")), (405, Some("GET")));
 }
 
 #[actix_web::test]
