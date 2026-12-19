@@ -9,21 +9,6 @@ use uuid::Uuid;
 
 use crate::support::{Client, Response, TestApp};
 
-/// A JSON amount as a number: `"0"` and `"0.00"` are equal, as with Python's `Decimal`.
-#[track_caller]
-pub fn money(value: &Value) -> Decimal {
-    let text = value
-        .as_str()
-        .unwrap_or_else(|| panic!("not a decimal string: {value}"));
-    dec(text)
-}
-
-#[track_caller]
-pub fn dec(text: &str) -> Decimal {
-    text.parse()
-        .unwrap_or_else(|_| panic!("not a decimal: {text}"))
-}
-
 #[track_caller]
 pub fn id_of(record: &Value) -> &str {
     record["id"]

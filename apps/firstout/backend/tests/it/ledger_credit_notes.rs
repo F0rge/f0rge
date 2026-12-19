@@ -2,7 +2,6 @@
 
 use serde_json::{Value, json};
 
-use super::ledger_invoices::{assert_pdf_openable, pdf_text};
 use crate::support::{
     Client, TestApp,
     factories::{
@@ -10,6 +9,7 @@ use crate::support::{
         invoices::create_invoice,
         ledger::{account_balances, id_of},
     },
+    pdf,
 };
 
 const CREDIT_NOTES: &str = "/api/v1/credit-notes";
@@ -60,8 +60,8 @@ async fn test_credit_note_pdf() {
         .await;
     assert_eq!(pdf.status(), 200);
     assert_eq!(pdf.header("content-type"), Some("application/pdf"));
-    assert_pdf_openable(pdf.bytes());
-    let text = pdf_text(pdf.bytes());
+    pdf::assert_openable(pdf.bytes());
+    let text = pdf::text(pdf.bytes());
     let invoice_number = invoice["invoice_number"].as_str().unwrap();
     for wanted in ["Credit note", "CN-0001", invoice_number, "Returned"] {
         assert!(text.contains(wanted), "{wanted} not in {text}");

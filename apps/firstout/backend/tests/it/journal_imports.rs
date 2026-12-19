@@ -5,7 +5,10 @@ use serde_json::{Value, json};
 
 use crate::support::{
     Client, Response, TestApp,
-    factories::ledger::{account_balances, create_books_period, dec, id_of, list, post_empty},
+    factories::{
+        ledger::{account_balances, create_books_period, id_of, list, post_empty},
+        values::dec,
+    },
     row,
 };
 
