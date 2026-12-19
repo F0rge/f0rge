@@ -10,7 +10,6 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Date,
-    Enum,
     ForeignKey,
     Integer,
     JSON,
@@ -23,6 +22,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.column_types import value_enum
 from app.models.tax_invoice import KitComponentWithdrawal
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
@@ -67,14 +67,7 @@ class SalesOrder(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     hold_stock: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     awaiting_stock: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[SalesOrderStatus] = mapped_column(
-        Enum(
-            SalesOrderStatus,
-            name="sales_order_status",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(SalesOrderStatus, "sales_order_status"), nullable=False
     )
     subtotal_ex_vat: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     vat_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)

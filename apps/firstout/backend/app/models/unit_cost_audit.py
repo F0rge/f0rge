@@ -5,11 +5,12 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import Enum, ForeignKey, Numeric, Text
+from sqlalchemy import ForeignKey, Numeric, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.column_types import value_enum
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
@@ -62,14 +63,7 @@ class UnitCostAudit(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
         nullable=False,
     )
     source: Mapped[UnitCostAuditSource] = mapped_column(
-        Enum(
-            UnitCostAuditSource,
-            name="unit_cost_audit_source",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(UnitCostAuditSource, "unit_cost_audit_source"), nullable=False
     )
     note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 

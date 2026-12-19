@@ -9,7 +9,6 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
-    Enum,
     ForeignKey,
     ForeignKeyConstraint,
     String,
@@ -19,6 +18,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.column_types import value_enum
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
@@ -39,13 +39,7 @@ class BooksPeriod(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     period_from: Mapped[datetime.date] = mapped_column(Date, nullable=False)
     period_to: Mapped[datetime.date] = mapped_column(Date, nullable=False)
     status: Mapped[BooksPeriodStatus] = mapped_column(
-        Enum(
-            BooksPeriodStatus,
-            name="books_period_status",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
+        value_enum(BooksPeriodStatus, "books_period_status"),
         nullable=False,
         default=BooksPeriodStatus.OPEN,
         server_default="open",
@@ -82,13 +76,7 @@ class BooksPeriodEvent(TenantOwnedMixin, UUIDPkMixin, Base):
 
     period_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
     action: Mapped[BooksPeriodEventAction] = mapped_column(
-        Enum(
-            BooksPeriodEventAction,
-            name="books_period_event_action",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
+        value_enum(BooksPeriodEventAction, "books_period_event_action")
     )
     actor_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), index=True

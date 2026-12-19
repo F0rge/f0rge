@@ -9,7 +9,6 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
-    Enum,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -29,6 +28,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import ColumnElement
 
 from app.database import Base
+from app.models.column_types import value_enum
 from app.models.tenant import TenantOwnedMixin
 from app.services.settlement import SettlementStatus, cents, invoice_settlement_status
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
@@ -59,13 +59,7 @@ class TaxInvoice(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
         Numeric(14, 2), nullable=False, default=0, server_default=text("0")
     )
     payment_status: Mapped[SettlementStatus] = mapped_column(
-        Enum(
-            SettlementStatus,
-            name="invoice_payment_status",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
+        value_enum(SettlementStatus, "invoice_payment_status"),
         nullable=False,
         default=SettlementStatus.UNPAID,
         server_default=SettlementStatus.UNPAID.value,

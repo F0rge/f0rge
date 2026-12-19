@@ -5,11 +5,12 @@ import enum
 import uuid
 from typing import Optional
 
-from sqlalchemy import CheckConstraint, DateTime, Enum, ForeignKey, String
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
+from app.models.column_types import value_enum
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import UUIDPkMixin
 
@@ -33,14 +34,7 @@ class BooksEvent(TenantOwnedMixin, UUIDPkMixin, Base):
     __tablename__ = "books_events"
 
     document_type: Mapped[BooksDocumentType] = mapped_column(
-        Enum(
-            BooksDocumentType,
-            name="books_document_type",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(BooksDocumentType, "books_document_type"), nullable=False
     )
     document_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -48,14 +42,7 @@ class BooksEvent(TenantOwnedMixin, UUIDPkMixin, Base):
         index=True,
     )
     action: Mapped[BooksEventAction] = mapped_column(
-        Enum(
-            BooksEventAction,
-            name="books_event_action",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(BooksEventAction, "books_event_action"), nullable=False
     )
     actor_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
