@@ -2,21 +2,19 @@
 
 use serde_json::{Value, json};
 
-use crate::{
-    quotes::pdf_text,
-    support::{
-        Client, TestApp,
-        factories::{
-            customers::customer,
-            ledger::{d, decimal},
-            portal::portal_client,
-            price_lists::price_list,
-            purchasing::receive,
-            skus::priced_sku,
-            till::SALES,
-            transfers::complete_transfer,
-        },
+use crate::support::{
+    Client, TestApp,
+    factories::{
+        customers::customer,
+        portal::portal_client,
+        price_lists::price_list,
+        purchasing::receive,
+        skus::priced_sku,
+        till::SALES,
+        transfers::complete_transfer,
+        values::{dec, decimal},
     },
+    pdf,
 };
 
 const QUOTES: &str = "/api/v1/quotes";
@@ -131,7 +129,7 @@ async fn order(owner: &Client, order: &Value) -> Value {
 fn assert_priced(document: &Value, unit_ex_vat: &str, include_vat: bool) {
     assert_eq!(
         decimal(&document["lines"][0]["unit_ex_vat"]),
-        d(unit_ex_vat)
+        dec(unit_ex_vat)
     );
     assert_eq!(document["lines"][0]["price_warning"], Value::Null);
     assert_eq!(document["prices_include_vat"], include_vat);
@@ -185,14 +183,14 @@ async fn test_each_classification_prices_till_quote_invoice_and_order() {
         let sale = sell(&till, &bedford_id, Some(customer_id), &sku_id).await;
         assert_priced(&sale, expected, *include_vat);
         if *expected == "1000.00" {
-            assert_eq!(decimal(&sale["subtotal_ex_vat"]), d("1000.00"));
-            assert_eq!(decimal(&sale["vat_amount"]), d("150.00"));
-            assert_eq!(decimal(&sale["total_inc_vat"]), d("1150.00"));
+            assert_eq!(decimal(&sale["subtotal_ex_vat"]), dec("1000.00"));
+            assert_eq!(decimal(&sale["vat_amount"]), dec("150.00"));
+            assert_eq!(decimal(&sale["total_inc_vat"]), dec("1150.00"));
         }
     }
 
     let walk_in = sell(&till, &bedford_id, None, &sku_id).await;
-    assert_eq!(decimal(&walk_in["lines"][0]["unit_ex_vat"]), d("1000.00"));
+    assert_eq!(decimal(&walk_in["lines"][0]["unit_ex_vat"]), dec("1000.00"));
     assert_eq!(walk_in["prices_include_vat"], true);
 }
 
@@ -212,7 +210,7 @@ async fn test_retail_pdf_shows_inclusive_unit_and_same_vat_totals() {
         .get(&format!("{QUOTES}/{}/pdf", body["id"].as_str().unwrap()))
         .await;
     assert_eq!(pdf.status(), 200);
-    let text = pdf_text(pdf.bytes());
+    let text = pdf::text(pdf.bytes());
     for expected in [
         "Unit incl. VAT",
         "1150.00",
@@ -230,7 +228,7 @@ async fn test_retail_pdf_shows_inclusive_unit_and_same_vat_totals() {
         .get(&format!("{INVOICES}/{}/pdf", body["id"].as_str().unwrap()))
         .await;
     assert_eq!(pdf.status(), 200);
-    let text = pdf_text(pdf.bytes());
+    let text = pdf::text(pdf.bytes());
     for expected in ["Unit incl. VAT", "1150.00", "Unit prices incl. VAT"] {
         assert!(text.contains(expected), "{expected}: {text}");
     }
@@ -251,7 +249,7 @@ async fn test_wholesale_pdf_shows_exclusive_unit() {
     let pdf = owner
         .get(&format!("{QUOTES}/{}/pdf", body["id"].as_str().unwrap()))
         .await;
-    let text = pdf_text(pdf.bytes());
+    let text = pdf::text(pdf.bytes());
     for expected in [
         "Unit excl. VAT",
         "800.00",
@@ -281,7 +279,7 @@ async fn test_missing_tier_falls_back_to_retail_with_a_warning() {
     let customer_id = classified(&owner, "Stockist").await;
     let warning = |document: &Value| {
         let line = &document["lines"][0];
-        assert_eq!(decimal(&line["unit_ex_vat"]), d("1000.00"));
+        assert_eq!(decimal(&line["unit_ex_vat"]), dec("1000.00"));
         line["price_warning"].as_str().unwrap().to_owned()
     };
 
@@ -322,7 +320,7 @@ async fn test_reprice_drafts_waits_for_confirm_and_leaves_invoices() {
     assert_eq!(issued["lines"][0]["unit_ex_vat"], "800.00");
     let issued = path(INVOICES, &issued);
     let ordered = draft_order(&app, &owner, &customer_id, sku_id).await;
-    assert_eq!(decimal(&ordered["lines"][0]["unit_ex_vat"]), d("800.00"));
+    assert_eq!(decimal(&ordered["lines"][0]["unit_ex_vat"]), dec("800.00"));
 
     let changed = owner
         .patch(
@@ -340,7 +338,7 @@ async fn test_reprice_drafts_waits_for_confirm_and_leaves_invoices() {
         assert_eq!(still["lines"][0]["unit_ex_vat"], "800.00", "{path}");
     }
     let still = order(&owner, &ordered).await;
-    assert_eq!(decimal(&still["lines"][0]["unit_ex_vat"]), d("800.00"));
+    assert_eq!(decimal(&still["lines"][0]["unit_ex_vat"]), dec("800.00"));
 
     let repriced = owner
         .post(
@@ -359,7 +357,7 @@ async fn test_reprice_drafts_waits_for_confirm_and_leaves_invoices() {
         assert_eq!(after["lines"][0]["unit_ex_vat"], "800.00", "{path}");
     }
     let after = order(&owner, &ordered).await;
-    assert_eq!(decimal(&after["lines"][0]["unit_ex_vat"]), d("600.00"));
+    assert_eq!(decimal(&after["lines"][0]["unit_ex_vat"]), dec("600.00"));
 }
 
 /// Old Cin7 Tier 4 stored the inc-VAT figure as if it were ex VAT.

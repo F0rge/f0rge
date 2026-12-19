@@ -10,9 +10,9 @@ use crate::support::{
     Client, TestApp,
     factories::{
         customers::retail_customer,
-        ledger::decimal,
         record_workspace::{execute, prepare},
         till::{BASKET, HELD, SALES, basket, fill_basket, line, stocked},
+        values::decimal,
     },
 };
 

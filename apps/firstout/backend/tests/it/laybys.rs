@@ -10,11 +10,12 @@ use serde_json::{Value, json};
 use crate::support::{
     Client, Response, TestApp,
     factories::{
+        accounts::balance,
         customers::customer,
         laybys::layby_payload,
-        ledger::{account_balance, d, decimal},
         skus::priced_sku,
         stock::{on_hand, put_on_hand, stocked_at_bedfordview},
+        values::{dec, decimal},
     },
 };
 
@@ -38,7 +39,7 @@ async fn test_create_hold_stock_decreases_on_hand_and_posts_deposit() {
     let owner = app.owner().await;
     let (sku_id, bedford_id) = stocked_at_bedfordview(&app, &owner, "LB-HOLD", 2).await;
     let customer_id = create_customer(&owner).await;
-    let deposits_before = account_balance(&owner, "2300").await;
+    let deposits_before = balance(&owner, "2300").await;
     assert_eq!(on_hand(&owner, &sku_id, &bedford_id).await, 2.0);
 
     let till = till_user(&app).await;
@@ -56,8 +57,8 @@ async fn test_create_hold_stock_decreases_on_hand_and_posts_deposit() {
 
     assert_eq!(on_hand(&owner, &sku_id, &bedford_id).await, 1.0);
     assert_eq!(
-        account_balance(&owner, "2300").await,
-        deposits_before - d("500.00")
+        balance(&owner, "2300").await,
+        deposits_before - dec("500.00")
     );
 }
 
@@ -67,9 +68,9 @@ async fn test_payment_to_ready_then_complete() {
     let owner = app.owner().await;
     let (sku_id, bedford_id) = stocked_at_bedfordview(&app, &owner, "LB-COMPLETE", 2).await;
     let customer_id = create_customer(&owner).await;
-    let deposits_before = account_balance(&owner, "2300").await;
-    let sales_before = account_balance(&owner, "4000").await;
-    let vat_before = account_balance(&owner, "2200").await;
+    let deposits_before = balance(&owner, "2300").await;
+    let sales_before = balance(&owner, "4000").await;
+    let vat_before = balance(&owner, "2200").await;
 
     let till = till_user(&app).await;
     let created = till
@@ -111,15 +112,12 @@ async fn test_payment_to_ready_then_complete() {
     assert_eq!(actions, ["created"]);
 
     assert_eq!(on_hand(&owner, &sku_id, &bedford_id).await, 1.0);
-    assert_eq!(account_balance(&owner, "2300").await, deposits_before);
+    assert_eq!(balance(&owner, "2300").await, deposits_before);
     assert_eq!(
-        account_balance(&owner, "4000").await - sales_before,
-        d("-1000.00")
+        balance(&owner, "4000").await - sales_before,
+        dec("-1000.00")
     );
-    assert_eq!(
-        account_balance(&owner, "2200").await - vat_before,
-        d("-150.00")
-    );
+    assert_eq!(balance(&owner, "2200").await - vat_before, dec("-150.00"));
 }
 
 #[actix_web::test]
@@ -148,7 +146,7 @@ async fn test_cancel_held_layby_restores_stock_and_reverses_deposits() {
     let owner = app.owner().await;
     let (sku_id, bedford_id) = stocked_at_bedfordview(&app, &owner, "LB-CANCEL", 2).await;
     let customer_id = create_customer(&owner).await;
-    let deposits_before = account_balance(&owner, "2300").await;
+    let deposits_before = balance(&owner, "2300").await;
 
     let till = till_user(&app).await;
     let created = till
@@ -164,7 +162,7 @@ async fn test_cancel_held_layby_restores_stock_and_reverses_deposits() {
         .expect(200);
     assert_eq!(cancelled["status"], "cancelled");
     assert_eq!(on_hand(&owner, &sku_id, &bedford_id).await, 2.0);
-    assert_eq!(account_balance(&owner, "2300").await, deposits_before);
+    assert_eq!(balance(&owner, "2300").await, deposits_before);
 }
 
 #[actix_web::test]
@@ -332,8 +330,8 @@ async fn test_concurrent_layby_mutations_post_once() {
             .map(|payment| decimal(&payment["amount"]))
             .collect();
         let expected = match action {
-            "payments" => vec![d("500"), d("650")],
-            _ => vec![d(deposit)],
+            "payments" => vec![dec("500"), dec("650")],
+            _ => vec![dec(deposit)],
         };
         assert_eq!(payments, expected, "{action}");
         assert_eq!(
@@ -359,10 +357,10 @@ async fn test_concurrent_layby_mutations_post_once() {
             left,
             "{action}"
         );
-        for (code, balance) in ["1100", "2300", "4000", "2200"].into_iter().zip(ledger) {
+        for (code, expected) in ["1100", "2300", "4000", "2200"].into_iter().zip(ledger) {
             assert_eq!(
-                account_balance(&client, code).await,
-                Decimal::from(balance),
+                balance(&client, code).await,
+                Decimal::from(expected),
                 "{action} {code}"
             );
         }

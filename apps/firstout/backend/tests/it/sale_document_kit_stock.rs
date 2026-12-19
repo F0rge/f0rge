@@ -8,11 +8,12 @@ use serde_json::{Value, json};
 use crate::support::{
     Client, TestApp,
     factories::{
+        accounts::balance,
         customers::retail_customer,
         laybys::layby_payload,
-        ledger::{account_balance, d, decimal},
         skus::{Kit, put_bom, stocked_kit},
         stock::on_hand_or_zero,
+        values::{dec, decimal},
     },
     row,
 };
@@ -174,18 +175,14 @@ async fn test_kit_sale_issues_component_stock_and_preserves_cost() {
         };
         let location = app.location_id(&owner, showroom).await;
         let kit = stocked_kit(&owner, "KIT-SALE", (&location, 1), (&location, 4)).await;
-        let deposits_before = account_balance(&owner, "2300").await;
-        let inventory_before = account_balance(&owner, "1300").await;
+        let deposits_before = balance(&owner, "2300").await;
+        let inventory_before = balance(&owner, "1300").await;
 
         let sale = open_sale(&owner, kind, &kit.parent, &location, held).await;
         assert_eq!(sale.body["hold_stock"], held, "{case}");
         let expected = if held { NOTHING } else { [0.0, 1.0, 4.0] };
         assert_eq!(on_hand(&owner, &kit, &location).await, expected, "{case}");
-        assert_eq!(
-            account_balance(&owner, "1300").await,
-            inventory_before,
-            "{case}"
-        );
+        assert_eq!(balance(&owner, "1300").await, inventory_before, "{case}");
         if held {
             // The saved hold describes what left the shelf even if the shop later changes the kit.
             change_recipe(&owner, &kit).await;
@@ -208,16 +205,12 @@ async fn test_kit_sale_issues_component_stock_and_preserves_cost() {
             .map(|line| &line["sku_id"])
             .collect();
         assert_eq!(invoiced, [kit.parent.as_str()], "{case}");
-        assert_eq!(decimal(&invoice["amount_paid"]), d("5750.00"), "{case}");
+        assert_eq!(decimal(&invoice["amount_paid"]), dec("5750.00"), "{case}");
         assert_eq!(on_hand(&owner, &kit, &location).await, NOTHING, "{case}");
+        assert_eq!(balance(&owner, "2300").await, deposits_before, "{case}");
         assert_eq!(
-            account_balance(&owner, "2300").await,
-            deposits_before,
-            "{case}"
-        );
-        assert_eq!(
-            inventory_before - account_balance(&owner, "1300").await,
-            d("1200"),
+            inventory_before - balance(&owner, "1300").await,
+            dec("1200"),
             "{case}"
         );
 
@@ -228,8 +221,8 @@ async fn test_kit_sale_issues_component_stock_and_preserves_cost() {
         assert_eq!(
             components(snapshot, "unit_cost_zar"),
             BTreeMap::from([
-                (kit.table.clone(), (1, location.clone(), d("800"))),
-                (kit.chairs.clone(), (4, location.clone(), d("100"))),
+                (kit.table.clone(), (1, location.clone(), dec("800"))),
+                (kit.chairs.clone(), (4, location.clone(), dec("100"))),
             ]),
             "{case}"
         );
@@ -243,7 +236,7 @@ async fn test_cancelling_a_held_kit_restores_the_original_recipe() {
         let owner = app.owner().await;
         let location = app.location_id(&owner, "Bedfordview").await;
         let kit = stocked_kit(&owner, "KIT-CANCEL", (&location, 1), (&location, 4)).await;
-        let deposits_before = account_balance(&owner, "2300").await;
+        let deposits_before = balance(&owner, "2300").await;
         let sale = open_sale(&owner, kind, &kit.parent, &location, true).await;
         assert_eq!(on_hand(&owner, &kit, &location).await, NOTHING, "{kind}");
         change_recipe(&owner, &kit).await;
@@ -255,11 +248,7 @@ async fn test_cancelling_a_held_kit_restores_the_original_recipe() {
             [0.0, 1.0, 4.0],
             "{kind}"
         );
-        assert_eq!(
-            account_balance(&owner, "2300").await,
-            deposits_before,
-            "{kind}"
-        );
+        assert_eq!(balance(&owner, "2300").await, deposits_before, "{kind}");
     }
 }
 
@@ -275,7 +264,7 @@ async fn test_short_kit_issue_preserves_remaining_stock_and_deposit() {
             assert_eq!(sale.body["awaiting_stock"], true);
             assert_eq!(sale.body["hold_stock"], false);
         }
-        let deposits_before = account_balance(&owner, "2300").await;
+        let deposits_before = balance(&owner, "2300").await;
         let refused = sale.issue(&owner).await;
         refused.expect(409);
         assert!(
@@ -291,11 +280,7 @@ async fn test_short_kit_issue_preserves_remaining_stock_and_deposit() {
         let pending = owner.get(&sale.path).await.expect(200);
         assert_eq!(pending["status"], sale.body["status"], "{kind}");
         assert_eq!(pending.get("invoice_id"), Some(&Value::Null), "{kind}");
-        assert_eq!(
-            account_balance(&owner, "2300").await,
-            deposits_before,
-            "{kind}"
-        );
+        assert_eq!(balance(&owner, "2300").await, deposits_before, "{kind}");
     }
 }
 
@@ -435,8 +420,8 @@ async fn test_unheld_kit_uses_its_pick() {
         assert_eq!(
             components(fulfilment, "total_zar"),
             BTreeMap::from([
-                (kit.table.clone(), (1, warehouse.clone(), d("800"))),
-                (kit.chairs.clone(), (4, warehouse.clone(), d("400"))),
+                (kit.table.clone(), (1, warehouse.clone(), dec("800"))),
+                (kit.chairs.clone(), (4, warehouse.clone(), dec("400"))),
             ]),
             "{case}"
         );
@@ -456,7 +441,7 @@ async fn test_sold_document_pick_can_only_stage_at_its_withdrawal_location() {
         let issued = sale.issue(&owner).await.expect(200);
         let left = [0.0, 1.0, 4.0];
         assert_eq!(on_hand(&owner, &kit, &showroom).await, left, "{kind}");
-        let inventory_after_sale = account_balance(&owner, "1300").await;
+        let inventory_after_sale = balance(&owner, "1300").await;
         let complete = format!("/api/v1/picks/{}/complete", id(&pick));
 
         let elsewhere = owner
@@ -491,7 +476,7 @@ async fn test_sold_document_pick_can_only_stage_at_its_withdrawal_location() {
         assert_eq!(on_hand(&owner, &kit, &showroom).await, left, "{kind}");
         assert_eq!(on_hand(&owner, &kit, &warehouse).await, NOTHING, "{kind}");
         assert_eq!(
-            account_balance(&owner, "1300").await,
+            balance(&owner, "1300").await,
             inventory_after_sale,
             "{kind}"
         );

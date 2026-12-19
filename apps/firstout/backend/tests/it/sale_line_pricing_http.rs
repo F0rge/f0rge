@@ -2,21 +2,19 @@
 
 use serde_json::{Value, json};
 
-use crate::{
-    quotes::pdf_text,
-    support::{
-        Client, TestApp,
-        factories::{
-            customers::customer,
-            laybys::layby_payload,
-            price_lists::price_list,
-            purchasing::receive,
-            roles::create_role,
-            skus::{priced_sku, set_retail_price, sku},
-            stock::{on_hand, stocked_at_bedfordview},
-            till::{PRICE_PREVIEW, SALES},
-        },
+use crate::support::{
+    Client, TestApp,
+    factories::{
+        customers::customer,
+        laybys::layby_payload,
+        price_lists::price_list,
+        purchasing::receive,
+        roles::create_role,
+        skus::{priced_sku, set_retail_price, sku},
+        stock::{on_hand, stocked_at_bedfordview},
+        till::{PRICE_PREVIEW, SALES},
     },
+    pdf,
 };
 
 const QUOTES: &str = "/api/v1/quotes";
@@ -156,7 +154,7 @@ async fn test_existing_optional_list_still_falls_back_with_preview_warning() {
     assert!(note(&saved).contains("No price in Optional prices"));
     let pdf = owner.get(&format!("{QUOTES}/{}/pdf", id(&saved))).await;
     assert_eq!(pdf.status(), 200);
-    let text = pdf_text(pdf.bytes());
+    let text = pdf::text(pdf.bytes());
     assert!(text.contains("PRICE-FALLBACK"), "{text}");
     assert!(!text.contains("Optional prices"), "{text}");
 }

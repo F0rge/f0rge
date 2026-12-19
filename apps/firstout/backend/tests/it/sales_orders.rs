@@ -6,11 +6,12 @@ use serde_json::{Value, json};
 use crate::support::{
     Client, TestApp,
     factories::{
+        accounts::balance,
         customers::retail_customer,
-        ledger::{account_balance, d, decimal},
         purchasing::receive,
         skus::set_retail_price,
         stock::on_hand,
+        values::{dec, decimal},
     },
 };
 
@@ -71,8 +72,8 @@ async fn test_accept_eft_drops_warehouse_on_hand() {
     let owner = app.owner().await;
     let held = open_held_order(&app, &owner, "SO-HOLD", "575.00").await;
     assert_eq!(held.on_hand(&owner).await, 1.0);
-    assert_eq!(decimal(&held.order["amount_paid"]), d("575.00"));
-    assert_eq!(decimal(&held.order["balance"]), d("575.00"));
+    assert_eq!(decimal(&held.order["amount_paid"]), dec("575.00"));
+    assert_eq!(decimal(&held.order["balance"]), dec("575.00"));
     assert_eq!(held.order["payments"][0]["tender"], "eft");
 }
 
@@ -80,7 +81,7 @@ async fn test_accept_eft_drops_warehouse_on_hand() {
 async fn test_cancel_restocks_and_refunds_deposits() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let deposits_before = account_balance(&owner, "2300").await;
+    let deposits_before = balance(&owner, "2300").await;
     let held = open_held_order(&app, &owner, "SO-CANCEL", "575.00").await;
     let cancelled = owner
         .post(&held.path("cancel"), Value::Null)
@@ -88,15 +89,15 @@ async fn test_cancel_restocks_and_refunds_deposits() {
         .expect(200);
     assert_eq!(cancelled["status"], "cancelled");
     assert_eq!(held.on_hand(&owner).await, 2.0);
-    assert_eq!(account_balance(&owner, "2300").await, deposits_before);
+    assert_eq!(balance(&owner, "2300").await, deposits_before);
 }
 
 #[actix_web::test]
 async fn test_remainder_invoice_half_ar_held_stock_unchanged() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let deposits_before = account_balance(&owner, "2300").await;
-    let ar_before = account_balance(&owner, "1200").await;
+    let deposits_before = balance(&owner, "2300").await;
+    let ar_before = balance(&owner, "1200").await;
     let held = open_held_order(&app, &owner, "SO-REMAINDER", "575.00").await;
     let on_hand_held = held.on_hand(&owner).await;
     let body = owner
@@ -109,8 +110,8 @@ async fn test_remainder_invoice_half_ar_held_stock_unchanged() {
         .get(&format!("/api/v1/invoices/{invoice_id}"))
         .await
         .expect(200);
-    assert_eq!(decimal(&invoice["total_inc_vat"]), d("1150.00"));
-    assert_eq!(decimal(&invoice["amount_paid"]), d("575.00"));
+    assert_eq!(decimal(&invoice["total_inc_vat"]), dec("1150.00"));
+    assert_eq!(decimal(&invoice["amount_paid"]), dec("575.00"));
     let events = owner
         .request(Method::GET, "/api/v1/books-events")
         .query(&[("document_type", "invoice"), ("document_id", invoice_id)])
@@ -125,9 +126,6 @@ async fn test_remainder_invoice_half_ar_held_stock_unchanged() {
         .collect();
     assert_eq!(actions, ["created"]);
     assert_eq!(held.on_hand(&owner).await, on_hand_held);
-    assert_eq!(account_balance(&owner, "2300").await, deposits_before);
-    assert_eq!(
-        account_balance(&owner, "1200").await - ar_before,
-        d("575.00")
-    );
+    assert_eq!(balance(&owner, "2300").await, deposits_before);
+    assert_eq!(balance(&owner, "1200").await - ar_before, dec("575.00"));
 }

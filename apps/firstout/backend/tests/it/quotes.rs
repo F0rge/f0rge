@@ -6,19 +6,13 @@ use crate::support::{
     Client, Response, TestApp,
     factories::{
         customers::retail_customer,
-        ledger::{d, decimal},
         skus::priced_sku,
+        values::{dec, decimal},
     },
+    pdf,
 };
 
 const QUOTES: &str = "/api/v1/quotes";
-
-// harness: proposed. `support::pdf::text(bytes)`, on `lopdf`: the text of every page joined
-// with a newline, like `"\n".join(page.extract_text() for page in PdfReader(...).pages)`.
-// Until it exists this fails loudly, so that no "not in the PDF" check passes by accident.
-pub(crate) fn pdf_text(_pdf: &[u8]) -> String {
-    panic!("harness: support::pdf::text does not exist yet")
-}
 
 async fn priced_sku_id(owner: &Client, our_ref: &str) -> String {
     let sku = priced_sku(owner, our_ref, "1000.00").await;
@@ -45,7 +39,7 @@ async fn edit(client: &Client, path: &str, line: Value) -> Response {
 
 #[track_caller]
 fn assert_money(document: &Value, field: &str, expected: &str) {
-    assert_eq!(decimal(&document[field]), d(expected), "{field}");
+    assert_eq!(decimal(&document[field]), dec(expected), "{field}");
 }
 
 #[track_caller]
@@ -75,7 +69,7 @@ async fn test_named_customer_quote_and_pdf_says_quote() {
 
     let pdf = owner.get(&format!("{path}/pdf")).await;
     assert_eq!(pdf.status(), 200);
-    let text = pdf_text(pdf.bytes());
+    let text = pdf::text(pdf.bytes());
     assert!(text.contains("Quote"));
     assert!(text.contains("Quote no."));
     assert!(!text.contains("Invoice no."));

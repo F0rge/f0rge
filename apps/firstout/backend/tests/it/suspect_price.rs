@@ -2,17 +2,15 @@
 
 use serde_json::{Value, json};
 
-use crate::{
-    quotes::pdf_text,
-    support::{
-        Client, TestApp,
-        factories::{
-            customers::customer,
-            ledger::{d, decimal},
-            skus::{opening_sku, priced_sku},
-            till::SALES,
-        },
+use crate::support::{
+    Client, TestApp,
+    factories::{
+        customers::customer,
+        skus::{opening_sku, priced_sku},
+        till::SALES,
+        values::{dec, decimal},
     },
+    pdf,
 };
 
 const RESTRICTED: &str = "Price looks wrong (R1 or below cost) – check with the owner";
@@ -51,14 +49,14 @@ async fn test_quote_warns_for_placeholder_below_cost_and_a_normal_price() {
         )
         .await
         .expect(200);
-    assert_eq!(decimal(&priced["average_unit_cost_zar"]), d("1500.00"));
+    assert_eq!(decimal(&priced["average_unit_cost_zar"]), dec("1500.00"));
     assert_eq!(priced["stockist_below_cost"], true);
     assert_eq!(priced["wholesale_below_cost"], false);
     assert_eq!(priced["retail_below_cost"], true);
 
     let stockist = customer_of(&owner, "Suspect Stockist", "Stockist").await;
     let below = quote(&owner, &stockist, one.clone()).await;
-    assert_eq!(decimal(&below["lines"][0]["unit_ex_vat"]), d("400.00"));
+    assert_eq!(decimal(&below["lines"][0]["unit_ex_vat"]), dec("400.00"));
     assert_eq!(
         warning(&below),
         "Unit price R400.00 excl. VAT is below average cost R1500.00 excl. VAT."
@@ -66,7 +64,10 @@ async fn test_quote_warns_for_placeholder_below_cost_and_a_normal_price() {
 
     let retail = customer_of(&owner, "Suspect Retail", "Retail").await;
     let placeholder = quote(&owner, &retail, one.clone()).await;
-    assert_eq!(decimal(&placeholder["lines"][0]["unit_ex_vat"]), d("0.87"));
+    assert_eq!(
+        decimal(&placeholder["lines"][0]["unit_ex_vat"]),
+        dec("0.87")
+    );
     assert_eq!(
         warning(&placeholder),
         "Unit price R1.00 incl. VAT (R0.87 excl.) is R1.00 excl. VAT or below \
@@ -75,14 +76,14 @@ async fn test_quote_warns_for_placeholder_below_cost_and_a_normal_price() {
 
     let wholesale = customer_of(&owner, "Suspect Wholesale", "Wholesale").await;
     let healthy = quote(&owner, &wholesale, one).await;
-    assert_eq!(decimal(&healthy["lines"][0]["unit_ex_vat"]), d("2000.00"));
+    assert_eq!(decimal(&healthy["lines"][0]["unit_ex_vat"]), dec("2000.00"));
     assert_eq!(healthy["lines"][0]["suspect_price_warning"], Value::Null);
 
     let pdf = owner
         .get(&format!("{QUOTES}/{}/pdf", below["id"].as_str().unwrap()))
         .await;
     assert_eq!(pdf.status(), 200);
-    let text = pdf_text(pdf.bytes());
+    let text = pdf::text(pdf.bytes());
     assert!(!text.contains("average cost"));
     assert!(!text.contains("check with the owner"));
 }
@@ -99,7 +100,7 @@ async fn test_manual_override_still_warns_and_quote_is_not_blocked() {
         json!({"sku_id": sku["id"], "qty": 1, "unit_ex_vat": "1.00"}),
     )
     .await;
-    assert_eq!(decimal(&created["lines"][0]["unit_ex_vat"]), d("1.00"));
+    assert_eq!(decimal(&created["lines"][0]["unit_ex_vat"]), dec("1.00"));
     assert_eq!(
         warning(&created),
         "Unit price R1.15 incl. VAT (R1.00 excl.) is R1.00 excl. VAT or below. Check this price."
@@ -186,6 +187,6 @@ async fn test_till_sale_warns_and_still_completes() {
         )
         .await
         .expect(201);
-    assert_eq!(decimal(&sale["lines"][0]["unit_ex_vat"]), d("0.87"));
+    assert_eq!(decimal(&sale["lines"][0]["unit_ex_vat"]), dec("0.87"));
     assert_eq!(warning(&sale), RESTRICTED);
 }
