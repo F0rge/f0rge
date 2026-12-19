@@ -18,8 +18,9 @@ use std::{
 use uuid::Uuid;
 
 use crate::support::{
-    TestApp,
+    Response, TestApp,
     factories::{
+        concurrency::RowLock,
         mcp::{self, MODERN, Mcp, TOKENS, TwoBusinesses, issue},
         values::text,
     },
@@ -164,11 +165,28 @@ async fn test_token_lifecycle_secret_isolation_mcp_audit_and_current_permissions
     assert_eq!(listed["activity"][1]["action"], "rotated");
 }
 
+/// Both answers, once both requests have waited for the held row.
+async fn overlapping(
+    mut held: RowLock,
+    first: impl Future<Output = Response>,
+    second: impl Future<Output = Response>,
+) -> (Response, Response) {
+    let release = async {
+        held.wait_for_waiting(2).await;
+        held.release();
+    };
+    join(join(first, second), release).await.0
+}
+
 #[actix_web::test]
 async fn test_duplicate_and_stale_rotations_have_one_winner() {
     let (app, businesses) = fixture().await;
     let staff = businesses.staff(&app, 0, 0);
-    let creates = join(
+    // Both requests arrive before either may go on, so one of them must look again.
+    let member = "SELECT id FROM memberships WHERE user_id = $1::uuid";
+    let held = RowLock::hold(&app, member, &businesses.people[0].id);
+    let creates = overlapping(
+        held,
         issue(&staff, "Work laptop", 30),
         issue(&staff, "WORK LAPTOP", 30),
     )
@@ -182,7 +200,14 @@ async fn test_duplicate_and_stale_rotations_have_one_winner() {
 
     let path = format!("{TOKENS}/{}/rotate", text(&issued["id"]));
     let body = json!({"version": issued["version"]});
-    let rotations = join(staff.post(&path, body.clone()), staff.post(&path, body)).await;
+    let token = "SELECT id FROM mcp_tokens WHERE id = $1::uuid";
+    let held = RowLock::hold(&app, token, text(&issued["id"]));
+    let rotations = overlapping(
+        held,
+        staff.post(&path, body.clone()),
+        staff.post(&path, body),
+    )
+    .await;
     let (winner, loser) = match rotations.0.status() {
         200 => rotations,
         _ => (rotations.1, rotations.0),
