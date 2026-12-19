@@ -491,19 +491,24 @@ async fn match_bank_line_document(
     path: Path<(Uuid, Uuid)>,
     body: Json<BankMatchDocumentRequest>,
 ) -> Reply {
-    write_line(staff, path, body, |tx, import, line, body| {
-        bank_match::match_document(
-            tx,
-            import,
-            line,
-            DocumentMatch {
-                target: target(body.invoice_id, body.bill_id)?,
-                difference_account_id: body.difference_account_id,
-                foreign_amount: body.foreign_amount,
+    ok(staff
+        .run(
+            Require::BOOKS_MUTATE,
+            (path, body),
+            |tx, ((import, line), body)| {
+                bank_match::match_document(
+                    tx,
+                    import,
+                    line,
+                    DocumentMatch {
+                        target: target(body.invoice_id, body.bill_id)?,
+                        difference_account_id: body.difference_account_id,
+                        foreign_amount: body.foreign_amount,
+                    },
+                )
             },
         )
-    })
-    .await
+        .await?)
 }
 
 #[utoipa::path(tag = "bank-imports", responses((status = 200, body = BankImportLineResponse)))]
@@ -513,20 +518,25 @@ async fn split_bank_line(
     path: Path<(Uuid, Uuid)>,
     body: Json<BankSplitRequest>,
 ) -> Reply {
-    write_line(staff, path, body, |tx, import, line, body| {
-        let parts = body
-            .allocations
-            .into_iter()
-            .map(|part| {
-                Ok(SplitAllocation {
-                    target: target(part.invoice_id, part.bill_id)?,
-                    amount: part.amount,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        bank_match::split_line(tx, import, line, &parts)
-    })
-    .await
+    ok(staff
+        .run(
+            Require::BOOKS_MUTATE,
+            (path, body),
+            |tx, ((import, line), body)| {
+                let parts = body
+                    .allocations
+                    .into_iter()
+                    .map(|part| {
+                        Ok(SplitAllocation {
+                            target: target(part.invoice_id, part.bill_id)?,
+                            amount: part.amount,
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                bank_match::split_line(tx, import, line, &parts)
+            },
+        )
+        .await?)
 }
 
 #[utoipa::path(tag = "bank-imports", responses((status = 200, body = BankImportLineResponse)))]

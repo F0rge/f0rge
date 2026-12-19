@@ -15,8 +15,8 @@ use crate::{
         bank_imports::{
             AutoMatchConfirmResult, AutoMatchKind, AutoMatchPreview, AutoMatchPreviewItem,
             AutoMatchSelection, BankDocumentSuggestion, BankDocumentTarget, BankImport,
-            BankImportLineResponse, BankLine, BankMatchCandidates, DocumentMatch, MatchTarget,
-            SplitAllocation,
+            BankImportLineResponse, BankLine, BankLineAllocationResponse, BankMatchCandidates,
+            DocumentMatch, MatchTarget, SplitAllocation,
         },
         bank_match::{normalized_payment_number, payment_reference_tokens, unique_auto_match},
         error::{Error, Found, Result},
@@ -271,7 +271,12 @@ fn match_payment(tx: &mut Tx<'_>, line: &BankLine, bank: Uuid, id: Uuid) -> Resu
     Ok(payment_rows::save(tx, &payment, &matched, now)?)
 }
 
-pub fn match_document(tx: &mut Tx<'_>, import: Uuid, id: Uuid, data: DocumentMatch) -> Result<()> {
+pub fn match_document(
+    tx: &mut Tx<'_>,
+    import: Uuid,
+    id: Uuid,
+    data: DocumentMatch,
+) -> Result<BankImportLineResponse> {
     let import = require_import(tx, import)?;
     let line = lock_unmatched(tx, import.id, id)?;
     let bank_abs = cents(line.amount_zar.abs());
@@ -294,11 +299,17 @@ pub fn match_document(tx: &mut Tx<'_>, import: Uuid, id: Uuid, data: DocumentMat
     };
     let amount = difference.as_ref().map_or(bank_abs, |(_, amount)| *amount);
     let planned = prepare_payment(tx, &line, data.target, amount, data.foreign_amount)?;
-    let payment = stage_reconciliation(tx, &line, &import, vec![planned])?;
+    let reconciled = stage_reconciliation(tx, &line, &import, vec![planned])?;
     if let Some((difference, _)) = difference.filter(|(_, amount)| *amount != bank_abs) {
-        post_difference(tx, payment, import.account_id, bank_abs, &difference)?;
+        post_difference(
+            tx,
+            reconciled.first_id,
+            import.account_id,
+            bank_abs,
+            &difference,
+        )?;
     }
-    Ok(())
+    Ok(reconciled.response(line))
 }
 
 fn outstanding_zar(tx: &mut Tx<'_>, target: BankDocumentTarget) -> Result<Decimal> {
@@ -366,7 +377,7 @@ pub fn split_line(
     import: Uuid,
     id: Uuid,
     allocations: &[SplitAllocation],
-) -> Result<()> {
+) -> Result<BankImportLineResponse> {
     let import = require_import(tx, import)?;
     let line = lock_unmatched(tx, import.id, id)?;
     let bank_abs = cents(line.amount_zar.abs());
@@ -445,8 +456,7 @@ pub fn split_line(
         payments::validate(tx, &payment.0)?;
         planned.push(payment);
     }
-    stage_reconciliation(tx, &line, &import, planned)?;
-    Ok(())
+    Ok(stage_reconciliation(tx, &line, &import, planned)?.response(line))
 }
 
 type PlannedPayment = (NewPayment, String);
@@ -508,18 +518,37 @@ fn prepare_payment(
     }
 }
 
+struct Reconciliation {
+    first_id: Uuid,
+    first_number: String,
+    allocations: Vec<BankLineAllocationResponse>,
+}
+
+impl Reconciliation {
+    /// Return the payments from this write even if a later request unmatches the line.
+    fn response(self, line: BankLine) -> BankImportLineResponse {
+        let mut response = BankImportLineResponse::from(line);
+        response.matched_payment_id = Some(self.first_id);
+        response.matched_payment_number = Some(self.first_number);
+        response.match_created = true;
+        response.allocations = self.allocations;
+        response
+    }
+}
+
 fn stage_reconciliation(
     tx: &mut Tx<'_>,
     line: &BankLine,
     import: &BankImport,
     planned: Vec<PlannedPayment>,
-) -> Result<Uuid> {
+) -> Result<Reconciliation> {
     let bank = account(tx, import.account_id)?;
     let user = Some(tx.user_id()?);
     let now = tx.now();
     let single = planned.len() == 1;
     let bank_abs = cents(line.amount_zar.abs());
     let mut first = None;
+    let mut allocations = Vec::with_capacity(planned.len());
     for (new, number) in planned {
         let payment = payments::stage(tx, &new, user, &bank.code)?;
         let mut matched = Payment {
@@ -539,7 +568,7 @@ fn stage_reconciliation(
         payment_rows::save(tx, &payment, &matched, updated)?;
         if first.is_none() {
             statements::link_payment(tx, line.id, payment.id, updated)?;
-            first = Some(payment.id);
+            first = Some((payment.id, payment.payment_number));
         }
         statements::add_allocation(
             tx,
@@ -549,8 +578,20 @@ fn stage_reconciliation(
             &number,
             updated,
         )?;
+        allocations.push(BankLineAllocationResponse {
+            payment_id: payment.id,
+            payment_number: None,
+            amount_zar: matched.amount_zar,
+            document_number: Some(number),
+        });
     }
-    first.ok_or_else(|| Error::internal("No payment staged for reconciliation"))
+    let (first_id, first_number) =
+        first.ok_or_else(|| Error::internal("No payment staged for reconciliation"))?;
+    Ok(Reconciliation {
+        first_id,
+        first_number,
+        allocations,
+    })
 }
 
 fn auto_candidate(

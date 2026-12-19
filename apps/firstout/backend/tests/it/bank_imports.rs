@@ -773,3 +773,67 @@ async fn test_replay_strips_python_whitespace_before_deduplication() {
     assert_eq!(list(&owner.get(BANK_IMPORTS).await.expect(200)).len(), 2);
     assert_eq!(owner.get(PAYMENTS).await.expect(200)["items"], json!([]));
 }
+
+#[actix_web::test]
+async fn test_bank_unmatch_commits_before_response_suggestion_failure() {
+    use crate::support::factories::ledger::account_balances;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let unrelated = bank_customer_invoice(&owner).await;
+    let corrupt = receive(&owner, &unrelated, "2026-09-02").await;
+    let invoice = customer_invoice(&owner, "Reversed receipt customer", "1000.00").await;
+    let before = account_balances(&owner).await;
+    let statement = upload(
+        &owner,
+        "Date,Description,Amount\n2026-09-02,Reversed receipt,1150.00\n",
+    )
+    .await;
+    let url = line_path(&statement, 0);
+    let matched = owner
+        .post(
+            &format!("{url}/match-document"),
+            json!({"invoice_id": invoice["id"]}),
+        )
+        .await
+        .expect(200);
+
+    // Reversal uses the linked receipt. Only the response's suggestion read
+    // touches the unrelated payment with an unreadable direction.
+    app.sql(
+        "ALTER TABLE payments DROP CONSTRAINT ck_payments_direction,
+                              DROP CONSTRAINT ck_payments_direction_target",
+        &[],
+    );
+    let set_direction = |direction: &str| {
+        app.sql(
+            "UPDATE payments SET direction = $2 WHERE id = $1::uuid",
+            &[id_of(&corrupt), direction],
+        );
+    };
+    set_direction("invalid");
+    let failed = owner.post(&format!("{url}/unmatch"), json!({})).await;
+    set_direction("in");
+    assert_eq!(failed.status(), 500, "{}", failed.text());
+
+    let saved = owner.get(&import_path(&statement)).await.expect(200);
+    assert_eq!(saved["lines"][0]["matched_payment_id"], Value::Null);
+    assert_eq!(saved["lines"][0]["allocations"], json!([]));
+    let found = owner.get(PAYMENTS).await.expect(200);
+    let reversed = row(
+        &found["items"],
+        "id",
+        matched["matched_payment_id"].as_str().unwrap(),
+    );
+    assert_eq!(reversed["is_voided"], true);
+    assert_eq!(reversed["is_reconciled"], false);
+    assert_eq!(account_balances(&owner).await, before);
+    let events = books_events(&owner, &statement).await;
+    assert_eq!(
+        list(&events).last().unwrap()["note"],
+        format!(
+            "Bank line unmatched: Reversed receipt; voided {}.",
+            reversed["payment_number"].as_str().unwrap()
+        )
+    );
+}
