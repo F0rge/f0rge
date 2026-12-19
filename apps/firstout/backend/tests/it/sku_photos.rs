@@ -976,9 +976,9 @@ async fn a_png_with_a_wrong_data_crc_is_stored_and_a_corrupt_one_refused() {
 async fn test_photo_writes_recheck_authority_after_the_team_lock() {
     use std::time::Duration;
 
-    use crate::support::factories::concurrency::RowLock;
+    use crate::support::factories::{concurrency::RowLock, roles::create_role};
 
-    // What an owner's colleague can lose while their photo is being decoded.
+    // What a colleague can lose while their photo is being decoded.
     const DISABLE: &str = "UPDATE memberships SET is_disabled = true WHERE team_id = $1::uuid
          AND user_id = (SELECT id FROM users WHERE email = 'photographer@example.com')";
     // A membership from before organisations takes its role from the person.
@@ -987,7 +987,7 @@ async fn test_photo_writes_recheck_authority_after_the_team_lock() {
     let other_tab = "UPDATE users SET staff_tab_session_id = 'other', staff_tab_digest = 'other'
                      WHERE email = 'photographer@example.com' AND $1::uuid IS NOT NULL";
     const REVOKE: &str = "DELETE FROM role_permissions WHERE key = '{key}'
-         AND role_id = (SELECT id FROM roles WHERE slug = 'owner' AND team_id = $1::uuid)";
+         AND role_id = (SELECT id FROM roles WHERE slug = 'photographer' AND team_id = $1::uuid)";
     let image = jpeg(20, 20, GREY);
     for logo in [false, true] {
         let key = if logo {
@@ -1015,7 +1015,10 @@ async fn test_photo_writes_recheck_authority_after_the_team_lock() {
                 let file = (field, "new.jpg", "image/jpeg", &image[..]);
                 request.multipart(&[], &[file]).send().await
             };
-            let photographer = app.staff("photographer@example.com", "owner").await;
+            // Not an owner: they hold every permission whatever the role's grants say.
+            let keys = ["catalogue.mutate", "settings.mutate"];
+            create_role(&owner, "Photographer", &keys).await;
+            let photographer = app.staff("photographer@example.com", "photographer").await;
             let bucket = Bucket::new(&app);
             let before = if logo {
                 send(&owner).await.expect(200);
