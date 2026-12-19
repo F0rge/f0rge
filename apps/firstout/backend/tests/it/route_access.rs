@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use actix_web::http::Method;
 use chrono::Utc;
-use firstout_backend::{app, domain::permissions::ROLE_PRESETS};
+use firstout_backend::domain::permissions::ROLE_PRESETS;
 use serde_json::json;
 
 use crate::support::{Client, TestApp};
@@ -127,7 +127,7 @@ fn without_keys(app: &TestApp) -> &'static str {
 async fn enforced_rules(app: &TestApp) -> Vec<String> {
     let anonymous = app.anonymous();
     let colleague = app.anonymous().acting_as(app.mcp_actor(without_keys(app)));
-    let document = serde_json::to_value(app::openapi()).unwrap();
+    let document = anonymous.get("/openapi.json").await.expect(200);
     let mut operations = Vec::new();
     for (path, item) in document["paths"].as_object().unwrap() {
         for method in item.as_object().unwrap().keys() {
