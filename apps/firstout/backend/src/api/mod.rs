@@ -11,6 +11,7 @@ use utoipa_actix_web::service_config::ServiceConfig;
 
 pub mod extract;
 pub mod input;
+pub mod ops_commerce;
 pub mod party_archive;
 pub mod portal_models;
 pub mod reply;
@@ -50,6 +51,8 @@ pub mod settings;
 pub mod skus;
 pub mod stock_adjustments;
 pub mod stocktakes;
+pub mod storefront_orders;
+pub mod storefront_refunds;
 pub mod suppliers;
 pub mod tax_invoices;
 pub mod tenant_signup;
@@ -79,6 +82,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(journals::configure)
         .configure(laybys::configure)
         .configure(locations::configure)
+        .configure(ops_commerce::configure)
         .configure(payments::configure)
         .configure(picks::configure)
         .configure(price_lists::configure)
@@ -90,6 +94,8 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(skus::configure)
         .configure(stock_adjustments::configure)
         .configure(stocktakes::configure)
+        .configure(storefront_orders::configure)
+        .configure(storefront_refunds::configure)
         .configure(suppliers::configure)
         .configure(tax_invoices::configure)
         .configure(tenant_signup::configure)

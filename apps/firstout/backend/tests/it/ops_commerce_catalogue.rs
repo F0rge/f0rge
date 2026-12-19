@@ -214,6 +214,16 @@ async fn test_published_sku_is_scoped_and_does_not_leak_operational_fields() {
 
 #[actix_web::test]
 async fn test_machine_photo_route_serves_only_published_photos_and_token_tracks_the_photo() {
+    machine_photo_contract("sku.png", "image/png", TINY_PNG).await;
+}
+
+#[actix_web::test]
+async fn valid_staff_upload_matches_machine_photo_contract() {
+    let photo = crate::support::factories::photos::jpeg(8, 8, 80);
+    machine_photo_contract("sku.jpg", "image/jpeg", &photo).await;
+}
+
+async fn machine_photo_contract(filename: &str, media_type: &str, bytes: &[u8]) {
     let app = TestApp::new().await;
     let owner = app.owner().await;
     let shop = shop_with(&app, |c| c.ops_commerce_photo_tokens_enabled = true).await;
@@ -233,7 +243,7 @@ async fn test_machine_photo_route_serves_only_published_photos_and_token_tracks_
     // Unpublished with no photo, then unpublished with a photo: both are not found.
     assert_eq!(shop.get(&photo_route).await.status(), 404);
     let upload = owner.request(Method::POST, &format!("{path}/photo"));
-    let files = [("photo", "sku.png", "image/png", TINY_PNG)];
+    let files = [("photo", filename, media_type, bytes)];
     assert_eq!(upload.multipart(&[], &files).send().await.status(), 200);
     assert_eq!(shop.get(&photo_route).await.status(), 404);
     publish(&app, sku_id);
