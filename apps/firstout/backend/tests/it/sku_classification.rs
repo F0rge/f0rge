@@ -1,7 +1,12 @@
 //! The category repair at startup. `sku_catalogue_fields.rs` tests the rows it fixes; this is
-//! the count of names it does not know, which the server only logs.
+//! the count of names it does not know, which the server only logs. And the default materials.
 
-use firstout_backend::application::sku_classification::relink_sku_categories;
+use std::collections::BTreeSet;
+
+use firstout_backend::{
+    application::sku_classification::relink_sku_categories,
+    domain::{catalogue_lists::DEFAULT_MATERIALS, text_enum::TextEnum},
+};
 use serde_json::json;
 
 use crate::support::{
@@ -37,4 +42,24 @@ async fn the_category_repair_counts_names_it_does_not_know() {
     assert_eq!(app.tx(relink_sku_categories), (3, 2));
     // Only the unmanaged names are reported again.
     assert_eq!(app.tx(relink_sku_categories), (0, 2));
+}
+
+/// From `tests/test_sku_catalogue_lists_migration.py`: the migration has its own copy.
+#[actix_web::test]
+async fn test_frozen_materials_match_the_model_at_this_revision() {
+    let app = TestApp::unseeded(|_| {}).await;
+    let rows = app.rows("SELECT name, family FROM materials", &[]);
+    let migrated: BTreeSet<_> = rows
+        .iter()
+        .map(|row| {
+            (
+                row["name"].as_str().unwrap(),
+                row["family"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    let defaults = DEFAULT_MATERIALS
+        .iter()
+        .map(|(name, family)| (*name, family.as_str()));
+    assert_eq!(migrated, defaults.collect());
 }

@@ -1,6 +1,6 @@
 //! Stock functions that no route of this lane reaches. Later lanes call them.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Barrier, thread};
 
 use chrono::TimeDelta;
 use firstout_backend::{
@@ -145,6 +145,43 @@ async fn movements_keep_bins_totals_costs_and_history_together() {
     assert_eq!(refusal(closed), "Cannot receive into archived bin");
     let out = app.tx(|tx| take_out(tx, in_bin, d("1"), &seed));
     assert_eq!(refusal(out.total_zar()), "unit cost required");
+}
+
+/// `stock_bin_allocation::test_multibin_...` proves the same through adjustments, which a
+/// later lane ports.
+#[actix_web::test]
+async fn movements_of_one_sku_wait_for_each_other_and_undo_together() {
+    let app = TestApp::new().await;
+    let sku = insert_sku(&app, "RACE");
+    let place_id = location(&app, "Kramerville");
+    let place = Place::new(sku, place_id);
+    let reason = Reason::new(None, UnitCostAuditSource::Till, "race");
+    // Nothing is there yet, so there is no row to lock: both first receipts must count.
+    let (state, team) = (app.state(), app.team_id());
+    let both = |work: &(dyn Fn(&mut Tx<'_>) -> Result<()> + Sync)| {
+        let start = Barrier::new(2);
+        let one = || {
+            state.tx(Some(team), |tx| {
+                start.wait();
+                work(tx)
+            })
+        };
+        thread::scope(|scope| [scope.spawn(one), scope.spawn(one)].map(|one| one.join().unwrap()))
+    };
+    let received = both(&|tx| put_in(tx, place, d("2"), Some(d("40")), &reason));
+    assert!(received.iter().all(Result::is_ok), "{received:?}");
+    assert_eq!(on_hand(&app, sku, place_id), "4.0000");
+
+    let twice = attempt(&app, |tx| {
+        take_out(tx, place, d("3"), &reason)?;
+        take_out(tx, place, d("2"), &reason)
+    });
+    assert_eq!(refusal(twice), "Insufficient on-hand quantity");
+    assert_eq!(on_hand(&app, sku, place_id), "4.0000");
+
+    let taken = both(&|tx| take_out(tx, place, d("3"), &reason).map(|_| ()));
+    assert_eq!(taken.iter().filter(|one| one.is_ok()).count(), 1);
+    assert_eq!(on_hand(&app, sku, place_id), "1.0000");
 }
 
 #[actix_web::test]
@@ -293,4 +330,44 @@ async fn an_unchanged_reservation_is_not_written() {
     let first = changed_at(2);
     assert_eq!(changed_at(2), first);
     assert_ne!(changed_at(1), first);
+}
+
+/// Compared with the Python through the bridge: `test_refusals.py` checks the numbers only.
+#[actix_web::test]
+async fn a_corrected_cost_is_answered_as_it_was_sent() {
+    let app = TestApp::new().await;
+    let sku = insert_sku(&app, "COST");
+    put_on_hand(&app, &sku.to_string(), "Kramerville", "1", "100");
+    let owner = app.owner().await;
+    let body = json!({"location_id": location(&app, "Kramerville"), "unit_cost_zar": "1.23456"});
+    let path = format!("/api/v1/skus/{sku}");
+    let answer = owner.patch(&format!("{path}/unit-cost"), body).await;
+    let answer = answer.expect(200);
+    assert_eq!(answer["old_cost_zar"], "100.0000");
+    assert_eq!(answer["new_cost_zar"], "1.23456");
+    let written = answer["created_at"].as_str().unwrap();
+    assert!(!written.ends_with('Z'), "{written}");
+    let history = owner.get(&format!("{path}/cost-audit")).await.expect(200);
+    assert_eq!(history[0]["new_cost_zar"], "1.2346");
+    assert_eq!(history[0]["created_at"], format!("{written}Z"));
+}
+
+/// The Python's own behaviour, seen through the bridge.
+#[actix_web::test]
+async fn restoring_a_material_under_a_new_name_trips_over_its_old_one() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let gone = json!({"name": "Walnut", "family": "wood", "is_archived": true});
+    let gone = insert(&app, "materials", gone);
+    let body = json!({"name": "Walnut", "family": "wood"});
+    owner.post("/api/v1/materials", body).await.expect(201);
+    let path = format!("/api/v1/materials/{gone}");
+    let both = json!({"name": "Old walnut", "is_archived": false});
+    assert_eq!(owner.patch(&path, both).await.status(), 500);
+    let renamed = json!({"name": "Old walnut"});
+    owner.patch(&path, renamed).await.expect(200);
+    owner
+        .patch(&path, json!({"is_archived": false}))
+        .await
+        .expect(200);
 }

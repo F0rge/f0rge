@@ -24,10 +24,12 @@ pub trait TextEnum: Copy + PartialEq + Sized + 'static {
 /// ```
 #[macro_export]
 macro_rules! text_enum {
-    ($(#[$meta:meta])* $vis:vis enum $name:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
+    ($(#[$meta:meta])* $vis:vis enum $name:ident {
+        $($(#[$item_meta:meta])* $variant:ident = $text:literal),+ $(,)?
+    }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-        $vis enum $name { $($variant),+ }
+        $vis enum $name { $($(#[$item_meta])* $variant),+ }
 
         impl $crate::domain::text_enum::TextEnum for $name {
             const ALL: &'static [Self] = &[$(Self::$variant),+];

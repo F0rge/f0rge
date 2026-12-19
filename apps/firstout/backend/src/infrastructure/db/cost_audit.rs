@@ -92,7 +92,7 @@ pub fn list_for_sku(
                 changed_by_display_name: display_name,
                 source: row.source,
                 note: row.note,
-                created_at: row.created_at,
+                created_at: row.created_at.to_string(),
             },
         )
         .collect())

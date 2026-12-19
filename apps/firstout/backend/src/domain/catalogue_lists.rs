@@ -249,6 +249,28 @@ text_enum! {
     }
 }
 
+/// What a new business starts with. Migration 120 gave existing ones the same.
+pub const DEFAULT_MATERIALS: [(&str, MaterialFamily); 18] = [
+    ("Bouclé", MaterialFamily::Fabric),
+    ("Velvet", MaterialFamily::Fabric),
+    ("Linen", MaterialFamily::Fabric),
+    ("Wool", MaterialFamily::Fabric),
+    ("Leather", MaterialFamily::Leather),
+    ("Oak", MaterialFamily::Wood),
+    ("Ash", MaterialFamily::Wood),
+    ("Teak", MaterialFamily::Wood),
+    ("Beech", MaterialFamily::Wood),
+    ("Walnut", MaterialFamily::Wood),
+    ("Pine", MaterialFamily::Wood),
+    ("Travertine", MaterialFamily::Stone),
+    ("Marble", MaterialFamily::Stone),
+    ("Brass", MaterialFamily::Metal),
+    ("Steel", MaterialFamily::Metal),
+    ("Aluminium", MaterialFamily::Metal),
+    ("Glass", MaterialFamily::Glass),
+    ("Rattan", MaterialFamily::Woven),
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Material {
     pub id: Uuid,

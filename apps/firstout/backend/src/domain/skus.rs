@@ -90,7 +90,13 @@ impl Sku {
 
 text_enum! {
     /// Which records a list shows.
-    pub enum Lifecycle { Active = "active", Archived = "archived", All = "all" }
+    #[derive(Default)]
+    pub enum Lifecycle {
+        #[default]
+        Active = "active",
+        Archived = "archived",
+        All = "all",
+    }
 }
 
 impl Lifecycle {
@@ -101,12 +107,6 @@ impl Lifecycle {
             Self::Archived => is_archived,
             Self::All => true,
         }
-    }
-}
-
-impl Default for Lifecycle {
-    fn default() -> Self {
-        Self::Active
     }
 }
 

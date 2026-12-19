@@ -63,5 +63,7 @@ pub struct UnitCostAuditResponse {
     #[schema(value_type = String)]
     pub source: UnitCostAuditSource,
     pub note: Option<String>,
-    pub created_at: UtcTimestamp,
+    /// Ends in `Z` in the history. The answer to a correction has no offset, as in Python.
+    #[schema(value_type = UtcTimestamp)]
+    pub created_at: String,
 }

@@ -51,9 +51,15 @@ pub fn correct_unit_cost(
         source: UnitCostAuditSource::Correction,
         note: Some("Manual unit cost correction"),
     };
-    let id = record(tx, &change)?;
-    list_for_sku(tx, sku_id, Some(location_id))?
+    let id = cost_audit::insert(tx, &change, now)?;
+    let entry = list_for_sku(tx, sku_id, Some(location_id))?
         .into_iter()
         .find(|entry| entry.id == id)
-        .ok_or_else(|| Error::internal("The cost history lost the entry just written"))
+        .ok_or_else(|| Error::internal("The cost history lost the entry just written"))?;
+    // Python answers with the values it wrote, not with what the columns made of them.
+    Ok(UnitCostAuditResponse {
+        new_cost_zar: unit_cost_zar,
+        created_at: now.to_string(),
+        ..entry
+    })
 }

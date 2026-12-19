@@ -236,14 +236,18 @@ pub fn update_material(
     if !material.is_archived && (renamed || before.is_archived) {
         ensure_material_free(tx, &material.name, Some(id))?;
     }
-    let labels = if renamed {
-        new_finish_labels(tx, &before, &material.name)?
-    } else {
-        Vec::new()
-    };
     let (team_id, now) = (tx.team_id()?, tx.now());
+    let mut saved = before.clone();
+    let mut labels = Vec::new();
+    if renamed {
+        // Python writes the archive change here, under the old name and outside the step that
+        // answers 409: a 500 when that name was taken meanwhile.
+        saved.is_archived = material.is_archived;
+        catalogue_lists::save_material(tx, &before, &saved, now)?;
+        labels = new_finish_labels(tx, &before, &material.name)?;
+    }
     tx.unit_of_work(|tx| {
-        catalogue_lists::save_material(tx, &before, &material, now)?;
+        catalogue_lists::save_material(tx, &saved, &material, now)?;
         for (sku_id, label) in &labels {
             catalogue_lists::set_finish_label(tx, team_id, *sku_id, label)?;
         }
