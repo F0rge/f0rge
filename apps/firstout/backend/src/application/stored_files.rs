@@ -1,8 +1,6 @@
 //! Small copies of stored photos. Runs after the database work is done, so a slow bucket never
 //! holds a connection.
 
-use std::sync::{Mutex, PoisonError};
-
 use uuid::Uuid;
 
 use super::ports::Storage;
@@ -13,9 +11,6 @@ use crate::{
     },
     infrastructure::images,
 };
-
-/// One photo unpacks at a time: each can take a hundred megabytes.
-static RESIZE: Mutex<()> = Mutex::new(());
 
 pub enum Copy {
     Made(Vec<u8>),
@@ -47,10 +42,7 @@ pub fn make_copy(
     let Some(original) = storage.read(tenant, storage_key)? else {
         return Ok(Copy::Missing);
     };
-    let resized = {
-        let _one_at_a_time = RESIZE.lock().unwrap_or_else(PoisonError::into_inner);
-        images::resize_image(&original, size.longest_edge())
-    };
+    let resized = images::resize_image(&original, size.longest_edge());
     let small = match resized {
         Ok(small) => small,
         Err(cause) => {

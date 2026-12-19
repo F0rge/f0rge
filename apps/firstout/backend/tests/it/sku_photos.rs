@@ -497,3 +497,45 @@ async fn test_monochrome_and_legacy_photos_are_stored_as_jpegs() {
         );
     }
 }
+
+#[actix_web::test]
+async fn test_palette_tiff_and_ppm_upload_as_rgb_jpeg() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let images: [(&str, &[u8]); 3] = [
+        (
+            "palette.tiff",
+            include_bytes!("fixtures/legacy_photos/palette.tiff"),
+        ),
+        (
+            "palette-4bit.tiff",
+            include_bytes!("fixtures/legacy_photos/palette-4bit.tiff"),
+        ),
+        (
+            "palette.ppm",
+            include_bytes!("fixtures/legacy_photos/palette.ppm"),
+        ),
+    ];
+    for (name, bytes) in images {
+        let item = sku(name).create(&owner).await;
+        let path = sku_path(&item);
+        upload(&owner, &path, bytes).await;
+        let served = owner.get(&format!("{path}/photo")).await;
+        assert_eq!(served.status(), 200, "{name}");
+        assert!(served.bytes().starts_with(b"\xff\xd8"), "{name}");
+        assert_eq!(dimensions(served.bytes()), (32, 24), "{name}");
+        let rgb = image::load_from_memory(served.bytes()).unwrap().into_rgb8();
+        // The reference pixels are from the same uploads to Python. JPEG encoders
+        // can differ slightly when converting to and back from YCbCr.
+        for (x, expected) in [(8, [210, 35, 18]), (24, [7, 25, 211])] {
+            let actual = rgb.get_pixel(x, 8).0;
+            assert!(
+                actual
+                    .into_iter()
+                    .zip(expected)
+                    .all(|(a, b)| a.abs_diff(b) <= 5),
+                "{name} at x={x}: {actual:?} vs {expected:?}"
+            );
+        }
+    }
+}

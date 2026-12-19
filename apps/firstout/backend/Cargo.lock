@@ -1109,6 +1109,7 @@ dependencies = [
  "sha2 0.10.9",
  "subtle",
  "thiserror",
+ "tiff",
  "tokio",
  "tracing",
  "tracing-subscriber",
