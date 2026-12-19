@@ -1,10 +1,10 @@
 use super::*;
 use crate::domain::{locations::LocationType, time::Timestamp};
 
-fn location(name: &str, kind: LocationType) -> Location {
+fn location(id: u128, name: &str, kind: LocationType) -> Location {
     let time = Timestamp::new("2026-01-01T10:00:00".parse().unwrap());
     Location {
-        id: Uuid::new_v4(),
+        id: Uuid::from_u128(id),
         name: name.into(),
         kind,
         is_archived: false,
@@ -16,9 +16,9 @@ fn location(name: &str, kind: LocationType) -> Location {
 
 #[test]
 fn test_allocator_warehouse_first_and_flip_prefer() {
-    let warehouse = location("Kramerville", LocationType::Warehouse);
-    let showroom = location("Bedfordview", LocationType::Showroom);
-    let sku = Uuid::new_v4();
+    let warehouse = location(1, "Kramerville", LocationType::Warehouse);
+    let showroom = location(2, "Bedfordview", LocationType::Showroom);
+    let sku = Uuid::from_u128(3);
     let priority = [showroom.id, warehouse.id];
     let stock = OnHand::from([
         ((sku, warehouse.id), 6.into()),
@@ -35,8 +35,8 @@ fn test_allocator_warehouse_first_and_flip_prefer() {
 
 #[test]
 fn test_allocator_leave_behind() {
-    let warehouse = location("Kramerville", LocationType::Warehouse);
-    let sku = Uuid::new_v4();
+    let warehouse = location(1, "Kramerville", LocationType::Warehouse);
+    let sku = Uuid::from_u128(3);
     let stock = OnHand::from([((sku, warehouse.id), 6.into())]);
     let locations = [warehouse];
     let result = allocate(&[(sku, 4)], &locations, &stock, true, &[]);
@@ -49,10 +49,10 @@ fn test_allocator_leave_behind() {
 #[test]
 fn test_whole_pick_allocator_does_not_combine_fractional_locations() {
     let places = [
-        location("Fraction warehouse", LocationType::Warehouse),
-        location("Fraction warehouse", LocationType::Warehouse),
+        location(1, "Fraction warehouse", LocationType::Warehouse),
+        location(2, "Fraction warehouse", LocationType::Warehouse),
     ];
-    let sku = Uuid::new_v4();
+    let sku = Uuid::from_u128(3);
     let amount = "0.5".parse::<Decimal>().unwrap();
     let fractions = OnHand::from([((sku, places[0].id), amount), ((sku, places[1].id), amount)]);
     let result = allocate(&[(sku, 1)], &places, &fractions, true, &[]);
