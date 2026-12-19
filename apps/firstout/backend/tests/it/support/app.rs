@@ -70,6 +70,12 @@ fn state_for(config: Config, fakes: &Fakes, url: &str, log: StatementLog) -> App
     AppState::new(config, ports, Db::new(url, 5, Some(log)))
 }
 
+/// An app on any database, for tests that boot it more than once or without the harness's
+/// own settings.
+pub fn state_on(config: Config, url: &str) -> AppState {
+    state_for(config, &Fakes::new(), url, StatementLog::default())
+}
+
 /// Python's session fixture: the real startup, with the boot fixtures on.
 fn seed(database: &TestDatabase) {
     let config = Config {
@@ -160,6 +166,16 @@ impl TestApp {
     pub fn state_with_pool(&self, connections: u32) -> AppState {
         let db = Db::new(&self.database.app_url(), connections, None);
         AppState::new(self.state.config().clone(), self.state.ports().clone(), db)
+    }
+
+    /// The address the app itself connects to, as its restricted role.
+    pub fn app_url(&self) -> String {
+        self.database.app_url()
+    }
+
+    /// The same database as the superuser, who owns every table.
+    pub fn admin_url(&self) -> String {
+        self.database.admin_url()
     }
 
     /// Adds another business and returns its ID. Its Clerk organisation is `org_<slug>`.

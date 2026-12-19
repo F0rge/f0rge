@@ -50,6 +50,18 @@ pub struct NewOrganisation {
     pub max_members: i64,
 }
 
+/// Moving existing staff to Clerk, an operator's command. Requests never hold this port.
+pub trait StaffImport: Send + Sync {
+    /// Creates the person, or finds the one an earlier attempt created. `payload` names them
+    /// by `external_id`. Returns the Clerk user ID.
+    fn create_user(&self, payload: &Value) -> Result<String>;
+    fn user(&self, subject: &str) -> Result<Value>;
+    fn ensure_organisation(&self, request: &NewOrganisation) -> Result<String>;
+    fn ban_user(&self, subject: &str) -> Result<()>;
+    /// Does nothing when the person is a member already.
+    fn create_membership(&self, org_id: &str, subject: &str, role: &str) -> Result<()>;
+}
+
 /// Files of one business. `tenant` decides the prefix and which references may be read:
 /// Python's `app/services/object_storage.py`.
 pub trait Storage: Send + Sync {
