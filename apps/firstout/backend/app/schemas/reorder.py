@@ -4,12 +4,12 @@ import uuid
 from decimal import Decimal
 from typing import Annotated, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 from app.schemas.purchase_order import PurchaseOrderResponse
 
 
-from app.schemas.quantity import QuantityTotal
+from app.schemas.quantity import QuantityTotal, quantity_text
 
 
 class ReorderItemResponse(BaseModel):
@@ -33,6 +33,21 @@ class ReorderItemResponse(BaseModel):
     preferred_supplier_name: Optional[str] = None
     requires_factory_unit_amount: bool
     last_landed_cost_zar: Optional[Decimal] = None
+
+    @computed_field
+    @property
+    def suggestion_note(self) -> Optional[str]:
+        """Why suggested_qty differs from need_qty; None when it does not."""
+        if self.suggested_qty == self.need_qty:
+            return None
+        reasons = []
+        if self.min_order_qty and self.min_order_qty > 1:
+            reasons.append(f"minimum order {self.min_order_qty}")
+        if self.pack_multiple and self.pack_multiple > 1:
+            reasons.append(f"packs of {self.pack_multiple}")
+        why = f" ({', '.join(reasons)})" if reasons else ""
+        need, suggested = quantity_text(self.need_qty), quantity_text(self.suggested_qty)
+        return f"Needs {need}, rounded to {suggested}{why}"
 
 
 class ReorderFactoryUnitAmount(BaseModel):

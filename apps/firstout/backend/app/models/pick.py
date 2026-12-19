@@ -37,6 +37,10 @@ class PickStatus(str, enum.Enum):
     CANCELLED = "cancelled"
 
 
+# Confirmed and not cancelled: the stock is promised to the document the pick was made for.
+PICK_COMMITMENT_STATUSES = (PickStatus.CONFIRMED, PickStatus.PICKING, PickStatus.STAGED)
+
+
 class Pick(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     __tablename__ = "picks"
 

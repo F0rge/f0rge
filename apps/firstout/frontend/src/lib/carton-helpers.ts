@@ -9,22 +9,6 @@ export function skuCartonCount(sku: Sku | undefined): number {
   return typeof count === "number" && count >= 1 ? count : 1;
 }
 
-function expectedCartonsForPo(
-  po: PurchaseOrder,
-): { cartons: number; sellableQty: number } {
-  let cartons = 0;
-  let sellableQty = 0;
-  for (const line of po.lines) {
-    if (!line.sku_id) {
-      continue;
-    }
-    sellableQty += line.qty;
-    cartons += line.qty * (line.carton_count ?? 1);
-  }
-  return { cartons, sellableQty };
-}
-
-export function formatExpectedCartons(po: PurchaseOrder): string {
-  const { cartons, sellableQty } = expectedCartonsForPo(po);
-  return `Expected cartons: ${cartons} (sellable qty ${sellableQty})`;
+export function formatExpectedCartons(po: Pick<PurchaseOrder, "expected_cartons" | "sellable_qty">): string {
+  return `Expected cartons: ${po.expected_cartons} (sellable qty ${po.sellable_qty})`;
 }

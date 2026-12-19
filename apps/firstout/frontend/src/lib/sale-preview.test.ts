@@ -59,7 +59,7 @@ describe("formatDiscount", () => {
 
 describe("mayBePriced", () => {
   const sku = { retail_ex_vat: "0", wholesale_ex_vat: "50.00", stockist_ex_vat: null, decorator_ex_vat: null };
-  const lists = [{ id: "hand", name: "Smith & Co" }, { id: "cin7", name: "Cin7 Tier 4" }];
+  const lists = [{ id: "hand", is_cin7_generated: false }, { id: "cin7", is_cin7_generated: true }];
   const customer = (price_classification: "Retail" | "Wholesale" | "Stockist", price_list_id: string | null = null) =>
     ({ price_classification, price_list_id });
 

@@ -1,40 +1,15 @@
 import { apiFetch } from "./api";
+import type { components } from "./generated/api-schema";
 
 export const MCP_TOKEN_EXPIRY_DAYS = [7, 30, 90] as const;
 export const MCP_TOKEN_NAME_LIMIT = 80;
 export type McpTokenExpiryDays = typeof MCP_TOKEN_EXPIRY_DAYS[number];
 
-export type McpToken = {
-  id: string;
-  name: string;
-  suffix: string;
-  expires_at: string;
-  last_used_at: string | null;
-  status: "active" | "revoked" | "expired";
-  version: number;
-};
-
-export type McpTokenActivity = {
-  id: string;
-  action: "generated" | "rotated" | "revoked" | "catalogue_searched" | "actions_found" | "action_read" | "write_requested" | "write_replayed" | "write_confirmed";
-  action_name: string | null;
-  operation_id: string | null;
-  source: "firstout" | "mcp";
-  token_name: string;
-  result: "success" | "denied" | "failed" | "started" | "unknown";
-  occurred_at: string;
-};
-
-export type McpTokenDirectory = {
-  endpoint: string;
-  tokens: McpToken[];
-  activity: McpTokenActivity[];
-};
-
-type IssuedToken = {
-  token: McpToken;
-  secret: string;
-};
+type Schema = components["schemas"];
+export type McpToken = Schema["McpTokenResponse"];
+export type McpTokenActivity = Schema["McpTokenActivityResponse"];
+export type McpTokenDirectory = Schema["McpAccessResponse"];
+type IssuedToken = Schema["McpTokenIssued"];
 
 export const listMcpTokens = () => apiFetch<McpTokenDirectory>("/mcp-tokens", { cache: "no-store" });
 

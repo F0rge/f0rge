@@ -1,14 +1,10 @@
-import { getSettings } from "./api";
+import { getSettings, type AppSettings } from "./api";
 import { staffFetch } from "./staff-fetch";
 
-export type LabelSettings = {
-  label_width_mm: number;
-  label_height_mm: number;
-  label_show_name: boolean;
-  label_show_reference: boolean;
-  label_show_barcode: boolean;
-  label_show_logo: boolean;
-};
+export type LabelSettings = Pick<
+  AppSettings,
+  `label_${"width_mm" | "height_mm" | "show_name" | "show_reference" | "show_barcode" | "show_logo"}`
+>;
 /** Fetch on every print; settings and logo must never be cached across tenants. */
 export async function loadLabelSettings() {
   const settings = await getSettings();

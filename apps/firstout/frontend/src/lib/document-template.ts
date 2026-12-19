@@ -1,24 +1,11 @@
+import type { components } from "./generated/api-schema";
+
 /** The one layout tax invoices, quotes, credit notes and receipts print with. */
 
-export type DocumentKind = "invoice" | "quote" | "credit_note" | "receipt";
-export type DocumentSectionKey = "parties" | "lines" | "totals" | "notes" | "payments" | "bank" | "terms";
-
-type DocumentWording = { title: string; number_label: string; terms: string };
-
-export type DocumentTemplate = {
-  logo_position: "left" | "centre" | "right";
-  logo_height: number;
-  accent_colour: string;
-  font: "sans" | "serif" | "mono";
-  density: "comfortable" | "compact";
-  table_header: "band" | "lines" | "solid";
-  sections: { key: DocumentSectionKey; visible: boolean }[];
-  columns: { sku_ref: boolean; discount: boolean; line_vat: boolean };
-  wording: Record<DocumentKind, DocumentWording>;
-  footer: string;
-  show_trading_name: boolean;
-  paid_stamp: boolean;
-};
+export type DocumentTemplateResponse = components["schemas"]["DocumentTemplateResponse"];
+export type DocumentTemplate = DocumentTemplateResponse["template"];
+export type DocumentKind = keyof DocumentTemplate["wording"];
+export type DocumentSectionKey = DocumentTemplate["sections"][number]["key"];
 
 export const DOCUMENT_KINDS: { value: DocumentKind; label: string }[] = [
   { value: "invoice", label: "Tax invoice" },

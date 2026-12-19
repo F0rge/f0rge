@@ -119,7 +119,6 @@ import {
 import { useAuth } from "@/lib/auth";
 import {
   canResumeArchivedTillPick,
-  isPendingTillPick,
   restoreTillCartSkus,
 } from "@/lib/till-archive";
 import { queryKeys, referenceQueries, stockQueries } from "@/lib/queries";
@@ -452,7 +451,7 @@ function TillWorkspace() {
     );
   });
 
-  const pendingTillPicks = tillPicks.filter(isPendingTillPick);
+  const pendingTillPicks = tillPicks.filter((pick) => pick.is_till_commitment);
 
   const cartQtyBySku = useMemo(() => {
     const totals = new Map<string, number>();
@@ -514,7 +513,7 @@ function TillWorkspace() {
           client.setQueryData(stockQueries.tillPicks.queryKey, picks);
           setConfirmedPicks(
             picks.filter(
-              (entry) => isPendingTillPick(entry) && kitIds.has(entry.sku_id),
+              (entry) => entry.is_till_commitment && kitIds.has(entry.sku_id),
             ),
           );
         }
@@ -1260,7 +1259,7 @@ function TillWorkspace() {
       });
       return;
     }
-    if (pickDraft.pick.qty_short) {
+    if (pickDraft.pick.listed_allocations_short) {
       setPickDraft({
         ...pickDraft,
         error: "There are not enough parts in stock to confirm this pick.",
@@ -1999,7 +1998,7 @@ function TillWorkspace() {
           !pickDraft?.pick ||
           pickDraft.creating ||
           pickDraft.confirming ||
-          pickDraft.pick.qty_short ||
+          pickDraft.pick.listed_allocations_short ||
           (pickDraft.pick.needs_confirm && !pickDraft.ack)
         }
         onRequestClose={() => void dismissPickDraft()}
@@ -2043,7 +2042,7 @@ function TillWorkspace() {
                 />
               </>
             ) : null}
-            {pickDraft.pick?.qty_short ? (
+            {pickDraft.pick?.listed_allocations_short ? (
               <InlineNotification
                 kind="error"
                 title="Not enough parts"

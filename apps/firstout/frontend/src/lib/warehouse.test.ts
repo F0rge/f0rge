@@ -76,13 +76,10 @@ describe("transfer draft", () => {
 });
 
 describe("deliveries", () => {
-  const row = { source_type: "invoice", source_number: null, invoice_number: "INV-0012", so_number: null, layby_number: null } as const;
-
   it("names the source by type and number", () => {
-    expect(deliverySource({ ...row, source_number: "INV-0099" })).toBe("Invoice INV-0099");
-    expect(deliverySource(row)).toBe("Invoice INV-0012");
-    expect(deliverySource({ ...row, source_type: "sales_order", invoice_number: null, so_number: "SO-7" })).toBe("Sales order SO-7");
-    expect(deliverySource({ ...row, source_type: "layby", invoice_number: null })).toBe("Layby");
+    expect(deliverySource({ source_type: "invoice", source_number: "INV-0099" })).toBe("Invoice INV-0099");
+    expect(deliverySource({ source_type: "sales_order", source_number: "SO-7" })).toBe("Sales order SO-7");
+    expect(deliverySource({ source_type: "layby", source_number: null })).toBe("Layby");
   });
 
   it("offers the same steps per status as the old row actions", () => {

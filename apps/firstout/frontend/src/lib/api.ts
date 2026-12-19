@@ -3,10 +3,6 @@ import { localIsoDate } from "./dates";
 import { staffFetch } from "./staff-fetch";
 import { downloadApiFile } from "./download";
 import {
-  normalizePick,
-  normalizePickList,
-  normalizePickSettings,
-  normalizePreview,
   type CreatePickPayload,
   type UpdatePickPayload,
 } from "./picks";
@@ -349,6 +345,7 @@ export type {
   CreatePickPayload,
   PickDefaultAllocations,
   PickDocument,
+  PickLine,
   PickPreview,
   UpdatePickPayload,
 } from "./picks";
@@ -759,7 +756,7 @@ export const receiveTransfer = send("POST /transfers/{transfer_id}/receive");
 export const cancelTransfer = call("POST /transfers/{transfer_id}/cancel");
 export const downloadTransferPdf = downloadPdf("GET /transfers/{transfer_id}/pdf");
 
-/** A `picks` workspace row: the raw pick response (not normalised); `is_closed` drives Open / Closed. */
+/** A `picks` workspace row: the pick response; `is_closed` drives Open / Closed. */
 export type WorkspacePickRow = Schema["WorkspacePickRow"];
 
 export const listPicks = (
@@ -772,22 +769,22 @@ export const listPicks = (
       open_only: filters.openOnly || undefined,
       exclude_status: [...(filters.excludeStatus ?? [])],
     },
-  })().then(normalizePickList);
+  })();
 
-export const getPick = (id: string) => call("GET /picks/{pick_id}")(id).then(normalizePick);
+export const getPick = (id: string) => call("GET /picks/{pick_id}")(id);
 
 export const getPickDefaultAllocations = call("GET /picks/{pick_id}/default-allocations");
 
 export const previewPick = (payload: { sku_id: string; qty: number }) =>
-  send("POST /picks/preview")(payload).then(normalizePreview);
+  send("POST /picks/preview")(payload);
 
-export const createPick = (payload: CreatePickPayload) => send("POST /picks")(payload).then(normalizePick);
+export const createPick = (payload: CreatePickPayload) => send("POST /picks")(payload);
 
 export const updatePick = (id: string, payload: UpdatePickPayload) =>
-  send("PATCH /picks/{pick_id}")(id, payload).then(normalizePick);
+  send("PATCH /picks/{pick_id}")(id, payload);
 
 export const confirmPick = (id: string, confirmSplit?: boolean) =>
-  send("POST /picks/{pick_id}/confirm")(id, { confirm_split: confirmSplit || undefined }).then(normalizePick);
+  send("POST /picks/{pick_id}/confirm")(id, { confirm_split: confirmSplit || undefined });
 
 export const completePick = (
   id: string,
@@ -796,9 +793,9 @@ export const completePick = (
   send("POST /picks/{pick_id}/complete")(id, {
     staging_location_id: payload.staging_location_id || undefined,
     collect_from_showroom: payload.collect_from_showroom || undefined,
-  }).then(normalizePick);
+  });
 
-export const cancelPick = (id: string) => call("POST /picks/{pick_id}/cancel")(id).then(normalizePick);
+export const cancelPick = (id: string) => call("POST /picks/{pick_id}/cancel")(id);
 
 export const downloadPickPdf = downloadPdf("GET /picks/{pick_id}/pdf", "open");
 
@@ -1425,8 +1422,6 @@ export type AppSettings = Schema["SettingsResponse"];
 
 export type UnitCostAuditEntry = Schema["UnitCostAuditResponse"];
 
-const withPickSettings = (raw: AppSettings): AppSettings => ({ ...raw, ...normalizePickSettings(raw) });
-
 export type HomePerformance = Schema["HomePerformanceResponse"];
 
 export const getHomePerformance = (days: 7 | 30, locationId: string, signal?: AbortSignal) =>
@@ -1436,13 +1431,13 @@ export function searchAll(q: string, signal?: AbortSignal): Promise<SearchRespon
   return apiFetch<SearchResponse>(`/search?q=${encodeURIComponent(q)}`, { signal });
 }
 
-export const getSettings = () => call("GET /settings")().then(withPickSettings);
+export const getSettings = () => call("GET /settings")();
 
 export const updateSettings = (payload: Schema["SettingsUpdate"]) =>
-  send("PATCH /settings")(payload).then(withPickSettings);
+  send("PATCH /settings")(payload);
 
 export const uploadCompanyLogo = (file: File) =>
-  upload("POST /settings/logo")(formOf({ logo: file })).then(withPickSettings);
+  upload("POST /settings/logo")(formOf({ logo: file }));
 
 export function settingsLogoUrl(): string {
   return "/api/v1/settings/logo";

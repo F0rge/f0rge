@@ -95,13 +95,10 @@ export const DELIVERY_SOURCE_LABELS: Record<DeliverySourceType, string> = {
 
 /** "Invoice INV-0012"; the type alone when the document number is unknown. */
 export function deliverySource(
-  row: Pick<WorkspaceDeliveryRow, "source_type" | "source_number" | "invoice_number" | "so_number" | "layby_number">,
+  row: Pick<WorkspaceDeliveryRow, "source_type" | "source_number">,
 ): string {
-  const number = row.source_number ?? (
-    row.source_type === "invoice" ? row.invoice_number : row.source_type === "sales_order" ? row.so_number : row.layby_number
-  );
   const label = DELIVERY_SOURCE_LABELS[row.source_type];
-  return number ? `${label} ${number}` : label;
+  return row.source_number ? `${label} ${row.source_number}` : label;
 }
 
 /** The delivery steps a user with (or without) sales.deliveries can take from this status. */

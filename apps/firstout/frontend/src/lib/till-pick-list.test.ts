@@ -17,6 +17,8 @@ const line = (sku: string, name: string, need: number, cells: Record<string, num
   sku_our_ref: sku.toUpperCase(),
   sku_name: name,
   qty_needed: need,
+  qty_allocated: need,
+  qty_short: 0,
   allocations: Object.entries(cells).map(([location_id, qty]) => ({
     location_id, location_name: NAMES[location_id], on_hand: 5, qty,
   })),

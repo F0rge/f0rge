@@ -264,7 +264,7 @@ function PicksContent() {
               lowContrast
             />
           ) : null}
-          {preview?.qty_short ? (
+          {preview?.has_short_line ? (
             <InlineNotification
               kind="error"
               title="Short pick"
