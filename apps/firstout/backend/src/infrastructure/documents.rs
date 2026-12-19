@@ -54,6 +54,6 @@ impl DocumentModel for OpenRouter {
         response
             .json()
             .map(ModelAnswer::Body)
-            .map_err(Error::internal)
+            .map_err(|_| Error::internal("Document model returned an invalid response body"))
     }
 }

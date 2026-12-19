@@ -32,6 +32,7 @@ use crate::{
         db::{Tx, document_intake as rows, purchase_orders as orders, skus as sku_rows},
         pdf::intake,
     },
+    state::AppState,
 };
 
 const DOCUMENT_PROMPT: &str = "You read supplier proformas and invoices for a South African furniture shop.
@@ -132,8 +133,8 @@ fn document_parts(file: &Upload) -> Result<Vec<Value>> {
     Ok(parts)
 }
 
-fn model(tx: &Tx<'_>, parts: Vec<Value>, hint: bool) -> Result<(Value, ModelUsage)> {
-    let config = tx.config();
+fn model(state: &AppState, parts: Vec<Value>, hint: bool) -> Result<(Value, ModelUsage)> {
+    let config = state.config();
     let model = if config.openrouter_document_model.is_empty() {
         &config.openrouter_model
     } else {
@@ -144,7 +145,7 @@ fn model(tx: &Tx<'_>, parts: Vec<Value>, hint: bool) -> Result<(Value, ModelUsag
     let request = json!({"model":model, "temperature":0, "messages":[{"role":"system","content":prompt},
         {"role":"user","content":parts}], "response_format":{"type":"json_object"}});
     let timeout = Duration::from_secs(if hint { 60 } else { 120 });
-    let ModelAnswer::Body(body) = tx.ports().documents.complete(&request, timeout)? else {
+    let ModelAnswer::Body(body) = state.ports().documents.complete(&request, timeout)? else {
         return Err(Error::validation(if hint {
             BAD_HINT
         } else {
@@ -159,10 +160,15 @@ fn model(tx: &Tx<'_>, parts: Vec<Value>, hint: bool) -> Result<(Value, ModelUsag
         })
     })?;
     let content = match content {
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect(),
+        Value::Array(parts) => {
+            let mut text = String::new();
+            for part in parts.iter().filter_map(|part| part.get("text")) {
+                text.push_str(part.as_str().ok_or_else(|| {
+                    Error::internal("Document model returned a non-text content part")
+                })?);
+            }
+            text
+        }
         Value::String(text) => text.clone(),
         _ => return Err(Error::validation(UNREADABLE)),
     };
@@ -194,14 +200,21 @@ fn model(tx: &Tx<'_>, parts: Vec<Value>, hint: bool) -> Result<(Value, ModelUsag
         completion_tokens: tokens("completion_tokens"),
         total_tokens: tokens("total_tokens"),
     };
-    tracing::info!(model = %usage.model, prompt_tokens = usage.prompt_tokens, completion_tokens = usage.completion_tokens, "document intake model answered");
+    tracing::info!(model = %model, prompt_tokens = usage.prompt_tokens, completion_tokens = usage.completion_tokens, "document intake model answered");
     Ok((parsed, usage))
 }
 
-pub fn extract(tx: &mut Tx<'_>, file: Upload) -> Result<ProformaReview> {
-    let (result, usage) = model(tx, document_parts(&file)?, false)?;
-    let extracted: ExtractedDocument =
-        serde_json::from_value(result).map_err(|_| Error::validation(UNREADABLE))?;
+pub fn extract(state: &AppState, file: &Upload) -> Result<(ExtractedDocument, ModelUsage)> {
+    let (result, usage) = model(state, document_parts(file)?, false)?;
+    let extracted = serde_json::from_value(result).map_err(|_| Error::validation(UNREADABLE))?;
+    Ok((extracted, usage))
+}
+
+pub fn review_extraction(
+    tx: &mut Tx<'_>,
+    extracted: ExtractedDocument,
+    usage: ModelUsage,
+) -> Result<ProformaReview> {
     let vendors = rows::suppliers(tx)?;
     let skus = rows::skus(tx)?;
     let prices = rows::prices(tx)?;
@@ -371,22 +384,34 @@ fn truncate(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 
-pub fn suggest(tx: &mut Tx<'_>, data: &SuggestionInput) -> Result<SkuSuggestion> {
+pub fn read_sku_hint(state: &AppState, data: &SuggestionInput) -> Result<Option<Value>> {
+    let description = data.description.trim();
+    let code = data.supplier_code.as_deref().unwrap_or_default();
+    let hint = data.hint.as_deref().unwrap_or_default().trim();
+    if hint.is_empty() {
+        return Ok(None);
+    }
+    let text = format!(
+        "Line description: {description}\nSupplier code: {code}\nInstruction from the user: {hint}"
+    );
+    let (values, _) = model(state, vec![json!({"type":"text", "text":text})], true)?;
+    Ok(Some(values))
+}
+
+pub fn suggest(
+    tx: &mut Tx<'_>,
+    data: &SuggestionInput,
+    hinted: Option<Value>,
+) -> Result<SkuSuggestion> {
     let description = data.description.trim();
     let fallback = truncate(description, 255);
     let code = data.supplier_code.as_deref().unwrap_or_default();
-    let hint = data.hint.as_deref().unwrap_or_default().trim();
-    let (source, values) = if hint.is_empty() {
-        ("document", Value::Null)
+    let source = if hinted.is_some() {
+        "model"
     } else {
-        let text = format!(
-            "Line description: {description}\nSupplier code: {code}\nInstruction from the user: {hint}"
-        );
-        (
-            "model",
-            model(tx, vec![json!({"type":"text", "text":text})], true)?.0,
-        )
+        "document"
     };
+    let values = hinted.unwrap_or(Value::Null);
     let pick = |key: &str, default: &str| {
         let value = &values[key];
         let text = match value {

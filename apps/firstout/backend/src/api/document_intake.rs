@@ -248,8 +248,9 @@ fn payload(value: &str) -> Result<ConfirmProforma> {
 #[post("/api/v1/document-intake/proformas/extract")]
 async fn extract_proforma(staff: Staff, form: Form<ExtractForm>) -> Reply {
     ok(staff
-        .run(Require::CATALOGUE_MUTATE, form, |tx, (_, uploads)| {
-            document_intake::extract(tx, file(uploads))
+        .run_steps(Require::CATALOGUE_MUTATE, form, |steps, (_, uploads)| {
+            let (document, usage) = document_intake::extract(steps.state(), &file(uploads))?;
+            steps.tx(|tx| document_intake::review_extraction(tx, document, usage))
         })
         .await?)
 }
@@ -268,17 +269,16 @@ async fn confirm_proforma(staff: Staff, form: Form<ConfirmForm>) -> Reply {
 #[post("/api/v1/document-intake/sku-suggestions")]
 async fn suggest_sku(staff: Staff, body: Json<SkuSuggestIn>) -> Reply {
     ok(staff
-        .run(Require::CATALOGUE_MUTATE, body, |tx, body| {
-            document_intake::suggest(
-                tx,
-                &SuggestionInput {
-                    description: body.description,
-                    supplier_code: body.supplier_code,
-                    unit_price: body.unit_price,
-                    vat_rate: body.vat_rate,
-                    hint: body.hint,
-                },
-            )
+        .run_steps(Require::CATALOGUE_MUTATE, body, |steps, body| {
+            let input = SuggestionInput {
+                description: body.description,
+                supplier_code: body.supplier_code,
+                unit_price: body.unit_price,
+                vat_rate: body.vat_rate,
+                hint: body.hint,
+            };
+            let hinted = document_intake::read_sku_hint(steps.state(), &input)?;
+            steps.tx(|tx| document_intake::suggest(tx, &input, hinted))
         })
         .await?)
 }
