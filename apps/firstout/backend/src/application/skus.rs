@@ -62,6 +62,20 @@ pub(super) fn find(tx: &mut Tx<'_>, id: Uuid) -> Result<Sku> {
     skus::by_id(tx, team_id, id)?.found("SKU not found")
 }
 
+/// Assigns the committed supplier of an existing PO to its newly created SKU. An archived
+/// supplier remains valid on that order. The caller must pass the SKU read under `lock`.
+pub(super) fn retain_purchase_order_supplier(
+    tx: &mut Tx<'_>,
+    before: &Sku,
+    supplier_id: Uuid,
+) -> Result<()> {
+    let mut changed = before.clone();
+    changed.preferred_supplier_id = Some(supplier_id);
+    let now = tx.now();
+    skus::save(tx, before, &changed, now)?;
+    Ok(())
+}
+
 // Reading.
 
 /// SKUs as the catalogue answers with them, in the order given. Nine queries however many.
@@ -274,6 +288,25 @@ fn taken_meanwhile(violation: &IntegrityViolation) -> Error {
 
 /// Creates a SKU, with its opening stock when given. `user_id` is who the cost history names.
 pub fn create(tx: &mut Tx<'_>, new: &NewSku, user_id: Uuid) -> Result<SkuResponse> {
+    let sku = insert(tx, new, user_id)?;
+    response(tx, sku)
+}
+
+/// Purchasing next assigns the SKU in a separate transaction, after the creation response.
+pub(super) fn create_and_reload(tx: &mut Tx<'_>, new: &NewSku, user: Uuid) -> Result<SkuResponse> {
+    let id = insert(tx, new, user)?.id;
+    tx.checkpoint()?;
+    reload_written_sku(tx, id)
+}
+
+fn reload_written_sku(tx: &mut Tx<'_>, id: Uuid) -> Result<SkuResponse> {
+    let team = tx.team_id()?;
+    let sku = skus::by_id(tx, team, id)?
+        .ok_or_else(|| Error::internal("Written SKU could not be reloaded"))?;
+    response(tx, sku)
+}
+
+fn insert(tx: &mut Tx<'_>, new: &NewSku, user_id: Uuid) -> Result<Sku> {
     let team_id = tx.team_id()?;
     let our_barcode = match &new.our_barcode {
         Some(our_barcode) => our_barcode.clone(),
@@ -317,7 +350,7 @@ pub fn create(tx: &mut Tx<'_>, new: &NewSku, user_id: Uuid) -> Result<SkuRespons
         },
         |_, violation| Err(taken_meanwhile(violation)),
     )?;
-    response(tx, sku)
+    Ok(sku)
 }
 
 fn free_barcode(tx: &mut Tx<'_>, our_ref: &str) -> Result<String> {
@@ -413,6 +446,21 @@ fn copy<T: Clone>(field: &mut T, value: &Option<T>) {
 }
 
 pub fn update(tx: &mut Tx<'_>, id: Uuid, change: &SkuChange) -> Result<SkuResponse> {
+    let saved = save(tx, id, change)?;
+    response(tx, saved)
+}
+
+pub(super) fn update_and_reload(
+    tx: &mut Tx<'_>,
+    id: Uuid,
+    change: &SkuChange,
+) -> Result<SkuResponse> {
+    save(tx, id, change)?;
+    tx.checkpoint()?;
+    reload_written_sku(tx, id)
+}
+
+fn save(tx: &mut Tx<'_>, id: Uuid, change: &SkuChange) -> Result<Sku> {
     let before = lock_one(tx, id)?;
     if before.is_archived {
         return Err(Error::conflict("Restore the SKU before editing it"));
@@ -505,8 +553,7 @@ pub fn update(tx: &mut Tx<'_>, id: Uuid, change: &SkuChange) -> Result<SkuRespon
     if let Some(material_ids) = &other_materials {
         skus::replace_other_materials(tx, team_id, id, material_ids, now)?;
     }
-    let saved = skus::save(tx, &before, &sku, now)?;
-    response(tx, saved)
+    Ok(skus::save(tx, &before, &sku, now)?)
 }
 
 pub fn delete(tx: &mut Tx<'_>, id: Uuid) -> Result<()> {

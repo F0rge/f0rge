@@ -5,6 +5,7 @@ use utoipa_actix_web::service_config::ServiceConfig;
 use uuid::Uuid;
 
 use super::{
+    bills::BinaryDownload,
     extract::{Json, PageQuery, Path, Query},
     input::max_length,
     reply::{Reply, created, ok, pdf},
@@ -64,7 +65,9 @@ async fn create_credit_note(staff: Staff, body: Json<CreditNoteCreate>) -> Reply
     created(
         staff
             .run(Require::BOOKS_MUTATE, body, |tx, body| {
-                credit_notes::create(tx, body.invoice_id, body.reason)
+                let id = credit_notes::stage_create(tx, body.invoice_id, body.reason)?;
+                tx.checkpoint()?;
+                credit_notes::get(tx, id)
             })
             .await?,
     )
@@ -76,7 +79,7 @@ async fn get_credit_note(staff: Staff, id: Path<Uuid>) -> Reply {
     ok(staff.run(Require::STAFF, id, credit_notes::get).await?)
 }
 
-#[utoipa::path(tag = "credit-notes", responses((status = 200, body = Vec<u8>, content_type = "application/pdf")))]
+#[utoipa::path(tag = "credit-notes", responses((status = 200, body = inline(BinaryDownload), content_type = "application/pdf")))]
 #[get("/api/v1/credit-notes/{credit_note_id}/pdf")]
 async fn get_credit_note_pdf(staff: Staff, id: Path<Uuid>) -> Reply {
     pdf(staff

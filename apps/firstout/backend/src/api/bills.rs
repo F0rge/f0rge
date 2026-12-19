@@ -3,7 +3,13 @@
 use actix_web::{HttpRequest, delete, get, patch, post};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
-use utoipa::ToSchema;
+use utoipa::{
+    PartialSchema, ToSchema,
+    openapi::{
+        RefOr, Schema,
+        schema::{KnownFormat, Object, SchemaFormat, Type},
+    },
+};
 use utoipa_actix_web::service_config::ServiceConfig;
 use uuid::Uuid;
 
@@ -172,7 +178,8 @@ async fn create_bill(staff: Staff, body: Json<BillCreate>) -> Reply {
         staff
             .run(Require::BOOKS_MUTATE, body, |tx, body| {
                 let user_id = tx.user_id()?;
-                bills::create(tx, &body.into(), Some(user_id), None)
+                let id = bills::stage_create(tx, &body.into(), Some(user_id), None)?;
+                committed_bill(tx, id)
             })
             .await?,
     )
@@ -206,7 +213,8 @@ async fn update_bill(staff: Staff, id: Path<Uuid>, body: Json<BillUpdate>) -> Re
     ok(staff
         .run(Require::BOOKS_MUTATE, (id, body), |tx, (id, body)| {
             let user_id = tx.user_id()?;
-            bills::update(tx, id, body.into(), Some(user_id))
+            bills::update(tx, id, body.into(), Some(user_id))?;
+            committed_bill(tx, id)
         })
         .await?)
 }
@@ -248,7 +256,7 @@ async fn void_bill(staff: Staff, id: Path<Uuid>) -> Reply {
 #[post("/api/v1/bills/{bill_id}/archive")]
 async fn archive_bill(staff: Staff, id: Path<Uuid>) -> Reply {
     change(staff, id, |tx, id, user_id| {
-        bills::set_archived(tx, id, true, user_id)
+        bills::stage_set_archived(tx, id, true, user_id)
     })
     .await
 }
@@ -257,7 +265,7 @@ async fn archive_bill(staff: Staff, id: Path<Uuid>) -> Reply {
 #[post("/api/v1/bills/{bill_id}/restore")]
 async fn restore_bill(staff: Staff, id: Path<Uuid>) -> Reply {
     change(staff, id, |tx, id, user_id| {
-        bills::set_archived(tx, id, false, user_id)
+        bills::stage_set_archived(tx, id, false, user_id)
     })
     .await
 }
@@ -266,14 +274,20 @@ async fn restore_bill(staff: Staff, id: Path<Uuid>) -> Reply {
 async fn change(
     staff: Staff,
     id: Path<Uuid>,
-    step: fn(&mut Tx<'_>, Uuid, Uuid) -> Result<BillResponse>,
+    step: fn(&mut Tx<'_>, Uuid, Uuid) -> Result<()>,
 ) -> Reply {
     ok(staff
         .run(Require::BOOKS_MUTATE, id, move |tx, id| {
             let user_id = tx.user_id()?;
-            step(tx, id, user_id)
+            step(tx, id, user_id)?;
+            committed_bill(tx, id)
         })
         .await?)
+}
+
+fn committed_bill(tx: &mut Tx<'_>, id: Uuid) -> Result<BillResponse> {
+    tx.checkpoint()?;
+    bills::get(tx, id)
 }
 
 // Files.
@@ -311,13 +325,32 @@ async fn upload_bill_attachment(staff: Staff, id: Path<Uuid>, form: Form<Attachm
                 let (filename, data) = files
                     .take("file")
                     .map_or_else(Default::default, |file| (file.filename, file.data));
-                bills::add_attachment(tx, id, &filename, &data, user_id)
+                bills::add_attachment(tx, id, &filename, &data, user_id)?;
+                committed_bill(tx, id)
             },
         )
         .await?)
 }
 
-#[utoipa::path(tag = "bills", responses((status = 200, body = Vec<u8>, content_type = "application/octet-stream")))]
+/// A raw file response rather than a JSON array of byte values.
+pub(super) struct BinaryDownload;
+
+impl PartialSchema for BinaryDownload {
+    fn schema() -> RefOr<Schema> {
+        Object::builder()
+            .schema_type(Type::String)
+            .format(Some(SchemaFormat::KnownFormat(KnownFormat::Binary)))
+            .into()
+    }
+}
+
+impl ToSchema for BinaryDownload {}
+
+#[utoipa::path(tag = "bills", responses((status = 200, content(
+    (inline(BinaryDownload) = "application/pdf"),
+    (inline(BinaryDownload) = "image/png"),
+    (inline(BinaryDownload) = "image/jpeg"),
+))))]
 #[get("/api/v1/bills/{bill_id}/attachments/{attachment_id}")]
 async fn get_bill_attachment(staff: Staff, req: HttpRequest, ids: Path<(Uuid, Uuid)>) -> Reply {
     let (tenant, (key, filename)) = staff
@@ -336,14 +369,14 @@ async fn get_bill_attachment(staff: Staff, req: HttpRequest, ids: Path<(Uuid, Uu
 async fn delete_bill_attachment(staff: Staff, ids: Path<(Uuid, Uuid)>) -> Reply {
     ok(staff
         .run_steps(Require::BOOKS_MUTATE, ids, |steps, (id, attachment_id)| {
-            let (tenant, (bill, file)) = steps.tx(|tx| {
+            let (tenant, file) = steps.tx(|tx| {
                 Ok((
                     tx.team_id()?,
                     bills::remove_attachment(tx, id, attachment_id)?,
                 ))
             })?;
             bills::delete_files(&*steps.state().ports().storage, tenant, &[file])?;
-            Ok(bill)
+            steps.tx(|tx| bills::get(tx, id))
         })
         .await?)
 }

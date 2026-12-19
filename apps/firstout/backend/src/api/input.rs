@@ -147,6 +147,19 @@ impl Reader {
         self.issues.iter_mut().skip(start).for_each(adjust);
     }
 
+    pub(super) fn order_form_issues(&mut self, fields: &[&str]) {
+        if !fields.is_empty() {
+            self.issues.sort_by_key(|issue| {
+                issue
+                    .loc
+                    .get(1)
+                    .and_then(Value::as_str)
+                    .and_then(|name| fields.iter().position(|field| *field == name))
+                    .unwrap_or(fields.len())
+            });
+        }
+    }
+
     pub fn is_clean(&self) -> bool {
         self.issues.is_empty()
     }

@@ -343,3 +343,284 @@ fn an_enum_that_requests_name_is_a_legacy_schema() {
     sent.retain(|name, _| !known.contains(name));
     assert!(sent.is_empty(), "{sent:#?}");
 }
+
+#[test]
+fn purchasing_multipart_and_download_contract_matches_the_wire() {
+    use serde_json::json;
+    let (old, new) = (legacy(), rust());
+    for (route, optional) in [
+        ("/proformas", Some("currency")),
+        ("/purchase-orders/{po_id}/land", Some("factory_currency")),
+        ("/document-intake/proformas/extract", None),
+        ("/document-intake/proformas/confirm", None),
+    ] {
+        let path = format!("/api/v1{route}");
+        let body = |document: &Value| {
+            let request = &document["paths"][&path]["post"]["requestBody"];
+            assert_eq!(request["required"], true, "{route}");
+            let schema = request["content"]["multipart/form-data"]["schema"]["$ref"]
+                .as_str()
+                .unwrap();
+            document
+                .pointer(schema.strip_prefix('#').unwrap())
+                .unwrap()
+                .clone()
+        };
+        let (old, new) = (body(&old), body(&new));
+        let required = |body: &Value| -> BTreeSet<String> {
+            body["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(required(&new), required(&old), "{route}");
+        if let Some(optional) = optional {
+            assert!(!required(&new).contains(optional));
+            assert!(new["properties"].get(optional).is_some());
+        }
+        let properties = old["properties"].as_object().unwrap();
+        assert_eq!(
+            properties.keys().collect::<Vec<_>>(),
+            new["properties"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>(),
+            "{route}"
+        );
+        for (field, schema) in properties {
+            let actual = &new["properties"][field];
+            if schema["format"] == "binary" {
+                assert_eq!(actual["type"], "string", "{route} {field}");
+                assert_eq!(actual["format"], "binary", "{route} {field}");
+            }
+            if [
+                "fx_to_zar",
+                "factory_amount",
+                "freight_amount",
+                "clearance_amount",
+            ]
+            .contains(&field.as_str())
+            {
+                let types: BTreeSet<_> = actual["anyOf"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|variant| variant["type"].as_str())
+                    .collect();
+                assert_eq!(
+                    types,
+                    BTreeSet::from(["number", "string"]),
+                    "{route} {field}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        new["components"]["schemas"]["PurchaseOrderStatus"]["enum"],
+        old["components"]["schemas"]["PurchaseOrderStatus"]["enum"]
+    );
+    for (route, attach, kinds) in [
+        (
+            "/purchase-orders/{po_id}/pdf",
+            true,
+            &["application/pdf"][..],
+        ),
+        (
+            "/purchase-orders/{po_id}/packing-sheet",
+            false,
+            &["application/pdf"][..],
+        ),
+        (
+            "/proformas/{proforma_id}/file",
+            true,
+            &["application/pdf", "image/jpeg", "image/png"][..],
+        ),
+    ] {
+        let response = &new["paths"][format!("/api/v1{route}")]["get"]["responses"]["200"];
+        let content = response["content"].as_object().unwrap();
+        assert_eq!(
+            content.keys().map(String::as_str).collect::<Vec<_>>(),
+            kinds,
+            "{route}"
+        );
+        for (kind, body) in content {
+            assert_eq!(
+                body["schema"],
+                json!({"type": "string", "format": "binary"}),
+                "{route} {kind}"
+            );
+        }
+        assert_eq!(
+            response["headers"].get("Content-Disposition").is_some(),
+            attach,
+            "{route}"
+        );
+    }
+}
+
+#[test]
+fn all_24_purchasing_operations_preserve_client_request_and_response_shapes() {
+    fn shape(schema: &Value) -> String {
+        if let Some(model) = schema["$ref"]
+            .as_str()
+            .and_then(|reference| reference.rsplit('/').next())
+        {
+            return if model == "Quantity" {
+                "number".to_owned()
+            } else {
+                plain_name(model).trim_end_matches('_').to_owned()
+            };
+        }
+        let kind = schema["type"].as_str().or_else(|| {
+            schema["type"]
+                .as_array()?
+                .iter()
+                .filter_map(Value::as_str)
+                .find(|kind| *kind != "null")
+        });
+        match kind {
+            Some("array") => format!("array<{}>", shape(&schema["items"])),
+            Some("string") if schema["format"] == "uuid" => "uuid".into(),
+            Some(kind) => kind.into(),
+            None => ["anyOf", "oneOf"]
+                .iter()
+                .find_map(|key| schema[key].as_array())
+                .map_or_else(
+                    || {
+                        if schema["properties"].is_object() {
+                            "object".into()
+                        } else {
+                            String::new()
+                        }
+                    },
+                    |variants| {
+                        variants
+                            .iter()
+                            .find(|v| v["type"] != "null")
+                            .map_or_else(String::new, shape)
+                    },
+                ),
+        }
+    }
+
+    let (old, new) = (legacy(), rust());
+    let mut matched = 0;
+    for (route, operations) in object(&old, "/paths") {
+        let path = route.trim_start_matches("/api/v1/");
+        if !matches!(
+            path.split('/').next(),
+            Some("proformas" | "purchase-orders" | "receive" | "reorder" | "document-intake")
+        ) {
+            continue;
+        }
+        for (verb, old_op) in operations.as_object().unwrap() {
+            let at = format!("{verb} {route}");
+            let new_op = &new["paths"][route][verb];
+            assert_eq!(new_op["operationId"], old_op["operationId"], "{at}");
+            let params =
+                |operation: &Value| -> BTreeMap<String, Value> {
+                    operation["parameters"].as_array().into_iter().flatten().map(|p| {
+                    let schema = &p["schema"];
+                    (p["name"].as_str().unwrap().to_owned(), serde_json::json!({
+                        "in": p["in"], "required": p["required"], "shape": shape(schema),
+                        "minimum": schema["minimum"], "maximum": schema["maximum"],
+                    }))
+                }).collect()
+                };
+            assert_eq!(params(new_op), params(old_op), "{at}");
+            for param in new_op["parameters"].as_array().into_iter().flatten() {
+                if let Some(default) = param["schema"].get("default") {
+                    let old_param = old_op["parameters"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|value| value["name"] == param["name"])
+                        .unwrap();
+                    assert_eq!(old_param["schema"]["default"], *default, "{at}");
+                }
+            }
+            let body = |operation: &Value| {
+                let body = &operation["requestBody"];
+                let media: BTreeMap<_, _> = body["content"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(name, media)| (name.clone(), shape(&media["schema"])))
+                    .collect();
+                (body["required"].clone(), media)
+            };
+            assert_eq!(body(new_op), body(old_op), "{at}");
+            let success = |operation: &Value| -> BTreeMap<String, String> {
+                operation["responses"]
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .filter(|(status, _)| status.starts_with('2'))
+                    .map(|(status, reply)| {
+                        (
+                            status.clone(),
+                            shape(&reply["content"]["application/json"]["schema"]),
+                        )
+                    })
+                    .collect()
+            };
+            assert_eq!(success(new_op), success(old_op), "{at}");
+            if old_op["responses"].get("422").is_some() {
+                let validation =
+                    &new_op["responses"]["422"]["content"]["application/json"]["schema"];
+                assert_eq!(shape(validation), "HTTPValidationError", "{at}");
+            }
+            matched += 1;
+        }
+    }
+    assert_eq!(matched, 24);
+
+    let models = &new["components"]["schemas"];
+    assert_eq!(models["Quantity"]["type"], "number");
+    for (model, fields) in [
+        (
+            "PurchaseOrderResponse",
+            &[
+                ("id", "uuid"),
+                ("status", "string"),
+                ("lines", "array<PoLineResponse>"),
+                ("fx_to_zar", "string"),
+            ][..],
+        ),
+        (
+            "PoLineResponse",
+            &[
+                ("sku_id", "uuid"),
+                ("qty", "number"),
+                ("factory_unit_amount", "string"),
+                ("unit_cost_zar", "string"),
+            ][..],
+        ),
+        (
+            "ProformaConfirmResponse",
+            &[
+                ("proforma", "ProformaResponse"),
+                ("purchase_order", "PurchaseOrderResponse"),
+            ][..],
+        ),
+        (
+            "IntakeSkuResponse",
+            &[("sku", "SkuResponse"), ("supplier_price_id", "uuid")][..],
+        ),
+        (
+            "ReorderDraftPoResponse",
+            &[("purchase_orders", "array<PurchaseOrderResponse>")][..],
+        ),
+    ] {
+        for (field, expected) in fields {
+            assert_eq!(
+                shape(&models[model]["properties"][field]),
+                *expected,
+                "{model}.{field}"
+            );
+        }
+    }
+}

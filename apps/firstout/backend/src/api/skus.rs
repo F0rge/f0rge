@@ -103,7 +103,7 @@ impl<const LOWER: bool> FromInput for Cleaned<LOWER> {
 }
 
 impl<const LOWER: bool> Patch<Cleaned<LOWER>> {
-    fn cleaned(self) -> Option<Option<String>> {
+    pub(super) fn cleaned(self) -> Option<Option<String>> {
         self.into_option().map(|text| text.and_then(|text| text.0))
     }
 }

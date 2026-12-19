@@ -2,6 +2,7 @@
 
 pub mod clerk;
 pub mod clock;
+pub mod curated_catalogue;
 pub mod db;
 pub mod documents;
 pub mod http;

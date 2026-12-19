@@ -557,7 +557,7 @@ pub(super) fn printed_line(
     if let Some(warning) = line
         .price_warning
         .as_deref()
-        .and_then(customer_price_warning)
+        .and_then(|warning| customer_price_warning(warning, sku.map(|s| s.our_ref.as_str())))
     {
         description = format!("{description} — {warning}");
     }

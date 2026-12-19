@@ -2,6 +2,7 @@
 
 use serde_json::{Value, json};
 
+use super::{Font, string_width};
 use crate::domain::document_template::is_colour;
 
 /// What was drawn on each page, as the recorder of the Python documents writes it.
@@ -31,6 +32,7 @@ pub fn drawn(pdf: &[u8]) -> Vec<Vec<Value>> {
                     size = numbers[0];
                 }
                 "Td" => at = (numbers[0], numbers[1]),
+                "Tm" => at = (numbers[4], numbers[5]),
                 "Tw" => spacing = numbers[0],
                 "rg" => fill = hex(),
                 "RG" => stroke = hex(),
@@ -47,21 +49,22 @@ pub fn drawn(pdf: &[u8]) -> Vec<Vec<Value>> {
                 }
                 "Tj" | "TJ" => {
                     let string = match &one.operands[0] {
-                        lopdf::Object::Array(parts) => parts[0].as_str().unwrap().to_vec(),
+                        lopdf::Object::Array(parts) => parts
+                            .iter()
+                            .filter_map(|item| item.as_str().ok())
+                            .flatten()
+                            .copied()
+                            .collect(),
                         string => string.as_str().unwrap().to_vec(),
                     };
                     let string: String = string.into_iter().map(printpdf::win_ansi_char).collect();
-                    if !string.trim().is_empty() {
-                        found.push(json!([
-                            "text",
-                            at.0,
-                            at.1,
-                            font,
-                            size,
-                            fill,
-                            spacing,
-                            string.trim_end_matches(' ')
-                        ]));
+                    let visible = string.trim_matches(' ');
+                    if !visible.trim().is_empty() {
+                        let leading = string.len() - string.trim_start_matches(' ').len();
+                        let blank = Font::from_id(&font)
+                            .map_or(0.0, |font| string_width(" ", font, size as f32));
+                        let x = at.0 + f64::from(blank) * leading as f64 + spacing * leading as f64;
+                        found.push(json!(["text", x, at.1, font, size, fill, spacing, visible]));
                     }
                 }
                 _ => {}

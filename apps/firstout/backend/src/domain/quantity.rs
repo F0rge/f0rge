@@ -54,7 +54,7 @@ pub fn parse_exact_quantity(text: &str) -> Result<Decimal> {
         .and_then(exact_quantity)
 }
 
-fn not_exact() -> Error {
+pub(super) fn not_exact() -> Error {
     Error::validation("Quantity must be finite with at most 4 decimal places and 10 integer digits")
 }
 

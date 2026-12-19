@@ -7,6 +7,7 @@ use utoipa_actix_web::service_config::ServiceConfig;
 use uuid::Uuid;
 
 use super::{
+    bills::BinaryDownload,
     extract::{Json, PageQuery, Path, Query},
     input::{Fault, Patch, ge, gt, le, max_length, min_length},
     reply::{Reply, created, ok, pdf},
@@ -215,7 +216,9 @@ async fn create_invoice(staff: Staff, body: Json<ManualInvoiceCreate>) -> Reply 
             .run(Require::BOOKS_MUTATE, body, |tx, body| {
                 let user_id = tx.user_id()?;
                 let (request, paid) = body.into();
-                tax_invoices::create_manual(tx, &request, paid, user_id)
+                let id = tax_invoices::stage_create_manual(tx, &request, paid, user_id)?;
+                tx.checkpoint()?;
+                tax_invoices::get(tx, id, Some(user_id))
             })
             .await?,
     )
@@ -259,7 +262,9 @@ async fn update_invoice(staff: Staff, id: Path<Uuid>, body: Json<InvoiceUpdate>)
     ok(staff
         .run(Require::BOOKS_MUTATE, (id, body), |tx, (id, body)| {
             let user_id = tx.user_id()?;
-            tax_invoices::update(tx, id, body.into(), user_id)
+            tax_invoices::update(tx, id, body.into(), user_id)?;
+            tx.checkpoint()?;
+            tax_invoices::get(tx, id, Some(user_id))
         })
         .await?)
 }
@@ -280,12 +285,14 @@ async fn set_archived(staff: Staff, id: Path<Uuid>, archived: bool) -> Reply {
     ok(staff
         .run(Require::BOOKS_MUTATE, id, move |tx, id| {
             let user_id = tx.user_id()?;
-            tax_invoices::set_archived(tx, id, archived, user_id)
+            tax_invoices::stage_set_archived(tx, id, archived, user_id)?;
+            tx.checkpoint()?;
+            tax_invoices::get(tx, id, Some(user_id))
         })
         .await?)
 }
 
-#[utoipa::path(tag = "invoices", responses((status = 200, body = Vec<u8>, content_type = "application/pdf")))]
+#[utoipa::path(tag = "invoices", responses((status = 200, body = inline(BinaryDownload), content_type = "application/pdf")))]
 #[get("/api/v1/invoices/{invoice_id}/pdf")]
 async fn get_invoice_pdf(staff: Staff, id: Path<Uuid>) -> Reply {
     pdf(staff

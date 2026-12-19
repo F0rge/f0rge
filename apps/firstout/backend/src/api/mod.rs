@@ -7,7 +7,8 @@ use actix_web::{
 };
 use serde_json::json;
 use utoipa::openapi::{
-    ArrayBuilder, Content, InfoBuilder, ObjectBuilder, OpenApi, OpenApiBuilder, Ref, RefOr, Schema,
+    ArrayBuilder, ComponentsBuilder, Content, InfoBuilder, ObjectBuilder, OpenApi, OpenApiBuilder,
+    Ref, RefOr, Schema,
     response::ResponseBuilder,
     schema::{AnyOfBuilder, SchemaType, Type},
 };
@@ -21,20 +22,25 @@ pub mod reply;
 pub mod session;
 pub mod stored_files;
 
+use crate::domain::purchase_orders::PurchaseOrderStatus;
 use input::REQUEST_MODEL;
 
 // Routes. One line per module, sorted.
 pub mod accounts;
+pub mod audit;
 pub mod auth;
 pub mod bills;
 pub mod books_events;
 pub mod books_periods;
+pub mod catalogue_imports;
 pub mod catalogue_lists;
 pub mod category_accounts;
 pub mod clerk_webhooks;
 pub mod cost_audit;
 pub mod credit_notes;
+pub mod curated_catalogue;
 pub mod customers;
+pub mod document_intake;
 pub mod health;
 pub mod inventory;
 pub mod journal_import;
@@ -42,8 +48,13 @@ pub mod journals;
 pub mod locations;
 pub mod payments;
 pub mod price_lists;
+pub mod proformas;
+pub mod purchase_orders;
+pub mod records;
+pub mod reorder;
 pub mod roles;
 pub mod sales_staff;
+pub mod search;
 pub mod settings;
 pub mod skus;
 pub mod stock_adjustments;
@@ -58,16 +69,20 @@ pub mod users;
 pub fn configure(cfg: &mut ServiceConfig<'_>) {
     // One line per module, sorted.
     cfg.configure(accounts::configure)
+        .configure(audit::configure)
         .configure(auth::configure)
         .configure(bills::configure)
         .configure(books_events::configure)
         .configure(books_periods::configure)
+        .configure(catalogue_imports::configure)
         .configure(catalogue_lists::configure)
         .configure(category_accounts::configure)
         .configure(clerk_webhooks::configure)
         .configure(cost_audit::configure)
         .configure(credit_notes::configure)
+        .configure(curated_catalogue::configure)
         .configure(customers::configure)
+        .configure(document_intake::configure)
         .configure(health::configure)
         .configure(inventory::configure)
         .configure(journal_import::configure)
@@ -75,8 +90,13 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(locations::configure)
         .configure(payments::configure)
         .configure(price_lists::configure)
+        .configure(proformas::configure)
+        .configure(purchase_orders::configure)
+        .configure(records::configure)
+        .configure(reorder::configure)
         .configure(roles::configure)
         .configure(sales_staff::configure)
+        .configure(search::configure)
         .configure(settings::configure)
         .configure(skus::configure)
         .configure(stock_adjustments::configure)
@@ -96,6 +116,12 @@ pub fn openapi_base() -> OpenApi {
                 .version("0.1.0")
                 .build(),
         )
+        // IntoParams references this query enum without registering it as a component.
+        .components(Some(
+            ComponentsBuilder::new()
+                .schema_from::<PurchaseOrderStatus>()
+                .build(),
+        ))
         .build()
 }
 
@@ -148,8 +174,8 @@ pub fn finish_document(mut document: OpenApi) -> OpenApi {
     let schemas = document
         .components
         .iter_mut()
-        .flat_map(|components| components.schemas.values_mut());
-    for schema in schemas {
+        .flat_map(|components| components.schemas.iter_mut());
+    for (name, schema) in schemas {
         let RefOr::T(Schema::Object(model)) = schema else {
             continue;
         };
@@ -159,7 +185,7 @@ pub fn finish_document(mut document: OpenApi) -> OpenApi {
             .is_some_and(|marks| marks.contains_key(REQUEST_MODEL));
         if is_request {
             model.extensions = None;
-        } else {
+        } else if !name.starts_with("Body_") {
             model.required = model.properties.keys().cloned().collect();
         }
     }

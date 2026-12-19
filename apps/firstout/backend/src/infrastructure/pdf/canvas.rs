@@ -1,15 +1,21 @@
 //! The part of ReportLab's `pdfgen.canvas` the documents use, over `printpdf`.
 
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::{collections::BTreeMap, fmt::Write as _, sync::LazyLock};
 
 pub use printpdf::BuiltinFont as Font;
 use printpdf::{
-    Color, ImageOptimizationOptions, Line, LineCapStyle, LineJoinStyle, LinePoint, Op, PaintMode,
-    PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions, Point, Pt, RawImage, Rect, Rgb, TextItem,
-    WindingOrder, XObjectTransform,
+    Codepoint, Color, ImageOptimizationOptions, Line, LineCapStyle, LineJoinStyle, LinePoint, Op,
+    PaintMode, PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions, Point, Pt, RawImage, Rect, Rgb,
+    TextItem, TextMatrix, WindingOrder, XObjectTransform,
 };
 
-use crate::domain::text::words;
+use crate::domain::{
+    error::{Error, Result},
+    text::words,
+};
+
+#[path = "standard_font_encodings.rs"]
+mod standard_font_encodings;
 
 /// One millimetre in points.
 pub const MM: f32 = 72.0 / 25.4;
@@ -63,6 +69,8 @@ pub struct Canvas {
     size: (f32, f32),
     ops: Vec<Op>,
     font: (Font, f32),
+    word_spacing: f32,
+    used_native_font: bool,
 }
 
 impl Canvas {
@@ -72,6 +80,8 @@ impl Canvas {
             size,
             ops: Vec::new(),
             font: DEFAULT_FONT,
+            word_spacing: 0.0,
+            used_native_font: false,
         }
     }
 
@@ -110,6 +120,7 @@ impl Canvas {
 
     /// Makes every blank this much wider, or narrower.
     pub fn set_word_spacing(&mut self, extra: f32) {
+        self.word_spacing = extra;
         self.ops.push(Op::SetWordSpacing { pt: Pt(extra) });
     }
 
@@ -125,22 +136,56 @@ impl Canvas {
         ]);
     }
 
-    /// One line of text with its baseline starting at `x`, `y`. Characters outside Windows-1252
-    /// print as `?`.
-    pub fn draw_string(&mut self, x: f32, y: f32, text: &str) {
+    /// One line of text with its baseline starting at `x`, `y`.
+    pub fn draw_string(&mut self, mut x: f32, y: f32, text: &str) {
+        if text.is_empty() {
+            return;
+        }
         let (font, size) = self.font;
-        self.ops.extend([
-            Op::StartTextSection,
-            Op::SetFont {
-                font: PdfFontHandle::Builtin(font),
+        // A font change can occur in the middle of a word. Keep one text object
+        // for the whole string so readers don't interpret it as a new line.
+        self.ops.push(Op::StartTextSection);
+        let mut glyphs = text.char_indices().peekable();
+        while let Some(&(start, first)) = glyphs.peek() {
+            let run_font = glyph(font, first).font;
+            let mut width = 0.0;
+            let mut blanks = 0;
+            let mut codes = Vec::new();
+            while let Some(&(_, ch)) = glyphs.peek() {
+                let glyph = glyph(font, ch);
+                if glyph.font != run_font {
+                    break;
+                }
+                glyphs.next();
+                width += glyph.width;
+                if let Some(code) = glyph.native_code {
+                    codes.push(Codepoint::new(u16::from(code), 0.0));
+                } else if ch == ' ' {
+                    blanks += 1;
+                }
+            }
+            let item = if codes.is_empty() {
+                let end = glyphs.peek().map_or(text.len(), |&(index, _)| index);
+                TextItem::Text(text[start..end].to_owned())
+            } else {
+                self.used_native_font = true;
+                TextItem::GlyphIds(codes)
+            };
+            self.ops.push(Op::SetFont {
+                font: PdfFontHandle::Builtin(run_font),
                 size: Pt(size),
-            },
-            Op::SetTextCursor { pos: point(x, y) },
-            Op::ShowText {
-                items: vec![TextItem::Text(text.to_owned())],
-            },
-            Op::EndTextSection,
-        ]);
+            });
+            self.ops.push(if start == 0 {
+                Op::SetTextCursor { pos: point(x, y) }
+            } else {
+                Op::SetTextMatrix {
+                    matrix: TextMatrix::Translate(Pt(x), Pt(y)),
+                }
+            });
+            self.ops.push(Op::ShowText { items: vec![item] });
+            x += width * size / 1000.0 + self.word_spacing * blanks as f32;
+        }
+        self.ops.push(Op::EndTextSection);
     }
 
     /// The same, ending at `x`.
@@ -205,10 +250,18 @@ impl Canvas {
         let page = PdfPage::new(Pt(width).into(), Pt(height).into(), ops);
         self.document.pages.push(page);
         self.font = DEFAULT_FONT;
+        self.word_spacing = 0.0;
     }
 
     /// Ends the last page, unless it is empty, and returns the file.
-    pub fn save(mut self) -> Vec<u8> {
+    pub fn save(self) -> Vec<u8> {
+        self.try_save().unwrap_or_else(|error| {
+            tracing::error!(%error, "could not encode PDF");
+            Vec::new()
+        })
+    }
+
+    pub(super) fn try_save(mut self) -> Result<Vec<u8>> {
         if !self.ops.is_empty() || self.document.pages.is_empty() {
             self.show_page();
         }
@@ -220,7 +273,12 @@ impl Canvas {
             }),
             ..PdfSaveOptions::default()
         };
-        self.document.save(&options, &mut Vec::new())
+        let bytes = self.document.save(&options, &mut Vec::new());
+        if self.used_native_font {
+            native_font_pdf(&bytes)
+        } else {
+            Ok(bytes)
+        }
     }
 }
 
@@ -262,11 +320,151 @@ fn adobe_width(font: Font, ch: char) -> Option<f32> {
 
 /// Python's `stringWidth`.
 pub fn string_width(text: &str, font: Font, size: f32) -> f32 {
-    let Some(widths) = WIDTHS.get(&font) else {
-        return 0.0;
+    text.chars().map(|ch| glyph(font, ch).width).sum::<f32>() * size / 1000.0
+}
+
+struct Glyph {
+    font: Font,
+    native_code: Option<u8>,
+    width: f32,
+}
+
+fn native_encoding(font: Font) -> Option<&'static [(char, u8, u16)]> {
+    match font {
+        Font::Symbol => Some(standard_font_encodings::SYMBOL),
+        Font::ZapfDingbats => Some(standard_font_encodings::DINGBATS),
+        _ => None,
+    }
+}
+
+fn native_glyph(font: Font, ch: char) -> Option<Glyph> {
+    let ch = match (font, ch) {
+        (Font::Symbol, 'Δ') => '∆',
+        (Font::Symbol, 'Ω') => 'Ω',
+        (Font::Symbol, 'μ') => 'µ',
+        _ => ch,
     };
-    let width = |ch| widths.get(&ch).or_else(|| widths.get(&'?')).copied();
-    text.chars().filter_map(width).sum::<f32>() * size / 1000.0
+    let &(_, code, width) = native_encoding(font)?.iter().find(|row| row.0 == ch)?;
+    Some(Glyph {
+        font,
+        native_code: Some(code),
+        width: f32::from(width),
+    })
+}
+
+fn glyph(font: Font, ch: char) -> Glyph {
+    if native_encoding(font).is_none()
+        && ch != char::REPLACEMENT_CHARACTER
+        && let Some(&width) = WIDTHS.get(&font).and_then(|widths| widths.get(&ch))
+    {
+        return Glyph {
+            font,
+            native_code: None,
+            width,
+        };
+    }
+    native_glyph(font, ch)
+        .or_else(|| native_glyph(Font::Symbol, ch))
+        .or_else(|| native_glyph(Font::ZapfDingbats, ch))
+        // ReportLab marks the absence of a glyph with the ZapfDingbats black square.
+        .unwrap_or(Glyph {
+            font: Font::ZapfDingbats,
+            native_code: Some(b'n'),
+            width: 761.0,
+        })
+}
+
+/// printpdf emits WinAnsi for all standard fonts. Symbol and ZapfDingbats use their
+/// built-in encodings, and the Unicode map keeps those glyphs searchable.
+fn native_font_pdf(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut pdf = lopdf::Document::load_mem(bytes).map_err(Error::internal)?;
+    // printpdf emits raw character codes as a TJ array. For runs without
+    // positioning offsets, a single Tj preserves the same bytes and prevents
+    // text extractors from adding a space in the middle of a word.
+    for page in pdf.get_pages().into_values() {
+        let mut content = pdf
+            .get_and_decode_page_content(page)
+            .map_err(Error::internal)?;
+        let mut changed = false;
+        for op in &mut content.operations {
+            if op.operator == "TJ"
+                && let [lopdf::Object::Array(parts)] = op.operands.as_slice()
+                && let Ok(strings) = parts
+                    .iter()
+                    .map(lopdf::Object::as_str)
+                    .collect::<lopdf::Result<Vec<_>>>()
+            {
+                let bytes = strings.concat();
+                *op = lopdf::content::Operation::new(
+                    "Tj",
+                    vec![lopdf::Object::String(
+                        bytes,
+                        lopdf::StringFormat::Hexadecimal,
+                    )],
+                );
+                changed = true;
+            }
+        }
+        if changed {
+            pdf.change_page_content(page, content.encode().map_err(Error::internal)?)
+                .map_err(Error::internal)?;
+        }
+    }
+    for font in [Font::Symbol, Font::ZapfDingbats] {
+        let font_objects: Vec<_> = pdf
+            .objects
+            .iter()
+            .filter_map(|(&id, object)| {
+                let name = object
+                    .as_dict()
+                    .ok()?
+                    .get(b"BaseFont")
+                    .ok()?
+                    .as_name()
+                    .ok()?;
+                (name == font.get_id().as_bytes()).then_some(id)
+            })
+            .collect();
+        if font_objects.is_empty() {
+            continue;
+        }
+        let cmap = unicode_map(font);
+        let to_unicode = pdf.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), cmap));
+        for id in font_objects {
+            let dict = pdf.get_dictionary_mut(id).map_err(Error::internal)?;
+            dict.remove(b"Encoding");
+            dict.set("ToUnicode", lopdf::Object::Reference(to_unicode));
+        }
+    }
+    let mut encoded = Vec::new();
+    pdf.save_to(&mut encoded).map_err(Error::internal)?;
+    Ok(encoded)
+}
+
+fn unicode_map(font: Font) -> Vec<u8> {
+    let mut map = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
+        /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
+        /CMapName /FirstoutStandardFont def\n/CMapType 2 def\n\
+        1 begincodespacerange\n<00> <FF>\nendcodespacerange\n"
+        .to_owned();
+    for part in native_encoding(font).unwrap_or_default().chunks(100) {
+        let _ = writeln!(map, "{} beginbfchar", part.len());
+        for &(ch, code, _) in part {
+            let ch = match ch {
+                'Ω' => 'Ω',
+                'µ' if font == Font::Symbol => 'μ',
+                other => other,
+            };
+            let _ = write!(map, "<{code:02X}> <");
+            for unit in ch.encode_utf16(&mut [0; 2]) {
+                let _ = write!(map, "{unit:04X}");
+            }
+            map.push_str(">\n");
+        }
+        map.push_str("endbfchar\n");
+    }
+    map.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
+    map.into_bytes()
 }
 
 /// Breaks text into lines no wider than `width`: at blanks, and inside a word that is wider

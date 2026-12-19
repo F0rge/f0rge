@@ -12,7 +12,7 @@ use crate::{
     domain::{
         cost_audit::CostChange,
         error::{Error, Result},
-        location_stock::LocationStock,
+        location_stock::{LocationStock, SkuStock},
         quantity::exact_quantity,
         stock_movements::{Place, Reason, StockCost, blended_cost, insufficient, take_from_bins},
     },
@@ -213,13 +213,33 @@ pub fn add_on_order(tx: &mut Tx<'_>, sku_id: Uuid, qty: Decimal) -> Result<()> {
     Ok(())
 }
 
-/// Ordered units that arrived. `put_in` adds them to the shelf.
-pub fn take_on_order(tx: &mut Tx<'_>, sku_id: Uuid, qty: Decimal) -> Result<()> {
-    let stock = location_stock::on_order(tx, sku_id)?
-        .ok_or_else(|| Error::conflict("SKU stock record not found"))?;
-    if stock.on_order < qty {
-        return Err(Error::conflict("On-order quantity insufficient"));
+/// Move ordered units into the destination, following the legacy receipt lock order.
+pub fn receive_ordered(
+    tx: &mut Tx<'_>,
+    place: Place,
+    qty: Decimal,
+    unit_cost_zar: Option<Decimal>,
+    reason: &Reason<'_>,
+) -> Result<()> {
+    let stock = sufficient_on_order(tx, place.sku_id, qty)?;
+    let cost =
+        unit_cost_zar.ok_or_else(|| Error::internal("Missing cost on a landed order line"))?;
+    let qty = exact_quantity(qty)?;
+    if qty <= Decimal::ZERO {
+        return Err(Error::validation("Incoming quantity must be positive"));
     }
+
+    // Python takes the advisory lock before its ORM flush writes the staged decrement.
+    location_stock::lock_movement_key(tx, place.sku_id, place.location_id)?;
+    let now = tx.now();
+    location_stock::save_on_order(tx, stock.id, stock.on_order - qty, now)?;
+    let balance = location_stock::balance_for_update(tx, place.sku_id, place.location_id)?;
+    add(tx, place, balance.as_ref(), qty, Some(cost), reason)
+}
+
+/// Decrement the supplier-order counter without receiving anything into a location.
+pub fn take_on_order(tx: &mut Tx<'_>, sku_id: Uuid, qty: Decimal) -> Result<()> {
+    let stock = sufficient_on_order(tx, sku_id, qty)?;
     let now = tx.now();
     Ok(location_stock::save_on_order(
         tx,
@@ -227,4 +247,13 @@ pub fn take_on_order(tx: &mut Tx<'_>, sku_id: Uuid, qty: Decimal) -> Result<()> 
         stock.on_order - qty,
         now,
     )?)
+}
+
+fn sufficient_on_order(tx: &mut Tx<'_>, sku_id: Uuid, qty: Decimal) -> Result<SkuStock> {
+    let stock = location_stock::on_order(tx, sku_id)?
+        .ok_or_else(|| Error::conflict("SKU stock record not found"))?;
+    if stock.on_order < qty {
+        return Err(Error::conflict("On-order quantity insufficient"));
+    }
+    Ok(stock)
 }

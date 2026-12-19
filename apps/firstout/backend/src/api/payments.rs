@@ -7,6 +7,7 @@ use utoipa_actix_web::service_config::ServiceConfig;
 use uuid::Uuid;
 
 use super::{
+    bills::BinaryDownload,
     extract::{Json, PageQuery, Path, Query},
     input::{Fault, max_length, min_length},
     reply::{Reply, created, ok, pdf},
@@ -155,7 +156,9 @@ async fn create_payment(staff: Staff, body: Json<PaymentCreate>) -> Reply {
             .run(Require::BOOKS_MUTATE, body, |tx, body| {
                 let user_id = tx.user_id()?;
                 let bank_account_id = body.bank_account_id;
-                payments::create(tx, &body.into(), bank_account_id, Some(user_id))
+                let id = payments::stage_create(tx, &body.into(), bank_account_id, Some(user_id))?;
+                tx.checkpoint()?;
+                payments::get(tx, id)
             })
             .await?,
     )
@@ -189,7 +192,9 @@ async fn void_payment(staff: Staff, id: Path<Uuid>, body: Json<PaymentVoid>) -> 
     ok(staff
         .run(Require::BOOKS_MUTATE, (id, body), |tx, (id, body)| {
             let user_id = tx.user_id()?;
-            payments::void(tx, id, &body.reason, Some(user_id))
+            payments::void(tx, id, &body.reason, Some(user_id))?;
+            tx.checkpoint()?;
+            payments::get(tx, id)
         })
         .await?)
 }
@@ -205,7 +210,9 @@ async fn apply_money_on_account(
         .run(Require::BOOKS_MUTATE, (id, body), |tx, (id, body)| {
             let user_id = tx.user_id()?;
             let (invoice_id, applied_on) = (body.invoice_id, body.applied_on);
-            payments::apply_on_account(tx, id, invoice_id, body.amount, applied_on, user_id)
+            payments::apply_on_account(tx, id, invoice_id, body.amount, applied_on, user_id)?;
+            tx.checkpoint()?;
+            payments::get(tx, id)
         })
         .await?)
 }
@@ -216,12 +223,14 @@ async fn undo_money_on_account_application(staff: Staff, ids: Path<(Uuid, Uuid)>
     ok(staff
         .run(Require::BOOKS_MUTATE, ids, |tx, (id, allocation_id)| {
             let user_id = tx.user_id()?;
-            payments::reverse_application(tx, id, allocation_id, user_id)
+            payments::reverse_application(tx, id, allocation_id, user_id)?;
+            tx.checkpoint()?;
+            payments::get(tx, id)
         })
         .await?)
 }
 
-#[utoipa::path(tag = "payments", responses((status = 200, body = Vec<u8>, content_type = "application/pdf")))]
+#[utoipa::path(tag = "payments", responses((status = 200, body = inline(BinaryDownload), content_type = "application/pdf")))]
 #[get("/api/v1/payments/{payment_id}/pdf")]
 async fn get_payment_pdf(staff: Staff, id: Path<Uuid>) -> Reply {
     pdf(staff
