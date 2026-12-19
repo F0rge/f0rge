@@ -3,7 +3,7 @@
 use crate::{input, text_enum};
 
 text_enum! {
-    pub enum ArchiveFilter { No = "false", Yes = "true", All = "all" }
+    pub enum ArchiveFilter: Literal { No = "false", Yes = "true", All = "all" }
 }
 
 impl ArchiveFilter {

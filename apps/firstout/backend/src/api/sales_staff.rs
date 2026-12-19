@@ -32,7 +32,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
 }
 
 text_enum! {
-    pub enum SalesStaffStatus { Active = "active", Inactive = "inactive", All = "all" }
+    pub enum SalesStaffStatus: Literal { Active = "active", Inactive = "inactive", All = "all" }
 }
 
 input! {
