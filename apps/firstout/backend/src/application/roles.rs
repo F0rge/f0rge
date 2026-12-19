@@ -45,7 +45,7 @@ pub fn update(
 ) -> Result<Role> {
     let team_id = tx.team_id()?;
     let actor_role = lock_and_recheck(tx)?;
-    let mut role = roles::by_id(tx, team_id, id)?.found("Role not found")?;
+    let role = roles::by_id(tx, team_id, id)?.found("Role not found")?;
     if role.is_system {
         return Err(Error::conflict("Cannot modify a system role"));
     }
@@ -57,8 +57,11 @@ pub fn update(
     let now = tx.now();
     let name = name.map(str::trim);
     if let Some(name) = name.filter(|name| *name != role.name) {
-        role.name = name.to_owned();
-        roles::save(tx, &role, now)?;
+        let renamed = Role {
+            name: name.to_owned(),
+            ..role.clone()
+        };
+        roles::save(tx, &role, &renamed, now)?;
     }
     if let Some(keys) = keys.filter(|keys| *keys != role.permissions) {
         roles::revoke_pending_invitations(tx, team_id, &role.slug, now)?;
@@ -130,7 +133,7 @@ pub fn seed(tx: &mut Tx<'_>) -> Result<()> {
         let is_owner = preset.slug == SLUG_OWNER;
         let mut desired: BTreeSet<String> =
             preset.keys.iter().map(|key| (*key).to_owned()).collect();
-        let Some(mut role) = roles::by_slug(tx, team_id, preset.slug)? else {
+        let Some(role) = roles::by_slug(tx, team_id, preset.slug)? else {
             let role = NewRole {
                 slug: preset.slug.to_owned(),
                 name: preset.name.to_owned(),
@@ -144,10 +147,13 @@ pub fn seed(tx: &mut Tx<'_>) -> Result<()> {
         desired.extend(role.permissions.iter().cloned());
         let owner_changed = role.is_owner_preset != is_owner;
         if owner_changed || role.name != preset.name || !role.is_system {
-            role.name = preset.name.to_owned();
-            role.is_system = true;
-            role.is_owner_preset = is_owner;
-            roles::save(tx, &role, now)?;
+            let reset = Role {
+                name: preset.name.to_owned(),
+                is_system: true,
+                is_owner_preset: is_owner,
+                ..role.clone()
+            };
+            roles::save(tx, &role, &reset, now)?;
         }
         if owner_changed || role.permissions != desired {
             roles::revoke_pending_invitations(tx, team_id, &role.slug, now)?;

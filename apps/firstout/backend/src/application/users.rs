@@ -148,10 +148,10 @@ fn save_changed(
 ) -> Result<()> {
     let now = tx.now();
     if user.0 != user.1 {
-        directory::save_user(tx, user.1, now)?;
+        directory::save_user(tx, user.0, user.1, now)?;
     }
     if member.0 != member.1 {
-        directory::save_membership(tx, member.1, now)?;
+        directory::save_membership(tx, member.0, member.1, now)?;
     }
     Ok(())
 }
@@ -198,7 +198,7 @@ fn refuse_last_owner(tx: &mut Tx<'_>, team_id: Uuid) -> Result<()> {
 /// Returns the person's own record: their home business and the role they hold there.
 pub fn update_profile(tx: &mut Tx<'_>, change: &ProfileChange) -> Result<StaffRecord> {
     let (team_id, user_id) = (tx.team_id()?, tx.user_id()?);
-    let (before, member_before, home) =
+    let (before, member_before, _) =
         directory::colleague_by_id(tx, team_id, user_id)?.found("User not found")?;
     let (mut user, mut member) = (before.clone(), member_before.clone());
     if let Some(name) = &change.display_name {
@@ -213,6 +213,9 @@ pub fn update_profile(tx: &mut Tx<'_>, change: &ProfileChange) -> Result<StaffRe
         }
     }
     save_changed(tx, (&before, &user), (&member_before, &member))?;
+    // Python refreshes too: an administrator may have changed the person meanwhile.
+    let (user, _, home) =
+        directory::colleague_by_id(tx, team_id, user_id)?.found("User not found")?;
     Ok(StaffRecord {
         id: user.id,
         email: user.email,

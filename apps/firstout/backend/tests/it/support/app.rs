@@ -1,9 +1,12 @@
 //! The app under test with its own database, fakes and settings.
 
-use std::sync::Arc;
+use std::{sync::Arc, thread, time::Duration};
 
+use actix_web::web;
 use diesel::{
-    Connection, PgConnection, RunQueryDsl, sql_query,
+    Connection, PgConnection, RunQueryDsl,
+    connection::SimpleConnection,
+    sql_query,
     sql_types::{Jsonb, Text},
 };
 use firstout_backend::{
@@ -17,12 +20,13 @@ use firstout_backend::{
     },
     state::AppState,
 };
+use futures_util::future::{Future, join};
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
     clerk::{self, Token},
-    client::Client,
+    client::{Client, Response},
     database::TestDatabase,
     fakes::Fakes,
 };
@@ -318,6 +322,27 @@ impl TestApp {
             .execute(&mut admin)
             .unwrap();
         admin
+    }
+
+    /// Lets `change` overtake `request`, which must answer 200: the change is made but not
+    /// committed, the request reads the old row and then waits to write it, and only then is
+    /// the change committed. Both writes must survive.
+    pub async fn overtake(&self, change: &str, request: impl Future<Output = Response>) {
+        let (mut other, mut watcher) = (self.admin(), self.admin());
+        other.batch_execute(&format!("BEGIN; {change}")).unwrap();
+        let commit = web::block(move || {
+            let waits = "SELECT to_jsonb(count(*) > 0) AS value FROM pg_stat_activity
+                         WHERE datname = current_database() AND wait_event_type = 'Lock'";
+            let blocked = (0..1000).any(|_| {
+                thread::sleep(Duration::from_millis(10));
+                value(&mut watcher, waits, &[]) == true
+            });
+            assert!(blocked, "the request never waited for the changed row");
+            other.batch_execute("COMMIT").unwrap();
+        });
+        let (answer, committed) = join(request, commit).await;
+        committed.unwrap();
+        answer.expect(200);
     }
 
     /// A connection as the app role, with no business set.

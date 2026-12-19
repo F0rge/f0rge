@@ -41,6 +41,7 @@ mod permissions;
 mod reports;
 mod role_user_seed;
 mod route_access;
+mod security_foundation;
 mod session;
 mod session_ttl;
 mod settings_logo;

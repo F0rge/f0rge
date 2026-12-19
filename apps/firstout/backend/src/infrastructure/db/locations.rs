@@ -110,13 +110,21 @@ pub fn insert(
         .map(Location::from)
 }
 
-/// Saves the changeable fields. Call it only when one changed: it moves `updated_at`.
-pub fn save(conn: &mut PgConnection, location: &Location, now: Timestamp) -> QueryResult<Location> {
+/// Writes the fields that differ from `before`, and no other: the row may have changed since
+/// it was read. Call it only when one differs, because it moves `updated_at`.
+pub fn save(
+    conn: &mut PgConnection,
+    before: &Location,
+    location: &Location,
+    now: Timestamp,
+) -> QueryResult<Location> {
     diesel::update(locations::table.find(location.id))
         .set((
-            locations::name.eq(&location.name),
-            locations::is_archived.eq(location.is_archived),
-            locations::archived_at.eq(location.archived_at),
+            (before.name != location.name).then(|| locations::name.eq(&location.name)),
+            (before.is_archived != location.is_archived)
+                .then(|| locations::is_archived.eq(location.is_archived)),
+            (before.archived_at != location.archived_at)
+                .then(|| locations::archived_at.eq(location.archived_at)),
             locations::updated_at.eq(now),
         ))
         .returning(LocationRow::as_returning())

@@ -10,7 +10,7 @@ use chrono::NaiveDate;
 use diesel::{
     Connection, PgConnection, RunQueryDsl,
     connection::{InstrumentationEvent, SimpleConnection},
-    r2d2::{ConnectionManager, CustomizeConnection, Pool},
+    r2d2::{ConnectionManager, CustomizeConnection, HandleError, Pool, PooledConnection},
     sql_types::Text,
 };
 use uuid::Uuid;
@@ -63,13 +63,48 @@ impl CustomizeConnection<PgConnection, diesel::r2d2::Error> for Connected {
     }
 }
 
+/// Logs why a connection failed. Without it r2d2 logs the whole cause.
+#[derive(Debug)]
+struct ConnectionFailures;
+
+impl HandleError<diesel::r2d2::Error> for ConnectionFailures {
+    fn handle_error(&self, error: diesel::r2d2::Error) {
+        let cause = error.to_string();
+        let cause = match error {
+            diesel::r2d2::Error::ConnectionError(_) => without_address(&cause),
+            diesel::r2d2::Error::QueryError(_) => &cause,
+        };
+        tracing::error!("Database connection failed: {cause}");
+    }
+}
+
+/// libpq quotes the part of the address it cannot read, which can be the password. What it
+/// says about a server it did reach for names only the host, port and user.
+fn without_address(cause: &str) -> &str {
+    if cause.starts_with("connection to server") {
+        cause
+    } else {
+        "the database address is malformed or its host is unknown"
+    }
+}
+
 impl Db {
     /// Connections open on first use, so building a pool never fails on an absent server.
     pub fn new(url: &str, max_connections: u32, log: Option<StatementLog>) -> Self {
+        Self::with_timeout(url, max_connections, log, Duration::from_secs(30))
+    }
+
+    fn with_timeout(
+        url: &str,
+        max_connections: u32,
+        log: Option<StatementLog>,
+        timeout: Duration,
+    ) -> Self {
         let pool = Pool::builder()
             .max_size(max_connections)
             .min_idle(Some(0))
-            .connection_timeout(Duration::from_secs(30))
+            .connection_timeout(timeout)
+            .error_handler(Box::new(ConnectionFailures))
             .connection_customizer(Box::new(Connected { log }))
             .build_unchecked(ConnectionManager::new(url));
         Self { pool }
@@ -86,7 +121,7 @@ impl Db {
         tenant: Option<Uuid>,
         work: impl FnOnce(&mut Tx<'_>) -> Result<T>,
     ) -> Result<T> {
-        let mut conn = self.pool.get().map_err(Error::internal)?;
+        let mut conn = self.connect()?;
         let mut builder = conn.build_transaction();
         if isolation == Isolation::RepeatableRead {
             builder = builder.repeatable_read();
@@ -102,13 +137,25 @@ impl Db {
             if let Some(tenant) = tenant {
                 tx.enter_tenant(tenant)?;
             }
-            work(&mut tx)
+            let value = work(&mut tx)?;
+            // After a failed statement PostgreSQL answers COMMIT with a silent rollback, so a
+            // caller that swallowed the failure would report as saved what is not. This
+            // statement fails then, and checks the deferred keys while it is at it.
+            tx.batch_execute("SET CONSTRAINTS ALL IMMEDIATE")?;
+            Ok(value)
         })
+    }
+
+    /// The pool's own error repeats libpq's text: see `without_address`.
+    fn connect(&self) -> Result<PooledConnection<ConnectionManager<PgConnection>>> {
+        self.pool
+            .get()
+            .map_err(|_| Error::internal("No database connection became available in time"))
     }
 
     /// For startup checks and the readiness probe, which have no request context.
     pub fn connection<T>(&self, work: impl FnOnce(&mut PgConnection) -> Result<T>) -> Result<T> {
-        work(&mut *self.pool.get().map_err(Error::internal)?)
+        work(&mut *self.connect()?)
     }
 }
 
@@ -339,5 +386,31 @@ impl IntegrityViolation {
                 information.details().unwrap_or_default()
             ),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bad_database_address_never_reaches_an_error_or_a_log() {
+        for url in [
+            "postgresql://u:s3cr%zzet@127.0.0.1:1/d",
+            "postgresql://u:s3cr/et@127.0.0.1:1/d",
+            "postgresql://u:s3cr3t@127.0.0.1:1/d",
+        ] {
+            let db = Db::with_timeout(url, 1, None, Duration::from_millis(200));
+            let error = db.connection(|_| Ok(())).unwrap_err();
+            let cause = PgConnection::establish(url).err().unwrap().to_string();
+            let shown = format!("{error} {error:?} {}", without_address(&cause));
+            assert!(!shown.contains("s3cr"), "{shown}");
+        }
+        let refused = PgConnection::establish("postgresql://u:s3cr3t@127.0.0.1:1/d");
+        let cause = refused.err().unwrap().to_string();
+        assert!(
+            without_address(&cause).contains("Connection refused"),
+            "{cause}"
+        );
     }
 }

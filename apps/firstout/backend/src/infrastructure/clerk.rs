@@ -17,7 +17,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::http::{HTTP, percent_encode};
+use super::http::{HTTP, PUBLIC_HTTP, percent_encode};
 use crate::{
     application::ports::{IdentityProvider, NewOrganisation, SessionVerifier},
     config::Config,
@@ -81,7 +81,9 @@ impl ClerkSessions {
         }
         // Not locked while downloading: a token with an unknown key must not make everyone
         // else wait for Clerk.
-        let known = download_keys(address)?;
+        let Some(known) = download_keys(address) else {
+            return self.keep_known_key(&key_id);
+        };
         let key = known.get(&key_id).cloned();
         *self.keys.lock().ok()? = Some((Instant::now(), known));
         key
@@ -91,6 +93,16 @@ impl ClerkSessions {
         let keys = self.keys.lock().ok()?;
         let (loaded, known) = keys.as_ref()?;
         (loaded.elapsed() < KEY_LIFETIME).then(|| known.get(key_id).cloned())?
+    }
+
+    /// While Clerk is unreachable an expired key stays good, as PyJWT's does, and is not asked
+    /// for again before another `KEY_LIFETIME`: each attempt can take five seconds.
+    fn keep_known_key(&self, key_id: &str) -> Option<DecodingKey> {
+        let mut keys = self.keys.lock().ok()?;
+        let (loaded, known) = keys.as_mut()?;
+        let key = known.get(key_id)?.clone();
+        *loaded = Instant::now();
+        Some(key)
     }
 
     /// The claims of a token with a valid RS256 signature. Their content is checked apart.
@@ -105,8 +117,9 @@ impl ClerkSessions {
     }
 }
 
+/// `None` when the set cannot be read or holds no signing key.
 fn download_keys(address: &str) -> Option<HashMap<String, DecodingKey>> {
-    let response = HTTP
+    let response = PUBLIC_HTTP
         .get(address)
         .timeout(Duration::from_secs(5))
         .send()
@@ -118,11 +131,10 @@ fn download_keys(address: &str) -> Option<HashMap<String, DecodingKey>> {
             None | Some(PublicKeyUse::Signature)
         )
     });
-    Some(
-        signing
-            .filter_map(|key| Some((key.common.key_id.clone()?, DecodingKey::from_jwk(key).ok()?)))
-            .collect(),
-    )
+    let known: HashMap<_, _> = signing
+        .filter_map(|key| Some((key.common.key_id.clone()?, DecodingKey::from_jwk(key).ok()?)))
+        .collect();
+    (!known.is_empty()).then_some(known)
 }
 
 impl SessionVerifier for ClerkSessions {
@@ -459,5 +471,71 @@ impl IdentityProvider for ClerkApi {
         );
         self.required(&Method::POST, &path, Some(&json!({})))
             .map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+    };
+
+    use jsonwebtoken::{EncodingKey, Header, encode};
+
+    use super::*;
+
+    fn token_with_key(key_id: &str) -> String {
+        let mut header = Header::new(Algorithm::HS256);
+        header.kid = Some(key_id.to_owned());
+        encode(&header, &json!({}), &EncodingKey::from_secret(b"x")).unwrap()
+    }
+
+    /// Answers one request with this key set and is gone afterwards.
+    fn serve_once(body: &'static str) -> String {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/jwks.json", server.local_addr().unwrap());
+        thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let _ = stream.read(&mut [0; 2048]);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        address
+    }
+
+    /// PyJWT keeps a key it has used for as long as the process lives.
+    #[test]
+    fn a_known_key_outlives_a_clerk_outage() {
+        let address = serve_once(
+            r#"{"keys": [{"kty": "RSA", "kid": "known", "use": "sig", "n": "AQAB", "e": "AQAB"}]}"#,
+        );
+        let sessions = ClerkSessions::new(&Config::default(), KeySource::Jwks(address));
+        assert!(sessions.key(&token_with_key("known")).is_some());
+
+        let expired = Instant::now().checked_sub(KEY_LIFETIME * 2).unwrap();
+        sessions.keys.lock().unwrap().as_mut().unwrap().0 = expired;
+        assert!(sessions.key(&token_with_key("unknown")).is_none());
+        assert!(sessions.key(&token_with_key("known")).is_some());
+        // Not asked again at once: each attempt can take five seconds.
+        assert!(sessions.known_key("known").is_some());
+        assert!(sessions.key(&token_with_key("unknown")).is_none());
+    }
+
+    #[test]
+    fn an_empty_key_set_does_not_replace_known_keys() {
+        let sessions = ClerkSessions::new(
+            &Config::default(),
+            KeySource::Jwks(serve_once(r#"{"keys": []}"#)),
+        );
+        let key = DecodingKey::from_secret(b"x");
+        let known = HashMap::from([("known".to_owned(), key)]);
+        *sessions.keys.lock().unwrap() = Some((Instant::now(), known));
+        assert!(sessions.key(&token_with_key("unknown")).is_none());
+        assert!(sessions.key(&token_with_key("known")).is_some());
     }
 }
