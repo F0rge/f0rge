@@ -123,7 +123,8 @@ async fn test_part_payment_of_a_foreign_bill() {
 async fn test_foreign_amount_is_only_for_foreign_bills() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let bill = supplier_bill(&owner, "Local Supplier FX", "ZAR", "100.00", json!({})).await;
+    let approved = json!({"approval_status": "approved"});
+    let bill = supplier_bill(&owner, "Local Supplier FX", "ZAR", "100.00", approved).await;
     let csv = "Date,Description,Reference,Amount\n2026-09-20,EFT,S3,-50.00\n";
     let uploaded = upload(&owner, csv).await;
     owner
