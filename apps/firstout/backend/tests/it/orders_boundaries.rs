@@ -295,7 +295,8 @@ async fn a_sent_quote_resend_cannot_overtake_a_cancellation() {
     assert_eq!(cancellation["status"], "cancelled");
     lock.release();
     let response = resend.await.unwrap().expect(200);
-    assert_eq!(response["status"], "cancelled");
+    assert_eq!(response["status"], "sent");
+    assert_eq!(response["updated_at"], sent["updated_at"]);
     assert_eq!(owner.get(&quote).await.expect(200)["status"], "cancelled");
     assert_eq!(
         owner
@@ -354,13 +355,14 @@ async fn remainder_invoice_validates_the_entire_persisted_paid_payload() {
     let id = text(&order["id"]);
     app.sql("UPDATE sales_orders SET subtotal_ex_vat=1839.13, vat_amount=275.87, total_inc_vat=2115.00 WHERE id=$1::uuid", &[id]);
     let path = format!("/api/v1/orders/{id}");
-    let paid = owner
+    owner
         .post(
             &format!("{path}/payments"),
             json!({"amount":"2115.00", "tender":"eft"}),
         )
         .await
         .expect(201);
+    let paid = owner.get(&path).await.expect(200);
     let deposit = text(&paid["payments"][0]["id"]);
 
     let line = &mut payload["lines"][0];
