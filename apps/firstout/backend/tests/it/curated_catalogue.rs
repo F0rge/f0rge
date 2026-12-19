@@ -887,6 +887,19 @@ async fn curated_refuses_invalid_manifest_before_staging_or_writing() {
         .collect();
     manifest["skus"][0]["gallery"] = json!(gallery);
     manifest["skus"][0]["name"] = json!("An edited name");
+    for width in ["_ 12.50", "12.50 _"] {
+        let mut malformed = manifest.clone();
+        malformed["skus"][0]["width_cm"] = json!(width);
+        cases.push((
+            serde_json::to_vec(&malformed).unwrap(),
+            exact("skus.0.width_cm", "Input should be a valid decimal"),
+            photos.clone(),
+        ));
+    }
+    let mut valid = manifest.clone();
+    valid["skus"][0]["width_cm"] = json!("١_٢.٥٠");
+    let mut valid_files = photos.clone();
+    valid_files.push(("manifest.json".into(), serde_json::to_vec(&valid).unwrap()));
     manifest["skus"][0]["setting_photo"] = Value::Null;
     cases.push((
         serde_json::to_vec(&manifest).unwrap(),
@@ -908,11 +921,17 @@ async fn curated_refuses_invalid_manifest_before_staging_or_writing() {
     assert_eq!(stored_jpegs(&app, "setting"), 0);
     let current = owner.get(&format!("/api/v1/skus/{id}")).await.expect(200);
     assert_eq!(current["name"], "Original MANIFEST-REFUSAL");
+    assert_eq!(current.get("width_cm"), Some(&Value::Null));
     assert_eq!(current["gallery_photo_count"], 0);
     assert_eq!(
         column(&app, "skus", "storefront_catalogue_selected", &id),
         "false"
     );
+    upload_archive(&owner, &zip(&valid_files), true, None)
+        .await
+        .expect(200);
+    let updated = owner.get(&format!("/api/v1/skus/{id}")).await.expect(200);
+    assert_eq!(updated["width_cm"], 12.5);
 }
 
 #[actix_web::test]

@@ -290,6 +290,37 @@ async fn catalogue_csv_rejects_the_final_wrong_part_before_writes() {
 }
 
 #[actix_web::test]
+async fn underscores_cannot_hide_spaces_in_stock_quantities() {
+    let app = app_with_dining().await;
+    let owner = app.owner().await;
+    let csv = inventory("STOCK-DECIMAL");
+    let soh =
+        |qty: &str| format!("SKU,Location,Qty,Unit Cost\nSTOCK-DECIMAL,Kramerville,{qty},100.00\n");
+    let message = "Quantity must be finite with at most 4 decimal places and 10 integer digits";
+    for token in ["_ 1", "1 _"] {
+        let stock = soh(token);
+        let preview = import(&owner, "preview", &csv, Some(&stock))
+            .await
+            .expect(200);
+        assert_eq!(preview["ok"], false, "{preview}");
+        assert_eq!(preview["errors"][0]["file"], "soh");
+        assert_eq!(preview["errors"][0]["row"], 2);
+        assert_eq!(preview["errors"][0]["message"], message);
+        let refused = import(&owner, "commit", &csv, Some(&stock))
+            .await
+            .expect(400);
+        assert_eq!(refused["detail"], message);
+        let listed = owner.get("/api/v1/skus?q=STOCK-DECIMAL").await.expect(200);
+        assert_eq!(listed, serde_json::json!([]));
+    }
+    let done = import(&owner, "commit", &csv, Some(&soh("١_٢.٥٠")))
+        .await
+        .expect(200);
+    assert_eq!(done["created_skus"], 1);
+    assert_eq!(done["soh_rows"], 1);
+}
+
+#[actix_web::test]
 async fn catalogue_csv_accepts_python_decimal_and_carton_digits() {
     let app = app_with_dining().await;
     let owner = app.owner().await;

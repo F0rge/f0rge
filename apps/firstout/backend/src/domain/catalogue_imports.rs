@@ -10,7 +10,7 @@ use utoipa::ToSchema;
 use super::{
     csv_reader,
     error::{Error, Kind, Result},
-    quantity::parse_exact_quantity,
+    quantity::{self, parse_exact_quantity},
     text::{is_space, strip},
     vat::validate_non_negative_price,
 };
@@ -340,12 +340,19 @@ const DECIMAL_ZEROES: &[u32] = &[
     0x1D7CE, 0x1D7D8, 0x1D7E2, 0x1D7EC, 0x1D7F6, 0x1E140, 0x1E2F0, 0x1E950, 0x1FBF0,
 ];
 
-/// Decimal input accepts Unicode decimal digits and ignores underscores.
-pub(crate) fn decimal_input(text: &str) -> String {
-    text.chars()
-        .filter(|&ch| ch != '_')
-        .map(|ch| ascii_digit(ch).unwrap_or(ch))
-        .collect()
+/// Python trims before removing underscores. An internal space remains
+/// invalid even if removing an underscore would put it at the edge.
+pub(crate) fn decimal_input(text: &str) -> Option<String> {
+    let text = strip(text);
+    if text.contains(is_space) {
+        return None;
+    }
+    Some(
+        text.chars()
+            .filter(|&ch| ch != '_')
+            .map(|ch| ascii_digit(ch).unwrap_or(ch))
+            .collect(),
+    )
 }
 
 fn ascii_digit(ch: char) -> Option<char> {
@@ -408,10 +415,13 @@ impl CsvRow<'_> {
         let Some(value) = self.cell(field, required) else {
             return Ok(None);
         };
-        let cleaned = decimal_input(&value.replace([' ', ','], ""));
-        let amount = Decimal::from_str_exact(&cleaned)
-            .or_else(|_| Decimal::from_scientific(&cleaned))
-            .map_err(|_| Error::validation(format!("Invalid {field}: {value}")))
+        let amount = decimal_input(&value.replace([' ', ','], ""))
+            .and_then(|cleaned| {
+                Decimal::from_str_exact(&cleaned)
+                    .or_else(|_| Decimal::from_scientific(&cleaned))
+                    .ok()
+            })
+            .ok_or_else(|| Error::validation(format!("Invalid {field}: {value}")))
             .and_then(|amount| {
                 validate_non_negative_price(amount, field)?;
                 Ok(amount)
@@ -461,12 +471,15 @@ pub fn parse_soh(content: &[u8], map: Option<&str>) -> Result<Parsed<SohRow>> {
         let qty = row
             .cell("qty", true)
             .map(|text| {
-                let qty = parse_exact_quantity(&decimal_input(&text)).and_then(|qty| {
-                    if qty < Decimal::ZERO {
-                        return Err(Error::validation("qty must be nonnegative"));
-                    }
-                    Ok(qty)
-                });
+                let qty = decimal_input(&text)
+                    .ok_or_else(quantity::not_exact)
+                    .and_then(|text| parse_exact_quantity(&text))
+                    .and_then(|qty| {
+                        if qty < Decimal::ZERO {
+                            return Err(Error::validation("qty must be nonnegative"));
+                        }
+                        Ok(qty)
+                    });
                 row.checked(qty)
             })
             .transpose()?

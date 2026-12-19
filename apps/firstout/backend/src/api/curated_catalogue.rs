@@ -352,7 +352,14 @@ impl FromInput for ManifestDecimal {
         rule: &dyn Fn(Decimal) -> std::result::Result<Decimal, Fault>,
     ) -> Option<Self> {
         if let Some(text) = value.as_str() {
-            Decimal::read(&Value::String(decimal_input(text)), reader, rule).map(Self)
+            let Some(cleaned) = decimal_input(text) else {
+                reader.refuse(
+                    value,
+                    Fault::new("decimal_parsing", "Input should be a valid decimal"),
+                );
+                return None;
+            };
+            Decimal::read(&Value::String(cleaned), reader, rule).map(Self)
         } else {
             Decimal::read(value, reader, rule).map(Self)
         }
