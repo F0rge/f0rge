@@ -1,86 +1,97 @@
 import * as T from "three";
+import { finishChair as batch, glassTop } from "./dining.js";
+import { cushion, fabric, padded, perimeter, welt } from "./living.js";
 
 const { sin, cos, PI } = Math;
 
-// Each channel is a shallow depression in one continuous fabric skin. Sample
-// more densely at the stitches so the grooves carry over the rounded front.
-function upholstery(k, parent, paint, size, centre, channels, sculpt) {
-  const geo = new T.BoxGeometry(2, 2, 2, channels ? channels * 10 : 30, 18, 24);
-  const position = geo.attributes.position;
-  const shade = new T.BufferAttribute(new Float32Array(3 * position.count), 3);
-  const half = new T.Vector3(...size).multiplyScalar(.5);
+// Each channel is a shallow depression in one continuous fabric skin. Shape
+// the stitching and its two raised shoulders in the same pattern coordinates.
+function upholstery(k, parent, paint, size, channels, sculpt) {
+  const [width, height, depth] = size;
   const radius = channels ? .043 : .036;
-  const core = half.clone().subScalar(radius);
-  const low = core.clone().negate();
-  const p = new T.Vector3();
-  const near = new T.Vector3();
-  for (let i = 0; i < position.count; i++) {
-    p.fromBufferAttribute(position, i);
-    const phase = (p.x + 1) * PI * channels;
-    p.x = channels ? p.x - .66 * sin(phase) / (PI * channels) : sin(p.x * PI / 2);
-    p.y = sin(p.y * PI / 2);
-    p.z = sin(p.z * PI / 2);
-    const wave = channels ? Math.abs(sin((p.x + 1) * PI * channels / 2)) ** .48 : 1;
-    // A trace of occlusion at each stitch keeps the seam visible in flat light.
-    const value = 1 - .24 * (1 - wave) ** 4;
-    shade.setXYZ(i, value, value, value);
-    p.multiply(half);
-    near.copy(p).clamp(low, core);
-    p.sub(near).setLength(radius).add(near);
-    const y = p.y / half.y;
-    const z = p.z / half.z;
-    const loft = .015 * wave - .008;
-    if (y > 0) p.y += y * (loft + .012 * (1 - z * z));
-    p.z += z * (.52 * loft + .007 * (1 - y * y));
+  const span = width - 2 * radius;
+  function fill(p) {
+    const u = 2 * p.x / span;
+    const y = 2 * p.y / height, z = 2 * p.z / depth;
+    const phase = (u + 1) * PI * channels;
+    const fluted = channels && Math.abs(u) < .999;
+    const wave = fluted ? Math.abs(sin(phase / 2)) ** .63 : 0;
+    const seam = fluted ? (1 - wave) ** 3 : 0;
+    // Pull the sampling grid towards each needle line so it stays narrow
+    // even on the broad seat. Keep the outside edges on the frame.
+    if (fluted) p.x -= .57 * sin(phase) * span / (2 * PI * channels);
+    // A sewn flute is taut at the seam, then relaxes as it passes
+    // over the waterfall. Small gathers radiate from the top corner.
+    const roll = Math.max(0, y) ** 4 * Math.max(0, z) ** 4;
+    const gather = (.5 + .5 * sin(43 * u + 8 * z - 6 * y)) ** 4 * roll;
+    const loose = .0028 * sin(u * 21 + 4 * z) * cos(12 * z + 3 * y) - .005 * gather;
+    const loft = .016 * wave - .005 * seam + loose;
+    p.y += Math.max(0, y) * (loft + .011 * (1 - z * z));
+    p.z += z * (.56 * loft + .007 * (1 - y * y));
     sculpt?.(p, y, z);
-    position.setXYZ(i, p.x, p.y, p.z);
+    return 1 - .46 * seam - .16 * gather - .28 * Math.max(0, -y) ** 4
+      - .18 * Math.max(0, -z) ** 4 - .16 * (2 * p.x / width) ** 8;
   }
-  geo.setAttribute("color", shade);
-  geo.computeVertexNormals();
-  return k.mesh(parent, paint, geo, centre);
-}
-
-// A stitched knife edge, plump middle and small tension folds near each corner.
-function cushion(k, sofa, color, width, centre, yaw, roll) {
-  const geo = new T.BoxGeometry(2, 2, 2, 36, 36, 2);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const x = sin(pos.getX(i) * PI / 2);
-    const y = sin(pos.getY(i) * PI / 2);
-    const fullness = ((1 - x * x) * (1 - y * y)) ** .48;
-    const crease = .006 * (x ** 8 * sin(23 * y + x) + y ** 8 * cos(29 * x - y));
-    pos.setXYZ(i, width * x * (.455 + .045 * y * y), width * y * (.448 + .052 * x * x),
-      pos.getZ(i) * (.003 + fullness * .103) + crease);
+  const geo = padded(size, radius, [channels ? channels * 10 : 24, 8, depth > .4 ? 14 : 6], fill);
+  const piece = k.mesh(parent, paint, geo);
+  if (!channels) {
+    const edge = perimeter(width, depth, radius, (x, z) => {
+      const p = new T.Vector3(x, height / 2 - radius, z);
+      fill(p);
+      return p;
+    });
+    welt(k, piece, paint, edge, .0016, true);
+    return;
   }
-  geo.computeVertexNormals();
-  k.mesh(sofa, k.mat("fabric", color), geo, centre).rotation.set(-.27, yaw, roll, "YXZ");
+  for (let j = 1; j < channels; j++) {
+    const x = span * (j / channels - .5);
+    const top = height / 2 - radius, front = depth / 2 - radius;
+    const path = [];
+    function point(y, z) {
+      const p = new T.Vector3(x, y, z);
+      fill(p);
+      path.push(p);
+    }
+    for (let i = 0; i <= 8; i++) point(top * (i / 4 - 1), depth / 2);
+    for (let i = 1; i < 7; i++) {
+      const a = i * PI / 14;
+      point(top + radius * sin(a), front + radius * cos(a));
+    }
+    for (let i = 0; i <= 14; i++) point(height / 2, front * (1 - i / 7));
+    welt(k, piece, paint, path, .00145);
+  }
 }
 
 // P60867PC2 Avanzi. Scale estimated from the photos, chaise on the viewer's right.
 export function main(k) {
   const sofa = k.group();
-  const gunmetal = k.mat("fabric", "#636266").clone();
-  gunmetal.vertexColors = true;
-  const thread = k.mat("fabric", "#504c50");
+  const gunmetal = fabric(k, "#636266");
   const foot = k.mat("matte", "#211e20");
-  const pad = (...args) => upholstery(k, sofa, gunmetal, ...args);
-  pad([1.711, .35, .751], [-.46, .205, -.241], 10);
+  // Keep the seat and chaise bounds independent so the camera still
+  // accounts for the open corner after the seams have been batched.
+  const pad = (size, centre, ...args) => {
+    const part = k.group();
+    upholstery(k, part, gunmetal, size, ...args);
+    sofa.add(batch(k, part));
+    part.position.set(...centre);
+    return part;
+  };
+  pad([1.744, .35, .751], [-.4605, .205, -.241], 10);
   pad([1.491, .35, 1.127], [.971, .205, .129], 9).rotation.y = -PI / 2;
 
   // Low backs meet at the joint of the two modules and lean away at the crest.
-  for (const [x, width] of [[-.574, 1.932], [.97, 1.14]]) {
+  for (const [x, width] of [[-.571, 1.938], [.969, 1.142]]) {
     pad([width, .632, .265], [x, .346, -.7425], 0, (p, y, z) => {
-      p.z += Math.max(0, z) * (.025 - .066 * Math.max(0, y));
+      const load = Math.exp(-((p.y - .044) ** 2) / .006);
+      p.z += Math.max(0, z) * (.025 - .066 * Math.max(0, y) - .009 * load);
     });
-    k.rod(sofa, thread, [x - width / 2 + .035, .675, -.665],
-      [x + width / 2 - .035, .675, -.665], .0016);
   }
 
   for (const side of [-1, 1]) {
     const fullHeight = side < 0;
     const h = fullHeight ? .632 : .298;
     const base = fullHeight ? .03 : .364;
-    pad([.743, h, .226], [side * 1.427, base + h / 2, -.24], 5, (p, y, z) => {
+    pad([.743, h, .226], [side * 1.421, base + h / 2, -.24], 5, (p, y, z) => {
       const rise = Math.max(0, (p.y + h / 2 + base - .36) / .302);
       p.z -= side * Math.max(0, side * z) * (.045 * rise - .012);
     }).rotation.y = -PI / 2;
@@ -90,8 +101,8 @@ export function main(k) {
     }
   }
 
-  cushion(k, sofa, "#534f52", .47, [-1.08, .594, -.419], .33, .082);
-  cushion(k, sofa, "#d4d0cf", .433, [-.78, .581, -.295], .13, .045);
+  cushion(k, sofa, fabric(k, "#534f52"), [.47, .47, .156], [-1.101, .593, -.461], [-.29, .33, .082]);
+  cushion(k, sofa, fabric(k, "#d4d0cf"), [.433, .433, .147], [-.8, .58, -.326], [-.34, .23, -.067]);
   return sofa;
 }
 
@@ -101,7 +112,6 @@ export function accent(k) {
   const gold = k.mat("brass", "#e9c16a").clone();
   gold.metalness = .81;
   const clear = k.mat("glass", "#d9ebe7");
-  const edge = k.mat("metal", "#345952");
   const bar = (x, y, z, w, h, d) => k.box(table, gold, [w, h, d], [x, y, z], .0016);
   for (const side of [-1, 1]) {
     const x = side * .592;
@@ -110,10 +120,10 @@ export function accent(k) {
       bar(0, y, z, 1.168, .016, .016);
       bar(x, y, 0, .016, .016, .568);
       const dir = y < .2 ? 1 : -1;
-      bar(x, y + dir * .052, 0, .014, .09, .014);
+      bar(x, y + dir * .0515, 0, .014, .087, .014);
       bar(x, y + dir * .102, 0, .014, .014, .204);
       for (const sign of [-1, 1]) {
-        bar(sign * .367, y + dir * .052, z, .014, .092, .014);
+        bar(sign * .367, y + dir * .0525, z, .014, .089, .014);
         bar(sign * .472, y + dir * .104, z, .224, .014, .014);
       }
     }
@@ -123,14 +133,16 @@ export function accent(k) {
       bar(x, .269, sign * .095, .014, .114, .014);
       bar(x, .269, sign * .193, .014, .014, .182);
     }
-    bar(0, .105, side * .279, 1.164, .012, .012);
-    k.box(table, edge, [1.194, .004, .001], [0, .4465, side * .2995]);
-    k.box(table, edge, [.001, .004, .595], [side * .5995, .4465, 0]);
+    bar(0, .105, side * .278, 1.168, .012, .012);
   }
-  k.box(table, clear, [1.199, .007, .599], [0, .4465, 0], .001);
+  const edge = glassTop(k, table, clear, 1.2, .6, .45, .007, .003);
+  edge.color.set("#345952");
   // Silvered glass shelf has a pale green cast even at a shallow viewing angle.
   const shelf = k.mat("mirror", "#bad4d3").clone();
   shelf.metalness = .54;
-  k.box(table, shelf, [1.167, .006, .567], [0, .114, 0], .001);
-  return table;
+  // Expose the green cut of the silvered lower plate above its backing.
+  const silver = k.mat("chrome", "#698782");
+  k.box(table, silver, [1.167, .004, .567], [0, .113, 0], .0009);
+  k.box(table, shelf, [1.165, .002, .565], [0, .116, 0], .0008);
+  return batch(k, table);
 }
