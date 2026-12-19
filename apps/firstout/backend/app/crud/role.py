@@ -4,7 +4,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import func, select, or_, and_, update
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.membership import Membership
@@ -16,9 +15,6 @@ from f0rge_db.crud import BaseCRUD
 
 
 class RoleCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(self, role_id: uuid.UUID, *, refresh: bool = False) -> Optional[Role]:
         return (
             await self.db.execute(

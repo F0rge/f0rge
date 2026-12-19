@@ -25,8 +25,8 @@ def require_directory_tenant() -> uuid.UUID:
 class IdentityLookup:
     """Exact-key pre-authentication lookups; never enumerate or auto-link identities.
 
-    Passwords are loaded only for the legacy password verifier. Callers must
-    verify credentials and resolve membership before establishing tenant scope.
+    The password hash is never loaded. Callers must verify credentials and resolve
+    membership before establishing tenant scope.
     """
 
     def __init__(self, db: AsyncSession) -> None:
@@ -44,16 +44,6 @@ class IdentityLookup:
             select(User)
             .options(defer(User.password_hash, raiseload=True))
             .where(User.clerk_user_id == subject)
-        )
-
-    async def for_password_login(self, email: str) -> Optional[User]:
-        return await self.db.scalar(select(User).where(User.email == email))
-
-    async def for_password_reset(self, email: str) -> Optional[User]:
-        return await self.db.scalar(
-            select(User)
-            .options(defer(User.password_hash, raiseload=True))
-            .where(User.email == email)
         )
 
 

@@ -4,7 +4,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import Row, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.sku import Sku
 from app.models.sku_bom_line import SkuBomLine
@@ -27,9 +26,6 @@ def escape_like(value: str) -> str:
 
 
 class SkuCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(self, sku_id: uuid.UUID) -> Optional[Sku]:
         return (
             await self.db.execute(

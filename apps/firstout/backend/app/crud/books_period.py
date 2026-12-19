@@ -5,7 +5,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.books_period import BooksPeriod, BooksPeriodStatus
 from f0rge_db.crud import BaseCRUD
@@ -13,9 +12,6 @@ from f0rge_db.organisation import tenant_id_ctx
 
 
 class BooksPeriodCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(
         self, period_id: uuid.UUID, *, for_update: bool = False
     ) -> Optional[BooksPeriod]:

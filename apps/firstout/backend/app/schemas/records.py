@@ -5,13 +5,14 @@ import uuid
 from decimal import Decimal
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 
+from app.schemas.base import OrmModel
 from app.schemas.quantity import Quantity
 
 
-class AddressResponse(BaseModel):
+class AddressResponse(OrmModel):
     id: uuid.UUID
     address_type: Optional[str]
     is_default: bool
@@ -22,10 +23,8 @@ class AddressResponse(BaseModel):
     postcode: Optional[str]
     country: Optional[str]
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class ContactResponse(BaseModel):
+class ContactResponse(OrmModel):
     id: uuid.UUID
     name: Optional[str]
     job_title: Optional[str]
@@ -37,8 +36,6 @@ class ContactResponse(BaseModel):
     comment: Optional[str]
     is_default: bool
     include_in_emails: bool
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class SupplierPriceRow(BaseModel):

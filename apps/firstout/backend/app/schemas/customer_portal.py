@@ -4,7 +4,9 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+from app.schemas.base import OrmModel, StrictModel
 
 
 class PortalLoginRequest(BaseModel):
@@ -17,7 +19,7 @@ class PortalLoginResponse(BaseModel):
     customer_name: str
 
 
-class PortalMeResponse(BaseModel):
+class PortalMeResponse(OrmModel):
     id: uuid.UUID
     email: str
     customer_id: uuid.UUID
@@ -25,8 +27,6 @@ class PortalMeResponse(BaseModel):
     price_tier: str
     access_id: Optional[uuid.UUID] = None
     organisation_id: Optional[uuid.UUID] = None
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class PortalUserCreate(BaseModel):
@@ -42,13 +42,11 @@ class PortalUserCreate(BaseModel):
         return cleaned
 
 
-class PortalInvitationCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class PortalInvitationCreate(StrictModel):
     email: EmailStr
 
 
-class PortalInvitationAccept(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class PortalInvitationAccept(StrictModel):
     token: str = Field(min_length=32, max_length=256)
 
 

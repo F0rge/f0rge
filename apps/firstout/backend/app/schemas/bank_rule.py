@@ -4,7 +4,9 @@ import datetime
 import uuid
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
+
+from app.schemas.base import OrmModel
 
 
 class BankRuleCreate(BaseModel):
@@ -19,7 +21,7 @@ class BankRuleUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 
-class BankRuleResponse(BaseModel):
+class BankRuleResponse(OrmModel):
     id: uuid.UUID
     bank_account_id: uuid.UUID
     pattern: str
@@ -27,5 +29,3 @@ class BankRuleResponse(BaseModel):
     is_active: bool
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)

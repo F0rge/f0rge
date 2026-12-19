@@ -4,7 +4,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.stock_adjustment import StockAdjustment, StockAdjustmentLine
@@ -12,9 +11,6 @@ from f0rge_db.crud import BaseCRUD
 
 
 class StockAdjustmentCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(
         self, adjustment_id: uuid.UUID, *, for_update: bool = False
     ) -> Optional[StockAdjustment]:
@@ -44,9 +40,6 @@ class StockAdjustmentCRUD(BaseCRUD):
 
 
 class StockAdjustmentLineCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(
         self,
         adjustment_id: uuid.UUID,

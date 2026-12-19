@@ -3,16 +3,12 @@ from __future__ import annotations
 import uuid
 
 from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.sku_bom_line import SkuBomLine
 from f0rge_db.crud import BaseCRUD
 
 
 class SkuBomLineCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def list_by_parent(self, parent_sku_id: uuid.UUID) -> list[SkuBomLine]:
         result = await self.db.execute(
             select(SkuBomLine)

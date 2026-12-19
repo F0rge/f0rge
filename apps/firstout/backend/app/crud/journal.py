@@ -6,7 +6,6 @@ from collections.abc import Sequence
 from typing import Optional
 
 from sqlalchemy import ColumnElement, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.journal import JournalDocumentType, JournalEntry, JournalLine, JournalStatus
@@ -14,9 +13,6 @@ from f0rge_db.crud import BaseCRUD
 
 
 class JournalCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     def _with_lines(self):
         return select(JournalEntry).options(
             selectinload(JournalEntry.lines).selectinload(JournalLine.account)

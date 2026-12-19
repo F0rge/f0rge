@@ -4,7 +4,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, selectinload
 
 from app.models.pick import (
@@ -20,9 +19,6 @@ from f0rge_db.crud import BaseCRUD
 
 
 class PickCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     def _options(self) -> tuple:
         return (
             selectinload(Pick.kit_sku),

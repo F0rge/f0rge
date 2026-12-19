@@ -3,7 +3,9 @@ from __future__ import annotations
 import datetime
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
+
+from app.schemas.base import OrmModel
 
 
 class CategoryAccountMapUpsert(BaseModel):
@@ -14,7 +16,7 @@ class CategoryAccountMapUpsert(BaseModel):
     count_var_code: str = Field(min_length=1, max_length=16)
 
 
-class CategoryAccountMapResponse(BaseModel):
+class CategoryAccountMapResponse(OrmModel):
     id: uuid.UUID
     category: str
     sales_code: str
@@ -23,5 +25,3 @@ class CategoryAccountMapResponse(BaseModel):
     count_var_code: str
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)

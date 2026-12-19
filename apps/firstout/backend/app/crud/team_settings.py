@@ -4,7 +4,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.team_settings import (
     DEFAULT_HOME_CURRENCY,
@@ -16,9 +15,6 @@ from f0rge_db.crud import BaseCRUD, unit_of_work
 
 
 class TeamSettingsCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_team_id(self, team_id: uuid.UUID) -> Optional[TeamSettings]:
         result = await self.db.execute(select(TeamSettings).where(TeamSettings.team_id == team_id))
         return result.scalar_one_or_none()

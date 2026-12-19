@@ -4,10 +4,11 @@ import datetime
 import uuid
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from app.models.vat201_period import Vat201PeriodStatus
 from app.schemas.bank_import import Vat201Draft
+from app.schemas.base import OrmModel
 
 
 class Vat201PeriodCreate(BaseModel):
@@ -23,7 +24,7 @@ class Vat201PeriodReopen(BaseModel):
     reason: str = Field(min_length=1, max_length=512)
 
 
-class Vat201PeriodResponse(BaseModel):
+class Vat201PeriodResponse(OrmModel):
     id: uuid.UUID
     period_from: datetime.date
     period_to: datetime.date
@@ -33,8 +34,6 @@ class Vat201PeriodResponse(BaseModel):
     reopen_reason: Optional[str]
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class Vat201PeriodDetailResponse(Vat201PeriodResponse):

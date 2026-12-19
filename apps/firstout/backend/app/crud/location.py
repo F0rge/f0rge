@@ -4,7 +4,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.location import Location, LocationType
 from f0rge_db.crud import BaseCRUD
@@ -12,9 +11,6 @@ from f0rge_db.organisation import tenant_id_ctx
 
 
 class LocationCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(self, location_id: uuid.UUID) -> Optional[Location]:
         return (
             await self.db.execute(

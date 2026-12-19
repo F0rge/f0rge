@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import uuid
 
-from pydantic import BaseModel, ConfigDict
+
+from app.schemas.base import OrmModel
 
 
-class TeamBrief(BaseModel):
+class TeamBrief(OrmModel):
     id: uuid.UUID
     name: str
-
-    model_config = ConfigDict(from_attributes=True)

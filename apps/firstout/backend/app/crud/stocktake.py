@@ -4,7 +4,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.sku import Sku
@@ -13,9 +12,6 @@ from f0rge_db.crud import BaseCRUD
 
 
 class StocktakeCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(
         self, stocktake_id: uuid.UUID, *, for_update: bool = False
     ) -> Optional[Stocktake]:
@@ -61,9 +57,6 @@ class StocktakeCRUD(BaseCRUD):
 
 
 class StocktakeLineCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(
         self,
         stocktake_id: uuid.UUID,

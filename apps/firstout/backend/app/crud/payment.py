@@ -7,7 +7,6 @@ from typing import Optional
 
 from sqlalchemy import Numeric, String, any_, case, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.bill import Bill
@@ -30,9 +29,6 @@ _DOCUMENTS = (
 
 
 class PaymentCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(
         self, payment_id: uuid.UUID, *, for_update: bool = False
     ) -> Optional[Payment]:

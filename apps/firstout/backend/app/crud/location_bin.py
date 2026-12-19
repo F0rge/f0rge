@@ -5,7 +5,6 @@ from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from app.models.location_bin import BinStock, LocationBin
@@ -14,9 +13,6 @@ from f0rge_db.organisation import tenant_id_ctx
 
 
 class LocationBinCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(self, bin_id: uuid.UUID) -> Optional[LocationBin]:
         return (
             await self.db.execute(
@@ -94,9 +90,6 @@ class LocationBinCRUD(BaseCRUD):
 
 
 class BinStockCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_sku_and_bin(
         self,
         sku_id: uuid.UUID,

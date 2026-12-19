@@ -5,13 +5,14 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from app.models.stock_return import (
     StockReturnDisposition,
     StockReturnReason,
     StockReturnStatus,
 )
+from app.schemas.base import OrmModel
 
 
 class StockReturnLineCreate(BaseModel):
@@ -29,7 +30,7 @@ class StockReturnCreate(BaseModel):
     lines: list[StockReturnLineCreate] = Field(min_length=1)
 
 
-class StockReturnLineResponse(BaseModel):
+class StockReturnLineResponse(OrmModel):
     id: uuid.UUID
     invoice_line_id: uuid.UUID
     sku_id: Optional[uuid.UUID]
@@ -37,10 +38,8 @@ class StockReturnLineResponse(BaseModel):
     qty: int
     unit_ex_vat: Decimal
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class StockReturnListItem(BaseModel):
+class StockReturnHeader(OrmModel):
     id: uuid.UUID
     return_number: str
     invoice_id: uuid.UUID
@@ -52,26 +51,14 @@ class StockReturnListItem(BaseModel):
     disposition: StockReturnDisposition
     status: StockReturnStatus
     notes: Optional[str]
+
+
+class StockReturnListItem(StockReturnHeader):
     created_at: datetime.datetime
     updated_at: datetime.datetime
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class StockReturnResponse(BaseModel):
-    id: uuid.UUID
-    return_number: str
-    invoice_id: uuid.UUID
-    invoice_number: str
-    location_id: uuid.UUID
-    location_name: str
-    credit_note_id: Optional[uuid.UUID]
-    reason: StockReturnReason
-    disposition: StockReturnDisposition
-    status: StockReturnStatus
-    notes: Optional[str]
+class StockReturnResponse(StockReturnHeader):
     lines: list[StockReturnLineResponse]
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)

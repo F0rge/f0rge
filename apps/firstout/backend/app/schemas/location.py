@@ -5,9 +5,10 @@ import uuid
 
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from app.models.location import LocationType
+from app.schemas.base import OrmModel
 
 
 class LocationCreate(BaseModel):
@@ -20,7 +21,7 @@ class LocationUpdate(BaseModel):
     is_archived: Optional[bool] = None
 
 
-class LocationResponse(BaseModel):
+class LocationResponse(OrmModel):
     id: uuid.UUID
     name: str
     type: LocationType
@@ -28,5 +29,3 @@ class LocationResponse(BaseModel):
     archived_at: Optional[datetime.datetime]
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)

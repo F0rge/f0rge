@@ -5,7 +5,9 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, StringConstraints
+
+from app.schemas.base import OrmModel
 
 ListName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 # Kept equal to ``app.models.catalogue_list.MATERIAL_FAMILIES`` (asserted by a test).
@@ -70,12 +72,10 @@ class MaterialUpdate(BaseModel):
     is_archived: Optional[bool] = None
 
 
-class MaterialResponse(BaseModel):
+class MaterialResponse(OrmModel):
     id: uuid.UUID
     name: str
     family: MaterialFamily
     is_archived: bool
     # Active SKUs carrying it as main or other material.
     sku_count: int
-
-    model_config = ConfigDict(from_attributes=True)

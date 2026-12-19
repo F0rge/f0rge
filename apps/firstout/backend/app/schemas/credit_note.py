@@ -5,7 +5,9 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
+
+from app.schemas.base import OrmModel
 
 
 class CreditNoteCreate(BaseModel):
@@ -13,7 +15,7 @@ class CreditNoteCreate(BaseModel):
     reason: Optional[str] = None
 
 
-class CreditNoteResponse(BaseModel):
+class CreditNoteResponse(OrmModel):
     id: uuid.UUID
     credit_note_number: str
     invoice_id: uuid.UUID
@@ -28,5 +30,3 @@ class CreditNoteResponse(BaseModel):
     vat_rate: Decimal
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)

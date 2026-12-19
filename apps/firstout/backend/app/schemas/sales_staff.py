@@ -5,7 +5,9 @@ import uuid
 from decimal import Decimal
 from typing import Annotated, Optional
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints
+
+from app.schemas.base import OrmModel, StrictModel
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 ShortName = Annotated[
@@ -16,19 +18,15 @@ ShortName = Annotated[
 Rate = Annotated[Decimal, Field(ge=0, le=100, max_digits=5, decimal_places=2)]
 
 
-class SalesStaffCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class SalesStaffCreate(StrictModel):
     name: Name
     short_name: ShortName = None
     commission_rate: Rate = Decimal(0)
     is_active: bool = True
 
 
-class SalesStaffUpdate(BaseModel):
+class SalesStaffUpdate(StrictModel):
     """Only the fields sent are changed. ``is_active: false`` deactivates."""
-
-    model_config = ConfigDict(extra="forbid")
 
     name: Optional[Name] = None
     short_name: ShortName = None
@@ -36,7 +34,7 @@ class SalesStaffUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 
-class SalesStaffResponse(BaseModel):
+class SalesStaffResponse(OrmModel):
     id: uuid.UUID
     name: str
     short_name: Optional[str]
@@ -45,17 +43,13 @@ class SalesStaffResponse(BaseModel):
     created_at: datetime.datetime
     updated_at: datetime.datetime
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class SalesStaffOption(BaseModel):
+class SalesStaffOption(OrmModel):
     """What the till and invoice screens need: no commission rate."""
 
     id: uuid.UUID
     name: str
     short_name: Optional[str]
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class CommissionDocument(BaseModel):
