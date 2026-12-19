@@ -34,6 +34,7 @@ pub mod customer_portal;
 pub mod customers;
 pub mod deliveries;
 pub mod health;
+pub mod held_sales;
 pub mod inventory;
 pub mod journal_import;
 pub mod journals;
@@ -49,10 +50,13 @@ pub mod sales_staff;
 pub mod settings;
 pub mod skus;
 pub mod stock_adjustments;
+pub mod stock_returns;
 pub mod stocktakes;
 pub mod suppliers;
 pub mod tax_invoices;
 pub mod tenant_signup;
+pub mod till;
+pub mod till_basket;
 pub mod transfers;
 pub mod users;
 
@@ -74,6 +78,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(customers::configure)
         .configure(deliveries::configure)
         .configure(health::configure)
+        .configure(held_sales::configure)
         .configure(inventory::configure)
         .configure(journal_import::configure)
         .configure(journals::configure)
@@ -89,10 +94,13 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(settings::configure)
         .configure(skus::configure)
         .configure(stock_adjustments::configure)
+        .configure(stock_returns::configure)
         .configure(stocktakes::configure)
         .configure(suppliers::configure)
         .configure(tax_invoices::configure)
         .configure(tenant_signup::configure)
+        .configure(till::configure)
+        .configure(till_basket::configure)
         .configure(transfers::configure)
         .configure(users::configure);
 }
