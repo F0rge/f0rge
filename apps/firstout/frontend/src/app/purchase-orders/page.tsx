@@ -52,12 +52,13 @@ const statuses: PurchaseOrderStatus[] = [
   "landed",
   "received",
 ];
-const activeStatuses: PurchaseOrderStatus[] = [
-  "pending_approval",
-  "open",
-  "on_water",
-  "landed",
-];
+/** The stages an order passes through before its stock is received, with a tile each. */
+const stages = [
+  { status: "open", label: "Open orders", detail: "Open supplier orders", icon: Purchase },
+  { status: "pending_approval", label: "Pending approval", detail: "Orders with pending status", icon: Document },
+  { status: "on_water", label: "On water", detail: "Shipping stage", icon: Delivery },
+  { status: "landed", label: "Landed", detail: "Arrival stage", icon: CheckmarkFilled },
+] as const;
 
 const PurchaseOrdersTable = createWorkspaceTable<
   PurchaseOrderListItem,
@@ -145,10 +146,8 @@ const PurchaseOrdersTable = createWorkspaceTable<
   ],
 });
 
-type Counts = Record<
-  "pending_approval" | "open" | "on_water" | "landed",
-  number
->;
+type Counts = Record<(typeof stages)[number]["status"], number>;
+
 function OrderOverview({
   onFilter,
 }: {
@@ -156,60 +155,18 @@ function OrderOverview({
 }) {
   const countsQuery = useQuery({
     queryKey: ["purchase-orders", "counts"],
-    queryFn: async (): Promise<Counts> => {
-      const pages = await Promise.all(
-        activeStatuses.map((status) =>
-          listPurchaseOrders({ status, limit: 1 }),
-        ),
+    queryFn: async () => {
+      const totals = await Promise.all(
+        (["pending_approval", "open", "on_water", "landed"] as const)
+          .map(async (status) => [status, (await listPurchaseOrders({ status, limit: 1 })).total]),
       );
-      return {
-        pending_approval: pages[0].total,
-        open: pages[1].total,
-        on_water: pages[2].total,
-        landed: pages[3].total,
-      };
+      return Object.fromEntries(totals) as Counts;
     },
   });
   const counts = countsQuery.data ?? null;
   const error = countsQuery.error
     ? countsQuery.error.message || "Could not load order totals."
     : null;
-  const cards: {
-    label: string;
-    value: number | undefined;
-    detail: string;
-    status: PurchaseOrderStatus;
-    icon: typeof Purchase;
-  }[] = [
-    {
-      label: "Open orders",
-      value: counts?.open,
-      detail: "Open supplier orders",
-      status: "open",
-      icon: Purchase,
-    },
-    {
-      label: "Pending approval",
-      value: counts?.pending_approval,
-      detail: "Orders with pending status",
-      status: "pending_approval",
-      icon: Document,
-    },
-    {
-      label: "On water",
-      value: counts?.on_water,
-      detail: "Shipping stage",
-      status: "on_water",
-      icon: Delivery,
-    },
-    {
-      label: "Landed",
-      value: counts?.landed,
-      detail: "Arrival stage",
-      status: "landed",
-      icon: CheckmarkFilled,
-    },
-  ];
   return (
     <div
       className={`firstout-loading-motion ${styles.stack}`}
@@ -238,7 +195,8 @@ function OrderOverview({
         </div>
       )}
       <div className={styles.metrics} aria-busy={!counts && !error}>
-        {cards.map((card) => {
+        {stages.map((card) => {
+          const count = counts?.[card.status];
           const content = (
             <div className={styles.smallStack}>
               <div className={styles.between}>
@@ -249,11 +207,11 @@ function OrderOverview({
               </div>
               {error && !counts ? (
                 <p className="cds--type-heading-05">—</p>
-              ) : card.value == null ? (
+              ) : count === undefined ? (
                 <SkeletonText heading width="40%" />
               ) : (
                 <p className="cds--type-heading-05">
-                  {card.value.toLocaleString("en-ZA")}
+                  {count.toLocaleString("en-ZA")}
                 </p>
               )}
               <p className="cds--type-label-01">{card.detail}</p>

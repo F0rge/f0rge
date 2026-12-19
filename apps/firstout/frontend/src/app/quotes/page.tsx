@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Suspense, useState } from "react";
 
+import { useDocumentAction } from "@/components/document-page/document-page";
 import { ErrorNotice } from "@/components/error-notice";
 import {
   RecordDetail,
@@ -45,19 +46,7 @@ function QuotesContent() {
   // ponytail: the filter lists active colleagues; past ones still show in the column.
   const colleagues = useQuery(referenceQueries.salesStaffOptions).data ?? [];
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function run(action: () => Promise<void>, failure: string) {
-    setBusy(true);
-    setError(null);
-    try {
-      await action();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : failure);
-    } finally {
-      setBusy(false);
-    }
-  }
+  const { busy, run } = useDocumentAction(setError);
 
   const adapter = {
     resource: "quotes",
@@ -154,7 +143,7 @@ function QuotesContent() {
                   kind="ghost"
                   size="sm"
                   disabled={busy}
-                  onClick={() => void run(() => downloadQuotePdf(item.id, item.quote_number), "Could not download the quote.")}
+                  onClick={() => void run("Could not download the quote.", () => downloadQuotePdf(item.id, item.quote_number))}
                 >
                   Download PDF
                 </Button>
@@ -163,10 +152,10 @@ function QuotesContent() {
                     kind="ghost"
                     size="sm"
                     disabled={busy}
-                    onClick={() => void run(async () => {
+                    onClick={() => void run("Could not duplicate the quote.", async () => {
                       const copy = await duplicateQuote(item.id);
                       router.push(`/quotes/${copy.id}`);
-                    }, "Could not duplicate the quote.")}
+                    })}
                   >
                     Duplicate
                   </Button>

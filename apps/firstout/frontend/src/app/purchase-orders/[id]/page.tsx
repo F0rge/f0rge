@@ -4,37 +4,30 @@ import { formatCurrencyAmount } from "@/lib/money";
 import { BILL_STATUS } from "@/lib/payment-status";
 import Link from "next/link";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
-import { currentForWrite, getCurrentQueryData } from "@/lib/query-client";
-import { ErrorNotice } from "@/components/error-notice";
-import {
-  landingBillColumns,
-  purchaseOrderLineColumns,
-  PurchaseOrderDetailLoading,
-} from "./loading-layout";
+import { currentForWrite } from "@/lib/query-client";
+import { PurchaseOrderDetailLoading } from "./loading-layout";
 import {
   Button,
-  FileUploaderDropContainer,
-  FileUploaderItem,
-  InlineNotification,
   Modal,
   NumberInput,
   Select,
   SelectItem,
   Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableHeader,
-  TableRow,
   TextArea,
   TextInput,
 } from "@carbon/react";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
+import {
+  BackButton,
+  createDocumentPage,
+  DocumentTitle,
+  type DocumentPageProps,
+} from "@/components/document-page/document-page";
+import { DocumentNotice, DocumentTable, PdfField, textFields, type DocumentColumn } from "@/components/document-page/document-parts";
+import { emptyLineSku, LineSkuModal, lineSkuPayload, type LineSkuDraft } from "@/components/document-page/line-sku-modal";
 import {
   ApiError,
   PO_STATUS_LABELS,
@@ -58,11 +51,6 @@ import {
   type PurchaseOrder,
   type SkuOption,
 } from "@/lib/api";
-import { usePageError } from "@/hooks/use-page-error";
-import { useAuth } from "@/lib/auth";
-import { CategoryPicker } from "@/components/catalogue-lists/category-picker";
-import { useCategories, useMaterials } from "@/components/catalogue-lists/hooks";
-import { MaterialPicker } from "@/components/catalogue-lists/material-picker";
 import { fieldErrors } from "@/lib/catalogue-list-view";
 import { SkuLink } from "@/components/sku-link";
 import { queryKeys } from "@/lib/queries";
@@ -74,6 +62,9 @@ import {
   prefillSupplierCode,
   type SupplierCodeLine,
 } from "@/lib/po-supplier-code";
+
+const landingKinds = ["factory", "freight", "clearance"] as const;
+type LandingKind = (typeof landingKinds)[number];
 
 type BillForm = {
   invoice_number: string;
@@ -89,6 +80,13 @@ const emptyBill = (currency: string): BillForm => ({
   file: null,
 });
 
+/** Factory and freight are billed in the supplier's currency, clearance in rand. */
+const emptyBills = (currency: string): Record<LandingKind, BillForm> => ({
+  factory: emptyBill(currency),
+  freight: emptyBill(currency),
+  clearance: emptyBill("ZAR"),
+});
+
 type DraftLine = SupplierCodeLine & {
   id?: string;
   description: string;
@@ -97,17 +95,9 @@ type DraftLine = SupplierCodeLine & {
   factory_unit_amount: string;
 };
 
-type SkuDraft = {
-  our_ref: string;
-  our_barcode: string;
-  name: string;
-  design: string;
-  category_id: string;
-  subcategory_id: string;
-  colour_name: string;
-  main_material_id: string;
-  other_material_ids: string[];
-};
+type SkuDraft = LineSkuDraft & { other_material_ids: string[] };
+
+const blankSkuDraft: SkuDraft = { ...emptyLineSku, other_material_ids: [] };
 
 function draftsFromOrder(order: PurchaseOrder): DraftLine[] {
   return order.lines.map((line) => ({
@@ -141,82 +131,113 @@ function skuDefaults(line: DraftLine): SkuDraft {
   const ref = placeholderRef(line.supplier_code, line.description);
   const tagged = `csv:${ref}`.slice(0, 64);
   return {
+    ...blankSkuDraft,
     our_ref: ref,
     our_barcode: tagged,
     name: line.description.trim() || ref,
     design: tagged,
-    category_id: "",
-    subcategory_id: "",
-    colour_name: "",
-    main_material_id: "",
-    other_material_ids: [],
   };
 }
 
-const blankSkuDraft = (): SkuDraft => ({
-  our_ref: "",
-  our_barcode: "",
-  name: "",
-  design: "",
-  category_id: "",
-  subcategory_id: "",
-  colour_name: "",
-  main_material_id: "",
-  other_material_ids: [],
-});
+const back = { href: "/purchase-orders", label: "Back to purchase orders" };
 
-export default function PurchaseOrderDetailPage() {
-  const params = useParams<{ id: string }>();
-  return <PurchaseOrderDetail key={params.id} id={params.id} />;
+/** The page waits for the supplier too: its currency starts the landing bills. */
+function useOrderSupplier(order: PurchaseOrder | undefined) {
+  const query = useQuery({
+    queryKey: ["suppliers", "detail", order?.supplier_id],
+    queryFn: () => getSupplier(order!.supplier_id),
+    enabled: Boolean(order),
+  });
+  return { supplier: query.data, supplierCurrent: currentForWrite(query), pending: query.isLoading, error: query.error };
 }
 
-function PurchaseOrderDetail({ id }: { id: string }) {
+type OrderLine = PurchaseOrder["lines"][number];
+
+function lineColumns(order: PurchaseOrder): DocumentColumn<OrderLine>[] {
+  const ids = order.lines.flatMap((row) => (row.sku_id ? [row.sku_id] : []));
+  return [
+    {
+      header: "Our ref",
+      cell: (line) => line.sku_id && line.our_ref
+        ? <SkuLink id={line.sku_id} context={{ ids, label: order.po_number }}>{line.our_ref}</SkuLink>
+        : (line.our_ref ?? "—"),
+    },
+    { header: "Supplier code", cell: (line) => line.supplier_code ?? "—" },
+    { header: "Description", cell: (line) => line.description ?? line.name },
+    { header: "Name", cell: (line) => line.name },
+    { header: "Finish", cell: (line) => displayFabric(line.fabric) ?? "" },
+    { header: "Qty", cell: (line) => line.qty },
+    { header: "Factory unit", cell: (line) => formatSourceAmount(line.factory_unit_amount, order, (value) => value) },
+    {
+      header: "Unit cost ZAR",
+      cell: (line) => !order.source_amounts_known
+        ? "Not provided in source"
+        : line.unit_cost_zar ?? (order.is_archive ? "Not provided in source" : "—"),
+    },
+  ];
+}
+
+/** An imported order's own cost figures, as the source report printed them. */
+function sourceColumns(order: PurchaseOrder): DocumentColumn<OrderLine>[] {
+  const header = (label: string) => (
+    <>
+      {label}
+      {!order.source_currency_known ? <div className="cds--type-helper-text-01">Currency not provided in source</div> : null}
+    </>
+  );
+  return [
+    { header: header("Original report cost"), cell: (line) => sourceReportAmountText(line.source_cost) },
+    { header: header("Original report total"), cell: (line) => sourceReportAmountText(line.source_total) },
+  ];
+}
+
+export default createDocumentPage({
+  // Same keys as the order beside the list, so opening it shows at once.
+  queryKey: (id) => ["purchase-orders", "detail", id],
+  load: (id) => getPurchaseOrder(id),
+  loadFailure: "Failed to load purchase order.",
+  refreshes: [["purchase-orders"]],
+  useRelated: useOrderSupplier,
+  Loading: PurchaseOrderDetailLoading,
+  Missing: ({ retry }) => (
+    <Stack gap={6}>
+      <div><BackButton {...back} /></div>
+      <DocumentNotice kind="error" title="Purchase order unavailable" subtitle="Purchase order could not be loaded." />
+      <div>
+        <Button kind="tertiary" size="sm" onClick={retry}>
+          Retry
+        </Button>
+      </div>
+    </Stack>
+  ),
+  Page: PurchaseOrderDetail,
+});
+
+function PurchaseOrderDetail({
+  data: order, visible, related: { supplier, supplierCurrent }, user, current, latest, busy, run, save, setError, messages,
+}: DocumentPageProps<PurchaseOrder, ReturnType<typeof useOrderSupplier>>) {
   const router = useRouter();
-  const { user } = useAuth();
   const canRaise = canRaisePo(user);
   const canRecv = canReceive(user);
   const canApprovePo = can(user, "users.manage");
   const canEditLines = canMutateCatalogue(user) || canApprovePo;
   const client = useQueryClient();
-  // Same keys as the order beside the list, so opening it shows at once.
-  const detailKey = ["purchase-orders", "detail", id];
-  const detail = useQuery({
-    queryKey: detailKey,
-    queryFn: () => getPurchaseOrder(id),
-    enabled: Boolean(user && id),
-  });
-  const current = currentForWrite(detail);
-  const order = detail.data;
   const setOrder = (updated: PurchaseOrder) => {
-    const saved = client.setQueryData<PurchaseOrder>(detailKey, updated);
+    const saved = save(() => updated);
     if (saved) seedDrafts(saved);
-    // Also restarts a load still in flight from before this change, which would undo it.
-    void client.invalidateQueries({ queryKey: ["purchase-orders"] });
   };
-  const supplierQuery = useQuery({
-    queryKey: ["suppliers", "detail", order?.supplier_id],
-    queryFn: () => getSupplier(order!.supplier_id),
-    enabled: Boolean(order),
-  });
-  const supplier = supplierQuery.data;
   const [skus, setSkus] = useState<SkuOption[]>([]);
   const [draftLines, setDraftLines] = useState<DraftLine[]>([]);
   const [supplierRef, setSupplierRef] = useState("");
   const [headerNotes, setHeaderNotes] = useState("");
   const [skuOpen, setSkuOpen] = useState(false);
   const [skuLineKey, setSkuLineKey] = useState<string | null>(null);
-  const [skuDraft, setSkuDraft] = useState<SkuDraft>(blankSkuDraft());
+  const [skuDraft, setSkuDraft] = useState<SkuDraft>(blankSkuDraft);
   const [skuFieldErrors, setSkuFieldErrors] = useState<Record<string, string>>({});
-  const categoryTree = useCategories("all", skuOpen);
-  const materialList = useMaterials("all", skuOpen);
-  const { error, setError } = usePageError(detail.error ?? supplierQuery.error, "Failed to load purchase order.");
   const { confirm, confirmation } = useActionConfirmation();
-  const [actionLoading, setActionLoading] = useState(false);
   const [landOpen, setLandOpen] = useState(false);
   const [fxToZar, setFxToZar] = useState("");
-  const [factoryBill, setFactoryBill] = useState<BillForm>(emptyBill("USD"));
-  const [freightBill, setFreightBill] = useState<BillForm>(emptyBill("USD"));
-  const [clearanceBill, setClearanceBill] = useState<BillForm>(emptyBill("ZAR"));
+  const [bills, setBills] = useState(() => emptyBills("USD"));
 
   function seedDrafts(source: PurchaseOrder) {
     setSource(source);
@@ -225,16 +246,16 @@ function PurchaseOrderDetail({ id }: { id: string }) {
     setHeaderNotes(source.notes ?? "");
   }
   const [source, setSource] = useState<PurchaseOrder | null>(null);
-  if (order && current && !source) seedDrafts(order);
+  if (current && !source) seedDrafts(order);
   // A refresh can change an unedited line. Preserve the draft, but replacing all lines
   // must start from the revised order. TanStack shares unchanged line arrays.
-  const draftCurrent = current && source?.lines === order?.lines &&
-    source?.supplier_ref === order?.supplier_ref && source?.notes === order?.notes;
+  const draftCurrent = current && source?.lines === order.lines &&
+    source?.supplier_ref === order.supplier_ref && source?.notes === order.notes;
 
-  const editingPending = Boolean(current && order && !order.is_archive && order.status === "pending_approval" && canEditLines);
+  const editingPending = current && !order.is_archive && order.status === "pending_approval" && canEditLines;
 
   useEffect(() => {
-    if (!editingPending || !order) return;
+    if (!editingPending) return;
     let cancelled = false;
     void listSkuOptions("all").then((data) => {
       if (cancelled) return;
@@ -251,101 +272,28 @@ function PurchaseOrderDetail({ id }: { id: string }) {
     return () => { cancelled = true; };
   }, [editingPending, order, setError]);
 
-  async function handleDownload() {
-    if (!order || order.is_archive) {
-      return;
-    }
-    setActionLoading(true);
-    setError(null);
-    try {
-      await downloadPackingSheet(order.id, order.po_number);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to download packing sheet.");
-    } finally {
-      setActionLoading(false);
-    }
-  }
-
-  async function handleDownloadPurchaseOrder() {
-    if (!order || !order.source_currency_known) {
-      return;
-    }
-    setActionLoading(true);
-    setError(null);
-    try {
-      await downloadPurchaseOrder(order.id, order.po_number);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to download the purchase order.");
-    } finally {
-      setActionLoading(false);
-    }
-  }
-
   function onDraftSkuPicked(key: string, skuId: string) {
     setDraftLines((current) => current.map((line) => line.key === key ? changeSupplierCodeSku(line, skuId) : line));
     const sku = skus.find((item) => item.id === skuId);
-    if (sku && order) void prefillSupplierCode(setDraftLines, key, order.supplier_id, sku);
+    if (sku) void prefillSupplierCode(setDraftLines, key, order.supplier_id, sku);
   }
 
   function retrySupplierCode(line: DraftLine) {
     const sku = skus.find((item) => item.id === line.sku_id);
-    if (sku && order) void prefillSupplierCode(setDraftLines, line.key, order.supplier_id, sku);
-  }
-
-  async function handleApprove() {
-    if (!draftCurrent || !order || order.status !== "pending_approval" || order.is_archive || order.needs_sku_count > 0) {
-      return;
-    }
-    setActionLoading(true);
-    setError(null);
-    try {
-      const updated = await approvePurchaseOrder(order.id);
-      setOrder(updated);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to approve purchase order.");
-    } finally {
-      setActionLoading(false);
-    }
+    if (sku) void prefillSupplierCode(setDraftLines, line.key, order.supplier_id, sku);
   }
 
   async function handleReject() {
-    const latest = getCurrentQueryData<PurchaseOrder>(client, detailKey);
-    if (!latest || latest !== order || latest.is_archive || latest.status !== "pending_approval") {
+    const now = latest();
+    if (!now || now !== order || now.is_archive || now.status !== "pending_approval") {
       throw new Error("The purchase order is refreshing or has changed. Close this dialog and review the order again.");
     }
-    setActionLoading(true);
-    setError(null);
-    try {
-      const updated = await rejectPurchaseOrder(latest.id);
-      setOrder(updated);
-    } finally {
-      setActionLoading(false);
-    }
-  }
-
-  async function handleMarkOnWater() {
-    if (!current || !order || order.is_archive) {
-      return;
-    }
-    setActionLoading(true);
-    setError(null);
-    try {
-      const updated = await markOnWater(order.id);
-      setOrder(updated);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to mark on water.");
-    } finally {
-      setActionLoading(false);
-    }
+    await run(null, async () => setOrder(await rejectPurchaseOrder(now.id)));
   }
 
   function openLandModal() {
-    if (!current || !order || order.is_archive) return;
-    const supplierCurrency = supplier?.default_currency ?? "USD";
     setFxToZar("");
-    setFactoryBill(emptyBill(supplierCurrency));
-    setFreightBill(emptyBill(supplierCurrency));
-    setClearanceBill(emptyBill("ZAR"));
+    setBills(emptyBills(supplier?.default_currency ?? "USD"));
     setError(null);
     setLandOpen(true);
   }
@@ -355,44 +303,29 @@ function PurchaseOrderDetail({ id }: { id: string }) {
   }
 
   const foreignCurrencies = new Set(
-    [factoryBill, freightBill, clearanceBill]
-      .map((bill) => bill.currency.trim().toUpperCase())
+    landingKinds
+      .map((kind) => bills[kind].currency.trim().toUpperCase())
       .filter((currency) => currency && currency !== "ZAR"),
   );
   const mixedForeignCurrencies = foreignCurrencies.size > 1;
   const landValid =
-    currentForWrite(supplierQuery) && !mixedForeignCurrencies && fxToZar.trim() &&
-    billValid(factoryBill) && billValid(freightBill) && billValid(clearanceBill);
+    supplierCurrent && !mixedForeignCurrencies && fxToZar.trim() && landingKinds.every((kind) => billValid(bills[kind]));
 
   async function handleLand() {
-    if (!current || !order || order.is_archive || !landValid) {
-      return;
-    }
-    setActionLoading(true);
-    setError(null);
-    try {
+    if (!current || order.is_archive || !landValid) return;
+    await run("Failed to land costs.", async () => {
       const formData = new FormData();
       formData.append("fx_to_zar", fxToZar.trim());
-      formData.append("factory_invoice_number", factoryBill.invoice_number.trim());
-      formData.append("factory_amount", factoryBill.amount.trim());
-      formData.append("factory_currency", factoryBill.currency.trim());
-      formData.append("factory_file", factoryBill.file as File);
-      formData.append("freight_invoice_number", freightBill.invoice_number.trim());
-      formData.append("freight_amount", freightBill.amount.trim());
-      formData.append("freight_currency", freightBill.currency.trim());
-      formData.append("freight_file", freightBill.file as File);
-      formData.append("clearance_invoice_number", clearanceBill.invoice_number.trim());
-      formData.append("clearance_amount", clearanceBill.amount.trim());
-      formData.append("clearance_currency", clearanceBill.currency.trim());
-      formData.append("clearance_file", clearanceBill.file as File);
-      const updated = await landPurchaseOrder(order.id, formData);
-      setOrder(updated);
+      for (const kind of landingKinds) {
+        const bill = bills[kind];
+        formData.append(`${kind}_invoice_number`, bill.invoice_number.trim());
+        formData.append(`${kind}_amount`, bill.amount.trim());
+        formData.append(`${kind}_currency`, bill.currency.trim());
+        formData.append(`${kind}_file`, bill.file as File);
+      }
+      setOrder(await landPurchaseOrder(order.id, formData));
       setLandOpen(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to land costs.");
-    } finally {
-      setActionLoading(false);
-    }
+    });
   }
 
   function updateDraft(key: string, patch: Partial<DraftLine>) {
@@ -400,6 +333,9 @@ function PurchaseOrderDetail({ id }: { id: string }) {
       current.map((line) => (line.key === key ? { ...line, ...patch } : line)),
     );
   }
+
+  const lineText = (line: DraftLine) =>
+    textFields<DraftLine>(line, (patch) => updateDraft(line.key, patch));
 
   function addDraftLine() {
     setDraftLines((current) => [
@@ -431,13 +367,9 @@ function PurchaseOrderDetail({ id }: { id: string }) {
   );
 
   async function handleSaveLines() {
-    if (!draftCurrent || !order || order.status !== "pending_approval" || order.is_archive || !draftsValid) {
-      return;
-    }
-    setActionLoading(true);
-    setError(null);
-    try {
-      const updated = await updatePurchaseOrderLines(order.id, {
+    if (!draftCurrent || !draftsValid) return;
+    await run("Failed to save the lines.", async () => {
+      setOrder(await updatePurchaseOrderLines(order.id, {
         supplier_ref: supplierRef.trim() || null,
         notes: headerNotes.trim() || null,
         lines: draftLines.map((line) => ({
@@ -449,17 +381,11 @@ function PurchaseOrderDetail({ id }: { id: string }) {
           qty: line.qty as number,
           factory_unit_amount: line.factory_unit_amount.trim(),
         })),
-      });
-      setOrder(updated);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save the lines.");
-    } finally {
-      setActionLoading(false);
-    }
+      }));
+    });
   }
 
   function openSkuModal(line: DraftLine) {
-    if (!order || order.is_archive) return;
     if (!line.id) {
       setError("Save the line first, then create its SKU.");
       return;
@@ -478,127 +404,47 @@ function PurchaseOrderDetail({ id }: { id: string }) {
     skuDraft.design.trim();
 
   async function handleCreateSku() {
-    if (!draftCurrent || !order || order.status !== "pending_approval" || order.is_archive || !skuLineKey || !skuDraftValid) {
-      return;
-    }
-    const line = draftLines.find((entry) => entry.key === skuLineKey);
-    if (!line?.id) {
+    if (!draftCurrent || order.status !== "pending_approval" || order.is_archive || !skuDraftValid) return;
+    const lineId = draftLines.find((entry) => entry.key === skuLineKey)?.id;
+    if (!lineId) {
       setError("Save the line first, then create its SKU.");
       return;
     }
-    setActionLoading(true);
-    setError(null);
     setSkuFieldErrors({});
-    try {
-      const updated = await createPurchaseOrderLineSku(order.id, line.id, {
-        our_ref: skuDraft.our_ref.trim(),
-        our_barcode: skuDraft.our_barcode.trim(),
-        name: skuDraft.name.trim(),
-        design: skuDraft.design.trim(),
-        category_id: skuDraft.category_id || null,
-        subcategory_id: skuDraft.subcategory_id || null,
-        colour_name: skuDraft.colour_name.trim() || null,
-        main_material_id: skuDraft.main_material_id || null,
+    await run("Failed to create the SKU.", async () => {
+      setOrder(await createPurchaseOrderLineSku(order.id, lineId, {
+        ...lineSkuPayload(skuDraft),
         other_material_ids: skuDraft.other_material_ids,
-      });
-      setOrder(updated);
+      }));
       setSkuOpen(false);
       void client.invalidateQueries({ queryKey: queryKeys.skus });
-    } catch (err) {
-      if (err instanceof ApiError) {
+    }, {
+      onError: (err) => {
+        if (!(err instanceof ApiError)) return;
         const fields = fieldErrors(err.detail);
         setSkuFieldErrors(fields);
-        if (!Object.keys(fields).length) setError(err.message);
-      } else {
-        setError(err instanceof Error ? err.message : "Failed to create the SKU.");
-      }
-    } finally {
-      setActionLoading(false);
-    }
+        // The fields say it; no second message in the page's notice.
+        if (Object.keys(fields).length) setError(null);
+      },
+    });
   }
 
-  function renderBillSection(
-    label: string,
-    bill: BillForm,
-    setBill: (value: BillForm) => void,
-    fileKey: string,
-  ) {
+  function renderBillSection(kind: LandingKind) {
+    const patch = (change: Partial<BillForm>) =>
+      setBills((current) => ({ ...current, [kind]: { ...current[kind], ...change } }));
+    const text = textFields(bills[kind], patch);
     return (
-      <Stack gap={4}>
-        <p className="cds--type-productive-heading-02">{label}</p>
-        <TextInput
-          id={`${fileKey}-invoice`}
-          labelText="Invoice number"
-          value={bill.invoice_number}
-          onChange={(event) => setBill({ ...bill, invoice_number: event.target.value })}
-          required
-        />
-        <TextInput
-          id={`${fileKey}-amount`}
-          labelText="Amount"
-          value={bill.amount}
-          onChange={(event) => setBill({ ...bill, amount: event.target.value })}
-          required
-        />
-        <TextInput
-          id={`${fileKey}-currency`}
-          labelText="Currency"
-          value={bill.currency}
-          onChange={(event) => setBill({ ...bill, currency: event.target.value })}
-          required
-        />
-        <div>
-          <p className="cds--label">PDF</p>
-          <FileUploaderDropContainer
-            accept={["application/pdf", ".pdf"]}
-            labelText="Upload PDF"
-            multiple={false}
-            onAddFiles={(_, { addedFiles }) => {
-              const file = addedFiles[0];
-              if (file && !file.invalidFileType) {
-                setBill({ ...bill, file });
-              }
-            }}
-          />
-          {bill.file ? (
-            <FileUploaderItem
-              name={bill.file.name}
-              status="complete"
-              onDelete={() => setBill({ ...bill, file: null })}
-            />
-          ) : null}
-        </div>
+      <Stack key={kind} gap={4}>
+        <p className="cds--type-productive-heading-02">{`${kind[0].toUpperCase()}${kind.slice(1)}`}</p>
+        <TextInput id={`${kind}-invoice`} labelText="Invoice number" {...text("invoice_number")} required />
+        <TextInput id={`${kind}-amount`} labelText="Amount" {...text("amount")} required />
+        <TextInput id={`${kind}-currency`} labelText="Currency" {...text("currency")} required />
+        <PdfField file={bills[kind].file} onChange={(file) => patch({ file })} labelText="Upload PDF" />
       </Stack>
     );
   }
 
-  if (detail.isPending || supplierQuery.isLoading) {
-    return <PurchaseOrderDetailLoading />;
-  }
-
-  if (!order) {
-    return (
-      <Stack gap={6}>
-        <div>
-          <Button kind="ghost" size="sm" onClick={() => router.push("/purchase-orders")}>
-            ← Back to purchase orders
-          </Button>
-        </div>
-        <InlineNotification
-          kind="error"
-          title="Purchase order unavailable"
-          subtitle="Purchase order could not be loaded."
-          hideCloseButton
-          lowContrast
-        />
-        <div>
-          <Button kind="tertiary" size="sm" onClick={() => void detail.refetch()}>
-            Retry
-          </Button>
-        </div>
-      </Stack>
-    );
-  }
+  if (!visible) return null;
 
   const poWorkflowOpen =
     !order.is_archive && order.status !== "pending_approval" && order.status !== "rejected";
@@ -608,34 +454,34 @@ function PurchaseOrderDetail({ id }: { id: string }) {
     <Stack gap={6}>
       {confirmation}
       <div>
-        <Button kind="ghost" size="sm" onClick={() => router.push("/purchase-orders")}>
-          ← Back to purchase orders
-        </Button>
-        <h1 className="cds--type-productive-heading-04" style={{ marginTop: "0.5rem" }}>
-          {order.po_number}
-        </h1>
-        <p className="cds--type-body-01">
-          {order.supplier_name} · {PO_STATUS_LABELS[order.status]}
-        </p>
-        {order.supplier_ref ? (
-          <p className="cds--type-body-01">Supplier reference {order.supplier_ref}</p>
-        ) : null}
-        {order.notes ? <p className="cds--type-body-01">{order.notes}</p> : null}
-        {order.status !== "rejected" && order.source_currency_known ? (
-          <div style={{ marginTop: "1rem" }}>
-            <Button
-              kind="secondary"
-              disabled={actionLoading}
-              onClick={() => void handleDownloadPurchaseOrder()}
-            >
-              Download purchase order
-            </Button>
-          </div>
-        ) : null}
+        <BackButton {...back} />
+        <DocumentTitle
+          number={order.po_number}
+          party={<>{order.supplier_name} · {PO_STATUS_LABELS[order.status]}</>}
+        >
+          {order.supplier_ref ? (
+            <p className="cds--type-body-01">Supplier reference {order.supplier_ref}</p>
+          ) : null}
+          {order.notes ? <p className="cds--type-body-01">{order.notes}</p> : null}
+          {order.status !== "rejected" && order.source_currency_known ? (
+            <div style={{ marginTop: "1rem" }}>
+              <Button
+                kind="secondary"
+                disabled={busy}
+                onClick={() => void run(
+                  "Failed to download the purchase order.",
+                  () => downloadPurchaseOrder(order.id, order.po_number),
+                )}
+              >
+                Download purchase order
+              </Button>
+            </div>
+          ) : null}
+        </DocumentTitle>
       </div>
 
       {order.is_archive ? (
-        <InlineNotification
+        <DocumentNotice
           kind="info"
           title="This is imported history"
           subtitle={
@@ -645,34 +491,33 @@ function PurchaseOrderDetail({ id }: { id: string }) {
                 ? "This order is read-only. Currency not provided in source; factory amounts are shown exactly as supplied, without conversion to ZAR."
                 : "This order is read-only and preserves the source order details."
           }
-          hideCloseButton
-          lowContrast
         />
       ) : null}
 
-      <ErrorNotice error={error} onClose={() => setError(null)} />
+      {messages}
 
       {!order.is_archive && missingSkus > 0 ? (
-        <InlineNotification
+        <DocumentNotice
           kind="warning"
           title="Needs SKUs"
           subtitle={`${missingSkus} ${missingSkus === 1 ? "line still needs" : "lines still need"} a SKU. Approve stays off until each highlighted line has one.`}
-          hideCloseButton
-          lowContrast
         />
       ) : null}
 
       {!order.is_archive && order.status === "pending_approval" && canApprovePo ? (
         <Stack gap={4} orientation="horizontal">
           <Button
-            disabled={!draftCurrent || actionLoading || missingSkus > 0}
-            onClick={() => void handleApprove()}
+            disabled={!draftCurrent || busy || missingSkus > 0}
+            onClick={() => void run(
+              "Failed to approve purchase order.",
+              async () => setOrder(await approvePurchaseOrder(order.id)),
+            )}
           >
             Approve
           </Button>
           <Button
             kind="danger--tertiary"
-            disabled={!current || actionLoading}
+            disabled={!current || busy}
             onClick={(event) => confirm(event.currentTarget, {
               heading: "Reject purchase order?",
               description: `${order.po_number} will be marked Rejected and can no longer be approved.`,
@@ -692,25 +537,31 @@ function PurchaseOrderDetail({ id }: { id: string }) {
           <Stack gap={4} orientation="horizontal">
             <Button
               kind="secondary"
-              disabled={actionLoading}
-              onClick={() => void handleDownload()}
+              disabled={busy}
+              onClick={() => void run(
+                "Failed to download packing sheet.",
+                () => downloadPackingSheet(order.id, order.po_number),
+              )}
             >
               Download packing sheet
             </Button>
             {canRaise && order.status === "open" ? (
-              <Button disabled={!current || actionLoading} onClick={() => void handleMarkOnWater()}>
+              <Button
+                disabled={!current || busy}
+                onClick={() => void run("Failed to mark on water.", async () => setOrder(await markOnWater(order.id)))}
+              >
                 Mark on water
               </Button>
             ) : null}
             {canRaise && order.status === "on_water" ? (
-              <Button disabled={!current || !currentForWrite(supplierQuery) || actionLoading} onClick={openLandModal}>
+              <Button disabled={!current || !supplierCurrent || busy} onClick={openLandModal}>
                 Land costs
               </Button>
             ) : null}
             {canRecv && order.status === "landed" ? (
               <Button
                 kind="primary"
-                disabled={!current || actionLoading}
+                disabled={!current || busy}
                 onClick={() => router.push(`/receive?po=${order.id}`)}
               >
                 Receive
@@ -727,7 +578,7 @@ function PurchaseOrderDetail({ id }: { id: string }) {
         <Stack gap={5}>
           {!draftCurrent && (
             <>
-              <InlineNotification kind="warning" title="This purchase order changed" subtitle="Reload the current lines before saving your edits." hideCloseButton lowContrast />
+              <DocumentNotice kind="warning" title="This purchase order changed" subtitle="Reload the current lines before saving your edits." />
               <Button kind="ghost" size="sm" onClick={() => seedDrafts(order)}>Reload lines</Button>
             </>
           )}
@@ -743,224 +594,163 @@ function PurchaseOrderDetail({ id }: { id: string }) {
             value={headerNotes}
             onChange={(event) => setHeaderNotes(event.target.value)}
           />
-          <TableContainer title="Lines" description="Fill in a SKU, or create one, before approval">
-            <Table>
-              <TableHead>
-                <TableRow>
-                  <TableHeader>SKU</TableHeader>
-                  <TableHeader>Supplier code</TableHeader>
-                  <TableHeader>Description</TableHeader>
-                  <TableHeader>Finish</TableHeader>
-                  <TableHeader>Qty</TableHeader>
-                  <TableHeader>Factory unit</TableHeader>
-                  <TableHeader>Notes</TableHeader>
-                  <TableHeader></TableHeader>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {draftLines.map((line) => (
-                  <TableRow
-                    key={line.key}
-                    style={line.sku_id ? undefined : { background: "var(--cds-highlight)" }}
+          <DocumentTable
+            title="Lines"
+            description="Fill in a SKU, or create one, before approval"
+            rows={draftLines}
+            rowKey={(line) => line.key}
+            rowStyle={(line) => (line.sku_id ? undefined : { background: "var(--cds-highlight)" })}
+            columns={[
+              {
+                header: "SKU",
+                cell: (line) => (
+                  <Select
+                    id={`edit-sku-${line.key}`}
+                    labelText="SKU"
+                    hideLabel
+                    value={line.sku_id}
+                    onChange={(event) => onDraftSkuPicked(line.key, event.target.value)}
                   >
-                    <TableCell>
-                      <Select
-                        id={`edit-sku-${line.key}`}
-                        labelText="SKU"
-                        hideLabel
-                        value={line.sku_id}
-                        onChange={(event) => onDraftSkuPicked(line.key, event.target.value)}
-                      >
-                        <SelectItem value="" text="No SKU yet" />
-                        {skus.filter((sku) => !sku.is_archived || sku.id === line.sku_id).map((sku) => (
-                          <SelectItem
-                            key={sku.id}
-                            value={sku.id}
-                            text={`${sku.our_ref} — ${sku.name}${sku.is_archived ? " (Archived — existing line)" : ""}`}
-                          />
-                        ))}
-                      </Select>
-                    </TableCell>
-                    <TableCell>
-                      <TextInput
-                        id={`edit-code-${line.key}`}
-                        labelText="Supplier code"
-                        hideLabel
-                        value={line.supplier_code}
-                        helperText={line.supplierCodeLookup?.status === "loading" ? "Checking supplier code…" : undefined}
-                        invalid={line.supplierCodeLookup?.status === "error"}
-                        invalidText={line.supplierCodeLookup?.error}
-                        onChange={(event) => setDraftLines((current) => current.map((row) =>
-                          row.key === line.key ? editSupplierCode(row, event.target.value) : row))}
+                    <SelectItem value="" text="No SKU yet" />
+                    {skus.filter((sku) => !sku.is_archived || sku.id === line.sku_id).map((sku) => (
+                      <SelectItem
+                        key={sku.id}
+                        value={sku.id}
+                        text={`${sku.our_ref} — ${sku.name}${sku.is_archived ? " (Archived — existing line)" : ""}`}
                       />
-                      {line.supplierCodeLookup?.status === "error" ? (
-                        <Button kind="ghost" size="sm" onClick={() => retrySupplierCode(line)}>Retry supplier code</Button>
-                      ) : null}
-                    </TableCell>
-                    <TableCell>
-                      <TextInput
-                        id={`edit-desc-${line.key}`}
-                        labelText="Description"
-                        hideLabel
-                        value={line.description}
-                        onChange={(event) =>
-                          updateDraft(line.key, { description: event.target.value })
-                        }
-                      />
-                    </TableCell>
-                    <TableCell>
-                      {displayFabric(
-                        skus.find((sku) => sku.id === line.sku_id)?.fabric ??
-                          order.lines.find((row) => row.id === line.id)?.fabric,
-                      ) ?? ""}
-                    </TableCell>
-                    <TableCell>
-                      <NumberInput
-                        id={`edit-qty-${line.key}`}
-                        label="Qty"
-                        hideLabel
-                        min={1}
-                        value={line.qty}
-                        onChange={(_, { value }) =>
-                          updateDraft(line.key, { qty: value === "" ? "" : Number(value) })
-                        }
-                      />
-                    </TableCell>
-                    <TableCell>
-                      <TextInput
-                        id={`edit-price-${line.key}`}
-                        labelText="Factory unit"
-                        hideLabel
-                        value={line.factory_unit_amount}
-                        onChange={(event) =>
-                          updateDraft(line.key, { factory_unit_amount: event.target.value })
-                        }
-                      />
-                    </TableCell>
-                    <TableCell>
-                      <TextInput
-                        id={`edit-notes-${line.key}`}
-                        labelText="Notes"
-                        hideLabel
-                        value={line.notes}
-                        onChange={(event) => updateDraft(line.key, { notes: event.target.value })}
-                      />
-                    </TableCell>
-                    <TableCell>
-                      <div style={{ display: "flex", gap: "0.25rem" }}>
-                        {!line.sku_id ? (
-                          <Button
-                            kind="tertiary"
-                            size="sm"
-                            disabled={!current || actionLoading}
-                            onClick={() => openSkuModal(line)}
-                          >
-                            Create SKU
-                          </Button>
-                        ) : null}
-                        <Button
-                          kind="ghost"
-                          size="sm"
-                          disabled={draftLines.length < 2}
-                          onClick={() => removeDraftLine(line.key)}
-                        >
-                          Remove
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableContainer>
+                    ))}
+                  </Select>
+                ),
+              },
+              {
+                header: "Supplier code",
+                cell: (line) => (
+                  <>
+                    <TextInput
+                      id={`edit-code-${line.key}`}
+                      labelText="Supplier code"
+                      hideLabel
+                      value={line.supplier_code}
+                      helperText={line.supplierCodeLookup?.status === "loading" ? "Checking supplier code…" : undefined}
+                      invalid={line.supplierCodeLookup?.status === "error"}
+                      invalidText={line.supplierCodeLookup?.error}
+                      onChange={(event) => setDraftLines((current) => current.map((row) =>
+                        row.key === line.key ? editSupplierCode(row, event.target.value) : row))}
+                    />
+                    {line.supplierCodeLookup?.status === "error" ? (
+                      <Button kind="ghost" size="sm" onClick={() => retrySupplierCode(line)}>Retry supplier code</Button>
+                    ) : null}
+                  </>
+                ),
+              },
+              {
+                header: "Description",
+                cell: (line) => (
+                  <TextInput id={`edit-desc-${line.key}`} labelText="Description" hideLabel {...lineText(line)("description")} />
+                ),
+              },
+              {
+                header: "Finish",
+                cell: (line) => displayFabric(
+                  skus.find((sku) => sku.id === line.sku_id)?.fabric ??
+                    order.lines.find((row) => row.id === line.id)?.fabric,
+                ) ?? "",
+              },
+              {
+                header: "Qty",
+                cell: (line) => (
+                  <NumberInput
+                    id={`edit-qty-${line.key}`}
+                    label="Qty"
+                    hideLabel
+                    min={1}
+                    value={line.qty}
+                    onChange={(_, { value }) => updateDraft(line.key, { qty: value === "" ? "" : Number(value) })}
+                  />
+                ),
+              },
+              {
+                header: "Factory unit",
+                cell: (line) => (
+                  <TextInput
+                    id={`edit-price-${line.key}`}
+                    labelText="Factory unit"
+                    hideLabel
+                    {...lineText(line)("factory_unit_amount")}
+                  />
+                ),
+              },
+              {
+                header: "Notes",
+                cell: (line) => (
+                  <TextInput id={`edit-notes-${line.key}`} labelText="Notes" hideLabel {...lineText(line)("notes")} />
+                ),
+              },
+              {
+                cell: (line) => (
+                  <div style={{ display: "flex", gap: "0.25rem" }}>
+                    {!line.sku_id ? (
+                      <Button kind="tertiary" size="sm" disabled={!current || busy} onClick={() => openSkuModal(line)}>
+                        Create SKU
+                      </Button>
+                    ) : null}
+                    <Button
+                      kind="ghost"
+                      size="sm"
+                      disabled={draftLines.length < 2}
+                      onClick={() => removeDraftLine(line.key)}
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                ),
+              },
+            ]}
+          />
           <Stack gap={4} orientation="horizontal">
             <Button kind="ghost" onClick={addDraftLine}>
               Add line
             </Button>
-            <Button disabled={!draftCurrent || actionLoading || !draftsValid} onClick={() => void handleSaveLines()}>
-              {actionLoading ? "Saving…" : "Save lines"}
+            <Button disabled={!draftCurrent || busy || !draftsValid} onClick={() => void handleSaveLines()}>
+              {busy ? "Saving…" : "Save lines"}
             </Button>
           </Stack>
         </Stack>
       ) : (
-      <TableContainer title="Lines" description="PO line items">
-        <Table>
-          <TableHead>
-            <TableRow>
-              {purchaseOrderLineColumns.map((label) => <TableHeader key={label}>{label}</TableHeader>)}
-              {order.is_archive ? (
-                <>
-                  <TableHeader>
-                    Original report cost
-                    {!order.source_currency_known ? <div className="cds--type-helper-text-01">Currency not provided in source</div> : null}
-                  </TableHeader>
-                  <TableHeader>
-                    Original report total
-                    {!order.source_currency_known ? <div className="cds--type-helper-text-01">Currency not provided in source</div> : null}
-                  </TableHeader>
-                </>
-              ) : null}
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {order.lines.map((line) => (
-              <TableRow
-                key={line.id}
-                style={line.needs_sku ? { background: "var(--cds-highlight)" } : undefined}
-              >
-                <TableCell>{line.sku_id && line.our_ref ? <SkuLink id={line.sku_id} context={{ ids: order.lines.flatMap((row) => (row.sku_id ? [row.sku_id] : [])), label: order.po_number }}>{line.our_ref}</SkuLink> : (line.our_ref ?? "—")}</TableCell>
-                <TableCell>{line.supplier_code ?? "—"}</TableCell>
-                <TableCell>{line.description ?? line.name}</TableCell>
-                <TableCell>{line.name}</TableCell>
-                <TableCell>{displayFabric(line.fabric) ?? ""}</TableCell>
-                <TableCell>{line.qty}</TableCell>
-                <TableCell>{formatSourceAmount(line.factory_unit_amount, order, (value) => value)}</TableCell>
-                <TableCell>{!order.source_amounts_known ? "Not provided in source" : line.unit_cost_zar ?? (order.is_archive ? "Not provided in source" : "—")}</TableCell>
-                {order.is_archive ? (
-                  <>
-                    <TableCell>{sourceReportAmountText(line.source_cost)}</TableCell>
-                    <TableCell>{sourceReportAmountText(line.source_total)}</TableCell>
-                  </>
-                ) : null}
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </TableContainer>
+        <DocumentTable
+          title="Lines"
+          description="PO line items"
+          rows={order.lines}
+          rowKey={(line) => line.id}
+          rowStyle={(line) => (line.needs_sku ? { background: "var(--cds-highlight)" } : undefined)}
+          columns={[...lineColumns(order), ...(order.is_archive ? sourceColumns(order) : [])]}
+        />
       )}
 
       {order.bills.length > 0 ? (
-        <TableContainer title="Landing bills" description="Factory, freight, and clearance">
-          <Table>
-            <TableHead>
-              <TableRow>
-                {landingBillColumns.map((label) => <TableHeader key={label}>{label}</TableHeader>)}
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {order.bills.map((bill, index) => (
-                <TableRow key={`${bill.kind}-${index}`}>
-                  <TableCell>{bill.kind}</TableCell>
-                  <TableCell>{bill.invoice_number}</TableCell>
-                  <TableCell>{formatCurrencyAmount(bill.amount, bill.currency)}</TableCell>
-                  <TableCell>{bill.currency}</TableCell>
-                  <TableCell>
-                    {/* One Books bill per landing invoice: link it, or offer to capture it. */}
-                    {bill.bill_id ? (
-                      <Link href={`/bills/${bill.bill_id}`}>
-                        {order.linked_bills?.find((link) => link.id === bill.bill_id)?.bill_number ?? "Open bill"}
-                      </Link>
-                    ) : canMutateBooks(user) && !order.is_archive ? (
-                      <Link href={`/bills/new?po=${order.id}&landing=${bill.kind}`}>Create bill</Link>
-                    ) : (
-                      "—"
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </TableContainer>
+        <DocumentTable
+          title="Landing bills"
+          description="Factory, freight, and clearance"
+          rows={order.bills}
+          rowKey={(bill, index) => `${bill.kind}-${index}`}
+          columns={[
+            { header: "Kind", cell: (bill) => bill.kind },
+            { header: "Invoice number", cell: (bill) => bill.invoice_number },
+            { header: "Amount", cell: (bill) => formatCurrencyAmount(bill.amount, bill.currency) },
+            { header: "Currency", cell: (bill) => bill.currency },
+            {
+              header: "Books bill",
+              // One Books bill per landing invoice: link it, or offer to capture it.
+              cell: (bill) => bill.bill_id ? (
+                <Link href={`/bills/${bill.bill_id}`}>
+                  {order.linked_bills?.find((link) => link.id === bill.bill_id)?.bill_number ?? "Open bill"}
+                </Link>
+              ) : canMutateBooks(user) && !order.is_archive ? (
+                <Link href={`/bills/new?po=${order.id}&landing=${bill.kind}`}>Create bill</Link>
+              ) : "—",
+            },
+          ]}
+        />
       ) : null}
       {order.linked_bills?.length ? (
         <Stack gap={3}>
@@ -976,94 +766,42 @@ function PurchaseOrderDetail({ id }: { id: string }) {
         </Stack>
       ) : null}
 
-      <Modal
+      <LineSkuModal
         open={skuOpen}
-        modalHeading="Create a SKU"
-        primaryButtonText={actionLoading ? "Saving…" : "Create SKU"}
-        secondaryButtonText="Cancel"
-        primaryButtonDisabled={!draftCurrent || actionLoading || !skuDraftValid}
-        onRequestClose={() => setSkuOpen(false)}
-        onRequestSubmit={() => void handleCreateSku()}
-      >
-        <Stack gap={4}>
-          <TextInput
-            id="line-sku-ref"
-            labelText="Our ref"
-            value={skuDraft.our_ref}
-            onChange={(event) => setSkuDraft({ ...skuDraft, our_ref: event.target.value })}
-          />
-          <TextInput
-            id="line-sku-barcode"
-            labelText="Our barcode"
-            helperText="Prefilled like a catalogue import. Change it if you have the real barcode."
-            value={skuDraft.our_barcode}
-            onChange={(event) => setSkuDraft({ ...skuDraft, our_barcode: event.target.value })}
-          />
-          <TextInput
-            id="line-sku-name"
-            labelText="Name"
-            value={skuDraft.name}
-            onChange={(event) => setSkuDraft({ ...skuDraft, name: event.target.value })}
-          />
-          <TextInput
-            id="line-sku-design"
-            labelText="Design"
-            value={skuDraft.design}
-            onChange={(event) => setSkuDraft({ ...skuDraft, design: event.target.value })}
-          />
-          {Object.keys(skuFieldErrors).length > 0 && (
-            <InlineNotification kind="error" lowContrast hideCloseButton title="Check the highlighted fields" />
-          )}
-          <CategoryPicker
-            idPrefix="line-sku"
-            categories={categoryTree.data?.categories}
-            value={{ categoryId: skuDraft.category_id, subcategoryId: skuDraft.subcategory_id }}
-            onChange={({ categoryId, subcategoryId }) =>
-              setSkuDraft({ ...skuDraft, category_id: categoryId, subcategory_id: subcategoryId })}
-            invalidText={{
-              category: skuFieldErrors.category_id ?? skuFieldErrors.category,
-              subcategory: skuFieldErrors.subcategory_id,
-            }}
-          />
-          <TextInput
-            id="line-sku-colour"
-            labelText="Colour name (optional)"
-            helperText="What customers read, such as Oat. With the main material it makes the finish."
-            maxLength={64}
-            value={skuDraft.colour_name}
-            invalid={!!skuFieldErrors.colour_name}
-            invalidText={skuFieldErrors.colour_name}
-            onChange={(event) => setSkuDraft({ ...skuDraft, colour_name: event.target.value })}
-          />
-          <MaterialPicker
-            idPrefix="line-sku"
-            materials={materialList.data}
-            value={{ mainId: skuDraft.main_material_id, otherIds: skuDraft.other_material_ids }}
-            onChange={({ mainId, otherIds }) =>
-              setSkuDraft({ ...skuDraft, main_material_id: mainId, other_material_ids: otherIds })}
-            invalidText={{ main: skuFieldErrors.main_material_id, others: skuFieldErrors.other_material_ids }}
-          />
-        </Stack>
-      </Modal>
+        idPrefix="line-sku"
+        busy={busy}
+        disabled={!draftCurrent || !skuDraftValid}
+        draft={skuDraft}
+        patch={(patch) => setSkuDraft((draft) => ({ ...draft, ...patch }))}
+        errors={skuFieldErrors}
+        summariseErrors
+        barcodeHelp="Prefilled like a catalogue import. Change it if you have the real barcode."
+        colourLabel="Colour name (optional)"
+        colourHelp="What customers read, such as Oat. With the main material it makes the finish."
+        otherMaterials={{
+          ids: skuDraft.other_material_ids,
+          onChange: (ids) => setSkuDraft((draft) => ({ ...draft, other_material_ids: ids })),
+        }}
+        onClose={() => setSkuOpen(false)}
+        onSubmit={() => void handleCreateSku()}
+      />
 
       <Modal
         open={landOpen}
         modalHeading="Land costs"
-        primaryButtonText={actionLoading ? "Landing…" : "Land"}
+        primaryButtonText={busy ? "Landing…" : "Land"}
         secondaryButtonText="Cancel"
-        primaryButtonDisabled={!current || actionLoading || !landValid}
+        primaryButtonDisabled={!current || busy || !landValid}
         onRequestClose={() => setLandOpen(false)}
         onRequestSubmit={() => void handleLand()}
         size="lg"
       >
         <Stack gap={6}>
           {mixedForeignCurrencies ? (
-            <InlineNotification
+            <DocumentNotice
               kind="error"
               title="One exchange rate can only convert one foreign currency."
               subtitle="Check the currencies on the bills before landing."
-              hideCloseButton
-              lowContrast
             />
           ) : null}
           <TextInput
@@ -1074,9 +812,7 @@ function PurchaseOrderDetail({ id }: { id: string }) {
             onChange={(event) => setFxToZar(event.target.value)}
             required
           />
-          {renderBillSection("Factory", factoryBill, setFactoryBill, "factory")}
-          {renderBillSection("Freight", freightBill, setFreightBill, "freight")}
-          {renderBillSection("Clearance", clearanceBill, setClearanceBill, "clearance")}
+          {landingKinds.map(renderBillSection)}
         </Stack>
       </Modal>
     </Stack>

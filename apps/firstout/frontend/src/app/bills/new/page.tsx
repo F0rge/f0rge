@@ -19,6 +19,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
+import { useDocumentAction } from "@/components/document-page/document-page";
+import { DocumentNotice, textFields } from "@/components/document-page/document-parts";
 import { PageLoading } from "@/components/page-loading";
 import {
   canMutateBooks,
@@ -111,10 +113,11 @@ function BillEditor({ searchParams }: { searchParams: URLSearchParams }) {
   function patchFields(patch: Partial<BillFields>) {
     setDraft((current) => ({ ...current, fields: { ...current.fields, ...patch } }));
   }
+  const text = textFields(fields, patchFields);
   const [sourcePending, setSourcePending] = useState(Boolean(sourceId));
   const [files, setFiles] = useState<File[]>([]);
-  const [saving, setSaving] = useState(false);
   const { error, setError } = usePageError(suppliersQuery.error, "Failed to load suppliers.");
+  const { busy: saving, run } = useDocumentAction(setError);
   const [savedId, setSavedId] = useState<string | null>(null);
   const guard = useBooksDraftNavigation(
     !savedId && (files.length > 0 || billDraftSnapshot(fields) !== billDraftSnapshot(initial)),
@@ -210,6 +213,7 @@ function BillEditor({ searchParams }: { searchParams: URLSearchParams }) {
         unit_amount: landing.amount,
       }],
     };
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a form someone may already be typing in
     setDraft((current) => current.fields === blank ? { fields: loaded, initial: loaded } : current);
   }, [landingOrder, landingKind, sourceId, blank]);
 
@@ -240,8 +244,6 @@ function BillEditor({ searchParams }: { searchParams: URLSearchParams }) {
 
   async function save(approval: BillApprovalStatus) {
     if (!formValid) return;
-    setSaving(true);
-    setError(null);
     const fields = {
       supplier_ref: supplierRef.trim(),
       issue_date: issueDate,
@@ -256,7 +258,7 @@ function BillEditor({ searchParams }: { searchParams: URLSearchParams }) {
       })),
       purchase_order_id: purchaseOrderId || null,
     };
-    try {
+    await run("Failed to save bill.", async () => {
       if (editing) {
         await updateBill(editing, { ...fields, due_date: dueDate || undefined, notes: notes.trim() || null });
         guard.leave(() => router.push(`/bills/${editing}`));
@@ -283,22 +285,12 @@ function BillEditor({ searchParams }: { searchParams: URLSearchParams }) {
         return;
       }
       guard.leave(() => router.push(`/bills/${bill.id}`));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save bill.");
-    } finally {
-      setSaving(false);
-    }
+    });
   }
 
   if (user && !canMutate) {
     return (
-      <InlineNotification
-        kind="error"
-        title="Not allowed"
-        subtitle="Creating a bill needs books access."
-        hideCloseButton
-        lowContrast
-      />
+      <DocumentNotice kind="error" title="Not allowed" subtitle="Creating a bill needs books access." />
     );
   }
 
@@ -347,8 +339,7 @@ function BillEditor({ searchParams }: { searchParams: URLSearchParams }) {
           id="bill-supplier-ref"
           labelText="Supplier invoice reference"
           helperText="The number printed on their invoice."
-          value={supplierRef}
-          onChange={(event) => patchFields({ supplierRef: event.target.value })}
+          {...text("supplierRef")}
         />
         <TextInput
           id="bill-issue-date"
@@ -389,7 +380,7 @@ function BillEditor({ searchParams }: { searchParams: URLSearchParams }) {
             <SelectItem key={order.id} value={order.id} text={order.po_number} />
           ))}
         </Select>
-        <TextInput id="bill-currency" labelText="Currency" value={currency} onChange={(event) => patchFields({ currency: event.target.value })} />
+        <TextInput id="bill-currency" labelText="Currency" {...text("currency")} />
         {foreign ? (
           <TextInput
             id="bill-fx"
@@ -397,8 +388,7 @@ function BillEditor({ searchParams }: { searchParams: URLSearchParams }) {
             helperText="Use the rate on the issue date."
             invalid={Boolean(duplicateOf) && !fxToZar.trim()}
             invalidText="Enter the rate on this bill's issue date. A copied bill's rate is not carried over."
-            value={fxToZar}
-            onChange={(event) => patchFields({ fxToZar: event.target.value })}
+            {...text("fxToZar")}
           />
         ) : null}
       </Stack>
@@ -539,8 +529,7 @@ function BillEditor({ searchParams }: { searchParams: URLSearchParams }) {
         helperText="Staff only."
         rows={3}
         maxLength={4000}
-        value={notes}
-        onChange={(event) => patchFields({ notes: event.target.value })}
+        {...text("notes")}
       />
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", justifyContent: "flex-end" }}>

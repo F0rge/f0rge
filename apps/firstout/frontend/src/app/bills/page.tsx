@@ -10,6 +10,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { BillPaymentModal } from "@/components/bill-payment-modal";
+import { useDocumentAction } from "@/components/document-page/document-page";
+import { plural } from "@/components/document-page/document-parts";
 import { KpiStrip } from "@/components/kpi-strip";
 import {
   RecordDetail,
@@ -33,10 +35,6 @@ import { BILL_STATUS } from "@/lib/payment-status";
 import { getCurrentQueryData } from "@/lib/query-client";
 import { workspaceIdentity } from "@/lib/record-workspace";
 import type { WorkspacePage } from "@/lib/record-workspace-api";
-
-function plural(count: number, word: string): string {
-  return `${count} ${word}${count === 1 ? "" : "s"}`;
-}
 
 function BillStatusTag({ bill }: { bill: BillListItem }) {
   const status = BILL_STATUS[bill.status];
@@ -139,7 +137,6 @@ function BillsContent() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const { confirm, confirmation } = useActionConfirmation();
-  const [busy, setBusy] = useState(false);
   const [payingId, setPayingId] = useState<string | null>(null);
   const client = useQueryClient();
   const summaryQuery = useQuery({ queryKey: ["bill-summary"], queryFn: getBillSummary, enabled: Boolean(user) });
@@ -155,6 +152,7 @@ function BillsContent() {
   const loadFailure = summaryQuery.error ?? suppliersQuery.error;
   const summary: BillSummary | null | undefined = summaryQuery.data ?? (loadFailure ? null : undefined);
   const { error, setError } = usePageError(loadFailure, "Failed to load bill totals.");
+  const { busy, run } = useDocumentAction(setError);
   const adapter = useMemo(() => billsAdapter(suppliers), [suppliers]);
 
   function changed(message: string) {
@@ -176,14 +174,10 @@ function BillsContent() {
     if (!current) {
       throw new Error("The bill is no longer current. Wait for it to reload and review it before approving.");
     }
-    setBusy(true);
-    setError(null);
-    try {
+    await run(null, async () => {
       await billAction(bill.id, "approve");
       changed(`${bill.bill_number} approved and posted. It's ready to pay.`);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (

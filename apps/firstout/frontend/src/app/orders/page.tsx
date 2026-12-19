@@ -122,6 +122,12 @@ const OrdersTable = createWorkspaceTable<SalesOrderListItem, OrdersContext>({
   ],
 });
 
+/** What staff do next with a storefront order collected in the shop. */
+const COLLECTION_STEPS = [
+  { from: "confirmed", to: "ready_for_collection", label: "Ready for collection" },
+  { from: "ready_for_collection", to: "collected", label: "Collected" },
+] as const;
+
 function selectedLineRefund(status: StorefrontRefundStatus, quantities: Record<string, string>): {
   valid: boolean;
   lines: { external_line_id: string; quantity: number }[];
@@ -199,6 +205,19 @@ export default function OrdersPage() {
       })
       .catch((err) => setError(err instanceof ApiError ? err.message : "Pick failed"));
 
+  const actOnHandoff = (
+    handoff: StorefrontHandoff,
+    setActing: (id: string | null) => void,
+    action: (id: string) => Promise<unknown>,
+    failure: string,
+  ) => {
+    setActing(handoff.id);
+    void action(handoff.id)
+      .then(loadOrders)
+      .catch((err) => setError(err instanceof ApiError ? err.message : failure))
+      .finally(() => setActing(null));
+  };
+
   const openRefund = (handoff: StorefrontHandoff) => {
     const sequence = ++refundViewSequence.current;
     activeRefundHandoffId.current = handoff.id;
@@ -231,27 +250,31 @@ export default function OrdersPage() {
     setError(null);
   };
 
+  const refundAmountMinor = zarToMinorUnits(refundAmount);
+  const availableRefundMinor = refundStatus?.available_refund_minor ?? 0;
+  const refundLimitMinor = refundStatus?.invoice_id
+    ? refundStatus.invoice_refund_available_minor
+    : availableRefundMinor;
+  const selectedRefund = refundStatus ? selectedLineRefund(refundStatus, refundLineQuantities) : null;
+  const selectedAmountMinor = refundMethod === "amount" ? refundAmountMinor : selectedRefund?.amountMinor ?? null;
+  const refundFormValid = Boolean(refundStatus) && selectedAmountMinor !== null && selectedAmountMinor > 0 &&
+    selectedAmountMinor <= refundLimitMinor &&
+    (!refundStatus?.invoice_id || (refundStatus.invoice_refund_eligible && refundMethod === "amount" && !refundCancelOrder)) &&
+    (!refundCancelOrder || selectedAmountMinor === availableRefundMinor) &&
+    (refundMethod !== "lines" || selectedRefund?.valid === true);
+
   const submitRefund = async () => {
-    if (!handoffsCurrent || !refundHandoff || !refundStatus) return;
+    if (!handoffsCurrent || !refundHandoff || !selectedRefund || selectedAmountMinor === null || !refundFormValid) return;
     const handoffId = refundHandoff.id;
     const sequence = refundViewSequence.current;
     const isCurrentView = () => refundViewSequence.current === sequence && activeRefundHandoffId.current === handoffId;
-    const lineRefund = selectedLineRefund(refundStatus, refundLineQuantities);
-    const amountMinor = refundMethod === "amount" ? zarToMinorUnits(refundAmount) : lineRefund.amountMinor;
-    const refundLimit = refundStatus.invoice_id
-      ? refundStatus.invoice_refund_available_minor
-      : refundStatus.available_refund_minor;
-    if (amountMinor === null || amountMinor <= 0 || amountMinor > refundLimit ||
-      (refundStatus.invoice_id && (!refundStatus.invoice_refund_eligible || refundMethod !== "amount" || refundCancelOrder)) ||
-      (refundCancelOrder && amountMinor !== refundStatus.available_refund_minor) ||
-      (refundMethod === "lines" && !lineRefund.valid)) return;
     setRefundSaving(true);
     setError(null);
     try {
       const request = {
         idempotency_key: refundIdempotencyKey,
         cancel_order: refundCancelOrder,
-        ...(refundMethod === "amount" ? { amount_minor: amountMinor } : { selected_lines: lineRefund.lines }),
+        ...(refundMethod === "amount" ? { amount_minor: selectedAmountMinor } : { selected_lines: selectedRefund.lines }),
       };
       let result: StorefrontRefund;
       try {
@@ -291,19 +314,6 @@ export default function OrdersPage() {
       setRefundSaving(false);
     }
   };
-
-  const refundAmountMinor = zarToMinorUnits(refundAmount);
-  const availableRefundMinor = refundStatus?.available_refund_minor ?? 0;
-  const refundLimitMinor = refundStatus?.invoice_id
-    ? refundStatus.invoice_refund_available_minor
-    : availableRefundMinor;
-  const selectedRefund = refundStatus ? selectedLineRefund(refundStatus, refundLineQuantities) : null;
-  const selectedAmountMinor = refundMethod === "amount" ? refundAmountMinor : selectedRefund?.amountMinor ?? null;
-  const refundFormValid = Boolean(refundStatus) && selectedAmountMinor !== null && selectedAmountMinor > 0 &&
-    selectedAmountMinor <= refundLimitMinor &&
-    (!refundStatus?.invoice_id || (refundStatus.invoice_refund_eligible && refundMethod === "amount" && !refundCancelOrder)) &&
-    (!refundCancelOrder || selectedAmountMinor === availableRefundMinor) &&
-    (refundMethod !== "lines" || selectedRefund?.valid === true);
 
   return (
     <Stack gap={5}>
@@ -347,61 +357,30 @@ export default function OrdersPage() {
                     size="sm"
                     kind="secondary"
                     disabled={!handoffsCurrent || retryingHandoffId === handoff.id}
-                    onClick={() => {
-                      setRetryingHandoffId(handoff.id);
-                      void retryStorefrontHandoff(handoff.id)
-                        .then(async () => {
-                          await loadOrders();
-                        })
-                        .catch((err) =>
-                          setError(err instanceof ApiError ? err.message : "Storefront retry failed"),
-                        )
-                        .finally(() => setRetryingHandoffId(null));
-                    }}
+                    onClick={() => actOnHandoff(
+                      handoff, setRetryingHandoffId, retryStorefrontHandoff, "Storefront retry failed",
+                    )}
                   >
                     Retry
                   </Button>
                 ) : null}
-                {canCollect && handoff.status === "imported" && handoff.fulfillment_type === "collection" && handoff.fulfillment_status === "confirmed" ? (
+                {canCollect && handoff.status === "imported" && handoff.fulfillment_type === "collection" &&
+                  COLLECTION_STEPS.filter((step) => step.from === handoff.fulfillment_status).map((step) => (
                   <Button
+                    key={step.to}
                     size="sm"
                     kind="secondary"
                     disabled={!handoffsCurrent || collectingHandoffId === handoff.id}
-                    onClick={() => {
-                      setCollectingHandoffId(handoff.id);
-                      void updateStorefrontCollectionStatus(handoff.id, "ready_for_collection")
-                        .then(async () => {
-                          await loadOrders();
-                        })
-                        .catch((err) =>
-                          setError(err instanceof ApiError ? err.message : "Collection status could not be updated"),
-                        )
-                        .finally(() => setCollectingHandoffId(null));
-                    }}
+                    onClick={() => actOnHandoff(
+                      handoff,
+                      setCollectingHandoffId,
+                      (id) => updateStorefrontCollectionStatus(id, step.to),
+                      "Collection status could not be updated",
+                    )}
                   >
-                    Ready for collection
+                    {step.label}
                   </Button>
-                ) : null}
-                {canCollect && handoff.status === "imported" && handoff.fulfillment_type === "collection" && handoff.fulfillment_status === "ready_for_collection" ? (
-                  <Button
-                    size="sm"
-                    kind="secondary"
-                    disabled={!handoffsCurrent || collectingHandoffId === handoff.id}
-                    onClick={() => {
-                      setCollectingHandoffId(handoff.id);
-                      void updateStorefrontCollectionStatus(handoff.id, "collected")
-                        .then(async () => {
-                          await loadOrders();
-                        })
-                        .catch((err) =>
-                          setError(err instanceof ApiError ? err.message : "Collection status could not be updated"),
-                        )
-                        .finally(() => setCollectingHandoffId(null));
-                    }}
-                  >
-                    Collected
-                  </Button>
-                ) : null}
+                ))}
                 {canRefund && handoff.status === "imported" ? (
                   <Button size="sm" kind="secondary" disabled={!handoffsCurrent} onClick={() => openRefund(handoff)}>
                     Refund

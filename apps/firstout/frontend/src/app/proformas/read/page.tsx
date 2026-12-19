@@ -7,8 +7,6 @@ import {
   ComboBox,
   FileUploaderDropContainer,
   FileUploaderItem,
-  InlineNotification,
-  Modal,
   Select,
   SelectItem,
   Stack,
@@ -32,9 +30,9 @@ import {
   type SkuLabel,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { CategoryPicker } from "@/components/catalogue-lists/category-picker";
-import { useCategories, useMaterials } from "@/components/catalogue-lists/hooks";
-import { MaterialPicker } from "@/components/catalogue-lists/material-picker";
+import { useDocumentAction } from "@/components/document-page/document-page";
+import { DocumentNotice, textFields } from "@/components/document-page/document-parts";
+import { emptyLineSku, LineSkuModal, lineSkuPayload, type LineSkuDraft } from "@/components/document-page/line-sku-modal";
 import { cardSaveFailure } from "@/lib/catalogue-editor";
 import { queryKeys, referenceQueries } from "@/lib/queries";
 
@@ -52,30 +50,20 @@ type DraftLine = {
 
 const NO_SKUS: SkuLabel[] = [];
 
-type SkuDraft = {
-  our_ref: string;
-  our_barcode: string;
-  name: string;
-  design: string;
-  category_id: string;
-  subcategory_id: string;
-  colour_name: string;
-  main_material_id: string;
-  supplier_ref: string;
-  latest_price: string;
-};
+type SkuDraft = LineSkuDraft & { supplier_ref: string; latest_price: string };
 
-const emptySku: SkuDraft = {
-  our_ref: "",
-  our_barcode: "",
-  name: "",
-  design: "",
-  category_id: "",
-  subcategory_id: "",
-  colour_name: "",
-  main_material_id: "",
-  supplier_ref: "",
-  latest_price: "",
+const emptySku: SkuDraft = { ...emptyLineSku, supplier_ref: "", latest_price: "" };
+
+/** The document's own details, as read and then corrected by hand. */
+const emptyDetails = {
+  number: "",
+  date: "",
+  currency: "ZAR",
+  payment_terms: "",
+  deposit: "",
+  supplier_name: "",
+  supplier_vat: "",
+  supplier_address: "",
 };
 
 function linesFromReview(review: ProformaReview): DraftLine[] {
@@ -98,22 +86,17 @@ export default function ReadProformaPage() {
   const canMutate = canMutateCatalogue(user);
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [reading, setReading] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { busy: reading, run: runRead } = useDocumentAction(setError);
+  const { busy: saving, run: runConfirm } = useDocumentAction(setError);
+  const { busy: skuSaving, run: runSku } = useDocumentAction(setError);
   const [review, setReview] = useState<ProformaReview | null>(null);
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [charges, setCharges] = useState<IntakeCharge[]>([]);
-  const [documentNumber, setDocumentNumber] = useState("");
-  const [documentDate, setDocumentDate] = useState("");
-  const [currency, setCurrency] = useState("ZAR");
-  const [paymentTerms, setPaymentTerms] = useState("");
-  const [deposit, setDeposit] = useState("");
+  const [details, setDetails] = useState(emptyDetails);
+  const detail = textFields(details, (patch) => setDetails((current) => ({ ...current, ...patch })));
   const [createNewSupplier, setCreateNewSupplier] = useState(false);
   const [supplierId, setSupplierId] = useState("");
-  const [supplierName, setSupplierName] = useState("");
-  const [supplierVat, setSupplierVat] = useState("");
-  const [supplierAddress, setSupplierAddress] = useState("");
   const [hint, setHint] = useState("");
   const client = useQueryClient();
   // A failed load leaves the pickers empty, as before.
@@ -122,12 +105,11 @@ export default function ReadProformaPage() {
   const [skuOpen, setSkuOpen] = useState(false);
   const [skuLine, setSkuLine] = useState<number | null>(null);
   const [skuDraft, setSkuDraft] = useState<SkuDraft>(emptySku);
+  const patchSku = (patch: Partial<SkuDraft>) => setSkuDraft((draft) => ({ ...draft, ...patch }));
+  const skuText = textFields(skuDraft, patchSku);
   const [skuErrors, setSkuErrors] = useState<Record<string, string>>({});
-  const categories = useCategories("all", skuOpen);
-  const materials = useMaterials("all", skuOpen);
-  const [skuSaving, setSkuSaving] = useState(false);
   const [submitForApproval, setSubmitForApproval] = useState(false);
-  const documentCurrency = currency.trim().toUpperCase();
+  const documentCurrency = details.currency.trim().toUpperCase();
   const selectedSupplier = suppliers.find((supplier) => supplier.id === supplierId);
   const supplierCurrency = selectedSupplier
     ? selectedSupplier.default_currency.trim().toUpperCase() || "USD"
@@ -138,9 +120,9 @@ export default function ReadProformaPage() {
   const canConfirm =
     review != null &&
     documentCurrency.length === 3 &&
-    documentNumber.trim() &&
-    documentDate &&
-    (createNewSupplier ? supplierName.trim() : selectedSupplier && !currencyMismatch) &&
+    details.number.trim() &&
+    details.date &&
+    (createNewSupplier ? details.supplier_name.trim() : selectedSupplier && !currencyMismatch) &&
     lines.some((line) => !line.skip);
 
   useEffect(() => {
@@ -174,47 +156,45 @@ export default function ReadProformaPage() {
     if (!file) {
       return;
     }
-    setReading(true);
-    setError(null);
-    try {
+    await runRead("Could not read that document.", async () => {
       const result = await extractProforma(file);
       setReview(result);
       setLines(linesFromReview(result));
       setCharges(result.charges);
-      setDocumentNumber(result.document_number);
-      setDocumentDate(result.document_date ?? "");
-      setCurrency(result.currency || "ZAR");
-      setPaymentTerms(result.payment_terms ?? "");
-      setDeposit(result.deposit ?? "");
-      setSupplierName(result.supplier.name);
-      setSupplierVat(result.supplier.vat_number ?? "");
-      setSupplierAddress(result.supplier.address ?? "");
+      setDetails({
+        number: result.document_number,
+        date: result.document_date ?? "",
+        currency: result.currency || "ZAR",
+        payment_terms: result.payment_terms ?? "",
+        deposit: result.deposit ?? "",
+        supplier_name: result.supplier.name,
+        supplier_vat: result.supplier.vat_number ?? "",
+        supplier_address: result.supplier.address ?? "",
+      });
       setSupplierId(result.supplier.supplier_id ?? "");
       setCreateNewSupplier(result.supplier.supplier_id == null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not read that document.");
-    } finally {
-      setReading(false);
-    }
+    });
   }
 
   function patchLine(index: number, patch: Partial<DraftLine>) {
     setLines((current) => current.map((line, i) => (i === index ? { ...line, ...patch } : line)));
   }
 
+  const newSupplier = () => ({
+    name: details.supplier_name.trim(),
+    default_currency: documentCurrency,
+    vat_number: details.supplier_vat.trim() || null,
+    address: details.supplier_address.trim() || null,
+  });
+
   async function saveNewSupplier() {
-    if (!supplierName.trim()) {
+    if (!details.supplier_name.trim()) {
       setError("Type the supplier name before saving them.");
       return;
     }
     setError(null);
     try {
-      const created = await createSupplier({
-        name: supplierName.trim(),
-        default_currency: documentCurrency,
-        vat_number: supplierVat.trim() || null,
-        address: supplierAddress.trim() || null,
-      });
+      const created = await createSupplier(newSupplier());
       const { id, name, default_currency, is_archived } = created;
       client.setQueryData(referenceQueries.suppliers.queryKey, (current = []) => [...current, { id, name, default_currency, is_archived }]);
       void client.invalidateQueries({ queryKey: ["suppliers"] });
@@ -228,69 +208,52 @@ export default function ReadProformaPage() {
   async function openSku(index: number) {
     const line = lines[index];
     setSkuLine(index);
-    setError(null);
     setSkuOpen(true);
-    setSkuSaving(true);
-    try {
+    await runSku("Could not suggest a SKU.", async () => {
       const suggestion = await suggestIntakeSku({
         description: line.description,
         supplier_code: line.supplier_code || null,
         unit_price: line.unit_price || null,
-        currency,
+        currency: details.currency,
         hint: hint.trim() || null,
         supplier_id: supplierId || null,
       });
       setSkuDraft({
+        ...emptySku,
         our_ref: suggestion.our_ref,
         our_barcode: suggestion.our_barcode,
         name: suggestion.name,
         design: suggestion.design,
         // The hint is matched to a managed category, never created; colour and material are chosen here.
         category_id: suggestion.category_id ?? "",
-        subcategory_id: "",
-        colour_name: "",
-        main_material_id: "",
         supplier_ref: suggestion.supplier_ref ?? line.supplier_code,
         latest_price: suggestion.cost_price ?? line.unit_price,
       });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not suggest a SKU.");
-      setSkuDraft({
+    }, {
+      onError: () => setSkuDraft({
         ...emptySku,
         name: line.description,
         design: line.description,
         supplier_ref: line.supplier_code,
         latest_price: line.unit_price,
-      });
-    } finally {
-      setSkuSaving(false);
-    }
+      }),
+    });
   }
 
   async function saveSku() {
     if (skuLine == null) {
       return;
     }
-    const resolvedSupplier = supplierId;
-    if (!resolvedSupplier) {
+    if (!supplierId) {
       setError("Save the supplier first, then create the SKU.");
       return;
     }
-    setSkuSaving(true);
-    setError(null);
     setSkuErrors({});
-    try {
+    await runSku("Could not create that SKU.", async () => {
       const created = await createIntakeSku({
-        our_ref: skuDraft.our_ref.trim(),
-        our_barcode: skuDraft.our_barcode.trim(),
-        name: skuDraft.name.trim(),
-        design: skuDraft.design.trim(),
-        category_id: skuDraft.category_id || null,
-        subcategory_id: skuDraft.subcategory_id || null,
-        colour_name: skuDraft.colour_name.trim() || null,
-        main_material_id: skuDraft.main_material_id || null,
+        ...lineSkuPayload(skuDraft),
         supplier_ref: skuDraft.supplier_ref.trim() || null,
-        supplier_id: resolvedSupplier,
+        supplier_id: supplierId,
         supplier_sku: skuDraft.supplier_ref.trim() || null,
         latest_price: skuDraft.latest_price.trim() || null,
       });
@@ -301,37 +264,28 @@ export default function ReadProformaPage() {
       });
       void client.invalidateQueries({ queryKey: queryKeys.skus });
       setSkuOpen(false);
-    } catch (err) {
-      const failure = cardSaveFailure(err);
-      setSkuErrors(failure.fields);
-      setError(err instanceof ApiError ? failure.message : "Could not create that SKU.");
-    } finally {
-      setSkuSaving(false);
-    }
+    }, {
+      onError: (err) => {
+        const failure = cardSaveFailure(err);
+        setSkuErrors(failure.fields);
+        setError(err instanceof ApiError ? failure.message : "Could not create that SKU.");
+      },
+    });
   }
 
   async function confirm() {
     if (!file || !review || !canConfirm) {
       return;
     }
-    setSaving(true);
-    setError(null);
-    try {
+    await runConfirm("Could not save the purchase order.", async () => {
       const result = await confirmProforma(file, {
         supplier_id: createNewSupplier ? null : supplierId,
-        create_supplier: createNewSupplier
-          ? {
-              name: supplierName.trim(),
-              vat_number: supplierVat.trim() || null,
-              address: supplierAddress.trim() || null,
-              default_currency: documentCurrency,
-            }
-          : null,
-        document_number: documentNumber.trim(),
-        document_date: documentDate,
+        create_supplier: createNewSupplier ? newSupplier() : null,
+        document_number: details.number.trim(),
+        document_date: details.date,
         currency: documentCurrency,
-        payment_terms: paymentTerms.trim() || null,
-        deposit: deposit.trim() || null,
+        payment_terms: details.payment_terms.trim() || null,
+        deposit: details.deposit.trim() || null,
         vat_total: review.vat_total,
         total: review.total,
         charges: charges
@@ -348,20 +302,15 @@ export default function ReadProformaPage() {
         submit_for_approval: submitForApproval,
       });
       router.push(`/purchase-orders/${result.purchase_order.id}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save the purchase order.");
-      setSaving(false);
-    }
+    }, { leaves: true });
   }
 
   if (!canMutate) {
     return (
-      <InlineNotification
+      <DocumentNotice
         kind="warning"
         title="Buyers and owners"
         subtitle="Reading a proforma into a purchase order needs the same access as raising a purchase order."
-        hideCloseButton
-        lowContrast
       />
     );
   }
@@ -433,13 +382,11 @@ export default function ReadProformaPage() {
               Read with {review.usage.model}. {review.usage.total_tokens} tokens. Nothing is filed yet.
             </p>
             {review.flags.map((flag) => (
-              <InlineNotification
+              <DocumentNotice
                 key={flag.code}
                 kind={flag.code === "duplicate_proforma" ? "error" : "warning"}
                 title="Check this"
                 subtitle={flag.message}
-                hideCloseButton
-                lowContrast
               />
             ))}
 
@@ -458,20 +405,17 @@ export default function ReadProformaPage() {
                 <TextInput
                   id="new-supplier-name"
                   labelText="Supplier name"
-                  value={supplierName}
-                  onChange={(event) => setSupplierName(event.target.value)}
+                  {...detail("supplier_name")}
                 />
                 <TextInput
                   id="new-supplier-vat"
                   labelText="VAT number"
-                  value={supplierVat}
-                  onChange={(event) => setSupplierVat(event.target.value)}
+                  {...detail("supplier_vat")}
                 />
                 <TextInput
                   id="new-supplier-address"
                   labelText="Address"
-                  value={supplierAddress}
-                  onChange={(event) => setSupplierAddress(event.target.value)}
+                  {...detail("supplier_address")}
                 />
               </Stack>
             ) : (
@@ -500,44 +444,38 @@ export default function ReadProformaPage() {
             <TextInput
               id="proforma-number"
               labelText="Proforma number"
-              value={documentNumber}
-              onChange={(event) => setDocumentNumber(event.target.value)}
+              {...detail("number")}
             />
             <TextInput
               id="proforma-date"
               labelText="Date"
               type="date"
-              value={documentDate}
-              onChange={(event) => setDocumentDate(event.target.value)}
+              {...detail("date")}
             />
             <TextInput
               id="proforma-currency"
               labelText="Currency"
-              value={currency}
-              onChange={(event) => setCurrency(event.target.value.toUpperCase())}
+              value={details.currency}
+              onChange={(event) => setDetails((current) => ({ ...current, currency: event.target.value.toUpperCase() }))}
               invalid={documentCurrency.length !== 3}
               invalidText="Enter the three-letter currency code from the proforma."
             />
             {currencyMismatch && documentCurrency.length === 3 ? (
-              <InlineNotification
+              <DocumentNotice
                 kind="error"
                 title={`Proforma currency ${documentCurrency} does not match supplier currency ${supplierCurrency}.`}
                 subtitle="Check the proforma currency or choose a supplier that uses it."
-                hideCloseButton
-                lowContrast
               />
             ) : null}
             <TextInput
               id="payment-terms"
               labelText="Payment terms"
-              value={paymentTerms}
-              onChange={(event) => setPaymentTerms(event.target.value)}
+              {...detail("payment_terms")}
             />
             <TextInput
               id="deposit"
               labelText="Deposit"
-              value={deposit}
-              onChange={(event) => setDeposit(event.target.value)}
+              {...detail("deposit")}
             />
 
             <TextArea
@@ -548,7 +486,9 @@ export default function ReadProformaPage() {
               onChange={(event) => setHint(event.target.value)}
             />
 
-            {lines.map((line, index) => (
+            {lines.map((line, index) => {
+              const field = textFields<DraftLine>(line, (patch) => patchLine(index, patch));
+              return (
               <div key={`${line.supplier_code}-${index}`} style={{ borderTop: "1px solid #e0e0e0", paddingTop: "1rem" }}>
                 <Stack gap={3}>
                   <strong>
@@ -557,38 +497,32 @@ export default function ReadProformaPage() {
                   </strong>
                   <p className="cds--type-helper-text-01">{line.match_reason}</p>
                   {line.flags.map((message) => (
-                    <InlineNotification
+                    <DocumentNotice
                       key={message}
                       kind="warning"
                       title="Line"
                       subtitle={message}
-                      hideCloseButton
-                      lowContrast
                     />
                   ))}
                   <TextInput
                     id={`desc-${index}`}
                     labelText="Description"
-                    value={line.description}
-                    onChange={(event) => patchLine(index, { description: event.target.value })}
+                    {...field("description")}
                   />
                   <TextInput
                     id={`code-${index}`}
                     labelText="Supplier code"
-                    value={line.supplier_code}
-                    onChange={(event) => patchLine(index, { supplier_code: event.target.value })}
+                    {...field("supplier_code")}
                   />
                   <TextInput
                     id={`qty-${index}`}
                     labelText="Quantity"
-                    value={line.qty}
-                    onChange={(event) => patchLine(index, { qty: event.target.value })}
+                    {...field("qty")}
                   />
                   <TextInput
                     id={`price-${index}`}
                     labelText="Unit price after discount"
-                    value={line.unit_price}
-                    onChange={(event) => patchLine(index, { unit_price: event.target.value })}
+                    {...field("unit_price")}
                   />
                   <ComboBox
                     id={`sku-${index}`}
@@ -621,7 +555,8 @@ export default function ReadProformaPage() {
                   </div>
                 </Stack>
               </div>
-            ))}
+              );
+            })}
 
             {charges.map((charge, index) => (
               <TextInput
@@ -659,42 +594,22 @@ export default function ReadProformaPage() {
         ) : null}
       </div>
 
-      <Modal
+      <LineSkuModal
         open={skuOpen}
-        modalHeading="Create a SKU"
-        primaryButtonText={skuSaving ? "Saving…" : "Create SKU"}
-        secondaryButtonText="Cancel"
-        primaryButtonDisabled={skuSaving || !supplierId}
-        onRequestSubmit={() => void saveSku()}
-        onRequestClose={() => setSkuOpen(false)}
+        idPrefix="sku"
+        busy={skuSaving}
+        disabled={!supplierId}
+        draft={skuDraft}
+        patch={patchSku}
+        errors={skuErrors}
+        colourLabel="Colour name"
+        colourHelp="What customers read, such as Oat."
+        onClose={() => setSkuOpen(false)}
+        onSubmit={() => void saveSku()}
       >
-        <Stack gap={4}>
-          <TextInput id="sku-ref" labelText="Our ref" value={skuDraft.our_ref} onChange={(event) => setSkuDraft({ ...skuDraft, our_ref: event.target.value })} />
-          <TextInput id="sku-barcode" labelText="Our barcode" value={skuDraft.our_barcode} onChange={(event) => setSkuDraft({ ...skuDraft, our_barcode: event.target.value })} />
-          <TextInput id="sku-name" labelText="Name" value={skuDraft.name} onChange={(event) => setSkuDraft({ ...skuDraft, name: event.target.value })} />
-          <TextInput id="sku-design" labelText="Design" value={skuDraft.design} onChange={(event) => setSkuDraft({ ...skuDraft, design: event.target.value })} />
-          <CategoryPicker
-            idPrefix="sku-intake"
-            categories={categories.data?.categories}
-            value={{ categoryId: skuDraft.category_id, subcategoryId: skuDraft.subcategory_id }}
-            onChange={(next) => setSkuDraft({ ...skuDraft, category_id: next.categoryId, subcategory_id: next.subcategoryId })}
-            invalidText={{ category: skuErrors.category_id, subcategory: skuErrors.subcategory_id }}
-          />
-          <TextInput id="sku-colour-name" labelText="Colour name" helperText="What customers read, such as Oat." maxLength={64}
-            value={skuDraft.colour_name} invalid={Boolean(skuErrors.colour_name)} invalidText={skuErrors.colour_name}
-            onChange={(event) => setSkuDraft({ ...skuDraft, colour_name: event.target.value })} />
-          <MaterialPicker
-            idPrefix="sku-intake"
-            materials={materials.data}
-            value={{ mainId: skuDraft.main_material_id, otherIds: [] }}
-            onChange={(next) => setSkuDraft({ ...skuDraft, main_material_id: next.mainId })}
-            invalidText={{ main: skuErrors.main_material_id }}
-            mainOnly
-          />
-          <TextInput id="sku-supplier-code" labelText="Supplier code" value={skuDraft.supplier_ref} onChange={(event) => setSkuDraft({ ...skuDraft, supplier_ref: event.target.value })} />
-          <TextInput id="sku-cost" labelText="Cost price on this document" value={skuDraft.latest_price} onChange={(event) => setSkuDraft({ ...skuDraft, latest_price: event.target.value })} />
-        </Stack>
-      </Modal>
+        <TextInput id="sku-supplier-code" labelText="Supplier code" {...skuText("supplier_ref")} />
+        <TextInput id="sku-cost" labelText="Cost price on this document" {...skuText("latest_price")} />
+      </LineSkuModal>
     </Stack>
   );
 }

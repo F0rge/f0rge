@@ -8,6 +8,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { ArchiveInvoiceModal } from "@/components/archive-invoice-modal";
+import { useDocumentAction } from "@/components/document-page/document-page";
+import { plural } from "@/components/document-page/document-parts";
 import { KpiStrip } from "@/components/kpi-strip";
 import {
   RecordDetail,
@@ -47,10 +49,6 @@ const STATUS_FILTER = [
   { value: "overdue", label: "Overdue" },
   { value: "credited", label: "Credited" },
 ] as const;
-
-function plural(count: number, word: string): string {
-  return `${count} ${word}${count === 1 ? "" : "s"}`;
-}
 
 function StatusTag({ invoice }: { invoice: InvoiceListItem }) {
   const status = invoiceStatusTag(invoice);
@@ -159,23 +157,17 @@ function InvoicesContent() {
   const [refreshKey, setRefreshKey] = useState(0);
   const { error, setError } = usePageError(summaryQuery.error, "Failed to load invoice totals.");
   const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const action = useDocumentAction(setError);
+  const { busy } = action;
   const [archiving, setArchiving] = useState<InvoiceListItem | null>(null);
   const adapter = useMemo(() => invoicesAdapter(colleaguesData ?? []), [colleaguesData]);
 
-  async function run(label: string, action: () => Promise<string>) {
-    setBusy(true);
-    setError(null);
-    try {
-      setNotice(await action());
+  const run = (label: string, change: () => Promise<string>) =>
+    action.run(`Failed to ${label}.`, async () => {
+      setNotice(await change());
       setRefreshKey((value) => value + 1);
       void client.invalidateQueries({ queryKey: ["invoices", "summary"] });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : `Failed to ${label}.`);
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
 
   return (
     <Stack gap={6}>
