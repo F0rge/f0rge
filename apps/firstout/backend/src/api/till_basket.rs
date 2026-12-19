@@ -76,29 +76,36 @@ impl FromInput for LinkedPicks {
             return None;
         };
         let mut linked = BTreeMap::new();
+        let mut refused = false;
         for (sku, pick) in object {
             let sku_id = reader.within(sku.as_str(), |reader| {
                 reader.within("[key]", |reader| Uuid::read(&json!(sku), reader, &Ok))
             });
             let pick_id = reader.within(sku.as_str(), |reader| Uuid::read(pick, reader, &Ok));
-            if let (Some(sku), Some(pick)) = (sku_id, pick_id) {
-                linked.insert(sku, pick);
+            match (sku_id, pick_id) {
+                (Some(sku), Some(pick)) => {
+                    linked.insert(sku, pick);
+                }
+                _ => refused = true,
             }
         }
-        if object.len() > 100 && reader.is_clean() {
+        if refused {
+            return None;
+        }
+        let length = linked.len();
+        if length > 100 {
             reader.refuse(
                 value,
                 Fault::new(
                     "too_long",
                     format!(
-                        "Dictionary should have at most 100 items after validation, not {}",
-                        object.len()
+                        "Dictionary should have at most 100 items after validation, not {length}"
                     ),
-                ),
+                )
+                .with(json!({
+                    "field_type": "Dictionary", "max_length": 100, "actual_length": length,
+                })),
             );
-            return None;
-        }
-        if !reader.is_clean() {
             return None;
         }
         rule(Self(linked))

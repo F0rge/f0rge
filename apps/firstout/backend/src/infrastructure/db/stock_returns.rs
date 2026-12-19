@@ -1,5 +1,7 @@
 //! Tenant-scoped stock returns and the original invoice values shown beside them.
 
+use std::collections::HashMap;
+
 use diesel::{PgConnection, pg::Pg, prelude::*};
 use uuid::Uuid;
 
@@ -143,38 +145,38 @@ pub fn invoice_id(conn: &mut PgConnection, team: Uuid, id: Uuid) -> QueryResult<
         .optional()
 }
 
+/// In the order they were entered. Read apart from the invoice, as Python does: a join on an
+/// analysed database answers in the invoice's order.
 pub fn lines(
     conn: &mut PgConnection,
     team: Uuid,
     id: Uuid,
 ) -> QueryResult<Vec<StockReturnLineResponse>> {
     let rows = r::table
-        .inner_join(i::table.on(i::id.eq(r::invoice_line_id)))
         .filter(r::team_id.eq(team))
         .filter(r::return_id.eq(id))
-        .select((
-            r::id,
-            r::invoice_line_id,
-            r::sku_id,
-            i::description,
-            r::qty,
-            i::unit_ex_vat,
-        ))
-        .load::<(Uuid, Uuid, Option<Uuid>, String, i32, rust_decimal::Decimal)>(conn)?;
+        .select((r::id, r::invoice_line_id, r::sku_id, r::qty))
+        .load::<(Uuid, Uuid, Option<Uuid>, i32)>(conn)?;
+    let sold: HashMap<_, _> = i::table
+        .filter(i::team_id.eq(team))
+        .filter(i::id.eq_any(rows.iter().map(|row| row.1)))
+        .select((i::id, (i::description, i::unit_ex_vat)))
+        .load::<(Uuid, (String, rust_decimal::Decimal))>(conn)?
+        .into_iter()
+        .collect();
     Ok(rows
         .into_iter()
-        .map(
-            |(id, invoice_line_id, sku_id, description, qty, unit_ex_vat)| {
-                StockReturnLineResponse {
-                    id,
-                    invoice_line_id,
-                    sku_id,
-                    description,
-                    qty,
-                    unit_ex_vat,
-                }
-            },
-        )
+        .map(|(id, invoice_line_id, sku_id, qty)| {
+            let (description, unit_ex_vat) = sold[&invoice_line_id].clone();
+            StockReturnLineResponse {
+                id,
+                invoice_line_id,
+                sku_id,
+                description,
+                qty,
+                unit_ex_vat,
+            }
+        })
         .collect())
 }
 

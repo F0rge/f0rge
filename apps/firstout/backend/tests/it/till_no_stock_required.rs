@@ -7,7 +7,7 @@ use crate::support::{
     Client, TestApp,
     factories::{
         accounts::balance,
-        skus::{id, opening_sku, sku, sku_path},
+        skus::{id, opening_sku, sku, sku_path, stocked_kit},
         stock::on_hand,
         till::SALES,
         till_baskets::return_of,
@@ -163,4 +163,44 @@ async fn test_non_stock_service_cannot_be_made_a_kit() {
     let back = json!({"till_no_stock_required": true});
     let refused = owner.patch(&sku_path(&parent), back).await;
     assert_eq!(refused.status(), 409);
+}
+
+/// Python remembers the opted-in SKUs, not the lines: a line finished from a pick is marked
+/// too when the same SKU is also sold without one.
+#[actix_web::test]
+async fn test_no_stock_mark_covers_every_line_of_the_sku() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let showroom = app.location_id(&owner, "Bedfordview").await;
+    let warehouse = app.location_id(&owner, "Kramerville").await;
+    let kit = stocked_kit(&owner, "NO-STOCK-MARK", (&warehouse, 1), (&warehouse, 4)).await;
+    let body = json!({"sku_id": kit.parent, "qty": 1});
+    let pick = owner.post("/api/v1/picks", body).await.expect(201);
+    let confirm = format!("/api/v1/picks/{}/confirm", id(&pick));
+    owner.post(&confirm, json!({})).await.expect(200);
+    // The recipe goes and the SKU becomes a service while its pick is still open.
+    app.sql(
+        "DELETE FROM sku_bom_lines WHERE parent_sku_id = $1::uuid",
+        &[&kit.parent],
+    );
+    app.sql(
+        "UPDATE skus SET till_no_stock_required = true WHERE id = $1::uuid",
+        &[&kit.parent],
+    );
+    let sale = json!({
+        "location_id": showroom,
+        "lines": [{"sku_id": kit.parent, "qty": 1}, {"sku_id": kit.parent, "qty": 2}],
+        "pick_ids": [pick["id"]],
+        "tender": "cash",
+    });
+    let sale = owner.post(SALES, sale).await.expect(201);
+    assert_eq!(sale["lines"][0]["till_no_stock_required"], true);
+    assert_eq!(sale["lines"][1]["till_no_stock_required"], true);
+    // So the kit's parts cannot come back into stock through this line.
+    let refused = owner
+        .post("/api/v1/returns", return_of(&sale, &showroom, "restock"))
+        .await;
+    refused.expect(400);
+    let message = "Non-stock till services cannot be restocked";
+    assert!(refused.detail().contains(message), "{}", refused.text());
 }

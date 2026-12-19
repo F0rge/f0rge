@@ -300,6 +300,41 @@ async fn test_return_is_refused_until_the_off_site_pick_is_confirmed() {
 }
 
 #[actix_web::test]
+async fn test_off_site_pick_lines_keep_the_basket_order() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let showroom = app.location_id(&owner, "Bedfordview").await;
+    let warehouse = app.location_id(&owner, "Kramerville").await;
+    let mut sku_ids = Vec::new();
+    for our_ref in ["ANY-ORDER-A", "ANY-ORDER-B", "ANY-ORDER-C"] {
+        let sku = opening_sku(&owner, our_ref, &warehouse, 2, "40.00", Some("100.00")).await;
+        sku_ids.push(id_of(&sku).to_owned());
+    }
+    // The reverse of the order their IDs sort in, so neither sorting can pass for the basket's.
+    sku_ids.sort_unstable_by(|a, b| b.cmp(a));
+    let lines: Vec<Value> = sku_ids.iter().map(|id| line(id, 1, "0")).collect();
+    let open = basket(&owner, &showroom).await;
+    let filled = fill_basket(&owner, &open, &lines, &[]).await;
+    let sale = owner
+        .post(
+            SALES,
+            json!({
+                "location_id": showroom, "lines": lines, "tender": "cash",
+                "basket_id": filled["id"], "basket_version": filled["version"],
+            }),
+        )
+        .await
+        .expect(201);
+
+    let pick = owner.get(&pick_path(&sale)).await.expect(200);
+    let picked: Vec<&str> = list(&pick["lines"])
+        .iter()
+        .map(|line| text(&line["sku_id"]))
+        .collect();
+    assert_eq!(picked, sku_ids);
+}
+
+#[actix_web::test]
 async fn test_first_use_settings_do_not_commit_a_sale_when_pick_insert_fails() {
     let shop = Shop::new("ANY-ATOMIC-SETTINGS", 4).await;
     shop.move_stock(&shop.showroom, 1).await;

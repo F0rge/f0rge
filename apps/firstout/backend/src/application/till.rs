@@ -1,6 +1,6 @@
 //! Checkout, including the invoice, payment, stock, reservations and post-commit delivery.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use rust_decimal::Decimal;
 use serde_json::json;
@@ -311,8 +311,7 @@ fn post_sale(
     let lines = skus
         .iter()
         .zip(&preview.lines)
-        .enumerate()
-        .map(|(index, (sku, line))| NewInvoiceLine {
+        .map(|(sku, line)| NewInvoiceLine {
             description: sku.name.clone(),
             qty: line.qty,
             unit_ex_vat: line.unit_ex_vat,
@@ -322,7 +321,7 @@ fn post_sale(
             vat_amount: line.vat_amount,
             sku_id: Some(sku.id),
             price_warning: line.price_warning.clone(),
-            till_no_stock_required: plan.services.contains(&index),
+            till_no_stock_required: plan.services.contains(&sku.id),
         })
         .collect();
     let (invoice, invoice_lines) = tax_invoice_issue::issue(
@@ -373,13 +372,12 @@ fn post_sale(
     let pick_id = if plan.remainders.is_empty() {
         None
     } else {
-        let remainders: Vec<_> = plan.remainders.into_iter().collect();
-        till_invoice_pick::reserve(tx, invoice.id, location.id, &remainders)?;
+        till_invoice_pick::reserve(tx, invoice.id, location.id, &plan.remainders)?;
         Some(picks::stage_till_invoice_pick(
             tx,
             invoice.id,
             customer.id,
-            remainders,
+            plan.remainders,
         )?)
     };
     if let Some(payment) = &payment {
@@ -459,8 +457,10 @@ fn post_payment(tx: &mut Tx<'_>, invoice: &TaxInvoice, tender: PaymentTender) ->
 
 struct StockPlan {
     lines: Vec<StockLine>,
-    services: HashSet<usize>,
-    remainders: BTreeMap<Uuid, i32>,
+    /// SKUs sold without stock. Every line of such a SKU is marked, one from a pick too.
+    services: HashSet<Uuid>,
+    /// Units per SKU to pick elsewhere, in the order of the sale's lines.
+    remainders: Vec<(Uuid, i32)>,
     linked_picks: Vec<Uuid>,
 }
 
@@ -508,7 +508,7 @@ fn plan_stock(
     let mut plan = StockPlan {
         lines: Vec::new(),
         services: HashSet::new(),
-        remainders: BTreeMap::new(),
+        remainders: Vec::new(),
         linked_picks,
     };
     let mut blocks = Vec::new();
@@ -529,7 +529,7 @@ fn plan_stock(
                 Err(block) => blocks.push(*block),
             }
         } else if sku.till_no_stock_required {
-            plan.services.insert(index);
+            plan.services.insert(sku.id);
         } else {
             let available = showroom_on_hand(tx, sku.id, location.id)?
                 - Decimal::from(claimed.get(&sku.id).copied().unwrap_or_default());
@@ -543,7 +543,11 @@ fn plan_stock(
                 }
                 here = i32::try_from(whole_available_quantity(available.max(Decimal::ZERO)))
                     .map_err(Error::internal)?;
-                *plan.remainders.entry(sku.id).or_default() += line.qty - here;
+                let rest = line.qty - here;
+                match plan.remainders.iter_mut().find(|(id, _)| *id == sku.id) {
+                    Some((_, qty)) => *qty += rest,
+                    None => plan.remainders.push((sku.id, rest)),
+                }
             }
             if here > 0 {
                 *claimed.entry(sku.id).or_default() += here;
