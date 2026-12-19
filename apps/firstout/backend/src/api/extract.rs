@@ -455,18 +455,17 @@ impl<T: 'static> Form<T> {
             {
                 return Err(form_payload_error(PayloadError::Overflow));
             }
-            let mut body = FormBody::new(payload, wire_limit);
             let uploads = if multipart {
                 let content_type = kind.parse::<mime::Mime>().map_err(|_| broken_body())?;
                 let boundary = content_type
                     .get_param(mime::BOUNDARY)
                     .filter(|value| !value.as_str().is_empty())
                     .ok_or_else(|| Error::validation("Missing boundary in multipart."))?;
-                read_multipart(&headers, boundary.as_str(), body, profile).await?
+                read_multipart(&headers, boundary.as_str(), payload, wire_limit, profile).await?
             } else if media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
-                read_urlencoded(body).await?
+                read_urlencoded(FormBody::new(payload, wire_limit)).await?
             } else {
-                body.discard().await?;
+                FormBody::new(payload, wire_limit).discard().await?;
                 Uploads::default()
             };
             Ok(Self {
@@ -620,9 +619,13 @@ fn decode_form_component(mut encoded: &[u8]) -> String {
 async fn read_multipart(
     headers: &HeaderMap,
     boundary: &str,
-    mut body: FormBody,
+    payload: Payload,
+    limit: usize,
     profile: FormProfile,
 ) -> Result<Uploads> {
+    // Limit the stream before the parser buffers headers, preamble, or part contents.
+    let mut body = FormBody::new(payload, limit);
+
     // Actix 0.7 does not recognize the closing delimiter as the first boundary.
     // Inspect only its possible prefix, replaying the original chunks for ordinary forms.
     let ending = format!("--{boundary}--\r\n");
@@ -909,24 +912,22 @@ mod tests {
         const REQUIRED_FILES: &'static [&'static str] = &["scan"];
     }
 
-    async fn form(parts: &str) -> Result<(Landing, Uploads)> {
+    async fn form<T: FormFields + Send + 'static>(parts: &str) -> Result<(T, Uploads)> {
         let body = parts.replace('|', "\r\n");
         let (request, mut payload) = TestRequest::post()
             .insert_header((CONTENT_TYPE, "multipart/form-data; boundary=b"))
             .set_payload(body)
             .to_http_parts();
-        validate(
-            Form::<Landing>::from_request(&request, &mut payload)
-                .await
-                .unwrap(),
-        )
+        validate(Form::<T>::from_request(&request, &mut payload).await?)
     }
 
     #[actix_web::test]
     async fn forms_read_fields_and_files_and_report_both() {
         let scan = "--b|Content-Disposition: form-data; name=\"scan\"; filename=\"a.pdf\"|Content-Type: application/pdf||%PDF|";
         let invoice = "--b|Content-Disposition: form-data; name=\"invoice\"||INV-1|";
-        let (fields, mut uploads) = form(&format!("{invoice}{scan}--b--|")).await.unwrap();
+        let (fields, mut uploads) = form::<Landing>(&format!("{invoice}{scan}--b--|"))
+            .await
+            .unwrap();
         assert_eq!((fields.invoice.as_str(), fields.copies), ("INV-1", 1));
         let file = uploads.take("scan").unwrap();
         assert_eq!(
@@ -938,7 +939,7 @@ mod tests {
         // FastAPI takes an empty field for an absent one, and text is not a file.
         let empty = "--b|Content-Disposition: form-data; name=\"invoice\"|||";
         let text = "--b|Content-Disposition: form-data; name=\"scan\"||str|";
-        let got = issues(form(&format!("{empty}{text}--b--|")).await);
+        let got = issues(form::<Landing>(&format!("{empty}{text}--b--|")).await);
         assert_eq!(
             (&got[0]["type"], &got[0]["loc"]),
             (&json!("missing"), &json!(["body", "invoice"]))
@@ -947,12 +948,13 @@ mod tests {
             got[1]["msg"],
             "Value error, Expected UploadFile, received: <class 'str'>"
         );
-        let got = issues(form(&format!("{invoice}--b--|")).await);
+        let got = issues(form::<Landing>(&format!("{invoice}--b--|")).await);
         assert_eq!(
             got,
             json!([{"type": "missing", "loc": ["body", "scan"], "msg": "Field required", "input": null}])
         );
     }
+
     crate::input! {
         #[derive(Debug)]
         struct MixedUploads {
@@ -1028,27 +1030,17 @@ mod tests {
             chunks.into()
         };
         assert!(
-            read_multipart(
-                request.headers(),
-                "b",
-                FormBody::new(payload(), 7),
-                FormProfile::Ordinary
-            )
-            .await
-            .unwrap()
-            .0
-            .is_empty()
+            read_multipart(request.headers(), "b", payload(), 7, FormProfile::Ordinary)
+                .await
+                .unwrap()
+                .0
+                .is_empty()
         );
         assert_eq!(
-            read_multipart(
-                request.headers(),
-                "b",
-                FormBody::new(payload(), 6),
-                FormProfile::Ordinary
-            )
-            .await
-            .unwrap_err()
-            .to_string(),
+            read_multipart(request.headers(), "b", payload(), 6, FormProfile::Ordinary)
+                .await
+                .unwrap_err()
+                .to_string(),
             "The request body is too large"
         );
     }
@@ -1072,10 +1064,8 @@ mod tests {
         let mut accepted = read_multipart(
             request.headers(),
             "b",
-            FormBody::new(
-                FormBody::new(payload(), form.len()),
-                FormProfile::Ordinary + epilogue.len(),
-            ),
+            payload(),
+            form.len() + epilogue.len(),
             FormProfile::Ordinary,
         )
         .await
@@ -1084,7 +1074,8 @@ mod tests {
         let refused = read_multipart(
             request.headers(),
             "b",
-            FormBody::new(payload(), form.len()),
+            payload(),
+            form.len(),
             FormProfile::Ordinary,
         )
         .await
@@ -1121,6 +1112,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(over.to_string(), "The request body is too large");
     }
+
     #[actix_web::test]
     async fn photo_profile_keeps_shared_selection_and_tight_limits() {
         let photo = |form: String| async move {
