@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{
     extract::{Json, Path, Query},
-    input::{Patch, max_length, min_length, pattern},
+    input::{Patch, matches_pattern, max_length, min_length},
     party_archive::{ArchiveQuery, PartyArchiveUpdate},
     reply::{Reply, created, ok},
     session::Staff,
@@ -59,7 +59,7 @@ input! {
     #[derive(Debug)]
     pub struct SupplierUpdate {
         pub name: Patch<String>, [min_length(1)];
-        pub default_currency: Patch<String>, [|value| pattern(value, "^[A-Za-z]{3}$", three_letters)];
+        pub default_currency: Patch<String>, [matches_pattern("^[A-Za-z]{3}$", three_letters)];
         pub vat_number: Patch<String>, [max_length(64)];
         pub address: Patch<String>;
     }

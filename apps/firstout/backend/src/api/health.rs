@@ -13,7 +13,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
     cfg.service(health).service(ready);
 }
 
-#[utoipa::path(tag = "health", responses((status = 200, body = std::collections::HashMap<String, String>)))]
+#[utoipa::path(tag = "health", responses((status = 200, body = std::collections::HashMap<String, String>)), extensions(("x-firstout-no-validation" = json!(true))))]
 #[get("/api/v1/health")]
 async fn health() -> Reply {
     Ok(HttpResponse::Ok()
@@ -22,7 +22,7 @@ async fn health() -> Reply {
 }
 
 /// Public, so a refusal never says why.
-#[utoipa::path(tag = "health", responses((status = 200, body = serde_json::Value)))]
+#[utoipa::path(tag = "health", responses((status = 200, body = serde_json::Value)), extensions(("x-firstout-no-validation" = json!(true))))]
 #[get("/api/v1/ready")]
 async fn ready(public: Public) -> Reply {
     let check = public.run((), |state, ()| release::check_readiness(state));

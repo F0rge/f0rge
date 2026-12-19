@@ -8,7 +8,10 @@ use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZon
 use rust_decimal::Decimal;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
-use utoipa::{PartialSchema, ToSchema, openapi, openapi::schema::Type};
+use utoipa::{
+    PartialSchema, ToSchema, openapi,
+    openapi::schema::{Schema, Type},
+};
 use uuid::Uuid;
 
 use crate::domain::{
@@ -312,6 +315,14 @@ fn simple(kind: Type, format: Option<&str>) -> SchemaRef {
         .into()
 }
 
+/// The decoder reads both JSON numbers and current decimal text, including scientific notation.
+fn decimal_schema() -> SchemaRef {
+    openapi::schema::AnyOfBuilder::new()
+        .item(simple(Type::Number, None))
+        .item(simple(Type::String, Some("decimal")))
+        .into()
+}
+
 leaf! {
     String, simple(Type::String, None) => |value| text(value).map(str::to_owned);
     bool, simple(Type::Boolean, None) => boolean;
@@ -321,9 +332,9 @@ leaf! {
         value.as_i64().map(StrictInt).ok_or_else(|| Fault::new("int_type", "Input should be a valid integer"))
     };
     f64, simple(Type::Number, None) => float;
-    Decimal, simple(Type::String, Some("decimal")) => decimal;
+    Decimal, decimal_schema() => decimal;
     /// Columns are numeric(14, 4), and Python checks it on every quantity that comes in.
-    Quantity, simple(Type::Number, None) => |value| decimal(value).and_then(digits(14, 4)).map(Quantity);
+    Quantity, decimal_schema() => |value| decimal(value).and_then(digits(14, 4)).map(Quantity);
     Uuid, simple(Type::String, Some("uuid")) => uuid;
     NaiveDate, simple(Type::String, Some("date")) => date;
     DateInput, simple(Type::String, Some("date-time")) => date_time;
@@ -907,9 +918,75 @@ pub fn pattern(
     .with(json!({"pattern": pattern})))
 }
 
+/// A reusable pattern rule whose expression is also included in the input schema.
+pub fn matches_pattern(
+    expression: &'static str,
+    matches: impl Fn(&str) -> bool,
+) -> impl Fn(String) -> Result<String, Fault> {
+    move |value| pattern(value, expression, &matches)
+}
+
 /// `StringConstraints(strip_whitespace=True)`. List it first.
 pub fn strip() -> impl Fn(String) -> Result<String, Fault> {
     |value| Ok(value.trim().to_owned())
+}
+
+/// The parts of field validation that JSON Schema can describe.
+#[doc(hidden)]
+pub enum InputConstraint {
+    MinLength(usize),
+    MaxLength(usize),
+    Minimum(i64),
+    ExclusiveMinimum(i64),
+    Maximum(i64),
+    ExclusiveMaximum(i64),
+    DecimalPlaces(u32),
+    Pattern(&'static str),
+}
+
+impl InputConstraint {
+    fn apply(&self, schema: &mut SchemaRef) {
+        use openapi::schema::SchemaType;
+
+        let openapi::RefOr::T(schema) = schema else {
+            return;
+        };
+        match schema {
+            Schema::AnyOf(variants) => variants.items.iter_mut().for_each(|item| self.apply(item)),
+            Schema::Array(array) => match self {
+                Self::MinLength(length) => array.min_items = Some(*length),
+                Self::MaxLength(length) => array.max_items = Some(*length),
+                _ => {}
+            },
+            Schema::Object(object) => match (&object.schema_type, self) {
+                (SchemaType::Type(Type::String), Self::MinLength(length)) => {
+                    object.min_length = Some(*length)
+                }
+                (SchemaType::Type(Type::String), Self::MaxLength(length)) => {
+                    object.max_length = Some(*length)
+                }
+                (SchemaType::Type(Type::String), Self::Pattern(pattern)) => {
+                    object.pattern = Some((*pattern).into())
+                }
+                (SchemaType::Type(Type::Number | Type::Integer), rule) => match rule {
+                    Self::Minimum(value) => object.minimum = Some((*value).into()),
+                    Self::ExclusiveMinimum(value) => {
+                        object.exclusive_minimum = Some((*value).into())
+                    }
+                    Self::Maximum(value) => object.maximum = Some((*value).into()),
+                    Self::ExclusiveMaximum(value) => {
+                        object.exclusive_maximum = Some((*value).into())
+                    }
+                    Self::DecimalPlaces(places) => {
+                        object.multiple_of = Some(10f64.powf(-f64::from(*places)).into())
+                    }
+                    _ => {}
+                },
+                _ => {}
+            },
+            _ => {}
+        }
+    }
 }
 
 /// A field of an `input!` struct as the OpenAPI document shows it.
@@ -927,6 +1004,12 @@ impl InputField {
             schema: T::schema_ref(),
         }
     }
+
+    #[doc(hidden)]
+    pub fn constrain(mut self, constraint: InputConstraint) -> Self {
+        constraint.apply(&mut self.schema);
+        self
+    }
 }
 
 /// The schema name of a request model. One that is also a response has Pydantic's `-Input` name:
@@ -941,11 +1024,15 @@ pub fn model_name(name: &'static str) -> String {
 /// Marks request models, whose optional fields stay optional in `api::finish_document`.
 pub const REQUEST_MODEL: &str = "x-request-model";
 
-pub fn model_schema(fields: Vec<InputField>) -> SchemaRef {
+pub fn model_schema(fields: Vec<InputField>, strict: bool) -> SchemaRef {
     let mark = openapi::extensions::ExtensionsBuilder::new()
         .add(REQUEST_MODEL, true)
         .build();
     let mut model = openapi::ObjectBuilder::new().extensions(Some(mark));
+    if strict {
+        model = model
+            .additional_properties(Some(openapi::schema::AdditionalProperties::FreeForm(false)));
+    }
     for field in fields {
         if field.required {
             model = model.required(field.name);
@@ -997,7 +1084,7 @@ macro_rules! input {
         $vis:vis struct $name:ident {
             $(
                 $(#[$field_meta:meta])*
-                $field_vis:vis $field:ident : $type:ty $(= $default:expr)? $(, [$($rule:expr),+ $(,)?])? ;
+                $field_vis:vis $field:ident : $type:ty $(= $default:expr)? $(, $rules:tt)? ;
             )*
         }
         $($options:tt)*
@@ -1009,7 +1096,7 @@ macro_rules! input {
 
         impl utoipa::PartialSchema for $name {
             fn schema() -> $crate::api::input::SchemaRef {
-                $crate::api::input::model_schema(Self::input_fields())
+                $crate::api::input::model_schema(Self::input_fields(), $crate::input!(@strict $($options)*))
             }
         }
 
@@ -1034,10 +1121,13 @@ macro_rules! input {
 
         impl $name {
             fn input_fields() -> Vec<$crate::api::input::InputField> {
-                vec![$($crate::api::input::InputField::new::<$type>(
-                    stringify!($field),
-                    $crate::input!(@has_default $($default)?),
-                )),*]
+                vec![$({
+                    let field = $crate::api::input::InputField::new::<$type>(
+                        stringify!($field),
+                        $crate::input!(@has_default $($default)?),
+                    );
+                    $crate::input!(@field_schema field $($rules)?)
+                }),*]
             }
         }
 
@@ -1068,8 +1158,7 @@ macro_rules! input {
                     let default: Option<$type> = None;
                     $(let default = default.or_else(|| Some($default));)?
                     let $field = reader.field::<$type>(value, stringify!($field), default, &|item| {
-                        $($(let item = ($rule)(item)?;)+)?
-                        Ok(item)
+                        $crate::input!(@validate item $($rules)?)
                     });
                 )*
                 $crate::input!(@options reader, _fields, [$(stringify!($field)),*], $($options)*);
@@ -1085,6 +1174,31 @@ macro_rules! input {
             }
         }
     };
+    (@validate $item:ident) => { Ok($item) };
+    (@validate $item:ident [$($rule:expr),+ $(,)?]) => {{
+        $(let $item = ($rule)($item)?;)+
+        Ok($item)
+    }};
+    (@strict strict $($rest:tt)*) => { true };
+    (@strict $($rest:tt)*) => { false };
+    (@field_schema $field:ident) => { $field };
+    (@field_schema $field:ident [$($rules:tt)*]) => { $crate::input!(@schema_rules $field; $($rules)*) };
+    (@schema_rules $field:expr;) => { $field };
+    (@schema_rules $field:expr; $rule:ident($($arg:expr),* $(,)?) $(, $($rest:tt)*)?) => {
+        $crate::input!(@schema_rules $crate::input!(@constraint $field; $rule($($arg),*)); $($($rest)*)?)
+    };
+    (@schema_rules $field:expr; $rule:expr $(, $($rest:tt)*)?) => {
+        $crate::input!(@schema_rules $field; $($($rest)*)?)
+    };
+    (@constraint $field:expr; min_length($arg:expr)) => { $field.constrain($crate::api::input::InputConstraint::MinLength($arg)) };
+    (@constraint $field:expr; max_length($arg:expr)) => { $field.constrain($crate::api::input::InputConstraint::MaxLength($arg)) };
+    (@constraint $field:expr; ge($arg:expr)) => { $field.constrain($crate::api::input::InputConstraint::Minimum($arg)) };
+    (@constraint $field:expr; gt($arg:expr)) => { $field.constrain($crate::api::input::InputConstraint::ExclusiveMinimum($arg)) };
+    (@constraint $field:expr; le($arg:expr)) => { $field.constrain($crate::api::input::InputConstraint::Maximum($arg)) };
+    (@constraint $field:expr; lt($arg:expr)) => { $field.constrain($crate::api::input::InputConstraint::ExclusiveMaximum($arg)) };
+    (@constraint $field:expr; digits($digits:expr, $places:expr)) => { $field.constrain($crate::api::input::InputConstraint::DecimalPlaces($places)) };
+    (@constraint $field:expr; matches_pattern($pattern:expr, $matcher:expr)) => { $field.constrain($crate::api::input::InputConstraint::Pattern($pattern)) };
+    (@constraint $field:expr; $rule:ident($($arg:expr),*)) => { $field };
     (@has_default) => { false };
     (@has_default $default:expr) => { true };
     (@options $reader:ident, $fields:ident, $known:expr, strict $($rest:tt)*) => {
