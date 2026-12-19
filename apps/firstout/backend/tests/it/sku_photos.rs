@@ -933,6 +933,42 @@ async fn test_storefront_legacy_png_becomes_a_black_jpeg() {
     assert_eq!(jpeg.get_pixel(0, 0).0, [0, 0, 0]);
 }
 
+/// Pillow skips the CRC of the image data and relies on the checksum inside it. A photo whose
+/// pixels are intact is stored; one that fails both is refused.
+#[actix_web::test]
+async fn a_png_with_a_wrong_data_crc_is_stored_and_a_corrupt_one_refused() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let files: [(&str, &[u8], u16); 3] = [
+        ("PNG-1", include_bytes!("fixtures/png/valid.png"), 200),
+        (
+            "PNG-2",
+            include_bytes!("fixtures/png/wrong_data_crc.png"),
+            200,
+        ),
+        (
+            "PNG-3",
+            include_bytes!("fixtures/png/corrupt_data.png"),
+            400,
+        ),
+    ];
+    for (name, file, status) in files {
+        let path = sku_path(&sku(name).create(&owner).await);
+        let request = owner.request(Method::POST, &format!("{path}/photo"));
+        let photo = ("photo", "photo.png", "image/png", file);
+        let answer = request.multipart(&[], &[photo]).send().await;
+        assert_eq!(answer.status(), status, "{name}: {}", answer.text());
+        let stored = owner.get(&format!("{path}/photo")).await;
+        if status == 200 {
+            let pixels = image::load_from_memory(stored.bytes()).unwrap().into_rgb8();
+            assert_eq!(pixels.dimensions(), (4, 4), "{name}");
+            assert_eq!(pixels.get_pixel(0, 0).0, [200, 30, 30], "{name}");
+        } else {
+            assert_eq!(stored.status(), 404, "{name}");
+        }
+    }
+}
+
 #[actix_web::test]
 async fn test_photo_writes_recheck_authority_after_the_team_lock() {
     use std::time::Duration;
