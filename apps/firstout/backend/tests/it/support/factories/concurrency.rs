@@ -1,15 +1,13 @@
 //! Making two requests overlap for certain.
 
-use std::time::Duration;
-
-use diesel::{
-    PgConnection, RunQueryDsl,
-    connection::SimpleConnection,
-    sql_query,
-    sql_types::{BigInt, Text},
-};
-
 use crate::support::TestApp;
+use diesel::PgConnection;
+use diesel::RunQueryDsl;
+use diesel::connection::SimpleConnection;
+use diesel::sql_query;
+use diesel::sql_types::BigInt;
+use diesel::sql_types::Text;
+use std::time::Duration;
 
 /// Keeps a row locked so the requests that need it queue up behind it. PostgreSQL wakes
 /// them in the order they arrived: start the one that should win first.
@@ -27,9 +25,14 @@ struct Waiting {
 impl RowLock {
     /// Locks the rows of this query. `$1` is `parameter`, as text.
     pub fn hold(app: &TestApp, query: &str, parameter: &str) -> Self {
+        Self::hold_as_written(app, &format!("{query} FOR UPDATE"), parameter)
+    }
+
+    /// Holds rows with any other lock, as in `... FOR NO KEY UPDATE`: name it in the query.
+    pub fn hold_as_written(app: &TestApp, query: &str, parameter: &str) -> Self {
         let mut holder = app.admin();
         holder.batch_execute("BEGIN").unwrap();
-        let locked = sql_query(format!("{query} FOR UPDATE"))
+        let locked = sql_query(query)
             .bind::<Text, _>(parameter)
             .execute(&mut holder)
             .unwrap();
@@ -59,5 +62,21 @@ impl RowLock {
 
     pub fn release(mut self) {
         self.holder.batch_execute("COMMIT").unwrap();
+    }
+
+    /// Locks the rows with `FOR KEY SHARE`, which makes one thing wait: a
+    /// `SELECT ... FOR UPDATE` of the row. An UPDATE of its amounts and an INSERT that
+    /// refers to it do not, so a request that waits here took the row lock on purpose.
+    pub fn hold_key(app: &TestApp, query: &str, parameter: &str) -> Self {
+        Self::hold_as_written(app, &format!("{query} FOR KEY SHARE"), parameter)
+    }
+
+    /// Changes a row while holding the lock; the others see it after `release`.
+    pub fn change(&mut self, statement: &str, parameter: &str) {
+        let changed = sql_query(statement)
+            .bind::<Text, _>(parameter)
+            .execute(&mut self.holder)
+            .unwrap();
+        assert_eq!(changed, 1, "{statement}");
     }
 }

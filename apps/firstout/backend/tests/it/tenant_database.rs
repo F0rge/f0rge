@@ -6,24 +6,34 @@ use diesel::{
     sql_query,
     sql_types::{BigInt, Nullable, Text, Uuid as SqlUuid},
 };
-use firstout_backend::application::ports::Storage;
 use firstout_backend::{
+    app::InProcess,
+    application::{
+        operator_commands::{activate_isolation, deactivate_isolation, set_isolation},
+        ports::Storage,
+        startup,
+    },
+    config::{Config, TenantIsolation},
     domain::{
         accounts::{AccountType, NewAccount},
         error::{Error, Result},
+        identity::hex,
         locations::LocationType,
         permissions::ROLE_PRESETS,
         users::NewStaff,
     },
     infrastructure::{
         db::{Tx, accounts, directory, isolation, locations},
+        passwords::hash_password,
         storage::LocalStorage,
     },
 };
+use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
+use sha2::Sha256;
 use uuid::Uuid;
 
-use crate::support::{APP_ROLE, TestApp};
+use crate::support::{APP_ROLE, Client, TestApp, clerk::Token, state_on};
 
 #[derive(QueryableByName)]
 struct Count {
@@ -445,6 +455,157 @@ async fn test_default_location_cross_tenant_foreign_key() {
     }
 }
 
+/// Single-home preparation never authenticates; enforced Clerk preserves staff.
+#[actix_web::test]
+async fn test_prod_shaped_boot_staff_proxy_and_cutover_rollback() {
+    let app = TestApp::unseeded(|_| {}).await;
+    let single_home = Config {
+        tenant_isolation_mode: TenantIsolation::SingleHome,
+        frontend_proxy_secret: String::new(),
+        clerk_enabled: false,
+        cookie_secure: true,
+        jwt_secret: "test-jwt-secret-for-tests-only-32b".into(),
+        ..app.state().config().clone()
+    };
+    let enforced = Config {
+        tenant_isolation_mode: TenantIsolation::Enforced,
+        frontend_proxy_secret: "synthetic-proxy-secret".into(),
+        ..single_home.clone()
+    };
+    deactivate_isolation(&mut app.admin(), &single_home).unwrap();
+    let active = "SELECT to_jsonb(count(*)) AS value FROM pg_class
+        WHERE relnamespace = 'public'::regnamespace AND (relrowsecurity OR relforcerowsecurity)";
+    assert_eq!(app.value(active, &[]), 0);
+
+    let digest = hash_password("synthetic-compat-password").unwrap();
+    let email = "compat@example.com";
+    let user = app.create_staff(email, "owner");
+    app.sql(
+        "UPDATE users SET password_hash = $1 WHERE id = $2::uuid",
+        &[&digest, &user.to_string()],
+    );
+    let session = app
+        .token_for(email)
+        .claim("azp", "https://app.firstout.co.za");
+    let legacy = Token::new(&user.to_string())
+        .claim("ver", 0)
+        .sign_with_secret();
+
+    let state = state_on(single_home.clone(), &app.admin_url());
+    startup::run(&state).unwrap();
+    let client = Client::new(InProcess::new(state).await).with_header("host", "api.firstout.co.za");
+    let login = client
+        .post(
+            "/api/v1/auth/login",
+            json!({"email": email, "password": "synthetic-compat-password"}),
+        )
+        .await;
+    assert_eq!(login.status(), 400);
+    assert_eq!(login.header("set-cookie"), None);
+    let with_cookie = client.with_cookie("firstout_session", &legacy);
+    with_cookie.get("/api/v1/auth/me").await.expect(401);
+
+    // The owner's connection is no proof that the server's role is safe.
+    let unsafe_runtime =
+        activate_isolation(&mut app.admin(), &mut app.admin(), &enforced).unwrap_err();
+    assert!(unsafe_runtime.to_string().contains("non-owner"));
+    let mode = activate_isolation(&mut app.admin(), &mut app.app_connection(), &single_home);
+    assert!(mode.unwrap_err().to_string().contains("enforced mode"));
+    assert_eq!(app.value(active, &[]), 0);
+    // The whole command, as the program runs it.
+    let for_command = Config {
+        database_url: app.app_url(),
+        ..enforced.clone()
+    };
+    set_isolation(true, &app.admin_url(), &for_command).unwrap();
+    isolation::verify_runtime_role(&mut app.app_connection(), true).unwrap();
+
+    let with_clerk = Config {
+        clerk_enabled: true,
+        ..enforced
+    };
+    let state = state_on(with_clerk, &app.app_url());
+    startup::run(&state).unwrap();
+    let client = Client::new(InProcess::new(state).await).with_header("host", "api.firstout.co.za");
+    let host = "firstout.co.za";
+    let proxied = client.with_header("x-firstout-frontend-host", host);
+    let signed_in = proxied.clone().with_bearer(&session.sign());
+    signed_in.get("/api/v1/auth/me").await.expect(400);
+    let signed = |client: &Client, signature: &str| {
+        client
+            .clone()
+            .with_header("x-firstout-proxy-signature", signature)
+    };
+    let forged = signed(&signed_in, "forged");
+    forged.get("/api/v1/auth/me").await.expect(400);
+    let mut mac = Hmac::<Sha256>::new_from_slice(b"synthetic-proxy-secret").unwrap();
+    mac.update(host.as_bytes());
+    let signature = hex(&mac.finalize().into_bytes());
+    let genuine = signed(&signed_in, &signature);
+    let me = genuine.get("/api/v1/auth/me").await.expect(200);
+    let permissions = me["permissions"].as_array().unwrap();
+    assert!(permissions.contains(&json!("users.manage")));
+    let cookie_only = signed(&proxied, &signature).with_cookie("firstout_session", &legacy);
+    cookie_only.get("/api/v1/auth/me").await.expect(401);
+
+    let refused = isolation::verify_stage(&mut app.admin(), &single_home).unwrap_err();
+    assert!(refused.to_string().contains("RLS is already active"));
+    set_isolation(false, &app.admin_url(), &single_home).unwrap();
+    isolation::verify_stage(&mut app.admin(), &single_home).unwrap();
+    assert_eq!(app.value(active, &[]), 0);
+    let preserved = app.rows(
+        "SELECT password_hash, token_version, role, is_disabled FROM users WHERE id = $1::uuid",
+        &[&user.to_string()],
+    );
+    assert_eq!(
+        json!(preserved),
+        json!([{"password_hash": digest, "token_version": 0, "role": "owner", "is_disabled": false}])
+    );
+}
+
+#[actix_web::test]
+async fn test_rollback_refuses_additional_tenants_without_disabling_rls() {
+    let app = TestApp::unseeded(|_| {}).await;
+    app.add_team("proof-a");
+    let protected = "SELECT to_jsonb(count(*)) AS value FROM pg_class
+        WHERE relnamespace = 'public'::regnamespace AND relrowsecurity AND relforcerowsecurity";
+    let before = app.value(protected, &[]);
+    let of_later_migrations = format!(
+        "{protected} AND relname IN ('tenant_invitations', 'mcp_tokens', 'mcp_token_activity', 'mcp_operations', 'mcp_action_activity')"
+    );
+    assert_eq!(app.value(&of_later_migrations, &[]), 5);
+    let single_home = Config::default();
+    let refused = set_isolation(false, &app.admin_url(), &single_home).unwrap_err();
+    assert!(refused.to_string().contains("additional tenants"));
+    assert_eq!(app.value(protected, &[]), before);
+    let mode = set_isolation(false, &app.admin_url(), app.state().config()).unwrap_err();
+    assert!(mode.to_string().contains("single_home mode"));
+}
+
+#[actix_web::test]
+async fn test_activation_requires_every_dml_grant() {
+    let app = TestApp::unseeded(|_| {}).await;
+    let activate = || {
+        activate_isolation(
+            &mut app.admin(),
+            &mut app.app_connection(),
+            app.state().config(),
+        )
+    };
+    app.sql(&format!("REVOKE DELETE ON accounts FROM {APP_ROLE}"), &[]);
+    assert!(activate().unwrap_err().to_string().contains("DML grants"));
+    app.sql(&format!("GRANT DELETE ON accounts TO {APP_ROLE}"), &[]);
+    activate().unwrap();
+    // Two databases of one server differ, whatever the addresses say.
+    let other = TestApp::unseeded(|_| {}).await;
+    let elsewhere = activate_isolation(
+        &mut app.admin(),
+        &mut other.app_connection(),
+        app.state().config(),
+    );
+    assert!(elsewhere.unwrap_err().to_string().contains("same database"));
+}
+
 #[actix_web::test]
 async fn test_enforced_startup_rejects_policy_tampering() {
     for tampering in [
@@ -509,5 +670,502 @@ async fn test_083_portal_directory_grants_require_review() {
         );
         app.sql(&format!("{grant} {APP_ROLE}"), &[]);
         verify().unwrap();
+    }
+}
+
+/// Two businesses with the same codes: a key or an ID of one never opens the other's row.
+#[actix_web::test]
+async fn test_duplicate_sku_invoice_keys_and_authenticated_uuid_idor() {
+    use crate::support::{
+        clerk::Token,
+        factories::rows::{business_with_owner, insert},
+    };
+
+    let app = TestApp::unseeded(|_| {}).await;
+    // The owner's client and the IDs of the business, its SKU and its invoice.
+    let business = |slug: &str| {
+        let (team, owner) = business_with_owner(&app, slug);
+        let customer = insert(
+            &app,
+            "customers",
+            json!({"team_id": team, "name": "Same synthetic customer"}),
+        );
+        let sku = insert(
+            &app,
+            "skus",
+            json!({"team_id": team, "our_ref": "SAME-REF", "our_barcode": "SAME-BARCODE",
+                   "name": "Synthetic SKU", "design": "Same design", "fabric": "Same fabric",
+                   "retail_ex_vat": 100}),
+        );
+        let invoice = insert(
+            &app,
+            "tax_invoices",
+            json!({"team_id": team, "invoice_number": "SAME-INV-0001", "customer_id": customer,
+                   "issue_date": "today", "subtotal_ex_vat": 100, "vat_amount": 15,
+                   "total_inc_vat": 115, "vat_rate": 0.15, "amount_paid": 0}),
+        );
+        (owner, team, sku, invoice)
+    };
+    let (owner, team, sku, invoice) = business("proof-a");
+    let (_, _, foreign_sku, foreign_invoice) = business("proof-b");
+
+    let seen = |query: &str, parameter: &str| -> Vec<Option<String>> {
+        let rows = app.state().tx(Some(team.parse().unwrap()), |tx| {
+            let query = sql_query(query).bind::<Text, _>(parameter);
+            Ok(query.load::<Setting>(&mut **tx)?)
+        });
+        rows.unwrap().into_iter().map(|row| row.setting).collect()
+    };
+    let by_ref = "SELECT id::text AS setting FROM skus WHERE our_ref = $1";
+    assert_eq!(seen(by_ref, "SAME-REF"), [Some(sku.clone())]);
+    let by_number = "SELECT id::text AS setting FROM tax_invoices WHERE invoice_number = $1";
+    assert_eq!(seen(by_number, "SAME-INV-0001"), [Some(invoice)]);
+    let by_id = "SELECT id::text AS setting FROM tax_invoices WHERE id = $1::uuid";
+    assert_eq!(seen(by_id, &foreign_invoice), []);
+
+    let (own, foreign) = (
+        format!("/api/v1/skus/{sku}"),
+        format!("/api/v1/skus/{foreign_sku}"),
+    );
+    let retired = Token::new(&app.person("proof-a-owner@example.com").to_string())
+        .claim("ver", 0)
+        .sign_with_secret();
+    let cookie_only = app.anonymous().with_cookie("firstout_session", &retired);
+    cookie_only.get(&own).await.expect(401);
+    owner.get(&own).await.expect(200);
+    let refused = owner.get(&foreign).await;
+    refused.expect(404);
+    assert!(!refused.text().contains(&foreign_sku));
+    let scenario = json!({"classification": "Retail", "quantity": 1});
+    let preview = async |sku: &str| {
+        let path = format!("{sku}/price-preview");
+        owner.post(&path, scenario.clone()).await
+    };
+    preview(&own).await.expect(200);
+    let refused = preview(&foreign).await;
+    refused.expect(404);
+    assert!(!refused.text().contains(&foreign_sku));
+}
+
+/// Signed Clerk requests meet forced row-level security under a role that owns nothing.
+#[actix_web::test]
+async fn test_http_directory_media_trade_inverse_and_public_isolation() {
+    use crate::support::{
+        Client,
+        clerk::Token,
+        factories::{
+            catalogue::shop_section,
+            rows::{business_with_owner, insert},
+        },
+    };
+    use hmac::{Hmac, Mac};
+
+    const SECRET: &str = "synthetic-proxy-secret";
+    const FEED: &str = "/api/v1/ops-commerce/v1/products";
+
+    struct Business {
+        slug: &'static str,
+        team: String,
+        owner: Client,
+        user: String,
+        sku: String,
+        /// In a product group, so the automatic publishing of groups is isolated too.
+        grouped: String,
+        portal_user: String,
+        access: String,
+    }
+
+    impl Business {
+        fn image(&self) -> Vec<u8> {
+            format!("synthetic-image-{}", self.team).into_bytes()
+        }
+
+        /// The name of a shelf only this business has.
+        fn shelf(&self) -> String {
+            format!("Corner {}", self.slug)
+        }
+
+        fn organisation(&self, token: Token) -> Token {
+            token.organisation(&format!("org_{}", self.slug), self.slug)
+        }
+    }
+
+    #[track_caller]
+    fn sorted(list: &Value, field: &str) -> Vec<String> {
+        let rows = list.as_array().unwrap().iter();
+        let mut found: Vec<String> = rows
+            .map(|row| row[field].as_str().unwrap().to_owned())
+            .collect();
+        found.sort();
+        found
+    }
+
+    let app = TestApp::unseeded(|config| config.frontend_proxy_secret = SECRET.into()).await;
+    let business = |slug: &'static str| {
+        let (team, owner) = business_with_owner(&app, slug);
+        let mut business = Business {
+            slug,
+            owner,
+            user: app.person(&format!("{slug}-owner@example.com")).to_string(),
+            sku: String::new(),
+            grouped: String::new(),
+            portal_user: String::new(),
+            access: String::new(),
+            team: team.clone(),
+        };
+        let add = |table: &str, mut row: Value| {
+            row["team_id"] = json!(team);
+            insert(&app, table, row)
+        };
+        let customer_name = format!("Trade {slug}");
+        let customer = add(
+            "customers",
+            json!({"name": customer_name, "customer_type": "trade"}),
+        );
+        // Each business's own category rows carry the shop section the feed reads.
+        let section = |name: &str| json!({"name": name, "shop_category": shop_section(name)});
+        let sofas = add("sku_categories", section("Sofas"));
+        let bedroom = add("sku_categories", section("Bedroom"));
+        let corner = add(
+            "sku_categories",
+            json!({"name": business.shelf(), "parent_id": sofas}),
+        );
+        let photo = app
+            .fakes()
+            .storage
+            .save(team.parse().unwrap(), "http/photo.jpg", &business.image())
+            .unwrap();
+        business.sku = add(
+            "skus",
+            json!({"our_ref": format!("HTTP-{slug}"), "our_barcode": format!("HTTP-{slug}"),
+                   "name": "HTTP synthetic", "design": "plain", "fabric": "plain",
+                   "retail_ex_vat": 100, "storefront_published": true, "category": "Sofas",
+                   "category_id": sofas, "subcategory_id": corner, "photo_storage_key": photo}),
+        );
+        business.grouped = add(
+            "skus",
+            json!({"our_ref": format!("HTTP-G-{slug}"), "our_barcode": format!("HTTP-G-{slug}"),
+                   "name": "HTTP grouped", "design": "grouped", "fabric": "plain",
+                   "retail_ex_vat": 100, "category": "Bedroom", "category_id": bedroom,
+                   "photo_storage_key": photo}),
+        );
+        let group = add(
+            "product_groups",
+            json!({"title": format!("Group {slug}"), "options": {"Finish": ["Oak"]}}),
+        );
+        add(
+            "product_group_variants",
+            json!({"product_group_id": group, "source_sku_id": business.grouped,
+                   "options": {"Finish": "Oak"}, "option_signature": "{\"Finish\":\"Oak\"}"}),
+        );
+        let email = format!("trade-{slug}@example.com");
+        business.portal_user = add(
+            "customer_portal_users",
+            json!({"customer_id": customer, "email": email, "password_hash": "!clerk-only",
+                   "is_disabled": false}),
+        );
+        business.access = insert(
+            &app,
+            "portal_access",
+            json!({"clerk_user_id": format!("user-trade-{slug}"), "organisation_id": team,
+                   "portal_user_id": business.portal_user, "customer_id": customer,
+                   "customer_name": customer_name, "email": email}),
+        );
+        business
+    };
+    let (a, b) = (business("proof-a"), business("proof-b"));
+
+    for (own, foreign) in [(&a, &b), (&b, &a)] {
+        let host = format!("{}.app.firstout.co.za", own.slug);
+        let proxied = own
+            .owner
+            .clone()
+            .with_header("x-firstout-frontend-host", &host);
+        proxied.get("/api/v1/users").await.expect(400);
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(SECRET.as_bytes()).unwrap();
+        mac.update(host.as_bytes());
+        let signature = firstout_backend::domain::identity::hex(&mac.finalize().into_bytes());
+        let directory = proxied
+            .with_header("x-firstout-proxy-signature", &signature)
+            .get("/api/v1/users")
+            .await;
+        assert_eq!(sorted(&directory.expect(200), "id"), [&*own.user]);
+        assert!(!directory.text().contains("password_hash"));
+        // Someone Clerk knows and we do not, with the owner's address.
+        let unknown = own
+            .organisation(Token::new("unknown-clerk-subject"))
+            .claim("email", format!("{}-owner@example.com", own.slug));
+        let unknown = app.anonymous().with_bearer(&unknown.sign());
+        unknown.get("/api/v1/auth/me").await.expect(401);
+        own.owner.get("/api/v1/auth/me").await.expect(200);
+        let colleague = format!("/api/v1/users/{}", foreign.user);
+        let update = json!({"display_name": "Forbidden"});
+        own.owner.patch(&colleague, update).await.expect(404);
+        let photo = async |sku: &str| own.owner.get(&format!("/api/v1/skus/{sku}/photo")).await;
+        let own_media = photo(&own.sku).await;
+        assert_eq!(own_media.status(), 200, "{}", own_media.text());
+        assert_eq!(own_media.bytes(), own.image());
+        photo(&foreign.sku).await.expect(404);
+
+        let customer = |status: &str| {
+            let token = Token::new(&format!("user-trade-{}", own.slug)).claim("sts", status);
+            app.anonymous().with_bearer(&token.sign())
+        };
+        let selecting =
+            |client: Client, access: &str| client.with_header("X-Firstout-Portal-Access", access);
+        let personal = customer("active");
+        let selected = selecting(personal.clone(), &own.access);
+        selected.get("/api/v1/portal/me").await.expect(200);
+        let catalogue = selected.get("/api/v1/portal/catalogue").await.expect(200);
+        let mut own_skus = [own.sku.clone(), own.grouped.clone()];
+        own_skus.sort();
+        assert_eq!(sorted(&catalogue, "id"), own_skus);
+        let approved = personal.get("/api/v1/portal/organisations").await;
+        assert_eq!(sorted(&approved.expect(200), "id"), [&*own.access]);
+        let retired = Token::new(&own.portal_user)
+            .claim("typ", "customer")
+            .claim("team_id", own.team.as_str())
+            .sign_with_secret();
+        let cookie_only = app
+            .anonymous()
+            .with_cookie("firstout_customer_session", &retired);
+        for (client, path) in [
+            (personal.clone(), "/api/v1/portal/me"),
+            (selecting(personal, &foreign.access), "/api/v1/portal/me"),
+            (selected, "/api/v1/auth/me"),
+            (
+                selecting(customer("pending"), &own.access),
+                "/api/v1/portal/me",
+            ),
+            (selecting(cookie_only, &own.access), "/api/v1/portal/me"),
+        ] {
+            client.get(path).await.expect(401);
+        }
+    }
+
+    let shop = async |auto_publish: bool| {
+        let client = app.reconfigured(|config| {
+            config.ops_commerce_token = "synthetic-public-token".into();
+            config.ops_commerce_company_id = a.team.clone();
+            config.ops_commerce_allowed_host = "test".into();
+            config.ops_commerce_auto_publish_enabled = auto_publish;
+        });
+        client.await
+    };
+    let as_shop = |client: &Client, team: &str| {
+        client
+            .clone()
+            .with_bearer("synthetic-public-token")
+            .with_header("x-ops-company-id", team)
+    };
+    let public = as_shop(&shop(false).await, &a.team);
+    let photo = |sku: &str| format!("{FEED}/{sku}/photo");
+    let products = public.get(FEED).await.expect(200);
+    assert_eq!(sorted(&products["products"], "source_sku_id"), [&*a.sku]);
+    let own_photo = public.get(&photo(&a.sku)).await;
+    assert_eq!(own_photo.status(), 200, "{}", own_photo.text());
+    assert_eq!(own_photo.bytes(), a.image());
+    public.get(&photo(&b.sku)).await.expect(404);
+
+    let automatic = shop(true).await;
+    let public = as_shop(&automatic, &a.team);
+    // The feed's products with this field, against the expected ones in any order.
+    let check = async |query: &str, field: &str, mut wanted: [(&str, &str); 2]| {
+        let feed = public.get(&format!("{FEED}{query}")).await.expect(200);
+        let mut found: Vec<(&str, &str)> = feed["products"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["source_sku_id"].as_str().unwrap(),
+                    row[field].as_str().unwrap(),
+                )
+            })
+            .collect();
+        found.sort_unstable();
+        wanted.sort_unstable();
+        assert_eq!(found, wanted);
+    };
+    let sections = [(&*a.sku, "sofas-armchairs"), (&*a.grouped, "bedroom")];
+    check("", "shop_category", sections).await;
+    let shelf = a.shelf();
+    let shelves = [(&*a.sku, &*shelf), (&*a.grouped, "Bedroom")];
+    let with_shelves = "?include_shop_subcategory=true";
+    check(with_shelves, "shop_subcategory", shelves).await;
+    public.get(&photo(&b.grouped)).await.expect(404);
+    assert_eq!(public.get(&photo(&a.sku)).await.status(), 200);
+    public.get(&photo(&b.sku)).await.expect(404);
+    let other = as_shop(&automatic, &b.team);
+    other.get(FEED).await.expect(403);
+    automatic.get(FEED).await.expect(401);
+}
+
+/// The pool holds one connection, so a photo that kept it would block every request.
+#[actix_web::test]
+async fn test_photos_wait_for_storage_without_a_database_connection() {
+    use crate::support::{
+        Client,
+        factories::{
+            photos::{dimensions, jpeg},
+            rows::{business_with_owner, insert},
+        },
+        fakes::FakeStorage,
+    };
+    use actix_web::rt::{spawn, time};
+    use firstout_backend::{app::InProcess, application::ports::Ports, state::AppState};
+    use std::{
+        sync::{Arc, Condvar, Mutex},
+        time::Duration,
+    };
+
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    #[derive(Default)]
+    struct Traffic {
+        reading: bool,
+        released: bool,
+        /// Small copies that are made and wait to be stored.
+        copies: usize,
+    }
+
+    /// Storage whose reads answer only after `release`, and which stores no small copy
+    /// before two have been made.
+    struct SlowStorage {
+        stored: Arc<FakeStorage>,
+        traffic: Mutex<Traffic>,
+        changed: Condvar,
+    }
+
+    impl SlowStorage {
+        fn change(&self, change: impl FnOnce(&mut Traffic)) {
+            change(&mut self.traffic.lock().unwrap());
+            self.changed.notify_all();
+        }
+
+        fn wait_until(&self, ready: impl Fn(&Traffic) -> bool) -> Result<()> {
+            let traffic = self.traffic.lock().unwrap();
+            let waited = self
+                .changed
+                .wait_timeout_while(traffic, PATIENCE, |traffic| !ready(traffic));
+            match waited.unwrap().1.timed_out() {
+                true => Err(Error::internal("the test never let storage go on")),
+                false => Ok(()),
+            }
+        }
+
+        fn before_storing(&self, path: &str) -> Result<()> {
+            if !path.contains("derived/") {
+                return Ok(());
+            }
+            self.change(|traffic| traffic.copies += 1);
+            self.wait_until(|traffic| traffic.copies >= 2)
+        }
+    }
+
+    impl Storage for SlowStorage {
+        fn save(&self, tenant: Uuid, relative_path: &str, data: &[u8]) -> Result<String> {
+            self.before_storing(relative_path)?;
+            self.stored.save(tenant, relative_path, data)
+        }
+
+        fn read(&self, tenant: Uuid, reference: &str) -> Result<Option<Vec<u8>>> {
+            self.change(|traffic| traffic.reading = true);
+            self.wait_until(|traffic| traffic.released)?;
+            self.stored.read(tenant, reference)
+        }
+
+        fn overwrite(&self, tenant: Uuid, reference: &str, data: &[u8]) -> Result<()> {
+            self.before_storing(reference)?;
+            self.stored.overwrite(tenant, reference, data)
+        }
+
+        fn delete(&self, tenant: Uuid, reference: &str) -> Result<()> {
+            self.stored.delete(tenant, reference)
+        }
+
+        fn reference(&self, tenant: Uuid, relative_path: &str) -> Result<String> {
+            self.stored.reference(tenant, relative_path)
+        }
+
+        fn presigned_url(
+            &self,
+            tenant: Uuid,
+            reference: &str,
+            seconds: u32,
+        ) -> Result<Option<String>> {
+            self.stored.presigned_url(tenant, reference, seconds)
+        }
+    }
+
+    let app = TestApp::unseeded(|_| {}).await;
+    let storage = Arc::new(SlowStorage {
+        stored: app.fakes().storage.clone(),
+        traffic: Mutex::default(),
+        changed: Condvar::new(),
+    });
+    let one_connection = app.state_with_pool(1);
+    let ports = Ports {
+        storage: storage.clone(),
+        ..one_connection.ports().clone()
+    };
+    let config = one_connection.config().clone();
+    let state = AppState::new(config, ports, one_connection.db().clone());
+    let server = Client::new(InProcess::new(state.clone()).await);
+
+    let business = |slug: &str| {
+        let (team, _) = business_with_owner(&app, slug);
+        let image = jpeg(400, 200, 90);
+        let photo = storage
+            .stored
+            .save(team.parse().unwrap(), "skus/photo.jpg", &image);
+        insert(
+            &app,
+            "skus",
+            json!({"team_id": team, "our_ref": "PHOTO", "our_barcode": "PHOTO", "name": "Photo",
+                   "design": "plain", "fabric": "plain", "photo_storage_key": photo.unwrap()}),
+        )
+    };
+    let (own, foreign) = (business("proof-a"), business("proof-b"));
+    let session = crate::support::clerk::Token::new("user-proof-a")
+        .organisation("org_proof-a", "proof-a")
+        .sign();
+    let client = server.with_bearer(&session);
+
+    let get = |query: &str| {
+        let (client, path) = (client.clone(), format!("/api/v1/skus/{own}/photo{query}"));
+        spawn(async move { client.get(&path).await })
+    };
+    let mut waiting: Vec<_> = (0..2).map(|_| get("?size=thumb")).collect();
+    waiting.extend((0..28).map(|_| get("")));
+    let began = std::time::Instant::now();
+    while !storage.traffic.lock().unwrap().reading {
+        let answered = waiting.iter().any(|photo| photo.is_finished());
+        assert!(!answered, "a photo was answered without reading storage");
+        assert!(began.elapsed() < PATIENCE, "no photo was read");
+        time::sleep(Duration::from_millis(10)).await;
+    }
+    let options = client.get("/api/v1/sales-staff/options");
+    let options = time::timeout(Duration::from_secs(10), options).await;
+    options
+        .expect("photos keep the only connection")
+        .expect(200);
+    assert!(!waiting.iter().any(|photo| photo.is_finished()));
+    // The released connection carries no business to its next user.
+    let next = actix_web::web::block(move || state.tx(None, |tx| Ok(tenant_setting(tx)?)));
+    assert_eq!(next.await.unwrap().unwrap(), None);
+
+    storage.change(|traffic| traffic.released = true);
+    let mut photos = Vec::new();
+    for photo in waiting {
+        let photo = photo.await.unwrap();
+        assert_eq!(photo.status(), 200, "{}", photo.text());
+        photos.push(photo);
+    }
+    assert_eq!(photos[0].bytes(), photos[1].bytes());
+    assert_eq!(dimensions(photos[0].bytes()), (160, 80));
+    for query in ["", "?size=thumb", "?size=card"] {
+        let path = format!("/api/v1/skus/{foreign}/photo{query}");
+        client.get(&path).await.expect(404);
     }
 }

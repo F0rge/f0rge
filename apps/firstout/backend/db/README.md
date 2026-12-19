@@ -11,10 +11,10 @@ materials, roles and role permissions). `down.sql` refuses: a release never down
 
 | Not in `up.sql` | Who does it |
 |---|---|
-| `alembic_version`, and any row in `release_migration_receipts` | The old table stays in production until it is retired. The release step writes receipts. |
+| `alembic_version`, and any row in `release_migration_receipts` | The old table stays in production until it is retired. `release` writes receipts. |
 | Roles and passwords | The operator, once per cluster. |
-| Grants to the runtime role | The release step, on every release. |
-| `ENABLE` / `FORCE ROW LEVEL SECURITY` | An explicit activation step, as in Python (`app/commands/tenant_cutover.py`). |
+| Grants to the runtime role | The operator once, for every table. `release` repeats those on the tables added since. |
+| `ENABLE` / `FORCE ROW LEVEL SECURITY` | `operator tenant-cutover activate`. |
 
 **The baseline alone does not isolate tenants.** Policies do nothing until RLS is enabled, and the
 table owner ignores them until RLS is forced. Run this as the owner after migrating:
@@ -35,6 +35,41 @@ BEGIN
     END LOOP;
 END $$;
 ```
+
+`operator tenant-cutover activate` does this after checking the runtime role, its grants and the
+policies.
+
+## The release
+
+`src/bin/release.rs` runs before the host promotes an image. It proves that the owner's and the
+server's addresses reach one database, takes the lock Python's release took, and then does
+everything in one transaction: migrations, the receipt of this commit, read-only access to the
+version tables for the server's role, and the grants on newer tables. It prints one line of JSON;
+`refused` means nothing changed. `src/domain/release.rs` decides from the two version tables:
+
+| Diesel's table | `alembic_version` | Other tables | What happens |
+|---|---|---|---|
+| has the baseline | absent, or exactly `153_home_page` | any | Pending migrations run |
+| has the baseline | anything else | any | Refused: Alembic ran after the handoff |
+| has a version this image lacks | any | any | Refused: the database is ahead |
+| absent or empty | exactly `153_home_page` | some | **Handoff**: the baseline is recorded, not run |
+| absent or empty | an older revision | any | Refused: release the last Python commit first |
+| absent or empty | unknown, none or several | any | Refused |
+| absent or empty | absent | some | Refused: unknown database |
+| absent or empty | absent | none | Refused, unless told to create it |
+
+`--bootstrap-test-database` creates a database named `firstout_cd_test_*`. `--schema-only` does what
+`alembic upgrade head` did, for a local database and the image check: one owner, no receipt, no
+grants, so the server on it never reports ready.
+
+**Adding a migration.** Add its folder, then its entry in `release_policy.json`: the SHA-256 of
+`up.sql`, the new `target_revision`, and `automatic`, which is true only when a release may run it
+without an operator. Never edit a released migration. A new table goes into `GRANTED_TABLES` in
+`src/infrastructure/db/migrations.rs`. If a migration is added to Alembic before the cutover,
+regenerate the baseline, its checksum and `ALEMBIC_HEAD`.
+
+**Going back.** Until the first migration after the baseline, the last Python image works on a
+handed-over database unchanged. After it, go back to an earlier Rust image only.
 
 A later migration that adds a tenant table must create its `organisation_isolation` policy and, when
 RLS is already active on the other tables, enable and force it too.

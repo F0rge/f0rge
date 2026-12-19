@@ -56,6 +56,12 @@ macro_rules! text_columns {
 text_columns! {
     crate::domain::accounts::AccountType,
     crate::domain::accounts::TaxTreatment,
+    crate::domain::books_events::BooksDocumentType,
+    crate::domain::books_events::BooksEventAction,
+    crate::domain::books_periods::BooksPeriodEventAction,
+    crate::domain::books_periods::BooksPeriodStatus,
+    crate::domain::journals::JournalDocumentType,
+    crate::domain::journals::JournalStatus,
     crate::domain::locations::LocationType,
     crate::domain::numbering::DocumentType,
     crate::domain::settlement::SettlementStatus,
