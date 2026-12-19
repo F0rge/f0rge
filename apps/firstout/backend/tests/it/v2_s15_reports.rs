@@ -99,6 +99,8 @@ async fn test_sales_by_sku_till_sale_in_range() {
     let owner = app.owner().await;
     let (sku_id, bedford) = stocked_at_bedfordview(&app, &owner, "RPT-SKU-SALE", 1).await;
     set_retail_price(&owner, &sku_id, "800.00").await;
+    let transfers = app.rows("SELECT status FROM transfers", &[]);
+    assert_eq!(transfers, [json!({"status": "received"})]);
 
     let till = app.staff(CASHIER, "till").await;
     let sale = json!({
