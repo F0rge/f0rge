@@ -7,7 +7,7 @@ use utoipa_actix_web::service_config::ServiceConfig;
 use uuid::Uuid;
 
 use super::{
-    extract::{Json, Path},
+    extract::{Json, OptionalJson, Path},
     input::{Patch, digits, ge, gt, le, max_length, min_length, strip},
     reply::{Reply, created, no_content, ok},
     session::Staff,
@@ -154,12 +154,16 @@ async fn update_repeating_invoice(
         .await?)
 }
 
-#[utoipa::path(tag = "repeating-invoices", responses((status = 201, body = RepeatingInvoiceRunResponse)))]
+#[utoipa::path(
+    tag = "repeating-invoices",
+    request_body(content = Option<RepeatingInvoiceRun>, content_type = "application/json"),
+    responses((status = 201, body = RepeatingInvoiceRunResponse))
+)]
 #[post("/api/v1/repeating-invoices/{schedule_id}/run")]
 async fn run_repeating_invoice(
     staff: Staff,
     schedule_id: Path<Uuid>,
-    body: Option<Json<RepeatingInvoiceRun>>,
+    body: OptionalJson<RepeatingInvoiceRun>,
 ) -> Reply {
     created(
         staff

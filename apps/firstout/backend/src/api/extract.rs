@@ -98,16 +98,44 @@ impl<T: 'static> FromRequest for Json<T> {
     type Future = LocalBoxFuture<'static, Result<Self>>;
 
     fn from_request(req: &HttpRequest, payload: &mut Payload) -> Self::Future {
-        let is_json = is_json(req.content_type());
-        let payload = payload.take();
-        Box::pin(async move {
-            let body = read_body(payload).await?;
-            Ok(Self {
-                value: parse_body(&body, is_json)?,
-                shape: PhantomData,
-            })
-        })
+        collect_json(payload.take(), is_json(req.content_type()))
     }
+}
+
+/// A missing body or a JSON null is allowed. Malformed JSON and payload errors
+/// are returned to Actix. Its blanket `Option<T>` extractor would swallow them.
+pub struct OptionalJson<T>(Json<T>);
+
+impl<T: FromInput<Inner = T> + Send + 'static> Input for OptionalJson<T> {
+    type Out = Option<T>;
+
+    fn read(self, reader: &mut Reader) -> Option<Self::Out> {
+        Some(self.0).read(reader)
+    }
+}
+
+impl<T: 'static> FromRequest for OptionalJson<T> {
+    type Error = Error;
+    type Future = LocalBoxFuture<'static, Result<Self>>;
+
+    fn from_request(req: &HttpRequest, payload: &mut Payload) -> Self::Future {
+        let json = req.headers().get(CONTENT_TYPE).is_none() || is_json(req.content_type());
+        let body = collect_json(payload.take(), json);
+        Box::pin(async move { body.await.map(Self) })
+    }
+}
+
+fn collect_json<T: 'static>(
+    payload: Payload,
+    json: bool,
+) -> LocalBoxFuture<'static, Result<Json<T>>> {
+    Box::pin(async move {
+        let body = read_body(payload).await?;
+        Ok(Json {
+            value: parse_body(&body, json)?,
+            shape: PhantomData,
+        })
+    })
 }
 
 /// `application/json` and `application/*+json`.

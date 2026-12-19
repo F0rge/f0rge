@@ -6,7 +6,11 @@ use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{tax_invoices::InvoiceResponse, time::Timestamp};
+use super::{
+    error::{Error, Result},
+    tax_invoices::{InvoiceResponse, RequestedLine},
+    time::Timestamp,
+};
 
 #[derive(Debug)]
 pub struct RepeatingInvoiceDraft {
@@ -43,6 +47,23 @@ pub struct RepeatingInvoiceLineResponse {
     pub qty: i32,
     pub unit_ex_vat: Decimal,
     pub sort_order: i32,
+}
+
+impl RepeatingInvoiceLineResponse {
+    /// Issuance validates the legacy row as a free-text invoice line, independently of
+    /// the schedule create and edit requests that normally validate it.
+    pub fn into_invoice_line(self) -> Result<RequestedLine> {
+        if self.description.is_empty() || self.qty <= 0 || self.unit_ex_vat <= Decimal::ZERO {
+            return Err(Error::internal("Invalid stored repeating invoice line"));
+        }
+        Ok(RequestedLine {
+            description: self.description,
+            qty: self.qty,
+            unit_ex_vat: Some(self.unit_ex_vat),
+            sku_id: None,
+            discount_percent: Decimal::ZERO,
+        })
+    }
 }
 
 #[derive(Debug)]

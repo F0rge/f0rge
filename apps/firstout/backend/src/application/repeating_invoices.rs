@@ -1,7 +1,6 @@
 //! Schedule edits and invoice issuance share a row lock.
 
 use chrono::NaiveDate;
-use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use super::{party_archive::require_active_customer, tax_invoices};
@@ -9,10 +8,10 @@ use crate::{
     domain::{
         error::{Error, Found, Result},
         repeating_invoices::{
-            RepeatingInvoiceChange, RepeatingInvoiceDraft, RepeatingInvoiceResponse,
-            RepeatingInvoiceRunResponse,
+            RepeatingInvoiceChange, RepeatingInvoiceDraft, RepeatingInvoiceLineResponse,
+            RepeatingInvoiceResponse, RepeatingInvoiceRunResponse,
         },
-        tax_invoices::{InvoiceRequest, RequestedLine},
+        tax_invoices::InvoiceRequest,
     },
     infrastructure::db::{Tx, repeating_invoices as schedules},
 };
@@ -102,14 +101,8 @@ pub fn run(
     }
     let lines = lines
         .into_iter()
-        .map(|line| RequestedLine {
-            description: line.description,
-            qty: line.qty,
-            unit_ex_vat: Some(line.unit_ex_vat),
-            sku_id: None,
-            discount_percent: Decimal::ZERO,
-        })
-        .collect();
+        .map(RepeatingInvoiceLineResponse::into_invoice_line)
+        .collect::<Result<Vec<_>>>()?;
     let request = InvoiceRequest::new(schedule.customer_id, schedule.next_date.min(today), lines);
     let user = Some(tx.user_id()?);
     let invoice = tax_invoices::stage_create(tx, &request, user)?;
