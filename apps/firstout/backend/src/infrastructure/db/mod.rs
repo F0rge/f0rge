@@ -20,5 +20,6 @@ pub mod roles;
 pub mod skus;
 pub mod suppliers;
 pub mod team_settings;
+pub mod tenant_signup;
 
 pub use tx::{Db, IntegrityViolation, Isolation, OnIntegrity, StatementLog, Tx};

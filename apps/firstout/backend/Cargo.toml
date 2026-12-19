@@ -10,6 +10,7 @@ default-run = "firstout-backend"
 actix-http = { version = "3", default-features = false }
 actix-multipart = { version = "0.7", default-features = false }
 actix-web = { version = "4.19.0", default-features = false, features = ["macros"] }
+base64 = "0.22"
 bcrypt = "0.17"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"

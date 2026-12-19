@@ -20,9 +20,12 @@ use input::REQUEST_MODEL;
 
 // Routes. One line per module, sorted.
 pub mod auth;
+pub mod clerk_webhooks;
 pub mod health;
 pub mod locations;
 pub mod roles;
+pub mod settings;
+pub mod tenant_signup;
 pub mod users;
 
 /// Every route. A path with a fixed segment must be registered before one with a parameter
@@ -30,9 +33,12 @@ pub mod users;
 pub fn configure(cfg: &mut ServiceConfig<'_>) {
     // One line per module, sorted.
     cfg.configure(auth::configure)
+        .configure(clerk_webhooks::configure)
         .configure(health::configure)
         .configure(locations::configure)
         .configure(roles::configure)
+        .configure(settings::configure)
+        .configure(tenant_signup::configure)
         .configure(users::configure);
 }
 
