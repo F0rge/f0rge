@@ -340,19 +340,30 @@ leaf! {
     Value, openapi::ObjectBuilder::new().schema_type(openapi::schema::SchemaType::AnyValue).into() => |value| Ok(value.clone());
 }
 
+fn text_enum_schema<T: TextEnum>() -> SchemaRef {
+    openapi::ObjectBuilder::new()
+        .schema_type(Type::String)
+        .enum_values(Some(T::ALL.iter().map(|item| item.as_str())))
+        .into()
+}
+
 impl<T: TextEnum> FromInput for T {
     type Inner = Self;
 
+    /// As FastAPI: a `Literal` is written in place, an enum has a name. A parameter cannot add
+    /// the named schema to the document; some response must, as in Python.
     fn schema_ref() -> SchemaRef {
-        openapi::Ref::from_schema_name(T::NAME).into()
+        if T::IS_LITERAL {
+            text_enum_schema::<T>()
+        } else {
+            openapi::Ref::from_schema_name(T::NAME).into()
+        }
     }
 
     fn collect_schemas(schemas: &mut Vec<(String, SchemaRef)>) {
-        let values = T::ALL.iter().map(|item| item.as_str());
-        let schema = openapi::ObjectBuilder::new()
-            .schema_type(Type::String)
-            .enum_values(Some(values));
-        schemas.push((T::NAME.to_owned(), schema.into()));
+        if !T::IS_LITERAL {
+            schemas.push((T::NAME.to_owned(), text_enum_schema::<T>()));
+        }
     }
 
     fn read(
@@ -369,8 +380,12 @@ impl<T: TextEnum> FromInput for T {
                 Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
                 _ => quoted.concat(),
             };
-            // Pydantic says `literal_error` for `Literal[...]`. Same sentence.
-            Fault::new("enum", format!("Input should be {expected}"))
+            let kind = if T::IS_LITERAL {
+                "literal_error"
+            } else {
+                "enum"
+            };
+            Fault::new(kind, format!("Input should be {expected}"))
                 .with(json!({"expected": expected}))
         });
         reader.take(value, parsed.and_then(rule))
@@ -1141,7 +1156,7 @@ mod tests {
 
     text_enum! { enum Three { A = "a", B = "b", C = "c" } }
     text_enum! { enum Two { A = "a", B = "b" } }
-    text_enum! { enum Literal { X = "x", Y = "y" } }
+    text_enum! { enum XOrY: Literal { X = "x", Y = "y" } }
 
     input! {
         #[derive(Debug)]
@@ -1189,7 +1204,7 @@ mod tests {
             subs: Vec<Sub> = vec![];
             sub: Option<Sub> = None;
             e: Email = Email("a@b.com".into());
-            lit: Literal = Literal::X;
+            lit: XOrY = XOrY::X;
             obj: Map<String, Value> = Map::new();
             pat: String = "ab".into(), [lowercase];
             v: String = "v".into(), [is_v];
@@ -1224,10 +1239,7 @@ mod tests {
                 Err(Error::Invalid(issues)) => serde_json::to_value(issues).unwrap(),
                 Err(other) => panic!("{other}"),
             };
-            let mut expected = case.get("detail").cloned().unwrap_or_default();
-            if case["field"] == "lit" && expected[0]["type"] == "literal_error" {
-                expected[0]["type"] = json!("enum");
-            }
+            let expected = case.get("detail").cloned().unwrap_or_default();
             if got != expected {
                 wrong.push(format!("{body}\n  got  {got}\n  want {expected}"));
             }

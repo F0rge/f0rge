@@ -11,7 +11,7 @@ use crate::text_enum;
 pub const NAME_UNIQUE_INDEX: &str = "ix_customers_name_lower";
 
 text_enum! {
-    pub enum MatchedField { Name = "name", Email = "email", Phone = "phone" }
+    pub enum MatchedField: Literal { Name = "name", Email = "email", Phone = "phone" }
 }
 
 /// Python's `casefold`, for the one letter where it differs from lower case in practice.

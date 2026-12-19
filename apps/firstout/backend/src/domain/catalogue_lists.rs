@@ -237,7 +237,7 @@ pub fn shop_sections() -> Vec<ShopSection> {
 
 text_enum! {
     /// In display order.
-    pub enum MaterialFamily {
+    pub enum MaterialFamily: Literal {
         Fabric = "fabric",
         Leather = "leather",
         Wood = "wood",

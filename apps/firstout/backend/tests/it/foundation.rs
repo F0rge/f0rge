@@ -143,6 +143,60 @@ async fn a_wrong_method_is_told_the_first_routes_methods() {
     assert_eq!((wrong.status(), wrong.header("allow")), (405, Some("GET")));
 }
 
+/// Pydantic has an error type of its own for `Literal[...]`. The sentence is the same.
+#[actix_web::test]
+async fn a_wrong_literal_and_a_wrong_enum_have_different_error_types() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    for (path, name, kind, expected) in [
+        (
+            "/api/v1/categories",
+            "lifecycle",
+            "literal_error",
+            "'active', 'archived' or 'all'",
+        ),
+        (
+            "/api/v1/customers/options",
+            "archived",
+            "literal_error",
+            "'false', 'true' or 'all'",
+        ),
+        (
+            "/api/v1/sales-staff",
+            "status",
+            "literal_error",
+            "'active', 'inactive' or 'all'",
+        ),
+        (
+            "/api/v1/stocktakes",
+            "status",
+            "enum",
+            "'in_progress', 'completed' or 'cancelled'",
+        ),
+    ] {
+        let answer = owner.get(&format!("{path}?{name}=zz")).await.expect(422);
+        let wanted = json!({"detail": [{
+            "type": kind,
+            "loc": ["query", name],
+            "msg": format!("Input should be {expected}"),
+            "input": "zz",
+            "ctx": {"expected": expected},
+        }]});
+        assert_eq!(answer, wanted, "{path}");
+    }
+    let body = json!({"name": "Zinc", "family": "zz"});
+    let answer = owner.post("/api/v1/materials", body).await.expect(422);
+    let expected = "'fabric', 'leather', 'wood', 'stone', 'metal', 'glass', 'woven' or 'other'";
+    let wanted = json!({"detail": [{
+        "type": "literal_error",
+        "loc": ["body", "family"],
+        "msg": format!("Input should be {expected}"),
+        "input": "zz",
+        "ctx": {"expected": expected},
+    }]});
+    assert_eq!(answer, wanted);
+}
+
 /// Where the first route of a path is not its `GET`, in the Python's order. One of them is the
 /// first route of another path that matches too: `PATCH /till/held-sales/{held_id}`.
 const NOT_GET_FIRST: [(&str, &str); 13] = [
