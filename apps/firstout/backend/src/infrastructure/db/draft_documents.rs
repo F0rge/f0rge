@@ -142,3 +142,7 @@ drafts!(
     sales_order_lines,
     sales_order_id
 );
+
+pub fn quote_exists(conn: &mut PgConnection, id: Uuid) -> QueryResult<bool> {
+    diesel::select(diesel::dsl::exists(quotes::table.find(id))).get_result(conn)
+}

@@ -146,7 +146,7 @@ pub fn pdf_unit_basis_note(including_vat: bool) -> &'static str {
 }
 
 /// Python's `f"{value:.2f}"`, which rounds half to even.
-pub(super) fn two_decimals(value: Decimal) -> String {
+pub fn two_decimals(value: Decimal) -> String {
     super::money::quantize(value, 2, super::money::HALF_EVEN).to_string()
 }
 
