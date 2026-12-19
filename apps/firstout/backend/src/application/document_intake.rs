@@ -29,7 +29,10 @@ use crate::{
         },
     },
     infrastructure::{
-        db::{Tx, document_intake as rows, purchase_orders as orders, skus as sku_rows},
+        db::{
+            Tx, document_intake as rows, purchase_orders as orders, skus as sku_rows,
+            suppliers as supplier_rows,
+        },
         pdf::intake,
     },
     state::AppState,
@@ -170,6 +173,8 @@ fn model(state: &AppState, parts: Vec<Value>, hint: bool) -> Result<(Value, Mode
             text
         }
         Value::String(text) => text.clone(),
+        // Python's string representation of an empty dictionary is valid JSON.
+        Value::Object(object) if object.is_empty() => "{}".to_owned(),
         _ => return Err(Error::validation(UNREADABLE)),
     };
     let text = content.trim();
@@ -357,6 +362,9 @@ fn resolve_supplier(tx: &mut Tx<'_>, data: &ConfirmProforma, currency: &str) -> 
         },
     )?;
     tx.checkpoint()?;
+    let tenant = tx.team_id()?;
+    supplier_rows::by_id(tx, tenant, supplier.id)?
+        .ok_or_else(|| Error::internal("Created supplier could not be reloaded"))?;
     Ok(supplier.id)
 }
 

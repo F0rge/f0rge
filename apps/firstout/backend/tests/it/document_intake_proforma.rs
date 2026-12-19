@@ -496,6 +496,36 @@ async fn test_object_content_is_refused_by_extract_and_hinted_suggestions() {
 }
 
 #[actix_web::test]
+async fn test_empty_object_model_content_keeps_python_empty_result() {
+    use firstout_backend::application::ports::ModelAnswer;
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let queue_empty = || {
+        app.fakes().documents.answer_with(Ok(ModelAnswer::Body(
+            json!({"choices": [{"message": {"content": {}}}]}),
+        )));
+    };
+    queue_empty();
+    let review = extract(&owner, "fixture.pdf", "application/pdf", b"%PDF-1.4")
+        .await
+        .expect(200);
+    assert_eq!(review["document_number"], "");
+    assert_eq!(review["lines"], json!([]));
+    queue_empty();
+    let suggested = owner
+        .post(
+            "/api/v1/document-intake/sku-suggestions",
+            json!({
+                "description": "Fixture cushion", "hint": "Keep defaults"
+            }),
+        )
+        .await
+        .expect(200);
+    assert_eq!(suggested["source"], "model");
+    assert_eq!(suggested["name"], "Fixture cushion");
+}
+
+#[actix_web::test]
 async fn test_purchasing_forms_bind_the_last_raw_part_and_validate_in_signature_order() {
     use crate::support::factories::purchasing::MINIMAL_PDF;
     use actix_web::http::Method;
@@ -1263,5 +1293,31 @@ async fn test_purchasing_intake_never_opens_storage_for_another_tenant() {
     }
     assert_eq!(app.fakes().storage.calls(), before);
     assert_eq!(app.rows("SELECT id FROM proformas", &[]).len(), 1);
+    assert!(app.rows("SELECT id FROM purchase_orders", &[]).is_empty());
+}
+
+#[actix_web::test]
+async fn test_confirm_does_not_file_when_a_committed_new_supplier_cannot_reload() {
+    use crate::support::factories::purchase_orders::hide_after_commit;
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    hide_after_commit(
+        &app,
+        "suppliers",
+        "suppliers",
+        "id",
+        "NEW.name = 'Committed fixture supplier'",
+    );
+    let payload = json!({"create_supplier":{"name": "Committed fixture supplier", "default_currency": "ZAR"},
+        "document_number": "SUPPLIER-RELOAD", "document_date": "2026-03-01", "currency": "ZAR",
+        "lines": [{"description": "Fixture item", "qty": 2, "unit_price": "10.00"}]});
+    let response = confirm_proforma(&owner, &payload).await;
+    assert_eq!(response.status(), 500, "{}", response.text());
+    assert_eq!(
+        app.rows("SELECT name FROM suppliers", &[]),
+        [json!({"name":"Committed fixture supplier"})]
+    );
+    assert!(app.fakes().storage.calls().is_empty());
+    assert!(app.rows("SELECT id FROM proformas", &[]).is_empty());
     assert!(app.rows("SELECT id FROM purchase_orders", &[]).is_empty());
 }
