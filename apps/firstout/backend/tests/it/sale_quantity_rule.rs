@@ -1,28 +1,191 @@
 //! The sale quantity rule: a SKU's "sold in multiples of" and "minimum quantity".
 //!
 //! Checked per line by Sale line pricing; sales.price_override may break it; a saved line
-//! whose quantity is unchanged is not checked again (ADR 0002's kept-value rule). The rule
-//! itself is tested beside its code: see the `unit` rows of `LEDGER.csv`.
+//! whose quantity is unchanged is not checked again (ADR 0002's kept-value rule). Its message
+//! is tested in `src/domain/sale_line_pricing.rs`.
 
 use chrono::Utc;
-use firstout_backend::domain::time::shop_date;
+use firstout_backend::{
+    application::sale_line_pricing::authority_of,
+    domain::{
+        error::{Error, Refusal},
+        sale_line_pricing::{PricingAuthority, SaleLineRequest, SalePricePreview},
+        skus::Sku,
+        time::shop_date,
+    },
+};
+use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::support::{
-    Client, OWNER_EMAIL, Response, TestApp,
-    factories::{
-        customers::customer,
-        laybys::layby_payload,
-        portal::portal_client,
-        roles::create_role,
-        skus::{priced_sku, set_sell_rule},
-        stock::stocked_at_bedfordview,
-        till::{HELD, PRICE_PREVIEW, SALES, basket, fill_basket, line, stocked},
+use crate::{
+    sale_line_pricing::{NOBODY, price, reload, retail_customer, saved, sku},
+    support::{
+        Client, OWNER_EMAIL, Response, TestApp,
+        factories::{
+            customers::customer,
+            laybys::layby_payload,
+            portal::portal_client,
+            roles::create_role,
+            skus::{priced_sku, set_sell_rule},
+            stock::stocked_at_bedfordview,
+            till::{HELD, PRICE_PREVIEW, SALES, basket, fill_basket, line, stocked},
+        },
     },
 };
 
 const QUOTES: &str = "/api/v1/quotes";
+const MULTIPLES: &str = "Oslo dining chair is sold in multiples of 2.";
+const MULTIPLES_AND_MINIMUM: &str = "Oslo dining chair is sold in multiples of 2, minimum 4.";
+
+fn ruled_sku(app: &TestApp, our_ref: &str, multiple: i64, minimum: i64) -> Sku {
+    let id = sku(app, our_ref, "100.00", None).id;
+    set_sell_rule(app, &id.to_string(), multiple, minimum);
+    app.sql(
+        "UPDATE skus SET name = 'Oslo dining chair' WHERE id = $1::uuid",
+        &[&id.to_string()],
+    );
+    reload(app, id)
+}
+
+/// The payload of Python's `SaleQuantityRuleError`.
+#[track_caller]
+fn rule_refusal(result: Result<SalePricePreview, Error>) -> Value {
+    match result {
+        Err(Error::Refused(refusal)) => {
+            let Refusal { detail, .. } = *refusal;
+            assert_eq!(detail["code"], "sale_quantity_rule", "{detail}");
+            detail
+        }
+        other => panic!("expected the quantity rule: {other:?}"),
+    }
+}
+
+#[actix_web::test]
+async fn test_preview_reports_and_enforcing_refuses_with_the_offending_lines() {
+    let app = TestApp::new().await;
+    let sku = ruled_sku(&app, "QR-BROKEN", 2, 4);
+    let fine = ruled_sku(&app, "QR-FINE", 2, 2);
+    let customer = retail_customer(&app);
+    let lines = [SaleLineRequest::of(&sku, 3), SaleLineRequest::of(&fine, 2)];
+
+    let preview = price(&app, &customer, &lines, NOBODY, false).unwrap();
+    let [broken, ok] = preview.lines.as_slice() else {
+        panic!("two lines expected")
+    };
+    assert_eq!(broken.blocked_by, Some("quantity_rule"));
+    assert_eq!(broken.quantity_rule.as_deref(), Some(MULTIPLES_AND_MINIMUM));
+    // The amounts are still the line's: the rule does not change a price.
+    assert_eq!(broken.ex_vat, Decimal::from(300));
+    assert_eq!((ok.blocked_by, &ok.quantity_rule), (None, &None));
+
+    let refused = rule_refusal(price(&app, &customer, &lines, NOBODY, true));
+    assert_eq!(
+        refused,
+        json!({
+            "code": "sale_quantity_rule",
+            "message": MULTIPLES_AND_MINIMUM,
+            "lines": [{
+                "sku_id": sku.id,
+                "our_ref": "QR-BROKEN",
+                "name": "Oslo dining chair",
+                "qty": 3,
+                "sell_multiple": 2,
+                "min_sell_qty": 4,
+                "message": MULTIPLES_AND_MINIMUM,
+            }],
+        })
+    );
+}
+
+#[actix_web::test]
+async fn test_price_override_may_break_the_rule_and_still_sees_it() {
+    let app = TestApp::new().await;
+    let sku = ruled_sku(&app, "QR-OVER", 2, 2);
+    let customer = retail_customer(&app);
+    let line = [SaleLineRequest::of(&sku, 1)];
+    let overrides = PricingAuthority {
+        can_override: true,
+        ..NOBODY
+    };
+    for authority in [overrides, PricingAuthority::system()] {
+        let priced = price(&app, &customer, &line, authority, true).unwrap();
+        assert_eq!(priced.lines[0].blocked_by, None);
+        // The till shows this as a notice: a batch is being broken.
+        assert_eq!(priced.lines[0].quantity_rule.as_deref(), Some(MULTIPLES));
+    }
+    // A portal order has no authority.
+    let nobody = app.tx(|tx| authority_of(tx, None));
+    rule_refusal(price(&app, &customer, &line, nobody, true));
+}
+
+#[actix_web::test]
+async fn test_a_permission_refusal_comes_before_the_quantity_rule() {
+    let app = TestApp::new().await;
+    let sku = ruled_sku(&app, "QR-FIRST", 2, 2);
+    let customer = retail_customer(&app);
+    let line = [SaleLineRequest {
+        discount_percent: Decimal::from(5),
+        ..SaleLineRequest::of(&sku, 1)
+    }];
+    let preview = price(&app, &customer, &line, NOBODY, false).unwrap();
+    assert_eq!(preview.lines[0].blocked_by, Some("till.discount"));
+    assert!(preview.lines[0].quantity_rule.is_some());
+}
+
+#[actix_web::test]
+async fn test_free_text_and_kit_lines() {
+    let app = TestApp::new().await;
+    let customer = retail_customer(&app);
+    let free = [SaleLineRequest::free_text(3, Decimal::from(10))];
+    let priced = price(&app, &customer, &free, NOBODY, true).unwrap();
+    assert_eq!(priced.lines[0].quantity_rule, None);
+
+    // A kit line is checked against the kit's own rule; its components' rules do not apply.
+    let kit = ruled_sku(&app, "QR-KIT", 1, 1);
+    let component = ruled_sku(&app, "QR-PART", 4, 4);
+    app.sql(
+        "INSERT INTO sku_bom_lines (id, parent_sku_id, component_sku_id, qty, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 1, now(), now())",
+        &[&kit.id.to_string(), &component.id.to_string()],
+    );
+    let priced = price(
+        &app,
+        &customer,
+        &[SaleLineRequest::of(&kit, 1)],
+        NOBODY,
+        true,
+    );
+    assert_eq!(priced.unwrap().lines[0].quantity_rule, None);
+    set_sell_rule(&app, &kit.id.to_string(), 2, 2);
+    let kit = reload(&app, kit.id);
+    let line = [SaleLineRequest::of(&kit, 1)];
+    rule_refusal(price(&app, &customer, &line, NOBODY, true));
+}
+
+#[actix_web::test]
+async fn test_a_saved_quantity_is_kept_and_a_changed_one_is_checked() {
+    let app = TestApp::new().await;
+    let sku = ruled_sku(&app, "QR-SAVED", 2, 2);
+    let customer = retail_customer(&app);
+    let with_line = |quantity| SaleLineRequest {
+        saved: Some(saved("100.00", "0", 3)),
+        ..SaleLineRequest::of(&sku, quantity)
+    };
+    let with_quantity = |quantity| SaleLineRequest {
+        saved_quantity: Some(3),
+        ..SaleLineRequest::of(&sku, quantity)
+    };
+    for line in [with_line(3), with_quantity(3)] {
+        let priced = price(&app, &customer, &[line], NOBODY, true).unwrap();
+        let line = &priced.lines[0];
+        assert_eq!((line.blocked_by, &line.quantity_rule), (None, &None));
+    }
+    // Fewer units is a change too.
+    for line in [with_line(5), with_quantity(1)] {
+        rule_refusal(price(&app, &customer, &[line], NOBODY, true));
+    }
+}
 
 #[actix_web::test]
 async fn test_sales_order_and_trade_portal_refuse_an_off_rule_quantity() {

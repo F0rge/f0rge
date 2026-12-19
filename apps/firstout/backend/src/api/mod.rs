@@ -12,6 +12,7 @@ use utoipa_actix_web::service_config::ServiceConfig;
 pub mod extract;
 pub mod input;
 pub mod party_archive;
+pub mod portal_models;
 pub mod reply;
 pub mod session;
 pub mod stored_files;
@@ -26,13 +27,17 @@ pub mod books_periods;
 pub mod catalogue_lists;
 pub mod category_accounts;
 pub mod cost_audit;
+pub mod customers;
 pub mod health;
 pub mod inventory;
 pub mod journal_import;
 pub mod journals;
 pub mod locations;
+pub mod price_lists;
 pub mod roles;
+pub mod sales_staff;
 pub mod stocktakes;
+pub mod suppliers;
 pub mod users;
 
 /// Every route. A path with a fixed segment must be registered before one with a parameter
@@ -46,13 +51,17 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(catalogue_lists::configure)
         .configure(category_accounts::configure)
         .configure(cost_audit::configure)
+        .configure(customers::configure)
         .configure(health::configure)
         .configure(inventory::configure)
         .configure(journal_import::configure)
         .configure(journals::configure)
         .configure(locations::configure)
+        .configure(price_lists::configure)
         .configure(roles::configure)
+        .configure(sales_staff::configure)
         .configure(stocktakes::configure)
+        .configure(suppliers::configure)
         .configure(users::configure);
 }
 
