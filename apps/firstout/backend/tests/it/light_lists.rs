@@ -499,7 +499,9 @@ async fn test_light_lists_do_not_cost_more_per_row() {
         for path in paths.clone() {
             app.take_statements();
             let rows = get(&owner, path).await;
-            assert!(!list(&rows).is_empty(), "{path}");
+            // The lead time report is an object, the others are lists.
+            let empty = rows.as_array().is_some_and(Vec::is_empty);
+            assert!(!empty && !rows.is_null(), "{path}");
             statements.insert(*path, app.take_statements().len());
         }
         statements

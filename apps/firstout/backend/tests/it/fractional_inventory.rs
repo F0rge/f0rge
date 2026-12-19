@@ -190,16 +190,18 @@ async fn test_real_po_receipt_preserves_unknown_existing_cost_but_prices_fresh_s
         });
         let order_id = create(&owner, "purchase-orders", order).await;
         act(&owner, &format!("purchase-orders/{order_id}/on-water")).await;
+        // Python lands 100 + 0 + 0. Production refuses a landing bill of zero
+        // (`ck_landing_bills_amount`), so the same R100 is split over the three.
         let landing = [
             ("fx_to_zar", "1"),
             ("factory_invoice_number", "F"),
-            ("factory_amount", "100"),
+            ("factory_amount", "98"),
             ("factory_currency", "ZAR"),
             ("freight_invoice_number", "FR"),
-            ("freight_amount", "0"),
+            ("freight_amount", "1"),
             ("freight_currency", "ZAR"),
             ("clearance_invoice_number", "CL"),
-            ("clearance_amount", "0"),
+            ("clearance_amount", "1"),
             ("clearance_currency", "ZAR"),
         ];
         let files = ["factory_file", "freight_file", "clearance_file"]
