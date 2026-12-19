@@ -1,6 +1,7 @@
 //! Business rules and core types. Pure: no database, HTTP, environment or clock reads.
 
 // One line per module, sorted.
+pub mod abc;
 pub mod accounts;
 pub mod archive_documents;
 pub mod bank_csv;
@@ -29,6 +30,7 @@ pub mod items_label;
 pub mod journal_csv;
 pub mod journals;
 pub mod landed_cost;
+pub mod lead_times;
 pub mod location_bins;
 pub mod location_stock;
 pub mod locations;
@@ -49,6 +51,8 @@ pub mod purchase_orders;
 pub mod quantity;
 pub mod release;
 pub mod reorder;
+pub mod reports;
+pub mod reports_export;
 pub mod roles;
 pub mod sale_line_pricing;
 pub mod sales_staff;

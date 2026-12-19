@@ -1,14 +1,229 @@
+//! SKU and category contribution to invoiced sales.
+use crate::domain::{
+    error::{Error, Result},
+    money::{HALF_EVEN, divide, quantize},
+};
+use chrono::{Months, NaiveDate};
+use rust_decimal::Decimal;
+use serde::Serialize;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct SkuCriticalityLine {
+    pub sku_id: Uuid,
+    pub our_ref: String,
+    pub name: String,
+    pub category: Option<String>,
+    pub qty: i64,
+    pub value_zar: Decimal,
+    pub share_pct: Decimal,
+    pub cumulative_pct: Decimal,
+    pub abc_class: String,
+    pub hits_50pct_band: bool,
+    pub is_a: bool,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct SkuCriticalityCategoryLine {
+    pub category: String,
+    pub qty: i64,
+    pub value_zar: Decimal,
+    pub share_pct: Decimal,
+    pub cumulative_pct: Decimal,
+    pub abc_class: String,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct SkuCriticalityReport {
+    pub from_date: NaiveDate,
+    pub to_date: NaiveDate,
+    pub sku_count_for_50pct: i64,
+    pub sku_count_for_80pct: i64,
+    pub top_sku_share_pct: Decimal,
+    pub lines: Vec<SkuCriticalityLine>,
+    pub categories: Vec<SkuCriticalityCategoryLine>,
+}
+
+pub fn check_range(from: NaiveDate, to: NaiveDate) -> Result<()> {
+    if from > to {
+        return Err(Error::validation(
+            "The start date must be on or before the end date.",
+        ));
+    }
+    Ok(())
+}
+
+pub fn resolve_range(
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+    today: NaiveDate,
+) -> Result<(NaiveDate, NaiveDate)> {
+    match (from, to) {
+        (Some(from), Some(to)) => {
+            check_range(from, to)?;
+            Ok((from, to))
+        }
+        (None, None) => Ok((
+            today
+                .checked_sub_months(Months::new(12))
+                .ok_or_else(|| Error::validation("Invalid report date"))?,
+            today,
+        )),
+        _ => Err(Error::validation(
+            "Provide both a start and an end date, or neither.",
+        )),
+    }
+}
+
+pub struct AbcSkuInput {
+    pub sku_id: Uuid,
+    pub our_ref: String,
+    pub name: String,
+    pub category: Option<String>,
+    pub qty: i64,
+    pub value_zar: Decimal,
+}
+
+struct Rank {
+    share_pct: Decimal,
+    cumulative_pct: Decimal,
+    class: &'static str,
+}
+
+fn ranks(values: impl IntoIterator<Item = Decimal>) -> Vec<(Rank, Decimal)> {
+    let values: Vec<_> = values.into_iter().collect();
+    let total: Decimal = values.iter().copied().sum();
+    let mut cumulative = Decimal::ZERO;
+    values
+        .into_iter()
+        .map(|value| {
+            let share = divide(value, total).unwrap_or_default();
+            cumulative += share;
+            let class = if cumulative <= Decimal::new(80, 2) {
+                "A"
+            } else if cumulative <= Decimal::new(95, 2) {
+                "B"
+            } else {
+                "C"
+            };
+            (
+                Rank {
+                    share_pct: quantize(share * Decimal::from(100), 2, HALF_EVEN),
+                    cumulative_pct: quantize(cumulative * Decimal::from(100), 2, HALF_EVEN),
+                    class,
+                },
+                cumulative,
+            )
+        })
+        .collect()
+}
+
+pub fn build_abc_report(
+    mut rows: Vec<AbcSkuInput>,
+    from_date: NaiveDate,
+    to_date: NaiveDate,
+) -> SkuCriticalityReport {
+    rows.retain(|row| row.value_zar > Decimal::ZERO);
+    rows.sort_by_key(|row| std::cmp::Reverse(row.value_zar));
+
+    // Category insertion order breaks value ties, like the ordered Python mapping.
+    let mut grouped: Vec<(String, i64, Decimal)> = Vec::new();
+    let mut groups = std::collections::HashMap::new();
+    for row in &rows {
+        let category = row
+            .category
+            .as_deref()
+            .filter(|label| !label.is_empty())
+            .unwrap_or("Uncategorised");
+        let index = *groups.entry(category).or_insert_with(|| {
+            grouped.push((category.to_owned(), 0, Decimal::ZERO));
+            grouped.len() - 1
+        });
+        grouped[index].1 += row.qty;
+        grouped[index].2 += row.value_zar;
+    }
+    grouped.sort_by_key(|row| std::cmp::Reverse(row.2));
+    let categories = ranks(grouped.iter().map(|row| row.2))
+        .into_iter()
+        .zip(grouped)
+        .map(
+            |((rank, _), (category, qty, value_zar))| SkuCriticalityCategoryLine {
+                category,
+                qty,
+                value_zar,
+                share_pct: rank.share_pct,
+                cumulative_pct: rank.cumulative_pct,
+                abc_class: rank.class.into(),
+            },
+        )
+        .collect();
+
+    let mut sku_count_for_50pct = 0;
+    let mut sku_count_for_80pct = 0;
+    let ranks = ranks(rows.iter().map(|row| row.value_zar));
+    let top_sku_share_pct = ranks
+        .first()
+        .map_or(Decimal::ZERO, |(rank, _)| rank.share_pct);
+    let lines = ranks
+        .into_iter()
+        .zip(rows)
+        .enumerate()
+        .map(|(index, ((rank, cumulative), row))| {
+            let hits_50pct_band = sku_count_for_50pct == 0 && cumulative >= Decimal::new(50, 2);
+            if hits_50pct_band {
+                sku_count_for_50pct = index as i64 + 1;
+            }
+            if sku_count_for_80pct == 0 && cumulative >= Decimal::new(80, 2) {
+                sku_count_for_80pct = index as i64 + 1;
+            }
+            SkuCriticalityLine {
+                sku_id: row.sku_id,
+                our_ref: row.our_ref,
+                name: row.name,
+                category: row.category,
+                qty: row.qty,
+                value_zar: row.value_zar,
+                share_pct: rank.share_pct,
+                cumulative_pct: rank.cumulative_pct,
+                abc_class: rank.class.into(),
+                hits_50pct_band,
+                is_a: rank.class == "A",
+            }
+        })
+        .collect();
+    SkuCriticalityReport {
+        from_date,
+        to_date,
+        sku_count_for_50pct,
+        sku_count_for_80pct,
+        top_sku_share_pct,
+        lines,
+        categories,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn test_abc_three_way_split_50_30_20() {
-        let rows = [("A", Some("Seating"), 50), ("B", Some("Tables"), 30), ("C", None, 20)]
-            .into_iter().map(|(our_ref, category, value)| AbcSkuInput {
-                sku_id: Uuid::new_v4(), our_ref: our_ref.into(), name: our_ref.into(),
-                category: category.map(str::to_owned), qty: 1, value_zar: Decimal::from(value),
-            }).collect();
+        let rows = [
+            ("A", Some("Seating"), 50),
+            ("B", Some("Tables"), 30),
+            ("C", None, 20),
+        ]
+        .into_iter()
+        .map(|(our_ref, category, value)| AbcSkuInput {
+            sku_id: Uuid::new_v4(),
+            our_ref: our_ref.into(),
+            name: our_ref.into(),
+            category: category.map(str::to_owned),
+            qty: 1,
+            value_zar: Decimal::from(value),
+        })
+        .collect();
         let day = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
         let report = build_abc_report(rows, day, day);
         assert_eq!(report.top_sku_share_pct, Decimal::new(5000, 2));
@@ -19,7 +234,11 @@ mod tests {
             ("B", 3000, 8000, "A", false, true),
             ("C", 2000, 10000, "C", false, false),
         ] {
-            let line = report.lines.iter().find(|line| line.our_ref == reference).unwrap();
+            let line = report
+                .lines
+                .iter()
+                .find(|line| line.our_ref == reference)
+                .unwrap();
             assert_eq!(line.share_pct, Decimal::new(share, 2));
             assert_eq!(line.cumulative_pct, Decimal::new(cumulative, 2));
             assert_eq!(line.abc_class, class);
@@ -27,7 +246,11 @@ mod tests {
             assert_eq!(line.is_a, is_a);
         }
         for (label, share) in [("Seating", 5000), ("Tables", 3000), ("Uncategorised", 2000)] {
-            let line = report.categories.iter().find(|line| line.category == label).unwrap();
+            let line = report
+                .categories
+                .iter()
+                .find(|line| line.category == label)
+                .unwrap();
             assert_eq!(line.share_pct, Decimal::new(share, 2));
         }
     }

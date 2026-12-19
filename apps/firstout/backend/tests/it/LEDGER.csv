@@ -786,7 +786,7 @@ tests/test_sku_catalogue_lists_migration.py,test_frozen_shop_sections_match_the_
 tests/test_sku_catalogue_page.py,test_sku_list_without_limit_stays_an_array,tests/it/sku_catalogue_page.rs,ported,
 tests/test_sku_catalogue_page.py,test_sku_page_and_unit_costs_share_filters,tests/it/sku_catalogue_page.rs,ported,
 tests/test_sku_catalogue_page.py,test_unit_costs_hidden_without_permission,tests/it/sku_catalogue_page.rs,ported,
-tests/test_sku_criticality.py,test_abc_three_way_split_50_30_20,src/domain/abc.rs,unit_pending,build_abc_report (app/services/abc.py); owed by i-reports
+tests/test_sku_criticality.py,test_abc_three_way_split_50_30_20,src/domain/abc.rs,unit,build_abc_report (app/services/abc.py)
 tests/test_sku_criticality.py,test_sku_criticality_till_sale_ex_vat,tests/it/sku_criticality.rs,ported,
 tests/test_sku_criticality.py,test_sales_by_sku_csv_header_unchanged,tests/it/sku_criticality.rs,ported,
 tests/test_sku_criticality.py,test_sku_criticality_does_not_write_lead_time_days,tests/it/sku_criticality.rs,ported,

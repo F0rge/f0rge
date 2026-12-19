@@ -36,6 +36,7 @@ pub mod purchase_orders;
 pub mod record_tokens;
 pub mod release;
 pub mod reorder;
+pub mod reports;
 pub mod roles;
 pub mod sale_line_pricing;
 pub mod sales_staff;
