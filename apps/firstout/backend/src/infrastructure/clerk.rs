@@ -1,0 +1,412 @@
+//! Clerk: session token verification and the server API.
+//!
+//! Upstream bodies, tokens and credentials never reach an error message or a log.
+
+use std::{
+    collections::HashMap,
+    sync::Mutex,
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use jsonwebtoken::{
+    Algorithm, DecodingKey, Validation, decode, decode_header,
+    jwk::{JwkSet, PublicKeyUse},
+};
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::http::{HTTP, percent_encode};
+use crate::{
+    application::ports::{IdentityProvider, NewOrganisation, SessionVerifier},
+    config::Config,
+    domain::{
+        error::{Error, Result},
+        identity::{ClerkSession, SessionNeeds, clerk_session},
+    },
+};
+
+/// Where the issuer's public keys come from.
+pub enum KeySource {
+    /// `<issuer>/.well-known/jwks.json`, kept for five minutes.
+    Jwks,
+    /// One known key, for tests.
+    Fixed(Box<DecodingKey>),
+}
+
+const KEY_LIFETIME: Duration = Duration::from_secs(300);
+
+/// Python's `verify_clerk_session`. `libs/rust/identity` does not fit: it verifies Cloudflare
+/// Access assertions against one audience and an approved email list.
+pub struct ClerkSessions {
+    available: bool,
+    issuer: String,
+    authorized_parties: Vec<String>,
+    source: KeySource,
+    keys: Mutex<Option<(Instant, HashMap<String, DecodingKey>)>>,
+}
+
+impl ClerkSessions {
+    pub fn new(config: &Config, source: KeySource) -> Self {
+        Self {
+            available: config.is_enforced()
+                && config.clerk_enabled
+                && config.clerk_issuer.starts_with("https://"),
+            issuer: config.clerk_issuer.clone(),
+            authorized_parties: config.clerk_authorized_parties.clone(),
+            source,
+            keys: Mutex::new(None),
+        }
+    }
+
+    fn key(&self, token: &str) -> Option<DecodingKey> {
+        let key_id = match &self.source {
+            KeySource::Fixed(key) => return Some((**key).clone()),
+            KeySource::Jwks => decode_header(token).ok()?.kid?,
+        };
+        // Held while fetching, so concurrent requests share one download.
+        let mut keys = self.keys.lock().ok()?;
+        let fresh = keys
+            .as_ref()
+            .filter(|(loaded, _)| loaded.elapsed() < KEY_LIFETIME);
+        if let Some(key) = fresh.and_then(|(_, known)| known.get(&key_id)) {
+            return Some(key.clone());
+        }
+        let known = self.download_keys()?;
+        let key = known.get(&key_id).cloned();
+        *keys = Some((Instant::now(), known));
+        key
+    }
+
+    fn download_keys(&self) -> Option<HashMap<String, DecodingKey>> {
+        let url = format!(
+            "{}/.well-known/jwks.json",
+            self.issuer.trim_end_matches('/')
+        );
+        let response = HTTP.get(url).timeout(Duration::from_secs(5)).send().ok()?;
+        let set: JwkSet = response.error_for_status().ok()?.json().ok()?;
+        let signing = set.keys.iter().filter(|key| {
+            matches!(
+                key.common.public_key_use,
+                None | Some(PublicKeyUse::Signature)
+            )
+        });
+        Some(
+            signing
+                .filter_map(|key| {
+                    Some((key.common.key_id.clone()?, DecodingKey::from_jwk(key).ok()?))
+                })
+                .collect(),
+        )
+    }
+
+    /// The claims of a token with a valid RS256 signature. Their content is checked apart.
+    fn signed_claims(&self, token: &str) -> Option<Value> {
+        let mut signature_only = Validation::new(Algorithm::RS256);
+        signature_only.required_spec_claims.clear();
+        signature_only.validate_exp = false;
+        signature_only.validate_aud = false;
+        decode::<Value>(token, &self.key(token)?, &signature_only)
+            .ok()
+            .map(|token| token.claims)
+    }
+}
+
+impl SessionVerifier for ClerkSessions {
+    fn verify(&self, token: &str, needs: SessionNeeds) -> Result<ClerkSession> {
+        if !self.available {
+            return Err(Error::unauthorized("Clerk authentication unavailable"));
+        }
+        let claims = self
+            .signed_claims(token)
+            .ok_or_else(|| Error::unauthorized("Invalid Clerk session"))?;
+        // The real clock, not the `Clock` port: a token's lifetime is not business time.
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(Error::internal)?;
+        clerk_session(
+            &claims,
+            needs,
+            &self.issuer,
+            &self.authorized_parties,
+            now.as_secs_f64(),
+        )
+    }
+}
+
+/// Python's `ClerkAPI`.
+pub struct ClerkApi {
+    base: String,
+    secret: String,
+    sign_up_url: String,
+}
+
+impl ClerkApi {
+    pub fn new(config: &Config) -> Self {
+        Self::with_base(config, "https://api.clerk.com/v1")
+    }
+
+    /// `base` is a local server in tests.
+    pub fn with_base(config: &Config, base: &str) -> Self {
+        Self {
+            base: base.to_owned(),
+            secret: config.clerk_secret_key.clone(),
+            sign_up_url: format!("{}/sign-up", config.app_url()),
+        }
+    }
+
+    /// `None` when Clerk answers 404.
+    fn request(
+        &self,
+        method: &Method,
+        path: &str,
+        body: Option<&Value>,
+        query: &[(&str, String)],
+    ) -> Result<Option<Value>> {
+        if self.secret.is_empty() {
+            return Err(Error::external(
+                "Clerk server credentials are not configured",
+            ));
+        }
+        for attempt in 0..3 {
+            let mut request = HTTP
+                .request(method.clone(), format!("{}{path}", self.base))
+                .bearer_auth(&self.secret)
+                .query(query)
+                .timeout(Duration::from_secs(15));
+            if let Some(body) = body {
+                request = request.json(body);
+            }
+            let response = request
+                .send()
+                .map_err(|_| Error::external("Clerk is unavailable; retry safely"))?;
+            match response.status() {
+                StatusCode::TOO_MANY_REQUESTS if attempt < 2 => {
+                    thread::sleep(Duration::from_secs(1 << attempt));
+                }
+                StatusCode::NOT_FOUND => return Ok(None),
+                StatusCode::CONFLICT | StatusCode::UNPROCESSABLE_ENTITY => {
+                    return Err(Error::conflict(
+                        "Clerk could not create this identity or organisation; review existing records",
+                    ));
+                }
+                status if status.is_success() => {
+                    let text = response.text().unwrap_or_default();
+                    if text.is_empty() {
+                        return Ok(Some(json!({})));
+                    }
+                    return serde_json::from_str(&text)
+                        .map(Some)
+                        .map_err(|_| Error::external("Clerk returned an invalid response"));
+                }
+                _ => return Err(request_failed()),
+            }
+        }
+        Err(Error::external("Clerk rate limit reached; retry later"))
+    }
+
+    fn required(&self, method: &Method, path: &str, body: Option<&Value>) -> Result<Value> {
+        self.request(method, path, body, &[])?
+            .ok_or_else(request_failed)
+    }
+
+    fn list(&self, path: &str, filter: Option<(&str, &str)>) -> Result<Vec<Value>> {
+        const PAGE: usize = 100;
+        let mut items = Vec::new();
+        for offset in (0..10_000).step_by(PAGE) {
+            let mut query = vec![("limit", PAGE.to_string()), ("offset", offset.to_string())];
+            query.extend(filter.map(|(name, value)| (name, value.to_owned())));
+            let page = match self.request(&Method::GET, path, None, &query)? {
+                Some(Value::Array(page)) => page,
+                Some(Value::Object(mut body)) => match body.remove("data") {
+                    Some(Value::Array(page)) => page,
+                    None => Vec::new(),
+                    Some(_) => return Err(Error::external("Clerk returned an invalid list")),
+                },
+                Some(_) => return Err(Error::external("Clerk returned an invalid list")),
+                None => return Err(request_failed()),
+            };
+            let count = page.len();
+            items.extend(page);
+            if count < PAGE {
+                return Ok(items);
+            }
+        }
+        Err(Error::external(
+            "Clerk result exceeds the supported directory size",
+        ))
+    }
+}
+
+fn request_failed() -> Error {
+    Error::external("Clerk request failed; retry safely")
+}
+
+/// A Clerk ID as one path segment.
+fn segment(id: &str) -> String {
+    percent_encode(id, "")
+}
+
+fn member_subject(member: &Value) -> Option<&str> {
+    member.get("public_user_data")?.get("user_id")?.as_str()
+}
+
+fn record_id(record: &Value) -> Result<String> {
+    record
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| Error::external("Clerk returned an invalid response"))
+}
+
+impl IdentityProvider for ClerkApi {
+    fn session_active(&self, session_id: &str) -> Result<bool> {
+        let path = format!("/sessions/{}", segment(session_id));
+        let session = self
+            .request(&Method::GET, &path, None, &[])?
+            .unwrap_or_default();
+        Ok(session["id"] == session_id && session["status"] == "active")
+    }
+
+    fn revoke_session(&self, session_id: &str) -> Result<()> {
+        let path = format!("/sessions/{}/revoke", segment(session_id));
+        self.request(&Method::POST, &path, None, &[]).map(|_| ())
+    }
+
+    fn user(&self, subject: &str) -> Result<Value> {
+        self.required(&Method::GET, &format!("/users/{}", segment(subject)), None)
+    }
+
+    fn staff_access_active(&self, subject: &str, organisation: &str) -> Result<bool> {
+        let path = format!("/users/{}", segment(subject));
+        let Some(profile) = self.request(&Method::GET, &path, None, &[])? else {
+            return Ok(false);
+        };
+        if profile["id"] != subject {
+            return Err(Error::external("Clerk returned an invalid user"));
+        }
+        let invalid_status = || Error::external("Clerk returned an invalid user status");
+        for (name, default) in [
+            ("banned", None),
+            ("locked", None),
+            ("deprovisioned", Some(false)),
+        ] {
+            let blocked = match profile.get(name) {
+                None => default,
+                Some(value) => value.as_bool(),
+            };
+            if blocked.ok_or_else(invalid_status)? {
+                return Ok(false);
+            }
+        }
+        let path = format!("/organizations/{}/memberships", segment(organisation));
+        let query = [("user_id", subject.to_owned()), ("limit", "1".to_owned())];
+        let members = match self.request(&Method::GET, &path, None, &query)? {
+            None => return Ok(false),
+            Some(Value::Object(mut body)) => body.remove("data"),
+            body => body,
+        };
+        let Some(Value::Array(members)) = members else {
+            return Err(Error::external("Clerk returned an invalid membership list"));
+        };
+        Ok(members
+            .iter()
+            .any(|member| member_subject(member) == Some(subject)))
+    }
+
+    fn organisation(&self, org_id: &str) -> Result<Option<Value>> {
+        self.request(
+            &Method::GET,
+            &format!("/organizations/{}", segment(org_id)),
+            None,
+            &[],
+        )
+    }
+
+    fn ensure_organisation(&self, request: &NewOrganisation) -> Result<String> {
+        let marker = json!({
+            "firstout_provisioning_id": request.operation_id,
+            "firstout_owner_subject": request.created_by,
+        });
+        let Some(existing) = self.organisation(&request.slug)? else {
+            let body = json!({
+                "name": request.name,
+                "slug": request.slug,
+                "created_by": request.created_by,
+                "max_allowed_memberships": request.max_members,
+                "private_metadata": marker,
+            });
+            return record_id(&self.required(&Method::POST, "/organizations", Some(&body))?);
+        };
+        if existing["private_metadata"] != marker {
+            return Err(Error::conflict("Business URL is already in use"));
+        }
+        let id = record_id(&existing)?;
+        if existing["max_allowed_memberships"] != request.max_members {
+            let body = json!({"max_allowed_memberships": request.max_members});
+            self.required(
+                &Method::PATCH,
+                &format!("/organizations/{}", segment(&id)),
+                Some(&body),
+            )?;
+        }
+        Ok(id)
+    }
+
+    fn memberships_for_user(&self, subject: &str) -> Result<Vec<Value>> {
+        self.list(
+            &format!("/users/{}/organization_memberships", segment(subject)),
+            None,
+        )
+    }
+
+    fn membership(&self, org_id: &str, subject: &str) -> Result<Option<Value>> {
+        let members = self.members(org_id)?;
+        Ok(members
+            .into_iter()
+            .find(|member| member_subject(member) == Some(subject)))
+    }
+
+    fn members(&self, org_id: &str) -> Result<Vec<Value>> {
+        self.list(
+            &format!("/organizations/{}/memberships", segment(org_id)),
+            None,
+        )
+    }
+
+    fn invitations(&self, org_id: &str) -> Result<Vec<Value>> {
+        let path = format!("/organizations/{}/invitations", segment(org_id));
+        self.list(&path, Some(("status", "pending")))
+    }
+
+    fn invite(&self, org_id: &str, email: &str, invitation_id: Uuid) -> Result<Value> {
+        // An earlier attempt may have been accepted although its answer was lost.
+        let marker = json!(invitation_id);
+        let sent = self.invitations(org_id)?;
+        let earlier = sent
+            .into_iter()
+            .find(|invite| invite["public_metadata"]["firstout_invitation_id"] == marker);
+        if let Some(invite) = earlier {
+            return Ok(invite);
+        }
+        let body = json!({
+            "email_address": email,
+            "role": "org:member",
+            "redirect_url": self.sign_up_url,
+            "public_metadata": {"firstout_invitation_id": marker},
+        });
+        let path = format!("/organizations/{}/invitations", segment(org_id));
+        self.required(&Method::POST, &path, Some(&body))
+    }
+
+    fn revoke_invitation(&self, org_id: &str, invitation_id: &str) -> Result<()> {
+        let path = format!(
+            "/organizations/{}/invitations/{}/revoke",
+            segment(org_id),
+            segment(invitation_id)
+        );
+        self.required(&Method::POST, &path, Some(&json!({})))
+            .map(|_| ())
+    }
+}

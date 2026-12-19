@@ -1,0 +1,116 @@
+//! HTTP: routes, request and response models, and who may call them.
+
+use actix_web::{HttpRequest, HttpResponse, http::header::LOCATION, web};
+use serde_json::json;
+use utoipa::openapi::{InfoBuilder, OpenApi, OpenApiBuilder};
+use utoipa_actix_web::service_config::ServiceConfig;
+
+pub mod extract;
+pub mod input;
+pub mod reply;
+pub mod session;
+
+// Routes. One line per module, sorted.
+pub mod auth;
+pub mod health;
+pub mod locations;
+pub mod roles;
+pub mod users;
+
+/// Every route. A path with a fixed segment must be registered before one with a parameter
+/// in the same place, as in FastAPI.
+pub fn configure(cfg: &mut ServiceConfig<'_>) {
+    // One line per module, sorted.
+    cfg.configure(auth::configure)
+        .configure(health::configure)
+        .configure(locations::configure)
+        .configure(roles::configure)
+        .configure(users::configure);
+}
+
+/// The document without its routes; `app::create` adds those as it registers them.
+pub fn openapi_base() -> OpenApi {
+    OpenApiBuilder::new()
+        .info(
+            InfoBuilder::new()
+                .title("Firstout API")
+                .version("0.1.0")
+                .build(),
+        )
+        .build()
+}
+
+/// FastAPI's answers for a path without a route, a wrong method and a trailing slash.
+pub async fn no_route(req: HttpRequest) -> HttpResponse {
+    let path = req.path();
+    let known = |path: &str| req.resource_map().has_resource(path);
+    if known(path) {
+        return HttpResponse::MethodNotAllowed().json(json!({"detail": "Method Not Allowed"}));
+    }
+    if let Some(stripped) = path.strip_suffix('/').filter(|path| known(path)) {
+        let query = req
+            .uri()
+            .query()
+            .map(|query| format!("?{query}"))
+            .unwrap_or_default();
+        return HttpResponse::TemporaryRedirect()
+            .insert_header((LOCATION, format!("{stripped}{query}")))
+            .finish();
+    }
+    HttpResponse::NotFound().json(json!({"detail": "Not Found"}))
+}
+
+/// The OpenAPI document and the two pages that show it.
+pub fn configure_docs(document: OpenApi) -> impl FnOnce(&mut web::ServiceConfig) {
+    let document = web::Bytes::from(document.to_json().unwrap_or_default());
+    move |cfg| {
+        cfg.route(
+            "/openapi.json",
+            web::get().to(move || {
+                let document = document.clone();
+                async move {
+                    HttpResponse::Ok()
+                        .content_type("application/json")
+                        .body(document)
+                }
+            }),
+        )
+        .route("/docs", web::get().to(async || html(SWAGGER)))
+        .route("/redoc", web::get().to(async || html(REDOC)));
+    }
+}
+
+fn html(page: &'static str) -> HttpResponse {
+    HttpResponse::Ok()
+        .content_type("text/html; charset=utf-8")
+        .body(page)
+}
+
+const SWAGGER: &str = r##"<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link type="text/css" rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css">
+<title>Firstout API - Swagger UI</title>
+</head>
+<body>
+<div id="swagger-ui"></div>
+<script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+<script>SwaggerUIBundle({url: "/openapi.json", dom_id: "#swagger-ui", deepLinking: true});</script>
+</body>
+</html>
+"##;
+
+const REDOC: &str = r#"<!DOCTYPE html>
+<html>
+<head>
+<title>Firstout API - ReDoc</title>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+</head>
+<body>
+<redoc spec-url="/openapi.json"></redoc>
+<script src="https://cdn.jsdelivr.net/npm/redoc@2/bundles/redoc.standalone.js"></script>
+</body>
+</html>
+"#;

@@ -1,0 +1,6 @@
+# Paths are relative to this file. See db/README.md before regenerating.
+[migrations_directory]
+dir = "db/migrations"
+
+[print_schema]
+file = "src/infrastructure/db/schema.rs"

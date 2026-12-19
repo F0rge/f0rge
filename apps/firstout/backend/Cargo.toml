@@ -1,0 +1,46 @@
+[package]
+name = "firstout-backend"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+default-run = "firstout-backend"
+
+[dependencies]
+actix-http = { version = "3", default-features = false }
+actix-multipart = { version = "0.7", default-features = false }
+actix-web = { version = "4.19.0", default-features = false, features = ["macros"] }
+bcrypt = "0.17"
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+diesel = { version = "~2.3", default-features = false, features = ["postgres", "r2d2", "chrono", "uuid", "serde_json", "numeric", "64-column-tables"] }
+diesel_migrations = "~2.3"
+futures-util = { version = "0.3", default-features = false }
+hmac = "0.12"
+jsonwebtoken = { version = "10.4.0", features = ["rust_crypto"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+rust_decimal = { version = "1", features = ["db-diesel2-postgres"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+subtle = "2"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+utoipa = { version = "6", features = ["actix_extras", "chrono", "decimal", "preserve_order", "uuid"] }
+utoipa-actix-web = "0.2"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+# The target directory is shared by many checkouts, so keep artifacts small.
+[profile.dev]
+debug = 0
+
+# bcrypt in an unoptimised build takes seconds per hash.
+[profile.dev.package.bcrypt]
+opt-level = 3
+[profile.dev.package.blowfish]
+opt-level = 3
+
+[profile.release]
+strip = "debuginfo"
