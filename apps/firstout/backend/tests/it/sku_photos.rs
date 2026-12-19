@@ -576,7 +576,8 @@ async fn test_cold_derivative_keeps_supported_24mp_jpeg() {
 async fn test_reversed_palette_and_plain_pnm_comments_match_pillow() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let samples: [(&str, &[u8], [[u8; 3]; 2]); 5] = [
+    type PhotoVector = (&'static str, &'static [u8], [[u8; 3]; 2]);
+    let samples: [PhotoVector; 5] = [
         (
             "raw-fill-order",
             include_bytes!("fixtures/legacy_photos/palette-reversed.tiff"),
