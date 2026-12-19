@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::{
     error::{Error, Result},
-    quantity::Quantity,
+    quantity::{Quantity, quantity_text},
     time::Timestamp,
 };
 
@@ -31,6 +31,54 @@ pub struct Component {
     pub qty: Decimal,
 }
 
+/// A persisted graph edge. A legacy import can leave a nonfinite NUMERIC even though
+/// recipe reads and writes for stock operations require a finite quantity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RecipeEdge {
+    pub id: Uuid,
+    pub parent_sku_id: Uuid,
+    pub component_sku_id: Uuid,
+    pub qty: StoredQuantity,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StoredQuantity {
+    Finite(Decimal),
+    NaN,
+    PositiveInfinity,
+    NegativeInfinity,
+}
+
+impl StoredQuantity {
+    pub fn finite(self) -> Option<Decimal> {
+        match self {
+            Self::Finite(qty) => Some(qty),
+            _ => None,
+        }
+    }
+
+    pub fn text(self) -> String {
+        match self {
+            Self::Finite(qty) => quantity_text(qty),
+            Self::NaN => "NaN".into(),
+            Self::PositiveInfinity => "Infinity".into(),
+            Self::NegativeInfinity => "-Infinity".into(),
+        }
+    }
+
+    /// Python's Decimal comparison rejects a retained NaN. A repair can omit that row.
+    pub fn can_retain(self, revised: Decimal) -> Result<bool> {
+        match self {
+            Self::Finite(stored) => Ok(revised <= stored),
+            Self::NaN => Err(Error::internal(
+                "Cannot compare an unordered legacy kit quantity",
+            )),
+            Self::PositiveInfinity => Ok(true),
+            Self::NegativeInfinity => Ok(false),
+        }
+    }
+}
+
 /// Units of a component for `kit_qty` kits. Stock is counted in whole units.
 ///
 /// Cin7 assemblies can have fractional components, for example 0.5 m of fabric. They are kept
@@ -47,7 +95,7 @@ pub fn whole_component_qty(bom_qty: Decimal, kit_qty: i32) -> Result<i32> {
 }
 
 /// The lines that reach `sku_id` over any number of kits and shared components.
-pub fn connected(sku_id: Uuid, lines: Vec<BomLine>) -> Vec<BomLine> {
+pub(crate) fn connected(sku_id: Uuid, mut lines: Vec<RecipeEdge>) -> Vec<RecipeEdge> {
     let mut neighbours: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
     for line in &lines {
         let (parent, component) = (line.parent_sku_id, line.component_sku_id);
@@ -62,31 +110,24 @@ pub fn connected(sku_id: Uuid, lines: Vec<BomLine>) -> Vec<BomLine> {
             }
         }
     }
-    let mut lines = lines;
     lines.retain(|line| reached.contains(&line.parent_sku_id));
     lines
 }
 
-/// What is wrong with recipes, given as (parent, component, quantity). An import can leave
-/// what the API refuses.
-pub fn graph_problem(lines: &[(Uuid, Uuid, Decimal)]) -> Option<&'static str> {
-    let parents: HashSet<Uuid> = lines.iter().map(|(parent, _, _)| *parent).collect();
-    lines.iter().find_map(|(parent, component, qty)| {
-        if *qty <= Decimal::ZERO || parent == component {
+/// An import can leave recipes that the API refuses.
+pub(crate) fn graph_problem(lines: &[RecipeEdge]) -> Option<&'static str> {
+    let parents: HashSet<Uuid> = lines.iter().map(|line| line.parent_sku_id).collect();
+    lines.iter().find_map(|line| {
+        if line.qty.finite().is_none_or(|qty| qty <= Decimal::ZERO)
+            || line.parent_sku_id == line.component_sku_id
+        {
             Some("The kit recipe needs correction before changing archive status")
-        } else if parents.contains(component) {
+        } else if parents.contains(&line.component_sku_id) {
             Some("Nested or cyclic kits need correction before changing archive status")
         } else {
             None
         }
     })
-}
-
-pub fn graph_of(lines: &[BomLine]) -> Vec<(Uuid, Uuid, Decimal)> {
-    lines
-        .iter()
-        .map(|line| (line.parent_sku_id, line.component_sku_id, line.qty.0))
-        .collect()
 }
 
 #[cfg(test)]
@@ -102,15 +143,12 @@ mod tests {
         assert!(refused.is(crate::domain::error::Kind::Validation));
     }
 
-    fn line(parent: u128, component: u128) -> BomLine {
-        let now = Timestamp::new("2026-01-01T00:00:00".parse().unwrap());
-        BomLine {
+    fn line(parent: u128, component: u128) -> RecipeEdge {
+        RecipeEdge {
             id: Uuid::nil(),
             parent_sku_id: Uuid::from_u128(parent),
             component_sku_id: Uuid::from_u128(component),
-            qty: Quantity(Decimal::ONE),
-            created_at: now,
-            updated_at: now,
+            qty: StoredQuantity::Finite(Decimal::ONE),
         }
     }
 
@@ -119,11 +157,11 @@ mod tests {
         let lines = vec![line(1, 2), line(3, 2), line(3, 4), line(8, 9)];
         assert_eq!(connected(Uuid::from_u128(4), lines.clone()).len(), 3);
         assert_eq!(connected(Uuid::from_u128(5), lines.clone()), []);
-        assert_eq!(graph_problem(&graph_of(&lines)), None);
+        assert_eq!(graph_problem(&lines), None);
         let nested = [line(1, 2), line(2, 4)];
-        let problem = graph_problem(&graph_of(&nested)).unwrap();
+        let problem = graph_problem(&nested).unwrap();
         assert!(problem.starts_with("Nested or cyclic"));
-        let own = graph_problem(&graph_of(&[line(1, 1)])).unwrap();
+        let own = graph_problem(&[line(1, 1)]).unwrap();
         assert!(own.starts_with("The kit recipe"));
     }
 }

@@ -20,9 +20,9 @@ diesel_migrations = "~2.3"
 firstout-schema = { path = "schema" }
 futures-util = { version = "0.3", default-features = false }
 hmac = "0.12"
-image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 jsonwebtoken = { version = "10.4.0", features = ["rust_crypto"] }
-libheif-rs = { version = "3.1", default-features = false, features = ["image", "v1_17"] }
+libheif-rs = { version = "3.1", default-features = false, features = ["v1_17"] }
 lopdf = { version = "0.47", default-features = false }
 printpdf = { version = "0.13.4", default-features = false, features = ["jpeg", "png"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }

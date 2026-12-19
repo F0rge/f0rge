@@ -9,6 +9,7 @@ use crate::{
     domain::{
         error::{Error, Result},
         permissions::STOCK_COST_VIEW,
+        python_text::casefold,
         sku_supplier_prices::{SkuSupplierPriceResponse, SupplierPrice, SupplierPriceWrite},
         skus::Sku,
     },
@@ -43,7 +44,7 @@ pub fn for_sku(tx: &mut Tx<'_>, sku: &Sku) -> Result<Vec<SkuSupplierPriceRespons
             },
         )
         .collect();
-    rows.sort_by_cached_key(|row| (!row.is_preferred, row.supplier_name.to_lowercase()));
+    rows.sort_by_cached_key(|row| (!row.is_preferred, casefold(&row.supplier_name)));
     Ok(rows)
 }
 

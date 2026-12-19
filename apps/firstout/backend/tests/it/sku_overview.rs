@@ -318,6 +318,36 @@ async fn test_supplier_price_rows_replace_and_validate() {
 }
 
 #[actix_web::test]
+async fn test_supplier_prices_use_full_unicode_casefold_after_preferred() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let item = sku("FOLD-PRICES").create(&owner).await;
+    let path = sku_path(&item);
+    let url = format!("{path}/supplier-prices");
+    let first = create_supplier(&owner, "Straße").await;
+    let second = create_supplier(&owner, "Strassey").await;
+    let preferred = create_supplier(&owner, "ZZ Preferred").await;
+    owner
+        .patch(&path, json!({"preferred_supplier_id": preferred}))
+        .await
+        .expect(200);
+    let rows = json!({"rows": [
+        {"supplier_id": second}, {"supplier_id": first}, {"supplier_id": preferred},
+    ]});
+    let expected = ["ZZ Preferred", "Straße", "Strassey"];
+    for response in [owner.put(&url, rows).await, owner.get(&url).await] {
+        let response = response.expect(200);
+        let names: Vec<_> = response
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["supplier_name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, expected);
+    }
+}
+
+#[actix_web::test]
 async fn test_supplier_prices_without_cost_view() {
     let app = TestApp::new().await;
     let owner = app.owner().await;

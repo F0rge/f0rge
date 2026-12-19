@@ -8,7 +8,7 @@ use super::skus;
 use crate::{
     domain::{
         error::{Error, Found, Result},
-        sku_bom::{BomLine, Component, connected, graph_of, graph_problem},
+        sku_bom::{BomLine, Component, RecipeEdge, StoredQuantity, connected, graph_problem},
     },
     infrastructure::db::{OnIntegrity, Tx, sku_bom},
 };
@@ -40,22 +40,25 @@ pub fn replace(
             "Turn off non-stock till sales before adding a kit recipe",
         ));
     }
-    let lines = connected(parent_sku_id, sku_bom::list_all(tx, team_id)?);
-    let (current, others): (Vec<BomLine>, Vec<BomLine>) = lines
+    let mut lines = connected(parent_sku_id, sku_bom::graph(tx, team_id)?);
+    let current: Vec<&RecipeEdge> = lines
         .iter()
-        .cloned()
-        .partition(|line| line.parent_sku_id == parent_sku_id);
+        .filter(|line| line.parent_sku_id == parent_sku_id)
+        .collect();
     // Imported bad recipes must be repairable one kit at a time. Fewer lines, none of them
     // new or larger, can only remove dependencies.
-    let is_contained = |component: &Component| {
-        let stored = current
-            .iter()
-            .find(|line| line.component_sku_id == component.sku_id);
-        stored.is_some_and(|line| component.qty <= line.qty.0)
-    };
-    let removal_only = graph_problem(&graph_of(&lines)).is_some()
-        && components.len() < current.len()
-        && components.iter().all(is_contained);
+    let mut removal_only = graph_problem(&lines).is_some() && components.len() < current.len();
+    if removal_only {
+        for component in components {
+            let stored = current
+                .iter()
+                .find(|line| line.component_sku_id == component.sku_id);
+            removal_only = stored.map_or(Ok(false), |line| line.qty.can_retain(component.qty))?;
+            if !removal_only {
+                break;
+            }
+        }
+    }
 
     let kits = sku_bom::kits(tx, team_id, Some(&component_ids))?;
     let mut seen = HashSet::new();
@@ -77,13 +80,14 @@ pub fn replace(
             return Err(Error::validation("Nested kits are not supported"));
         }
     }
-    let mut prospective = graph_of(&others);
-    prospective.extend(
-        components
-            .iter()
-            .map(|component| (parent_sku_id, component.sku_id, component.qty)),
-    );
-    if let Some(problem) = graph_problem(&prospective).filter(|_| !removal_only) {
+    lines.retain(|line| line.parent_sku_id != parent_sku_id);
+    lines.extend(components.iter().map(|component| RecipeEdge {
+        id: Uuid::nil(),
+        parent_sku_id,
+        component_sku_id: component.sku_id,
+        qty: StoredQuantity::Finite(component.qty),
+    }));
+    if let Some(problem) = graph_problem(&lines).filter(|_| !removal_only) {
         return Err(Error::conflict(problem));
     }
     tx.unit_of_work(|tx| {
