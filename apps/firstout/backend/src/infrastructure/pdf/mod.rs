@@ -4,6 +4,7 @@
 pub mod canvas;
 pub mod document;
 pub mod flow;
+pub mod laybys;
 pub mod packing_sheet;
 pub mod placeholder;
 #[cfg(test)]

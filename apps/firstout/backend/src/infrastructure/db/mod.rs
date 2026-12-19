@@ -21,6 +21,7 @@ pub mod directory;
 pub mod document_sequences;
 pub mod draft_documents;
 pub mod journals;
+pub mod laybys;
 pub mod location_bins;
 pub mod location_stock;
 pub mod locations;

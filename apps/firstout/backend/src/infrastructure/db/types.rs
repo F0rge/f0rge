@@ -67,6 +67,7 @@ text_columns! {
     crate::domain::customers::PriceClassification,
     crate::domain::journals::JournalDocumentType,
     crate::domain::journals::JournalStatus,
+    crate::domain::laybys::LaybyStatus,
     crate::domain::locations::LocationType,
     crate::domain::numbering::DocumentType,
     crate::domain::payments::PaymentDirection,

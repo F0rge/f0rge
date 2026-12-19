@@ -35,6 +35,7 @@ pub mod health;
 pub mod inventory;
 pub mod journal_import;
 pub mod journals;
+pub mod laybys;
 pub mod locations;
 pub mod payments;
 pub mod price_lists;
@@ -70,6 +71,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(inventory::configure)
         .configure(journal_import::configure)
         .configure(journals::configure)
+        .configure(laybys::configure)
         .configure(locations::configure)
         .configure(payments::configure)
         .configure(price_lists::configure)

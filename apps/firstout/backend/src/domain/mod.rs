@@ -28,6 +28,7 @@ pub mod items_label;
 pub mod journal_csv;
 pub mod journals;
 pub mod landed_cost;
+pub mod laybys;
 pub mod location_bins;
 pub mod location_stock;
 pub mod locations;

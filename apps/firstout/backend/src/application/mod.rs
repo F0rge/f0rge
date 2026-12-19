@@ -17,6 +17,7 @@ pub mod draft_reprice;
 pub mod inventory;
 pub mod journal_import;
 pub mod journals;
+pub mod laybys;
 pub mod ledger;
 pub mod location_bins;
 pub mod locations;
