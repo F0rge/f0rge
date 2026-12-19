@@ -255,3 +255,31 @@ async fn test_balance_sheet_shows_a_loss_as_negative_profit() {
     assert_eq!(decimal(&body["total_assets_zar"]), dec("-60.00"));
     assert_equity_identity(&body);
 }
+
+#[actix_web::test]
+async fn test_commission_keeps_python_month_validation_boundaries() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    for (month, status) in [
+        ("2026-13", 400),
+        ("2026-9", 422),
+        ("２０２６-09", 200),
+        ("2026-٠٩", 400),
+    ] {
+        let res = owner
+            .request(actix_web::http::Method::GET, "/api/v1/reports/commission")
+            .query(&[("month", month)])
+            .send()
+            .await;
+        let body = res.expect(status);
+        if status == 200 {
+            assert_eq!(body["month"], month);
+            assert_eq!(body["from_date"], "2026-09-01");
+        } else if status == 400 {
+            assert_eq!(body["detail"], "month must be YYYY-MM");
+        } else {
+            assert_eq!(body["detail"][0]["loc"], json!(["query", "month"]));
+            assert_eq!(body["detail"][0]["type"], "string_pattern_mismatch");
+        }
+    }
+}

@@ -208,6 +208,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_abc_rounds_each_accumulation_with_python_decimal_precision() {
+        let day = NaiveDate::from_ymd_opt(2026, 9, 1).unwrap();
+        let rows = (1..=22)
+            .map(|sku| AbcSkuInput {
+                sku_id: Uuid::from_u128(sku),
+                our_ref: format!("SKU-{sku:02}"),
+                name: format!("Item {sku}"),
+                category: Some(format!("Category {sku:02}")),
+                qty: 1,
+                value_zar: Decimal::new(100, 2),
+            })
+            .collect();
+        let report = build_abc_report(rows, day, day);
+        assert_eq!(report.sku_count_for_50pct, 12);
+        assert_eq!(report.sku_count_for_80pct, 18);
+        assert_eq!(report.lines[10].cumulative_pct, Decimal::new(5000, 2));
+        for (i, (sku, category)) in report.lines.iter().zip(&report.categories).enumerate() {
+            assert_eq!(sku.our_ref, format!("SKU-{:02}", i + 1));
+            assert_eq!(category.category, format!("Category {:02}", i + 1));
+            assert_eq!(sku.hits_50pct_band, i == 11);
+            assert_eq!(sku.abc_class, category.abc_class);
+        }
+    }
+
+    #[test]
     fn test_abc_three_way_split_50_30_20() {
         let rows = [
             ("A", Some("Seating"), 50),

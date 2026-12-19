@@ -396,3 +396,144 @@ async fn test_reversal_of_an_adjustment_does_not_create_purchase_vat() {
     let b = period(&client, MAY).await;
     check(&b["draft"], "0", "0");
 }
+
+#[actix_web::test]
+async fn test_late_vat_materializes_only_unfiled_candidates_across_many_locks() {
+    use chrono::{Months, NaiveDate};
+    use diesel::{
+        QueryableByName, RunQueryDsl, sql_query,
+        sql_types::{Date, Json, Nullable, Uuid as SqlUuid},
+    };
+
+    let app = TestApp::new().await;
+    let client = app.owner().await;
+    let customer = create_customer(&client, "Synthetic history customer").await;
+    let accounts = account_ids(&client).await;
+    let purchase_lines = [("5000", "100"), ("2200", "15"), ("1100", "-115")];
+    let first = NaiveDate::from_ymd_opt(2020, 1, 1).unwrap();
+    let mut oldest = Value::Null;
+    for index in 0..24 {
+        let start = first
+            .checked_add_months(Months::new(2 * (index + u32::from(index >= 12))))
+            .unwrap();
+        let end = start
+            .checked_add_months(Months::new(2))
+            .unwrap()
+            .pred_opt()
+            .unwrap();
+        let (from, to) = (start.to_string(), end.to_string());
+        let sale = create_invoice(&client, &customer, &from, "100.00", "Already filed sale").await;
+        let purchase = signed_journal(&client, &accounts, &purchase_lines, &from, "posted").await;
+        let filed = period(&client, (&from, &to)).await;
+        let mut snapshot = filed["draft"].clone();
+        snapshot["document_ids"] = json!([sale["id"]]);
+        snapshot["control"]["purchase_ids"] = json!([purchase["id"]]);
+        app.sql(
+            "UPDATE vat201_periods SET status = 'locked', snapshot_json = $2::jsonb, locked_at = '2020-01-01'
+             WHERE id = $1::uuid",
+            &[id_of(&filed), &snapshot.to_string()],
+        );
+        if index == 0 {
+            oldest = filed["id"].clone();
+        }
+    }
+
+    create_invoice(
+        &client,
+        &customer,
+        "2022-01-02",
+        "900.00",
+        "Sale in unfiled gap",
+    )
+    .await;
+    signed_journal(&client, &accounts, &purchase_lines, "2022-01-02", "posted").await;
+    let late_sale = create_invoice(&client, &customer, "2020-01-02", "100.00", "Late sale").await;
+    let late_purchase =
+        signed_journal(&client, &accounts, &purchase_lines, "2020-01-03", "posted").await;
+    let now = period(&client, ("2024-03-01", "2024-04-30")).await;
+    assert_eq!(now["draft"]["late_items"][0]["id"], late_sale["id"]);
+    assert_eq!(
+        now["draft"]["control"]["late_purchases"][0]["id"],
+        late_purchase["id"]
+    );
+
+    app.take_statements();
+    let started = std::time::Instant::now();
+    let pending = pending(&client).await;
+    let elapsed = started.elapsed();
+    let statements = app.take_statements();
+    let items = list(&pending);
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["id"], late_sale["id"]);
+    assert_eq!(items[1]["id"], late_purchase["id"]);
+    for item in items {
+        assert_eq!(item["source_id"], oldest);
+        assert_eq!(item["target_id"], now["id"]);
+    }
+
+    let preview_started = std::time::Instant::now();
+    let preview = draft(&client, &now).await;
+    println!(
+        "Worksheet preview across 24 locks took {:?}",
+        preview_started.elapsed()
+    );
+    assert_eq!(preview["late_items"], now["draft"]["late_items"]);
+
+    let lock_started = std::time::Instant::now();
+    let filed = change(&client, &now, "lock").await;
+    println!(
+        "Worksheet lock across 24 locks took {:?}",
+        lock_started.elapsed()
+    );
+    assert_eq!(filed["late_items"], preview["late_items"]);
+    assert_eq!(
+        filed["control"]["late_purchases"],
+        preview["control"]["late_purchases"]
+    );
+
+    // The paired HTTP oracle executes all the membership assertions above.
+    // On Rust also assert the actual number of rows crossing the DB boundary.
+    if std::env::var_os("FO_BRIDGE").is_none() {
+        #[derive(QueryableByName)]
+        struct Plan {
+            #[diesel(column_name = "QUERY PLAN", sql_type = Json)]
+            plan: Value,
+        }
+
+        let rows: Vec<f64> = statements
+            .iter()
+            .filter(|sql| {
+                sql.contains("tax_invoices i")
+                    || (sql.contains("journal_entries j") && sql.contains("bool_or"))
+            })
+            .map(|statement| {
+                let (sql, _) = statement
+                    .split_once(" -- binds:")
+                    .unwrap_or((statement, ""));
+                let query = format!("EXPLAIN (ANALYZE, FORMAT JSON) {sql}");
+                let plan = app.tx(|tx| {
+                    let query = sql_query(query).bind::<SqlUuid, _>(app.team_id());
+                    let plan = if sql.contains("$3") {
+                        // The original implementation fetched the entire outer date span.
+                        query
+                            .bind::<Date, _>(first)
+                            .bind::<Date, _>(NaiveDate::from_ymd_opt(2024, 2, 29).unwrap())
+                            .get_result::<Plan>(&mut **tx)?
+                    } else {
+                        query
+                            .bind::<Nullable<SqlUuid>, _>(None::<uuid::Uuid>)
+                            .get_result::<Plan>(&mut **tx)?
+                    };
+                    Ok(plan.plan)
+                });
+                println!(
+                    "Pending plan emitted {} rows in {} ms",
+                    plan[0]["Plan"]["Actual Rows"], plan[0]["Execution Time"]
+                );
+                plan[0]["Plan"]["Actual Rows"].as_f64().unwrap()
+            })
+            .collect();
+        println!("Late-items request across 24 locks took {elapsed:?}; rows emitted {rows:?}");
+        assert_eq!(rows, [1.0, 1.0]);
+    }
+}

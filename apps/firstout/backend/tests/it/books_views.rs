@@ -245,3 +245,61 @@ async fn test_pre_lock_ignores_excluded_bank_lines_until_restored() {
     );
     assert_eq!(report().await, json!(["2026-09-09", "2026-09-04", null]));
 }
+
+#[actix_web::test]
+async fn test_pre_lock_uses_johannesburg_posting_month_and_caps_scoped_journals() {
+    use crate::support::factories::ledger::post_pair;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let ids = account_ids(&owner).await;
+    let mut late = Vec::new();
+    for day in 1..=23 {
+        let cost = day == 1;
+        let journal = post_pair(
+            &owner,
+            &ids,
+            &format!("2026-09-{day:02}"),
+            "1100",
+            if cost { "1300" } else { "4000" },
+            "10",
+        )
+        .await;
+        let id = id_of(&journal);
+        // The journal itself is created in September. The posting event controls the cutoff.
+        app.sql(
+            "UPDATE journal_entries SET created_at = '2026-09-10 10:00:00' WHERE id = $1::uuid",
+            &[id],
+        );
+        let posted = if day == 23 {
+            "2026-09-30 21:59:59"
+        } else {
+            "2026-09-30 22:00:00"
+        };
+        assert_eq!(
+            app.sql(
+                "UPDATE books_events SET created_at = $2::timestamp
+             WHERE document_type = 'journal' AND action = 'posted' AND document_id = $1::uuid",
+                &[id, posted],
+            ),
+            1
+        );
+        if day != 23 {
+            late.push(journal["id"].clone());
+        }
+    }
+    let report = format!("{REPORTS}pre-lock{RANGE}");
+    let checks = owner.get(&report).await.expect(200);
+    assert_eq!(checks["late_count"], 22);
+    assert_eq!(list(&checks["late_journals"]), &late[..20]);
+    let role = create_role(&owner, "Pre-lock reader", &["books.mutate"]).await;
+    let clerk = app
+        .staff(
+            "pre-lock-reader@example.com",
+            role["slug"].as_str().unwrap(),
+        )
+        .await;
+    let checks = clerk.get(&report).await.expect(200);
+    assert_eq!(checks["late_count"], 21);
+    assert_eq!(list(&checks["late_journals"]), &late[1..21]);
+}

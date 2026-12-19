@@ -237,3 +237,30 @@ async fn test_warehouse_can_read_lead_time_reports() {
     assert!(csv.header("content-type").unwrap().starts_with("text/csv"));
     assert!(csv.text().contains("manual_lead_time_days"));
 }
+
+#[actix_web::test]
+async fn test_sku_lead_time_queries_are_constant_when_received_rows_grow() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let (first, _, supplier) =
+        open_order(&owner, "Lead Report Growth Supplier", "LEAD-GROW-01").await;
+    complete(&app, &owner, &first).await;
+    app.take_statements();
+    let before = owner.get(BY_SKU).await.expect(200);
+    let first_count = app.take_statements().len();
+    assert_eq!(list(&before["lines"]).len(), 1);
+    for n in 2..=6 {
+        let item = sku(&format!("LEAD-GROW-{n:02}")).create(&owner).await;
+        let order = order_one(&owner, &supplier, &item).await;
+        complete(&app, &owner, &order).await;
+    }
+    app.take_statements();
+    let after = owner.get(BY_SKU).await.expect(200);
+    let grown_count = app.take_statements().len();
+    assert_eq!(list(&after["lines"]).len(), 6);
+    assert!(list(&after["lines"]).iter().all(|line| line["n"] == 1));
+    if std::env::var_os("FO_BRIDGE").is_none() {
+        assert!(first_count > 0);
+        assert_eq!(grown_count, first_count);
+    }
+}
