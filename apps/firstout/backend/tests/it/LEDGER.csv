@@ -188,7 +188,7 @@ tests/test_customer_portal_clerk.py,test_readonly_cutover_gate_refuses_new_legac
 tests/test_customer_portal_clerk.py,test_portal_choices_and_authorization_hide_unavailable_business_rows,tests/it/customer_portal_clerk.rs,ported,3 cases
 tests/test_customer_portal_clerk.py,test_same_customer_identity_selects_only_approved_organisation_bindings,tests/it/customer_portal_clerk.rs,ported,
 tests/test_customer_portal_clerk.py,test_concurrent_invite_claims_create_one_customer_binding,tests/it/customer_portal_clerk.rs,ported,
-tests/test_customer_search.py,test_phone_needles_treat_sa_formats_as_equivalent,,unit_pending,app.services.customer_match.national_phone_digits and phone_search_needles
+tests/test_customer_search.py,test_phone_needles_treat_sa_formats_as_equivalent,src/domain/customer_match.rs,unit,app.services.customer_match.national_phone_digits and phone_search_needles
 tests/test_customer_search.py,test_search_matches_name_email_and_sa_phone_formats,tests/it/customer_search.rs,ported,
 tests/test_customer_search.py,test_duplicates_match_folded_name_email_and_phone,tests/it/customer_search.rs,ported,
 tests/test_customer_search.py,test_exact_name_duplicate_is_a_clear_conflict,tests/it/customer_search.rs,ported,
@@ -552,7 +552,7 @@ tests/test_po_supplier_document.py,test_supplier_pdf_paginates_long_notes_and_un
 tests/test_po_supplier_document.py,test_supplier_pdf_treats_dynamic_markup_as_literal_text,tests/it/po_supplier_document.rs,ported,
 tests/test_po_supplier_document.py,test_historical_blank_supplier_code_is_resolved_without_rewriting_line,tests/it/po_supplier_document.rs,ported,
 tests/test_po_supplier_document.py,test_supplier_pdf_and_lookup_respect_migrated_tenant_isolation,tests/it/po_supplier_document.rs,ported,
-tests/test_price_classification.py,test_cin7_generated_list_names_do_not_count_as_overrides,src/domain/pricing.rs,unit_pending,app.services.pricing.is_cin7_generated_price_list; written by i-parties with the code
+tests/test_price_classification.py,test_cin7_generated_list_names_do_not_count_as_overrides,src/domain/pricing.rs,unit,app.services.pricing.is_cin7_generated_price_list
 tests/test_price_classification.py,test_each_classification_prices_till_quote_invoice_and_order,tests/it/price_classification.rs,ported,SalesOrdersService.create_draft is reached through POST /portal/orders
 tests/test_price_classification.py,test_retail_pdf_shows_inclusive_unit_and_same_vat_totals,tests/it/price_classification.rs,ported,
 tests/test_price_classification.py,test_wholesale_pdf_shows_exclusive_unit,tests/it/price_classification.rs,ported,
@@ -696,15 +696,15 @@ tests/test_sale_document_kit_stock.py,test_short_kit_issue_preserves_remaining_s
 tests/test_sale_document_kit_stock.py,test_sales_order_pick_stages_existing_kit_withdrawal,tests/it/sale_document_kit_stock.rs,ported,2 cases
 tests/test_sale_document_kit_stock.py,test_unheld_kit_uses_its_pick,tests/it/sale_document_kit_stock.rs,ported,4 cases
 tests/test_sale_document_kit_stock.py,test_sold_document_pick_can_only_stage_at_its_withdrawal_location,tests/it/sale_document_kit_stock.rs,ported,2 cases
-tests/test_sale_line_pricing.py,test_line_amounts_round_each_line_once,src/domain/sale_line_pricing.rs,unit_pending,"app.services.sale_line_pricing.line_amounts, 5 cases; written by i-parties with the code"
-tests/test_sale_line_pricing.py,test_vat_comes_from_the_team_rate_or_the_stored_document_rate,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.for_customer(vat_rate=...) and .price; written by i-parties with the code
-tests/test_sale_line_pricing.py,test_price_list_beats_tier_beats_retail_and_cin7_lists_are_skipped,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price; written by i-parties with the code
-tests/test_sale_line_pricing.py,test_discount_authority,src/application/sale_line_pricing.rs,unit_pending,"app.services.sale_line_pricing.SaleLinePricing.price with a made-up PricingAuthority, 9 cases; written by i-parties with the code"
-tests/test_sale_line_pricing.py,test_price_override_needs_its_own_permission,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price with a made-up PricingAuthority; written by i-parties with the code
-tests/test_sale_line_pricing.py,test_free_text_line_charges_its_unit,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price; written by i-parties with the code
-tests/test_sale_line_pricing.py,test_suspect_price_warning_follows_the_viewer,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price with a made-up PricingAuthority; written by i-parties with the code
-tests/test_sale_line_pricing.py,test_saved_override_is_kept_only_up_to_the_saved_quantity,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price with a saved line; written by i-parties with the code
-tests/test_sale_line_pricing.py,test_no_staff_member_means_no_authority,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.PricingAuthority.of(None) and .system; written by i-parties with the code
+tests/test_sale_line_pricing.py,test_line_amounts_round_each_line_once,src/domain/sale_line_pricing.rs,unit,"app.services.sale_line_pricing.line_amounts, 5 cases"
+tests/test_sale_line_pricing.py,test_vat_comes_from_the_team_rate_or_the_stored_document_rate,tests/it/sale_line_pricing.rs,unit,app.services.sale_line_pricing.SaleLinePricing.for_customer(vat_rate=...) and .price
+tests/test_sale_line_pricing.py,test_price_list_beats_tier_beats_retail_and_cin7_lists_are_skipped,tests/it/sale_line_pricing.rs,unit,app.services.sale_line_pricing.SaleLinePricing.price
+tests/test_sale_line_pricing.py,test_discount_authority,tests/it/sale_line_pricing.rs,unit,"app.services.sale_line_pricing.SaleLinePricing.price with a made-up PricingAuthority, 9 cases"
+tests/test_sale_line_pricing.py,test_price_override_needs_its_own_permission,tests/it/sale_line_pricing.rs,unit,app.services.sale_line_pricing.SaleLinePricing.price with a made-up PricingAuthority
+tests/test_sale_line_pricing.py,test_free_text_line_charges_its_unit,tests/it/sale_line_pricing.rs,unit,app.services.sale_line_pricing.SaleLinePricing.price
+tests/test_sale_line_pricing.py,test_suspect_price_warning_follows_the_viewer,tests/it/sale_line_pricing.rs,unit,app.services.sale_line_pricing.SaleLinePricing.price with a made-up PricingAuthority
+tests/test_sale_line_pricing.py,test_saved_override_is_kept_only_up_to_the_saved_quantity,tests/it/sale_line_pricing.rs,unit,app.services.sale_line_pricing.SaleLinePricing.price with a saved line
+tests/test_sale_line_pricing.py,test_no_staff_member_means_no_authority,tests/it/sale_line_pricing.rs,unit,app.services.sale_line_pricing.PricingAuthority.of(None) and .system
 tests/test_sale_line_pricing.py,test_draft_reprice_keeps_legacy_net_order_lines,tests/it/sale_line_pricing.rs,ported,DraftRepriceService.reprice is reached through POST /customers/{id}/reprice-drafts
 tests/test_sale_line_pricing_http.py,test_till_uses_assigned_price_without_repricing_stock_and_rechecks_preview,tests/it/sale_line_pricing_http.rs,ported,
 tests/test_sale_line_pricing_http.py,test_existing_optional_list_still_falls_back_with_preview_warning,tests/it/sale_line_pricing_http.rs,ported,
@@ -713,12 +713,12 @@ tests/test_sale_line_pricing_http.py,test_custom_role_with_till_discount_discoun
 tests/test_sale_line_pricing_http.py,test_cost_warnings_never_follow_an_input_the_caller_may_not_set,tests/it/sale_line_pricing_http.rs,ported,
 tests/test_sale_line_pricing_http.py,test_invoice_preview_refuses_a_typed_unit_on_a_product_line,tests/it/sale_line_pricing_http.rs,ported,
 tests/test_sale_line_pricing_http.py,test_changing_a_quotes_customer_prices_its_lines_afresh,tests/it/sale_line_pricing_http.rs,ported,
-tests/test_sale_quantity_rule.py,test_quantity_rule_message,src/domain/sale_line_pricing.rs,unit_pending,"app.services.sale_line_pricing.quantity_rule_message, 10 cases; written by i-parties with the code"
-tests/test_sale_quantity_rule.py,test_preview_reports_and_enforcing_refuses_with_the_offending_lines,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price and SaleQuantityRuleError.payload; written by i-parties with the code
-tests/test_sale_quantity_rule.py,test_price_override_may_break_the_rule_and_still_sees_it,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price with PricingAuthority.system and .of(None); written by i-parties with the code
-tests/test_sale_quantity_rule.py,test_a_permission_refusal_comes_before_the_quantity_rule,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price with a made-up PricingAuthority; written by i-parties with the code
-tests/test_sale_quantity_rule.py,test_free_text_and_kit_lines,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price; written by i-parties with the code
-tests/test_sale_quantity_rule.py,test_a_saved_quantity_is_kept_and_a_changed_one_is_checked,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price with a saved line and with saved_qty; written by i-parties with the code
+tests/test_sale_quantity_rule.py,test_quantity_rule_message,src/domain/sale_line_pricing.rs,unit,"app.services.sale_line_pricing.quantity_rule_message, 10 cases"
+tests/test_sale_quantity_rule.py,test_preview_reports_and_enforcing_refuses_with_the_offending_lines,tests/it/sale_quantity_rule.rs,unit,app.services.sale_line_pricing.SaleLinePricing.price and SaleQuantityRuleError.payload
+tests/test_sale_quantity_rule.py,test_price_override_may_break_the_rule_and_still_sees_it,tests/it/sale_quantity_rule.rs,unit,app.services.sale_line_pricing.SaleLinePricing.price with PricingAuthority.system and .of(None)
+tests/test_sale_quantity_rule.py,test_a_permission_refusal_comes_before_the_quantity_rule,tests/it/sale_quantity_rule.rs,unit,app.services.sale_line_pricing.SaleLinePricing.price with a made-up PricingAuthority
+tests/test_sale_quantity_rule.py,test_free_text_and_kit_lines,tests/it/sale_quantity_rule.rs,unit,app.services.sale_line_pricing.SaleLinePricing.price
+tests/test_sale_quantity_rule.py,test_a_saved_quantity_is_kept_and_a_changed_one_is_checked,tests/it/sale_quantity_rule.rs,unit,app.services.sale_line_pricing.SaleLinePricing.price with a saved line and with saved_qty
 tests/test_sale_quantity_rule.py,test_sales_order_and_trade_portal_refuse_an_off_rule_quantity,tests/it/sale_quantity_rule.rs,ported,both service calls are reached through POST /portal/orders
 tests/test_sale_quantity_rule.py,test_every_sale_document_refuses_an_off_rule_quantity_without_override,tests/it/sale_quantity_rule.rs,ported,
 tests/test_sale_quantity_rule.py,test_documents_saved_before_the_rule_tightened_can_still_be_finished,tests/it/sale_quantity_rule.rs,ported,
@@ -849,7 +849,7 @@ tests/test_stated_facts.py,test_other_picks_are_not_till_commitments,tests/it/st
 tests/test_stated_facts.py,test_purchase_order_counts_units_and_cartons_of_lines_with_a_sku,tests/it/stated_facts.rs,,
 tests/test_stated_facts.py,test_purchase_order_totals_equal_adding_up_its_json_lines,tests/it/stated_facts.rs,,
 tests/test_stated_facts.py,test_reorder_row_says_why_its_suggestion_was_rounded,tests/it/stated_facts.rs,,6 cases
-tests/test_stated_facts.py,test_price_list_says_whether_cin7_generated_it,tests/it/stated_facts.rs,,5 cases
+tests/test_stated_facts.py,test_price_list_says_whether_cin7_generated_it,src/api/price_lists.rs,unit,5 cases
 tests/test_stated_facts.py,test_the_cin7_flag_leaves_price_list_revisions_alone,tests/it/stated_facts.rs,,
 tests/test_stock_adjustments.py,test_opening_increase_posts_inventory_and_equity,tests/it/stock_adjustments.rs,ported,
 tests/test_stock_adjustments.py,test_damage_decrease_posts_cogs_and_inventory,tests/it/stock_adjustments.rs,ported,
@@ -902,7 +902,7 @@ tests/test_storefront_refunds.py,test_refund_command_feed_does_not_starve_new_wo
 tests/test_storefront_refunds.py,test_unresolved_preinvoice_refund_blocks_invoice_until_terminal_provider_outcome,tests/it/storefront_refunds.rs,,2 cases
 tests/test_storefront_refunds.py,test_parallel_refund_requests_reserve_capture_balance_once,tests/it/storefront_refunds.rs,,
 tests/test_suppliers.py,test_create_supplier_defaults_currency_to_usd,tests/it/suppliers.rs,ported,
-tests/test_suspect_price.py,test_placeholder_and_below_cost_thresholds,src/domain/suspect_price.rs,unit_pending,app.services.suspect_price.suspect_unit_price_warning; written by i-parties with the code
+tests/test_suspect_price.py,test_placeholder_and_below_cost_thresholds,src/domain/suspect_price.rs,unit,app.services.suspect_price.suspect_unit_price_warning
 tests/test_suspect_price.py,test_quote_warns_for_placeholder_below_cost_and_a_normal_price,tests/it/suspect_price.rs,ported,
 tests/test_suspect_price.py,test_manual_override_still_warns_and_quote_is_not_blocked,tests/it/suspect_price.rs,ported,
 tests/test_suspect_price.py,test_restricted_role_sees_the_warning_without_the_cost,tests/it/suspect_price.rs,ported,

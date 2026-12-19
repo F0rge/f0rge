@@ -74,6 +74,7 @@ mod mcp_actor;
 mod migration_002;
 mod operator_commands;
 mod partial_payments;
+mod parties;
 mod party_archive;
 mod password_reset;
 mod payment_allocations;
