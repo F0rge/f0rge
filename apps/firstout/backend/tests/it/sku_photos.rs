@@ -934,78 +934,80 @@ async fn test_storefront_legacy_png_becomes_a_black_jpeg() {
 }
 
 #[actix_web::test]
-async fn test_photo_writes_recheck_membership_after_the_team_lock() {
+async fn test_photo_writes_recheck_authority_after_the_team_lock() {
     use std::time::Duration;
 
     use crate::support::factories::concurrency::RowLock;
 
+    // What an owner's colleague can lose while their photo is being decoded.
+    const ME: &str = "user_id = (SELECT id FROM users WHERE email = 'photographer@example.com')";
+    let disable =
+        format!("UPDATE memberships SET is_disabled = true WHERE team_id = $1::uuid AND {ME}");
+    let demote = format!("UPDATE memberships SET role = 'till' WHERE team_id = $1::uuid AND {ME}");
+    let other_tab = "UPDATE users SET staff_tab_session_id = 'other', staff_tab_digest = 'other'
+                     WHERE email = 'photographer@example.com' AND $1::uuid IS NOT NULL";
+    let revoke = "DELETE FROM role_permissions WHERE team_id = $1::uuid
+                  AND key IN ('catalogue.mutate', 'settings.mutate')";
     let image = jpeg(20, 20, GREY);
     for logo in [false, true] {
-        let app = TestApp::new().await;
-        let owner = app.owner().await;
-        let sku = create_sku(&owner).await;
-        let (url, field) = if logo {
-            ("/api/v1/settings/logo".to_owned(), "logo")
-        } else {
-            (format!("{sku}/photo"), "photo")
-        };
-        let bucket = Bucket::new(&app);
-        let before = if logo {
-            owner
-                .request(Method::POST, &url)
-                .multipart(&[], &[(field, "original.jpg", "image/jpeg", &image)])
-                .send()
-                .await
-                .expect(200);
-            let fetched = owner.get(&url).await;
-            assert_eq!(fetched.status(), 200);
-            fetched.bytes().to_vec()
-        } else {
-            Vec::new()
-        };
-        bucket.taken();
-        let team_id = app.team_id().to_string();
-        let mut team = RowLock::hold(&app, "SELECT id FROM teams WHERE id = $1::uuid", &team_id);
-        let pending = owner
-            .request(Method::POST, &url)
-            .multipart(&[], &[(field, "new.jpg", "image/jpeg", &image)])
-            .send();
-        let revoke = async {
-            let waiting = tokio::time::timeout(Duration::from_secs(3), team.wait_for_waiting(1))
-                .await
-                .is_ok();
-            team.change(
-                "UPDATE memberships SET is_disabled = true WHERE team_id = $1::uuid
-                 AND user_id = (SELECT id FROM users WHERE email = 'owner@example.com')",
-                &team_id,
+        for (change, status) in [
+            (&disable[..], 401),
+            (&demote[..], 403),
+            (revoke, 403),
+            (other_tab, 428),
+        ] {
+            let app = TestApp::new().await;
+            let owner = app.owner().await;
+            let sku = create_sku(&owner).await;
+            let (url, field) = if logo {
+                ("/api/v1/settings/logo".to_owned(), "logo")
+            } else {
+                (format!("{sku}/photo"), "photo")
+            };
+            let send = async |client: &Client| {
+                let request = client.request(Method::POST, &url);
+                let file = (field, "new.jpg", "image/jpeg", &image[..]);
+                request.multipart(&[], &[file]).send().await
+            };
+            let photographer = app.staff("photographer@example.com", "owner").await;
+            let bucket = Bucket::new(&app);
+            let before = if logo {
+                send(&owner).await.expect(200);
+                {
+                    let stored = owner.get(&url).await;
+                    assert_eq!(stored.status(), 200);
+                    stored.bytes().to_vec()
+                }
+            } else {
+                Vec::new()
+            };
+            bucket.taken();
+            let team_id = app.team_id().to_string();
+            let team = "SELECT id FROM teams WHERE id = $1::uuid";
+            let mut team = RowLock::hold(&app, team, &team_id);
+            let lose = async {
+                let wait = tokio::time::timeout(Duration::from_secs(3), team.wait_for_waiting(1));
+                let waited = wait.await.is_ok();
+                team.change(change, &team_id);
+                team.release();
+                waited
+            };
+            let (response, waited) = futures_util::future::join(send(&photographer), lose).await;
+            assert_eq!(
+                response.status(),
+                status,
+                "{url} {change}: {}",
+                response.text()
             );
-            team.release();
-            waiting
-        };
-        let (response, waiting) = futures_util::future::join(pending, revoke).await;
-        assert_eq!(
-            response.status(),
-            401,
-            "{url}, waited={waiting}: {}",
-            response.text()
-        );
-        assert!(waiting, "write never waited for the team lock at {url}");
-        assert_eq!(response.json()["detail"], "Invalid membership");
-        assert_eq!(bucket.taken(), (0, 0), "{url}");
-        assert_eq!(
-            app.sql(
-                "UPDATE memberships SET is_disabled = false WHERE team_id = $1::uuid
-                 AND user_id = (SELECT id FROM users WHERE email = 'owner@example.com')",
-                &[&team_id],
-            ),
-            1,
-        );
-        let after = owner.get(&url).await;
-        if logo {
-            assert_eq!(after.status(), 200);
-            assert_eq!(after.bytes(), before);
-        } else {
-            assert_eq!(after.status(), 404);
+            assert!(waited, "write never waited for the team lock at {url}");
+            assert_eq!(bucket.taken(), (0, 0), "{url} {change}");
+            let after = owner.get(&url).await;
+            if logo {
+                assert_eq!(after.status(), 200);
+                assert_eq!(after.bytes(), before);
+            } else {
+                assert_eq!(after.status(), 404);
+            }
         }
     }
 }
