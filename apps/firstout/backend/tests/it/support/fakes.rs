@@ -11,7 +11,7 @@ use std::{
 use chrono::{DateTime, TimeDelta, Utc};
 use firstout_backend::{
     application::ports::{
-        Clock, DocumentModel, IdentityProvider, ModelAnswer, NewOrganisation, Storage,
+        BoundedFile, Clock, DocumentModel, IdentityProvider, ModelAnswer, NewOrganisation, Storage,
     },
     domain::error::{Error, Result},
     infrastructure::storage::LocalStorage,
@@ -332,6 +332,12 @@ impl Storage for FakeStorage {
         self.called("read", reference);
         self.wait_if_paused(reference);
         self.local.read(tenant, reference)
+    }
+
+    fn read_bounded(&self, tenant: Uuid, reference: &str, limit: usize) -> Result<BoundedFile> {
+        self.called("read", reference);
+        self.wait_if_paused(reference);
+        self.local.read_bounded(tenant, reference, limit)
     }
 
     fn overwrite(&self, tenant: Uuid, reference: &str, data: &[u8]) -> Result<()> {

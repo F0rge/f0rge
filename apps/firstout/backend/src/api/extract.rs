@@ -355,15 +355,32 @@ impl<T: 'static> FromRequest for Form<T> {
     type Future = LocalBoxFuture<'static, Result<Self>>;
 
     fn from_request(req: &HttpRequest, payload: &mut Payload) -> Self::Future {
+        Self::collect(req, payload.take(), false)
+    }
+}
+
+impl<T: 'static> Form<T> {
+    /// Uses the common parsing rules with the tighter shape of a single-image form.
+    pub(super) fn collect_photo(
+        req: &HttpRequest,
+        payload: Payload,
+    ) -> LocalBoxFuture<'static, Result<Self>> {
+        Self::collect(req, payload, true)
+    }
+
+    fn collect(
+        req: &HttpRequest,
+        payload: Payload,
+        photo: bool,
+    ) -> LocalBoxFuture<'static, Result<Self>> {
         let headers = req.headers().clone();
-        let payload = payload.take();
         Box::pin(async move {
             let kind = headers
                 .get(CONTENT_TYPE)
                 .and_then(|value| value.to_str().ok())
                 .unwrap_or_default();
             let (pairs, uploads) = if kind.starts_with("multipart/form-data") {
-                read_multipart(actix_multipart::Multipart::new(&headers, payload)).await?
+                read_multipart(actix_multipart::Multipart::new(&headers, payload), photo).await?
             } else {
                 let body = read_body(payload).await?;
                 (
@@ -382,11 +399,20 @@ impl<T: 'static> FromRequest for Form<T> {
 
 async fn read_multipart(
     mut form: actix_multipart::Multipart,
+    photo: bool,
 ) -> Result<(Vec<(String, String)>, Uploads)> {
     let broken = || Error::validation("There was an error parsing the body");
     let (mut pairs, mut uploads, mut total) = (Vec::new(), Vec::new(), 0);
     while let Some(field) = form.next().await {
+        if photo && pairs.len() + uploads.len() >= 16 {
+            return Err(Error::validation("The photo form has too many fields"));
+        }
         let mut field = field.map_err(|_| broken())?;
+        let name = field.name().unwrap_or_default().to_owned();
+        let filename = field
+            .content_disposition()
+            .and_then(|value| value.get_filename())
+            .map(str::to_owned);
         let mut data = Vec::new();
         while let Some(chunk) = field.next().await {
             let chunk = chunk.map_err(|_| broken())?;
@@ -394,13 +420,19 @@ async fn read_multipart(
             if total > MAX_BODY {
                 return Err(Error::validation("The request body is too large"));
             }
+            if photo && filename.is_none() && data.len() + chunk.len() > 8 * 1024 {
+                return Err(Error::validation("A photo form text field is too large"));
+            }
+            if photo {
+                let needed = data.len() + chunk.len();
+                if needed > data.capacity() {
+                    let reserved = needed.next_power_of_two().min(MAX_BODY);
+                    data.try_reserve_exact(reserved - data.len())
+                        .map_err(Error::internal)?;
+                }
+            }
             data.extend_from_slice(&chunk);
         }
-        let name = field.name().unwrap_or_default().to_owned();
-        let filename = field
-            .content_disposition()
-            .and_then(|value| value.get_filename())
-            .map(str::to_owned);
         match filename {
             Some(filename) => uploads.push((
                 name,

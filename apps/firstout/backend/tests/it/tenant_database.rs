@@ -1075,6 +1075,17 @@ async fn test_photos_wait_for_storage_without_a_database_connection() {
             self.stored.read(tenant, reference)
         }
 
+        fn read_bounded(
+            &self,
+            tenant: Uuid,
+            reference: &str,
+            limit: usize,
+        ) -> Result<firstout_backend::application::ports::BoundedFile> {
+            self.change(|traffic| traffic.reading = true);
+            self.wait_until(|traffic| traffic.released)?;
+            self.stored.read_bounded(tenant, reference, limit)
+        }
+
         fn overwrite(&self, tenant: Uuid, reference: &str, data: &[u8]) -> Result<()> {
             self.before_storing(reference)?;
             self.stored.overwrite(tenant, reference, data)

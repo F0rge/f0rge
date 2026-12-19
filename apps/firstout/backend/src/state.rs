@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use crate::{
@@ -30,6 +31,9 @@ pub struct Env {
 pub struct AppState {
     env: Arc<Env>,
     db: Db,
+    photo_requests: Arc<Semaphore>,
+    photo_reads: Arc<Semaphore>,
+    cold_photos: Arc<Semaphore>,
 }
 
 /// SQLAlchemy's default pool: 5 connections and 10 overflow.
@@ -42,7 +46,7 @@ impl AppState {
             sessions: Arc::new(ClerkSessions::new(&config, KeySource::of_issuer(&config))),
             identity: Arc::new(ClerkApi::new(&config)),
             storage: storage::from_config(&config),
-            images: Arc::new(JpegImageProcessor),
+            images: Arc::new(JpegImageProcessor::default()),
             printer: Arc::new(PdfDocumentPrinter),
             documents: Arc::new(OpenRouter::new(&config)),
         };
@@ -55,6 +59,9 @@ impl AppState {
         Self {
             env: Arc::new(Env { config, ports }),
             db,
+            photo_requests: Arc::new(Semaphore::new(32)),
+            photo_reads: Arc::new(Semaphore::new(12)),
+            cold_photos: Arc::new(Semaphore::new(4)),
         }
     }
 
@@ -68,6 +75,20 @@ impl AppState {
 
     pub fn db(&self) -> &Db {
         &self.db
+    }
+
+    /// One of the bounded photo reads, from before metadata lookup through storage.
+    pub(crate) fn try_photo_request(&self) -> Option<OwnedSemaphorePermit> {
+        self.photo_requests.clone().try_acquire_owned().ok()
+    }
+
+    /// Wait outside the database and blocking pool. Only admitted requests can wait.
+    pub(crate) async fn photo_read(&self) -> Option<OwnedSemaphorePermit> {
+        self.photo_reads.clone().acquire_owned().await.ok()
+    }
+
+    pub(crate) fn try_cold_photo(&self) -> Option<OwnedSemaphorePermit> {
+        self.cold_photos.clone().try_acquire_owned().ok()
     }
 
     /// One transaction. `tenant` binds it to a business from the start; see `Db::tx`.

@@ -1,8 +1,9 @@
 //! Photos made smaller, Python's `f0rge_storage.images`.
 
 use std::{
+    borrow::Cow,
     io::{self, Cursor, Write},
-    sync::Mutex,
+    sync::Arc,
 };
 
 use image::{
@@ -17,22 +18,26 @@ use libheif_rs::{
     ColorSpace, DecodingOptions, FileTypeResult, HeifContext, LibHeif, RgbChroma, check_file_type,
 };
 
-use crate::{application::ports::ImageProcessor, domain::error::Error};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-pub const DEFAULT_LONGEST_EDGE: u32 = 2048;
+use crate::{
+    application::ports::{ImageFailure, ImageJob, ImageProcessor},
+    domain::stored_files::{MAX_PHOTO_INPUT_BYTES, MAX_PHOTO_JPEG_BYTES, UPLOAD_LONGEST_EDGE},
+};
+
 const QUALITY: u8 = 85;
 const MIB: u64 = 1024 * 1024;
-const MAX_INPUT: usize = 64 * MIB as usize;
 const MAX_EDGE: u32 = 16_384;
-const MAX_JPEG: usize = 16 * MIB as usize;
 const JPEG_SCRATCH: u64 = 2 * MIB;
 const HEIF_BLOCK: u64 = 64 * MIB;
+const JPEG_ROW_SCRATCH: u64 = 16 * MIB;
+/// The wider acceptance applies only to sequential interleaved JPEGs within the same budget.
+const LEGACY_JPEG_PIXELS: u64 = 24_000_000;
 pub(super) const TIFF_SCRATCH: u64 = 32 * MIB;
 const DEFAULT_BUDGET: DecodeBudget = DecodeBudget {
     max_pixels: 16 * MIB,
     bytes: 224 * MIB,
 };
-static DECODE_SLOT: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy)]
 pub(super) struct DecodeBudget {
@@ -77,31 +82,73 @@ fn pixel_count(width: u32, height: u32) -> u64 {
     u64::from(width) * u64::from(height)
 }
 
-pub struct JpegImageProcessor;
+pub struct JpegImageProcessor {
+    slot: Arc<Semaphore>,
+}
+
+impl Default for JpegImageProcessor {
+    fn default() -> Self {
+        Self {
+            slot: Arc::new(Semaphore::new(1)),
+        }
+    }
+}
+
+struct AdmittedImage {
+    _permit: OwnedSemaphorePermit,
+}
 
 impl ImageProcessor for JpegImageProcessor {
-    fn prepare_upload(&self, image: &[u8]) -> crate::domain::error::Result<Vec<u8>> {
-        resize_image(image, DEFAULT_LONGEST_EDGE).map_err(Error::internal)
+    fn try_start(&self) -> Option<Box<dyn ImageJob>> {
+        let permit = self.slot.clone().try_acquire_owned().ok()?;
+        Some(Box::new(AdmittedImage { _permit: permit }))
+    }
+
+    fn start(
+        &self,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Option<Box<dyn ImageJob>>> + Send + '_>> {
+        Box::pin(async {
+            let permit = self.slot.clone().acquire_owned().await.ok()?;
+            Some(Box::new(AdmittedImage { _permit: permit }) as Box<dyn ImageJob>)
+        })
     }
 }
 
-/// The photo upright as a JPEG, no side longer than `longest_edge`. Never enlarges. Reads
-/// JPEG, PNG, WebP, GIF, BMP, TIFF, portable anymap, AVIF and the HEIC photos iPhones take.
-pub fn resize_image(bytes: &[u8], longest_edge: u32) -> Result<Vec<u8>, ImageError> {
-    if bytes.len() > MAX_INPUT || !(1..=DEFAULT_LONGEST_EDGE).contains(&longest_edge) {
+impl ImageJob for AdmittedImage {
+    fn resize(&self, image: &[u8], longest_edge: u32) -> Result<Vec<u8>, ImageFailure> {
+        resize_image(image, longest_edge).map_err(|error| {
+            let category = match error {
+                ImageError::Limits(_) => "limit",
+                ImageError::Unsupported(_) => "unsupported",
+                ImageError::IoError(_) => "io",
+                ImageError::Encoding(_) => "encode",
+                _ => "decode",
+            };
+            let format = if image.len() >= 12 && check_file_type(image) != FileTypeResult::No {
+                "heif"
+            } else {
+                match image::guess_format(image) {
+                    Ok(ImageFormat::Jpeg) => "jpeg",
+                    Ok(ImageFormat::Png) => "png",
+                    Ok(ImageFormat::Gif) => "gif",
+                    Ok(ImageFormat::WebP) => "webp",
+                    Ok(ImageFormat::Tiff) => "tiff",
+                    Ok(ImageFormat::Bmp) => "bmp",
+                    Ok(ImageFormat::Pnm) => "pnm",
+                    _ => "unknown",
+                }
+            };
+            ImageFailure { format, category }
+        })
+    }
+}
+
+/// The photo upright as a JPEG, no side longer than `longest_edge`. Never enlarges.
+fn resize_image(bytes: &[u8], longest_edge: u32) -> Result<Vec<u8>, ImageError> {
+    if bytes.len() > MAX_PHOTO_INPUT_BYTES || !(1..=UPLOAD_LONGEST_EDGE).contains(&longest_edge) {
         return Err(limit_memory());
     }
-    // Shared by uploads and derived copies. Hold one slot through resize and encoding.
-    with_decode_slot(&DECODE_SLOT, || {
-        decode_image(bytes, longest_edge, DEFAULT_BUDGET)
-    })
-}
-
-fn with_decode_slot<T>(slot: &Mutex<()>, decode: impl FnOnce() -> T) -> T {
-    let _permit = slot
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    decode()
+    decode_image(bytes, longest_edge, DEFAULT_BUDGET)
 }
 
 fn decode_image(
@@ -109,6 +156,10 @@ fn decode_image(
     longest_edge: u32,
     budget: DecodeBudget,
 ) -> Result<Vec<u8>, ImageError> {
+    let budget = DecodeBudget {
+        bytes: budget.remaining(bytes.len() as u64)?,
+        ..budget
+    };
     let pixels = if bytes.len() >= 12 && check_file_type(bytes) != FileTypeResult::No {
         read_heif(bytes, budget)?
     } else {
@@ -132,7 +183,7 @@ fn decode_image(
         budget.remaining(pixel_count(photo.width(), photo.height()) * 3 + JPEG_SCRATCH)?;
     let mut out = JpegBuffer {
         bytes: Vec::new(),
-        limit: MAX_JPEG.min(encoded as usize),
+        limit: MAX_PHOTO_JPEG_BYTES.min(encoded as usize),
     };
     photo.write_with_encoder(JpegEncoder::new_with_quality(&mut out, QUALITY))?;
     Ok(out.bytes)
@@ -166,27 +217,72 @@ impl Write for JpegBuffer {
     }
 }
 
-fn read_standard_image(bytes: &[u8], budget: DecodeBudget) -> Result<RgbImage, ImageError> {
+fn read_standard_image(bytes: &[u8], mut budget: DecodeBudget) -> Result<RgbImage, ImageError> {
     use super::images_tiff;
 
-    let input = Cursor::new(bytes);
     let tiff = images_tiff::looks_like_tiff(bytes);
+    if tiff && let Some(tag) = images_tiff::palette_tag(bytes)? {
+        return images_tiff::read_palette(bytes, tag, budget);
+    }
+    let bytes = plain_pnm(bytes, budget)?;
+    if matches!(bytes, Cow::Owned(_)) {
+        budget.bytes = budget.remaining(bytes.len() as u64)?;
+    }
+    let input = Cursor::new(bytes.as_ref());
     let mut reader = if tiff {
-        if let Some(tag) = images_tiff::palette_tag(bytes)? {
-            return images_tiff::read_palette(bytes, tag, budget);
-        }
         // The TIFF decoder reads BigTIFF even though `image` only sniffs classic TIFF.
         ImageReader::with_format(input, ImageFormat::Tiff)
     } else {
         ImageReader::new(input).with_guessed_format()?
     };
-    if reader.format() == Some(ImageFormat::Jpeg) && !has_jpeg_end(bytes) {
-        let cut = DecodingError::new(ImageFormat::Jpeg.into(), "the file is cut off");
-        return Err(ImageError::Decoding(cut));
+    let mut initial_limit = budget.bytes;
+    let jpeg = if reader.format() == Some(ImageFormat::Jpeg) {
+        let layout = jpeg_layout(&bytes)
+            .filter(|_| has_jpeg_end(&bytes))
+            .ok_or_else(|| {
+                ImageError::Decoding(DecodingError::new(
+                    ImageFormat::Jpeg.into(),
+                    "incomplete JPEG",
+                ))
+            })?;
+        if layout.row_decode && budget.max_pixels == DEFAULT_BUDGET.max_pixels {
+            budget.max_pixels = LEGACY_JPEG_PIXELS;
+        }
+        let pixels = budget.pixels(layout.width, layout.height)?;
+        // image's JPEG adapter copies the compressed stream. Metadata can retain another
+        // copy, and a buffered scan can keep two aligned i16 coefficient frames.
+        let working = 2 * bytes.len() as u64 + JPEG_ROW_SCRATCH + layout.coefficient_bytes;
+        budget.bytes = budget.remaining(working)?;
+        // Check before the adapter copies the stream or starts raster decoding.
+        budget.remaining(pixels * 4)?;
+        initial_limit = budget.bytes;
+        Some(layout)
+    } else {
+        None
+    };
+    if reader.format() == Some(ImageFormat::Png) {
+        // PNG applies its initial limit to the inner decoder. Reserve the largest possible
+        // output for this IHDR before asking it to parse the image and ancillary chunks.
+        let header = bytes.get(16..25).ok_or_else(|| {
+            ImageError::Decoding(DecodingError::new(
+                ImageFormat::Png.into(),
+                "incomplete PNG header",
+            ))
+        })?;
+        let width = u32::from_be_bytes(header[..4].try_into().map_err(|_| limit_memory())?);
+        let height = u32::from_be_bytes(header[4..8].try_into().map_err(|_| limit_memory())?);
+        let components = if header[8] == 16 { 8 } else { 4 };
+        initial_limit = budget.remaining(budget.pixels(width, height)? * components)?;
     }
-    reader.limits(DecodeBudget::image_limits(budget.bytes));
+    reader.limits(DecodeBudget::image_limits(initial_limit));
     let mut decoder = reader.into_decoder()?;
     let (width, height) = decoder.dimensions();
+    if jpeg.is_some_and(|layout| (width, height) != (layout.width, layout.height)) {
+        return Err(ImageError::Decoding(DecodingError::new(
+            ImageFormat::Jpeg.into(),
+            "inconsistent JPEG dimensions",
+        )));
+    }
     let pixels = budget.pixels(width, height)?;
     let decoded = decoder.total_bytes();
     // Reserve the final frame before from_decoder allocates it. Leave ample space for
@@ -204,7 +300,7 @@ fn read_standard_image(bytes: &[u8], budget: DecodeBudget) -> Result<RgbImage, I
         let strip = budget.remaining(decoded.saturating_add(internal_frame))?;
         internal_frame + strip.min(TIFF_SCRATCH)
     } else {
-        scratch
+        scratch.min(initial_limit)
     };
     decoder.set_limits(DecodeBudget::image_limits(decoder_limit))?;
     let orientation = decoder.orientation()?;
@@ -214,6 +310,108 @@ fn read_standard_image(bytes: &[u8], budget: DecodeBudget) -> Result<RgbImage, I
     let mut photo = DynamicImage::from_decoder(decoder)?;
     photo.apply_orientation(orientation);
     Ok(photo.into_rgb8())
+}
+
+/// The image crate skips comments in the header of plain PNM. Pillow also accepts them in
+/// raster data. Binary PNM is left alone, since a byte with value 35 is a valid sample.
+fn plain_pnm(bytes: &[u8], budget: DecodeBudget) -> Result<Cow<'_, [u8]>, ImageError> {
+    if !matches!(bytes.get(..2), Some(b"P1" | b"P2" | b"P3")) || !bytes.contains(&b'#') {
+        return Ok(Cow::Borrowed(bytes));
+    }
+    budget.remaining(bytes.len() as u64)?;
+    let mut plain = Vec::new();
+    plain
+        .try_reserve_exact(bytes.len())
+        .map_err(|_| limit_memory())?;
+    let mut comment = false;
+    for &byte in bytes {
+        match byte {
+            b'\r' | b'\n' => {
+                comment = false;
+                plain.push(byte);
+            }
+            b'#' => {
+                comment = true;
+                plain.push(b' ');
+            }
+            _ if !comment => plain.push(byte),
+            _ => {}
+        }
+    }
+    Ok(Cow::Owned(plain))
+}
+
+#[derive(Clone, Copy)]
+struct JpegLayout {
+    width: u32,
+    height: u32,
+    row_decode: bool,
+    coefficient_bytes: u64,
+}
+
+/// Read the frame and first scan headers without touching entropy-coded data. Only a
+/// baseline scan carrying every component can use the larger area for row decoding.
+fn jpeg_layout(mut rest: &[u8]) -> Option<JpegLayout> {
+    rest = rest.strip_prefix(b"\xff\xd8")?;
+    let mut frame = None;
+    while let Some(after) = rest.strip_prefix(b"\xff") {
+        rest = after;
+        if rest.starts_with(b"\xff") {
+            continue;
+        }
+        let [marker, high, low, ..] = rest else {
+            return None;
+        };
+        let length = usize::from(u16::from_be_bytes([*high, *low]));
+        let payload = rest.get(3..1 + length)?;
+        rest = rest.get(1 + length..)?;
+        match marker {
+            0xc0..=0xc2 => {
+                if frame.is_some() {
+                    return None;
+                }
+                let [precision, h1, h2, w1, w2, count, sampling @ ..] = payload else {
+                    return None;
+                };
+                let components = usize::from(*count);
+                if *precision != 8
+                    || !(1..=4).contains(&components)
+                    || sampling.len() != 3 * components
+                {
+                    return None;
+                }
+                let width = u32::from(u16::from_be_bytes([*w1, *w2]));
+                let height = u32::from(u16::from_be_bytes([*h1, *h2]));
+                let (mut max_h, mut max_v, mut sum) = (0, 0, 0);
+                for component in sampling.chunks_exact(3) {
+                    let h = component[1] >> 4;
+                    let v = component[1] & 15;
+                    if !(1..=4).contains(&h) || !(1..=4).contains(&v) {
+                        return None;
+                    }
+                    max_h = max_h.max(h);
+                    max_v = max_v.max(v);
+                    sum += u64::from(h) * u64::from(v);
+                }
+                let blocks = u64::from(width).div_ceil(8 * u64::from(max_h))
+                    * u64::from(height).div_ceil(8 * u64::from(max_v))
+                    * sum;
+                frame = Some((width, height, *marker == 0xc0, *count, blocks * 64 * 4));
+            }
+            0xda => {
+                let (width, height, baseline, count, coefficients) = frame?;
+                let row_decode = baseline && payload.first() == Some(&count);
+                return Some(JpegLayout {
+                    width,
+                    height,
+                    row_decode,
+                    coefficient_bytes: if row_decode { 0 } else { coefficients },
+                });
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Ask libheif for RGB even when the file's native plane is monochrome. The decoder applies
@@ -474,27 +672,16 @@ mod tests {
 
     #[test]
     fn one_decode_slot_serializes_and_releases_after_an_error() {
-        let slot = Mutex::new(());
-        let photo = png(128, 128);
-        let (entered, observed) = std::sync::mpsc::sync_channel(0);
-        let (release, proceed) = std::sync::mpsc::sync_channel(0);
+        let processor = JpegImageProcessor::default();
+        let first = processor.try_start().unwrap();
         std::thread::scope(|scope| {
-            let shared = &slot;
-            let first = scope.spawn(move || {
-                with_decode_slot(shared, || {
-                    entered.send(()).unwrap();
-                    proceed.recv().unwrap();
-                    decode_image(b"invalid image", 160, DEFAULT_BUDGET)
-                })
-            });
-            observed.recv().unwrap();
-            let occupied = slot.try_lock().is_err();
-            release.send(()).unwrap();
-            let second = with_decode_slot(&slot, || decode_image(&photo, 160, DEFAULT_BUDGET));
-            assert!(occupied);
-            assert!(first.join().unwrap().is_err());
-            assert!(second.is_ok());
+            let occupied = scope.spawn(|| processor.try_start().is_none());
+            assert!(occupied.join().unwrap());
         });
+        assert!(first.resize(b"invalid image", 160).is_err());
+        drop(first);
+        let second = processor.try_start().unwrap();
+        assert!(second.resize(&png(128, 128), 160).is_ok());
     }
 
     #[test]

@@ -1,13 +1,17 @@
 //! Palette TIFF support using the same TIFF codec as the normal image reader.
 
-use std::io::{self, Cursor, Read, Seek, SeekFrom};
+use std::{
+    cell::OnceCell,
+    io::{self, Cursor, Read, Seek, SeekFrom},
+    ops::Range,
+};
 
 use image::{
     DynamicImage, ImageError, ImageFormat, RgbImage, error::DecodingError, metadata::Orientation,
 };
 use tiff::{
     ColorType,
-    decoder::{Decoder, DecodingResult, Limits},
+    decoder::{ChunkType, Decoder, DecodingResult, Limits},
     tags::{Tag, Type},
 };
 
@@ -71,6 +75,7 @@ struct IndexReader<'a> {
     cursor: Cursor<&'a [u8]>,
     photometric: usize,
     black_is_zero: [u8; 2],
+    reversed: &'a OnceCell<Vec<Range<u64>>>,
 }
 
 impl Read for IndexReader<'_> {
@@ -82,6 +87,17 @@ impl Read for IndexReader<'_> {
                 && offset < count as u64
             {
                 buf[offset as usize] = *byte;
+            }
+        }
+        if let Some(strips) = self.reversed.get() {
+            let end = start + count as u64;
+            let first = strips.partition_point(|strip| strip.end <= start);
+            for strip in strips[first..].iter().take_while(|strip| strip.start < end) {
+                let from = (strip.start.max(start) - start) as usize;
+                let to = (strip.end.min(end) - start) as usize;
+                for byte in &mut buf[from..to] {
+                    *byte = byte.reverse_bits();
+                }
             }
         }
         Ok(count)
@@ -101,10 +117,12 @@ pub(super) fn read_palette(
 ) -> Result<RgbImage, ImageError> {
     let little = bytes.starts_with(b"II");
     let black_is_zero = if little { [1, 0] } else { [0, 1] };
+    let reversed = OnceCell::new();
     let mut decoder = Decoder::new(IndexReader {
         cursor: Cursor::new(bytes),
         photometric,
         black_is_zero,
+        reversed: &reversed,
     })
     .map_err(tiff_error)?;
     let (width, height) = decoder.dimensions().map_err(tiff_error)?;
@@ -115,6 +133,7 @@ pub(super) fn read_palette(
     let row_bytes = (u64::from(width) * u64::from(bits)).div_ceil(8);
     let indices_bytes = row_bytes * u64::from(height);
     let rgb_bytes = pixels * 3;
+    let compressed_ranges = reversed_chunks(&mut decoder, bytes.len() as u64)?;
     let colors = 1 << bits;
     let palette_bytes = 3 * colors * size_of::<u16>();
     let scratch = budget.remaining(indices_bytes + rgb_bytes * 2 + palette_bytes as u64)?;
@@ -146,6 +165,11 @@ pub(super) fn read_palette(
     }
     let high_byte = usize::from(little);
     let channel = |index| palette[2 * index + high_byte];
+    if !compressed_ranges.is_empty() {
+        reversed
+            .set(compressed_ranges)
+            .map_err(|_| tiff_error("duplicate TIFF bit order"))?;
+    }
     let DecodingResult::U8(data) = decoder.read_image().map_err(tiff_error)? else {
         return Err(tiff_error("invalid palette indices"));
     };
@@ -172,6 +196,51 @@ pub(super) fn read_palette(
     );
     image.apply_orientation(orientation);
     Ok(image.into_rgb8())
+}
+
+/// TIFF FillOrder applies to the bytes handed to the decompressor. Leave the directory and
+/// other metadata in the file's byte order and reverse only validated strip or tile ranges.
+fn reversed_chunks<R: Read + Seek>(
+    decoder: &mut Decoder<R>,
+    file_bytes: u64,
+) -> Result<Vec<Range<u64>>, ImageError> {
+    match decoder
+        .find_tag_unsigned::<u16>(Tag::FillOrder)
+        .map_err(tiff_error)?
+    {
+        None | Some(1) => return Ok(Vec::new()),
+        Some(2) => (),
+        _ => return Err(tiff_error("invalid TIFF fill order")),
+    }
+    let (offset_tag, size_tag) = match decoder.get_chunk_type() {
+        ChunkType::Strip => (Tag::StripOffsets, Tag::StripByteCounts),
+        ChunkType::Tile => (Tag::TileOffsets, Tag::TileByteCounts),
+    };
+    let entries = decoder.image_ifd();
+    let count = entries.find_entry(offset_tag).map(|entry| entry.count());
+    if !matches!(count, Some(1..=16_384))
+        || entries.find_entry(size_tag).map(|entry| entry.count()) != count
+    {
+        return Err(tiff_error("invalid TIFF strip or tile count"));
+    }
+    let offsets = decoder.get_tag_u64_vec(offset_tag).map_err(tiff_error)?;
+    let lengths = decoder.get_tag_u64_vec(size_tag).map_err(tiff_error)?;
+    let mut chunks = offsets
+        .into_iter()
+        .zip(lengths)
+        .map(|(start, length)| {
+            let end = start
+                .checked_add(length)
+                .filter(|&end| end <= file_bytes)
+                .ok_or_else(|| tiff_error("invalid TIFF strip or tile extent"))?;
+            Ok(start..end)
+        })
+        .collect::<Result<Vec<_>, ImageError>>()?;
+    chunks.sort_unstable_by_key(|r| r.start);
+    if chunks.windows(2).any(|pair| pair[0].end > pair[1].start) {
+        return Err(tiff_error("overlapping TIFF strips or tiles"));
+    }
+    Ok(chunks)
 }
 
 fn invalid_directory() -> ImageError {

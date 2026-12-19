@@ -665,3 +665,175 @@ async fn test_cold_copy_rejects_an_upload_before_collecting_its_form() {
     assert_eq!(ordinary.status(), 200);
     upload(&owner, &second, &jpeg(20, 20, GREY)).await;
 }
+
+#[actix_web::test]
+async fn test_upload_releases_database_and_rechecks_gallery_after_decode() {
+    use firstout_backend::{
+        app::InProcess,
+        application::ports::{ImageFailure, ImageJob, ImageProcessor, Ports},
+        infrastructure::images::JpegImageProcessor,
+        state::AppState,
+    };
+    use std::{
+        pin::Pin,
+        sync::{Arc, Mutex, mpsc},
+        time::Duration,
+    };
+
+    struct Gate {
+        entered: tokio::sync::oneshot::Sender<()>,
+        resume: mpsc::Receiver<()>,
+    }
+
+    struct PausedProcessor {
+        real: JpegImageProcessor,
+        gate: Mutex<Option<Gate>>,
+    }
+
+    struct PausedJob {
+        real: Box<dyn ImageJob>,
+        gate: Mutex<Option<Gate>>,
+    }
+
+    impl ImageProcessor for PausedProcessor {
+        fn try_start(&self) -> Option<Box<dyn ImageJob>> {
+            Some(Box::new(PausedJob {
+                real: self.real.try_start()?,
+                gate: Mutex::new(self.gate.lock().unwrap().take()),
+            }))
+        }
+
+        fn start(&self) -> Pin<Box<dyn Future<Output = Option<Box<dyn ImageJob>>> + Send + '_>> {
+            self.real.start()
+        }
+    }
+
+    impl ImageJob for PausedJob {
+        fn resize(&self, image: &[u8], edge: u32) -> Result<Vec<u8>, ImageFailure> {
+            if let Some(gate) = self.gate.lock().unwrap().take() {
+                let _ = gate.entered.send(());
+                let _ = gate.resume.recv_timeout(Duration::from_secs(8));
+            }
+            self.real.resize(image, edge)
+        }
+    }
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = create_sku(&owner).await;
+    let (entered, observed) = tokio::sync::oneshot::channel();
+    let (release, resume) = mpsc::channel();
+    let small_pool = app.state_with_pool(1);
+    let ports = Ports {
+        images: Arc::new(PausedProcessor {
+            real: JpegImageProcessor::default(),
+            gate: Mutex::new(Some(Gate { entered, resume })),
+        }),
+        ..small_pool.ports().clone()
+    };
+    let state = AppState::new(small_pool.config().clone(), ports, small_pool.db().clone());
+    let client = Client::new(InProcess::new(state).await)
+        .with_bearer(&app.token_for("owner@example.com").sign());
+    let mut admin = app.admin();
+    let data = jpeg(320, 160, GREY);
+    let pending = client
+        .request(Method::POST, &format!("{path}/photo"))
+        .multipart(&[], &[("photo", "front.jpg", "image/jpeg", &data)])
+        .send();
+    let change = async {
+        use diesel::{RunQueryDsl, connection::SimpleConnection, sql_types::Text};
+        tokio::time::timeout(Duration::from_secs(3), observed)
+            .await
+            .unwrap()
+            .unwrap();
+        let other =
+            tokio::time::timeout(Duration::from_secs(2), client.get("/api/v1/auth/me")).await;
+        admin.batch_execute("SET lock_timeout = '1s'").unwrap();
+        let updated = diesel::sql_query(
+            "UPDATE skus SET gallery_photo_keys = ARRAY['curated-front.jpg', 'curated-room.jpg', 'curated-detail.jpg'] WHERE id = $1::uuid",
+        )
+        .bind::<Text, _>(sku_id(&path))
+        .execute(&mut admin);
+        let _ = release.send(());
+        (other, updated)
+    };
+    let (response, (other, updated)) = futures_util::future::join(pending, change).await;
+    assert_eq!(other.unwrap().status(), 200);
+    assert_eq!(updated.unwrap(), 1);
+    assert_eq!(response.status(), 409, "{}", response.text());
+    assert_eq!(
+        response.json()["detail"],
+        "Replace the gallery through the curated catalogue import"
+    );
+    assert_eq!(Bucket::new(&app).taken(), (0, 0));
+}
+
+#[actix_web::test]
+async fn test_logo_decode_error_logs_only_the_codec_category() {
+    use std::{
+        io,
+        sync::{Arc, Mutex},
+    };
+    use tracing::instrument::WithSubscriber;
+
+    #[derive(Clone)]
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+    impl io::Write for Capture {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let trace = Capture(Arc::default());
+    let writer = trace.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .without_time()
+        .with_ansi(false)
+        .finish();
+
+    let marker = "SYNTHETIC_PHOTO_FIELD_".repeat(12);
+    let input =
+        format!("P7\nWIDTH 32\nHEIGHT 24\nDEPTH 3\nMAXVAL 255\nTUPLTYPE RGB\n{marker} 1\nENDHDR\n");
+    let refusal = owner
+        .request(Method::POST, "/api/v1/settings/logo")
+        .multipart(&[], &[("logo", "bad.jpg", "image/jpeg", input.as_bytes())])
+        .send()
+        .with_subscriber(subscriber)
+        .await;
+    assert_eq!(refusal.status(), 500, "{}", refusal.text());
+    assert!(!refusal.text().contains("SYNTHETIC_PHOTO_FIELD_"));
+    let log = trace.0.lock().unwrap();
+    let log = String::from_utf8_lossy(&log);
+    assert!(log.contains("image format=pnm category=decode"), "{log}");
+    assert!(!log.contains("SYNTHETIC_PHOTO_FIELD_"), "{log}");
+    assert!(log.len() < 512);
+}
+
+#[actix_web::test]
+async fn test_cold_derivative_refuses_an_oversized_storage_object() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let bucket = Bucket::new(&app);
+    let path = create_sku(&owner).await;
+    let reference = bucket.put("oversized.jpg", b"");
+    // Make a sparse file. No large image or large allocation is needed in this test.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&reference)
+        .unwrap()
+        .set_len(64 * 1024 * 1024 + 1)
+        .unwrap();
+    set_key(&app, &owner, &path, "photo_storage_key", &reference).await;
+    let refused = owner.get(&format!("{path}/photo?size=thumb")).await;
+    assert_eq!(refused.status(), 500, "{}", refused.text());
+    assert_eq!(refused.header("cache-control"), Some("no-store"));
+    assert_eq!(bucket.taken(), (2, 0));
+    assert!(bucket.copies().is_empty());
+}

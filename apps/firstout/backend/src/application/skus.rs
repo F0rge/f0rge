@@ -33,7 +33,6 @@ use crate::{
             IntegrityViolation, OnIntegrity, Tx, cost_audit, location_stock, locations, sku_bom,
             skus, suppliers,
         },
-        images::{DEFAULT_LONGEST_EDGE, resize_image},
         storage::already_exists,
     },
 };
@@ -534,26 +533,29 @@ pub fn delete(tx: &mut Tx<'_>, id: Uuid) -> Result<()> {
         })
 }
 
-/// Stores the first photo of a SKU. The SKU stays locked while the photo is resized and
-/// stored, so it cannot be archived in between.
-pub fn upload_photo(tx: &mut Tx<'_>, id: Uuid, photo: &[u8]) -> Result<SkuResponse> {
-    let before = lock_one(tx, id)?;
-    if before.is_archived {
+fn check_photo_target(sku: &Sku) -> Result<()> {
+    if sku.is_archived {
         return Err(Error::conflict("Restore the SKU before editing its photo"));
     }
-    if before.gallery_photo_keys.is_some() {
+    if sku.gallery_photo_keys.is_some() {
         return Err(Error::conflict(
             "Replace the gallery through the curated catalogue import",
         ));
     }
-    if photo.is_empty() {
-        return Err(Error::validation("Photo file is required"));
-    }
-    let jpeg = resize_image(photo, DEFAULT_LONGEST_EDGE).map_err(|_| {
-        Error::validation("That file isn't a readable image. Use a JPEG, PNG, or WebP.")
-    })?;
+    Ok(())
+}
+
+/// Rejects archived and curated-gallery targets before decoding, without keeping any locks.
+pub fn check_photo_upload(tx: &mut Tx<'_>, id: Uuid) -> Result<()> {
+    check_photo_target(&find(tx, id)?)
+}
+
+/// Rechecks the target with the catalogue and SKU locked before writing the prepared photo.
+pub fn save_photo(tx: &mut Tx<'_>, id: Uuid, jpeg: &[u8]) -> Result<SkuResponse> {
+    let before = lock_one(tx, id)?;
+    check_photo_target(&before)?;
     // The curated import names these files after their content.
-    let digest = content_digest(&jpeg);
+    let digest = content_digest(jpeg);
     let is_digest = |key: &String| {
         let name = key.rsplit('/').next().unwrap_or(key);
         name.rsplit_once('.').map_or(name, |(stem, _)| stem) == digest
@@ -567,7 +569,7 @@ pub fn upload_photo(tx: &mut Tx<'_>, id: Uuid, photo: &[u8]) -> Result<SkuRespon
     let key = tx
         .ports()
         .storage
-        .save(team_id, &format!("skus/{id}.jpg"), &jpeg)
+        .save(team_id, &format!("skus/{id}.jpg"), jpeg)
         .map_err(|error| {
             if already_exists(&error) {
                 Error::conflict("SKU photo already exists")

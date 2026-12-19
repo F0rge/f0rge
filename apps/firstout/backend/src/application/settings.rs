@@ -1,5 +1,6 @@
 //! Company settings, the logo and the document template, and printing with them.
 
+use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use super::{credit_notes, numbering, payments, ports::Storage, tax_invoices, team_settings};
@@ -106,13 +107,8 @@ fn change_sequences(tx: &mut Tx<'_>, team_id: Uuid, changes: &[SequenceChange]) 
 
 const LOGO_TYPES: [&str; 2] = ["image/jpeg", "image/png"];
 
-/// Makes a JPEG of the picture and stores it under a new name: a storage key stands for its
-/// bytes. Returns the key of the logo it replaces, for `delete_logo` after the commit.
-pub fn replace_logo(
-    tx: &mut Tx<'_>,
-    content_type: &str,
-    data: &[u8],
-) -> Result<(Company, Option<String>)> {
+/// Python creates default settings before validating the file, with its own commit.
+pub fn check_logo_upload(tx: &mut Tx<'_>, content_type: &str, data: &[u8]) -> Result<Decimal> {
     let before = team_settings::get_or_create(tx)?;
     let content_type = strip(content_type.split(';').next().unwrap_or_default());
     if !content_type.is_empty() && !LOGO_TYPES.contains(&content_type.to_lowercase().as_str()) {
@@ -121,10 +117,25 @@ pub fn replace_logo(
     if data.is_empty() {
         return Err(Error::validation("Logo file is required"));
     }
-    let image = tx.ports().images.prepare_upload(data)?;
+    Ok(before.vat_rate)
+}
+
+/// Stores the prepared JPEG under a new reference. Delete the old logo after commit.
+pub fn replace_logo(
+    tx: &mut Tx<'_>,
+    image: &[u8],
+    original_rate: Decimal,
+) -> Result<(Company, Option<String>)> {
+    let before = team_settings::get_or_create(tx)?;
     let path = format!("company/logo-{}.jpg", Uuid::new_v4());
-    let key = tx.ports().storage.save(before.team_id, &path, &image)?;
+    let key = tx.ports().storage.save(before.team_id, &path, image)?;
     let settings = TeamSettings {
+        // Preserve the fresh default's Python spelling without overwriting a concurrent change.
+        vat_rate: if before.vat_rate == original_rate {
+            original_rate
+        } else {
+            before.vat_rate
+        },
         logo_storage_key: Some(key),
         ..before.clone()
     };

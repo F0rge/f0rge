@@ -1,6 +1,6 @@
 //! The catalogue: products, their photos, kits and supplier prices.
 
-use actix_web::{HttpRequest, delete, get, patch, post, put};
+use actix_web::{FromRequest, HttpRequest, delete, get, patch, post, put};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::Serialize;
@@ -10,14 +10,14 @@ use utoipa_actix_web::service_config::ServiceConfig;
 use uuid::Uuid;
 
 use super::{
-    extract::{Form, FormFields, Json, Path, Query},
+    extract::{FormFields, Json, Path, Query},
     input::{
         DateInput, Fault, FromInput, Patch, Reader, SchemaRef, StrictInt, digits, ge, gt, le,
         max_length, min_length, pattern,
     },
     reply::{Reply, created, no_content, ok},
-    session::Staff,
-    stored_files::{StoredImage, stored_image},
+    session::{Staff, blocking},
+    stored_files::{StoredImage, admit_photo_read, photo_form, stored_image_admitted},
 };
 use crate::{
     application::{
@@ -26,6 +26,7 @@ use crate::{
     },
     domain::{
         customers::PriceClassification,
+        error::Error,
         permissions::Require,
         quantity::Quantity,
         sku_bom::{BomLine, Component},
@@ -39,7 +40,7 @@ use crate::{
             LAST_PHOTO_SLOT, Lifecycle, SkuFilter, SkuLabel, SkuListPage, SkuOption, SkuResponse,
             SkuUnitCostPage,
         },
-        stored_files::ImageSize,
+        stored_files::{ImageSize, UPLOAD_LONGEST_EDGE},
         time::UtcTimestamp,
     },
     input, text_enum,
@@ -679,16 +680,44 @@ async fn delete_sku(staff: Staff, sku_id: Path<Uuid>) -> Reply {
     responses((status = 200, body = SkuResponse))
 )]
 #[post("/api/v1/skus/{sku_id}/photo")]
-async fn upload_sku_photo(staff: Staff, sku_id: Path<Uuid>, form: Form<SkuPhotoForm>) -> Reply {
-    ok(staff
+async fn upload_sku_photo(
+    staff: Staff,
+    request: HttpRequest,
+    sku_id: Path<Uuid>,
+    payload: actix_web::web::Payload,
+) -> Reply {
+    let (decoder, form) = photo_form::<SkuPhotoForm>(&request, payload).await?;
+    let (id, data, decoder) = staff
         .run(
             Require::CATALOGUE_MUTATE,
             (sku_id, form),
-            |tx, (sku_id, (_, mut files))| {
-                let photo = files.take("photo").map(|file| file.data);
-                skus::upload_photo(tx, sku_id, &photo.unwrap_or_default())
+            move |tx, (id, (_, mut files))| {
+                skus::check_photo_upload(tx, id)?;
+                let data = files
+                    .take("photo")
+                    .map(|file| file.data)
+                    .unwrap_or_default();
+                if data.is_empty() {
+                    return Err(Error::validation("Photo file is required"));
+                }
+                Ok((id, data, decoder))
             },
         )
+        .await?;
+    let (jpeg, decoder) = blocking(move || {
+        let jpeg = decoder.resize(&data, UPLOAD_LONGEST_EDGE).map_err(|_| {
+            Error::validation("That file isn't a readable image. Use a JPEG, PNG, or WebP.")
+        })?;
+        Ok((jpeg, decoder))
+    })
+    .await?;
+    // Permissions and archive/gallery state can change while the body is being decoded.
+    let staff = Staff::extract(&request).await?;
+    ok(staff
+        .run(Require::CATALOGUE_MUTATE, (), move |tx, ()| {
+            let _admitted = decoder;
+            skus::save_photo(tx, id, &jpeg)
+        })
         .await?)
 }
 
@@ -700,20 +729,28 @@ async fn get_sku_photo(
     sku_id: Path<Uuid>,
     query: Query<SkuPhotoQuery>,
 ) -> Reply {
-    let image = staff
-        .run(Require::STAFF, (sku_id, query), |tx, (sku_id, query)| {
-            let photos = skus::photos(tx, sku_id)?.unwrap_or_default();
-            let slot = usize::try_from(query.slot - 1).unwrap_or_default();
-            Ok(StoredImage {
-                tenant: tx.team_id()?,
-                storage_key: photos.slots().get(slot).map(|key| (*key).to_owned()),
-                not_found: "SKU photo not found",
-                size: query.size,
-                immutable: query.v == photos.version(),
-            })
-        })
+    let admitted = admit_photo_read(&request)?;
+    let (image, admitted) = staff
+        .run(
+            Require::STAFF,
+            (sku_id, query),
+            move |tx, (sku_id, query)| {
+                let photos = skus::photos(tx, sku_id)?.unwrap_or_default();
+                let slot = usize::try_from(query.slot - 1).unwrap_or_default();
+                Ok((
+                    StoredImage {
+                        tenant: tx.team_id()?,
+                        storage_key: photos.slots().get(slot).map(|key| (*key).to_owned()),
+                        not_found: "SKU photo not found",
+                        size: query.size,
+                        immutable: query.v == photos.version(),
+                    },
+                    admitted,
+                ))
+            },
+        )
         .await?;
-    stored_image(&request, image).await
+    stored_image_admitted(&request, image, admitted).await
 }
 
 #[utoipa::path(tag = "skus", responses((status = 200, body = Vec<BomLine>)))]
