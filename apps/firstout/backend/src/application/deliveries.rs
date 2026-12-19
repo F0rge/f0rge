@@ -82,8 +82,9 @@ impl From<DeliveryError> for Error {
     fn from(error: DeliveryError) -> Self {
         match error {
             DeliveryError::Other(error) => error,
-            DeliveryError::Staging(message) | DeliveryError::Rebook(message) => {
-                Error::conflict(message)
+            DeliveryError::Staging(message) => Error::conflict(message),
+            DeliveryError::Rebook(message) => {
+                Error::coded_conflict("delivery_rebooking_required", message)
             }
         }
     }
