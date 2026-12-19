@@ -1,0 +1,594 @@
+//! S7 bank import and reconciliation tests.
+
+use std::collections::BTreeSet;
+
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::support::{
+    Client, Response, TestApp,
+    factories::{
+        bank::{
+            BANK_IMPORTS, customer_invoice, import_path, line_path, post_statement, receipt,
+            upload, upload_to, usd_bill,
+        },
+        ledger::{account_ids, foreign_account, id_of, list},
+    },
+    row,
+};
+
+const PAYMENTS: &str = "/api/v1/payments";
+
+const SAMPLE_CSV: &str = "Date,Description,Reference,Amount
+2026-09-02,Customer payment INV-0001,REF001,1150.00
+2026-09-03,Supplier payment BILL-0001,REF002,-1800.00
+2026-09-04,Unmatched deposit,REF003,500.00
+";
+
+/// The candidates for a line. Open invoices and bills are listed too (BR6); these tests are
+/// about the other two.
+async fn candidates(client: &Client, line: &str) -> Value {
+    let path = format!("{line}/match-candidates");
+    client.get(&path).await.expect(200)
+}
+
+#[track_caller]
+fn assert_no_payments_or_journals(candidates: &Value) {
+    assert_eq!(candidates["payments"], json!([]));
+    assert_eq!(candidates["journals"], json!([]));
+}
+
+fn ids(rows: &Value) -> Vec<&str> {
+    list(rows).iter().map(id_of).collect()
+}
+
+async fn bank_customer_invoice(owner: &Client) -> Value {
+    customer_invoice(owner, "Bank Customer", "1000.00").await
+}
+
+async fn receive(owner: &Client, invoice: &Value, paid_on: &str) -> Value {
+    let body = receipt(invoice, "1150.00", paid_on);
+    owner.post(PAYMENTS, body).await.expect(201)
+}
+
+async fn match_line(owner: &Client, line: &str, body: Value) -> Response {
+    owner.post(&format!("{line}/match"), body).await
+}
+
+/// The journal a payment posted.
+fn payment_journal(app: &TestApp, payment: &Value) -> String {
+    let id = app.value(
+        "SELECT to_jsonb(id) AS value FROM journal_entries
+         WHERE document_type = 'payment' AND document_id = $1::uuid",
+        &[id_of(payment)],
+    );
+    id.as_str().expect("the payment's journal").to_owned()
+}
+
+async fn post_transactions(owner: &Client, lines: &[&str]) -> Response {
+    let csv = format!("Date,Description,Reference,Amount\n{}", lines.join("\n"));
+    post_statement(owner, "bank.csv", &[], &csv).await
+}
+
+async fn unmatched_lines(owner: &Client) -> Value {
+    let path = format!("{BANK_IMPORTS}/unmatched-lines");
+    owner.get(&path).await.expect(200)
+}
+
+async fn books_events(owner: &Client, statement: &Value) -> Value {
+    let path = format!(
+        "/api/v1/books-events?document_type=bank_import&document_id={}",
+        id_of(statement)
+    );
+    owner.get(&path).await.expect(200)
+}
+
+#[track_caller]
+fn assert_signed(event: &Value) {
+    for field in ["actor_user_id", "created_at"] {
+        assert!(event[field].is_string(), "{field}: {event}");
+    }
+}
+
+#[actix_web::test]
+async fn test_match_marks_payment_reconciled() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let invoice = bank_customer_invoice(&owner).await;
+    let payment = receive(&owner, &invoice, "2026-09-02").await;
+    assert_eq!(payment["is_reconciled"], false);
+    let this_payment = json!({"payment_id": payment["id"]});
+
+    let petty_cash = &account_ids(&owner).await["1120"];
+    let wrong = upload_to(&owner, petty_cash, SAMPLE_CSV).await;
+    let rejected = match_line(&owner, &line_path(&wrong, 0), this_payment.clone()).await;
+    assert_eq!(rejected.status(), 400);
+    assert_eq!(
+        rejected.detail(),
+        "Payment is not posted to this bank account"
+    );
+    let detail = owner.get(&import_path(&wrong)).await.expect(200);
+    assert_eq!(detail["lines"][0]["matched_payment_id"], Value::Null);
+    let payments = owner.get(PAYMENTS).await.expect(200);
+    assert_eq!(payments["items"][0]["is_reconciled"], false);
+
+    let statement = upload(&owner, SAMPLE_CSV).await;
+    let matched = match_line(&owner, &line_path(&statement, 0), this_payment)
+        .await
+        .expect(200);
+    assert_eq!(matched["matched_payment_id"], payment["id"]);
+
+    let payments = owner.get(PAYMENTS).await.expect(200);
+    let matched = row(&payments["items"], "id", id_of(&payment));
+    assert_eq!(matched["is_reconciled"], true);
+    assert_ne!(matched["reconciled_at"], Value::Null);
+
+    // A matched payment cannot be voided under the line: unmatch first (BR3).
+    let void = owner
+        .post(
+            &format!("{PAYMENTS}/{}/void", id_of(&payment)),
+            json!({"reason": "wrong customer"}),
+        )
+        .await;
+    assert_eq!(void.status(), 400);
+    assert_eq!(void.detail(), "A reconciled payment cannot be voided");
+    let still = owner.get(&import_path(&statement)).await.expect(200);
+    assert_eq!(still["lines"][0]["matched_payment_id"], payment["id"]);
+}
+
+#[actix_web::test]
+async fn test_debit_credit_csv_format() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let csv = "Transaction Date,Description,Debit,Credit
+2026-09-05,Test debit,100.00,
+2026-09-06,Test credit,,200.00
+";
+    let statement = upload(&owner, csv).await;
+    assert_eq!(statement["lines"][0]["amount_zar"], "-100.00");
+    assert_eq!(statement["lines"][1]["amount_zar"], "200.00");
+}
+
+#[actix_web::test]
+async fn test_manual_match_candidates_find_entries_older_than_the_list_page() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let invoice = bank_customer_invoice(&owner).await;
+    let old_payment = receive(&owner, &invoice, "2026-09-01").await;
+
+    let accounts = account_ids(&owner).await;
+    let create_journal = async |amount: &str, bank_code: &str, status: &str| {
+        let body = json!({
+            "entry_date": "2026-09-01",
+            "status": status,
+            "lines": [
+                {"account_id": accounts[bank_code], "debit_zar": amount},
+                {"account_id": accounts["4000"], "credit_zar": amount},
+            ],
+        });
+        owner.post("/api/v1/journals", body).await.expect(201)
+    };
+    let old_journal = create_journal("1150.00", "1100", "posted").await;
+    // Some deposits post a payment-type journal without a Payment record.
+    let deposits = app.sql(
+        "UPDATE journal_entries SET document_type = 'payment', document_id = gen_random_uuid() WHERE id = $1::uuid",
+        &[id_of(&old_journal)],
+    );
+    assert_eq!(deposits, 1);
+    create_journal("1149.99", "1100", "posted").await;
+    create_journal("1150.00", "1110", "posted").await;
+    create_journal("1150.00", "1100", "draft").await;
+
+    app.sql(
+        "INSERT INTO payments (id, payment_number, direction, invoice_id, amount, currency, amount_zar, paid_on, created_at, updated_at)
+         SELECT gen_random_uuid(), 'NEWER-' || lpad(i::text, 3, '0'), 'in', $1::uuid, 1, 'ZAR', 1, '2026-09-29', now(), now()
+         FROM generate_series(0, 100) i",
+        &[id_of(&invoice)],
+    );
+    app.sql(
+        "INSERT INTO journal_entries (id, document_type, document_id, status, entry_date, created_at)
+         SELECT gen_random_uuid(), 'invoice', gen_random_uuid(), 'posted', '2026-09-29', now()
+         FROM generate_series(0, 100)",
+        &[],
+    );
+    for (resource, older) in [("payments", &old_payment), ("journals", &old_journal)] {
+        let page = owner
+            .get(&format!("/api/v1/{resource}?limit=100"))
+            .await
+            .expect(200);
+        assert!(!ids(&page["items"]).contains(&id_of(older)), "{resource}");
+    }
+
+    let csv = "Date,Description,Amount
+2026-09-30,Settlement,1150.00
+2026-09-30,Other settlement,1150.00
+2026-09-30,Outgoing,-1150.00";
+    let statement = upload(&owner, csv).await;
+    let path = |description: &str| {
+        let line = row(&statement["lines"], "description", description);
+        format!("{}/lines/{}", import_path(&statement), id_of(line))
+    };
+    let settlement = row(&statement["lines"], "description", "Settlement");
+    assert_eq!(settlement["suggested_payment_id"], Value::Null);
+
+    let found = candidates(&owner, &path("Settlement")).await;
+    assert_eq!(ids(&found["payments"]), [id_of(&old_payment)]);
+    assert_eq!(ids(&found["journals"]), [id_of(&old_journal)]);
+    assert_no_payments_or_journals(&candidates(&owner, &path("Outgoing")).await);
+
+    let other = path("Other settlement");
+    let by_journal = json!({"journal_id": payment_journal(&app, &old_payment)});
+    let payment_match = match_line(&owner, &path("Settlement"), by_journal)
+        .await
+        .expect(200);
+    assert_eq!(payment_match["matched_payment_id"], old_payment["id"]);
+    assert_eq!(payment_match["matched_journal_id"], Value::Null);
+    match_line(&owner, &other, json!({"payment_id": old_payment["id"]}))
+        .await
+        .expect(400);
+    let found = candidates(&owner, &other).await;
+    assert_eq!(found["payments"], json!([]));
+    assert_eq!(ids(&found["journals"]), [id_of(&old_journal)]);
+    let journal_match = match_line(&owner, &other, json!({"journal_id": old_journal["id"]}))
+        .await
+        .expect(200);
+    assert_eq!(
+        journal_match["matched_journal_number"],
+        old_journal["journal_number"]
+    );
+    owner
+        .get(&format!("{other}/match-candidates"))
+        .await
+        .expect(400);
+}
+
+#[actix_web::test]
+async fn test_manual_match_candidates_use_posted_bank_account_and_zar_value() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let bill = usd_bill(&owner, "Bank Supplier").await;
+    let payment = json!({
+        "direction": "out",
+        "bill_id": bill["id"],
+        "amount": "40.00",
+        "currency": "USD",
+        "fx_to_zar": "19.00",
+        "paid_on": "2026-09-10",
+    });
+    let payment = owner.post(PAYMENTS, payment).await.expect(201);
+    let accounts = account_ids(&owner).await;
+    let upload_line = async |bank_code: &str, amount: &str| {
+        let csv = format!("Date,Description,Amount\n2026-09-30,FX settlement,{amount}");
+        line_path(&upload_to(&owner, &accounts[bank_code], &csv).await, 0)
+    };
+    let bank = upload_line("1100", "-760.00").await;
+    let card = upload_line("1110", "-760.00").await;
+    let foreign_amount = upload_line("1100", "-40.00").await;
+    let reversal_amount = upload_line("1100", "760.00").await;
+
+    let found = candidates(&owner, &bank).await;
+    assert_eq!(ids(&found["payments"]), [id_of(&payment)]);
+    assert_eq!(found["payments"][0]["amount_zar"], "-760.00");
+    assert_eq!(found["journals"], json!([]));
+    for line in [&card, &foreign_amount, &reversal_amount] {
+        assert_no_payments_or_journals(&candidates(&owner, line).await);
+    }
+
+    let (card_import, _) = card.split_once("/lines/").unwrap();
+    let (_, bank_line) = bank.split_once("/lines/").unwrap();
+    owner
+        .get(&format!("{card_import}/lines/{bank_line}/match-candidates"))
+        .await
+        .expect(404);
+
+    owner
+        .post(
+            &format!("{PAYMENTS}/{}/void", id_of(&payment)),
+            json!({"reason": "Synthetic duplicate"}),
+        )
+        .await
+        .expect(200);
+    for line in [&bank, &reversal_amount] {
+        assert_no_payments_or_journals(&candidates(&owner, line).await);
+    }
+
+    let path = format!("{bank}/match-candidates");
+    app.anonymous().get(&path).await.expect(401);
+    let till = app.staff("till-bank-candidates@example.com", "till").await;
+    till.get(&path).await.expect(403);
+}
+
+#[actix_web::test]
+async fn test_manual_match_candidates_cannot_read_another_tenants_import() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let other_team = app.add_team("other-banks");
+    let other_bank = foreign_account(&app, other_team, "1100", "Other Bank", true);
+    let other_team = other_team.to_string();
+    let (statement, line) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    app.sql(
+        "INSERT INTO bank_imports (id, team_id, account_id, filename, line_count, created_at, updated_at)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 'other-bank.csv', 1, now(), now())",
+        &[&statement, &other_team, &other_bank],
+    );
+    app.sql(
+        "INSERT INTO bank_import_lines (id, team_id, import_id, transaction_date, description, amount_zar, created_at, updated_at)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, '2026-09-30', 'Other company''s settlement', 1150.00, now(), now())",
+        &[&line, &other_team, &statement],
+    );
+
+    let path = format!("{BANK_IMPORTS}/{statement}/lines/{line}/match-candidates");
+    let hidden = owner.get(&path).await;
+    assert_eq!(hidden.status(), 404);
+    // Not the answer of a route that does not exist.
+    assert_ne!(hidden.detail(), "Not Found");
+}
+
+#[actix_web::test]
+async fn test_payment_candidate_cannot_reuse_a_legacy_journal_match() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let invoice = bank_customer_invoice(&owner).await;
+    let payment = receive(&owner, &invoice, "2026-09-02").await;
+    let journal_id = payment_journal(&app, &payment);
+    let csv = "Date,Description,Amount
+2026-09-02,Legacy match,1150.00
+2026-09-03,Duplicate line,1150.00";
+    let statement = upload(&owner, csv).await;
+    assert_eq!(list(&statement["lines"]).len(), 2);
+    let legacy = app.sql(
+        "UPDATE bank_import_lines SET matched_journal_id = $1::uuid WHERE id = $2::uuid",
+        &[&journal_id, id_of(&statement["lines"][0])],
+    );
+    assert_eq!(legacy, 1);
+
+    let new_line = line_path(&statement, 1);
+    assert_no_payments_or_journals(&candidates(&owner, &new_line).await);
+    match_line(&owner, &new_line, json!({"payment_id": payment["id"]}))
+        .await
+        .expect(400);
+}
+
+#[actix_web::test]
+async fn test_csv_import_reads_decimal_comma_and_reports_invalid_row() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let valid = "Date,Description,Amount\n2026-09-04,Deposit,\"1 000,50\"\n";
+    for invalid in [
+        "2026-09-05,Deposit,\"1,00,50\"\n",
+        "2026-09-05,Deposit,1000,50\n",
+    ] {
+        let csv = format!("{valid}{invalid}");
+        let refused = post_statement(&owner, "bank.csv", &[], &csv).await;
+        assert_eq!(refused.status(), 400);
+        let detail = refused.detail();
+        assert!(detail.starts_with("Row 3:"), "{detail}");
+        assert!(detail.contains("50"), "{detail}");
+    }
+    assert_eq!(owner.get(BANK_IMPORTS).await.expect(200), json!([]));
+
+    let statement = upload(&owner, valid).await;
+    assert_eq!(statement["lines"][0]["amount_zar"], "1000.50");
+}
+
+#[actix_web::test]
+async fn test_cannot_import_same_statement_twice() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let line = "2026-09-04,Deposit,REF3,500.00";
+    post_transactions(&owner, &[line]).await.expect(201);
+    let repeat = post_transactions(&owner, &[line]).await;
+    assert_eq!(repeat.status(), 400);
+    assert_eq!(repeat.detail(), "This statement is already imported.");
+    assert_eq!(list(&unmatched_lines(&owner).await).len(), 1);
+}
+
+#[actix_web::test]
+async fn test_overlapping_statement_skips_only_equal_lines() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let first = [
+        "2026-09-04,Deposit,,500.00",
+        "2026-09-04,Deposit,REF3,500.00",
+    ];
+    post_transactions(&owner, &first).await.expect(201);
+    let overlap = [
+        "2026-09-04,Deposit,,500",
+        "2026-09-04,Deposit,REF3,500",
+        "2026-09-04,Deposit,REF4,500.00",
+        "2026-09-04,Deposit,REF3,500.01",
+        "2026-09-04,Transfer,REF3,500.00",
+        "2026-09-05,Deposit,REF3,500.00",
+    ];
+    let overlap = post_transactions(&owner, &overlap).await.expect(201);
+    assert_eq!(overlap["skipped_duplicate_count"], 2);
+    assert_eq!(overlap["line_count"], 4);
+}
+
+#[actix_web::test]
+async fn test_duplicate_rows_in_one_file_preserve_multiplicity() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let line = "2026-09-04,Card purchase,REF3,-500.00";
+    let first = post_transactions(&owner, &[line; 2]).await.expect(201);
+    assert_eq!(list(&first["lines"]).len(), 2);
+    post_transactions(&owner, &[line; 2]).await.expect(400);
+    let third = post_transactions(&owner, &[line; 3]).await.expect(201);
+    assert_eq!(third["skipped_duplicate_count"], 2);
+    assert_eq!(list(&third["lines"]).len(), 1);
+}
+
+#[actix_web::test]
+async fn test_exclude_and_restore_bank_line() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let statement = post_transactions(&owner, &["2026-09-04,Wrong account,REF3,500.00"])
+        .await
+        .expect(201);
+    let line_id = id_of(&statement["lines"][0]);
+    let line_url = line_path(&statement, 0);
+    let exclude = async |excluded: bool| {
+        let path = format!("{line_url}/exclusion");
+        owner
+            .patch(&path, json!({"excluded": excluded}))
+            .await
+            .expect(204);
+    };
+
+    exclude(true).await;
+    assert_eq!(unmatched_lines(&owner).await, json!([]));
+    let counts = owner
+        .get(&format!("{BANK_IMPORTS}/unmatched-counts"))
+        .await
+        .expect(200);
+    assert_eq!(row(&counts, "account_code", "1100")["unmatched_count"], 0);
+    let detail = owner.get(&import_path(&statement)).await.expect(200);
+    assert!(detail["lines"][0]["excluded_at"].is_string());
+    let summary = owner.get(BANK_IMPORTS).await.expect(200)[0].clone();
+    assert_eq!(
+        ["matched_count", "unmatched_count", "excluded_count"].map(|name| &summary[name]),
+        [&json!(0), &json!(0), &json!(1)]
+    );
+    let denied = match_line(
+        &owner,
+        &line_url,
+        json!({"journal_id": Uuid::new_v4().to_string()}),
+    )
+    .await;
+    assert_eq!(
+        denied.detail(),
+        "Restore the excluded line before matching it."
+    );
+
+    // The month-end summary must not report an excluded line as still unmatched.
+    let pre_lock = async || {
+        let path = "/api/v1/reports/pre-lock?from=2026-09-01&to=2026-09-30";
+        let report = owner.get(path).await.expect(200);
+        let bank = row(&report["banks"], "code", "1100");
+        json!([bank["first_unmatched"], bank["matched_through"]])
+    };
+    assert_eq!(pre_lock().await, json!([null, "2026-09-04"]));
+
+    exclude(false).await;
+    assert_eq!(ids(&unmatched_lines(&owner).await), [line_id]);
+    assert_eq!(pre_lock().await, json!(["2026-09-04", null]));
+    let events = books_events(&owner, &statement).await;
+    let notes: BTreeSet<&str> = list(&events)
+        .iter()
+        .map(|event| event["note"].as_str().unwrap())
+        .collect();
+    let excluded = format!("Excluded bank line {line_id}. Not a transaction of this account.");
+    let restored = format!("Restored bank line {line_id}.");
+    assert_eq!(notes, BTreeSet::from([excluded.as_str(), &restored]));
+    list(&events).iter().for_each(assert_signed);
+}
+
+#[actix_web::test]
+async fn test_delete_unmatched_import_records_actor_and_allows_reupload() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let line = "2026-09-04,Wrong account,REF3,500.00";
+    let statement = post_transactions(&owner, &[line]).await.expect(201);
+    let url = import_path(&statement);
+    owner.delete(&url).await.expect(204);
+    owner.get(&url).await.expect(404);
+    assert_eq!(unmatched_lines(&owner).await, json!([]));
+    let event = books_events(&owner, &statement).await[0].clone();
+    assert_eq!(event["note"], "Deleted bank import bank.csv (1 line).");
+    assert_signed(&event);
+    post_transactions(&owner, &[line]).await.expect(201);
+}
+
+#[actix_web::test]
+async fn test_delete_and_exclude_are_refused_after_matching() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let invoice = bank_customer_invoice(&owner).await;
+    let statement = post_transactions(&owner, &["2026-09-04,Customer payment,REF3,1150.00"])
+        .await
+        .expect(201);
+    let url = import_path(&statement);
+    let line_url = line_path(&statement, 0);
+    owner
+        .post(
+            &format!("{line_url}/match-document"),
+            json!({"invoice_id": invoice["id"]}),
+        )
+        .await
+        .expect(200);
+    owner
+        .patch(&format!("{line_url}/exclusion"), json!({"excluded": true}))
+        .await
+        .expect(400);
+    let deleted = owner.delete(&url).await;
+    assert_eq!(deleted.status(), 400);
+    assert_eq!(
+        deleted.detail(),
+        "Cannot delete this import. 1 line is matched."
+    );
+    let detail = owner.get(&url).await.expect(200);
+    assert!(detail["lines"][0]["matched_payment_id"].is_string());
+}
+
+#[actix_web::test]
+async fn test_statement_balance_uses_ledger_through_closing_date() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let accounts = account_ids(&owner).await;
+    let balance = async |code: &str| {
+        let account = &accounts[code];
+        let path = format!("{BANK_IMPORTS}/statement-balance?account_id={account}");
+        let answer = owner.get(&path).await;
+        // An empty body would read as `null` too.
+        assert_eq!(answer.status(), 200, "{}", answer.text());
+        answer.json()
+    };
+    assert_eq!(balance("1100").await, Value::Null);
+
+    for (date, amount, status) in [
+        ("2026-09-01", "1000.00", "posted"),
+        ("2026-09-05", "500.00", "posted"),
+        ("2026-09-06", "200.00", "posted"),
+        ("2026-09-05", "700.00", "draft"),
+    ] {
+        let body = json!({
+            "entry_date": date,
+            "status": status,
+            "lines": [
+                {"account_id": accounts["1100"], "debit_zar": amount},
+                {"account_id": accounts["3000"], "credit_zar": amount},
+            ],
+        });
+        owner.post("/api/v1/journals", body).await.expect(201);
+    }
+
+    let closing = [
+        ("closing_date", "2026-09-05"),
+        ("closing_balance_zar", "250.00"),
+    ];
+    let statement = post_statement(&owner, "bank.csv", &closing, SAMPLE_CSV)
+        .await
+        .expect(201);
+    assert_eq!(statement["closing_date"], "2026-09-05");
+    assert_eq!(
+        balance("1100").await,
+        json!({
+            "closing_date": "2026-09-05",
+            "closing_balance_zar": "250.00",
+            "books_balance_zar": "1500.00",
+            "difference_zar": "1250.00",
+        })
+    );
+    assert_eq!(balance("1110").await, Value::Null);
+
+    let close = async |date: Option<&str>, amount: Option<&str>| {
+        let path = format!("{}/statement-closing", import_path(&statement));
+        let body = json!({"closing_date": date, "closing_balance_zar": amount});
+        owner.patch(&path, body).await
+    };
+    close(None, Some("10.00")).await.expect(400);
+    close(Some("2026-09-06"), Some("1700.00")).await.expect(204);
+    assert_eq!(balance("1100").await["difference_zar"], "0.00");
+    close(None, None).await.expect(204);
+    assert_eq!(balance("1100").await, Value::Null);
+}
