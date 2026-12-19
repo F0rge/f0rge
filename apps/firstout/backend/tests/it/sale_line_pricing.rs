@@ -5,6 +5,7 @@ use firstout_backend::{
     application::{
         customers,
         sale_line_pricing::{PricingOptions, SaleLinePricing, authority_of},
+        team_settings,
     },
     domain::{
         customers::{Customer, NewCustomer, PriceClassification},
@@ -133,7 +134,7 @@ async fn test_vat_comes_from_the_team_rate_or_the_stored_document_rate() {
     let app = TestApp::new().await;
     let sku = sku(&app, "SLP-RATE", "1000.00", None);
     let customer = retail_customer(&app);
-    app.tx(|tx| firstout_backend::application::team_settings::get_or_create(tx));
+    app.tx(team_settings::get_or_create);
     assert_eq!(app.sql("UPDATE team_settings SET vat_rate = 0.16", &[]), 1);
 
     let lines = [SaleLineRequest::of(&sku, 2)];
@@ -438,7 +439,7 @@ async fn test_no_staff_member_means_no_authority() {
 #[actix_web::test]
 async fn a_colleagues_permissions_and_the_cap_make_their_authority() {
     let app = TestApp::new().await;
-    app.tx(|tx| firstout_backend::application::team_settings::get_or_create(tx));
+    app.tx(team_settings::get_or_create);
     app.sql(
         "UPDATE team_settings SET max_till_discount_percent = 12.5",
         &[],
