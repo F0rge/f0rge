@@ -6,7 +6,7 @@ use super::{
     customers::{Customer, PriceClassification},
     error::{Error, Result},
     skus::Sku,
-    text::strip,
+    text::{is_space, strip},
     text_enum::TextEnum,
     vat::ex_to_inc,
 };
@@ -98,22 +98,43 @@ pub fn price_list_missing_note(list_name: &str, our_ref: &str) -> String {
     format!("{LIST_PREFIX}{list_name} for {our_ref}.")
 }
 
-/// List names can contain " for " and periods. For a combined warning, reconstruct
-/// only the recognised retail fallback at the end. Never display a leftover fragment.
+/// The stored staff note and public fallback both name the original SKU.
+/// Verify that repeated reference instead of guessing where a list name ends.
+/// References can contain punctuation and even the wording of a fallback.
 pub fn customer_price_warning(warning: &str) -> Option<String> {
     let warning = strip(warning);
     let Some(combined) = warning.strip_prefix(LIST_PREFIX) else {
         return (!warning.is_empty()).then(|| warning.to_owned());
     };
-    let (head, reference) = combined
-        .strip_suffix(RETAIL_SUFFIX)?
-        .rsplit_once(MISSING_PRICE)?;
-    let (note, tier) = head.rsplit_once(". ")?;
-    let tier = PriceClassification::parse(tier)?;
-    if tier == PriceClassification::Retail || reference.is_empty() || !note.contains(" for ") {
-        return None;
-    }
-    Some(retail_fallback(tier, reference))
+    let paired = combined.strip_suffix(RETAIL_SUFFIX)?;
+    let mut verified = paired.match_indices(". ").filter_map(|(at, _)| {
+        let (note, tail) = paired.split_at(at);
+        let (tier, reference) = PriceClassification::ALL.iter().find_map(|&tier| {
+            let reference = tail[2..]
+                .strip_prefix(tier.as_str())?
+                .strip_prefix(MISSING_PRICE)?;
+            (tier != PriceClassification::Retail).then_some((tier, reference))
+        })?;
+        if strip(reference).is_empty() {
+            return None;
+        }
+        let list = note
+            .strip_suffix(reference)
+            .and_then(|prefix| prefix.strip_suffix(" for "))
+            .or_else(|| {
+                // Older warnings can abbreviate a dotted SKU in the fallback
+                // (for example A-1.5 to A-1). Only accept a single SKU token.
+                let (list, sku) = note.rsplit_once(" for ")?;
+                let suffix = sku.strip_prefix(reference)?.strip_prefix('.')?;
+                (!suffix.is_empty() && !sku.contains(is_space)).then_some(list)
+            })?;
+        (!strip(list).is_empty()).then_some((tier, reference))
+    });
+    let (tier, reference) = verified.next()?;
+    verified
+        .next()
+        .is_none()
+        .then(|| retail_fallback(tier, reference))
 }
 
 /// `vat_rate` is the rate the document stores. The column's header names the basis.
@@ -156,6 +177,39 @@ pub fn two_decimals(value: Decimal) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_verified_retail_fallback_can_follow_a_staff_note() {
+        let shown = customer_price_warning;
+        let malformed = price_list_missing_note(
+            "Rates for tier. Wholesale price is missing for Internal",
+            "A-1; using Retail price",
+        );
+        assert_eq!(shown(malformed.strip_suffix('.').unwrap()), None);
+        assert_eq!(
+            shown(
+                "No price in Private for A-1. Wholesale price is missing for Private for A-1; using Retail price"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn references_with_warning_text_keep_their_whole_classification() {
+        for reference in [
+            "A price is missing for B",
+            "A. Decorator price is missing for B",
+            "A for B",
+            "A. Stockist price is missing for B; using Retail price",
+        ] {
+            let note = price_list_missing_note("Rates for tier. Internal", reference);
+            let public = format!("Wholesale price is missing for {reference}; using Retail price");
+            assert_eq!(
+                customer_price_warning(&format!("{note} {public}")),
+                Some(public)
+            );
+        }
+    }
 
     #[test]
     fn staff_list_names_cannot_supply_customer_text() {

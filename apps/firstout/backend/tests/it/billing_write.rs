@@ -36,49 +36,75 @@ async fn invoice_and_credit_pdfs_keep_staff_list_names_private() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
     let customer = create_customer(&owner, "Document privacy fixture").await;
-    let body = invoice_body(&customer, "2026-10-15", "100.00", "Assembly");
-    let invoice = owner.post("/api/v1/invoices", body).await.expect(201);
-    let id = invoice["id"].as_str().unwrap();
-    // Historical records store both messages in one field. Punctuation belongs to
-    // the list name and a space may be part of the SKU reference.
-    let warning = "No price in Rates for tier. Confidential for A 1. Wholesale price is missing for A 1; using Retail price";
-    assert_eq!(
-        app.sql(
-            "UPDATE invoice_lines SET price_warning = $1 WHERE invoice_id = $2::uuid",
-            &[warning, id],
+    // A missing full stop on a staff-only note may resemble a complete public fallback.
+    for (warning, public) in [
+        (
+            "No price in Rates for tier. Confidential for A 1. Wholesale price is missing for A 1; using Retail price",
+            Some("Wholesale price is missing for A 1; using Retail price"),
         ),
-        1
-    );
-    let invoice_pdf = owner.get(&format!("/api/v1/invoices/{id}/pdf")).await;
-    let credit = owner
-        .post("/api/v1/credit-notes", json!({"invoice_id": id}))
-        .await
-        .expect(201);
-    let credit_id = credit["id"].as_str().unwrap();
-    let credit_pdf = owner
-        .get(&format!("/api/v1/credit-notes/{credit_id}/pdf"))
-        .await;
-    for document in [invoice_pdf, credit_pdf] {
-        assert_eq!(document.status(), 200);
-        let words = pdf::text(document.bytes())
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        assert!(
-            words.contains("Wholesale price is missing for A 1; using Retail price"),
-            "{words}"
+        (
+            "No price in Rates for tier. Wholesale price is missing for Internal for A-1; using Retail price",
+            None,
+        ),
+        (
+            "No price in Confidential for A. Decorator price is missing for B. Wholesale price is missing for A. Decorator price is missing for B; using Retail price",
+            Some(
+                "Wholesale price is missing for A. Decorator price is missing for B; using Retail price",
+            ),
+        ),
+    ] {
+        let body = invoice_body(&customer, "2026-10-15", "100.00", "Assembly");
+        let invoice = owner.post("/api/v1/invoices", body).await.expect(201);
+        let id = invoice["id"].as_str().unwrap();
+        assert_eq!(
+            app.sql(
+                "UPDATE invoice_lines SET price_warning = $1 WHERE invoice_id = $2::uuid",
+                &[warning, id],
+            ),
+            1
         );
-        for private in ["No price in", "Rates for tier", "Confidential"] {
-            assert!(!words.contains(private), "{words}");
+        let detail = owner
+            .get(&format!("/api/v1/invoices/{id}"))
+            .await
+            .expect(200);
+        assert_eq!(detail["lines"][0]["price_warning"], warning);
+
+        // Fetch the invoice before crediting it. Reprinting a fully credited
+        // invoice with the paid stamp enabled is a separate legacy error case.
+        let invoice_pdf = owner.get(&format!("/api/v1/invoices/{id}/pdf")).await;
+        let credit = owner
+            .post("/api/v1/credit-notes", json!({"invoice_id": id}))
+            .await
+            .expect(201);
+        let credit_id = credit["id"].as_str().unwrap();
+        let credit_pdf = owner
+            .get(&format!("/api/v1/credit-notes/{credit_id}/pdf"))
+            .await;
+        for document in [invoice_pdf, credit_pdf] {
+            assert_eq!(document.status(), 200);
+            let words = pdf::text(document.bytes())
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(words.contains("Assembly"), "{words}");
+            for private in ["No price in", "Rates for tier", "Confidential", "Internal"] {
+                assert!(!words.contains(private), "{words}");
+            }
+            if let Some(expected) = public {
+                assert!(words.contains(expected), "{words}");
+            } else {
+                assert!(!words.contains("price is missing"), "{words}");
+                assert!(!words.contains("Retail price"), "{words}");
+            }
         }
+        assert_eq!(
+            app.value(
+                "SELECT to_jsonb(price_warning) AS value FROM invoice_lines WHERE invoice_id = $1::uuid",
+                &[id],
+            ),
+            warning
+        );
     }
-    assert_eq!(
-        app.value(
-            "SELECT to_jsonb(price_warning) AS value FROM invoice_lines WHERE invoice_id = $1::uuid",
-            &[id],
-        ),
-        warning
-    );
 }
 
 #[actix_web::test]
