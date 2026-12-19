@@ -18,20 +18,24 @@ use crate::text_enum;
 
 text_enum! {
     /// A kind of document that holds stock.
-    pub enum HeldKind { SalesOrder = "sales_order", Layby = "layby" }
+    pub enum HeldKind: Literal { SalesOrder = "sales_order", Layby = "layby" }
 }
 
 text_enum! {
     /// Purchase orders still to arrive, earliest to arrive first.
     #[derive(PartialOrd, Ord)]
-    pub enum ArrivingStatus { Landed = "landed", OnWater = "on_water", Open = "open" }
+    pub enum ArrivingStatus: Literal { Landed = "landed", OnWater = "on_water", Open = "open" }
+}
+
+text_enum! {
+    /// What an expected date was worked out from.
+    pub enum ArrivalBasis: Literal { PlannedLeadTime = "planned_lead_time" }
 }
 
 /// Stock taken off the shelf for an open sales order or a layby.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 #[schema(as = SkuHeldDocument)]
 pub struct HeldDocument {
-    #[schema(value_type = String)]
     pub kind: HeldKind,
     pub id: Uuid,
     pub number: String,
@@ -60,13 +64,11 @@ impl ArrivingOrder {
 pub struct SkuNextArrival {
     pub purchase_order_id: Uuid,
     pub po_number: String,
-    #[schema(value_type = String)]
     pub status: ArrivingStatus,
     pub qty: Quantity,
     /// Only when it can be derived honestly: ordered date plus the SKU's planned lead time.
     pub expected_on: Option<NaiveDate>,
-    /// `planned_lead_time`
-    pub expected_on_basis: Option<&'static str>,
+    pub expected_on_basis: Option<ArrivalBasis>,
 }
 
 impl SkuNextArrival {
@@ -83,7 +85,7 @@ impl SkuNextArrival {
             status: order.status,
             qty: Quantity(order.qty),
             expected_on,
-            expected_on_basis: expected_on.map(|_| "planned_lead_time"),
+            expected_on_basis: expected_on.map(|_| ArrivalBasis::PlannedLeadTime),
         }
     }
 }

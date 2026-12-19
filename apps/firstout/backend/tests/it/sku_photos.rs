@@ -398,19 +398,63 @@ async fn test_logo_is_revalidated_without_reading_storage() {
     assert_ne!(sha256(replaced.bytes()), sha256(first.bytes()));
 }
 
-/// iPhones send HEIC. The fixture lies on its side: red is on top once it is upright. Made and
-/// read with the Python's pillow-heif. Needs the cargo feature `heic`.
+/// iPhones send HEIC. Each file is 64 by 32 pixels, red on the left and blue on the right, and
+/// says how to turn it: in HEIF's own property, which counts, or in EXIF only, which does not.
+/// Made with pillow-heif.
 #[actix_web::test]
-async fn a_heic_photo_is_stored_upright_as_a_jpeg() {
+async fn heic_photos_are_stored_upright_as_jpegs() {
+    const RED: bool = true;
+    const BLUE: bool = false;
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let path = create_sku(&owner).await;
-    upload(&owner, &path, include_bytes!("fixtures/photo.heic")).await;
-    let stored = owner.get(&format!("{path}/photo")).await;
-    assert_eq!(dimensions(stored.bytes()), (32, 64));
-    let photo = image::load_from_memory(stored.bytes()).unwrap().into_rgb8();
-    let [red, _, blue] = photo.get_pixel(16, 8).0;
-    assert!(red > 150 && blue < 80, "{red} {blue}");
-    let [red, _, blue] = photo.get_pixel(16, 56).0;
-    assert!(red < 80 && blue > 150, "{red} {blue}");
+    let files: [(&str, &[u8], (u16, u16), [bool; 2]); 5] = [
+        (
+            "plain",
+            include_bytes!("fixtures/heic/plain.heic"),
+            (64, 32),
+            [RED, BLUE],
+        ),
+        (
+            "turned right",
+            include_bytes!("fixtures/heic/right.heic"),
+            (32, 64),
+            [RED, BLUE],
+        ),
+        (
+            "turned left",
+            include_bytes!("fixtures/heic/left.heic"),
+            (32, 64),
+            [BLUE, RED],
+        ),
+        (
+            "EXIF only",
+            include_bytes!("fixtures/heic/exif.heic"),
+            (64, 32),
+            [RED, BLUE],
+        ),
+        (
+            "AVIF",
+            include_bytes!("fixtures/heic/right.avif"),
+            (32, 64),
+            [RED, BLUE],
+        ),
+    ];
+    for (name, file, size, ends) in files {
+        let created = sku(name).create(&owner).await;
+        let path = sku_path(&created);
+        upload(&owner, &path, file).await;
+        let stored = owner.get(&format!("{path}/photo")).await;
+        assert_eq!(dimensions(stored.bytes()), size, "{name}");
+        let photo = image::load_from_memory(stored.bytes()).unwrap().into_rgb8();
+        let corners = [(4, 4), (u32::from(size.0) - 5, u32::from(size.1) - 5)];
+        let is_red = corners.map(|(x, y)| {
+            let [red, green, blue] = photo.get_pixel(x, y).0;
+            assert!(
+                red.abs_diff(blue) > 120 && green < 60,
+                "{name} {red} {green} {blue}"
+            );
+            red > blue
+        });
+        assert_eq!(is_red, ends, "{name}");
+    }
 }

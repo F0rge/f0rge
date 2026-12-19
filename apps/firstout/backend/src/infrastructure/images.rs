@@ -1,30 +1,34 @@
 //! Photos made smaller, Python's `f0rge_storage.images`.
 
-use std::io::Cursor;
+use std::{io::Cursor, sync::Once};
 
 use image::{
-    DynamicImage, ImageDecoder, ImageError, ImageReader,
+    DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader,
     codecs::jpeg::JpegEncoder,
-    error::{LimitError, LimitErrorKind},
+    error::{DecodingError, LimitError, LimitErrorKind},
     imageops::FilterType,
 };
+use libheif_rs::integration::image::register_all_decoding_hooks;
 
 pub const DEFAULT_LONGEST_EDGE: u32 = 2048;
 const QUALITY: u8 = 85;
 /// Pillow's limit against files that unpack to far more than their size.
 const MAX_PIXELS: u64 = 178_956_970;
 
+/// HEIC and AVIF are read by libheif. It turns a photo upright itself and reports no orientation;
+/// Pillow ignores an EXIF orientation in these files too.
+static HEIF: Once = Once::new();
+
 /// The photo upright as a JPEG, no side longer than `longest_edge`. Never enlarges. Reads
-/// JPEG, PNG, WebP, GIF and, with the feature `heic`, the HEIC photos iPhones take; an error
-/// means the bytes are not a readable image.
+/// JPEG, PNG, WebP, GIF, AVIF and the HEIC photos iPhones take; an error means the bytes are not
+/// a whole readable image.
 pub fn resize_image(bytes: &[u8], longest_edge: u32) -> Result<Vec<u8>, ImageError> {
-    // libheif turns a photo upright itself, so it reports no orientation below.
-    #[cfg(feature = "heic")]
-    {
-        static REGISTER: std::sync::Once = std::sync::Once::new();
-        REGISTER.call_once(libheif_rs::integration::image::register_all_decoding_hooks);
-    }
+    HEIF.call_once(register_all_decoding_hooks);
     let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    if reader.format() == Some(ImageFormat::Jpeg) && !has_jpeg_end(bytes) {
+        let cut = DecodingError::new(ImageFormat::Jpeg.into(), "the file is cut off");
+        return Err(ImageError::Decoding(cut));
+    }
     let mut decoder = reader.into_decoder()?;
     let (width, height) = decoder.dimensions();
     if u64::from(width) * u64::from(height) > MAX_PIXELS {
@@ -43,6 +47,26 @@ pub fn resize_image(bytes: &[u8], longest_edge: u32) -> Result<Vec<u8>, ImageErr
     let mut out = Vec::new();
     photo.write_with_encoder(JpegEncoder::new_with_quality(&mut out, QUALITY))?;
     Ok(out)
+}
+
+/// Whether the end marker of the photo is there. Pillow refuses a JPEG without it; the decoder
+/// here would fill in what is missing with grey.
+fn has_jpeg_end(mut rest: &[u8]) -> bool {
+    while let Some(marker) = rest.iter().position(|byte| *byte == 0xFF) {
+        rest = &rest[marker + 1..];
+        rest = match rest {
+            [0xD9, ..] => return true,
+            [0xFF, ..] => rest,
+            // Without a length: image data, restarts and the start of the file.
+            [0 | 1 | 0xD0..=0xD8, after @ ..] => after,
+            [_, high, low, ..] => {
+                let length = usize::from(u16::from_be_bytes([*high, *low]));
+                rest.get(1 + length..).unwrap_or_default()
+            }
+            _ => return false,
+        };
+    }
+    false
 }
 
 /// Pillow's `thumbnail` size: the short side is the whole number that keeps the proportion best.
@@ -110,6 +134,33 @@ mod tests {
                 expected,
                 "{width}x{height} to {edge}"
             );
+        }
+    }
+
+    /// What Pillow does with the same files cut short.
+    #[test]
+    fn refuses_a_photo_that_is_cut_off() {
+        let noise = image::RgbImage::from_fn(70, 50, |x, y| {
+            let seed = x.wrapping_mul(7919) ^ y.wrapping_mul(104_729);
+            image::Rgb([seed as u8, (seed >> 3) as u8, (seed >> 5) as u8])
+        });
+        let noise = DynamicImage::ImageRgb8(noise);
+        let written = |format: ImageFormat| {
+            let mut out = Cursor::new(Vec::new());
+            noise.write_to(&mut out, format).unwrap();
+            out.into_inner()
+        };
+        let reads = |bytes: &[u8]| resize_image(bytes, 160).is_ok();
+        let jpeg = written(ImageFormat::Jpeg);
+        assert!(reads(&[&jpeg[..], b"junk"].concat()));
+        for cut in [1, 2, 3, 60, jpeg.len() / 2, jpeg.len() - 200] {
+            assert!(!reads(&jpeg[..jpeg.len() - cut]), "JPEG without {cut}");
+        }
+        assert!(reads(&[&jpeg[..jpeg.len() / 2], b"\xff\xd9"].concat()));
+        for format in [ImageFormat::Png, ImageFormat::WebP, ImageFormat::Gif] {
+            let bytes = written(format);
+            assert!(reads(&bytes), "{format:?}");
+            assert!(!reads(&bytes[..bytes.len() / 2]), "half a {format:?}");
         }
     }
 

@@ -161,8 +161,19 @@ input! {
 }
 
 text_enum! {
+    /// The catalogue price a preview used.
+    pub enum PreviewedPrice: Literal {
+        Stockist = "stockist",
+        Wholesale = "wholesale",
+        Decorator = "decorator",
+        Retail = "retail",
+        RetailFallback = "retail_fallback",
+    }
+}
+
+text_enum! {
     /// Which SKUs a picker offers.
-    pub enum SkuOptionLifecycle { Active = "active", All = "all" }
+    pub enum SkuOptionLifecycle: Literal { Active = "active", All = "all" }
 }
 
 input! {
@@ -528,7 +539,7 @@ pub struct SkuPricePreviewResponse {
     pub subtotal_ex_vat: Decimal,
     pub vat_amount: Decimal,
     pub total_inc_vat: Decimal,
-    /// `stockist`, `wholesale`, `decorator`, `retail` or `retail_fallback`.
+    #[schema(value_type = PreviewedPrice)]
     pub source: &'static str,
 }
 
