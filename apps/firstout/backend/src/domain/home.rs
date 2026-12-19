@@ -87,11 +87,11 @@ pub struct HomePerformanceMetrics {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HomePerformanceDay {
-    pub date: NaiveDate,
     pub net_sales_zar: Decimal,
     pub orders: i64,
     pub average_order_zar: Option<Decimal>,
     pub gross_margin_percent: Option<Decimal>,
+    pub date: NaiveDate,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
