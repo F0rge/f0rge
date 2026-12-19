@@ -1,0 +1,399 @@
+//! Small, cached product photos: sizes, versions, headers and storage traffic.
+//!
+//! Python counts the calls to a fake bucket. Here the fake storage keeps real files and lists
+//! the calls the app made: a read is the bucket's `get`, a save or an overwrite its `put`.
+
+use std::{cell::Cell, fs, os::unix::fs::PermissionsExt, path::PathBuf};
+
+use actix_web::http::Method;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::support::{
+    Client, Response, TestApp,
+    factories::{
+        photos::{dimensions, jpeg, sha256},
+        skus::{id, sku, sku_path},
+    },
+    row,
+};
+
+const IMMUTABLE: &str = "private, max-age=31536000, immutable";
+const REVALIDATE: &str = "private, no-cache";
+/// For photos whose shade does not matter.
+const GREY: u8 = 90;
+
+/// Stored files and the traffic since the last look.
+struct Bucket<'a> {
+    app: &'a TestApp,
+    seen: Cell<usize>,
+}
+
+impl<'a> Bucket<'a> {
+    fn new(app: &'a TestApp) -> Self {
+        Self {
+            app,
+            seen: Cell::new(0),
+        }
+    }
+
+    /// Puts a file in storage under a name from before tenant folders. Returns its key.
+    fn put(&self, name: &str, data: &[u8]) -> String {
+        let path = self.app.fakes().storage.folder().join("skus").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, data).unwrap();
+        path.to_str().unwrap().to_owned()
+    }
+
+    /// (reads, writes) since the last call.
+    fn taken(&self) -> (usize, usize) {
+        let calls = self.app.fakes().storage.calls();
+        let new = &calls[self.seen.replace(calls.len())..];
+        let count = |methods: &[&str]| {
+            let named = |call: &&String| methods.contains(&call.split(' ').next().unwrap());
+            new.iter().filter(named).count()
+        };
+        (count(&["read"]), count(&["save", "overwrite"]))
+    }
+
+    /// Where this business's small copies are.
+    fn copies_folder(&self) -> PathBuf {
+        let tenant = format!("tenants/{}", self.app.team_id());
+        self.app
+            .fakes()
+            .storage
+            .folder()
+            .join(tenant)
+            .join("derived")
+    }
+
+    fn copies(&self) -> Vec<PathBuf> {
+        let Ok(files) = fs::read_dir(self.copies_folder()) else {
+            return Vec::new();
+        };
+        files.map(|file| file.unwrap().path()).collect()
+    }
+
+    /// The only small copy there is.
+    #[track_caller]
+    fn copy(&self) -> PathBuf {
+        let mut copies = self.copies();
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        copies.remove(0)
+    }
+}
+
+/// The path of a new SKU, which has no photo.
+async fn create_sku(client: &Client) -> String {
+    let created = sku("PH-1").create(client).await;
+    assert_eq!(created.get("photo_version"), Some(&Value::Null));
+    sku_path(&created)
+}
+
+async fn upload(client: &Client, path: &str, data: &[u8]) -> Value {
+    client
+        .request(Method::POST, &format!("{path}/photo"))
+        .multipart(&[], &[("photo", "photo.jpg", "image/jpeg", data)])
+        .send()
+        .await
+        .expect(200)
+}
+
+/// Points the SKU at stored photos, as the curated import does, and returns the version.
+async fn set_key(app: &TestApp, client: &Client, path: &str, column: &str, key: &str) -> String {
+    let set = format!("UPDATE skus SET {column} = $2 WHERE id = $1::uuid");
+    app.sql(&set, &[sku_id(path), key]);
+    version(client, path).await
+}
+
+async fn set_gallery(app: &TestApp, client: &Client, path: &str, keys: [&str; 3]) -> String {
+    app.sql(
+        "UPDATE skus SET gallery_photo_keys = ARRAY[$2, $3, $4] WHERE id = $1::uuid",
+        &[sku_id(path), keys[0], keys[1], keys[2]],
+    );
+    version(client, path).await
+}
+
+fn sku_id(path: &str) -> &str {
+    path.rsplit('/').next().unwrap()
+}
+
+async fn version(client: &Client, path: &str) -> String {
+    let sku = client.get(path).await.expect(200);
+    sku["photo_version"].as_str().unwrap().to_owned()
+}
+
+async fn get_if_none_match(client: &Client, path: &str, tag: &str) -> Response {
+    let request = client.request(Method::GET, path);
+    request.header("If-None-Match", tag).send().await
+}
+
+#[track_caller]
+fn assert_varies_by_caller(photo: &Response) {
+    let vary = photo.header("vary").unwrap().to_lowercase();
+    assert!(vary.contains("authorization"), "{vary}");
+}
+
+#[actix_web::test]
+async fn test_small_copy_is_made_once_for_a_legacy_key_and_304_reads_nothing() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let bucket = Bucket::new(&app);
+    let path = create_sku(&owner).await;
+    let legacy = bucket.put("legacy.jpg", &jpeg(1000, 1000, GREY));
+    let version = set_key(&app, &owner, &path, "photo_storage_key", &legacy).await;
+    let url = format!("{path}/photo?size=thumb&v={version}");
+
+    let first = owner.get(&url).await;
+    assert_eq!(first.status(), 200, "{}", first.text());
+    // A missed copy, the original, then one put of the new copy.
+    assert_eq!(bucket.taken(), (2, 1));
+    let copy = bucket.copy();
+
+    let second = owner.get(&url).await;
+    assert_eq!(second.bytes(), first.bytes());
+    assert_eq!(first.bytes(), fs::read(&copy).unwrap());
+    assert_eq!(bucket.taken(), (1, 0));
+
+    let etag = first.header("etag").unwrap();
+    let weak = format!("W/{etag}");
+    let listed = format!("\"other\", {etag}");
+    for sent in [etag, &weak, &listed, "*"] {
+        let cached = get_if_none_match(&owner, &url, sent).await;
+        assert_eq!(cached.status(), 304, "{sent}");
+        assert_eq!(cached.bytes(), b"");
+        assert_eq!(cached.header("etag"), Some(etag));
+        assert_eq!(cached.header("cache-control"), Some(IMMUTABLE));
+        assert_varies_by_caller(&cached);
+    }
+    assert_eq!(bucket.taken(), (0, 0));
+
+    // Another size of the same photo is another image.
+    let other = get_if_none_match(&owner, &format!("{path}/photo?size=card"), etag).await;
+    assert_eq!(other.status(), 200);
+    assert_ne!(other.header("etag"), Some(etag));
+}
+
+#[actix_web::test]
+async fn test_browser_keeps_an_image_only_under_its_current_version() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = create_sku(&owner).await;
+    let uploaded = upload(&owner, &path, &jpeg(300, 300, GREY)).await;
+    let version = uploaded["photo_version"].as_str().unwrap();
+    for (query, expected) in [
+        (format!("?v={version}"), IMMUTABLE),
+        (format!("?size=thumb&v={version}"), IMMUTABLE),
+        (String::new(), REVALIDATE),
+        ("?size=thumb".into(), REVALIDATE),
+        ("?v=".into(), REVALIDATE),
+        ("?v=stale".into(), REVALIDATE),
+    ] {
+        let photo = owner.get(&format!("{path}/photo{query}")).await;
+        assert_eq!(photo.status(), 200, "{query}");
+        assert_eq!(photo.header("cache-control"), Some(expected), "{query}");
+        assert!(!photo.header("etag").unwrap().is_empty());
+        assert_varies_by_caller(&photo);
+    }
+}
+
+#[actix_web::test]
+async fn test_every_photo_change_gives_a_new_version_and_new_small_copies() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let bucket = Bucket::new(&app);
+    let path = create_sku(&owner).await;
+    let uploaded = upload(&owner, &path, &jpeg(400, 200, GREY)).await;
+    let first = uploaded["photo_version"].as_str().unwrap().to_owned();
+    let old_thumb = format!("{path}/photo?size=thumb&v={first}");
+    assert_eq!(dimensions(owner.get(&old_thumb).await.bytes()), (160, 80));
+
+    let put = |name: &str, height: u16| bucket.put(name, &jpeg(400, height, GREY));
+    let [a, b, c] = ["a.jpg", "b.jpg", "c.jpg"].map(|name| put(name, 400));
+    let (setting, detail, second) = (put("s.jpg", 800), put("d.jpg", 100), put("e.jpg", 200));
+    let set = async |column: &str, key: &str| set_key(&app, &owner, &path, column, key).await;
+    let mut versions = vec![
+        first,
+        set("setting_photo_storage_key", &setting).await,
+        set_gallery(&app, &owner, &path, [&a, &b, &c]).await,
+        set_gallery(&app, &owner, &path, [&b, &a, &c]).await,
+        set("detail_photo_storage_key", &detail).await,
+        set("second_detail_photo_storage_key", &second).await,
+    ];
+    versions.sort();
+    versions.dedup();
+    assert_eq!(versions.len(), 6);
+
+    let replaced = owner.get(&old_thumb).await;
+    assert_eq!(dimensions(replaced.bytes()), (160, 160));
+    assert_eq!(replaced.header("cache-control"), Some(REVALIDATE));
+
+    // Slots 1 to 6: gallery, setting, detail, second detail.
+    let mut heights = Vec::new();
+    for slot in 1..=6 {
+        let photo = format!("{path}/photo?slot={slot}&size=thumb");
+        heights.push(dimensions(owner.get(&photo).await.bytes()).1);
+    }
+    assert_eq!(heights, [160, 160, 160, 160, 40, 80]);
+}
+
+#[actix_web::test]
+async fn test_missing_photos_are_404_and_any_staff_member_may_look() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let bucket = Bucket::new(&app);
+    let path = create_sku(&owner).await;
+    let url = format!("{path}/photo");
+    let thumb = format!("{url}?size=thumb");
+    let unknown = format!("/api/v1/skus/{}/photo", Uuid::new_v4());
+    for photo in [&url, &unknown] {
+        for query in ["", "?size=thumb"] {
+            let missing = owner.get(&format!("{photo}{query}")).await;
+            assert_eq!(
+                missing.expect(404),
+                json!({"detail": "SKU photo not found"})
+            );
+            assert_eq!(missing.header("cache-control"), None);
+        }
+    }
+
+    let gone = bucket.put("gone.jpg", b"");
+    fs::remove_file(&gone).unwrap();
+    set_key(&app, &owner, &path, "photo_storage_key", &gone).await;
+    assert_eq!(owner.get(&thumb).await.status(), 404);
+    assert_eq!(owner.get(&url).await.status(), 404);
+    bucket.put("gone.jpg", &jpeg(400, 400, GREY));
+    let no_slot = owner.get(&format!("{thumb}&slot=2")).await;
+    assert_eq!(no_slot.status(), 404);
+    let bad_slot = owner.get(&format!("{thumb}&slot=7")).await;
+    assert_eq!(bad_slot.status(), 422);
+
+    let found = owner.get(&thumb).await;
+    let etag = found.header("etag").unwrap();
+    let till = app.staff("photo-till@example.com", "till").await;
+    assert_eq!(till.get(&thumb).await.status(), 200);
+    let anonymous = app.anonymous();
+    assert_eq!(anonymous.get(&thumb).await.status(), 401);
+    let unsigned = get_if_none_match(&anonymous, &thumb, etag).await;
+    assert_eq!(unsigned.status(), 401);
+}
+
+#[actix_web::test]
+async fn test_copy_write_failure_returns_the_thumbnail_and_decode_failure_is_not_cached() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let bucket = Bucket::new(&app);
+    let path = create_sku(&owner).await;
+    let key = bucket.put("x.jpg", &jpeg(400, 400, GREY));
+    set_key(&app, &owner, &path, "photo_storage_key", &key).await;
+    let url = format!("{path}/photo?size=thumb");
+
+    // Python's bucket refuses the put. Here nothing can be written to the copies' folder.
+    let copies = bucket.copies_folder();
+    let allow = |mode: u32| {
+        fs::set_permissions(&copies, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    fs::create_dir_all(&copies).unwrap();
+    allow(0o555);
+    let photo = owner.get(&url).await;
+    allow(0o755);
+    assert_eq!(photo.status(), 200, "{}", photo.text());
+    assert_eq!(dimensions(photo.bytes()), (160, 160));
+    assert!(bucket.copies().is_empty());
+
+    bucket.put("x.jpg", b"not an image");
+    let broken = owner.get(&url).await;
+    assert_eq!(broken.status(), 500);
+    assert_eq!(broken.header("cache-control"), Some("no-store"));
+    assert!(bucket.copies().is_empty());
+}
+
+#[actix_web::test]
+async fn test_bucket_repairs_an_incomplete_thumbnail() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let bucket = Bucket::new(&app);
+    let path = create_sku(&owner).await;
+    let key = bucket.put("synthetic.jpg", &jpeg(400, 400, GREY));
+    set_key(&app, &owner, &path, "photo_storage_key", &key).await;
+    let url = format!("{path}/photo?size=thumb");
+    let first = owner.get(&url).await;
+    assert_eq!(first.status(), 200, "{}", first.text());
+    let whole = first.bytes();
+    fs::write(bucket.copy(), &whole[..50]).unwrap();
+    bucket.taken();
+
+    assert_eq!(owner.get(&url).await.bytes(), whole);
+    assert_eq!(bucket.taken(), (2, 1));
+    assert_eq!(owner.get(&url).await.bytes(), whole);
+    assert_eq!(bucket.taken(), (1, 0));
+}
+
+#[actix_web::test]
+async fn test_every_sku_response_carries_the_same_version() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = create_sku(&owner).await;
+    let uploaded = upload(&owner, &path, &jpeg(300, 300, GREY)).await;
+    let version = uploaded["photo_version"].as_str().unwrap();
+    assert!(!version.is_empty());
+    // The old frontend still reads these.
+    let key = uploaded["photo_storage_key"].as_str().unwrap();
+    assert!(!key.is_empty());
+    assert_eq!(uploaded["gallery_photo_count"], 0);
+
+    let our_ref = uploaded["our_ref"].as_str().unwrap();
+    let listed = owner.get(&format!("/api/v1/skus?q={our_ref}")).await.json();
+    let overview = owner.get(&format!("{path}/overview")).await.json();
+    let found = owner.get(&format!("/api/v1/search?q={our_ref}")).await;
+    let found = found.json();
+    assert_eq!(found["skus"].as_array().unwrap().len(), 1);
+    let hit = row(&found["skus"], "id", id(&uploaded));
+    let rows = owner
+        .post(
+            "/api/v1/record-workspaces/skus/query",
+            json!({"q": our_ref}),
+        )
+        .await
+        .expect(200);
+    assert_eq!(hit["has_photo"], true);
+    for carrier in [&listed[0], &overview["sku"], hit, &rows["items"][0]] {
+        assert_eq!(carrier["photo_version"], version);
+    }
+    // Python's `photo_version` of the stored row: the digest of its only key.
+    let stored =
+        crate::support::factories::rows::column(&app, "skus", "photo_storage_key", sku_id(&path));
+    assert_eq!(sha256(stored.as_str().unwrap().as_bytes())[..16], *version);
+}
+
+#[actix_web::test]
+async fn test_logo_is_revalidated_without_reading_storage() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let bucket = Bucket::new(&app);
+    let url = "/api/v1/settings/logo";
+    let put_logo = async |shade: u8| {
+        let logo = jpeg(80, 40, shade);
+        owner
+            .request(Method::POST, url)
+            .multipart(&[], &[("logo", "logo.jpg", "image/jpeg", &logo)])
+            .send()
+            .await
+            .expect(200);
+    };
+
+    put_logo(200).await;
+    let first = owner.get(url).await;
+    assert_eq!(first.status(), 200, "{}", first.text());
+    assert_eq!(first.header("cache-control"), Some(REVALIDATE));
+    let etag = first.header("etag").unwrap();
+    bucket.taken();
+    let cached = get_if_none_match(&owner, url, etag).await;
+    assert_eq!(cached.status(), 304);
+    assert_eq!(bucket.taken(), (0, 0));
+
+    put_logo(30).await;
+    let replaced = get_if_none_match(&owner, url, etag).await;
+    assert_eq!(replaced.status(), 200);
+    assert_ne!(sha256(replaced.bytes()), sha256(first.bytes()));
+}
