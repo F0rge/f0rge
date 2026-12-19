@@ -17,9 +17,9 @@ tests/test_bank_accounts.py,test_upload_to_credit_card_unmatched_is_account_scop
 tests/test_bank_accounts.py,test_two_accounts_each_have_an_import,tests/it/bank_accounts.rs,ported,
 tests/test_bank_accounts.py,test_payment_match_still_works_on_default_bank,tests/it/bank_accounts.rs,ported,
 tests/test_bank_accounts.py,test_manual_match_consumes_only_the_eligible_transfer_side,tests/it/bank_accounts.rs,ported,
-tests/test_bank_csv.py,test_bank_amount_formats,,unit_pending,app.services.bank_csv._parse_amount (i-ledger); 13 cases
-tests/test_bank_csv.py,test_invalid_bank_amount_identifies_row_and_text,,unit_pending,app.services.bank_csv._parse_amount (i-ledger); 8 cases
-tests/test_bank_csv.py,test_trailing_empty_cells_are_ignored_but_a_split_amount_is_refused,,unit_pending,app.services.bank_csv.parse_bank_csv (i-ledger)
+tests/test_bank_csv.py,test_bank_amount_formats,src/domain/bank_csv.rs,unit,13 cases
+tests/test_bank_csv.py,test_invalid_bank_amount_identifies_row_and_text,src/domain/bank_csv.rs,unit,8 cases
+tests/test_bank_csv.py,test_trailing_empty_cells_are_ignored_but_a_split_amount_is_refused,src/domain/bank_csv.rs,unit,
 tests/test_bank_document_match.py,test_exact_reference_ranks_above_a_partial_name_match,,unit_pending,app.services.bank_match_rank.rank_documents and unique_auto_match (i-bank)
 tests/test_bank_document_match.py,test_two_exact_references_are_not_an_automatic_match,,unit_pending,app.services.bank_match_rank.unique_auto_match (i-bank)
 tests/test_bank_document_match.py,test_reference_must_contain_the_full_document_number,,unit_pending,app.services.bank_match_rank.rank_documents (i-bank)
@@ -118,7 +118,7 @@ tests/test_books_periods.py,test_vat201_reopen_leaves_books_locked,tests/it/book
 tests/test_books_periods.py,test_locked_books_period_blocks_po_receive,tests/it/books_periods.rs,ported,
 tests/test_books_periods.py,test_locked_books_period_blocks_transfer_dispatch,tests/it/books_periods.rs,ported,
 tests/test_books_periods.py,test_locked_books_period_blocks_transfer_receive,tests/it/books_periods.rs,ported,
-tests/test_books_periods.py,test_post_refuses_a_locked_date_and_writes_nothing,,unit_pending,app.services.chart_of_accounts.LedgerPostingService.post
+tests/test_books_periods.py,test_post_refuses_a_locked_date_and_writes_nothing,tests/it/books_periods.rs,unit,ledger::post through app.tx
 tests/test_books_periods.py,test_locked_books_period_blocks_stock_adjustment,tests/it/books_periods.rs,ported,
 tests/test_books_periods.py,test_locked_books_period_blocks_stock_return,tests/it/books_periods.rs,ported,
 tests/test_books_periods.py,test_locked_books_period_blocks_layby_deposit,tests/it/books_periods.rs,ported,
