@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(thiserror::Error)]
 pub enum Error {
     /// A refusal the caller may read: `{"detail": ...}` with the status of its kind.
     #[error("{0}")]
@@ -13,9 +13,24 @@ pub enum Error {
     /// Input that does not fit the request schema: FastAPI's 422 list.
     #[error("{} invalid input value(s)", .0.len())]
     Invalid(Vec<Issue>),
-    /// Anything else. Logged, never shown.
+    /// Anything else. Keep the typed cause for internal handling.
     #[error(transparent)]
     Internal(Box<dyn std::error::Error + Send + Sync>),
+}
+
+// Actix's error logger uses Debug. Leave untrusted input and driver details out
+// of that representation, while retaining the cause for typed recovery.
+impl std::fmt::Debug for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused(refusal) => f.debug_tuple("Refused").field(&refusal.kind).finish(),
+            Self::Invalid(issues) => f
+                .debug_struct("Invalid")
+                .field("count", &issues.len())
+                .finish(),
+            Self::Internal(_) => f.write_str("Internal(..)"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

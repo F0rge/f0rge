@@ -366,3 +366,62 @@ async fn test_proforma_confirm_keeps_unmatched_lines_pending() {
     assert_eq!(unmatched["description"], "Uncoded throw");
     assert_eq!(unmatched["supplier_code"], "UNKNOWN");
 }
+
+#[actix_web::test]
+async fn test_repeated_line_id_replaces_each_field_with_the_last_edit() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_supplier(&owner, "Repeated line supplier").await;
+    let item = sku("REPEATED-PO-LINE").create(&owner).await;
+    let order = raise_order(
+        &owner,
+        &supplier,
+        json!([loose_line("Original", 2, "10.00")]),
+    )
+    .await;
+    let id = &order["lines"][0]["id"];
+    let saved = owner.patch(&order_path(&order), json!({
+        "lines": [
+            {"id": id, "sku_id": item["id"], "description": "Temporary", "qty": 3, "factory_unit_amount": "30.00"},
+            {"id": id, "sku_id": null, "description": "Original", "qty": 2, "factory_unit_amount": "10.00"},
+        ]
+    })).await.expect(200);
+    assert_eq!(saved["lines"], order["lines"]);
+    assert_eq!(saved["needs_sku_count"], 1);
+}
+
+#[actix_web::test]
+async fn test_pending_line_ids_are_resolved_before_flushing_the_batch() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_supplier(&owner, "Pending validation order").await;
+    let order = raise_order(
+        &owner,
+        &supplier,
+        json!([loose_line("Original", 2, "10.00")]),
+    )
+    .await;
+
+    let changes = |with_insert: bool| {
+        let edit = json!({"id": order["lines"][0]["id"], "description": "Too precise",
+                          "qty": 2, "factory_unit_amount": "0.00001"});
+        let unknown = json!({"id": "ffffffff-ffff-ffff-ffff-ffffffffffff", "description": "Unknown",
+                             "qty": 1, "factory_unit_amount": "10"});
+        let mut lines = vec![edit];
+        if with_insert {
+            lines.push(loose_line("Flush here", 1, "10"));
+        }
+        lines.push(unknown);
+        json!({"notes": "Must roll back", "lines": lines})
+    };
+    let path = order_path(&order);
+    let before = owner.get(&path).await.expect(200);
+    let response = owner.patch(&path, changes(false)).await;
+    assert_eq!(response.status(), 404, "{}", response.text());
+    assert_eq!(response.detail(), "Purchase order line not found");
+    let response = owner.patch(&path, changes(true)).await;
+    assert_eq!(response.status(), 500, "{}", response.text());
+    let stored = owner.get(&path).await.expect(200);
+    assert_eq!(stored["lines"], before["lines"]);
+    assert_eq!(stored["notes"], before["notes"]);
+}

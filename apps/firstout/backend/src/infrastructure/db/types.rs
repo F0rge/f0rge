@@ -71,6 +71,8 @@ text_columns! {
     crate::domain::numbering::DocumentType,
     crate::domain::payments::PaymentDirection,
     crate::domain::payments::PaymentTender,
+    crate::domain::purchase_orders::LandingBillKind,
+    crate::domain::purchase_orders::PurchaseOrderStatus,
     crate::domain::settlement::SettlementStatus,
     crate::domain::sku_overview::ArrivingStatus,
     crate::domain::stock_adjustments::StockAdjustmentReason,

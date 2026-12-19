@@ -11,8 +11,8 @@ use crate::support::{
         locations::location,
         parties::create_party,
         purchase_orders::{
-            land_order, landing_form, order_line, order_path, raise_order, receive_order,
-            ship_order,
+            hide_after_commit, land_order, landing_form, order_line, order_path, raise_order,
+            receive_order, ship_order,
         },
         purchasing::create_supplier,
         skus::sku,
@@ -292,4 +292,388 @@ async fn test_receive_blends_unit_cost_at_location() {
     assert_eq!(place["on_hand"].as_f64(), Some(5.0));
     assert_eq!(decimal(&place["unit_cost_zar"]), blend);
     assert_eq!(decimal(&place["unit_cost_zar"]), dec("13000.0000"));
+}
+
+/// The real Actix HTTP boundary with a restricted database and synthetic supplier and SKU.
+#[actix_web::test]
+async fn test_purchasing_over_loopback_persists_one_receipt() {
+    use actix_web::HttpServer;
+    use firstout_backend::app::create;
+    use std::{net::TcpListener, time::Duration};
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_supplier(&owner, "Loopback supplier").await;
+    let item = sku("LOOPBACK-PO").create(&owner).await;
+    let location = app.location_id(&owner, "Kramerville").await;
+    let sku_id = text(&item["id"]);
+    let token = app.token_for("owner@example.com").sign();
+    let state = app.state().clone();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = HttpServer::new(move || create(state.clone()))
+        .workers(1)
+        .disable_signals()
+        .listen(listener)
+        .unwrap()
+        .run();
+    let handle = server.handle();
+    let serving = actix_web::rt::spawn(server);
+    let mut headers = reqwest::header::HeaderMap::new();
+    // The test tenant accepts this host; the dynamically allocated socket is only transport.
+    headers.insert(
+        reqwest::header::HOST,
+        reqwest::header::HeaderValue::from_static("test"),
+    );
+    let http = reqwest::Client::builder()
+        .default_headers(headers)
+        .no_proxy()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    let health = http
+        .get(format!("{base}/api/v1/health"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(health.status(), 200);
+
+    let lines = json!([order_line(&item, 2, "10.00")]);
+    let body = json!({"supplier_id": supplier, "lines": lines});
+    let orders = format!("{base}/api/v1/purchase-orders");
+    let refused = http.post(&orders).json(&body).send().await.unwrap();
+    assert_eq!(refused.status(), 401);
+    let created = http
+        .post(&orders)
+        .bearer_auth(&token)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    let status = created.status();
+    let response = created.text().await.unwrap();
+    assert_eq!(status, 201, "{response}");
+    let order: Value = serde_json::from_str(&response).unwrap();
+    assert_eq!(order["status"], "open");
+    assert_eq!(order["lines"][0]["factory_unit_amount"], "10.0000");
+
+    ship_order(&owner, &order).await;
+    let form = landing_form(
+        "1.00",
+        ["FAC-LIVE", "20.00", "ZAR"],
+        ["FRE-LIVE", "4.00", "ZAR"],
+        ["CLR-LIVE", "2.00", "ZAR"],
+    );
+    let landed = land_order(&owner, &order, &form).await.expect(200);
+    let kinds: Vec<_> = list(&landed["bills"])
+        .iter()
+        .map(|bill| text(&bill["kind"]))
+        .collect();
+    assert_eq!(kinds, ["factory", "freight", "clearance"]);
+
+    let quantity = json!({"purchase_order_id": order["id"], "location_id": location});
+    let receive = || {
+        http.post(format!("{base}/api/v1/receive"))
+            .bearer_auth(&token)
+            .json(&quantity)
+    };
+    let received = receive().send().await.unwrap();
+    assert_eq!(received.status(), 200);
+    let received: Value = received.json().await.unwrap();
+    assert_eq!(received["status"], "received");
+    let refused = receive().send().await.unwrap();
+    assert_eq!(refused.status(), 409);
+    let error: Value = refused.json().await.unwrap();
+    assert_eq!(error, json!({"detail":"Purchase order already received"}));
+
+    let effects = app.rows("SELECT s.on_hand::text, s.unit_cost_zar::text,
+        (SELECT count(*) FROM unit_cost_audit a WHERE a.sku_id = s.sku_id AND a.source = 'receive') AS receipts
+        FROM location_stock s WHERE s.sku_id = $1::uuid AND s.location_id = $2::uuid", &[sku_id, &location]);
+    assert_eq!(effects.len(), 1);
+    assert_eq!(effects[0]["on_hand"], "2.0000");
+    assert_eq!(effects[0]["unit_cost_zar"], "13.0000");
+    assert_eq!(effects[0]["receipts"], 1);
+    handle.stop(true).await;
+    serving.await.unwrap().unwrap();
+}
+
+#[actix_web::test]
+async fn test_landing_validates_first_cost_before_flushing_out_of_range_fx() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_supplier(&owner, "Landing validation order").await;
+    let item = sku("LAND-VALIDATION").create(&owner).await;
+    let order = raise_order(&owner, &supplier, json!([order_line(&item, 2, "10")])).await;
+    let shipped = ship_order(&owner, &order).await;
+    let storage_before = app.fakes().storage.calls();
+
+    let form = landing_form(
+        "1000000000000",
+        ["FAC", "0", "ZAR"],
+        ["FRE", "0", "ZAR"],
+        ["CLR", "0", "ZAR"],
+    );
+    let response = land_order(&owner, &order, &form).await;
+    assert_eq!(response.status(), 400, "{}", response.text());
+    assert_eq!(response.detail(), "Computed unit cost must be positive");
+    assert_eq!(app.fakes().storage.calls(), storage_before);
+    let stored = owner.get(&order_path(&order)).await.expect(200);
+    for field in ["status", "fx_to_zar", "lines", "bills"] {
+        assert_eq!(stored[field], shipped[field], "{field}");
+    }
+    assert!(
+        app.rows("SELECT id FROM unit_cost_audit WHERE source = 'land'", &[])
+            .is_empty()
+    );
+}
+
+#[actix_web::test]
+async fn test_po_create_distinguishes_deferred_write_failure_from_response_read_failure() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_supplier(&owner, "PO write boundary supplier").await;
+    let item = sku("PO-COMMIT-BOUNDARY").create(&owner).await;
+    let body = json!({"supplier_id": supplier, "notes": "hidden after commit",
+                     "lines": [order_line(&item, 2, "10")]});
+
+    app.sql(
+        "CREATE TABLE fixture_never_valid (id uuid PRIMARY KEY)",
+        &[],
+    );
+    app.sql(
+        "ALTER TABLE po_lines ADD CONSTRAINT fixture_deferred FOREIGN KEY (sku_id)
+             REFERENCES fixture_never_valid (id) DEFERRABLE INITIALLY DEFERRED NOT VALID",
+        &[],
+    );
+    let failed = owner.post("/api/v1/purchase-orders", body.clone()).await;
+    assert_eq!(failed.status(), 500, "{}", failed.text());
+    for table in ["purchase_orders", "po_lines"] {
+        assert!(
+            app.rows(&format!("SELECT id FROM {table}"), &[]).is_empty(),
+            "{table}"
+        );
+    }
+
+    app.sql("ALTER TABLE po_lines DROP CONSTRAINT fixture_deferred", &[]);
+    hide_after_commit(
+        &app,
+        "purchase_orders",
+        "purchase_orders",
+        "id",
+        "NEW.notes = 'hidden after commit'",
+    );
+    let failed = owner.post("/api/v1/purchase-orders", body).await;
+    assert_eq!(failed.status(), 404, "{}", failed.text());
+    assert_eq!(failed.detail(), "Purchase order not found");
+    let stored = app.rows("SELECT status, notes FROM purchase_orders", &[]);
+    assert_eq!(
+        stored,
+        [json!({"status": "open", "notes": "hidden after commit"})]
+    );
+    assert_eq!(app.rows("SELECT id FROM po_lines", &[]).len(), 1);
+}
+
+#[actix_web::test]
+async fn test_po_mutations_stay_committed_if_the_response_cannot_reload() {
+    for step in [
+        "edit", "approve", "reject", "on-water", "land", "receive", "assign",
+    ] {
+        let app = TestApp::new().await;
+        let owner = app.owner().await;
+        let supplier = create_supplier(&owner, "PO response boundary").await;
+        let item = sku("PO-RELOAD-BOUNDARY").create(&owner).await;
+        let sku_id = text(&item["id"]);
+        let lines = if step == "assign" {
+            json!([{"description": "Unlinked", "supplier_code": "UNLINKED", "qty": 2, "factory_unit_amount": "10"}])
+        } else {
+            json!([order_line(&item, 2, "10")])
+        };
+        let pending = ["edit", "approve", "reject", "assign"].contains(&step);
+        let order = owner
+            .post(
+                "/api/v1/purchase-orders",
+                json!({
+                    "supplier_id": supplier, "submit_for_approval": pending, "lines": lines
+                }),
+            )
+            .await
+            .expect(201);
+        let path = order_path(&order);
+        let id = text(&order["id"]);
+        let form = landing_form(
+            "1",
+            ["FACT", "20", "ZAR"],
+            ["FR", "4", "ZAR"],
+            ["CL", "2", "ZAR"],
+        );
+        if ["land", "receive"].contains(&step) {
+            ship_order(&owner, &order).await;
+        }
+        if step == "receive" {
+            land_order(&owner, &order, &form).await.expect(200);
+        }
+        let status = match step {
+            "approve" => "open",
+            "reject" => "rejected",
+            "on-water" => "on_water",
+            "land" => "landed",
+            "receive" => "received",
+            _ => "pending_approval",
+        };
+        if step == "edit" {
+            hide_after_commit(
+                &app,
+                "purchase_orders",
+                "purchase_orders",
+                "id",
+                "NEW.notes = 'changed before reload'",
+            );
+        } else if step == "assign" {
+            hide_after_commit(
+                &app,
+                "purchase_orders",
+                "po_lines",
+                "po_id",
+                "NEW.sku_id IS NOT NULL",
+            );
+        } else {
+            hide_after_commit(
+                &app,
+                "purchase_orders",
+                "purchase_orders",
+                "id",
+                &format!("NEW.status = '{status}'"),
+            );
+        }
+        let response = match step {
+            "edit" => owner.patch(&path, json!({"notes": "changed before reload",
+                "lines": [{"id": order["lines"][0]["id"], "sku_id": sku_id, "qty": 3, "factory_unit_amount": "11"}]})).await,
+            "assign" => {
+                let line = text(&order["lines"][0]["id"]);
+                owner.post(&format!("{path}/lines/{line}/sku"), json!({
+                    "our_ref": "NEW-RELOAD-SKU", "our_barcode": "NEW-RELOAD-BC",
+                    "name": "New fixture", "design": "New fixture", "fabric": "Cotton"
+                })).await
+            }
+            "land" => land_order(&owner, &order, &form).await,
+            "receive" => {
+                let location = app.location_id(&owner, "Bedfordview").await;
+                receive_order(&owner, &order, &location).await
+            }
+            _ => owner.post(&format!("{path}/{step}"), Value::Null).await,
+        };
+        assert_eq!(response.status(), 404, "{step}: {}", response.text());
+        let stored = app.rows(
+            "SELECT status, notes FROM purchase_orders WHERE id = $1::uuid",
+            &[id],
+        );
+        assert_eq!(stored[0]["status"], status, "{step}");
+        match step {
+            "edit" => {
+                assert_eq!(stored[0]["notes"], "changed before reload");
+                let lines = app.rows(
+                    "SELECT qty, factory_unit_amount::text AS factory_unit_amount FROM po_lines WHERE po_id = $1::uuid",
+                    &[id],
+                );
+                assert_eq!(lines[0]["qty"].as_f64(), Some(3.0));
+                assert_eq!(decimal(&lines[0]["factory_unit_amount"]), dec("11"));
+            }
+            "on-water" => assert_eq!(
+                inventory_row(&owner, sku_id).await["on_order"].as_f64(),
+                Some(2.0)
+            ),
+            "land" | "receive" => {
+                let audit = app.rows("SELECT new_cost_zar::text AS new_cost_zar FROM unit_cost_audit WHERE po_id = $1::uuid AND source::text = $2", &[id, step]);
+                assert_eq!(audit.len(), 1);
+                assert_eq!(decimal(&audit[0]["new_cost_zar"]), dec("13"));
+                assert_eq!(
+                    app.rows("SELECT id FROM landing_bills WHERE po_id = $1::uuid", &[id])
+                        .len(),
+                    3
+                );
+                if step == "receive" {
+                    let stock = inventory_row(&owner, sku_id).await;
+                    assert_eq!(stock["on_order"].as_f64(), Some(0.0));
+                    assert_eq!(stock["on_hand"].as_f64(), Some(2.0));
+                    assert!(
+                        app.rows(
+                            "SELECT id FROM journal_entries WHERE document_id = $1::uuid",
+                            &[id]
+                        )
+                        .is_empty()
+                    );
+                }
+            }
+            "assign" => {
+                let linked = app.rows("SELECT sku_id FROM po_lines WHERE po_id = $1::uuid", &[id]);
+                let linked = text(&linked[0]["sku_id"]);
+                let sku = app.rows(
+                    "SELECT preferred_supplier_id FROM skus WHERE id = $1::uuid",
+                    &[linked],
+                );
+                assert_eq!(sku[0]["preferred_supplier_id"], supplier);
+                let price = app.rows("SELECT latest_price::text AS latest_price, supplier_sku FROM sku_supplier_prices WHERE sku_id = $1::uuid", &[linked]);
+                assert_eq!(price[0]["supplier_sku"], "UNLINKED");
+                assert_eq!(decimal(&price[0]["latest_price"]), dec("10"));
+            }
+            _ => {}
+        }
+    }
+}
+
+#[actix_web::test]
+async fn test_later_receipt_line_refusal_rolls_back_earlier_stock_and_audit() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_supplier(&owner, "Receipt rollback supplier").await;
+    let location = app.location_id(&owner, "Bedfordview").await;
+    let first = sku("PO-ROLLBACK-A")
+        .opening(&location, 3)
+        .create(&owner)
+        .await;
+    let second = sku("PO-ROLLBACK-B")
+        .opening(&location, 4)
+        .create(&owner)
+        .await;
+    let order = raise_order(
+        &owner,
+        &supplier,
+        json!([order_line(&first, 2, "10"), order_line(&second, 2, "10")]),
+    )
+    .await;
+    ship_order(&owner, &order).await;
+    let form = landing_form(
+        "1",
+        ["FACT", "40", "ZAR"],
+        ["FR", "8", "ZAR"],
+        ["CL", "4", "ZAR"],
+    );
+    let order = land_order(&owner, &order, &form).await.expect(200);
+    let id = text(&order["id"]);
+    let first_id = text(&order["lines"][0]["sku_id"]);
+    let second_id = text(&order["lines"][1]["sku_id"]);
+    app.sql(
+        "UPDATE sku_stock SET on_order = 1 WHERE sku_id = $1::uuid",
+        &[second_id],
+    );
+    let response = receive_order(&owner, &order, &location).await;
+    assert_eq!(response.status(), 409, "{}", response.text());
+    assert_eq!(response.detail(), "On-order quantity insufficient");
+    assert_eq!(
+        owner.get(&order_path(&order)).await.expect(200)["status"],
+        "landed"
+    );
+    for (stock_id, ordered) in [(first_id, 2.0), (second_id, 1.0)] {
+        let stock = inventory_row(&owner, stock_id).await;
+        assert_eq!(stock["on_order"].as_f64(), Some(ordered));
+        let opening = if stock_id == first["id"] { 3.0 } else { 4.0 };
+        assert_eq!(stock["on_hand"].as_f64(), Some(opening));
+    }
+    assert!(
+        app.rows(
+            "SELECT id FROM unit_cost_audit WHERE po_id = $1::uuid AND source = 'receive'",
+            &[id]
+        )
+        .is_empty()
+    );
 }

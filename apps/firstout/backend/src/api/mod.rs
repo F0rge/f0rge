@@ -6,7 +6,12 @@ use actix_web::{
     web,
 };
 use serde_json::json;
-use utoipa::openapi::{InfoBuilder, OpenApi, OpenApiBuilder, RefOr, Schema};
+use utoipa::openapi::{
+    ArrayBuilder, ComponentsBuilder, Content, InfoBuilder, ObjectBuilder, OpenApi, OpenApiBuilder,
+    Ref, RefOr, Schema,
+    response::ResponseBuilder,
+    schema::{AnyOfBuilder, SchemaType, Type},
+};
 use utoipa_actix_web::service_config::ServiceConfig;
 
 pub mod extract;
@@ -17,6 +22,7 @@ pub mod reply;
 pub mod session;
 pub mod stored_files;
 
+use crate::domain::purchase_orders::PurchaseOrderStatus;
 use input::REQUEST_MODEL;
 
 // Routes. One line per module, sorted.
@@ -31,6 +37,7 @@ pub mod clerk_webhooks;
 pub mod cost_audit;
 pub mod credit_notes;
 pub mod customers;
+pub mod document_intake;
 pub mod health;
 pub mod inventory;
 pub mod journal_import;
@@ -38,6 +45,9 @@ pub mod journals;
 pub mod locations;
 pub mod payments;
 pub mod price_lists;
+pub mod proformas;
+pub mod purchase_orders;
+pub mod reorder;
 pub mod roles;
 pub mod sales_staff;
 pub mod settings;
@@ -64,6 +74,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(cost_audit::configure)
         .configure(credit_notes::configure)
         .configure(customers::configure)
+        .configure(document_intake::configure)
         .configure(health::configure)
         .configure(inventory::configure)
         .configure(journal_import::configure)
@@ -71,6 +82,9 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(locations::configure)
         .configure(payments::configure)
         .configure(price_lists::configure)
+        .configure(proformas::configure)
+        .configure(purchase_orders::configure)
+        .configure(reorder::configure)
         .configure(roles::configure)
         .configure(sales_staff::configure)
         .configure(settings::configure)
@@ -92,13 +106,28 @@ pub fn openapi_base() -> OpenApi {
                 .version("0.1.0")
                 .build(),
         )
+        // IntoParams references this query enum without registering it as a component.
+        .components(Some(
+            ComponentsBuilder::new()
+                .schema_from::<PurchaseOrderStatus>()
+                .build(),
+        ))
         .build()
 }
 
-/// Two things FastAPI writes that the annotations cannot say. Every field of a response
+/// The request model information FastAPI adds around the endpoint annotations. Every field of a response
 /// model is required, because the server always sends it; request models keep their optional
 /// fields. And an operation ID is the function name, the path and the method.
 pub fn finish_document(mut document: OpenApi) -> OpenApi {
+    let validation_response: RefOr<_> = ResponseBuilder::new()
+        .description("Validation Error")
+        .content(
+            "application/json",
+            Content::new(Some(Ref::from_schema_name("HTTPValidationError"))),
+        )
+        .build()
+        .into();
+    let mut uses_validation_schema = false;
     for (path, item) in &mut document.paths.paths {
         let operations = [
             ("get", &mut item.get),
@@ -106,22 +135,37 @@ pub fn finish_document(mut document: OpenApi) -> OpenApi {
             ("post", &mut item.post),
             ("delete", &mut item.delete),
             ("patch", &mut item.patch),
+            ("head", &mut item.head),
+            ("options", &mut item.options),
+            ("trace", &mut item.trace),
         ];
         for (method, operation) in operations {
-            if let Some(id) = operation
-                .as_mut()
-                .and_then(|operation| operation.operation_id.as_mut())
-            {
+            let Some(operation) = operation else { continue };
+            if let Some(id) = &mut operation.operation_id {
                 let route = path.replace(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_', "_");
                 *id = format!("{id}{route}_{method}");
+            }
+            // Staff, portal and account operations also validate parameters from hidden
+            // dependencies. Only routes without schema-validated inputs opt out.
+            let untyped = operation.extensions.as_mut().is_some_and(|extensions| {
+                extensions.remove("x-firstout-no-validation") == Some(json!(true))
+            });
+            let responses = &mut operation.responses.responses;
+            if !untyped
+                && !["422", "4XX", "default"]
+                    .iter()
+                    .any(|status| responses.contains_key(*status))
+            {
+                responses.insert("422".into(), validation_response.clone());
+                uses_validation_schema = true;
             }
         }
     }
     let schemas = document
         .components
         .iter_mut()
-        .flat_map(|components| components.schemas.values_mut());
-    for schema in schemas {
+        .flat_map(|components| components.schemas.iter_mut());
+    for (name, schema) in schemas {
         let RefOr::T(Schema::Object(model)) = schema else {
             continue;
         };
@@ -131,9 +175,45 @@ pub fn finish_document(mut document: OpenApi) -> OpenApi {
             .is_some_and(|marks| marks.contains_key(REQUEST_MODEL));
         if is_request {
             model.extensions = None;
-        } else {
+        } else if !name.starts_with("Body_") {
             model.required = model.properties.keys().cloned().collect();
         }
+    }
+    if uses_validation_schema {
+        let schemas = &mut document.components.get_or_insert_default().schemas;
+        let string = || ObjectBuilder::new().schema_type(Type::String);
+        let location = ArrayBuilder::new().items(
+            AnyOfBuilder::new()
+                .item(string())
+                .item(ObjectBuilder::new().schema_type(Type::Integer)),
+        );
+        schemas.entry("ValidationError".into()).or_insert_with(|| {
+            ObjectBuilder::new()
+                .title(Some("ValidationError"))
+                .property("loc", location)
+                .property("msg", string())
+                .property("type", string())
+                .property(
+                    "input",
+                    ObjectBuilder::new().schema_type(SchemaType::AnyValue),
+                )
+                .property("ctx", ObjectBuilder::new())
+                .required("loc")
+                .required("msg")
+                .required("type")
+                .into()
+        });
+        schemas
+            .entry("HTTPValidationError".into())
+            .or_insert_with(|| {
+                ObjectBuilder::new()
+                    .title(Some("HTTPValidationError"))
+                    .property(
+                        "detail",
+                        ArrayBuilder::new().items(Ref::from_schema_name("ValidationError")),
+                    )
+                    .into()
+            });
     }
     document
 }

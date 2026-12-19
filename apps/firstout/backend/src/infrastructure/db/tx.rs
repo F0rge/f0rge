@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::{
     application::ports::Ports,
     config::Config,
+    diagnostics::database_failure_class,
     domain::{
         error::{Error, Result},
         identity::{PortalPrincipal, StaffIdentity},
@@ -65,28 +66,17 @@ impl CustomizeConnection<PgConnection, diesel::r2d2::Error> for Connected {
     }
 }
 
-/// Logs why a connection failed. Without it r2d2 logs the whole cause.
+/// Logs the failure class. The default r2d2 handler would log the driver message.
 #[derive(Debug)]
 struct ConnectionFailures;
 
 impl HandleError<diesel::r2d2::Error> for ConnectionFailures {
     fn handle_error(&self, error: diesel::r2d2::Error) {
-        let cause = error.to_string();
-        let cause = match error {
-            diesel::r2d2::Error::ConnectionError(_) => without_address(&cause),
-            diesel::r2d2::Error::QueryError(_) => &cause,
+        let error_class = match error {
+            diesel::r2d2::Error::ConnectionError(_) => "database_connection_failure",
+            diesel::r2d2::Error::QueryError(cause) => database_failure_class(&cause),
         };
-        tracing::error!("Database connection failed: {cause}");
-    }
-}
-
-/// libpq quotes the part of the address it cannot read, which can be the password. What it
-/// says about a server it did reach for names only the host, port and user.
-fn without_address(cause: &str) -> &str {
-    if cause.starts_with("connection to server") {
-        cause
-    } else {
-        "the database address is malformed or its host is unknown"
+        tracing::error!(error_class, "Database connection failed");
     }
 }
 
@@ -147,7 +137,7 @@ impl Db {
         })
     }
 
-    /// The pool's own error repeats libpq's text: see `without_address`.
+    /// The pool's own error repeats libpq's text, which may contain secrets.
     fn connect(&self) -> Result<PooledConnection<ConnectionManager<PgConnection>>> {
         self.pool
             .get()
@@ -455,22 +445,55 @@ mod tests {
 
     #[test]
     fn a_bad_database_address_never_reaches_an_error_or_a_log() {
-        for url in [
+        #[derive(Clone, Default)]
+        struct Captured(Arc<Mutex<Vec<u8>>>);
+
+        impl std::io::Write for Captured {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(data);
+                Ok(data.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let addresses = [
             "postgresql://u:s3cr%zzet@127.0.0.1:1/d",
             "postgresql://u:s3cr/et@127.0.0.1:1/d",
             "postgresql://u:s3cr3t@127.0.0.1:1/d",
-        ] {
+        ];
+        // Call the handler on this thread. The actual pool reports failures
+        // on its own threads, outside this test's tracing subscriber.
+        tracing::subscriber::with_default(subscriber, || {
+            for url in addresses {
+                let cause = PgConnection::establish(url).err().unwrap();
+                ConnectionFailures.handle_error(diesel::r2d2::Error::ConnectionError(cause));
+            }
+        });
+        for url in addresses {
             let db = Db::with_timeout(url, 1, None, Duration::from_millis(200));
             let error = db.connection(|_| Ok(())).unwrap_err();
-            let cause = PgConnection::establish(url).err().unwrap().to_string();
-            let shown = format!("{error} {error:?} {}", without_address(&cause));
+            let shown = format!("{error} {error:?}");
             assert!(!shown.contains("s3cr"), "{shown}");
         }
         let refused = PgConnection::establish("postgresql://u:s3cr3t@127.0.0.1:1/d");
         let cause = refused.err().unwrap().to_string();
-        assert!(
-            without_address(&cause).contains("Connection refused"),
-            "{cause}"
+        assert!(cause.contains("Connection refused"), "{cause}");
+        let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(
+            log.matches("database_connection_failure").count(),
+            3,
+            "{log:?}"
         );
+        assert!(!log.contains("s3cr"), "{log}");
+        assert!(!log.contains("127.0.0.1"), "{log}");
     }
 }

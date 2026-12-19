@@ -8,6 +8,39 @@ use crate::support::{Client, TestApp, pdf};
 /// 40 by 30 pixels of one colour.
 const TINY_JPEG: &[u8] = include_bytes!("fixtures/logo.jpg");
 
+#[actix_web::test]
+async fn multipart_logo_uses_the_last_scalar_part() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = "/api/v1/settings/logo";
+    let jpeg = ("logo", "correct.jpg", "image/jpeg", TINY_JPEG);
+    let invalid = (
+        "logo",
+        "invalid.txt",
+        "text/plain",
+        b"not an image".as_slice(),
+    );
+    owner
+        .request(Method::POST, path)
+        .multipart(&[("extra", "ignored")], &[invalid, jpeg])
+        .send()
+        .await
+        .expect(200);
+    assert_eq!(
+        owner.get(path).await.header("content-type"),
+        Some("image/jpeg")
+    );
+    let invalid_last = owner
+        .request(Method::POST, path)
+        .multipart(&[], &[jpeg, invalid])
+        .send()
+        .await;
+    assert_eq!(
+        invalid_last.expect(400)["detail"],
+        "Logo must be JPEG or PNG"
+    );
+}
+
 async fn printed(owner: &Client, customer: &Value, date: &str, item: &str, price: &str) -> Vec<u8> {
     let body = json!({
         "customer_id": customer["id"],

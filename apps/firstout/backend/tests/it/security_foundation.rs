@@ -24,6 +24,91 @@ use uuid::Uuid;
 use crate::support::{TestApp, clerk::Token, factories::locations::location};
 
 #[actix_web::test]
+async fn database_http_failures_keep_classification_and_hide_driver_diagnostics() {
+    use firstout_backend::{
+        domain::locations::LocationType, infrastructure::db::locations as location_rows,
+    };
+    use std::{
+        io,
+        sync::{Arc, Mutex},
+    };
+
+    #[derive(Clone)]
+    struct Writer(Arc<Mutex<Vec<u8>>>);
+    impl io::Write for Writer {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(data);
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    app.sql(
+        "CREATE FUNCTION fx5_refuse_location() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION USING ERRCODE = '40001', MESSAGE = 'fx5-fixture-message ' || NEW.name,
+        DETAIL = 'fx5-fixture-detail', HINT = 'fx5-fixture-hint'; END; $$",
+        &[],
+    );
+    app.sql("CREATE TRIGGER fx5_refuse_location BEFORE INSERT ON locations FOR EACH ROW EXECUTE FUNCTION fx5_refuse_location()", &[]);
+
+    let typed = app
+        .state()
+        .tx(Some(app.team_id()), |tx| {
+            let now = tx.now();
+            Ok(location_rows::insert(
+                tx,
+                "fx5-fixture-payload",
+                LocationType::Warehouse,
+                now,
+            )?)
+        })
+        .unwrap_err();
+    let Error::Internal(cause) = &typed else {
+        panic!("expected a typed database failure");
+    };
+    let Some(diesel::result::Error::DatabaseError(kind, info)) =
+        cause.downcast_ref::<diesel::result::Error>()
+    else {
+        panic!("the original driver error must remain available");
+    };
+    assert_eq!(
+        *kind,
+        diesel::result::DatabaseErrorKind::SerializationFailure
+    );
+    assert!(info.message().contains("fx5-fixture-payload"));
+    assert_eq!(info.details(), Some("fx5-fixture-detail"));
+    assert_eq!(info.hint(), Some("fx5-fixture-hint"));
+
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let writer = Writer(log.clone());
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let answer = owner
+        .post(
+            "/api/v1/locations",
+            json!({"name":"fx5-fixture-payload", "type":"warehouse"}),
+        )
+        .await;
+    assert_eq!(answer.status(), 500);
+    assert_eq!(answer.text(), "Internal Server Error");
+    let recorded = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+    assert!(
+        recorded.contains("database_serialization_failure"),
+        "{recorded}"
+    );
+    assert!(!recorded.contains("fx5-fixture-"), "{recorded}");
+    assert!(!format!("{typed:?}").contains("fx5-fixture-"));
+}
+
+#[actix_web::test]
 async fn a_demotion_survives_a_profile_edit_made_meanwhile() {
     let app = TestApp::new().await;
     let colleague = app.staff("second@example.com", "owner").await;
