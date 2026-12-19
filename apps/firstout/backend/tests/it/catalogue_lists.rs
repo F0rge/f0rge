@@ -431,7 +431,13 @@ async fn test_shop_category_set_clear_and_validation() {
     let id = sku(
         &app,
         "LIST-S1",
-        json!({"category": "Sofas", "category_id": top["id"]}),
+        // The API and the test database can run on different clocks.
+        json!({
+            "category": "Sofas",
+            "category_id": top["id"],
+            "created_at": "2020-01-01T00:00:00",
+            "updated_at": "2020-01-01T00:00:00",
+        }),
     );
     let revision = || of_sku(&app, "updated_at", &id).as_str().unwrap().to_owned();
     let before = revision();
