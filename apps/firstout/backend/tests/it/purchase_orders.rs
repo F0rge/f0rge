@@ -293,3 +293,106 @@ async fn test_receive_blends_unit_cost_at_location() {
     assert_eq!(decimal(&place["unit_cost_zar"]), blend);
     assert_eq!(decimal(&place["unit_cost_zar"]), dec("13000.0000"));
 }
+
+/// The real Actix HTTP boundary with a restricted database and synthetic supplier and SKU.
+#[actix_web::test]
+async fn test_purchasing_over_loopback_persists_one_receipt() {
+    use actix_web::HttpServer;
+    use firstout_backend::app::create;
+    use std::{net::TcpListener, time::Duration};
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_supplier(&owner, "Loopback supplier").await;
+    let item = sku("LOOPBACK-PO").create(&owner).await;
+    let location = app.location_id(&owner, "Kramerville").await;
+    let sku_id = text(&item["id"]);
+    let token = app.token_for("owner@example.com").sign();
+    let state = app.state().clone();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = HttpServer::new(move || create(state.clone()))
+        .workers(1)
+        .disable_signals()
+        .listen(listener)
+        .unwrap()
+        .run();
+    let handle = server.handle();
+    let serving = actix_web::rt::spawn(server);
+    let mut headers = reqwest::header::HeaderMap::new();
+    // The test tenant accepts this host; the dynamically allocated socket is only transport.
+    headers.insert(
+        reqwest::header::HOST,
+        reqwest::header::HeaderValue::from_static("test"),
+    );
+    let http = reqwest::Client::builder()
+        .default_headers(headers)
+        .no_proxy()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    let health = http
+        .get(format!("{base}/api/v1/health"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(health.status(), 200);
+
+    let lines = json!([order_line(&item, 2, "10.00")]);
+    let body = json!({"supplier_id": supplier, "lines": lines});
+    let orders = format!("{base}/api/v1/purchase-orders");
+    let refused = http.post(&orders).json(&body).send().await.unwrap();
+    assert_eq!(refused.status(), 401);
+    let created = http
+        .post(&orders)
+        .bearer_auth(&token)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    let status = created.status();
+    let response = created.text().await.unwrap();
+    assert_eq!(status, 201, "{response}");
+    let order: Value = serde_json::from_str(&response).unwrap();
+    assert_eq!(order["status"], "open");
+    assert_eq!(order["lines"][0]["factory_unit_amount"], "10.0000");
+
+    ship_order(&owner, &order).await;
+    let form = landing_form(
+        "1.00",
+        ["FAC-LIVE", "20.00", "ZAR"],
+        ["FRE-LIVE", "4.00", "ZAR"],
+        ["CLR-LIVE", "2.00", "ZAR"],
+    );
+    let landed = land_order(&owner, &order, &form).await.expect(200);
+    let kinds: Vec<_> = list(&landed["bills"])
+        .iter()
+        .map(|bill| text(&bill["kind"]))
+        .collect();
+    assert_eq!(kinds, ["factory", "freight", "clearance"]);
+
+    let quantity = json!({"purchase_order_id": order["id"], "location_id": location});
+    let receive = || {
+        http.post(format!("{base}/api/v1/receive"))
+            .bearer_auth(&token)
+            .json(&quantity)
+    };
+    let received = receive().send().await.unwrap();
+    assert_eq!(received.status(), 200);
+    let received: Value = received.json().await.unwrap();
+    assert_eq!(received["status"], "received");
+    let refused = receive().send().await.unwrap();
+    assert_eq!(refused.status(), 409);
+    let error: Value = refused.json().await.unwrap();
+    assert_eq!(error, json!({"detail":"Purchase order already received"}));
+
+    let effects = app.rows("SELECT s.on_hand::text, s.unit_cost_zar::text,
+        (SELECT count(*) FROM unit_cost_audit a WHERE a.sku_id = s.sku_id AND a.source = 'receive') AS receipts
+        FROM location_stock s WHERE s.sku_id = $1::uuid AND s.location_id = $2::uuid", &[sku_id, &location]);
+    assert_eq!(effects.len(), 1);
+    assert_eq!(effects[0]["on_hand"], "2.0000");
+    assert_eq!(effects[0]["unit_cost_zar"], "13.0000");
+    assert_eq!(effects[0]["receipts"], 1);
+    handle.stop(true).await;
+    serving.await.unwrap().unwrap();
+}
