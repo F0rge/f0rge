@@ -36,6 +36,12 @@ impl Transcript {
             .push(json!({"step": what, "status": response.status(), "body": body}));
     }
 
+    /// Something other than an answer, such as rows or the text of a PDF.
+    pub(crate) fn note(&mut self, what: &str, value: Value) {
+        let value = self.plain(value);
+        self.steps.push(json!({"step": what, "value": value}));
+    }
+
     fn plain(&mut self, value: Value) -> Value {
         match value {
             Value::Object(fields) => {
