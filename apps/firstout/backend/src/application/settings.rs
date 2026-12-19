@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use super::{numbering, ports::Storage, team_settings};
+use super::{credit_notes, numbering, payments, ports::Storage, tax_invoices, team_settings};
 use crate::{
     domain::{
         document_template::{DocumentKind, DocumentTemplate},
@@ -15,7 +15,7 @@ use crate::{
         text_enum::TextEnum,
     },
     infrastructure::{
-        db::{Tx, document_sequences, locations, team_settings as rows},
+        db::{Tx, document_sequences, draft_documents, locations, team_settings as rows},
         images::{DEFAULT_LONGEST_EDGE, resize_image},
         pdf::document,
     },
@@ -221,10 +221,17 @@ pub fn preview_document(
     print_document(tx, &data, Some(template))
 }
 
-/// What a stored document prints. i-billing adds invoices, credit notes and receipts here,
-/// i-orders adds quotes: `invoices::document_data(tx, id)` and so on.
-fn document_data(_tx: &mut Tx<'_>, kind: DocumentKind, _id: Uuid) -> Result<DocumentData> {
-    Err(Error::internal(format!(
-        "printing a stored {kind} is not ported yet"
-    )))
+/// What a stored document prints. i-orders replaces the last arm with its own
+/// `document_data(tx, id)`: until then an unknown quote is refused as it should be, and a real
+/// one fails.
+fn document_data(tx: &mut Tx<'_>, kind: DocumentKind, id: Uuid) -> Result<DocumentData> {
+    match kind {
+        DocumentKind::Invoice => tax_invoices::document_data(tx, id),
+        DocumentKind::CreditNote => credit_notes::document_data(tx, id),
+        DocumentKind::Receipt => payments::document_data(tx, id),
+        DocumentKind::Quote if !draft_documents::quote_exists(tx, id)? => {
+            Err(Error::not_found("Quote not found"))
+        }
+        DocumentKind::Quote => Err(Error::internal("printing a stored quote is not ported yet")),
+    }
 }

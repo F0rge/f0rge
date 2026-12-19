@@ -311,7 +311,8 @@ pub fn price_line(
         unit_ex_vat,
         unit_inc_vat: ex_to_inc(unit_ex_vat, vat_rate),
         resolved_unit_ex_vat,
-        before_discount_ex_vat: unit_ex_vat * Decimal::from(request.quantity),
+        // `cents` only for a zero: rust_decimal drops its decimals, and Python shows `0.00`.
+        before_discount_ex_vat: cents(unit_ex_vat * Decimal::from(request.quantity)),
         ex_vat: amounts.ex_vat,
         vat_amount: amounts.vat,
         inc_vat: amounts.inc_vat,
