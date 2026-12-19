@@ -38,6 +38,7 @@ pub fn create(
         .split_for_parts();
     app.app_data(web::Data::new(state))
         .app_data(config)
+        .app_data(web::Data::new(document.clone()))
         .configure(api::configure_docs(document))
         .default_service(web::to(api::no_route))
         .wrap(from_fn(cors))

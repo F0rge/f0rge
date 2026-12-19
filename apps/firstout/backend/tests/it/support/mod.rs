@@ -13,3 +13,4 @@ pub mod fakes;
 
 pub use app::{OWNER_EMAIL, TestApp, row};
 pub use client::{Client, Response};
+pub use database::APP_ROLE;

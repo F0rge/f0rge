@@ -1,6 +1,10 @@
 //! HTTP: routes, request and response models, and who may call them.
 
-use actix_web::{HttpRequest, HttpResponse, http::header::LOCATION, web};
+use actix_web::{
+    HttpRequest, HttpResponse,
+    http::header::{ALLOW, LOCATION},
+    web,
+};
 use serde_json::json;
 use utoipa::openapi::{InfoBuilder, OpenApi, OpenApiBuilder};
 use utoipa_actix_web::service_config::ServiceConfig;
@@ -45,7 +49,9 @@ pub async fn no_route(req: HttpRequest) -> HttpResponse {
     let path = req.path();
     let known = |path: &str| req.resource_map().has_resource(path);
     if known(path) {
-        return HttpResponse::MethodNotAllowed().json(json!({"detail": "Method Not Allowed"}));
+        return HttpResponse::MethodNotAllowed()
+            .insert_header((ALLOW, allowed_methods(&req)))
+            .json(json!({"detail": "Method Not Allowed"}));
     }
     if let Some(stripped) = path.strip_suffix('/').filter(|path| known(path)) {
         let query = req
@@ -53,11 +59,37 @@ pub async fn no_route(req: HttpRequest) -> HttpResponse {
             .query()
             .map(|query| format!("?{query}"))
             .unwrap_or_default();
+        let connection = req.connection_info();
+        let (scheme, host) = (connection.scheme(), connection.host());
         return HttpResponse::TemporaryRedirect()
-            .insert_header((LOCATION, format!("{stripped}{query}")))
+            .insert_header((LOCATION, format!("{scheme}://{host}{stripped}{query}")))
             .finish();
     }
     HttpResponse::NotFound().json(json!({"detail": "Not Found"}))
+}
+
+/// The methods some route accepts at this path, from the OpenAPI document.
+fn allowed_methods(req: &HttpRequest) -> String {
+    let pattern = req
+        .resource_map()
+        .match_pattern(req.path())
+        .unwrap_or_default();
+    let item = req
+        .app_data::<web::Data<OpenApi>>()
+        .and_then(|document| document.paths.get_path_item(&pattern).cloned());
+    let item = item.unwrap_or_default();
+    let methods = [
+        ("DELETE", item.delete.is_some()),
+        ("GET", item.get.is_some()),
+        ("PATCH", item.patch.is_some()),
+        ("POST", item.post.is_some()),
+        ("PUT", item.put.is_some()),
+    ];
+    let allowed: Vec<&str> = methods
+        .into_iter()
+        .filter_map(|(name, known)| known.then_some(name))
+        .collect();
+    allowed.join(", ")
 }
 
 /// The OpenAPI document and the two pages that show it.

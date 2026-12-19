@@ -106,8 +106,6 @@ async fn update_role(staff: Staff, id: Path<Uuid>, body: Json<RoleUpdate>) -> Re
 #[utoipa::path(tag = "roles", responses((status = 204)))]
 #[delete("/api/v1/roles/{role_id}")]
 async fn delete_role(staff: Staff, id: Path<Uuid>) -> Reply {
-    staff
-        .run(Require::OWNER, id, roles::delete)
-        .await?;
+    staff.run(Require::OWNER, id, roles::delete).await?;
     no_content()
 }

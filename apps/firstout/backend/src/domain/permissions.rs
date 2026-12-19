@@ -58,38 +58,48 @@ pub const SLUG_BOOKS: &str = "books";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Require(pub &'static [&'static str]);
 
-/// The names match Python's `require_*` dependencies in `app/dependencies/auth.py`.
-impl Require {
+/// Declares the constants and `Require::ALL` from one list.
+macro_rules! requirements {
+    ($($(#[$meta:meta])* $name:ident = [$($key:expr),*];)+) => {
+        /// The names match Python's `require_*` dependencies in `app/dependencies/auth.py`.
+        impl Require {
+            $($(#[$meta])* pub const $name: Self = Self(&[$($key),*]);)+
+
+            /// Every requirement with its name, for tests that check them all.
+            pub const ALL: &'static [(&'static str, Self)] = &[$((stringify!($name), Self::$name)),+];
+        }
+    };
+}
+
+requirements! {
     /// Any signed-in colleague, Python's bare `get_current_user_id`.
-    pub const STAFF: Self = Self(&[]);
-    pub const TILL: Self = Self(&[TILL_SELL]);
-    pub const LAYBYS: Self = Self(&[SALES_LAYBYS]);
-    pub const QUOTES: Self = Self(&[SALES_QUOTES]);
-    pub const ORDERS: Self = Self(&[SALES_ORDERS]);
-    pub const STOREFRONT_REFUNDS: Self = Self(&[SALES_REFUNDS]);
-    pub const STOREFRONT_HANDOFF_READ: Self =
-        Self(&[SALES_ORDERS, SALES_REFUNDS, SALES_DELIVERIES]);
-    pub const OWNER: Self = Self(&[USERS_MANAGE]);
-    pub const SETTINGS: Self = Self(&[SETTINGS_MUTATE]);
-    pub const LOCATION_MUTATE: Self = Self(&[STOCK_RECEIVE]);
-    pub const CATALOGUE_MUTATE: Self = Self(&[CATALOGUE_MUTATE]);
-    pub const PO_LINE_EDIT: Self = Self(&[CATALOGUE_MUTATE, USERS_MANAGE]);
-    pub const RETURNS_MUTATE: Self = Self(&[SALES_RETURNS]);
-    pub const DELIVERIES_MUTATE: Self = Self(&[SALES_DELIVERIES]);
-    pub const RECEIVE: Self = Self(&[STOCK_RECEIVE]);
-    pub const TRANSFER: Self = Self(&[STOCK_TRANSFER]);
-    pub const TRANSFER_RECEIVE: Self = Self(&[STOCK_TRANSFER, TILL_SELL]);
-    pub const BOOKS_MUTATE: Self = Self(&[BOOKS_MUTATE]);
-    pub const CUSTOMERS_MUTATE: Self = Self(&[SALES_CUSTOMERS]);
-    pub const CUSTOMERS_PATCH: Self = Self(&[SALES_CUSTOMERS, USERS_MANAGE, PO_RAISE]);
-    pub const HOME_PERFORMANCE: Self = Self(&[BOOKS_MUTATE, CATALOGUE_MUTATE, PO_RAISE]);
-    pub const COST_AUDIT_VIEW: Self = Self(&[STOCK_COST_VIEW]);
-    pub const PICKS_MUTATE: Self = Self(&[STOCK_TRANSFER, TILL_SELL, SALES_DELIVERIES]);
+    STAFF = [];
+    TILL = [TILL_SELL];
+    LAYBYS = [SALES_LAYBYS];
+    QUOTES = [SALES_QUOTES];
+    ORDERS = [SALES_ORDERS];
+    STOREFRONT_REFUNDS = [SALES_REFUNDS];
+    STOREFRONT_HANDOFF_READ = [SALES_ORDERS, SALES_REFUNDS, SALES_DELIVERIES];
+    OWNER = [USERS_MANAGE];
+    SETTINGS = [SETTINGS_MUTATE];
+    LOCATION_MUTATE = [STOCK_RECEIVE];
+    CATALOGUE_MUTATE = [CATALOGUE_MUTATE];
+    PO_LINE_EDIT = [CATALOGUE_MUTATE, USERS_MANAGE];
+    RETURNS_MUTATE = [SALES_RETURNS];
+    DELIVERIES_MUTATE = [SALES_DELIVERIES];
+    RECEIVE = [STOCK_RECEIVE];
+    TRANSFER = [STOCK_TRANSFER];
+    TRANSFER_RECEIVE = [STOCK_TRANSFER, TILL_SELL];
+    BOOKS_MUTATE = [BOOKS_MUTATE];
+    CUSTOMERS_MUTATE = [SALES_CUSTOMERS];
+    CUSTOMERS_PATCH = [SALES_CUSTOMERS, USERS_MANAGE, PO_RAISE];
+    HOME_PERFORMANCE = [BOOKS_MUTATE, CATALOGUE_MUTATE, PO_RAISE];
+    COST_AUDIT_VIEW = [STOCK_COST_VIEW];
+    PICKS_MUTATE = [STOCK_TRANSFER, TILL_SELL, SALES_DELIVERIES];
     /// Commission amounts are pay information: books or staff managers only.
-    pub const COMMISSION_VIEW: Self = Self(&[BOOKS_MUTATE, USERS_MANAGE]);
+    COMMISSION_VIEW = [BOOKS_MUTATE, USERS_MANAGE];
     /// Names of active sales colleagues for the till and invoice screens.
-    pub const SALES_STAFF_OPTIONS: Self =
-        Self(&[TILL_SELL, SALES_QUOTES, BOOKS_MUTATE, USERS_MANAGE]);
+    SALES_STAFF_OPTIONS = [TILL_SELL, SALES_QUOTES, BOOKS_MUTATE, USERS_MANAGE];
 }
 
 pub struct RolePreset {
@@ -190,6 +200,17 @@ pub fn slugify_role_name(name: &str, suffix: Option<u32>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_requirement_names_catalogue_keys() {
+        for (name, require) in Require::ALL {
+            assert_eq!(require.0.is_empty(), *name == "STAFF", "{name}");
+            assert!(
+                require.0.iter().all(|key| PERMISSION_CATALOG.contains(key)),
+                "{name}"
+            );
+        }
+    }
 
     #[test]
     fn role_names_become_slugs() {

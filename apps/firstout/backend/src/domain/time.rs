@@ -133,12 +133,17 @@ mod tests {
     }
 
     #[test]
-    fn the_shop_day_starts_two_hours_before_utc() {
-        let last = at("2026-01-01T21:59:59").shop_date();
-        let next = at("2026-01-01T22:00:00").shop_date();
+    fn shop_today_rolls_over_at_midnight_in_johannesburg() {
+        let day = |instant: &str| shop_date(instant.parse().unwrap()).to_string();
+        assert_eq!(day("2026-12-10T21:59:59+00:00"), "2026-12-10");
+        assert_eq!(day("2026-12-10T22:00:00+00:00"), "2026-12-11");
+    }
+
+    #[test]
+    fn shop_date_treats_legacy_timestamp_without_offset_as_utc() {
         assert_eq!(
-            (last.to_string(), next.to_string()),
-            ("2026-01-01".into(), "2026-01-02".into())
+            at("2026-12-10T22:30:00").shop_date().to_string(),
+            "2026-12-11"
         );
     }
 }

@@ -86,7 +86,16 @@ impl TestApp {
 
     /// `monkeypatch.setattr(settings, ...)`: change settings before the app is built.
     pub async fn with_config(change: impl FnOnce(&mut Config)) -> Self {
-        let database = TestDatabase::new(seed);
+        Self::on(TestDatabase::new(seed), change).await
+    }
+
+    /// Only what the migrations leave: the home business and its reference rows, nobody in
+    /// it, isolation active. For tests of startup itself.
+    pub async fn unseeded(change: impl FnOnce(&mut Config)) -> Self {
+        Self::on(TestDatabase::migrated_only(), change).await
+    }
+
+    async fn on(database: TestDatabase, change: impl FnOnce(&mut Config)) -> Self {
         let mut config = test_config();
         change(&mut config);
         let (fakes, statements) = (Fakes::new(), StatementLog::default());
@@ -139,6 +148,23 @@ impl TestApp {
         self.state
             .tx(Some(self.team_id), work)
             .unwrap_or_else(|cause| panic!("{cause}"))
+    }
+
+    /// The same app with another pool size, for tests of connection use.
+    pub fn state_with_pool(&self, connections: u32) -> AppState {
+        let db = Db::new(&self.database.app_url(), connections, None);
+        AppState::new(self.state.config().clone(), self.state.ports().clone(), db)
+    }
+
+    /// Adds another business and returns its ID. Its Clerk organisation is `org_<slug>`.
+    pub fn add_team(&self, slug: &str) -> Uuid {
+        let id = Uuid::new_v4();
+        self.sql(
+            "INSERT INTO teams (id, name, slug, clerk_org_id, status, created_at, updated_at)
+             VALUES ($1::uuid, $2, $2, 'org_' || $2, 'active', now(), now())",
+            &[&id.to_string(), slug],
+        );
+        id
     }
 
     // Callers.
@@ -204,7 +230,7 @@ impl TestApp {
     }
 
     /// Gives a person and their home business Clerk IDs if they have none.
-    fn link_to_clerk(&self, user_id: Uuid) {
+    pub fn link_to_clerk(&self, user_id: Uuid) {
         self.sql(
             "UPDATE users SET clerk_user_id = coalesce(clerk_user_id, 'user_test_' || replace(id::text, '-', ''))
              WHERE id = $1::uuid",
@@ -285,7 +311,7 @@ impl TestApp {
         )
     }
 
-    fn admin(&self) -> PgConnection {
+    pub fn admin(&self) -> PgConnection {
         let mut admin = self.database.admin();
         sql_query("SELECT set_config('app.tenant_id', $1, false)")
             .bind::<Text, _>(self.team_id.to_string())

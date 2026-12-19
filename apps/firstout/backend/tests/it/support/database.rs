@@ -16,7 +16,7 @@ use diesel::{
 use firstout_backend::infrastructure::db::migrations;
 
 /// The role the app under test connects as: it owns nothing and cannot bypass RLS.
-const APP_ROLE: &str = "fo_test_app";
+pub const APP_ROLE: &str = "fo_test_app";
 const APP_PASSWORD: &str = "fo-test-app";
 
 /// The server named by `FIRSTOUT_TEST_DATABASE_URL`, or a local container.
@@ -133,10 +133,10 @@ fn drop_leftovers(admin: &mut PgConnection) {
     }
 }
 
-/// Migrated, isolated, granted to the app role, and then filled by `seed`.
-fn template(seed: impl FnOnce(&TestDatabase)) -> &'static str {
-    static TEMPLATE: OnceLock<String> = OnceLock::new();
-    TEMPLATE.get_or_init(|| {
+/// Once per run: the role, and no databases of earlier runs.
+fn ensure_app_role() {
+    static READY: OnceLock<()> = OnceLock::new();
+    READY.get_or_init(|| {
         let mut admin = connect(server());
         drop_leftovers(&mut admin);
         // Lanes share the server, and a role belongs to the whole server.
@@ -151,14 +151,27 @@ fn template(seed: impl FnOnce(&TestDatabase)) -> &'static str {
                  SELECT pg_advisory_unlock(7203194);"
             ))
             .unwrap();
+    });
+}
+
+/// Migrated, isolated, granted to the app role, and then filled by `seed`.
+fn template(seed: impl FnOnce(&TestDatabase)) -> &'static str {
+    static TEMPLATE: OnceLock<String> = OnceLock::new();
+    TEMPLATE.get_or_init(|| {
+        ensure_app_role();
+        let mut admin = connect(server());
         let name = format!("{}template", prefix());
-        admin.batch_execute(&format!("CREATE DATABASE \"{name}\"")).unwrap();
+        admin
+            .batch_execute(&format!("CREATE DATABASE \"{name}\""))
+            .unwrap();
         let mut owner = connect(&url_for(&name));
         migrations::run_pending(&mut owner).unwrap();
         migrations::grant_runtime(&mut owner, APP_ROLE).unwrap();
         migrations::activate_isolation(&mut owner).unwrap();
         // The migrations insert these; Python's test schema starts without them.
-        owner.batch_execute("DELETE FROM materials; DELETE FROM sku_categories;").unwrap();
+        owner
+            .batch_execute("DELETE FROM materials; DELETE FROM sku_categories;")
+            .unwrap();
         drop(owner);
         let database = TestDatabase { name, keep: true };
         seed(&database);
@@ -185,8 +198,9 @@ impl TestDatabase {
         Self { name, keep: false }
     }
 
-    /// Migrated but empty of test data, with row-level security as the migrations leave it.
+    /// Migrated, granted and isolated, without test data.
     pub fn migrated_only() -> Self {
+        ensure_app_role();
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let name = format!(
             "{}plain{}",
@@ -198,6 +212,8 @@ impl TestDatabase {
             .unwrap();
         let mut owner = connect(&url_for(&name));
         migrations::run_pending(&mut owner).unwrap();
+        migrations::grant_runtime(&mut owner, APP_ROLE).unwrap();
+        migrations::activate_isolation(&mut owner).unwrap();
         Self { name, keep: false }
     }
 
