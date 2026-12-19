@@ -81,18 +81,6 @@ impl<T: FromInput<Inner = T> + Send + 'static> Input for Json<T> {
     }
 }
 
-/// A JSON body that may be left out: `body: Optional[X] = None`.
-impl<T: FromInput<Inner = T> + Send + 'static> Input for Option<Json<T>> {
-    type Out = Option<T>;
-
-    fn read(self, reader: &mut Reader) -> Option<Option<T>> {
-        match self {
-            Some(body) if !body.value.is_null() => body.read(reader).map(Some),
-            _ => Some(None),
-        }
-    }
-}
-
 impl<T: 'static> FromRequest for Json<T> {
     type Error = Error;
     type Future = LocalBoxFuture<'static, Result<Self>>;
@@ -110,7 +98,11 @@ impl<T: FromInput<Inner = T> + Send + 'static> Input for OptionalJson<T> {
     type Out = Option<T>;
 
     fn read(self, reader: &mut Reader) -> Option<Self::Out> {
-        Some(self.0).read(reader)
+        if self.0.value.is_null() {
+            Some(None)
+        } else {
+            self.0.read(reader).map(Some)
+        }
     }
 }
 
