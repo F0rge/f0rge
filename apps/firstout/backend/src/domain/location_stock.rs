@@ -59,10 +59,42 @@ pub(crate) fn priced_stock_total(
     for (on_hand, unit_cost) in location_stocks {
         if let Some(unit_cost) = unit_cost.filter(|_| on_hand > Decimal::ZERO) {
             quantity += on_hand;
-            value += on_hand * unit_cost;
+            // Python rounds both the product and each running sum. Multiplying
+            // Decimals first would drop a zero's scale and can round twice.
+            let term = stock_value(
+                on_hand.mantissa() * unit_cost.mantissa(),
+                on_hand.scale() + unit_cost.scale(),
+            );
+            let scale = value.scale().max(term.scale());
+            let aligned = |n: Decimal| n.mantissa() * 10_i128.pow(scale - n.scale());
+            value = stock_value(aligned(value) + aligned(term), scale);
         }
     }
     (quantity, value)
+}
+
+/// Stored quantities are numeric(14,4) and costs numeric(18,4). Their exact
+/// product fits in i128, even when it exceeds Decimal's 96-bit coefficient.
+/// Round once to the 28 significant digits of the legacy half-even context.
+fn stock_value(coefficient: i128, scale: u32) -> Decimal {
+    let magnitude = coefficient.unsigned_abs();
+    let digits = magnitude.checked_ilog10().map_or(1, |log| log + 1);
+    let drop = digits.saturating_sub(28).min(scale);
+    if drop == 0 {
+        return Decimal::from_i128_with_scale(coefficient, scale);
+    }
+    let factor = 10_i128.pow(drop);
+    let mut rounded = coefficient / factor;
+    let twice_remainder = (coefficient % factor).abs() * 2;
+    if twice_remainder > factor || (twice_remainder == factor && rounded % 2 != 0) {
+        rounded += coefficient.signum();
+    }
+    let mut places = scale - drop;
+    if places > 0 && rounded.unsigned_abs() == 10_u128.pow(28) {
+        rounded /= 10;
+        places -= 1;
+    }
+    Decimal::from_i128_with_scale(rounded, places)
 }
 
 /// The SKU responses use Python Decimal's 28 significant digits, even when the fractional
@@ -176,7 +208,20 @@ mod tests {
             text(&[("2.0000", "10.0000"), ("2.0000", "30.0000")]),
             "20.0000"
         );
+        assert_eq!(text(&[("1.0000", "0.0000")]), "0.0000");
+        assert_eq!(
+            text(&[("2000000000.0011", "99999999999.9999")]),
+            "99999999999.99990000000000000"
+        );
+        assert_eq!(
+            text(&[
+                ("9999999999.9999", "99999999999999.9999"),
+                ("2000000000.0011", "99999999999.9999"),
+            ]),
+            "83349999999992.22990000000065"
+        );
     }
+
     #[test]
     fn wire_average_rounds_half_even_and_keeps_decimal_exponents() {
         for (value, quantity, expected) in [
