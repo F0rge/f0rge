@@ -20,6 +20,8 @@ from tests.test_purchase_orders import _location_id_by_name
 from tests.test_stock_returns import _return_payload
 from tests.test_till_any_location import _move, _sell
 from tests.test_till_reservations import _stocked
+from app.models.sku import Sku
+from tests.catalogue_lists import ensure_category
 
 URL = "/api/v1/home/performance"
 STOCK_URL = "/api/v1/home/low-stock"
@@ -242,3 +244,27 @@ async def test_low_stock_pages_match_home_and_preserve_filtered_count(
         f"PAGE-{i:02}" for i in range(11)
     ]
     assert await page(location_id=branch, offset=20) == {"low_stock_count": 11, "low_stock": []}
+
+
+async def test_category_ranking_merges_other_sales_per_location(
+    owner_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tomorrow = shop_today() + timedelta(days=1)
+    monkeypatch.setattr("app.services.home_performance.shop_today", lambda: tomorrow)
+    branch = await _location_id_by_name(owner_client, "Bedfordview")
+    for i in range(7):
+        sku = await _stocked(owner_client, f"RANK-{i}", branch, 7)
+        sale = await _sell(owner_client, branch, sku, i + 1)
+        assert sale.status_code == 201, sale.text
+        product = await owner_client.test_db.get(Sku, uuid.UUID(sku["id"]))
+        category = await ensure_category(owner_client, f"Category {i}")
+        product.category_id, product.category = category.id, category.name
+        await owner_client.test_db.flush()
+
+    groups = (await _view(owner_client))["categories"]
+    assert [group["name"] for group in groups] == [
+        *(f"Category {i}" for i in range(6, 1, -1)),
+        "Other categories",
+    ]
+    assert groups[-1]["sales_zar"] == "300.00"
+    assert groups[-1]["locations"] == [{"location_id": None, "sales_zar": "300.00"}]

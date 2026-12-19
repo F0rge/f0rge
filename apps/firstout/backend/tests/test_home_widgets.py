@@ -196,6 +196,26 @@ def test_split_cents_sums_exactly_and_favours_the_largest_remainders() -> None:
     assert split_cents(D("5.00"), []) == []
 
 
+async def test_empty_business(owner_client: AsyncClient) -> None:
+    assert await _get(owner_client, "needs-ordering") == {"items": [], "shoppers_as_of": None}
+    for path in ("running-low", "best-sellers"):
+        assert await _get(owner_client, path) == {"items": []}
+    orders = await _get(owner_client, "orders-in-progress")
+    assert [s["count"] for s in orders["stages"]] == [0, 0, 0, 0] and orders["items"] == []
+    arriving = await _get(owner_client, "arriving")
+    assert arriving["late_units"] == arriving["later_units"] == arriving["unknown_units"] == 0
+    assert [w["units"] for w in arriving["weeks"]] == [0] * 8
+    assert (await _get(owner_client, "stock-age"))["items"] == []
+    owed = await _get(owner_client, "owed")
+    assert [b["zar"] for b in owed["buckets"]] == ["0.00"] * 4 and owed["items"] == []
+    bills = await _get(owner_client, "bills-to-pay")
+    assert bills["overdue_zar"] == bills["later_zar"] == "0.00" and bills["items"] == []
+    cash = await _get(owner_client, "cash")
+    assert len(cash["weeks"]) == 12
+    assert cash["weeks"][-1]["week_start"] <= shop_today().isoformat()
+    assert all(w["in_zar"] == w["out_zar"] == "0.00" for w in cash["weeks"])
+
+
 @pytest.mark.parametrize(
     ("role", "sales", "books", "costs"),
     [

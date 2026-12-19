@@ -17,6 +17,10 @@ from tests.test_purchase_orders import (
     _relogin_owner,
 )
 from tests.test_transfers import _receive_qty_at_location, complete_location_transfer
+import pytest
+import datetime
+from app.services import till_orchestrator
+from types import SimpleNamespace
 
 
 async def _set_retail_price(client: AsyncClient, sku_id: str, retail_ex: str) -> None:
@@ -65,6 +69,103 @@ async def _transfer_to_bedfordview(
         qty,
     )
     return bedford_id
+
+
+async def test_till_cash_sale_decrements_bedfordview_stock(
+    async_client: AsyncClient,
+    owner_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = await _receive_qty_at_location(
+        async_client,
+        owner_client,
+        qty=2,
+        location_name="Kramerville",
+        our_ref="TILL-CASH",
+    )
+    sku_id = data["sku"]["id"]
+    await _set_retail_price(owner_client, sku_id, "1000.00")
+    bedford_id = await _transfer_to_bedfordview(async_client, owner_client, sku_id, 2)
+
+    till = await _create_till(async_client, owner_client)
+
+    class UTCDate(datetime.date):
+        @classmethod
+        def today(cls) -> datetime.date:
+            return datetime.date(2026, 12, 10)
+
+    class FrozenDateTime(datetime.datetime):
+        @classmethod
+        def now(cls, tz: datetime.tzinfo) -> datetime.datetime:
+            return datetime.datetime(2026, 12, 10, 22, 30, tzinfo=datetime.timezone.utc).astimezone(
+                tz
+            )
+
+    monkeypatch.setattr(
+        till_orchestrator,
+        "datetime",
+        SimpleNamespace(date=UTCDate, datetime=FrozenDateTime, timezone=datetime.timezone),
+    )
+    sale = await till.post(
+        "/api/v1/till/sales",
+        json={
+            "location_id": bedford_id,
+            "lines": [{"sku_id": sku_id, "qty": 1}],
+            "tender": "cash",
+        },
+    )
+    assert sale.status_code == 201
+    body = sale.json()
+    assert body["tender"] == "cash"
+    assert body["invoice_number"].startswith("INV-")
+    assert body["payment_number"].startswith("PAY-")
+    assert body["vat_amount"] == "150.00"
+    assert body["subtotal_ex_vat"] == "1000.00"
+    assert body["total_inc_vat"] == "1150.00"
+    assert body["location"]["on_hand"] == 1
+
+    on_hand = await _inventory_on_hand(owner_client, sku_id, bedford_id)
+    assert on_hand == 1
+
+    invoice = await owner_client.get(f"/api/v1/invoices/{body['invoice_id']}")
+    assert invoice.status_code == 200
+    payload = invoice.json()
+    assert payload["issue_date"] == "2026-12-11"
+    assert payload["balance"] == "0.00"
+    assert payload["lines"][0]["sku_id"] == sku_id
+
+
+async def test_till_card_sale_records_tender(
+    async_client: AsyncClient,
+    owner_client: AsyncClient,
+) -> None:
+    data = await _receive_qty_at_location(
+        async_client,
+        owner_client,
+        qty=1,
+        location_name="Kramerville",
+        our_ref="TILL-CARD",
+    )
+    sku_id = data["sku"]["id"]
+    await _set_retail_price(owner_client, sku_id, "500.00")
+    bedford_id = await _transfer_to_bedfordview(async_client, owner_client, sku_id, 1)
+
+    till = await _create_till(async_client, owner_client)
+    sale = await till.post(
+        "/api/v1/till/sales",
+        json={
+            "location_id": bedford_id,
+            "lines": [{"sku_id": sku_id, "qty": 1}],
+            "tender": "card",
+        },
+    )
+    assert sale.status_code == 201
+    assert sale.json()["tender"] == "card"
+
+    payments = await owner_client.get("/api/v1/payments")
+    assert payments.status_code == 200
+    payment = next(p for p in payments.json()["items"] if p["id"] == sale.json()["payment_id"])
+    assert payment["tender"] == "card"
 
 
 async def test_till_cannot_sell_on_water(
@@ -178,6 +279,72 @@ async def test_till_line_discount_reduces_subtotal(
     assert body["subtotal_ex_vat"] == "900.00"
     assert body["vat_amount"] == "135.00"
     assert body["total_inc_vat"] == "1035.00"
+
+
+async def test_till_deposit_tender_records_payment_tender(
+    async_client: AsyncClient,
+    owner_client: AsyncClient,
+) -> None:
+    data = await _receive_qty_at_location(
+        async_client,
+        owner_client,
+        qty=1,
+        location_name="Kramerville",
+        our_ref="TILL-DEP",
+    )
+    sku_id = data["sku"]["id"]
+    await _set_retail_price(owner_client, sku_id, "500.00")
+    bedford_id = await _transfer_to_bedfordview(async_client, owner_client, sku_id, 1)
+
+    till = await _create_till(async_client, owner_client)
+    sale = await till.post(
+        "/api/v1/till/sales",
+        json={
+            "location_id": bedford_id,
+            "lines": [{"sku_id": sku_id, "qty": 1}],
+            "tender": "deposit",
+        },
+    )
+    assert sale.status_code == 201
+    assert sale.json()["tender"] == "deposit"
+
+    payments = await owner_client.get("/api/v1/payments")
+    assert payments.status_code == 200
+    payment = next(p for p in payments.json()["items"] if p["id"] == sale.json()["payment_id"])
+    assert payment["tender"] == "deposit"
+
+
+async def test_till_eft_sale_records_tender(
+    async_client: AsyncClient,
+    owner_client: AsyncClient,
+) -> None:
+    data = await _receive_qty_at_location(
+        async_client,
+        owner_client,
+        qty=1,
+        location_name="Kramerville",
+        our_ref="TILL-EFT",
+    )
+    sku_id = data["sku"]["id"]
+    await _set_retail_price(owner_client, sku_id, "500.00")
+    bedford_id = await _transfer_to_bedfordview(async_client, owner_client, sku_id, 1)
+
+    till = await _create_till(async_client, owner_client)
+    sale = await till.post(
+        "/api/v1/till/sales",
+        json={
+            "location_id": bedford_id,
+            "lines": [{"sku_id": sku_id, "qty": 1}],
+            "tender": "eft",
+        },
+    )
+    assert sale.status_code == 201
+    assert sale.json()["tender"] == "eft"
+
+    payments = await owner_client.get("/api/v1/payments")
+    assert payments.status_code == 200
+    payment = next(p for p in payments.json()["items"] if p["id"] == sale.json()["payment_id"])
+    assert payment["tender"] == "eft"
 
 
 async def _ready_showroom_sale(

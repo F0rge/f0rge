@@ -57,6 +57,49 @@ def _find(tree: dict, category_id: str) -> dict:
     raise AssertionError(f"{category_id} not in tree")
 
 
+async def test_tree_shape_counts_accounts_and_shop_sections(owner_client: AsyncClient) -> None:
+    # "Seating" is mapped by the seeded ledger map (sales 4010); "Lighting" is not.
+    seating = await _category(owner_client, "Seating", shop_category="sofas-armchairs")
+    lighting = await _category(owner_client, "Lighting")
+    lounge = await _category(owner_client, "Lounge chairs", parent_id=seating["id"])
+    await _sku(owner_client, "LIST-1", category="Seating", category_id=uuid.UUID(seating["id"]))
+    await _sku(
+        owner_client,
+        "LIST-2",
+        category="Seating",
+        category_id=uuid.UUID(seating["id"]),
+        subcategory_id=uuid.UUID(lounge["id"]),
+    )
+    await _sku(
+        owner_client,
+        "LIST-3",
+        category="Seating",
+        category_id=uuid.UUID(seating["id"]),
+        is_archived=True,
+    )
+
+    tree = await _tree(owner_client)
+    node = _find(tree, seating["id"])
+    assert node["sku_count"] == 2  # the archived SKU is not counted
+    assert node["parent_id"] is None
+    assert node["shop_category"] == "sofas-armchairs"
+    assert node["sales_account"]["code"] == "4010"
+    assert node["sales_account"]["name"]
+    assert [sub["name"] for sub in node["subcategories"]] == ["Lounge chairs"]
+    sub = node["subcategories"][0]
+    assert sub["sku_count"] == 1 and sub["parent_id"] == seating["id"]
+    assert sub["shop_category"] is None and sub["subcategories"] == []
+    assert sub["sales_account"] == node["sales_account"]  # a sub-category posts with its parent
+    assert _find(tree, lighting["id"])["sales_account"] is None
+    assert {section["slug"] for section in tree["shop_sections"]} == {
+        "sofas-armchairs",
+        "dining-room",
+        "bedroom",
+        "coffee-console-tables",
+    }
+    assert all(section["label"] for section in tree["shop_sections"])
+
+
 # --- Categories -------------------------------------------------------------------------
 
 

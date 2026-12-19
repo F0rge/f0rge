@@ -95,6 +95,24 @@ async def test_create_with_lists_returns_names_and_derived_label(owner_client, l
     assert [m["name"] for m in patched.json()["other_materials"]] == ["Brass", "Oak"]
 
 
+async def test_finish_label_on_update(owner_client, lists) -> None:
+    sku = await _create(owner_client, "CF-UPD", fabric="Old label")
+    url = f"{SKUS}/{sku['id']}"
+    only_fabric = await owner_client.patch(url, json={"fabric": "Newer label"})
+    assert only_fabric.json()["fabric"] == "Newer label"
+    coloured = await owner_client.patch(url, json={"colour_name": "Sage"})
+    assert coloured.json()["fabric"] == "Sage"
+    material = await owner_client.patch(url, json={"main_material_id": str(lists["oak"].id)})
+    assert material.json()["fabric"] == "Sage Oak"
+    # A stored colour or material wins over a sent fabric.
+    ignored = await owner_client.patch(url, json={"fabric": "Typed"})
+    assert ignored.json()["fabric"] == "Sage Oak"
+    cleared = await owner_client.patch(url, json={"colour_name": "", "main_material_id": None})
+    assert cleared.status_code == 200
+    assert cleared.json()["colour_name"] is None
+    assert cleared.json()["fabric"] == "-"
+
+
 async def test_duplicate_design_colour_material_conflict(owner_client, lists) -> None:
     first = dict(design="Arc", colour_name="Oat", main_material_id=str(lists["boucle"].id))
     await _create(owner_client, "CF-DUP-1", **first)
@@ -377,6 +395,25 @@ async def test_search_hits_carry_selling_fields_and_escape_wildcards(owner_clien
     # "_" is literal too: it must not match the X in SRCHX1000.
     underscore = (await owner_client.get("/api/v1/search", params={"q": "SRCH_1"})).json()
     assert [hit["our_ref"] for hit in underscore["skus"]] == ["SRCH_100%"]
+
+
+@pytest.mark.no_db
+def test_packing_sheet_labels_finish_and_hides_placeholder() -> None:
+    from app.services.packing_sheet import build_packing_sheet_pdf
+    from tests.test_po_supplier_document import _pdf_text
+
+    text = _pdf_text(
+        build_packing_sheet_pdf(
+            "PO-0001",
+            [
+                ("REF-1", "BAR-1", "Arc sofa", "Oat Bouclé", 1, 1),
+                ("REF-2", "BAR-2", "Plain stool", "-", 1, 1),
+            ],
+        )
+    )
+    assert "Finish: Oat Bouclé" in text
+    assert "Fabric" not in text
+    assert text.count("Finish:") == 1
 
 
 # Finish label survives resends; startup category re-link; accent folding -----------------

@@ -207,6 +207,22 @@ async def test_archive_blocks_new_portal_invites_but_existing_access_stays_manag
     ).status_code == 200
 
 
+async def test_existing_quote_can_be_accepted_after_archiving_customer(owner_client):
+    party = await create_party(owner_client, "customers")
+    sku_id = await _priced_sku(owner_client, "ARCHIVE-QUOTE")
+    quote = await owner_client.post(
+        "/api/v1/quotes", json={"customer_id": party["id"], "lines": [{"sku_id": sku_id, "qty": 1}]}
+    )
+    assert quote.status_code == 201, quote.text
+    await archive_party(owner_client, "customers", party["id"])
+    accepted = await owner_client.post(
+        f"/api/v1/quotes/{quote.json()['id']}/accept", json={"hold_stock": False}
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["customer_id"] == party["id"]
+    assert (await owner_client.get(f"/api/v1/quotes/{quote.json()['id']}/pdf")).status_code == 200
+
+
 async def test_paid_storefront_handoff_retains_archived_customer(
     owner_client,
     async_db,

@@ -9,6 +9,14 @@ from pypdf import PdfReader
 
 from tests.test_purchase_orders import _create_till, _relogin_owner
 from tests.test_till import _ready_showroom_sale
+from tests.test_purchase_orders import _location_id_by_name
+from tests.test_till_basket import _stocked
+from tests.test_till_basket import _fill
+from tests.test_till_basket import _get
+from tests.test_till_basket import _line
+from tests.test_till_basket import HELD
+import uuid
+from tests.test_till_basket import BASKET
 
 PRINTED = "Deliver after 10:00. Call on arrival."
 INTERNAL = "Agreed free re-delivery if the Saturday slot is missed."
@@ -74,3 +82,41 @@ async def test_till_sale_notes_reach_invoice_and_only_printed_note_is_printed(
         f"/api/v1/invoices/{invoice_id}", json={"note_internal": "x" * 2001}
     )
     assert too_long.status_code == 422
+
+
+async def test_basket_and_held_sale_keep_the_notes(owner_client: AsyncClient) -> None:
+    location = await _location_id_by_name(owner_client, "Bedfordview")
+    sofa = await _stocked(owner_client, "NOTES-HOLD", location)
+    notes = {"note_printed": PRINTED, "note_internal": INTERNAL}
+    basket = await _fill(owner_client, await _get(owner_client, location), [_line(sofa)], **notes)
+    assert {key: basket[key] for key in notes} == notes
+
+    held = await owner_client.post(
+        HELD,
+        json={
+            "id": str(uuid.uuid4()),
+            "location_id": location,
+            "lines": [_line(sofa)],
+            "basket_id": basket["id"],
+            **notes,
+        },
+    )
+    assert held.status_code == 201, held.text
+    assert {key: held.json()[key] for key in notes} == notes
+    emptied = await _get(owner_client, location)
+    assert emptied["note_printed"] is None and emptied["note_internal"] is None
+
+    resumed = await owner_client.post(
+        f"{HELD}/{held.json()['id']}/resume",
+        json={
+            "operation_id": str(uuid.uuid4()),
+            "location_id": location,
+            "version": held.json()["version"],
+            "basket_id": basket["id"],
+        },
+    )
+    assert resumed.status_code == 200, resumed.text
+    assert {key: resumed.json()["basket"][key] for key in notes} == notes
+    assert (await owner_client.get(BASKET, params={"location_id": location})).json()[
+        "note_printed"
+    ] == PRINTED

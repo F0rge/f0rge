@@ -66,6 +66,21 @@ async def test_template_validation(owner_client: AsyncClient) -> None:
     assert (await owner_client.put(URL, json=blank_title)).status_code == 422
 
 
+async def test_save_and_reload(owner_client: AsyncClient) -> None:
+    template = DocumentTemplate(
+        accent_colour="#0F62FE", sections=[{"key": "terms"}, {"key": "lines", "visible": False}]
+    ).model_dump(mode="json")
+    saved = await owner_client.put(URL, json=template)
+    assert saved.status_code == 200, saved.text
+    body = saved.json()
+    assert body["is_default"] is False
+    assert body["template"]["accent_colour"] == "#0f62fe"
+    # Sections it did not list come back, visible, after the ones it did.
+    keys = [s["key"] for s in body["template"]["sections"]]
+    assert keys[:2] == ["terms", "lines"] and len(keys) == 7
+    assert (await owner_client.get(URL)).json()["template"] == body["template"]
+
+
 async def test_preview_without_a_document_uses_sample_data(owner_client: AsyncClient) -> None:
     template = DocumentTemplate().model_dump(mode="json")
     template["wording"]["quote"]["title"] = "Estimate"

@@ -22,6 +22,7 @@ from app.models.unit_cost_audit import UnitCostAudit, UnitCostAuditSource
 from app.permissions import STOCK_COST_VIEW
 
 from tests.test_purchase_orders import _create_supplier, _pdf_text, _relogin_owner
+from app.crud.reorder import suggest_qty
 
 
 async def _kramerville_id(client: AsyncClient) -> str:
@@ -342,6 +343,29 @@ async def test_draft_po_missing_preferred_supplier_returns_400(
     )
     assert resp.status_code == 400
     assert resp.json()["detail"] == "Preferred supplier is required"
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize(
+    ("need", "min_order", "pack", "expected"),
+    [
+        # No price row for the preferred supplier: the need itself, fractions included.
+        ("7", None, None, "7"),
+        ("2.5", None, None, "2.5"),
+        # Rounded up to the pack multiple.
+        ("7", None, 4, "8"),
+        ("8", None, 4, "8"),
+        ("2.5", None, 1, "3"),
+        # Raised to the minimum order.
+        ("3", 10, None, "10"),
+        ("12", 10, None, "12"),
+        # Both: the minimum order is itself rounded up to the pack multiple.
+        ("3", 10, 4, "12"),
+        ("13", 10, 4, "16"),
+    ],
+)
+def test_suggest_qty_rounds_for_the_supplier(need, min_order, pack, expected) -> None:
+    assert suggest_qty(Decimal(need), min_order, pack) == Decimal(expected)
 
 
 async def _reorder_item(client: AsyncClient, sku_id: str) -> Optional[dict]:

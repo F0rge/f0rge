@@ -10,6 +10,10 @@ from httpx import AsyncClient
 
 from tests.test_purchase_orders import _create_till, _location_id_by_name, _relogin_owner
 from tests.test_till_basket import SALES, _line, _stocked
+from tests.test_till_basket import _fill
+from tests.test_till_basket import _get
+from tests.test_till_basket import HELD
+from tests.test_till_basket import BASKET
 
 STAFF = "/api/v1/sales-staff"
 REPORT = "/api/v1/reports/commission"
@@ -203,6 +207,44 @@ async def test_commission_report_maths_credit_notes_and_unattributed(
     assert empty["invoice_count"] == 0 and empty["unattributed"]["documents"] == []
     for bad in ("2026-13", "26-01", "latest"):
         assert (await owner_client.get(REPORT, params={"month": bad})).status_code in (400, 422)
+
+
+async def test_basket_and_held_sale_keep_the_colleague(owner_client: AsyncClient) -> None:
+    location = await _location_id_by_name(owner_client, "Bedfordview")
+    sofa = await _stocked(owner_client, "COMM-HOLD", location)
+    thandi = await _staff(owner_client, "Thandi")
+    chosen = {"sales_staff_id": thandi["id"]}
+    basket = await _fill(owner_client, await _get(owner_client, location), [_line(sofa)], **chosen)
+    assert basket["sales_staff_id"] == thandi["id"]
+
+    held = await owner_client.post(
+        HELD,
+        json={
+            "id": str(uuid.uuid4()),
+            "location_id": location,
+            "lines": [_line(sofa)],
+            "basket_id": basket["id"],
+            **chosen,
+        },
+    )
+    assert held.status_code == 201, held.text
+    assert held.json()["sales_staff_id"] == thandi["id"]
+    assert (await _get(owner_client, location))["sales_staff_id"] is None
+
+    resumed = await owner_client.post(
+        f"{HELD}/{held.json()['id']}/resume",
+        json={
+            "operation_id": str(uuid.uuid4()),
+            "location_id": location,
+            "version": held.json()["version"],
+            "basket_id": basket["id"],
+        },
+    )
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["basket"]["sales_staff_id"] == thandi["id"]
+    assert (await owner_client.get(BASKET, params={"location_id": location})).json()[
+        "sales_staff_id"
+    ] == thandi["id"]
 
 
 async def test_changing_the_invoice_colleague_is_in_the_books_history(

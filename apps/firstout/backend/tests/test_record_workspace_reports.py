@@ -727,6 +727,72 @@ def _documents(team: dict, prefix: str, customer, location, supplier, invoice, o
     }
 
 
+async def test_report_rows_that_tie_keep_their_endpoint_order(
+    owner_client: AsyncClient, async_db: AsyncSession
+) -> None:
+    """Two bills on one day with several lines each, and one store's bins: every row ties on the
+    page's sort, so the endpoint's SQL order must decide, in both directions. The ids run against
+    that order, so a tie broken by id would reverse it."""
+    descending = (uuid.UUID(f"{15 - k:x}{k:031x}") for k in range(12))
+    supplier = Supplier(name="Tie supplier")
+    location = Location(name="Tie store", type=LocationType.WAREHOUSE)
+    skus = [
+        Sku(our_ref=f"TIE-{i}", our_barcode=f"TIE-{i}", name=f"Tie {i}", design=f"d{i}", fabric="f")
+        for i in range(3)
+    ]
+    async_db.add_all([supplier, location, *skus])
+    await async_db.flush()
+    bills = [
+        Bill(
+            bill_number=f"TIE-BILL-{letter}",
+            supplier_ref="",
+            supplier_id=supplier.id,
+            issue_date=datetime.date(2026, 3, 1),
+            currency="ZAR",
+            fx_to_zar=1,
+            amount_foreign=1,
+            amount_zar=1,
+            is_archive=True,
+        )
+        for letter in "AB"
+    ]
+    bins = [
+        LocationBin(location_id=location.id, code=f"T{b}", row_code="T", bay=b, level=1)
+        for b in (1, 2)
+    ]
+    async_db.add_all([*bills, *bins])
+    await async_db.flush()
+    async_db.add_all(
+        [
+            BillLine(
+                id=next(descending),
+                bill_id=bill.id,
+                description=f"Tie line {line}",
+                qty=1,
+                unit_amount=1,
+                amount_foreign=1,
+                sort_order=line,
+            )
+            for bill in bills
+            for line in range(3)
+        ]
+        + [
+            BinStock(id=next(descending), sku_id=sku.id, bin_id=bin_.id, on_hand=1)
+            for bin_ in bins
+            for sku in skus
+        ]
+    )
+    await async_db.flush()
+    for resource, field in (("purchase-history", "issue_date"), ("stock-by-bin", "location_name")):
+        listed = list(await _endpoint_rows(owner_client, resource))
+        assert len(listed) == 6 and listed != sorted(listed), resource
+        for direction in ("desc", "asc"):
+            sort = {"field": field, "direction": direction}
+            assert list(await _workspace_rows(owner_client, resource, sort)) == listed, sort
+        # Without a sort, the endpoint's order is the order.
+        assert list(await _workspace_rows(owner_client, resource)) == listed, resource
+
+
 async def test_search_does_not_read_hidden_ids(
     owner_client: AsyncClient, reports: dict[str, uuid.UUID]
 ) -> None:

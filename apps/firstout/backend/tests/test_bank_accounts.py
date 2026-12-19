@@ -22,6 +22,17 @@ async def _accounts_by_code(client: AsyncClient) -> dict[str, dict]:
     return {account["code"]: account for account in resp.json()}
 
 
+async def test_bank_accounts_seeded_is_bank(owner_client: AsyncClient) -> None:
+    accounts = await _accounts_by_code(owner_client)
+    assert accounts["1100"]["is_bank"] is True
+    assert accounts["1100"]["name"] == "Bank"
+    assert accounts["1110"]["name"] == "Credit card"
+    assert accounts["1110"]["is_bank"] is True
+    assert accounts["1120"]["is_bank"] is True
+    assert accounts["1130"]["is_bank"] is True
+    assert accounts["1140"]["is_bank"] is True
+
+
 async def test_upload_to_credit_card_unmatched_is_account_scoped(
     owner_client: AsyncClient,
 ) -> None:

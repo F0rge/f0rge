@@ -221,6 +221,81 @@ async def test_nonowner_rls_pool_abort_commit_refresh_and_foreign_keys(tenant_da
     assert tenant_id_ctx.get() is None
 
 
+async def test_migration_roundtrip_preserves_staff_and_grants(rls_database_url):
+    url = rls_database_url
+    migrate(url, "078_password_reset", "downgrade")
+    admin = create_async_engine(url)
+    user_id = uuid.uuid4()
+    async with admin.begin() as conn:
+        team_id = await conn.scalar(sa.text("SELECT id FROM teams LIMIT 1"))
+        await conn.execute(
+            sa.text(
+                "INSERT INTO users(id,team_id,email,password_hash,role,is_disabled,token_version,created_at,updated_at) VALUES (:id,:team,:email,'synthetic-bcrypt-preservation','warehouse',false,7,now(),now())"
+            ),
+            {"id": user_id, "team": team_id, "email": f"proof-{user_id.hex}@example.com"},
+        )
+        before = (
+            await conn.execute(
+                sa.text(
+                    "SELECT id,team_id,password_hash,role,is_disabled,token_version FROM users WHERE id=:id"
+                ),
+                {"id": user_id},
+            )
+        ).one()
+        grants_before = (
+            await conn.execute(
+                sa.text(
+                    "SELECT r.slug,p.key FROM roles r JOIN role_permissions p ON p.role_id=r.id ORDER BY r.slug,p.key"
+                )
+            )
+        ).all()
+    migrate(url, "head")
+    async with admin.connect() as conn:
+        after = (
+            await conn.execute(
+                sa.text(
+                    "SELECT id,team_id,password_hash,role,is_disabled,token_version FROM users WHERE id=:id"
+                ),
+                {"id": user_id},
+            )
+        ).one()
+        membership = (
+            await conn.execute(
+                sa.text(
+                    "SELECT team_id,role,is_disabled,is_legacy_home FROM memberships WHERE user_id=:id"
+                ),
+                {"id": user_id},
+            )
+        ).one()
+        grants_after = (
+            await conn.execute(
+                sa.text(
+                    "SELECT r.slug,p.key FROM roles r JOIN role_permissions p ON p.role_id=r.id ORDER BY r.slug,p.key"
+                )
+            )
+        ).all()
+        assert before == after
+        assert membership == (team_id, "warehouse", False, True)
+        # 112 deliberately grants till.discount to the built-in warehouse role (ADR 0002).
+        assert sorted(map(tuple, grants_after)) == sorted(
+            [*map(tuple, grants_before), ("warehouse", "till.discount")]
+        )
+        assert (
+            await conn.scalar(
+                sa.text(
+                    "SELECT count(*) FROM pg_class WHERE relkind='r' AND relnamespace='public'::regnamespace AND relrowsecurity AND relforcerowsecurity"
+                )
+            )
+            == 0
+        )
+    migrate(url, "078_password_reset", "downgrade")
+    migrate(url, "head")
+    async with admin.begin() as conn:
+        await conn.execute(sa.text("DELETE FROM memberships WHERE user_id=:id"), {"id": user_id})
+        await conn.execute(sa.text("DELETE FROM users WHERE id=:id"), {"id": user_id})
+    await admin.dispose()
+
+
 async def test_migrated_database_has_what_the_models_declare(tenant_database):
     """Other tests build tables from the models, so only this one sees a rule migrations dropped."""
     from app.database import Base

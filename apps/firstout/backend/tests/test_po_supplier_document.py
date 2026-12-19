@@ -25,6 +25,7 @@ from tests.test_purchase_orders import (
     _pdf_text,
     _relogin_owner,
 )
+from tests.test_reorder import _sku_with_opening
 
 
 async def _price(
@@ -42,6 +43,297 @@ async def _price(
         )
     )
     await db.flush()
+
+
+def _line_payload(line: dict, **overrides: object) -> dict:
+    payload = {
+        "id": line["id"],
+        "sku_id": line["sku_id"],
+        "supplier_code": line["supplier_code"],
+        "description": line["description"],
+        "notes": line["notes"],
+        "qty": line["qty"],
+        "factory_unit_amount": line["factory_unit_amount"],
+    }
+    payload.update(overrides)
+    return payload
+
+
+async def test_create_fills_supplier_code_and_keeps_a_typed_code(
+    owner_client: AsyncClient,
+    async_db: AsyncSession,
+) -> None:
+    supplier_id = await _create_supplier(owner_client, "Diron Codes")
+    other_id = await _create_supplier(owner_client, "Other Factory")
+    per_supplier = await _create_sku(
+        owner_client,
+        "CODE-PER",
+        "CODE-PER-B",
+        "Dining table",
+        "Oak",
+        "Oak veneer",
+        supplier_ref="GENERIC-REF",
+    )
+    fallback = await _create_sku(
+        owner_client,
+        "CODE-FALL",
+        "CODE-FALL-B",
+        "Side table",
+        "Plain",
+        "-",
+        supplier_ref="TOP-OAK",
+    )
+    blank_price = await _create_sku(
+        owner_client,
+        "CODE-BLANK",
+        "CODE-BLANK-B",
+        "Coffee table",
+        "Plain",
+        "Walnut",
+        supplier_ref="WALNUT-TOP",
+    )
+    missing = await _create_sku(
+        owner_client,
+        "CODE-NONE",
+        "CODE-NONE-B",
+        "Stool",
+        "Plain",
+        "Cotton",
+    )
+    typed = await _create_sku(
+        owner_client,
+        "CODE-TYPED",
+        "CODE-TYPED-B",
+        "Chair",
+        "Plain",
+        "Linen",
+        supplier_ref="SHOULD-NOT-WIN",
+    )
+    await _price(
+        async_db,
+        sku_id=per_supplier["id"],
+        supplier_id=supplier_id,
+        supplier_sku="DC-23-11G",
+    )
+    await _price(
+        async_db,
+        sku_id=per_supplier["id"],
+        supplier_id=other_id,
+        supplier_sku="OTHER-FACTORY",
+    )
+    await _price(
+        async_db,
+        sku_id=blank_price["id"],
+        supplier_id=supplier_id,
+        supplier_sku="   ",
+    )
+    await _price(
+        async_db,
+        sku_id=typed["id"],
+        supplier_id=supplier_id,
+        supplier_sku="OTHER-CODE",
+    )
+
+    created = await owner_client.post(
+        "/api/v1/purchase-orders",
+        json={
+            "supplier_id": supplier_id,
+            "lines": [
+                {"sku_id": per_supplier["id"], "qty": 1, "factory_unit_amount": "10.00"},
+                {"sku_id": fallback["id"], "qty": 1, "factory_unit_amount": "10.00"},
+                {"sku_id": blank_price["id"], "qty": 1, "factory_unit_amount": "10.00"},
+                {"sku_id": missing["id"], "qty": 1, "factory_unit_amount": "10.00"},
+                {
+                    "sku_id": typed["id"],
+                    "supplier_code": " KEEP-ME ",
+                    "qty": 1,
+                    "factory_unit_amount": "10.00",
+                },
+                {
+                    "description": "Loose cushion",
+                    "supplier_code": "LOOSE",
+                    "qty": 1,
+                    "factory_unit_amount": "10.00",
+                },
+                {
+                    "description": "No code yet",
+                    "qty": 1,
+                    "factory_unit_amount": "10.00",
+                },
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    by_name = {line["name"]: line for line in created.json()["lines"]}
+    assert by_name["Dining table"]["supplier_code"] == "DC-23-11G"
+    assert by_name["Side table"]["supplier_code"] == "TOP-OAK"
+    assert by_name["Coffee table"]["supplier_code"] == "WALNUT-TOP"
+    assert by_name["Stool"]["supplier_code"] is None
+    assert by_name["Chair"]["supplier_code"] == "KEEP-ME"
+    assert by_name["Loose cushion"]["supplier_code"] == "LOOSE"
+    assert by_name["No code yet"]["supplier_code"] is None
+
+
+async def test_update_fills_a_blank_code_and_keeps_a_typed_code(
+    owner_client: AsyncClient,
+    async_db: AsyncSession,
+) -> None:
+    supplier_id = await _create_supplier(owner_client, "Update Factory")
+    first = await _create_sku(
+        owner_client,
+        "UPD-1",
+        "UPD-1-B",
+        "First table",
+        "Design UPD-1",
+        "Oak",
+        supplier_ref="REF-1",
+    )
+    second = await _create_sku(
+        owner_client,
+        "UPD-2",
+        "UPD-2-B",
+        "Second table",
+        "Design UPD-2",
+        "Oak",
+        supplier_ref="REF-2",
+    )
+    third = await _create_sku(
+        owner_client,
+        "UPD-3",
+        "UPD-3-B",
+        "Third table",
+        "Design UPD-3",
+        "Oak",
+        supplier_ref="REF-3",
+    )
+    await _price(
+        async_db,
+        sku_id=first["id"],
+        supplier_id=supplier_id,
+        supplier_sku="FACTORY-1",
+    )
+    await _price(
+        async_db,
+        sku_id=second["id"],
+        supplier_id=supplier_id,
+        supplier_sku="FACTORY-2",
+    )
+
+    created = await owner_client.post(
+        "/api/v1/purchase-orders",
+        json={
+            "supplier_id": supplier_id,
+            "submit_for_approval": True,
+            "lines": [
+                {"sku_id": first["id"], "qty": 2, "factory_unit_amount": "15.00"},
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    po_id = created.json()["id"]
+    original = created.json()["lines"][0]
+    assert original["supplier_code"] == "FACTORY-1"
+
+    typed = await owner_client.patch(
+        f"/api/v1/purchase-orders/{po_id}",
+        json={"lines": [_line_payload(original, supplier_code="HAND")]},
+    )
+    assert typed.status_code == 200, typed.text
+    assert typed.json()["lines"][0]["supplier_code"] == "HAND"
+
+    cleared = await owner_client.patch(
+        f"/api/v1/purchase-orders/{po_id}",
+        json={"lines": [_line_payload(typed.json()["lines"][0], supplier_code=None)]},
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["lines"][0]["supplier_code"] == "FACTORY-1"
+
+    whitespace = await owner_client.patch(
+        f"/api/v1/purchase-orders/{po_id}",
+        json={"lines": [_line_payload(cleared.json()["lines"][0], supplier_code="   ")]},
+    )
+    assert whitespace.status_code == 200, whitespace.text
+    kept = whitespace.json()["lines"][0]
+    assert kept["supplier_code"] == "FACTORY-1"
+
+    added = await owner_client.patch(
+        f"/api/v1/purchase-orders/{po_id}",
+        json={
+            "lines": [
+                _line_payload(kept),
+                {
+                    "sku_id": second["id"],
+                    "supplier_code": "KEEP-2",
+                    "qty": 1,
+                    "factory_unit_amount": "12.00",
+                },
+                {
+                    "sku_id": third["id"],
+                    "qty": 1,
+                    "factory_unit_amount": "9.00",
+                },
+            ]
+        },
+    )
+    assert added.status_code == 200, added.text
+    by_sku = {line["sku_id"]: line for line in added.json()["lines"]}
+    assert by_sku[first["id"]]["supplier_code"] == "FACTORY-1"
+    assert by_sku[second["id"]]["supplier_code"] == "KEEP-2"
+    assert by_sku[third["id"]]["supplier_code"] == "REF-3"
+
+
+async def test_reorder_draft_po_fills_supplier_code(
+    owner_client: AsyncClient,
+    async_db: AsyncSession,
+) -> None:
+    supplier = await _create_supplier(owner_client, "Reorder Factory")
+    with_price = await _sku_with_opening(
+        owner_client,
+        our_ref="RO-CODE-A",
+        opening_qty=1,
+        reorder_min=4,
+        preferred_supplier_id=supplier,
+    )
+    fallback = await _sku_with_opening(
+        owner_client,
+        our_ref="RO-CODE-B",
+        opening_qty=1,
+        reorder_min=4,
+        preferred_supplier_id=supplier,
+    )
+    patched_a = await owner_client.patch(
+        f"/api/v1/skus/{with_price['id']}",
+        json={"supplier_ref": "REF-A"},
+    )
+    patched_b = await owner_client.patch(
+        f"/api/v1/skus/{fallback['id']}",
+        json={"supplier_ref": "REF-B"},
+    )
+    assert patched_a.status_code == 200
+    assert patched_b.status_code == 200
+    await _price(
+        async_db,
+        sku_id=with_price["id"],
+        supplier_id=supplier,
+        supplier_sku="FACTORY-9",
+    )
+
+    resp = await owner_client.post(
+        "/api/v1/reorder/draft-po",
+        json={
+            "sku_ids": [with_price["id"], fallback["id"]],
+            "factory_unit_amounts": {
+                sku["id"]: {"supplier_id": supplier, "amount": "50"}
+                for sku in (with_price, fallback)
+            },
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    orders = resp.json()["purchase_orders"]
+    assert len(orders) == 1
+    by_sku = {line["sku_id"]: line for line in orders[0]["lines"]}
+    assert by_sku[with_price["id"]]["supplier_code"] == "FACTORY-9"
+    assert by_sku[fallback["id"]]["supplier_code"] == "REF-B"
 
 
 async def test_purchase_order_pdf_shows_factory_details_and_hides_our_cost(

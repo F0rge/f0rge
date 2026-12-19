@@ -84,6 +84,26 @@ async def test_exact_catalogue_retail_price_keeps_invoice_rounding(
     assert invoice.json()["total_inc_vat"] == invoice_total
 
 
+async def test_exact_retail_price_preview_accepts_the_existing_invoice_limit(
+    owner_client: AsyncClient,
+) -> None:
+    sku = await _create_sku(owner_client, "MAX-RETAIL")
+    sku_url = f"/api/v1/skus/{sku['id']}"
+    settings = await owner_client.patch("/api/v1/settings", json={"vat_rate": "0.75"})
+    assert settings.status_code == 200, settings.text
+
+    prices = {"retail_inc_vat": "17499999999.99"}
+    preview = await owner_client.post(
+        f"{sku_url}/price-preview",
+        json={"classification": "Retail", "quantity": 1, "price_changes": prices},
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["unit_ex_vat"] == "9999999999.99"
+    saved = await owner_client.patch(sku_url, json=prices)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["retail_inc_vat"] == prices["retail_inc_vat"]
+
+
 async def test_patch_preserves_rounding_for_legacy_sub_cent_retail_input(
     owner_client: AsyncClient,
 ) -> None:
