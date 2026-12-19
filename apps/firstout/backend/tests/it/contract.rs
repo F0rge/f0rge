@@ -3,7 +3,7 @@
 //! `FIRSTOUT_CONTRACT_REPORT=1 cargo test --test it contract -- --nocapture` prints what is
 //! missing and passes. Without it, anything missing fails.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use firstout_backend::app;
 use serde_json::{Map, Value};
@@ -175,4 +175,71 @@ fn schemas_in_both_contracts_have_the_same_fields() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Every `$ref` below `value`.
+fn references(value: &Value) -> Vec<&str> {
+    match value {
+        Value::Array(items) => items.iter().flat_map(references).collect(),
+        Value::Object(fields) => {
+            let own = fields.get("$ref").and_then(Value::as_str);
+            own.into_iter()
+                .chain(fields.values().flat_map(references))
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// A type generator stops at a reference to nothing.
+#[test]
+fn every_reference_in_the_document_resolves() {
+    let document = rust();
+    let broken: BTreeSet<&str> = references(&document)
+        .into_iter()
+        .filter(|reference| {
+            let pointer = reference.strip_prefix('#');
+            pointer.is_none_or(|pointer| document.pointer(pointer).is_none())
+        })
+        .collect();
+    assert!(broken.is_empty(), "{broken:?}");
+}
+
+/// In a request FastAPI writes a `Literal[...]` in place, and refuses a wrong value with
+/// another error type than a real enum's. So an enum here that the Python does not name is a
+/// `text_enum!` that lacks `: Literal`.
+#[test]
+fn an_enum_that_requests_name_is_a_legacy_schema() {
+    let (old, new) = (legacy(), rust());
+    let (known, schemas) = (
+        object(&old, "/components/schemas"),
+        object(&new, "/components/schemas"),
+    );
+    let known: BTreeSet<&str> = known.keys().map(|name| plain_name(name)).collect();
+    // Where each was seen first.
+    let mut sent: BTreeMap<&str, String> = BTreeMap::new();
+    let mut waiting: Vec<(&Value, String)> = Vec::new();
+    for (path, item) in object(&new, "/paths") {
+        for (method, operation) in item.as_object().unwrap() {
+            for part in ["parameters", "requestBody"] {
+                waiting.push((&operation[part], format!("{method} {path}")));
+            }
+        }
+    }
+    while let Some((value, place)) = waiting.pop() {
+        for reference in references(value) {
+            let name = reference.rsplit('/').next().unwrap();
+            if !sent.contains_key(name) {
+                sent.insert(name, place.clone());
+                if let Some(schema) = schemas.get(name) {
+                    waiting.push((schema, format!("{place} in {name}")));
+                }
+            }
+        }
+    }
+    let is_enum = |name: &str| schemas.get(name).is_some_and(|it| it.get("enum").is_some());
+    sent.retain(|name, _| is_enum(name));
+    assert!(sent.contains_key("AccountType"));
+    sent.retain(|name, _| !known.contains(name));
+    assert!(sent.is_empty(), "{sent:#?}");
 }

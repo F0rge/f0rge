@@ -122,7 +122,7 @@ impl Default for Config {
             ops_commerce_photo_tokens_enabled: false,
             ops_commerce_auto_publish_enabled: false,
             source_commit: String::new(),
-            port: 8003,
+            port: 8000,
         }
     }
 }
@@ -420,6 +420,13 @@ mod tests {
     #[test]
     fn boot_fixtures_default_off() {
         assert!(!read(&[]).unwrap().seed_boot_fixtures);
+    }
+
+    #[test]
+    fn the_port_is_the_images_unless_the_host_names_one() {
+        assert_eq!(read(&[]).unwrap().port, 8000);
+        assert_eq!(read(&[("PORT", "8003")]).unwrap().port, 8003);
+        assert!(read(&[("PORT", "http")]).is_err());
     }
 
     #[test]

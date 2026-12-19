@@ -7,7 +7,7 @@ use crate::text_enum;
 
 text_enum! {
     /// Small copies of a stored photo.
-    pub enum ImageSize { Thumb = "thumb", Card = "card" }
+    pub enum ImageSize: Literal { Thumb = "thumb", Card = "card" }
 }
 
 impl ImageSize {
