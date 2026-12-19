@@ -425,3 +425,75 @@ async fn test_schedule_edit_commits_before_a_failed_response_read() {
     assert_eq!(saved["next_date"], schedule["next_date"]);
     assert_eq!(saved["has_issued"], false);
 }
+
+#[actix_web::test]
+async fn test_bank_followup_over_loopback_http() {
+    use std::net::TcpListener;
+
+    use actix_web::HttpServer;
+    use firstout_backend::app::create;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let customer = create_customer(&owner, "Loopback schedule customer").await;
+    let schedule = telephone_schedule(&owner, &customer).await;
+    let before = issuance_counts(&app);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let state = app.state().clone();
+    let server = HttpServer::new(move || create(state.clone()))
+        .workers(1)
+        .listen(listener)
+        .unwrap()
+        .run();
+    let handle = server.handle();
+    let task = spawn(server);
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let token = app.token_for(crate::support::OWNER_EMAIL).sign();
+    let post = |path| {
+        client
+            .post(format!("{base}{path}"))
+            .header("Host", "test")
+            .bearer_auth(&token)
+    };
+
+    let bank = post("/api/v1/bank-imports")
+        .header("Content-Type", "multipart/form-data; boundary=smoke")
+        .body(concat!(
+            "--smoke\r\nContent-Disposition: form-data; name=\"file\"; filename=\"smoke.csv\"\r\n",
+            "Content-Type: text/csv\r\n\r\nDate,Description,Amount\n2026-12- 7,Loopback receipt,25.00\n",
+            "\r\n--smoke--\r\n",
+        ))
+        .send().await.unwrap();
+    let status = bank.status();
+    let detail = bank.json::<Value>().await.unwrap();
+    assert_eq!(status, 201, "{detail}");
+    assert_eq!(detail["lines"][0]["transaction_date"], "2026-12-07");
+
+    let run = format!("{}/run", path_of(&schedule));
+    let refused = post(run.as_str())
+        .header("Content-Type", "application/json")
+        .body("{")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), 422);
+    assert_eq!(
+        refused.json::<Value>().await.unwrap()["detail"][0]["type"],
+        "json_invalid"
+    );
+    assert_schedule_not_issued(&app, &owner, &schedule, &before).await;
+
+    let issued = post(run.as_str())
+        .json(&json!({"expected_next_date": schedule["next_date"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(issued.status(), 201);
+    assert_eq!(
+        issued.json::<Value>().await.unwrap()["schedule"]["next_date"],
+        "2026-02-15"
+    );
+    handle.stop(true).await;
+    task.await.unwrap().unwrap();
+}
