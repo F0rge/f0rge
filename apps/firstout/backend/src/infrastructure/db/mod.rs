@@ -18,6 +18,7 @@ pub mod cost_audit;
 pub mod credit_notes;
 pub mod customers;
 pub mod directory;
+pub mod document_intake;
 pub mod document_sequences;
 pub mod draft_documents;
 pub mod journals;

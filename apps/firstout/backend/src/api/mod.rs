@@ -32,6 +32,7 @@ pub mod clerk_webhooks;
 pub mod cost_audit;
 pub mod credit_notes;
 pub mod customers;
+pub mod document_intake;
 pub mod health;
 pub mod inventory;
 pub mod journal_import;
@@ -68,6 +69,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(cost_audit::configure)
         .configure(credit_notes::configure)
         .configure(customers::configure)
+        .configure(document_intake::configure)
         .configure(health::configure)
         .configure(inventory::configure)
         .configure(journal_import::configure)

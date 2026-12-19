@@ -13,6 +13,7 @@ pub mod cost_audit;
 pub mod credit_notes;
 pub mod customer_credit;
 pub mod customers;
+pub mod document_intake;
 pub mod draft_reprice;
 pub mod inventory;
 pub mod journal_import;

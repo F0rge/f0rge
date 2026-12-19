@@ -18,6 +18,7 @@ pub mod csv;
 pub mod csv_reader;
 pub mod customer_match;
 pub mod customers;
+pub mod document_intake;
 pub mod document_template;
 pub mod draft_documents;
 pub mod email;

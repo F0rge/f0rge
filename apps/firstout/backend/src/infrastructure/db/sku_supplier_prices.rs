@@ -101,3 +101,18 @@ pub fn delete(conn: &mut PgConnection, ids: &[Uuid]) -> QueryResult<()> {
         .execute(conn)
         .map(|_| ())
 }
+
+/// The exact supplier-price row updated by a confirmed purchase document.
+pub fn for_supplier(
+    conn: &mut PgConnection,
+    sku_id: Uuid,
+    supplier_id: Uuid,
+) -> QueryResult<Option<SupplierPrice>> {
+    let row = sku_supplier_prices::table
+        .filter(sku_supplier_prices::sku_id.eq(sku_id))
+        .filter(sku_supplier_prices::supplier_id.eq(supplier_id))
+        .select(PriceRow::as_select())
+        .first(conn)
+        .optional()?;
+    Ok(row.map(SupplierPrice::from))
+}

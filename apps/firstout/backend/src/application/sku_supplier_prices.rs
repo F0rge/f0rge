@@ -147,3 +147,41 @@ pub fn replace(
     }
     Ok(rows)
 }
+
+/// Save the supplier's observed code and quoted price from document intake. The caller has
+/// already authorised catalogue mutation. Blank codes and missing amounts keep stored values.
+pub(super) fn record_intake_price(
+    tx: &mut Tx<'_>,
+    sku_id: Uuid,
+    supplier_id: Uuid,
+    code: Option<String>,
+    amount: Option<rust_decimal::Decimal>,
+) -> Result<Uuid> {
+    let now = tx.now();
+    let before = sku_supplier_prices::for_supplier(tx, sku_id, supplier_id)?;
+    if let Some(before) = before {
+        let price = SupplierPrice {
+            supplier_sku: code.or_else(|| before.supplier_sku.clone()),
+            latest_price: amount.or(before.latest_price),
+            ..before.clone()
+        };
+        sku_supplier_prices::save(tx, &before, &price, now)?;
+        return Ok(before.id);
+    }
+    let id = Uuid::new_v4();
+    sku_supplier_prices::insert(
+        tx,
+        &SupplierPrice {
+            id,
+            sku_id,
+            supplier_id,
+            supplier_sku: code,
+            latest_price: amount,
+            fixed_price: None,
+            min_order_qty: None,
+            pack_multiple: None,
+            updated_at: now,
+        },
+    )?;
+    Ok(id)
+}
