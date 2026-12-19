@@ -6,6 +6,8 @@ use super::{
     customers::{Customer, PriceClassification},
     error::{Error, Result},
     skus::Sku,
+    text::strip,
+    text_enum::TextEnum,
     vat::ex_to_inc,
 };
 
@@ -14,7 +16,7 @@ use super::{
 /// These never override the customer's classification: `Cin7 Tier 4` stored prices including
 /// VAT as excluding. Only the name counts.
 pub fn is_cin7_generated_price_list(name: &str) -> bool {
-    let Some(kind) = name.trim().strip_prefix("Cin7 ") else {
+    let Some(kind) = strip(name).strip_prefix("Cin7 ") else {
         return false;
     };
     if let Some(tier) = kind.strip_prefix("Tier ") {
@@ -69,9 +71,7 @@ pub fn resolve_classification_price(
     match positive(sku.retail_ex_vat) {
         Some(unit_ex_vat) => Ok(ResolvedUnitPrice {
             unit_ex_vat,
-            warning: Some(format!(
-                "{classification} price is missing for {our_ref}; using Retail price"
-            )),
+            warning: Some(retail_fallback(classification, our_ref)),
             source: "retail_fallback",
         }),
         None => Err(Error::validation(format!(
@@ -85,32 +85,38 @@ pub fn positive(amount: Option<Decimal>) -> Option<Decimal> {
     amount.filter(|amount| *amount > Decimal::ZERO)
 }
 
+const LIST_PREFIX: &str = "No price in ";
+const MISSING_PRICE: &str = " price is missing for ";
+const RETAIL_SUFFIX: &str = "; using Retail price";
+
+fn retail_fallback(tier: PriceClassification, reference: &str) -> String {
+    format!("{tier}{MISSING_PRICE}{reference}{RETAIL_SUFFIX}")
+}
+
 /// For staff only: it names an internal list.
 pub fn price_list_missing_note(list_name: &str, our_ref: &str) -> String {
-    format!("No price in {list_name} for {our_ref}.")
+    format!("{LIST_PREFIX}{list_name} for {our_ref}.")
 }
 
-/// A line's price warning as a customer may see it: without `price_list_missing_note`.
-pub fn customer_price_warning(warning: &str) -> Option<String> {
-    let shown = without_list_note(warning).unwrap_or(warning).trim();
-    (!shown.is_empty()).then(|| shown.to_owned())
-}
-
-/// What follows the note, Python's `^No price in .+? for \S+\.\s*`. A list name may hold
-/// " for " itself, so the first place where a reference and a full stop follow counts.
-fn without_list_note(warning: &str) -> Option<&str> {
-    const BETWEEN: &str = " for ";
-    let rest = warning.strip_prefix("No price in ")?;
-    rest.char_indices().find_map(|(index, _)| {
-        let (name, after) = rest.split_at(index);
-        let after = after.strip_prefix(BETWEEN)?;
-        if name.is_empty() || name.contains('\n') {
-            return None;
+/// Build the only customer-facing warning from the reference already displayed
+/// on this line. Never copy a substring of the stored staff message. A missing
+/// or renamed SKU cannot establish the reference, so omit an unmatched fallback.
+pub fn customer_price_warning(warning: &str, public_reference: Option<&str>) -> Option<String> {
+    let reference = public_reference.filter(|s| !strip(s).is_empty())?;
+    let warning = strip(warning);
+    for &tier in PriceClassification::ALL {
+        if tier == PriceClassification::Retail {
+            continue;
         }
-        let word_end = after.find(char::is_whitespace).unwrap_or(after.len());
-        let stop = after[..word_end].rfind('.').filter(|stop| *stop > 0)?;
-        Some(&after[stop + 1..])
-    })
+        let public = retail_fallback(tier, reference);
+        let Some(prefix) = warning.strip_suffix(&public) else {
+            continue;
+        };
+        if prefix.is_empty() || (prefix.starts_with(LIST_PREFIX) && prefix.ends_with(". ")) {
+            return Some(public);
+        }
+    }
+    None
 }
 
 /// `vat_rate` is the rate the document stores. The column's header names the basis.
@@ -155,6 +161,83 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_verified_retail_fallback_can_follow_a_staff_note() {
+        let shown = |text: &str| customer_price_warning(text, Some("A-1"));
+        let malformed = price_list_missing_note(
+            "Rates for tier. Wholesale price is missing for Internal",
+            "A-1; using Retail price",
+        );
+        assert_eq!(shown(malformed.strip_suffix('.').unwrap()), None);
+        assert_eq!(
+            shown(
+                "No price in Private for A-1. Wholesale price is missing for Private for A-1; using Retail price"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn ambiguous_staff_text_cannot_supply_a_public_reference() {
+        let ambiguous = "No price in Rates for Internal for A-1. Wholesale price is missing for Internal for A-1; using Retail price";
+        // The same bytes can be either a damaged staff note or a valid fallback.
+        for reference in [None, Some("A-1; using Retail price"), Some("RENAMED")] {
+            assert_eq!(customer_price_warning(ambiguous, reference), None);
+        }
+        let public = "Wholesale price is missing for Internal for A-1; using Retail price";
+        assert_eq!(
+            customer_price_warning(ambiguous, Some("Internal for A-1")),
+            Some(public.to_owned())
+        );
+        assert_eq!(customer_price_warning(public, None), None);
+        assert_eq!(customer_price_warning(public, Some("OTHER")), None);
+    }
+
+    #[test]
+    fn references_with_warning_text_keep_their_whole_classification() {
+        for reference in [
+            "A price is missing for B",
+            "A. Decorator price is missing for B",
+            "A for B",
+            "B.5. Decorator price is missing for B",
+            "A. Stockist price is missing for B; using Retail price",
+        ] {
+            let note = price_list_missing_note("Rates for tier. Internal", reference);
+            let public = format!("Wholesale price is missing for {reference}; using Retail price");
+            assert_eq!(
+                customer_price_warning(&format!("{note} {public}"), Some(reference)),
+                Some(public)
+            );
+        }
+    }
+
+    #[test]
+    fn staff_list_names_cannot_supply_customer_text() {
+        let shown = |text: &str| customer_price_warning(text, Some("A-1"));
+        let list = "Rates for tier. Internal";
+        assert_eq!(shown(&price_list_missing_note(list, "A-1")), None);
+        assert_eq!(shown("No price in Private list"), None);
+        assert_eq!(shown("No price in Private list for A-1. Staff only"), None);
+        assert_eq!(
+            shown(
+                "No price in Private list for A-1. Secret price is missing for A-1; using Retail price"
+            ),
+            None
+        );
+        for separator in [' ', '\n', '\u{1c}', '\u{1d}', '\u{1e}', '\u{1f}'] {
+            let reference = format!("A{separator}1");
+            let shown = |text: &str| customer_price_warning(text, Some(&reference));
+            let note = price_list_missing_note(list, &reference);
+            assert_eq!(shown(&note), None);
+            assert_eq!(shown(&format!("  {note}  ")), None);
+            for tier in ["Stockist", "Wholesale", "Decorator"] {
+                let fallback =
+                    format!("{tier} price is missing for {reference}; using Retail price");
+                assert_eq!(shown(&format!("{note} {fallback}")), Some(fallback));
+            }
+        }
+    }
+
+    #[test]
     fn test_cin7_generated_list_names_do_not_count_as_overrides() {
         for name in [
             "Cin7 Stockist",
@@ -177,7 +260,7 @@ mod tests {
     /// Expected values from Python's `customer_price_warning`.
     #[test]
     fn customers_never_see_the_name_of_a_price_list() {
-        let shown = customer_price_warning;
+        let shown = |text: &str| customer_price_warning(text, Some("A-1"));
         let fallback = "Wholesale price is missing for A-1; using Retail price";
         let note = price_list_missing_note("Gold for friends", "A-1.5");
         assert_eq!(shown(&format!("{note} {fallback}")), Some(fallback.into()));

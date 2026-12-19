@@ -537,12 +537,11 @@ pub fn document_data(tx: &mut Tx<'_>, id: Uuid) -> Result<DocumentData> {
                 Some(line.discount_percent),
                 quote.vat_rate,
             );
+            let sku = skus.get(&line.sku_id);
             let mut description = line.description;
-            if let Some(warning) = line
-                .price_warning
-                .as_deref()
-                .and_then(customer_price_warning)
-            {
+            if let Some(warning) = line.price_warning.as_deref().and_then(|warning| {
+                customer_price_warning(warning, sku.map(|sku| sku.our_ref.as_str()))
+            }) {
                 description.push_str(&format!(" — {warning}"));
             }
             DocumentLine {
@@ -553,7 +552,7 @@ pub fn document_data(tx: &mut Tx<'_>, id: Uuid) -> Result<DocumentData> {
                 vat: two_decimals(amounts.vat),
                 inc_vat: two_decimals(amounts.inc_vat),
                 discount: format_pdf_discount(Some(line.discount_percent)),
-                sku_ref: skus.get(&line.sku_id).map(|sku| sku.our_ref.clone()),
+                sku_ref: sku.map(|sku| sku.our_ref.clone()),
             }
         })
         .collect();

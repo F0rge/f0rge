@@ -208,10 +208,9 @@ impl SalesOrderResponse {
     /// Staff-only explanations and cost warnings stay inside the staff application.
     pub fn for_customer(mut self) -> Self {
         for line in &mut self.lines {
-            line.price_warning = line
-                .price_warning
-                .as_deref()
-                .and_then(super::pricing::customer_price_warning);
+            line.price_warning = line.price_warning.as_deref().and_then(|warning| {
+                super::pricing::customer_price_warning(warning, Some(&line.our_ref))
+            });
             line.suspect_price_warning = None;
         }
         self
