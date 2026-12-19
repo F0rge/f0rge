@@ -10,6 +10,7 @@ pub mod placeholder;
 pub mod purchase_order;
 #[cfg(test)]
 mod recording;
+pub mod vat201;
 
 pub use canvas::{A4, Canvas, Colour, Font, Image, MM, split_lines, string_width};
 

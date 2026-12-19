@@ -26,6 +26,7 @@ pub mod auth;
 pub mod bills;
 pub mod books_events;
 pub mod books_periods;
+pub mod books_reports;
 pub mod catalogue_lists;
 pub mod category_accounts;
 pub mod clerk_webhooks;
@@ -54,6 +55,7 @@ pub mod suppliers;
 pub mod tax_invoices;
 pub mod tenant_signup;
 pub mod users;
+pub mod vat201;
 
 /// Every route. A path with a fixed segment must be registered before one with a parameter
 /// in the same place, as in FastAPI.
@@ -64,6 +66,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(bills::configure)
         .configure(books_events::configure)
         .configure(books_periods::configure)
+        .configure(books_reports::configure)
         .configure(catalogue_lists::configure)
         .configure(category_accounts::configure)
         .configure(clerk_webhooks::configure)
@@ -91,7 +94,8 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(suppliers::configure)
         .configure(tax_invoices::configure)
         .configure(tenant_signup::configure)
-        .configure(users::configure);
+        .configure(users::configure)
+        .configure(vat201::configure);
 }
 
 /// The document without its routes; `app::create` adds those as it registers them.

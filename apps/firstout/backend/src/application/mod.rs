@@ -6,6 +6,7 @@ pub mod auth;
 pub mod bills;
 pub mod books_events;
 pub mod books_periods;
+pub mod books_reports;
 pub mod catalogue_lists;
 pub mod category_accounts;
 pub mod clerk_webhooks;
@@ -62,6 +63,7 @@ pub mod tax_invoices;
 pub mod team_settings;
 pub mod tenant_signup;
 pub mod users;
+pub mod vat201;
 
 /// The request transaction every use case takes. `api` knows it by this name only.
 pub use crate::infrastructure::db::{Isolation, Tx};

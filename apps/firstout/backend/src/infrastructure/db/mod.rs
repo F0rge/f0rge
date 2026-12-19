@@ -13,6 +13,7 @@ pub mod accounts;
 pub mod bills;
 pub mod books_events;
 pub mod books_periods;
+pub mod books_reports;
 pub mod catalogue_lists;
 pub mod cost_audit;
 pub mod credit_notes;
@@ -48,5 +49,6 @@ pub mod suppliers;
 pub mod tax_invoices;
 pub mod team_settings;
 pub mod tenant_signup;
+pub mod vat201;
 
 pub use tx::{Db, IntegrityViolation, Isolation, OnIntegrity, StatementLog, Tx};
