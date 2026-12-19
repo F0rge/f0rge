@@ -55,6 +55,7 @@ pub mod startup;
 pub mod stock_adjustments;
 pub mod stock_availability;
 pub mod stock_movements;
+pub mod stock_returns;
 pub mod stocktakes;
 pub mod stored_files;
 pub mod storefront_fulfillment;

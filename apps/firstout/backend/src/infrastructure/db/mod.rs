@@ -45,6 +45,7 @@ pub mod sku_supplier_prices;
 pub mod skus;
 pub mod stock_adjustments;
 pub mod stock_reservations;
+pub mod stock_returns;
 pub mod stocktakes;
 pub mod storefront_fulfillment;
 pub mod suppliers;
