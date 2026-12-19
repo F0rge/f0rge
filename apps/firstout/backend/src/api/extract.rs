@@ -325,7 +325,29 @@ pub struct Uploads(Vec<(String, FormPart)>);
 #[derive(Debug)]
 enum FormPart {
     Text(String),
-    File(Upload),
+    File {
+        upload: Upload,
+        headers: Map<String, Value>,
+    },
+}
+
+/// FastAPI includes the UploadFile's metadata when a file reaches a scalar validator.
+/// The spool fields are an error representation only. The contents never enter it.
+fn upload_error_input(upload: &Upload, headers: &Map<String, Value>) -> Value {
+    let size = upload.data.len();
+    let rolled = size > MAX_FORM_TEXT;
+    let mut file = json!({});
+    if size != 0 {
+        file = json!({"_file": {}, "_max_size": MAX_FORM_TEXT, "_rolled": rolled});
+        if !rolled {
+            file["_TemporaryFileArgs"] = json!({
+                "mode": "w+b", "buffering": -1, "suffix": null, "prefix": null,
+                "encoding": null, "newline": null, "dir": null, "errors": null
+            });
+        }
+    }
+    json!({"filename": upload.filename, "file": file, "size": size,
+           "headers": headers, "_max_mem_size": MAX_FORM_TEXT})
 }
 
 impl Uploads {
@@ -335,7 +357,7 @@ impl Uploads {
         let (_, part) = self.0.remove(index);
         self.0.retain(|(field, _)| field != name);
         match part {
-            FormPart::File(upload) => Some(upload),
+            FormPart::File { upload, .. } => Some(upload),
             FormPart::Text(_) => None,
         }
     }
@@ -346,7 +368,7 @@ impl Uploads {
         let mut rest = Vec::new();
         for (field, part) in std::mem::take(&mut self.0) {
             match part {
-                FormPart::File(upload) if field == name => files.push(upload),
+                FormPart::File { upload, .. } if field == name => files.push(upload),
                 part if field != name => rest.push((field, part)),
                 _ => {}
             }
@@ -384,6 +406,10 @@ pub trait FormFields: FromPairs {
     const REQUIRED_FILES: &'static [&'static str] = &[];
     const OPTIONAL_FILES: &'static [&'static str] = &[];
     const REQUIRED_FILE_LISTS: &'static [&'static str] = &[];
+    /// Use when FastAPI declares the file parameters before the metadata.
+    const FILE_ISSUES_FIRST: bool = false;
+    /// Signature order when file and scalar issues interleave.
+    const ISSUE_ORDER: &'static [&'static str] = &[];
 }
 
 /// A multipart or URL-encoded form. Reads into `(T, Uploads)`.
@@ -525,11 +551,26 @@ async fn read_multipart(
         }
         let name = field.name().unwrap_or_default().to_owned();
         let part = match filename {
-            Some(filename) => FormPart::File(Upload {
-                filename,
-                content_type: field.content_type().map(ToString::to_string),
-                data,
-            }),
+            Some(filename) => FormPart::File {
+                upload: Upload {
+                    filename,
+                    content_type: field.content_type().map(ToString::to_string),
+                    data,
+                },
+                headers: field
+                    .headers()
+                    .iter()
+                    .map(|(name, value)| {
+                        // Starlette's Headers decodes HTTP header bytes as Latin-1.
+                        let text: String = value
+                            .as_bytes()
+                            .iter()
+                            .map(|&byte| char::from(byte))
+                            .collect();
+                        (name.as_str().to_owned(), Value::String(text))
+                    })
+                    .collect(),
+            },
             None => FormPart::Text(String::from_utf8_lossy(&data).into_owned()),
         };
         parts.push((name, part));
@@ -540,7 +581,9 @@ async fn read_multipart(
 impl<T: FormFields + Send + 'static> Input for Form<T> {
     type Out = (T, Uploads);
 
-    fn read(self, reader: &mut Reader) -> Option<Self::Out> {
+    fn read(self, parent: &mut Reader) -> Option<Self::Out> {
+        let mut issues = Reader::default();
+        let reader = &mut issues;
         let declared_file = |name: &str| {
             [T::REQUIRED_FILES, T::OPTIONAL_FILES, T::REQUIRED_FILE_LISTS]
                 .iter()
@@ -552,14 +595,21 @@ impl<T: FormFields + Send + 'static> Input for Form<T> {
             }
             let value = match part {
                 FormPart::Text(value) => json!(value),
-                FormPart::File(file) if T::MANY_FIELDS.iter().any(|(field, _)| field.trim_start_matches("r#") == name) => {
-                    json!({"filename": file.filename, "content_type": file.content_type, "size": file.data.len()})
+                FormPart::File { upload, headers } if T::ISSUE_ORDER.contains(&name.as_str()) => {
+                    upload_error_input(upload, headers)
                 }
-                FormPart::File(_) => return None,
+                FormPart::File { upload, .. } if T::MANY_FIELDS.iter().any(|(field, _)| field.trim_start_matches("r#") == name) => {
+                    json!({"filename": upload.filename, "content_type": upload.content_type, "size": upload.data.len()})
+                }
+                FormPart::File { .. } => return None,
             };
             Some((name.clone(), value))
         });
-        let fields = T::from_values("body", values, true, reader);
+        let mut metadata = Reader::default();
+        let fields = T::from_values("body", values, true, &mut metadata);
+        if !T::FILE_ISSUES_FIRST {
+            reader.absorb(std::mem::take(&mut metadata), |_| {});
+        }
         let mut complete = true;
         for (names, required) in [(T::REQUIRED_FILES, true), (T::OPTIONAL_FILES, false)] {
             for name in names {
@@ -571,7 +621,7 @@ impl<T: FormFields + Send + 'static> Input for Form<T> {
                     .find(|(field, _)| field == name)
                     .map(|(_, part)| part);
                 match part {
-                    Some(FormPart::File(_)) => {}
+                    Some(FormPart::File { .. }) => {}
                     Some(FormPart::Text(text)) if !text.is_empty() => {
                         file_fault(reader, name, None, Some(text));
                         complete = false;
@@ -603,6 +653,9 @@ impl<T: FormFields + Send + 'static> Input for Form<T> {
                 }
             }
         }
+        reader.absorb(metadata, |_| {});
+        reader.order_form_issues(T::ISSUE_ORDER);
+        parent.absorb(issues, |_| {});
         complete.then_some((fields?, self.uploads))
     }
 }

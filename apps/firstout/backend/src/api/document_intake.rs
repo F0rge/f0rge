@@ -198,6 +198,7 @@ input! {
 
 impl FormFields for ConfirmForm {
     const REQUIRED_FILES: &'static [&'static str] = &["file"];
+    const ISSUE_ORDER: &'static [&'static str] = &["file", "payload"];
 }
 
 #[derive(ToSchema)]

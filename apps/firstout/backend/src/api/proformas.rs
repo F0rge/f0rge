@@ -11,7 +11,7 @@ use super::{
     party_archive::PartyArchiveUpdate,
     reply::{Reply, created, ok},
     session::Staff,
-    stored_files::stored_document,
+    stored_files::{BinaryDownload, stored_document},
 };
 use crate::{
     application::proformas,
@@ -57,6 +57,13 @@ input! {
 
 impl FormFields for ProformaForm {
     const REQUIRED_FILES: &'static [&'static str] = &["file"];
+    const ISSUE_ORDER: &'static [&'static str] = &[
+        "supplier_id",
+        "invoice_number",
+        "invoice_date",
+        "currency",
+        "file",
+    ];
 }
 
 #[derive(ToSchema)]
@@ -141,7 +148,11 @@ async fn get_proforma(staff: Staff, proforma_id: Path<Uuid>) -> Reply {
         .await?)
 }
 
-#[utoipa::path(tag = "proformas", responses((status = 200, body = Vec<u8>, content_type = "application/octet-stream")))]
+#[utoipa::path(tag = "proformas", responses((status = 200, content(
+    (inline(BinaryDownload) = "application/pdf"),
+    (inline(BinaryDownload) = "image/jpeg"),
+    (inline(BinaryDownload) = "image/png"),
+), headers(("Content-Disposition" = String)))))]
 #[get("/api/v1/proformas/{proforma_id}/file")]
 async fn get_proforma_file(staff: Staff, req: HttpRequest, proforma_id: Path<Uuid>) -> Reply {
     let (tenant, proforma) = staff

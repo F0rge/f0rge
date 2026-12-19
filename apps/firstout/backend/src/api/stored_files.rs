@@ -7,6 +7,13 @@ use actix_web::{
 };
 use serde_json::json;
 use tokio::sync::{Semaphore, SemaphorePermit};
+use utoipa::{
+    PartialSchema, ToSchema,
+    openapi::{
+        RefOr, Schema,
+        schema::{KnownFormat, Object, SchemaFormat, Type},
+    },
+};
 use uuid::Uuid;
 
 use super::{
@@ -25,6 +32,20 @@ use crate::{
 static READS: Semaphore = Semaphore::const_new(12);
 /// A page of new photos holds at most 4 originals in memory.
 static NEW_COPIES: Semaphore = Semaphore::const_new(4);
+
+/// Bytes streamed as a file in the OpenAPI response.
+pub(super) struct BinaryDownload;
+
+impl PartialSchema for BinaryDownload {
+    fn schema() -> RefOr<Schema> {
+        Object::builder()
+            .schema_type(Type::String)
+            .format(Some(SchemaFormat::KnownFormat(KnownFormat::Binary)))
+            .into()
+    }
+}
+
+impl ToSchema for BinaryDownload {}
 
 pub struct StoredImage {
     /// From `tx.team_id()`: the business that owns the key.

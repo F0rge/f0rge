@@ -8,10 +8,11 @@ use uuid::Uuid;
 
 use super::{
     extract::{Form, FormFields, Json, PageQuery, Path, Query, Uploads},
-    input::{Patch, ge, gt, max_length, min_length},
+    input::{Patch, decimal_schema, ge, gt, max_length, min_length},
     reply::{Reply, created, ok},
     session::Staff,
     skus::TidyText,
+    stored_files::BinaryDownload,
 };
 use crate::{
     application::purchase_orders,
@@ -197,6 +198,21 @@ input! {
 impl FormFields for LandingForm {
     const REQUIRED_FILES: &'static [&'static str] =
         &["factory_file", "freight_file", "clearance_file"];
+    const ISSUE_ORDER: &'static [&'static str] = &[
+        "fx_to_zar",
+        "factory_invoice_number",
+        "factory_amount",
+        "factory_currency",
+        "factory_file",
+        "freight_invoice_number",
+        "freight_amount",
+        "freight_currency",
+        "freight_file",
+        "clearance_invoice_number",
+        "clearance_amount",
+        "clearance_currency",
+        "clearance_file",
+    ];
 }
 
 impl LandingForm {
@@ -241,18 +257,22 @@ impl LandingForm {
 #[allow(dead_code)] // Read by the OpenAPI document.
 #[schema(as = Body_land_purchase_order_api_v1_purchase_orders__po_id__land_post)]
 struct LandingUploadBody {
+    #[schema(schema_with = decimal_schema)]
     fx_to_zar: Decimal,
     factory_invoice_number: String,
+    #[schema(schema_with = decimal_schema)]
     factory_amount: Decimal,
     factory_currency: Option<String>,
     #[schema(value_type = String, format = Binary)]
     factory_file: Vec<u8>,
     freight_invoice_number: String,
+    #[schema(schema_with = decimal_schema)]
     freight_amount: Decimal,
     freight_currency: String,
     #[schema(value_type = String, format = Binary)]
     freight_file: Vec<u8>,
     clearance_invoice_number: String,
+    #[schema(schema_with = decimal_schema)]
     clearance_amount: Decimal,
     clearance_currency: String,
     #[schema(value_type = String, format = Binary)]
@@ -333,7 +353,8 @@ async fn get_purchase_order(staff: Staff, po_id: Path<Uuid>) -> Reply {
         .await?)
 }
 
-#[utoipa::path(tag = "purchase-orders", responses((status = 200, body = Vec<u8>, content_type = "application/pdf")))]
+#[utoipa::path(tag = "purchase-orders", responses((status = 200, body = inline(BinaryDownload),
+    content_type = "application/pdf", headers(("Content-Disposition" = String)))))]
 #[get("/api/v1/purchase-orders/{po_id}/pdf")]
 async fn get_purchase_order_pdf(staff: Staff, po_id: Path<Uuid>) -> Reply {
     let (filename, bytes) = staff
@@ -348,7 +369,8 @@ async fn get_purchase_order_pdf(staff: Staff, po_id: Path<Uuid>) -> Reply {
         .body(bytes))
 }
 
-#[utoipa::path(tag = "purchase-orders", responses((status = 200, body = Vec<u8>, content_type = "application/pdf")))]
+#[utoipa::path(tag = "purchase-orders", responses((status = 200, body = inline(BinaryDownload),
+    content_type = "application/pdf")))]
 #[get("/api/v1/purchase-orders/{po_id}/packing-sheet")]
 async fn get_packing_sheet(staff: Staff, po_id: Path<Uuid>) -> Reply {
     let bytes = staff
