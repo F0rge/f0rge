@@ -153,3 +153,325 @@ async fn test_increase_from_zero_without_cost_errors() {
     assert_eq!(commit.status(), 400);
     assert!(commit.detail().to_lowercase().contains("unit cost"));
 }
+
+#[actix_web::test]
+async fn catalogue_csv_rejects_the_final_wrong_part_before_writes() {
+    let app = app_with_dining().await;
+    let owner = app.owner().await;
+    let csv = inventory("ORDERED-PARTS");
+    let soh = "SKU,Location,Qty,Unit Cost\nORDERED-PARTS,Kramerville,2,100.00\n";
+    let request = |step: &str, parts: Vec<(&str, Option<&str>, &str)>| {
+        let mut body = String::new();
+        for (name, filename, data) in parts {
+            body.push_str(&format!(
+                "--ordered\r\nContent-Disposition: form-data; name=\"{name}\""
+            ));
+            if let Some(filename) = filename {
+                body.push_str(&format!(
+                    "; filename=\"{filename}\"\r\nContent-Type: text/plain"
+                ));
+            }
+            body.push_str(&format!("\r\n\r\n{data}\r\n"));
+        }
+        body.push_str("--ordered--\r\n");
+        owner
+            .request(Method::POST, &format!("/api/v1/imports/{step}"))
+            .bytes("multipart/form-data; boundary=ordered", body.into_bytes())
+    };
+    let inventory = ("inventory", Some("inventory.csv"), csv.as_str());
+    for step in ["preview", "commit"] {
+        let combined = request(step, vec![("inventory_map", Some("map.json"), "{}")])
+            .send()
+            .await
+            .expect(422);
+        assert_eq!(
+            combined["detail"][0]["loc"],
+            serde_json::json!(["body", "inventory"])
+        );
+        assert_eq!(
+            combined["detail"][1]["loc"],
+            serde_json::json!(["body", "inventory_map"])
+        );
+        for name in ["inventory_map", "soh_map"] {
+            let refused = request(
+                step,
+                vec![
+                    inventory,
+                    (name, None, "{}"),
+                    (name, Some("map.json"), "{}"),
+                ],
+            )
+            .send()
+            .await
+            .expect(422);
+            assert_eq!(
+                refused["detail"][0]["loc"],
+                serde_json::json!(["body", name])
+            );
+            assert_eq!(refused["detail"][0]["type"], "string_type");
+            assert_eq!(
+                refused["detail"][0]["msg"],
+                "Input should be a valid string"
+            );
+        }
+        let refused = request(
+            step,
+            vec![
+                inventory,
+                ("soh", Some("soh.csv"), soh),
+                ("soh", None, "invalid"),
+            ],
+        )
+        .send()
+        .await
+        .expect(422);
+        assert_eq!(
+            refused["detail"][0]["loc"],
+            serde_json::json!(["body", "soh"])
+        );
+        assert_eq!(
+            refused["detail"][0]["msg"],
+            "Value error, Expected UploadFile, received: <class 'str'>"
+        );
+    }
+    assert_eq!(
+        owner
+            .get("/api/v1/search?q=ORDERED-PARTS")
+            .await
+            .expect(200)["skus"],
+        serde_json::json!([])
+    );
+    let preview = request(
+        "preview",
+        vec![
+            inventory,
+            ("soh", Some("soh.csv"), soh),
+            ("soh", None, ""),
+            ("inventory_map", Some("map.json"), "invalid"),
+            ("inventory_map", None, ""),
+        ],
+    )
+    .send()
+    .await
+    .expect(200);
+    assert_eq!(preview["ok"], true);
+    assert_eq!(preview["soh"], Value::Null);
+    let commit = request(
+        "commit",
+        vec![inventory, ("soh", Some("soh.csv"), soh), ("soh", None, "")],
+    )
+    .send()
+    .await
+    .expect(200);
+    assert_eq!(commit["created_skus"], 1);
+    assert_eq!(commit["soh_rows"], 0);
+    let listed = owner
+        .get("/api/v1/search?q=ORDERED-PARTS")
+        .await
+        .expect(200);
+    assert_eq!(listed["skus"][0]["available"], 0.0);
+    let applied = request(
+        "commit",
+        vec![
+            inventory,
+            ("soh", None, "invalid"),
+            ("soh", Some("soh.csv"), soh),
+        ],
+    )
+    .send()
+    .await
+    .expect(200);
+    assert_eq!(applied["soh_rows"], 1);
+    let listed = owner
+        .get("/api/v1/search?q=ORDERED-PARTS")
+        .await
+        .expect(200);
+    assert_eq!(listed["skus"][0]["available"], 2.0);
+}
+
+#[actix_web::test]
+async fn underscores_cannot_hide_spaces_in_stock_quantities() {
+    let app = app_with_dining().await;
+    let owner = app.owner().await;
+    let csv = inventory("STOCK-DECIMAL");
+    let soh =
+        |qty: &str| format!("SKU,Location,Qty,Unit Cost\nSTOCK-DECIMAL,Kramerville,{qty},100.00\n");
+    let message = "Quantity must be finite with at most 4 decimal places and 10 integer digits";
+    for token in ["_ 1", "1 _"] {
+        let stock = soh(token);
+        let preview = import(&owner, "preview", &csv, Some(&stock))
+            .await
+            .expect(200);
+        assert_eq!(preview["ok"], false, "{preview}");
+        assert_eq!(preview["errors"][0]["file"], "soh");
+        assert_eq!(preview["errors"][0]["row"], 2);
+        assert_eq!(preview["errors"][0]["message"], message);
+        let refused = import(&owner, "commit", &csv, Some(&stock))
+            .await
+            .expect(400);
+        assert_eq!(refused["detail"], message);
+        let listed = owner.get("/api/v1/skus?q=STOCK-DECIMAL").await.expect(200);
+        assert_eq!(listed, serde_json::json!([]));
+    }
+    let done = import(&owner, "commit", &csv, Some(&soh("١_٢.٥٠")))
+        .await
+        .expect(200);
+    assert_eq!(done["created_skus"], 1);
+    assert_eq!(done["soh_rows"], 1);
+}
+
+#[actix_web::test]
+async fn catalogue_csv_accepts_python_decimal_and_carton_digits() {
+    let app = app_with_dining().await;
+    let owner = app.owner().await;
+    let csv = "SKU,Name,Category,Retail Price,Carton Count\nPYTHON-DIGITS,Unicode table,Dining,١_١٥.٠٠,1٢\n";
+    import(&owner, "commit", csv, None).await.expect(200);
+    let rows = owner.get("/api/v1/skus?q=PYTHON-DIGITS").await.expect(200);
+    let item = row(&rows, "our_ref", "PYTHON-DIGITS");
+    assert_eq!(item["carton_count"], 12);
+    assert_eq!(item["retail_inc_vat"], "115.00");
+}
+
+// Compare the accepted JSON shapes. The exporters express nullable scalars either as a
+// type array or a union with null. Numeric formats and descriptions are annotations.
+fn import_schema(document: &Value, schema: &Value) -> Value {
+    use serde_json::json;
+
+    if let Some(reference) = schema["$ref"].as_str() {
+        return import_schema(
+            document,
+            document
+                .pointer(reference.strip_prefix('#').unwrap())
+                .unwrap(),
+        );
+    }
+    let Some(fields) = schema.as_object() else {
+        return schema.clone();
+    };
+    let mut fields = fields.clone();
+    for key in ["title", "description"] {
+        fields.remove(key);
+    }
+    if fields.get("propertyNames") == Some(&json!({"type":"string"})) {
+        fields.remove("propertyNames");
+    }
+    if fields
+        .get("format")
+        .and_then(Value::as_str)
+        .is_some_and(|format| matches!(format, "int32" | "int64" | "float" | "double"))
+    {
+        fields.remove("format");
+    }
+    if let Some(Value::Array(types)) = fields.get("type") {
+        let options: Vec<_> = types
+            .iter()
+            .map(|kind| {
+                if kind == "null" {
+                    json!({"type":"null"})
+                } else {
+                    let mut branch = fields.clone();
+                    branch.insert("type".to_owned(), kind.clone());
+                    import_schema(document, &Value::Object(branch))
+                }
+            })
+            .collect();
+        return json!({"anyOf":options});
+    }
+    if let Some(variants) = fields.remove("oneOf") {
+        assert!(
+            variants
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|schema| schema["type"] == "null")
+        );
+        fields.insert("anyOf".into(), variants);
+    }
+    for key in ["properties", "additionalProperties", "items"] {
+        let Some(value) = fields.get_mut(key) else {
+            continue;
+        };
+        if key == "properties" {
+            for item in value.as_object_mut().unwrap().values_mut() {
+                *item = import_schema(document, item);
+            }
+        } else {
+            *value = import_schema(document, value);
+        }
+    }
+    if let Some(items) = fields.get_mut("anyOf").and_then(Value::as_array_mut) {
+        for item in items {
+            *item = import_schema(document, item);
+        }
+    }
+    if let Some(required) = fields.get_mut("required").and_then(Value::as_array_mut) {
+        required.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
+    }
+    // Both exporters describe zero with either an integer or a floating-point JSON number.
+    for key in ["default", "minimum"] {
+        if fields.get(key).and_then(Value::as_f64) == Some(0.0) {
+            fields.insert(key.into(), json!(0));
+        }
+    }
+    Value::Object(fields)
+}
+
+#[test]
+fn imports_contract_keeps_validation_responses_and_query_constraints() {
+    let old: Value = serde_json::from_str(include_str!("../../openapi.json")).unwrap();
+    let new = serde_json::to_value(firstout_backend::app::openapi()).unwrap();
+    for (method, path) in [
+        ("get", "/api/v1/audit/events"),
+        ("get", "/api/v1/customers/{customer_id}/addresses"),
+        ("get", "/api/v1/customers/{customer_id}/contacts"),
+        ("get", "/api/v1/history/purchases"),
+        ("get", "/api/v1/history/sales"),
+        ("post", "/api/v1/imports/commit"),
+        ("post", "/api/v1/imports/preview"),
+        ("get", "/api/v1/search"),
+        ("post", "/api/v1/skus/curated-catalogue"),
+        ("get", "/api/v1/stock/by-bin"),
+        ("get", "/api/v1/supplier-prices"),
+        ("get", "/api/v1/suppliers/{supplier_id}/addresses"),
+        ("get", "/api/v1/suppliers/{supplier_id}/contacts"),
+    ] {
+        let (old_document, new_document) = (&old, &new);
+        let (old, new) = (&old["paths"][path][method], &new["paths"][path][method]);
+        assert_eq!(old["operationId"], new["operationId"], "{method} {path}");
+        assert_eq!(
+            old["responses"]["422"], new["responses"]["422"],
+            "{method} {path}"
+        );
+        assert_eq!(old["requestBody"], new["requestBody"], "{method} {path}");
+        let schema = |document: &Value, operation: &Value, status: &str| {
+            import_schema(
+                document,
+                &operation["responses"][status]["content"]["application/json"]["schema"],
+            )
+        };
+        assert_eq!(
+            schema(old_document, old, "200"),
+            schema(new_document, new, "200"),
+            "{method} {path} success schema"
+        );
+        let parameters = |operation: &Value| operation["parameters"].as_array().map_or(0, Vec::len);
+        assert_eq!(parameters(old), parameters(new), "{method} {path}");
+        for parameter in old["parameters"].as_array().into_iter().flatten() {
+            let actual = new["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|candidate| {
+                    candidate["name"] == parameter["name"] && candidate["in"] == parameter["in"]
+                })
+                .unwrap();
+            assert_eq!(parameter["required"], actual["required"], "{path}");
+            assert_eq!(
+                import_schema(old_document, &parameter["schema"]),
+                import_schema(new_document, &actual["schema"]),
+                "{method} {path} parameter {}",
+                parameter["name"]
+            );
+        }
+    }
+}

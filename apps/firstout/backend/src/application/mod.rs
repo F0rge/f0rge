@@ -2,15 +2,18 @@
 
 // One line per module, sorted.
 pub mod accounts;
+pub mod audit;
 pub mod auth;
 pub mod bills;
 pub mod books_events;
 pub mod books_periods;
+pub mod catalogue_imports;
 pub mod catalogue_lists;
 pub mod category_accounts;
 pub mod clerk_webhooks;
 pub mod cost_audit;
 pub mod credit_notes;
+pub mod curated_catalogue;
 pub mod customer_credit;
 pub mod customers;
 pub mod document_intake;
@@ -34,11 +37,13 @@ pub mod pricing;
 pub mod proformas;
 pub mod purchase_orders;
 pub mod record_tokens;
+pub mod records;
 pub mod release;
 pub mod reorder;
 pub mod roles;
 pub mod sale_line_pricing;
 pub mod sales_staff;
+pub mod search;
 pub mod settings;
 pub mod sku_archive;
 pub mod sku_bom;

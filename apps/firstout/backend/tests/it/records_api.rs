@@ -186,3 +186,30 @@ async fn test_stock_by_bin() {
     assert_eq!(items[0]["on_hand"], 2.4);
     assert!(!text(&items[0]["bin_code"]).is_empty());
 }
+
+#[actix_web::test]
+async fn search_keeps_purchase_order_and_archived_invoice_hits() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let (_, supplier) = load(&app);
+    let purchase = insert(
+        &app,
+        "purchase_orders",
+        json!({"po_number":"PO-SEARCH-9001", "supplier_id":supplier, "status":"open"}),
+    );
+    let answer = owner.get("/api/v1/search?q=%209001%20").await.expect(200);
+    assert_eq!(answer["q"], "9001");
+    assert_eq!(answer["skus"], json!([]));
+    let orders = list(&answer["purchase_orders"]);
+    assert_eq!(orders.len(), 1);
+    assert_eq!(
+        orders[0],
+        json!({
+            "id": purchase, "po_number":"PO-SEARCH-9001", "status":"open", "supplier_name":"Fixture Mill"
+        })
+    );
+    let invoices = list(&answer["invoices"]);
+    assert_eq!(invoices.len(), 1);
+    assert_eq!(invoices[0]["invoice_number"], "INV-9001");
+    assert_eq!(invoices[0]["customer_name"], "Fixture Buyer");
+}
