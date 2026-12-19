@@ -60,11 +60,15 @@ text_columns! {
     crate::domain::books_events::BooksEventAction,
     crate::domain::books_periods::BooksPeriodEventAction,
     crate::domain::books_periods::BooksPeriodStatus,
+    crate::domain::catalogue_lists::MaterialFamily,
+    crate::domain::cost_audit::UnitCostAuditSource,
     crate::domain::journals::JournalDocumentType,
     crate::domain::journals::JournalStatus,
     crate::domain::locations::LocationType,
     crate::domain::numbering::DocumentType,
     crate::domain::settlement::SettlementStatus,
+    crate::domain::stock_reservations::HolderKind,
+    crate::domain::stocktakes::StocktakeStatus,
 }
 
 column_type!(Timestamp, diesel::sql_types::Timestamp);
