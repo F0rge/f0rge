@@ -3,12 +3,13 @@
 use actix_web::{delete, get, patch, post};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
+use utoipa::openapi::{OpenApi, RefOr};
 use utoipa_actix_web::service_config::ServiceConfig;
 use uuid::Uuid;
 
 use super::{
     extract::{Json, OptionalJson, Path},
-    input::{Patch, digits, ge, gt, le, max_length, min_length, strip},
+    input::{FromInput, Patch, digits, ge, gt, le, max_length, min_length, strip},
     reply::{Reply, created, no_content, ok},
     session::Staff,
 };
@@ -97,6 +98,23 @@ input! {
     #[derive(Debug)]
     pub struct RepeatingInvoiceRun {
         pub expected_next_date: NaiveDate;
+    }
+}
+
+/// Use the same nullable JSON Schema as the input decoder and FastAPI.
+pub(super) fn document_run_body(document: &mut OpenApi) {
+    if let Some(RefOr::T(content)) = document
+        .paths
+        .paths
+        .get_mut("/api/v1/repeating-invoices/{schedule_id}/run")
+        .and_then(|path| path.post.as_mut())
+        .and_then(|run| run.request_body.as_mut())
+        .and_then(|body| match body {
+            RefOr::T(body) => body.content.get_mut("application/json"),
+            RefOr::Ref(_) => None,
+        })
+    {
+        content.schema = Some(<Option<RepeatingInvoiceRun>>::schema_ref());
     }
 }
 

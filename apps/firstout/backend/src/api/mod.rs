@@ -109,6 +109,7 @@ pub fn openapi_base() -> OpenApi {
 /// model is required, because the server always sends it; request models keep their optional
 /// fields. And an operation ID is the function name, the path and the method.
 pub fn finish_document(mut document: OpenApi) -> OpenApi {
+    repeating_invoices::document_run_body(&mut document);
     let validation_response: RefOr<_> = ResponseBuilder::new()
         .description("Validation Error")
         .content(
