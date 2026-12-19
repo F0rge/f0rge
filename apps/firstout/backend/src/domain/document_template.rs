@@ -15,7 +15,7 @@ pub const MAX_TERMS: usize = 2000;
 /// A `text_enum!` that can be read back from the saved template.
 macro_rules! choice {
     ($(pub enum $name:ident { $($variant:ident = $text:literal),+ $(,)? })+) => {$(
-        crate::text_enum! { pub enum $name { $($variant = $text),+ } }
+        crate::text_enum! { pub enum $name: Literal { $($variant = $text),+ } }
 
         impl<'de> Deserialize<'de> for $name {
             fn deserialize<D: serde::Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
