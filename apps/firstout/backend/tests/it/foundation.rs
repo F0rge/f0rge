@@ -18,6 +18,111 @@ use crate::support::{TestApp, factories::locations::location};
 const LOCATIONS: &str = "/api/v1/locations";
 
 #[actix_web::test]
+async fn required_json_preserves_the_pinned_content_type_policy() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let body = r#"{"name":"Typed location","type":"warehouse"}"#;
+    for kind in ["", "text/plain", "text/json"] {
+        let response = owner
+            .request(Method::POST, LOCATIONS)
+            .bytes(kind, body)
+            .send()
+            .await;
+        assert_eq!(
+            response.expect(422),
+            json!({"detail":[{
+                "type":"model_attributes_type", "loc":["body"],
+                "msg":"Input should be a valid dictionary or object to extract fields from", "input":body
+            }]})
+        );
+    }
+    let created = owner
+        .request(Method::POST, LOCATIONS)
+        .bytes("application/vnd.firstout+json; charset=UTF-8", body)
+        .send()
+        .await
+        .expect(201);
+    assert_eq!(created["name"], "Typed location");
+    for body in ["", "null"] {
+        let response = owner
+            .request(Method::POST, LOCATIONS)
+            .bytes("application/json", body)
+            .send()
+            .await;
+        assert_eq!(
+            response.expect(422),
+            json!({"detail":[{
+                "type":"missing", "loc":["body"], "msg":"Field required", "input":null
+            }]})
+        );
+    }
+}
+
+#[actix_web::test]
+async fn malformed_json_diagnostics_match_the_python_decoder() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    for (body, offset, message) in [
+        ("{", 1, "Expecting property name enclosed in double quotes"),
+        ("[", 1, "Expecting value"),
+        (
+            r#"{"name":"é😀",}"#,
+            13,
+            "Expecting property name enclosed in double quotes",
+        ),
+        (
+            r#"{"name":"é😀" "type":"warehouse"}"#,
+            13,
+            "Expecting ',' delimiter",
+        ),
+        ("{\"name\":\"é\nz\"}", 10, "Invalid control character at"),
+        (r#"{"name":"é\q"}"#, 10, r"Invalid \escape"),
+        (r#"{"name":"é\u12ZZ"}"#, 11, r"Invalid \uXXXX escape"),
+        (r#"{"name":"é\u1234"#, 11, r"Invalid \uXXXX escape"),
+        ("{\"name\":\"é", 8, "Unterminated string starting at"),
+        (r#"{"name":"é"}:"#, 12, "Extra data"),
+        ("[1,]", 3, "Expecting value"),
+        ("tru", 0, "Expecting value"),
+        ("[01]", 2, "Expecting ',' delimiter"),
+        ("[4e+]", 2, "Expecting ',' delimiter"),
+        (
+            "{\"x\": 1,\n\"café\":\"a\",\n}",
+            21,
+            "Expecting property name enclosed in double quotes",
+        ),
+        (
+            "\u{feff}{\"name\":\"é\",}",
+            12,
+            "Expecting property name enclosed in double quotes",
+        ),
+        (r#"  {"x" 1}"#, 7, "Expecting ':' delimiter"),
+    ] {
+        let response = owner
+            .request(Method::POST, LOCATIONS)
+            .bytes("application/json", body)
+            .send()
+            .await;
+        assert_eq!(
+            response.expect(422),
+            json!({"detail":[{
+                "type":"json_invalid", "loc":["body",offset], "msg":"JSON decode error",
+                "input":{}, "ctx":{"error":message}
+            }]}),
+            "{body:?}"
+        );
+    }
+    let response = owner
+        .request(Method::POST, LOCATIONS)
+        .bytes("application/json", b"{\"name\":\"\xff\"}".as_slice())
+        .send()
+        .await;
+    assert_eq!(
+        response.expect(400),
+        json!({"detail":"There was an error parsing the body"})
+    );
+}
+
+#[actix_web::test]
 async fn a_second_business_cannot_read_or_write_the_first_ones_rows() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
