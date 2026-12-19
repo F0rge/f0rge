@@ -92,11 +92,7 @@ async fn test_nonzero_debit_and_credit_block_archive() {
 
 #[actix_web::test]
 async fn test_ledger_workspace_explains_blocked_archive() {
-    // Bulk actions need a signing key. Python's tests/conftest.py sets JWT_SECRET for every test.
-    let app = TestApp::with_config(|config| {
-        config.jwt_secret = "test-jwt-secret-for-tests-only-32b".into();
-    })
-    .await;
+    let app = TestApp::new().await;
     let owner = app.owner().await;
     let asset = account(&owner, "9901", "asset").await;
     let bank = account_by_code(&owner, "1100").await;
