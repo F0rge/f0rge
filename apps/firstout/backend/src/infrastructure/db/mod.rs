@@ -10,6 +10,8 @@ pub mod types;
 
 // Repositories. One line per module, sorted.
 pub mod accounts;
+pub mod bank_imports;
+pub mod bank_match;
 pub mod bank_rules;
 pub mod bills;
 pub mod books_events;

@@ -4,6 +4,7 @@
 pub mod accounts;
 pub mod archive_documents;
 pub mod bank_csv;
+pub mod bank_imports;
 pub mod bank_match;
 pub mod bank_rules;
 pub mod bills;
