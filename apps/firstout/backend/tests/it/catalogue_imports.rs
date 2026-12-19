@@ -376,8 +376,11 @@ fn import_schema(document: &Value, schema: &Value) -> Value {
     if let Some(required) = fields.get_mut("required").and_then(Value::as_array_mut) {
         required.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
     }
-    if fields.get("default").and_then(Value::as_f64) == Some(0.0) {
-        fields.insert("default".into(), json!(0));
+    // Both exporters describe zero with either an integer or a floating-point JSON number.
+    for key in ["default", "minimum"] {
+        if fields.get(key).and_then(Value::as_f64) == Some(0.0) {
+            fields.insert(key.into(), json!(0));
+        }
     }
     Value::Object(fields)
 }
@@ -420,6 +423,8 @@ fn imports_contract_keeps_validation_responses_and_query_constraints() {
             schema(new_document, new, "200"),
             "{method} {path} success schema"
         );
+        let parameters = |operation: &Value| operation["parameters"].as_array().map_or(0, Vec::len);
+        assert_eq!(parameters(old), parameters(new), "{method} {path}");
         for parameter in old["parameters"].as_array().into_iter().flatten() {
             let actual = new["parameters"]
                 .as_array()
@@ -430,13 +435,12 @@ fn imports_contract_keeps_validation_responses_and_query_constraints() {
                 })
                 .unwrap();
             assert_eq!(parameter["required"], actual["required"], "{path}");
-            for keyword in ["default", "minimum", "maximum", "minLength"] {
-                assert_eq!(
-                    parameter["schema"][keyword], actual["schema"][keyword],
-                    "{path} {} {keyword}",
-                    parameter["name"]
-                );
-            }
+            assert_eq!(
+                import_schema(old_document, &parameter["schema"]),
+                import_schema(new_document, &actual["schema"]),
+                "{method} {path} parameter {}",
+                parameter["name"]
+            );
         }
     }
 }

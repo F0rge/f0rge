@@ -1,5 +1,11 @@
+use std::{borrow::Cow, marker::PhantomData};
+
 use actix_web::get;
 use chrono::NaiveDate;
+use utoipa::{
+    PartialSchema, ToSchema,
+    openapi::{RefOr, Schema},
+};
 use utoipa_actix_web::service_config::ServiceConfig;
 use uuid::Uuid;
 
@@ -32,8 +38,6 @@ impl utoipa::IntoParams for RecordListPageQuery {
     fn into_params(
         place: impl Fn() -> Option<utoipa::openapi::path::ParameterIn>,
     ) -> Vec<utoipa::openapi::path::Parameter> {
-        use utoipa::openapi::{RefOr, Schema};
-
         let mut params = <PageQuery as utoipa::IntoParams>::into_params(place);
         for param in &mut params {
             if let Some(RefOr::T(Schema::Object(schema))) = &mut param.schema {
@@ -45,6 +49,31 @@ impl utoipa::IntoParams for RecordListPageQuery {
             }
         }
         params
+    }
+}
+
+/// A record list documents its nonnegative count using the shared page schema name.
+pub(super) struct RecordListPage<T>(PhantomData<T>);
+
+impl<T: ToSchema> PartialSchema for RecordListPage<T> {
+    fn schema() -> RefOr<Schema> {
+        let mut page = Page::<T>::schema();
+        if let RefOr::T(Schema::Object(model)) = &mut page
+            && let Some(RefOr::T(Schema::Object(total))) = model.properties.get_mut("total")
+        {
+            total.minimum = Some(0.0.into());
+        }
+        page
+    }
+}
+
+impl<T: ToSchema> ToSchema for RecordListPage<T> {
+    fn name() -> Cow<'static, str> {
+        Page::<T>::name()
+    }
+
+    fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
+        Page::<T>::schemas(schemas);
     }
 }
 
@@ -96,7 +125,7 @@ input! {
     }
 }
 
-type SupplierPricePage = Page<SupplierPriceRow>;
+type SupplierPricePage = RecordListPage<SupplierPriceRow>;
 
 #[utoipa::path(tag = "records", params(SupplierPriceQuery, RecordListPageQuery), responses((status = 200, body = SupplierPricePage)))]
 #[get("/api/v1/supplier-prices")]
@@ -122,7 +151,7 @@ input! {
     }
 }
 
-type SalesHistoryPage = Page<SalesHistoryRow>;
+type SalesHistoryPage = RecordListPage<SalesHistoryRow>;
 
 #[utoipa::path(tag = "records", params(SalesHistoryQuery, RecordListPageQuery), responses((status = 200, body = SalesHistoryPage)))]
 #[get("/api/v1/history/sales")]
@@ -156,7 +185,7 @@ input! {
     }
 }
 
-type PurchaseHistoryPage = Page<PurchaseHistoryRow>;
+type PurchaseHistoryPage = RecordListPage<PurchaseHistoryRow>;
 
 #[utoipa::path(tag = "records", params(PurchaseHistoryQuery, RecordListPageQuery), responses((status = 200, body = PurchaseHistoryPage)))]
 #[get("/api/v1/history/purchases")]
@@ -187,7 +216,7 @@ input! {
     }
 }
 
-type StockByBinPage = Page<StockByBinRow>;
+type StockByBinPage = RecordListPage<StockByBinRow>;
 
 #[utoipa::path(tag = "records", params(StockByBinQuery, RecordListPageQuery), responses((status = 200, body = StockByBinPage)))]
 #[get("/api/v1/stock/by-bin")]

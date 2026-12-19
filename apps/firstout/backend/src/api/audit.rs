@@ -3,7 +3,7 @@ use utoipa_actix_web::service_config::ServiceConfig;
 
 use super::{
     extract::{PageQuery, Query},
-    records::RecordListPageQuery,
+    records::{RecordListPage, RecordListPageQuery},
     reply::{Reply, ok},
     session::Staff,
 };
@@ -11,7 +11,6 @@ use crate::{
     application::audit,
     domain::{
         audit::{AuditEventItem, AuditSource},
-        page::Page,
         permissions::Require,
     },
     input,
@@ -28,7 +27,7 @@ input! {
     }
 }
 
-type AuditPage = Page<AuditEventItem>;
+type AuditPage = RecordListPage<AuditEventItem>;
 
 #[utoipa::path(tag = "audit", params(AuditQuery, RecordListPageQuery), responses((status = 200, body = AuditPage)))]
 #[get("/api/v1/audit/events")]
