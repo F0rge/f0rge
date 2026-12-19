@@ -173,6 +173,41 @@ fn shared_input_schemas_expose_decoder_types_and_constraints() {
     assert_eq!(limit["schema"]["maximum"], 100);
 }
 
+#[test]
+fn decimal_string_patterns_match_the_documented_precision() {
+    let (old, new) = (legacy(), rust());
+    for (model, property) in [
+        ("SalesStaffCreate", "commission_rate"),
+        ("SalesStaffUpdate", "commission_rate"),
+        ("JournalLineCreate", "debit_zar"),
+        ("StocktakeLineCountUpdate", "counted_qty"),
+    ] {
+        let path = format!("/components/schemas/{model}/properties/{property}");
+        let pattern = |doc: &Value| {
+            let mut candidates = vec![doc.pointer(&path).unwrap()];
+            while let Some(schema) = candidates.pop() {
+                if let Some(items) = schema["anyOf"].as_array() {
+                    candidates.extend(items);
+                }
+                if schema["type"] == "string" {
+                    return schema["pattern"].clone();
+                }
+            }
+            panic!("missing string alternative at {path}");
+        };
+        let legacy = pattern(&old);
+        let legacy = legacy.as_str().unwrap();
+        // The constrained Pydantic expression leaves its integer alternative open
+        // to prefix matches. Require the complete value in the exported pattern.
+        let expected = if legacy.ends_with('$') {
+            legacy.to_owned()
+        } else {
+            format!("{legacy}$")
+        };
+        assert_eq!(pattern(&new), expected, "{path}");
+    }
+}
+
 /// Pydantic splits a model that differs between input and output; Rust has one name each.
 fn plain_name(name: &str) -> &str {
     name.trim_end_matches("-Input").trim_end_matches("-Output")

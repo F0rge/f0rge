@@ -315,12 +315,40 @@ fn simple(kind: Type, format: Option<&str>) -> SchemaRef {
         .into()
 }
 
-/// The decoder reads both JSON numbers and current decimal text, including scientific notation.
+/// The schema shows numbers or decimal text. The decoder also accepts scientific notation.
 fn decimal_schema() -> SchemaRef {
     openapi::schema::AnyOfBuilder::new()
         .item(simple(Type::Number, None))
-        .item(simple(Type::String, Some("decimal")))
+        .item(
+            openapi::ObjectBuilder::new()
+                .schema_type(Type::String)
+                .format(Some(openapi::SchemaFormat::Custom("decimal".into())))
+                .pattern(Some(decimal_pattern(None))),
+        )
         .into()
+}
+
+fn decimal_pattern(precision: Option<(u32, u32)>) -> String {
+    let prefix = r"^(?!^[-+.]*$)[+-]?0*";
+    let Some((max_digits, places)) = precision else {
+        return format!(r"{prefix}\d*\.?\d*$");
+    };
+    let whole = max_digits - places;
+    let digits_and_point = max_digits + 1;
+    // Lead and trailing zeros are ignored when measuring precision. Anchor the
+    // integer alternative too, since JSON Schema patterns otherwise match prefixes.
+    format!(
+        r"{prefix}(?:\d{{0,{whole}}}|(?=[\d.]{{1,{digits_and_point}}}0*$)\d{{0,{whole}}}\.\d{{0,{places}}}0*$)$"
+    )
+}
+
+const QUANTITY_DIGITS: u32 = 14;
+const QUANTITY_PLACES: u32 = 4;
+
+fn quantity_schema() -> SchemaRef {
+    let mut schema = decimal_schema();
+    InputConstraint::DecimalPrecision(QUANTITY_DIGITS, QUANTITY_PLACES).apply(&mut schema);
+    schema
 }
 
 leaf! {
@@ -334,7 +362,9 @@ leaf! {
     f64, simple(Type::Number, None) => float;
     Decimal, decimal_schema() => decimal;
     /// Columns are numeric(14, 4), and Python checks it on every quantity that comes in.
-    Quantity, decimal_schema() => |value| decimal(value).and_then(digits(14, 4)).map(Quantity);
+    Quantity, quantity_schema() => |value| decimal(value)
+        .and_then(digits(QUANTITY_DIGITS, QUANTITY_PLACES))
+        .map(Quantity);
     Uuid, simple(Type::String, Some("uuid")) => uuid;
     NaiveDate, simple(Type::String, Some("date")) => date;
     DateInput, simple(Type::String, Some("date-time")) => date_time;
@@ -940,7 +970,7 @@ pub enum InputConstraint {
     ExclusiveMinimum(i64),
     Maximum(i64),
     ExclusiveMaximum(i64),
-    DecimalPlaces(u32),
+    DecimalPrecision(u32, u32),
     Pattern(&'static str),
 }
 
@@ -968,6 +998,9 @@ impl InputConstraint {
                 (SchemaType::Type(Type::String), Self::Pattern(pattern)) => {
                     object.pattern = Some((*pattern).into())
                 }
+                (SchemaType::Type(Type::String), Self::DecimalPrecision(max_digits, places)) => {
+                    object.pattern = Some(decimal_pattern(Some((*max_digits, *places))))
+                }
                 (SchemaType::Type(Type::Number | Type::Integer), rule) => match rule {
                     Self::Minimum(value) => object.minimum = Some((*value).into()),
                     Self::ExclusiveMinimum(value) => {
@@ -977,7 +1010,7 @@ impl InputConstraint {
                     Self::ExclusiveMaximum(value) => {
                         object.exclusive_maximum = Some((*value).into())
                     }
-                    Self::DecimalPlaces(places) => {
+                    Self::DecimalPrecision(_, places) => {
                         object.multiple_of = Some(10f64.powf(-f64::from(*places)).into())
                     }
                     _ => {}
@@ -1196,7 +1229,7 @@ macro_rules! input {
     (@constraint $field:expr; gt($arg:expr)) => { $field.constrain($crate::api::input::InputConstraint::ExclusiveMinimum($arg)) };
     (@constraint $field:expr; le($arg:expr)) => { $field.constrain($crate::api::input::InputConstraint::Maximum($arg)) };
     (@constraint $field:expr; lt($arg:expr)) => { $field.constrain($crate::api::input::InputConstraint::ExclusiveMaximum($arg)) };
-    (@constraint $field:expr; digits($digits:expr, $places:expr)) => { $field.constrain($crate::api::input::InputConstraint::DecimalPlaces($places)) };
+    (@constraint $field:expr; digits($digits:expr, $places:expr)) => { $field.constrain($crate::api::input::InputConstraint::DecimalPrecision($digits, $places)) };
     (@constraint $field:expr; matches_pattern($pattern:expr, $matcher:expr)) => { $field.constrain($crate::api::input::InputConstraint::Pattern($pattern)) };
     (@constraint $field:expr; $rule:ident($($arg:expr),*)) => { $field };
     (@has_default) => { false };
