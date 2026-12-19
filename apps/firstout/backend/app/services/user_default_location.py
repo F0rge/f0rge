@@ -6,8 +6,9 @@ from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.location import LocationCRUD
+from app.services.found import found
 from app.services.locations import LocationSeedService
-from f0rge_core.exceptions import NotFoundError, ValidationError
+from f0rge_core.exceptions import ValidationError
 
 BEDFORDVIEW_DEFAULT = LocationSeedService.SEED_ROWS[1]
 
@@ -26,9 +27,7 @@ async def resolve_writable_default_location_id(
 ) -> Optional[uuid.UUID]:
     if location_id is None:
         return None
-    location = await LocationCRUD(db).get_by_id(location_id)
-    if location is None:
-        raise NotFoundError("Location not found")
+    location = found(await LocationCRUD(db).get_by_id(location_id), "Location not found")
     if location.is_archived:
         raise ValidationError("Location is archived")
     return location_id

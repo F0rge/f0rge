@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from f0rge_core.exceptions import NotFoundError
 from pydantic import Field
 from pydantic_core import to_jsonable_python
 from sqlalchemy import func, or_, select
@@ -36,6 +35,7 @@ from app.models.stock_return import StockReturn
 from app.models.stocktake import Stocktake
 from app.models.supplier import Supplier
 from app.models.tax_invoice import TaxInvoice
+from app.services.found import found
 from app.services.invoices import payment_status_sql
 from app.services.journals import journals_visible_to
 from app.models.transfer import Transfer, TransferLine, TransferStatus
@@ -186,9 +186,7 @@ async def _transfer(db: AsyncSession, token: McpToken, args: GetTransfer) -> dic
             Transfer.id == args.transfer_id, Transfer.team_id == token.team_id
         )
     )
-    header = record.mappings().one_or_none()
-    if header is None:
-        raise NotFoundError("Transfer not found")
+    header = found(record.mappings().one_or_none(), "Transfer not found")
     stmt = (
         select(
             TransferLine.id.label("line_id"),
@@ -215,11 +213,12 @@ async def _price(db: AsyncSession, token: McpToken, args: PricePreview) -> dict:
         if args.customer_id is not None
         else Customer.name == WALK_IN_CUSTOMER_NAME
     )
-    customer_id = await db.scalar(
-        select(Customer.id).where(Customer.team_id == token.team_id, customer_filter)
+    customer_id = found(
+        await db.scalar(
+            select(Customer.id).where(Customer.team_id == token.team_id, customer_filter)
+        ),
+        "Customer not found",
     )
-    if customer_id is None:
-        raise NotFoundError("Customer not found")
     body = TillPriceRequest(
         customer_id=customer_id, lines=[TillSaleLineCreate(sku_id=args.sku_id, qty=args.quantity)]
     )

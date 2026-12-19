@@ -9,7 +9,6 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
-    Enum,
     ForeignKey,
     Index,
     Integer,
@@ -21,6 +20,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.column_types import value_enum
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
@@ -44,14 +44,7 @@ class Delivery(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
 
     delivery_number: Mapped[str] = mapped_column(Text, nullable=False)
     source_type: Mapped[DeliverySourceType] = mapped_column(
-        Enum(
-            DeliverySourceType,
-            name="delivery_source_type",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(DeliverySourceType, "delivery_source_type"), nullable=False
     )
     invoice_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
@@ -78,14 +71,7 @@ class Delivery(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
         index=True,
     )
     status: Mapped[DeliveryStatus] = mapped_column(
-        Enum(
-            DeliveryStatus,
-            name="delivery_status",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(DeliveryStatus, "delivery_status"), nullable=False
     )
     delivery_date: Mapped[Optional[datetime.date]] = mapped_column(Date, nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

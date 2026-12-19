@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.journal import JournalEntry
 from app.models.team import Team
 from app.models.vat201_period import Vat201Period, Vat201PeriodStatus
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 from tests.test_bill_accounts_vat import _bill, _line, _supplier
 from tests.test_journals import _account_ids
 from tests.test_purchase_orders import _relogin_owner
@@ -230,9 +230,7 @@ async def test_inventory_entry_hidden_in_notice_live_exports_and_lock(owner_clie
         "/api/v1/roles", json={"name": "VAT clerk", "permissions": ["books.mutate"]}
     )
     email = "vat@example.com"
-    await create_test_staff(client, email=email, role=role.json()["slug"])
-    client.headers.pop("Authorization", None)
-    assert (await authenticate_as(client, email)).status_code == 200
+    await sign_in_staff(client, email, role.json()["slug"])
     assert (await client.get(PENDING)).json() == []
     url = PERIODS + b["id"]
     report = "/api/v1/reports/vat201"

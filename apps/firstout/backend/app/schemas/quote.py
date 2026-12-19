@@ -5,9 +5,10 @@ import uuid
 from decimal import Decimal
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from app.models.quote import QuoteStatus
+from app.schemas.base import OrmModel
 from app.schemas.invoice import DocumentNote
 
 
@@ -68,7 +69,7 @@ class QuoteAccept(BaseModel):
     deposit: Optional[QuoteDeposit] = None
 
 
-class QuoteLineResponse(BaseModel):
+class QuoteLineResponse(OrmModel):
     id: uuid.UUID
     sku_id: uuid.UUID
     our_ref: str
@@ -82,10 +83,8 @@ class QuoteLineResponse(BaseModel):
     # Computed on read. Not stored, and not printed on the customer PDF.
     suspect_price_warning: Optional[str] = None
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class QuoteListItem(BaseModel):
+class QuoteHeader(OrmModel):
     id: uuid.UUID
     quote_number: str
     customer_id: uuid.UUID
@@ -94,6 +93,9 @@ class QuoteListItem(BaseModel):
     subtotal_ex_vat: Decimal
     vat_amount: Decimal
     total_inc_vat: Decimal
+
+
+class QuoteListItem(QuoteHeader):
     notes: Optional[str]
     sales_staff_id: Optional[uuid.UUID] = None
     sales_staff_name: Optional[str] = None
@@ -113,18 +115,8 @@ class QuoteListItem(BaseModel):
     created_at: datetime.datetime
     updated_at: datetime.datetime
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class QuoteResponse(BaseModel):
-    id: uuid.UUID
-    quote_number: str
-    customer_id: uuid.UUID
-    customer_name: str
-    status: QuoteStatus
-    subtotal_ex_vat: Decimal
-    vat_amount: Decimal
-    total_inc_vat: Decimal
+class QuoteResponse(QuoteHeader):
     # The rate the amounts use (0.15 is 15%), stored with the document (ADR 0003).
     vat_rate: Decimal
     notes: Optional[str]
@@ -141,5 +133,3 @@ class QuoteResponse(BaseModel):
     lines: list[QuoteLineResponse]
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)

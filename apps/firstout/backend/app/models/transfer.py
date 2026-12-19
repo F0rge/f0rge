@@ -9,7 +9,6 @@ from typing import Optional
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
-    Enum,
     ForeignKey,
     Numeric,
     Text,
@@ -19,6 +18,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.column_types import value_enum
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
@@ -35,14 +35,7 @@ class Transfer(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
 
     transfer_number: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[TransferStatus] = mapped_column(
-        Enum(
-            TransferStatus,
-            name="transfer_status",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(TransferStatus, "transfer_status"), nullable=False
     )
     from_location_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

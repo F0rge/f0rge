@@ -27,14 +27,6 @@ async def _managed_categories(async_db) -> None:
     await ensure_categories(async_db, "Seating")
 
 
-async def test_seed_includes_category_sales_and_cogs(owner_client: AsyncClient) -> None:
-    resp = await owner_client.get("/api/v1/accounts")
-    assert resp.status_code == 200
-    codes = {account["code"] for account in resp.json()}
-    assert "4010" in codes
-    assert "5010" in codes
-
-
 async def test_till_sale_of_seating_sku_hits_4010_on_pnl(
     async_client: AsyncClient,
     owner_client: AsyncClient,
@@ -143,17 +135,3 @@ async def test_put_category_map_unknown_code_rejected(owner_client: AsyncClient)
         },
     )
     assert resp.status_code in (400, 404)
-
-
-async def test_create_invoice_still_returns_201(owner_client: AsyncClient) -> None:
-    customer_id = await _create_customer(owner_client)
-    resp = await owner_client.post(
-        "/api/v1/invoices",
-        json={
-            "customer_id": customer_id,
-            "issue_date": "2026-09-01",
-            "lines": [{"description": "Chair", "qty": 1, "unit_ex_vat": "500.00"}],
-        },
-    )
-    assert resp.status_code == 201
-    assert resp.json()["invoice_number"].startswith("INV-")

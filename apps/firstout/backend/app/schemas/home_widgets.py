@@ -7,8 +7,9 @@ import uuid
 from decimal import Decimal
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.base import StrictModel
 from app.schemas.quantity import QuantityTotal
 
 HomeWidgetKey = Literal[
@@ -28,27 +29,21 @@ HomeWidgetKey = Literal[
 HomeWidgetSize = Literal["s", "m", "l"]
 
 
-class HomeLayoutWidget(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class HomeLayoutWidget(StrictModel):
     key: HomeWidgetKey
     size: HomeWidgetSize
 
 
-class HomeRunningLowRule(BaseModel):
+class HomeRunningLowRule(StrictModel):
     """Which products count as running low. Each person sets their own."""
-
-    model_config = ConfigDict(extra="forbid")
 
     max_on_hand: int = Field(default=2, ge=0, le=99)
     days: Literal[30, 60, 90, 180] = 60
     include_do_not_reorder: bool = False
 
 
-class HomeLayout(BaseModel):
+class HomeLayout(StrictModel):
     """One person's Home page. ``widgets`` is null until they change it (the default page)."""
-
-    model_config = ConfigDict(extra="forbid")
 
     widgets: Optional[list[HomeLayoutWidget]] = Field(default=None, max_length=12)
     running_low: HomeRunningLowRule = Field(default_factory=HomeRunningLowRule)

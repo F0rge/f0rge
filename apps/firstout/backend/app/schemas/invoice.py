@@ -5,8 +5,9 @@ import uuid
 from decimal import Decimal
 from typing import Annotated, Literal, Optional
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
+from app.schemas.base import OrmModel, StrictModel
 from app.schemas.payment import PaymentMethod
 
 NOTE_MAX_LENGTH = 2000
@@ -106,13 +107,11 @@ class InvoiceSummary(BaseModel):
     paid_this_month_count: int
 
 
-class InvoiceUpdate(BaseModel):
+class InvoiceUpdate(StrictModel):
     """After issue only staff-facing fields change; the printed note is part of the document.
 
     Only the fields sent are changed.
     """
-
-    model_config = ConfigDict(extra="forbid")
 
     note_internal: DocumentNote = None
     sales_staff_id: Optional[uuid.UUID] = None
@@ -124,7 +123,7 @@ InvoiceStatus = Literal[
 ]
 
 
-class InvoiceLineResponse(BaseModel):
+class InvoiceLineResponse(OrmModel):
     id: uuid.UUID
     description: str
     qty: int
@@ -144,10 +143,8 @@ class InvoiceLineResponse(BaseModel):
     # Computed on read. Not stored, and not printed on the customer PDF.
     suspect_price_warning: Optional[str] = None
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class InvoiceListItem(BaseModel):
+class InvoiceHeader(OrmModel):
     is_archive: bool
     id: uuid.UUID
     invoice_number: str
@@ -158,6 +155,9 @@ class InvoiceListItem(BaseModel):
     subtotal_ex_vat: Decimal
     vat_amount: Decimal
     total_inc_vat: Decimal
+
+
+class InvoiceListItem(InvoiceHeader):
     amount_paid: Decimal
     # Credit notes against the invoice; balance = total_inc_vat - amount_paid - amount_credited,
     # negative when the customer is in credit.
@@ -176,20 +176,8 @@ class InvoiceListItem(BaseModel):
     created_at: datetime.datetime
     updated_at: datetime.datetime
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class InvoiceResponse(BaseModel):
-    is_archive: bool
-    id: uuid.UUID
-    invoice_number: str
-    customer_id: uuid.UUID
-    customer_name: str
-    issue_date: datetime.date
-    due_date: Optional[datetime.date] = None
-    subtotal_ex_vat: Decimal
-    vat_amount: Decimal
-    total_inc_vat: Decimal
+class InvoiceResponse(InvoiceHeader):
     # The rate the amounts use (0.15 is 15%), stored with the document (ADR 0003).
     vat_rate: Decimal
     amount_paid: Decimal
@@ -213,5 +201,3 @@ class InvoiceResponse(BaseModel):
     lines: list[InvoiceLineResponse]
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)

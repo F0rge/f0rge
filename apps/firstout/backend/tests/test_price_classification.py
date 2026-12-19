@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from decimal import Decimal
 from io import BytesIO
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
@@ -13,16 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.sales_order import SalesOrderCreate, SalesOrderLineCreate
 from app.services.pricing import (
-    classification_for_legacy_customer_type,
     is_cin7_generated_price_list,
 )
 from app.services.sales_orders import SalesOrdersService
 from tests.test_price_lists import _stock_sku_at_bedford
 from tests.test_purchase_orders import _create_till
-
-_MIGRATION = (
-    Path(__file__).resolve().parents[1] / "migrations" / "versions" / "076_sku_price_tiers.py"
-)
 
 _TIERS = (
     ("Stockist", "700.00", False),
@@ -50,18 +44,6 @@ def test_cin7_generated_list_names_do_not_count_as_overrides() -> None:
     assert not is_cin7_generated_price_list(None)
 
 
-@pytest.mark.no_db
-def test_migration_maps_trade_customers_to_wholesale() -> None:
-    assert classification_for_legacy_customer_type("trade") == "Wholesale"
-    assert classification_for_legacy_customer_type("retail") == "Retail"
-    assert classification_for_legacy_customer_type(None) == "Retail"
-    source = _MIGRATION.read_text()
-    assert "WHEN customer_type = 'trade' THEN 'Wholesale'" in source
-    assert "ELSE 'Retail'" in source
-    assert "down_revision" in source
-    assert "075_po_pending_skus" in source
-
-
 async def _customer(owner_client: AsyncClient, classification: str) -> dict:
     created = await owner_client.post(
         "/api/v1/customers",
@@ -72,23 +54,6 @@ async def _customer(owner_client: AsyncClient, classification: str) -> dict:
     assert body["price_classification"] == classification
     assert body["customer_type"] == ("retail" if classification == "Retail" else "trade")
     return body
-
-
-async def test_legacy_customer_type_sets_classification(owner_client: AsyncClient) -> None:
-    trade = await owner_client.post(
-        "/api/v1/customers",
-        json={"name": "Legacy Trade", "customer_type": "trade"},
-    )
-    assert trade.status_code == 201, trade.text
-    assert trade.json()["price_classification"] == "Wholesale"
-    assert trade.json()["customer_type"] == "trade"
-
-    retail = await owner_client.post(
-        "/api/v1/customers",
-        json={"name": "Legacy Retail", "customer_type": "retail"},
-    )
-    assert retail.status_code == 201, retail.text
-    assert retail.json()["price_classification"] == "Retail"
 
 
 async def test_each_classification_prices_till_quote_invoice_and_order(

@@ -17,8 +17,9 @@ from app.permissions import (
     validate_permission_keys,
 )
 from app.schemas.role import RoleCreate, RoleResponse, RoleUpdate
+from app.services.found import found
 from app.services.permissions import PermissionService
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -54,9 +55,7 @@ class RoleService:
     ) -> RoleResponse:
         await TeamCRUD(self.db).lock_current()
         actor_role = await self.permissions.require_staff_manager_role(actor_id)
-        role = await self.crud.get_by_id(role_id, refresh=True)
-        if role is None:
-            raise NotFoundError("Role not found")
+        role = found(await self.crud.get_by_id(role_id, refresh=True), "Role not found")
         if role.is_system:
             raise ConflictError("Cannot modify a system role")
 
@@ -90,9 +89,7 @@ class RoleService:
         # Staff assignments and invitation changes take the same team lock.
         await TeamCRUD(self.db).lock_current()
         actor_role = await self.permissions.require_staff_manager_role(actor_id)
-        role = await self.crud.get_by_id(role_id, refresh=True)
-        if role is None:
-            raise NotFoundError("Role not found")
+        role = found(await self.crud.get_by_id(role_id, refresh=True), "Role not found")
         reason = await self.deletion_block_reason(role)
         if reason is not None:
             raise ConflictError(reason)

@@ -31,9 +31,10 @@ from app.services.chart_of_accounts import (
     CODE_OPENING,
     LedgerPostingService,
 )
+from app.services.found import found
 from app.services.stock_movements import StockMovementService
 from app.services.stocktakes import StocktakeService
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 _CENT = Decimal("0.01")
@@ -69,9 +70,7 @@ class StockAdjustmentService:
     async def create(
         self, data: StockAdjustmentCreate, user_id: uuid.UUID
     ) -> StockAdjustmentResponse:
-        location = await self.location_crud.get_by_id(data.location_id)
-        if location is None:
-            raise NotFoundError("Location not found")
+        location = found(await self.location_crud.get_by_id(data.location_id), "Location not found")
         if location.is_archived:
             raise ConflictError("Cannot adjust archived location")
         await self.stocktakes.assert_location_unlocked(data.location_id)
@@ -95,9 +94,7 @@ class StockAdjustmentService:
     ) -> StockAdjustmentLineResponse:
         adjustment = await self._require_draft(adjustment_id)
         self._validate_qty_delta(adjustment.reason, data.qty_delta)
-        sku = await self.sku_crud.get_by_id(data.sku_id)
-        if sku is None:
-            raise NotFoundError("SKU not found")
+        found(await self.sku_crud.get_by_id(data.sku_id), "SKU not found")
 
         line = StockAdjustmentLine(
             adjustment_id=adjustment.id,
@@ -123,9 +120,9 @@ class StockAdjustmentService:
         data: StockAdjustmentLineUpdate,
     ) -> StockAdjustmentLineResponse:
         adjustment = await self._require_draft(adjustment_id)
-        line = await self.line_crud.get_by_id(adjustment.id, line_id)
-        if line is None:
-            raise NotFoundError("Adjustment line not found")
+        line = found(
+            await self.line_crud.get_by_id(adjustment.id, line_id), "Adjustment line not found"
+        )
 
         updates = data.model_dump(exclude_unset=True)
         if "qty_delta" in updates:
@@ -149,9 +146,9 @@ class StockAdjustmentService:
 
     async def delete_line(self, adjustment_id: uuid.UUID, line_id: uuid.UUID) -> None:
         adjustment = await self._require_draft(adjustment_id)
-        line = await self.line_crud.get_by_id(adjustment.id, line_id)
-        if line is None:
-            raise NotFoundError("Adjustment line not found")
+        line = found(
+            await self.line_crud.get_by_id(adjustment.id, line_id), "Adjustment line not found"
+        )
         async with unit_of_work(self.db):
             await self.line_crud.delete(line)
 
@@ -240,10 +237,9 @@ class StockAdjustmentService:
     async def _get_or_404(
         self, adjustment_id: uuid.UUID, *, for_update: bool = False
     ) -> StockAdjustment:
-        adjustment = await self.crud.get_by_id(adjustment_id, for_update=for_update)
-        if adjustment is None:
-            raise NotFoundError("Adjustment not found")
-        return adjustment
+        return found(
+            await self.crud.get_by_id(adjustment_id, for_update=for_update), "Adjustment not found"
+        )
 
     async def _require_draft(self, adjustment_id: uuid.UUID) -> StockAdjustment:
         adjustment = await self._get_or_404(adjustment_id, for_update=True)

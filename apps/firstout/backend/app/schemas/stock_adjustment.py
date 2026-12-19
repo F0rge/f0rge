@@ -5,11 +5,12 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from app.models.stock_adjustment import StockAdjustmentReason, StockAdjustmentStatus
 
 
+from app.schemas.base import OrmModel
 from app.schemas.quantity import Quantity
 
 
@@ -30,7 +31,7 @@ class StockAdjustmentLineUpdate(BaseModel):
     unit_cost_zar: Optional[Decimal] = Field(default=None, gt=0)
 
 
-class StockAdjustmentLineResponse(BaseModel):
+class StockAdjustmentLineResponse(OrmModel):
     id: uuid.UUID
     sku_id: uuid.UUID
     our_ref: str
@@ -40,10 +41,8 @@ class StockAdjustmentLineResponse(BaseModel):
     current_qty: Quantity
     new_qty: Quantity
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class StockAdjustmentResponse(BaseModel):
+class StockAdjustmentResponse(OrmModel):
     id: uuid.UUID
     location_id: uuid.UUID
     location_name: str
@@ -53,5 +52,3 @@ class StockAdjustmentResponse(BaseModel):
     lines: list[StockAdjustmentLineResponse]
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)

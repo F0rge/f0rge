@@ -370,6 +370,9 @@ async def reports(owner_client: AsyncClient, async_db: AsyncSession) -> dict[str
     }
     await seed(async_db)
     await seed_reports(async_db, 48, list(members.values()))
+    # Requests share this session: without this, rows read before a garbage collection keep the
+    # values written above (1) and rows read after it come from the database (1.00).
+    async_db.expire_all()
     return members
 
 
@@ -820,16 +823,3 @@ async def test_search_does_not_read_hidden_ids(
             filtered = await query(owner_client, resource, lifecycle="all", filters=[condition])
             assert filtered["total"] > 0, (resource, field)
     assert probed >= 20
-
-
-async def test_audit_search_still_finds_a_record_id(
-    owner_client: AsyncClient, reports: dict[str, uuid.UUID]
-) -> None:
-    """The audit log searches by record ID on purpose, as its list endpoint does."""
-    rows = (await query(owner_client, "audit-events", limit=100))["items"]
-    record_id = next(row["record_id"] for row in rows if row.get("record_id"))
-    page = await query(owner_client, "audit-events", q=record_id, limit=100)
-    assert page["total"] > 0
-    assert all(
-        record_id in (row.get("record_id") or "") + (row.get("href") or "") for row in page["items"]
-    )

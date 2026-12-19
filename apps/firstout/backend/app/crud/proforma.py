@@ -4,7 +4,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import Row, select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.proforma import Proforma
@@ -13,9 +12,6 @@ from f0rge_db.organisation import current_tenant_id
 
 
 class ProformaCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(
         self, proforma_id: uuid.UUID, *, for_update: bool = False
     ) -> Optional[Proforma]:

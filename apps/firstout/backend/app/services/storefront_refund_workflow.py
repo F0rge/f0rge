@@ -10,6 +10,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.services.found import found
 from app.shop_dates import shop_today
 from app.crud.tax_invoice import TaxInvoiceCRUD
 from app.models.credit_note import CreditNote
@@ -732,9 +733,10 @@ class StorefrontRefundWorkflowService:
     ) -> Optional[CreditNote]:
         if order.invoice_id is None:
             return None
-        invoice = await TaxInvoiceCRUD(self.db).get_by_id(order.invoice_id, for_update=for_update)
-        if invoice is None:
-            raise NotFoundError("Storefront invoice not found")
+        invoice = found(
+            await TaxInvoiceCRUD(self.db).get_by_id(order.invoice_id, for_update=for_update),
+            "Storefront invoice not found",
+        )
         credit_note = await self.db.scalar(
             select(CreditNote).where(CreditNote.invoice_id == invoice.id)
         )
@@ -845,10 +847,7 @@ class StorefrontRefundWorkflowService:
         )
         if for_update:
             stmt = stmt.execution_options(populate_existing=True).with_for_update()
-        row = await self.db.scalar(stmt)
-        if row is None:
-            raise NotFoundError("Storefront refund was not found")
-        return row
+        return found(await self.db.scalar(stmt), "Storefront refund was not found")
 
     async def _handoff(
         self, handoff_id: uuid.UUID, company_id: uuid.UUID, *, for_update: bool = False
@@ -860,10 +859,7 @@ class StorefrontRefundWorkflowService:
         )
         if for_update:
             stmt = stmt.execution_options(populate_existing=True).with_for_update()
-        row = await self.db.scalar(stmt)
-        if row is None:
-            raise NotFoundError("Storefront handoff not found")
-        return row
+        return found(await self.db.scalar(stmt), "Storefront handoff not found")
 
     async def _sales_order(
         self, sales_order_id: uuid.UUID, *, for_update: bool = False
@@ -878,10 +874,7 @@ class StorefrontRefundWorkflowService:
         )
         if for_update:
             stmt = stmt.execution_options(populate_existing=True).with_for_update()
-        row = await self.db.scalar(stmt)
-        if row is None:
-            raise NotFoundError("Sales order not found")
-        return row
+        return found(await self.db.scalar(stmt), "Sales order not found")
 
     @staticmethod
     def _assert_refund_eligible(handoff: OpsCommerceOrder, order: SalesOrder) -> None:

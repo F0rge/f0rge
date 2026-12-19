@@ -35,11 +35,6 @@ def cents(amount: Decimal) -> Decimal:
     return amount.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
-def is_placeholder_unit(unit_ex_vat: Decimal) -> bool:
-    """True when the ex-VAT unit is R1.00 or less."""
-    return cents(unit_ex_vat) <= PLACEHOLDER_UNIT_EX_VAT
-
-
 def is_below_average_cost(unit_ex_vat: Decimal, average_cost: Optional[Decimal]) -> bool:
     """True when the ex-VAT unit is strictly under the on-hand average cost."""
     if average_cost is None:

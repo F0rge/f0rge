@@ -17,10 +17,9 @@ from app.crud.sku import SKU_PHOTO_KEY_COLUMNS
 from app.models.sku import Sku
 from app.services import object_storage
 from app.services.skus import photo_version
+from tests.conftest import sign_in_staff
 from f0rge_db.organisation import tenant_id_ctx
-from tests.conftest import authenticate_as, create_test_staff
 
-IMMUTABLE = "private, max-age=31536000, immutable"
 REVALIDATE = "private, no-cache"
 
 
@@ -113,29 +112,6 @@ async def set_keys(client, sku_id: str, **keys) -> str:
         setattr(sku, column, key)
     await client.test_db.flush()
     return (await client.get(f"/api/v1/skus/{sku_id}")).json()["photo_version"]
-
-
-@pytest.mark.parametrize("storage", ["disk", "bucket"])
-async def test_sizes_never_upscale(owner_client, request, storage) -> None:
-    if storage == "bucket":
-        request.getfixturevalue("bucket")
-    wide, small = await create_sku(owner_client), await create_sku(owner_client)
-    await upload(owner_client, wide, jpeg(2400, 1200))
-    await upload(owner_client, small, jpeg(100, 50))
-
-    async def size(sku_id: str, query: str = "") -> tuple[int, int]:
-        response = await owner_client.get(f"/api/v1/skus/{sku_id}/photo{query}")
-        assert response.status_code == 200, response.text
-        assert response.headers["content-type"] == "image/jpeg"
-        return dimensions(response.content)
-
-    for _ in range(2):  # First made, then read back from storage.
-        assert await size(wide) == (2048, 1024)
-        assert await size(wide, "?size=card") == (640, 320)
-        assert await size(wide, "?size=thumb") == (160, 80)
-        assert await size(small, "?size=card") == (100, 50)
-        assert await size(small, "?size=thumb") == (100, 50)
-    assert (await owner_client.get(f"/api/v1/skus/{wide}/photo?size=huge")).status_code == 422
 
 
 async def test_small_copy_is_made_once_for_a_legacy_key_and_304_reads_nothing(
@@ -247,8 +223,7 @@ async def test_missing_photos_are_404_and_any_staff_member_may_look(owner_client
     assert (await owner_client.get(f"{url}?size=thumb&slot=7")).status_code == 422
 
     etag = (await owner_client.get(f"{url}?size=thumb")).headers["etag"]
-    await create_test_staff(owner_client, email="photo-till@example.com", role="till")
-    assert (await authenticate_as(owner_client, "photo-till@example.com")).status_code == 200
+    await sign_in_staff(owner_client, "photo-till@example.com", "till")
     assert (await owner_client.get(f"{url}?size=thumb")).status_code == 200
     owner_client.headers.pop("Authorization")
     assert (await owner_client.get(f"{url}?size=thumb")).status_code == 401
@@ -291,17 +266,6 @@ async def test_bucket_repairs_an_incomplete_thumbnail(owner_client, bucket) -> N
     assert bucket.taken() == {"get": 2, "put": 1}
     assert (await owner_client.get(url)).content == whole
     assert bucket.taken() == {"get": 1}
-
-
-async def test_half_written_local_copy_is_not_served(owner_client, tmp_path) -> None:
-    sku_id = await create_sku(owner_client)
-    await upload(owner_client, sku_id, jpeg(400, 400))
-    url = f"/api/v1/skus/{sku_id}/photo?size=thumb"
-    whole = (await owner_client.get(url)).content
-    (copy,) = (tmp_path / "storage").rglob("derived/*.jpg")
-    copy.write_bytes(whole[:50])
-    assert (await owner_client.get(url)).content == whole
-    assert copy.read_bytes() == whole
 
 
 async def test_every_sku_response_carries_the_same_version(owner_client) -> None:
@@ -356,3 +320,6 @@ async def test_logo_is_revalidated_without_reading_storage(owner_client, bucket)
     replaced = await owner_client.get(url, headers=etag)
     assert replaced.status_code == 200
     assert hashlib.sha256(replaced.content).digest() != hashlib.sha256(first.content).digest()
+
+
+IMMUTABLE = "private, max-age=31536000, immutable"

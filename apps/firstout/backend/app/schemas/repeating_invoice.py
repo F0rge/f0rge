@@ -5,8 +5,9 @@ import uuid
 from decimal import Decimal
 from typing import Annotated, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
+from app.schemas.base import OrmModel
 from app.schemas.invoice import InvoiceResponse
 
 
@@ -37,17 +38,15 @@ class RepeatingInvoiceUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 
-class RepeatingInvoiceLineResponse(BaseModel):
+class RepeatingInvoiceLineResponse(OrmModel):
     id: uuid.UUID
     description: str
     qty: int
     unit_ex_vat: Decimal
     sort_order: int
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class RepeatingInvoiceResponse(BaseModel):
+class RepeatingInvoiceResponse(OrmModel):
     id: uuid.UUID
     customer_id: uuid.UUID
     customer_name: Optional[str] = Field(default=None, max_length=255)
@@ -64,8 +63,6 @@ class RepeatingInvoiceResponse(BaseModel):
     lines: list[RepeatingInvoiceLineResponse]
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class RepeatingInvoiceRun(BaseModel):

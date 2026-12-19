@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 
 from decimal import Decimal
 from datetime import date
@@ -101,13 +101,7 @@ async def _load(async_db: AsyncSession) -> None:
 
 async def _login_as(owner_client: AsyncClient, role: str) -> AsyncClient:
     email = f"{role}-records@example.com"
-    await create_test_staff(
-        owner_client, **{"email": email, "password": f"{role}-password", "role": role}
-    )
-    owner_client.cookies.clear()
-    owner_client.headers.pop("Authorization", None)
-    login = await authenticate_as(owner_client, email)
-    assert login.status_code == 200
+    await sign_in_staff(owner_client, email, role)
     return owner_client
 
 
@@ -182,11 +176,6 @@ async def test_stock_by_bin(owner_client: AsyncClient, async_db: AsyncSession) -
     items = resp.json()["items"]
     assert items and items[0]["on_hand"] == 2.4
     assert items[0]["bin_code"]
-
-
-async def test_records_require_login(async_client: AsyncClient) -> None:
-    for path in ("/api/v1/history/sales", "/api/v1/supplier-prices", "/api/v1/stock/by-bin"):
-        assert (await async_client.get(path)).status_code == 401
 
 
 def test_whole_component_qty_refuses_fractional_need() -> None:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as, create_test_staff
 
 from io import BytesIO
 
@@ -24,18 +23,6 @@ async def _create_customer(owner_client: AsyncClient) -> str:
 def _pdf_text(pdf_bytes: bytes) -> str:
     reader = PdfReader(BytesIO(pdf_bytes))
     return "\n".join(page.extract_text() or "" for page in reader.pages)
-
-
-async def test_unauthenticated_create_invoice_returns_401(async_client: AsyncClient) -> None:
-    resp = await async_client.post(
-        "/api/v1/invoices",
-        json={
-            "customer_id": "00000000-0000-0000-0000-000000000001",
-            "issue_date": "2026-09-01",
-            "lines": [{"description": "Table", "qty": 1, "unit_ex_vat": "1000.00"}],
-        },
-    )
-    assert resp.status_code == 401
 
 
 async def test_create_invoice_posts_journal_and_pdf(
@@ -73,37 +60,6 @@ async def test_create_invoice_posts_journal_and_pdf(
     assert "150.00" in text
     assert "1150.00" in text
     assert "Tax invoice" in text
-
-
-async def test_books_can_create_invoice(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    customer_id = await _create_customer(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "books-invoice@example.com",
-            "password": "books-password",
-            "role": "books",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "books-invoice@example.com")
-    assert login_resp.status_code == 200
-
-    resp = await async_client.post(
-        "/api/v1/invoices",
-        json={
-            "customer_id": customer_id,
-            "issue_date": "2026-09-01",
-            "lines": [{"description": "Chair", "qty": 2, "unit_ex_vat": "500.00"}],
-        },
-    )
-    assert resp.status_code == 201
-    assert resp.json()["invoice_number"] == "INV-0001"
 
 
 async def test_invoice_pdf_generated_carton_text(

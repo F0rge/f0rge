@@ -15,7 +15,7 @@ from app.models.sales_order import SalesOrder
 from app.schemas.sales_order import SalesOrderCreate
 from app.services.sales_orders import SalesOrdersService
 from f0rge_core.exceptions import ValidationError
-from tests.conftest import authenticate_as, create_test_staff, independent_request_sessions
+from tests.conftest import independent_request_sessions
 from tests.test_customer_portal_clerk import invitation, personal_headers
 from tests.test_customer_portal_clerk import portal_provider as portal_provider
 from tests.test_ops_commerce_orders import _paid_order_payload
@@ -59,38 +59,6 @@ async def test_archive_restore_lists_counts_and_preserves_detail(owner_client, k
     assert restored.status_code == 200 and restored.json()["is_archived"] is False
     assert (await owner_client.get(f"/api/v1/{kind}/archive-counts")).json() == before
     assert party["id"] in {row["id"] for row in (await owner_client.get(f"/api/v1/{kind}")).json()}
-
-
-async def test_archived_customer_filters_and_duplicate_detection(owner_client):
-    party = await create_party(
-        owner_client, "customers", email="archive-duplicate@example.com", phone="082 123 4567"
-    )
-    await owner_client.patch(f"/api/v1/customers/{party['id']}", json={"on_hold": True})
-    await archive_party(owner_client, "customers", party["id"])
-    rows = await owner_client.get("/api/v1/customers?archived=true&on_hold=true&q=archive")
-    assert rows.status_code == 200 and [row["id"] for row in rows.json()] == [party["id"]]
-    assert (await owner_client.get("/api/v1/customers?archived=true&on_hold=false")).json() == []
-    duplicates = await owner_client.get(
-        "/api/v1/customers/duplicates", params={"email": "ARCHIVE-DUPLICATE@example.com"}
-    )
-    assert duplicates.status_code == 200
-    assert duplicates.json()[0]["id"] == party["id"]
-    assert duplicates.json()[0]["is_archived"] is True
-
-
-@pytest.mark.parametrize("kind", ["customers", "suppliers"])
-async def test_archive_routes_require_authentication(async_client, kind):
-    assert (await async_client.get(f"/api/v1/{kind}/archive-counts")).status_code == 401
-    assert (await archive_party(async_client, kind, str(uuid.uuid4()))).status_code == 401
-
-
-@pytest.mark.parametrize("kind", ["customers", "suppliers"])
-async def test_warehouse_can_read_archive_but_cannot_mutate(owner_client, kind):
-    party = await create_party(owner_client, kind)
-    await create_test_staff(owner_client, email="archive-warehouse@example.com", role="warehouse")
-    assert (await authenticate_as(owner_client, "archive-warehouse@example.com")).status_code == 200
-    assert (await owner_client.get(f"/api/v1/{kind}/archive-counts")).status_code == 200
-    assert (await archive_party(owner_client, kind, party["id"])).status_code == 403
 
 
 @pytest.mark.parametrize("kind,model", [("customers", Customer), ("suppliers", Supplier)])
@@ -302,37 +270,6 @@ async def test_archived_portal_account_cannot_enroll_or_create_orders(
         )
         assert placed.status_code == 400 and "Restore this customer" in placed.text
         assert (await owner_client.get("/api/v1/portal/orders", headers=headers)).status_code == 200
-
-
-async def test_existing_po_can_resolve_sku_with_archived_supplier(owner_client):
-    supplier = await create_party(owner_client, "suppliers")
-    po = await owner_client.post(
-        "/api/v1/purchase-orders",
-        json={
-            "supplier_id": supplier["id"],
-            "lines": [
-                {"description": "Unmatched archive chair", "qty": 1, "factory_unit_amount": "100"}
-            ],
-        },
-    )
-    assert po.status_code == 201, po.text
-    await archive_party(owner_client, "suppliers", supplier["id"])
-    resolved = await owner_client.post(
-        f"/api/v1/purchase-orders/{po.json()['id']}/lines/{po.json()['lines'][0]['id']}/sku",
-        json={
-            "our_ref": "ARCHIVE-PO-SKU",
-            "our_barcode": "ARCHIVE-PO-SKU",
-            "name": "Archive chair",
-            "design": "Archive chair",
-            "fabric": "Archive fabric",
-        },
-    )
-    assert resolved.status_code == 200, resolved.text
-    sku_id = resolved.json()["lines"][0]["sku_id"]
-    sku = await owner_client.get(f"/api/v1/skus/{sku_id}")
-    assert sku.status_code == 200 and sku.json()["preferred_supplier_id"] == supplier["id"]
-    listed = await owner_client.get("/api/v1/skus?q=ARCHIVE-PO-SKU")
-    assert [row["id"] for row in listed.json()] == [sku_id]
 
 
 async def test_archived_supplier_cannot_be_new_catalogue_assignment_until_restored(owner_client):

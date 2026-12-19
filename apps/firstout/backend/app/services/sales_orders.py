@@ -8,6 +8,9 @@ from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
+from app.services.found import found
+from app.services.items_label import items_label
+from app.services.paging import list_page
 from app.shop_dates import shop_today
 from app.crud.customer import CustomerCRUD
 from app.services.party_archive import assert_customer_active
@@ -66,7 +69,7 @@ from app.services.stock_movements import StockCost, StockMovementService
 from app.services.suspect_price import annotate_line_warnings
 from app.services.stocktakes import StocktakeService
 from app.services.tax_invoice_issue import Deposits, TaxInvoiceIssue
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 OPEN_STOREFRONT_REFUND_STATES = ("requested", "dispatching", "unknown", "pending", "needs_review")
@@ -92,14 +95,9 @@ class SalesOrdersService:
         status: Optional[SalesOrderStatus] = None,
         customer_id: Optional[uuid.UUID] = None,
     ) -> Page[SalesOrderListItem]:
-        rows, total = await self.crud.list_page(
-            limit=params.limit,
-            offset=params.offset,
-            q=params.q,
-            status=status,
-            customer_id=customer_id,
+        return await list_page(
+            self.crud.list_page, params, self._to_list_item, status=status, customer_id=customer_id
         )
-        return Page(items=[self._to_list_item(row) for row in rows], total=total)
 
     async def list_by_ids(self, sales_order_ids: list[uuid.UUID]) -> list[SalesOrderListItem]:
         return [self._to_list_item(row) for row in await self.crud.list_by_ids(sales_order_ids)]
@@ -600,9 +598,7 @@ class SalesOrdersService:
     ) -> None:
         if location_id is None:
             raise ValidationError("location_id is required to hold stock")
-        location = await self.location_crud.get_by_id(location_id)
-        if location is None:
-            raise NotFoundError("Location not found")
+        location = found(await self.location_crud.get_by_id(location_id), "Location not found")
         if location.is_archived:
             raise ConflictError("Cannot hold stock at archived location")
         if location.type not in (LocationType.WAREHOUSE, LocationType.SHOWROOM):
@@ -695,9 +691,7 @@ class SalesOrdersService:
         await SkuArchiveService(self.db).lock_skus([line.sku_id for line in lines])
         skus = []
         for line in lines:
-            sku = await self.sku_crud.get_by_id(line.sku_id)
-            if sku is None:
-                raise NotFoundError("SKU not found")
+            sku = found(await self.sku_crud.get_by_id(line.sku_id), "SKU not found")
             assert_sku_sellable(sku)
             skus.append(sku)
         pricing = await SaleLinePricing.for_customer(
@@ -723,18 +717,15 @@ class SalesOrdersService:
         return models, priced
 
     async def _require_customer(self, customer_id: uuid.UUID):
-        customer = await self.customer_crud.get_by_id(customer_id)
-        if customer is None:
-            raise NotFoundError("Customer not found")
-        return customer
+        return found(await self.customer_crud.get_by_id(customer_id), "Customer not found")
 
     async def _get_or_404(
         self, sales_order_id: uuid.UUID, *, for_update: bool = False
     ) -> SalesOrder:
-        order = await self.crud.get_by_id(sales_order_id, for_update=for_update)
-        if order is None:
-            raise NotFoundError("Sales order not found")
-        return order
+        return found(
+            await self.crud.get_by_id(sales_order_id, for_update=for_update),
+            "Sales order not found",
+        )
 
     async def _require_open(
         self, sales_order_id: uuid.UUID, *, for_update: bool = False
@@ -744,16 +735,6 @@ class SalesOrdersService:
         if order.status not in (SalesOrderStatus.OPEN, SalesOrderStatus.AWAITING_STOCK):
             raise ConflictError("Sales order is not open")
         return order
-
-    @staticmethod
-    def _items_label(order: SalesOrder) -> str:
-        if not order.lines:
-            return "—"
-        first = order.lines[0]
-        base = f"{first.sku.our_ref} — {first.description}"
-        if len(order.lines) == 1:
-            return base
-        return f"{base} +{len(order.lines) - 1}"
 
     def _to_list_item(self, order: SalesOrder) -> SalesOrderListItem:
         balance = order.total_inc_vat - order.amount_paid
@@ -776,7 +757,7 @@ class SalesOrdersService:
             amount_paid=order.amount_paid,
             balance=balance,
             notes=order.notes,
-            items_label=self._items_label(order),
+            items_label=items_label(order.lines, lambda line: line.description),
             created_at=order.created_at,
             updated_at=order.updated_at,
         )

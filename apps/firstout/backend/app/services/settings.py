@@ -31,6 +31,7 @@ from app.schemas.settings import (
 )
 from app.services.document_numbering import DocumentNumberingService
 from app.services.document_pdf import DocumentData, render_document_pdf, sample_document
+from app.services.found import found
 from app.services.invoice_pdf import SellerDetails, seller_details_from_settings
 from app.services.object_storage import (
     delete_object,
@@ -39,7 +40,7 @@ from app.services.object_storage import (
 )
 from app.services.stored_image import serve_stored_image
 from app.services.vat import vat_percent
-from f0rge_core.exceptions import NotFoundError, ValidationError
+from f0rge_core.exceptions import ValidationError
 from f0rge_db.crud import unit_of_work
 from f0rge_storage.images import resize_image
 
@@ -205,9 +206,7 @@ class SettingsService:
     async def _team_settings(self) -> TeamSettings:
         from app.crud.user import TeamCRUD
 
-        team = await TeamCRUD(self.db).get_first()
-        if team is None:
-            raise NotFoundError("Team not found")
+        team = found(await TeamCRUD(self.db).get_first(), "Team not found")
         return await self.crud.get_or_create_for_team(team.id)
 
     async def build_seller_details(self) -> SellerDetails:
@@ -215,15 +214,16 @@ class SettingsService:
         logo_bytes = await self.load_logo_bytes(settings)
         return seller_details_from_settings(settings, logo_bytes=logo_bytes)
 
-    async def render_document(
+    async def serve_document(
         self, data: DocumentData, template: Optional[DocumentTemplate] = None
-    ) -> bytes:
+    ) -> Response:
         """Print a customer document with the team's saved template, or a draft one."""
         if template is None:
             template = _saved_template(await self._team_settings())
         seller = await self.build_seller_details()
         # ReportLab is CPU-bound: keep it off the event loop. All DB reads happen above.
-        return await asyncio.to_thread(render_document_pdf, data, template, seller)
+        pdf = await asyncio.to_thread(render_document_pdf, data, template, seller)
+        return Response(content=pdf, media_type="application/pdf")
 
     async def get_document_template(self) -> DocumentTemplateResponse:
         settings = await self._team_settings()
@@ -246,8 +246,7 @@ class SettingsService:
         data = sample_document(body.kind)
         if body.sample_id is not None:
             data = await _document_data(self.db, body.kind, body.sample_id)
-        pdf = await self.render_document(data, body.template)
-        return Response(content=pdf, media_type="application/pdf")
+        return await self.serve_document(data, body.template)
 
     async def _validate_default_location(
         self,
@@ -280,10 +279,7 @@ class SettingsService:
                 row.padding = item.padding
 
     async def _get_user(self, user_id: uuid.UUID):
-        user = await self.user_crud.get_by_id(user_id)
-        if user is None:
-            raise NotFoundError("User not found")
-        return user
+        return found(await self.user_crud.get_by_id(user_id), "User not found")
 
     async def _to_response(
         self,

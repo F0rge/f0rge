@@ -3,7 +3,9 @@ from __future__ import annotations
 import datetime
 import uuid
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
+
+from app.schemas.base import OrmModel
 
 
 class ProformaOption(BaseModel):
@@ -14,7 +16,7 @@ class ProformaOption(BaseModel):
     is_archived: bool
 
 
-class ProformaResponse(BaseModel):
+class ProformaResponse(OrmModel):
     id: uuid.UUID
     supplier_id: uuid.UUID
     supplier_name: str
@@ -25,5 +27,3 @@ class ProformaResponse(BaseModel):
     pdf_storage_key: str
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)

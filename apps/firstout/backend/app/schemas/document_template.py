@@ -5,7 +5,9 @@ from __future__ import annotations
 import uuid
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.base import StrictModel
 
 DocumentKind = Literal["invoice", "quote", "credit_note", "receipt"]
 SectionKey = Literal["parties", "lines", "totals", "notes", "payments", "bank", "terms"]
@@ -20,22 +22,18 @@ SECTION_KEYS: tuple[SectionKey, ...] = (
 )
 
 
-class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class DocumentSection(_Strict):
+class DocumentSection(StrictModel):
     key: SectionKey
     visible: bool = True
 
 
-class DocumentColumns(_Strict):
+class DocumentColumns(StrictModel):
     sku_ref: bool = True
     discount: bool = True
     line_vat: bool = True
 
 
-class DocumentWording(_Strict):
+class DocumentWording(StrictModel):
     title: str = Field(min_length=1, max_length=60)
     number_label: str = Field(min_length=1, max_length=40)
     terms: str = Field(default="", max_length=2000)
@@ -48,7 +46,7 @@ class DocumentWording(_Strict):
         return value.strip()
 
 
-class DocumentWordingSet(_Strict):
+class DocumentWordingSet(StrictModel):
     invoice: DocumentWording = DocumentWording(
         title="Tax invoice",
         number_label="Invoice no.",
@@ -67,7 +65,7 @@ class DocumentWordingSet(_Strict):
     receipt: DocumentWording = DocumentWording(title="Payment receipt", number_label="Receipt no.")
 
 
-class DocumentTemplate(_Strict):
+class DocumentTemplate(StrictModel):
     logo_position: Literal["left", "centre", "right"] = "right"
     logo_height: int = Field(default=72, ge=40, le=120)
     accent_colour: str = Field(default="#161616", pattern=r"^#[0-9a-fA-F]{6}$")
@@ -104,7 +102,7 @@ class DocumentTemplateResponse(BaseModel):
     is_default: bool
 
 
-class DocumentTemplatePreview(_Strict):
+class DocumentTemplatePreview(StrictModel):
     template: DocumentTemplate
     kind: DocumentKind = "invoice"
     sample_id: Optional[uuid.UUID] = None

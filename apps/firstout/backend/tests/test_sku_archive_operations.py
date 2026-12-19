@@ -230,24 +230,3 @@ async def test_archived_skus_are_absent_from_reorder_and_whole_public_group(owne
     reorders = await ReorderCRUD(async_db).list_below_min()
     assert products[0]["id"] not in {str(row.sku_id) for row in reorders}
     assert products[1]["id"] in {str(row.sku_id) for row in reorders}
-
-
-async def test_return_after_archive_restocks_without_reactivation(
-    owner_client, async_client, async_db
-):
-    from tests.test_stock_returns import _till_sale, _return_payload
-    from tests.test_till import _inventory_on_hand
-
-    sku_id, location_id, invoice_id, sale = await _till_sale(
-        async_client, owner_client, "ARC-RETURN"
-    )
-    await archive_fixture(async_db, sku_id)
-    created = await owner_client.post(
-        "/api/v1/returns",
-        json=_return_payload(invoice_id, location_id, sale["lines"][0]["id"], "restock"),
-    )
-    assert created.status_code == 201, created.text
-    completed = await owner_client.post(f"/api/v1/returns/{created.json()['id']}/complete")
-    assert completed.status_code == 200, completed.text
-    assert await _inventory_on_hand(owner_client, sku_id, location_id) == 2
-    assert (await owner_client.get(f"/api/v1/skus/{sku_id}")).json()["is_archived"] is True

@@ -5,7 +5,9 @@ import uuid
 from decimal import Decimal
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, Field, model_validator
+
+from app.schemas.base import OrmModel
 
 
 class BankDocumentSuggestion(BaseModel):
@@ -29,7 +31,7 @@ class BankLineAllocationResponse(BaseModel):
     document_number: Optional[str] = None
 
 
-class BankImportLineResponse(BaseModel):
+class BankImportLineResponse(OrmModel):
     id: uuid.UUID
     import_id: uuid.UUID
     transaction_date: datetime.date
@@ -55,10 +57,8 @@ class BankImportLineResponse(BaseModel):
     document_suggestions: list[BankDocumentSuggestion] = Field(default_factory=list)
     allocations: list[BankLineAllocationResponse] = Field(default_factory=list)
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class BankImportResponse(BaseModel):
+class BankImportResponse(OrmModel):
     id: uuid.UUID
     filename: str
     line_count: int
@@ -72,10 +72,8 @@ class BankImportResponse(BaseModel):
     closing_balance_zar: Decimal | None = None
     closing_date: datetime.date | None = None
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class BankImportSummary(BaseModel):
+class BankImportSummary(OrmModel):
     id: uuid.UUID
     filename: str
     line_count: int
@@ -86,8 +84,6 @@ class BankImportSummary(BaseModel):
     account_code: str
     account_name: str
     created_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class BankUnmatchedCount(BaseModel):
@@ -109,14 +105,12 @@ class BankStatementBalance(BaseModel):
     difference_zar: Decimal
 
 
-class BankMatchCandidate(BaseModel):
+class BankMatchCandidate(OrmModel):
     id: uuid.UUID
     number: Optional[str]
     description: Optional[str]
     posted_on: datetime.date
     amount_zar: Decimal
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class BankMatchCandidates(BaseModel):

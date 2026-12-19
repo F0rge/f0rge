@@ -4,9 +4,10 @@ import datetime
 import uuid
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from app.models.books_period import BooksPeriodEventAction, BooksPeriodStatus
+from app.schemas.base import OrmModel
 
 
 class BooksPeriodCreate(BaseModel):
@@ -18,7 +19,7 @@ class BooksPeriodReopen(BaseModel):
     reason: str = Field(min_length=1, max_length=512)
 
 
-class BooksPeriodResponse(BaseModel):
+class BooksPeriodResponse(OrmModel):
     id: uuid.UUID
     period_from: datetime.date
     period_to: datetime.date
@@ -28,8 +29,6 @@ class BooksPeriodResponse(BaseModel):
     reopen_reason: Optional[str]
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class BooksPeriodEventResponse(BaseModel):

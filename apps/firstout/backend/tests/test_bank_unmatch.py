@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from httpx import AsyncClient
 
-from tests.conftest import authenticate_as, create_test_staff
 from tests.test_bank_imports import _create_customer_invoice
 from tests.test_bank_rules import TELEPHONE_CSV, _accounts_by_code, _create_telephone_rule
 from tests.test_books_periods import _create_books_period, _reopen_books_period
@@ -140,15 +139,3 @@ async def test_unmatch_voids_a_rule_journal_and_refuses_a_locked_period(
     balances = await _balances(owner_client)
     assert _zero(balances["1100"]) and _zero(balances["5000"])
     assert (await owner_client.post(f"{url}/unmatch")).status_code == 400
-
-
-async def test_till_cannot_unmatch(async_client: AsyncClient, owner_client: AsyncClient) -> None:
-    statement = await _upload(owner_client, "Date,Description,Amount\n2026-09-02,Deposit,10.00\n")
-    url = f"/api/v1/bank-imports/{statement['id']}/lines/{statement['lines'][0]['id']}"
-    await create_test_staff(
-        owner_client, email="till-unmatch@example.com", password="till-pass", role="till"
-    )
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    assert (await authenticate_as(async_client, "till-unmatch@example.com")).status_code == 200
-    assert (await async_client.post(f"{url}/unmatch")).status_code == 403

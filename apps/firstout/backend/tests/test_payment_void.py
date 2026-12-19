@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.models.journal import JournalDocumentType, JournalEntry, JournalStatus
 from app.models.payment import Payment
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 
 TODAY = date.today().isoformat()
 
@@ -246,9 +246,7 @@ async def test_void_and_open_documents_need_books_permission_and_a_reason(
     blank = await _void(owner_client, payment["id"], "   ")
     assert blank.status_code == 422
 
-    await create_test_staff(owner_client, email="till-void@example.com", role="till")
-    async_client.headers.pop("Authorization", None)
-    assert (await authenticate_as(async_client, "till-void@example.com")).status_code == 200
+    await sign_in_staff(async_client, "till-void@example.com", "till")
     assert (await _void(async_client, payment["id"])).status_code == 403
     denied = await async_client.get("/api/v1/payments/open-documents", params={"direction": "in"})
     assert denied.status_code == 403

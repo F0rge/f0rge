@@ -10,7 +10,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import func, select, tuple_, union, update
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
 from app.models.catalogue_list import Material, SkuCategory, SkuMaterial
@@ -21,9 +20,6 @@ from f0rge_db.organisation import tenant_id_ctx
 
 
 class SkuCategoryCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(self, category_id: uuid.UUID) -> Optional[SkuCategory]:
         return (
             await self.db.execute(
@@ -141,9 +137,6 @@ class SkuCategoryCRUD(BaseCRUD):
 
 
 class MaterialCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(self, material_id: uuid.UUID) -> Optional[Material]:
         return (
             await self.db.execute(

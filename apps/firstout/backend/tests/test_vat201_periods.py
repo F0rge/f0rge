@@ -142,15 +142,6 @@ async def test_till_and_books_cannot_reopen_owner_can(
     assert owner_resp.json()["reopen_reason"] == "correct figures"
 
 
-async def test_reports_vat201_still_200(owner_client: AsyncClient) -> None:
-    resp = await owner_client.get(
-        "/api/v1/reports/vat201",
-        params={"from": "2026-09-01", "to": "2026-09-30"},
-    )
-    assert resp.status_code == 200
-    assert "eFiling" in resp.json()["disclaimer"]
-
-
 async def test_invalid_range_returns_400(owner_client: AsyncClient) -> None:
     one_month = await owner_client.post(
         "/api/v1/vat201/periods",

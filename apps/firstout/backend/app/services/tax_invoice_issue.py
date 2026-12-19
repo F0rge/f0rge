@@ -19,8 +19,8 @@ from app.models.tax_invoice import InvoiceLine, TaxInvoice
 from app.services.books_events import BooksEventService
 from app.services.category_posting import CategoryPostingService
 from app.services.chart_of_accounts import CODE_AR, CODE_DEPOSITS, CODE_VAT, LedgerPostingService
+from app.services.found import found
 from app.services.payment_terms import compute_due_date
-from f0rge_core.exceptions import NotFoundError
 
 
 @dataclass(frozen=True)
@@ -142,9 +142,7 @@ class TaxInvoiceIssue:
         )
 
     async def _team_settings(self):
-        team = await TeamCRUD(self.db).get_first()
-        if team is None:
-            raise NotFoundError("Team not found")
+        team = found(await TeamCRUD(self.db).get_first(), "Team not found")
         # Read only: creating settings on first use commits, which would end the
         # caller's transaction. A missing row means the defaults it would be created with.
         return await TeamSettingsCRUD(self.db).get_by_team_id(team.id)

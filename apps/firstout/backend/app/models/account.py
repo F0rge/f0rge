@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import enum
 
-from sqlalchemy import Boolean, CheckConstraint, Enum, String, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
+from app.models.column_types import value_enum
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
@@ -35,14 +36,7 @@ class Account(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     code: Mapped[str] = mapped_column(String(16), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     type: Mapped[AccountType] = mapped_column(
-        Enum(
-            AccountType,
-            name="account_type",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(AccountType, "account_type"), nullable=False
     )
     is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -50,13 +44,7 @@ class Account(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
         Boolean, nullable=False, default=False, server_default="false"
     )
     tax_treatment: Mapped[TaxTreatment] = mapped_column(
-        Enum(
-            TaxTreatment,
-            name="tax_treatment",
-            native_enum=False,
-            length=16,
-            values_callable=lambda members: [member.value for member in members],
-        ),
+        value_enum(TaxTreatment, "tax_treatment", length=16),
         nullable=False,
         default=TaxTreatment.NONE,
         server_default="none",

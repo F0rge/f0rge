@@ -296,6 +296,141 @@ async def test_migration_roundtrip_preserves_staff_and_grants(rls_database_url):
     await admin.dispose()
 
 
+async def test_migrated_database_has_what_the_models_declare(tenant_database):
+    """Other tests build tables from the models, so only this one sees a rule migrations dropped."""
+    from app.database import Base
+
+    def missing(connection) -> list[tuple]:
+        database, gaps = sa.inspect(connection), []
+        for table in Base.metadata.sorted_tables:
+            name = table.name
+            columns = {c["name"]: c["nullable"] for c in database.get_columns(name)}
+            indexes = database.get_indexes(name)
+            uniques = database.get_unique_constraints(name) + [i for i in indexes if i["unique"]]
+            unique = {frozenset(u["column_names"]) for u in uniques}
+            foreign = {
+                (frozenset(f["constrained_columns"]), f["referred_table"])
+                for f in database.get_foreign_keys(name)
+            }
+            named = {i["name"] for i in indexes + database.get_check_constraints(name)}
+            gaps += [(name, c.name) for c in table.columns if columns.get(c.name) != c.nullable]
+            gaps += [(name, i.name) for i in table.indexes if i.name not in named]
+            for rule in table.constraints:
+                if isinstance(rule, sa.CheckConstraint):
+                    found = rule.name in named
+                elif isinstance(rule, sa.UniqueConstraint):
+                    found = frozenset(rule.columns.keys()) in unique
+                elif isinstance(rule, sa.ForeignKeyConstraint):
+                    found = (frozenset(rule.column_keys), rule.referred_table.name) in foreign
+                else:
+                    continue  # Primary keys.
+                if not found:
+                    gaps.append((name, rule.name or str(rule.columns.keys())))
+        return gaps
+
+    async with tenant_database[0].connect() as conn:
+        assert await conn.run_sync(missing) == []
+
+
+async def test_references_between_business_rows_cannot_cross_businesses(tenant_database):
+    """The models declare few of these: a foreign key sees past RLS, so it must carry team_id."""
+    async with tenant_database[0].connect() as conn:
+        loose = await conn.execute(
+            sa.text("""
+            WITH owned AS (
+                SELECT attrelid FROM pg_attribute WHERE attname = 'team_id' AND NOT attisdropped
+            ), keys AS (
+                SELECT conrelid, confrelid, ARRAY(
+                    SELECT attname::text FROM pg_attribute
+                    WHERE attrelid = conrelid AND attnum = ANY(conkey) ORDER BY attname
+                ) AS columns
+                FROM pg_constraint
+                WHERE contype = 'f' AND connamespace = 'public'::regnamespace
+                  AND conrelid IN (SELECT * FROM owned) AND confrelid IN (SELECT * FROM owned)
+            )
+            SELECT a.conrelid::regclass || '.' || a.columns[1] FROM keys a
+            WHERE a.confrelid <> 'users'::regclass AND NOT 'team_id' = ANY(a.columns)
+              AND NOT EXISTS (
+                SELECT 1 FROM keys b WHERE b.conrelid = a.conrelid AND b.confrelid = a.confrelid
+                  AND 'team_id' = ANY(b.columns) AND b.columns @> a.columns
+              )
+            """)
+        )
+        # A known exception, so that a second one is noticed.
+        assert loose.scalars().all() == ["stock_reservations.sku_id"]
+        guards = await conn.execute(
+            sa.text("""SELECT tgrelid::regclass::text, tgname::text FROM pg_trigger
+                WHERE NOT tgisinternal ORDER BY tgname, tgrelid::regclass::text""")
+        )
+        assert guards.all() == [
+            ("tenant_invitations", "firstout_invitation_approval_guard"),
+            ("deliveries", "firstout_kit_rollback_guard"),
+            ("laybys", "firstout_kit_rollback_guard"),
+            ("picks", "firstout_kit_rollback_guard"),
+            ("sales_order_lines", "firstout_kit_rollback_guard"),
+            ("sales_orders", "firstout_kit_rollback_guard"),
+            ("stock_return_lines", "firstout_kit_rollback_guard"),
+            ("stock_returns", "firstout_kit_rollback_guard"),
+            ("transfers", "firstout_kit_rollback_guard"),
+            ("stock_reservations", "stock_reservations_mark_change"),
+        ]
+
+
+async def test_migrated_roles_hold_their_preset_permissions(rls_database_url, tenant_database):
+    from app.permissions import ROLE_PRESETS
+
+    async with tenant_database[0].connect() as conn:
+        rows = await conn.execute(
+            sa.text("""SELECT r.slug, p.key FROM roles r JOIN role_permissions p ON p.role_id = r.id
+                JOIN teams t ON t.id = r.team_id WHERE t.slug = 'firstout'""")
+        )
+        assert sorted(rows.all()) == sorted(
+            (slug, key) for slug, keys in ROLE_PRESETS.items() for key in keys
+        )
+
+
+async def test_only_an_approved_invitation_can_be_accepted(tenant_database):
+    """A trigger from migration 125 guards this; the models do not declare it."""
+    admin, _, maker, team, _ = tenant_database
+    owner, legacy, approved = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    insert = """INSERT INTO tenant_invitations
+        (id, team_id, email, role, status, invited_by_user_id, approved_keys, created_at, updated_at)
+        VALUES (:id, :team, :email, 'buyer', 'pending', :owner, {keys}, now(), now())"""
+    accept = sa.text("UPDATE tenant_invitations SET status = 'accepted' WHERE id = :id")
+    async with admin.begin() as conn:
+        await conn.execute(
+            sa.text("""INSERT INTO users
+                (id, team_id, email, password_hash, role, is_disabled, created_at, updated_at)
+                VALUES (:id, :team, :email, '!synthetic', 'owner', false, now(), now())"""),
+            {"id": owner, "team": team, "email": f"inviter-{owner.hex}@example.com"},
+        )
+    try:
+        async with organisation_session(maker, team) as session:
+            for row, keys in ((legacy, "NULL"), (approved, "ARRAY[]::varchar[]")):
+                values = {
+                    "id": row,
+                    "team": team,
+                    "owner": owner,
+                    "email": f"{row.hex}@example.com",
+                }
+                await session.execute(sa.text(insert.format(keys=keys)), values)
+            statuses = await session.execute(sa.text("SELECT id, status FROM tenant_invitations"))
+            assert dict(statuses.all()) == {legacy: "revoked", approved: "pending"}
+            for row in (legacy, approved):
+                with pytest.raises(IntegrityError, match="requires a current Firstout approval"):
+                    async with session.begin_nested():
+                        await session.execute(accept, {"id": row})
+            await session.execute(sa.text("SET LOCAL firstout.invitation_approval_writer = '1'"))
+            with pytest.raises(IntegrityError, match="requires a current Firstout approval"):
+                async with session.begin_nested():
+                    await session.execute(accept, {"id": legacy})
+            await session.execute(accept, {"id": approved})
+            await session.rollback()
+    finally:
+        async with admin.begin() as conn:
+            await conn.execute(sa.text("DELETE FROM users WHERE id = :id"), {"id": owner})
+
+
 async def test_runtime_role_rejects_the_database_owner(tenant_database):
     from app.runtime_database import verify_runtime_role
 

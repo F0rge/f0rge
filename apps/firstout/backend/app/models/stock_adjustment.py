@@ -5,11 +5,12 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import CheckConstraint, Enum, ForeignKey, Numeric, Text
+from sqlalchemy import CheckConstraint, ForeignKey, Numeric, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.column_types import value_enum
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
@@ -38,25 +39,11 @@ class StockAdjustment(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
         index=True,
     )
     reason: Mapped[StockAdjustmentReason] = mapped_column(
-        Enum(
-            StockAdjustmentReason,
-            name="stock_adjustment_reason",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(StockAdjustmentReason, "stock_adjustment_reason"), nullable=False
     )
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     status: Mapped[StockAdjustmentStatus] = mapped_column(
-        Enum(
-            StockAdjustmentStatus,
-            name="stock_adjustment_status",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(StockAdjustmentStatus, "stock_adjustment_status"), nullable=False
     )
     created_by_user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

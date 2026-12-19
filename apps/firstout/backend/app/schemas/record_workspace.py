@@ -6,7 +6,6 @@ from typing import Annotated, Literal, Optional, Union
 
 from pydantic import (
     BaseModel,
-    ConfigDict,
     Field,
     JsonValue,
     PlainSerializer,
@@ -16,6 +15,7 @@ from pydantic import (
 
 from app.schemas.account import AccountResponse
 from app.schemas.audit import AuditEventItem
+from app.schemas.base import StrictModel
 from app.schemas.bill import BillListItem
 from app.schemas.credit_note import CreditNoteResponse
 from app.schemas.customer_crm import CustomerCrmResponse
@@ -240,21 +240,18 @@ WorkspaceRow = Union[
 ]
 
 
-class WorkspaceFilter(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class WorkspaceFilter(StrictModel):
     field: str = Field(min_length=1, max_length=64)
     operator: Literal["eq", "ne", "contains", "gt", "gte", "lt", "lte", "empty", "not_empty"]
     value: Union[str, int, float, bool, None] = None
 
 
-class WorkspaceSort(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class WorkspaceSort(StrictModel):
     field: str = Field(min_length=1, max_length=64)
     direction: Literal["asc", "desc"] = "asc"
 
 
-class WorkspaceQuery(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class WorkspaceQuery(StrictModel):
     q: str = Field(default="", max_length=256)
     lifecycle: Literal["active", "archived", "all"] = "active"
     match: Literal["all", "any"] = "all"
@@ -290,8 +287,7 @@ class WorkspaceQueryResponse(BaseModel):
     bulk_available: bool
 
 
-class WorkspacePreflight(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class WorkspacePreflight(StrictModel):
     action: WorkspaceAction
     ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
     selection_token: Optional[str] = Field(default=None, max_length=131072)
@@ -336,8 +332,7 @@ class WorkspacePreflightResponse(BaseModel):
     blocked_count: int
 
 
-class WorkspaceExecute(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class WorkspaceExecute(StrictModel):
     preflight_token: str = Field(min_length=1, max_length=262144)
     request_id: uuid.UUID
 

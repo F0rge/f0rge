@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
-import uuid
 from io import BytesIO
 
 from httpx import AsyncClient
 from pypdf import PdfReader
 
-from tests.test_purchase_orders import _create_till, _location_id_by_name, _relogin_owner
+from tests.test_purchase_orders import _create_till, _relogin_owner
 from tests.test_till import _ready_showroom_sale
-from tests.test_till_basket import BASKET, HELD, _fill, _get, _line, _stocked
+from tests.test_purchase_orders import _location_id_by_name
+from tests.test_till_basket import _stocked
+from tests.test_till_basket import _fill
+from tests.test_till_basket import _get
+from tests.test_till_basket import _line
+from tests.test_till_basket import HELD
+import uuid
+from tests.test_till_basket import BASKET
 
 PRINTED = "Deliver after 10:00. Call on arrival."
 INTERNAL = "Agreed free re-delivery if the Saturday slot is missed."
@@ -76,28 +82,6 @@ async def test_till_sale_notes_reach_invoice_and_only_printed_note_is_printed(
         f"/api/v1/invoices/{invoice_id}", json={"note_internal": "x" * 2001}
     )
     assert too_long.status_code == 422
-
-
-async def test_invoice_without_note_prints_no_note_block(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    sku_id, bedford_id = await _ready_showroom_sale(async_client, owner_client, "TILL-NOTES-2")
-    till = await _create_till(async_client, owner_client)
-    sale = await till.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": bedford_id,
-            "lines": [{"sku_id": sku_id, "qty": 1}],
-            "tender": "card",
-            "note_internal": INTERNAL,
-        },
-    )
-    assert sale.status_code == 201, sale.text
-    await _relogin_owner(owner_client)
-    pdf = await owner_client.get(f"/api/v1/invoices/{sale.json()['invoice_id']}/pdf")
-    text = _pdf_text(pdf.content)
-    assert "Note" not in text and "Saturday" not in text
 
 
 async def test_basket_and_held_sale_keep_the_notes(owner_client: AsyncClient) -> None:

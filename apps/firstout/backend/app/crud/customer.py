@@ -7,7 +7,6 @@ from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import Row, and_, case, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.customer import Customer
 from app.models.layby import Layby, LaybyStatus
@@ -34,9 +33,6 @@ class CustomerLaybyAgg:
 
 
 class CustomerCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(self, customer_id: uuid.UUID) -> Optional[Customer]:
         return (
             await self.db.execute(

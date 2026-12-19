@@ -10,7 +10,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.tax_invoice import InvoiceLine, TaxInvoice
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 from tests.test_purchase_orders import _location_id_by_name
 from tests.test_till_basket import SALES, _line, _stocked
 
@@ -236,9 +236,7 @@ async def test_archive_restore_lifecycle_status_filters_and_kpis(
     assert restored.status_code == 200 and restored.json()["is_archived"] is False
     assert (await owner_client.post(f"{INVOICES}/{overdue['id']}/restore")).status_code == 400
 
-    await create_test_staff(owner_client, email="till-invoices@example.com", role="till")
-    async_client.headers.pop("Authorization", None)
-    assert (await authenticate_as(async_client, "till-invoices@example.com")).status_code == 200
+    await sign_in_staff(async_client, "till-invoices@example.com", "till")
     assert (await async_client.post(f"{INVOICES}/{overdue['id']}/archive")).status_code == 403
     assert (
         await async_client.post(
@@ -255,9 +253,7 @@ async def test_line_discounts_need_the_till_discount_permission(
     async_client: AsyncClient, owner_client: AsyncClient
 ) -> None:
     customer_id = await _customer(owner_client, "Discount buyer")
-    await create_test_staff(owner_client, email="books-invoices@example.com", role="books")
-    async_client.headers.pop("Authorization", None)
-    assert (await authenticate_as(async_client, "books-invoices@example.com")).status_code == 200
+    await sign_in_staff(async_client, "books-invoices@example.com", "books")
     line = {**_free("Repair", "100.00"), "discount_percent": "5"}
     refused = await async_client.post(
         INVOICES,

@@ -6,7 +6,6 @@ from typing import Optional
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.till_basket import TillBasket
 from f0rge_db.crud import BaseCRUD
@@ -14,9 +13,6 @@ from f0rge_db.organisation import tenant_id_ctx
 
 
 class TillBasketCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def owned(
         self,
         user_id: uuid.UUID,

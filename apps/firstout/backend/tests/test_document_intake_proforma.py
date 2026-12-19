@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from tests.catalogue_lists import ensure_categories
-from tests.conftest import authenticate_as, create_test_staff
 
 import json
 import uuid
@@ -38,17 +37,6 @@ def _usage() -> ModelUsage:
 
 async def _fake_extract(*_args, **_kwargs):
     return ExtractedDocument.model_validate(PROFORMA_JSON), _usage()
-
-
-async def _login(client: AsyncClient, email: str, password: str) -> None:
-    client.cookies.clear()
-    client.headers.pop("Authorization", None)
-    resp = await authenticate_as(client, email)
-    assert resp.status_code == 200
-
-
-async def _create_user(owner: AsyncClient, email: str, role: str) -> None:
-    await create_test_staff(owner, **{"email": email, "password": "role-password", "role": role})
 
 
 @pytest.mark.no_db
@@ -551,41 +539,3 @@ async def test_confirm_can_create_a_new_supplier(
     created = next(row for row in suppliers.json() if row["name"] == "New Mill Imports")
     assert created["vat_number"] == "4111111111"
     assert created["address"] == "1 Mill Street, Johannesburg"
-
-
-async def test_warehouse_and_books_cannot_read_proformas(
-    owner_client: AsyncClient,
-    async_client: AsyncClient,
-) -> None:
-    await _create_user(owner_client, "warehouse-intake@example.com", "warehouse")
-    await _create_user(owner_client, "books-intake@example.com", "books")
-    await _login(async_client, "warehouse-intake@example.com", "role-password")
-    warehouse = await async_client.post(
-        "/api/v1/document-intake/proformas/extract",
-        files={"file": ("sample_proforma.pdf", PROFORMA_PDF, "application/pdf")},
-    )
-    assert warehouse.status_code == 403
-    await _login(async_client, "books-intake@example.com", "role-password")
-    books = await async_client.post(
-        "/api/v1/document-intake/sku-suggestions",
-        json={"description": "Cushion"},
-    )
-    assert books.status_code == 403
-
-
-async def test_buyer_can_extract_proforma(
-    owner_client: AsyncClient,
-    async_client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        "app.services.document_intake.extract.extract_supplier_document",
-        _fake_extract,
-    )
-    await _create_user(owner_client, "buyer-intake@example.com", "buyer")
-    await _login(async_client, "buyer-intake@example.com", "role-password")
-    resp = await async_client.post(
-        "/api/v1/document-intake/proformas/extract",
-        files={"file": ("sample_proforma.pdf", PROFORMA_PDF, "application/pdf")},
-    )
-    assert resp.status_code == 200

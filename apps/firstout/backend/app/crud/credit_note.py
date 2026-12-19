@@ -4,7 +4,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, aliased
 
 from app.models.credit_note import CreditNote
@@ -14,9 +13,6 @@ from f0rge_db.crud import BaseCRUD
 
 
 class CreditNoteCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(self, credit_note_id: uuid.UUID) -> Optional[CreditNote]:
         return (
             await self.db.execute(

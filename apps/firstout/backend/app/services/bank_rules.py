@@ -12,7 +12,8 @@ from app.models.account import Account
 from app.models.bank_rule import BankRule
 from app.services.chart_of_accounts import require_bank_coding_account
 from app.schemas.bank_rule import BankRuleCreate, BankRuleResponse, BankRuleUpdate
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from app.services.found import found
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -64,15 +65,10 @@ class BankRuleService:
         await self.crud.delete_and_commit(rule)
 
     async def _get_or_404(self, rule_id: uuid.UUID) -> BankRule:
-        rule = await self.crud.get_by_id(rule_id)
-        if rule is None:
-            raise NotFoundError("Bank rule not found")
-        return rule
+        return found(await self.crud.get_by_id(rule_id), "Bank rule not found")
 
     async def _require_bank_account(self, account_id: uuid.UUID) -> Account:
-        account = await self.account_crud.get_by_id(account_id)
-        if account is None:
-            raise NotFoundError("Account not found")
+        account = found(await self.account_crud.get_by_id(account_id), "Account not found")
         if not account.is_bank:
             raise ValidationError("Account is not a bank reconciliation target")
         return account
@@ -80,9 +76,7 @@ class BankRuleService:
     async def _require_target_account(
         self, account_id: uuid.UUID, bank_account_id: uuid.UUID
     ) -> Account:
-        account = await self.account_crud.get_by_id(account_id)
-        if account is None:
-            raise NotFoundError("Account not found")
+        account = found(await self.account_crud.get_by_id(account_id), "Account not found")
         if account.id == bank_account_id:
             raise ValidationError("Target account cannot be the bank account")
         require_bank_coding_account(account)

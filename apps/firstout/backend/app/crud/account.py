@@ -7,7 +7,6 @@ from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import Row, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import ColumnElement
 
 from app.models.account import Account
@@ -17,9 +16,6 @@ from f0rge_db.organisation import tenant_id_ctx
 
 
 class AccountCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(
         self, account_id: uuid.UUID, *, for_update: bool = False
     ) -> Optional[Account]:

@@ -5,9 +5,10 @@ import uuid
 from decimal import Decimal
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from app.models.sales_order import SalesOrderStatus
+from app.schemas.base import OrmModel
 
 
 class SalesOrderLineCreate(BaseModel):
@@ -33,7 +34,7 @@ class SalesOrderConfirm(BaseModel):
     deposit: Optional[SalesOrderPaymentCreate] = None
 
 
-class SalesOrderLineResponse(BaseModel):
+class SalesOrderLineResponse(OrmModel):
     id: uuid.UUID
     sku_id: uuid.UUID
     our_ref: str
@@ -50,19 +51,15 @@ class SalesOrderLineResponse(BaseModel):
     held_qty: int
     hold_location_id: Optional[uuid.UUID]
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class SalesOrderPaymentResponse(BaseModel):
+class SalesOrderPaymentResponse(OrmModel):
     id: uuid.UUID
     amount: Decimal
     tender: str
     paid_on: datetime.date
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class SalesOrderListItem(BaseModel):
+class SalesOrderHeader(OrmModel):
     is_archive: bool = False
     source_amounts_known: bool = True
     source_currency_known: bool = True
@@ -74,6 +71,9 @@ class SalesOrderListItem(BaseModel):
     location_id: Optional[uuid.UUID]
     location_name: Optional[str]
     invoice_id: Optional[uuid.UUID]
+
+
+class SalesOrderListItem(SalesOrderHeader):
     hold_stock: bool
     awaiting_stock: bool
     status: SalesOrderStatus
@@ -87,21 +87,8 @@ class SalesOrderListItem(BaseModel):
     created_at: datetime.datetime
     updated_at: datetime.datetime
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class SalesOrderResponse(BaseModel):
-    is_archive: bool = False
-    source_amounts_known: bool = True
-    source_currency_known: bool = True
-    id: uuid.UUID
-    so_number: str
-    customer_id: uuid.UUID
-    customer_name: str
-    quote_id: Optional[uuid.UUID]
-    location_id: Optional[uuid.UUID]
-    location_name: Optional[str]
-    invoice_id: Optional[uuid.UUID]
+class SalesOrderResponse(SalesOrderHeader):
     # The tax invoice's number once the order is invoiced.
     invoice_number: Optional[str] = None
     # Storefront orders only: the handoff's status (pending, processing, stock_conflict,
@@ -125,5 +112,3 @@ class SalesOrderResponse(BaseModel):
     payments: list[SalesOrderPaymentResponse]
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)

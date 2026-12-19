@@ -6,7 +6,7 @@ from app.crud.account import AccountCRUD
 from app.crud.category_account_map import CategoryAccountMapCRUD
 from app.models.category_account_map import CategoryAccountMap
 from app.schemas.category_account_map import CategoryAccountMapResponse, CategoryAccountMapUpsert
-from f0rge_core.exceptions import NotFoundError
+from app.services.found import found
 from f0rge_db.crud import unit_of_work
 
 
@@ -52,9 +52,7 @@ class CategoryMapService:
             data.stock_adj_code,
             data.count_var_code,
         ):
-            account = await self.account_crud.get_by_code(code)
-            if account is None:
-                raise NotFoundError(f"Account {code} not found")
+            found(await self.account_crud.get_by_code(code), f"Account {code} not found")
 
     @staticmethod
     def _to_response(row: CategoryAccountMap) -> CategoryAccountMapResponse:

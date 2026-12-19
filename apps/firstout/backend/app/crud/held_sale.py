@@ -6,7 +6,6 @@ from typing import Optional
 
 from sqlalchemy import any_, bindparam, delete, select
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.customer import Customer
 from app.models.held_sale import HeldSale
@@ -20,9 +19,6 @@ from f0rge_db.organisation import tenant_id_ctx
 
 
 class HeldSaleCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def showroom(self, location_id: uuid.UUID, *, lock: bool = False) -> Optional[Location]:
         query = select(Location).where(
             Location.team_id == tenant_id_ctx.get(),

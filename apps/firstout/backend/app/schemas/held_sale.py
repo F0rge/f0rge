@@ -7,15 +7,14 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas.base import StrictModel
 from app.schemas.invoice import DocumentNote
 
 MAX_HELD_LINES = 100
 MAX_HELD_NOTE_LENGTH = 500
 
 
-class HeldSaleLineCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class HeldSaleLineCreate(StrictModel):
     sku_id: uuid.UUID
     qty: int = Field(gt=0, le=999_999)
     discount_percent: Decimal = Field(
@@ -33,10 +32,8 @@ def _check_basket_lines(lines: list[HeldSaleLineCreate], linked: dict[uuid.UUID,
         raise ValueError("A pick cannot be linked to multiple lines")
 
 
-class TillBasketUpdate(BaseModel):
+class TillBasketUpdate(StrictModel):
     """Whole-basket replace; an empty line list is a valid open basket."""
-
-    model_config = ConfigDict(extra="forbid")
 
     version: int = Field(ge=1)
     operation_id: uuid.UUID
@@ -89,9 +86,7 @@ class TillBasket(BaseModel):
     expired_at: Optional[datetime.datetime] = None
 
 
-class HeldSaleCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class HeldSaleCreate(StrictModel):
     id: uuid.UUID
     location_id: uuid.UUID
     customer_id: Optional[uuid.UUID] = None
@@ -119,17 +114,13 @@ class HeldSaleCreate(BaseModel):
         return self
 
 
-class HeldSaleNoteUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class HeldSaleNoteUpdate(StrictModel):
     location_id: uuid.UUID
     version: int = Field(ge=1)
     note: Optional[str] = Field(max_length=MAX_HELD_NOTE_LENGTH)
 
 
-class HeldSaleResume(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class HeldSaleResume(StrictModel):
     location_id: uuid.UUID
     operation_id: uuid.UUID
     version: int = Field(ge=1)
@@ -150,9 +141,7 @@ class HeldSaleResumeResult(BaseModel):
     basket: Optional[TillBasket] = None
 
 
-class HeldSaleDelete(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class HeldSaleDelete(StrictModel):
     location_id: uuid.UUID
     ids: list[uuid.UUID]
     all: bool = False

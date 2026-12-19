@@ -4,7 +4,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.document_sequence import DEFAULT_DOCUMENT_PADDING, DocumentSequence
 from f0rge_db.crud import BaseCRUD
@@ -27,9 +26,6 @@ DOCUMENT_TYPE_DEFAULTS: dict[str, tuple[str, int]] = {
 
 
 class DocumentSequenceCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_team_and_type(
         self,
         team_id: uuid.UUID,

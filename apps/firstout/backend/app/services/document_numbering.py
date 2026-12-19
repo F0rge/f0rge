@@ -11,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.crud.document_sequence import DOCUMENT_TYPE_DEFAULTS, DocumentSequenceCRUD
 from app.crud.user import TeamCRUD
 from app.models.document_sequence import DocumentSequence
-from f0rge_core.exceptions import NotFoundError, ValidationError
+from app.services.found import found
+from f0rge_core.exceptions import ValidationError
 
 _PREFIX_PATTERN = re.compile(r"^[A-Za-z0-9]{1,8}$")
 
@@ -25,9 +26,7 @@ class DocumentNumberingService:
     async def resolve_team_id(self, team_id: Optional[uuid.UUID] = None) -> uuid.UUID:
         if team_id is not None:
             return team_id
-        team = await self.team_crud.get_first()
-        if team is None:
-            raise NotFoundError("Team not found")
+        team = found(await self.team_crud.get_first(), "Team not found")
         return team.id
 
     async def ensure_all_for_team(self, team_id: uuid.UUID) -> None:

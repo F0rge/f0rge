@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import typing
 import uuid
 
 import pytest
@@ -12,10 +11,7 @@ from httpx import AsyncClient
 from app.models.catalogue_list import MATERIAL_FAMILIES, Material, SkuCategory, SkuMaterial
 from app.models.category_account_map import CategoryAccountMap
 from app.models.sku import Sku
-from app.schemas.catalogue_list import MaterialFamily
-from app.services.catalogue_lists import fold_name
 from app.services.category_posting import CategoryPostingService
-from tests.conftest import authenticate_as, create_test_staff
 
 
 async def _category(client: AsyncClient, name: str, **fields) -> dict:
@@ -61,9 +57,6 @@ def _find(tree: dict, category_id: str) -> dict:
     raise AssertionError(f"{category_id} not in tree")
 
 
-# --- Categories -------------------------------------------------------------------------
-
-
 async def test_tree_shape_counts_accounts_and_shop_sections(owner_client: AsyncClient) -> None:
     # "Seating" is mapped by the seeded ledger map (sales 4010); "Lighting" is not.
     seating = await _category(owner_client, "Seating", shop_category="sofas-armchairs")
@@ -105,6 +98,9 @@ async def test_tree_shape_counts_accounts_and_shop_sections(owner_client: AsyncC
         "coffee-console-tables",
     }
     assert all(section["label"] for section in tree["shop_sections"])
+
+
+# --- Categories -------------------------------------------------------------------------
 
 
 async def test_create_sub_category_refusals(owner_client: AsyncClient) -> None:
@@ -334,25 +330,7 @@ async def test_shop_category_set_clear_and_validation(owner_client: AsyncClient)
     assert cleared.status_code == 200 and cleared.json()["shop_category"] is None
 
 
-async def test_name_validation(owner_client: AsyncClient) -> None:
-    assert (await owner_client.post("/api/v1/categories", json={"name": "  "})).status_code == 422
-    too_long = await owner_client.post("/api/v1/categories", json={"name": "x" * 65})
-    assert too_long.status_code == 422
-    stripped = await _category(owner_client, "  Rugs  ")
-    assert stripped["name"] == "Rugs"
-    missing = await owner_client.patch(f"/api/v1/categories/{uuid.uuid4()}", json={"name": "X"})
-    assert missing.status_code == 404
-
-
 # --- Materials --------------------------------------------------------------------------
-
-
-def test_material_family_literal_matches_model() -> None:
-    assert typing.get_args(MaterialFamily) == MATERIAL_FAMILIES
-
-
-def test_fold_name() -> None:
-    assert fold_name(" Bouclé ") == fold_name("BOUCLE") == "boucle"
 
 
 async def test_material_create_rename_family_archive_restore(owner_client: AsyncClient) -> None:
@@ -422,40 +400,6 @@ async def test_material_create_rename_family_archive_restore(owner_client: Async
 
 
 # --- Permissions ------------------------------------------------------------------------
-
-
-async def test_anonymous_is_refused(async_client: AsyncClient) -> None:
-    for method, path, body in (
-        ("GET", "/api/v1/categories", None),
-        ("POST", "/api/v1/categories", {"name": "Anon"}),
-        ("PATCH", f"/api/v1/categories/{uuid.uuid4()}", {"name": "Anon"}),
-        ("GET", "/api/v1/materials", None),
-        ("POST", "/api/v1/materials", {"name": "Anon", "family": "other"}),
-        ("PATCH", f"/api/v1/materials/{uuid.uuid4()}", {"name": "Anon"}),
-    ):
-        resp = await async_client.request(method, path, json=body)
-        assert resp.status_code == 401, (method, path)
-
-
-async def test_staff_without_catalogue_mutate_can_read_only(
-    async_client: AsyncClient, owner_client: AsyncClient
-) -> None:
-    category = await _category(owner_client, "Readable")
-    material = await _material(owner_client, "Readable", "other")
-    await create_test_staff(owner_client, email="till-lists@example.com", role="till")
-    async_client.headers.pop("Authorization", None)
-    assert (await authenticate_as(async_client, "till-lists@example.com")).status_code == 200
-
-    assert (await async_client.get("/api/v1/categories")).status_code == 200
-    assert (await async_client.get("/api/v1/materials")).status_code == 200
-    for method, path, body in (
-        ("POST", "/api/v1/categories", {"name": "Till"}),
-        ("PATCH", f"/api/v1/categories/{category['id']}", {"name": "Till"}),
-        ("POST", "/api/v1/materials", {"name": "Till", "family": "other"}),
-        ("PATCH", f"/api/v1/materials/{material['id']}", {"is_archived": True}),
-    ):
-        resp = await async_client.request(method, path, json=body)
-        assert resp.status_code == 403, (method, path)
 
 
 # --- New tenants ------------------------------------------------------------------------

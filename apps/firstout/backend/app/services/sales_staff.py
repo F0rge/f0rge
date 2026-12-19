@@ -31,8 +31,9 @@ from app.schemas.sales_staff import (
     SalesStaffResponse,
     SalesStaffUpdate,
 )
+from app.services.found import found
 from app.services.vat import CENT
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 ZERO = Decimal("0.00")
@@ -67,10 +68,7 @@ class SalesStaffService:
         stmt = select(SalesStaff).where(SalesStaff.id == staff_id)
         if for_update:
             stmt = stmt.with_for_update()
-        staff = (await self.db.scalars(stmt)).one_or_none()
-        if staff is None:
-            raise NotFoundError("Sales colleague not found")
-        return staff
+        return found((await self.db.scalars(stmt)).one_or_none(), "Sales colleague not found")
 
     async def create(self, data: SalesStaffCreate) -> SalesStaffResponse:
         async with unit_of_work(self.db):

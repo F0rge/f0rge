@@ -23,6 +23,7 @@ from app.crud.mcp_operation import McpOperationCRUD
 from app.exceptions import ForbiddenError
 from app.models.mcp_operation import McpOperation
 from app.models.mcp_token import McpToken
+from app.services.found import found
 from app.services.mcp_action_types import Action
 from app.services.mcp_route_runner import RouteOutcome
 from app.services.mcp_tokens import McpTokenService
@@ -163,9 +164,10 @@ async def finish_route_operation(
     db: AsyncSession, token: McpToken, request_id: uuid.UUID, outcome: RouteOutcome
 ) -> dict[str, Any]:
     """Record what the route answered. Without an answer the receipt stays started."""
-    op = await McpOperationCRUD(db, token.team_id, token.user_id).by_request(token, request_id)
-    if op is None:
-        raise NotFoundError("No operation found for this token and request ID")
+    op = found(
+        await McpOperationCRUD(db, token.team_id, token.user_id).by_request(token, request_id),
+        "No operation found for this token and request ID",
+    )
     if outcome.audit == "success":
         op.result = outcome.receipt
         op.completed_at = datetime.now(UTC)

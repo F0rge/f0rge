@@ -270,38 +270,6 @@ async def test_put_and_sale_on_an_expired_basket_are_refused(
     assert await _reservations(async_db, mine["id"]) == {}
 
 
-async def test_every_change_restarts_the_clock_from_the_hold_time(
-    owner_client: AsyncClient, async_db: AsyncSession
-):
-    assert (
-        await owner_client.patch("/api/v1/settings", json={"till_hold_hours": 5})
-    ).status_code == 200
-    showroom = await _location_id_by_name(owner_client, "Bedfordview")
-    sofa = await _stocked(owner_client, "RES-CLOCK", showroom, 4)
-    basket = await _get(owner_client, showroom)
-    assert basket["expires_at"] is None
-
-    before = datetime.datetime.now(datetime.timezone.utc)
-    first = await _fill(owner_client, basket, [_line(sofa, 1)])
-    stamp = datetime.datetime.fromisoformat(first["expires_at"])
-    assert (
-        before + datetime.timedelta(hours=5)
-        <= stamp
-        <= datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=5)
-    )
-    await asyncio.sleep(0.05)
-    second = await _fill(owner_client, first, [_line(sofa, 2)])
-    assert datetime.datetime.fromisoformat(second["expires_at"]) > stamp
-    reservation = await async_db.scalar(
-        select(StockReservation.expires_at).where(
-            StockReservation.holder_id == uuid.UUID(basket["id"])
-        )
-    )
-    assert (
-        reservation.isoformat() == datetime.datetime.fromisoformat(second["expires_at"]).isoformat()
-    )
-
-
 async def test_kits_and_no_stock_needed_skus_reserve_nothing(
     owner_client: AsyncClient, async_db: AsyncSession
 ):

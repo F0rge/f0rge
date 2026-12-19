@@ -4,7 +4,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from app.models.customer import Customer
@@ -18,9 +17,6 @@ from f0rge_db.crud import BaseCRUD
 
 
 class DeliveryCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     def _options(self) -> tuple:
         return (
             selectinload(Delivery.invoice).selectinload(TaxInvoice.customer),

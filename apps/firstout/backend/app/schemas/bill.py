@@ -5,9 +5,10 @@ import uuid
 from decimal import Decimal
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 
+from app.schemas.base import OrmModel
 from app.schemas.quantity import Quantity
 
 BillApproval = Literal["draft", "awaiting_approval", "approved"]
@@ -62,7 +63,7 @@ class BillUpdate(BaseModel):
     purchase_order_id: Optional[uuid.UUID] = None
 
 
-class BillLineResponse(BaseModel):
+class BillLineResponse(OrmModel):
     id: uuid.UUID
     description: str
     qty: Quantity
@@ -74,10 +75,8 @@ class BillLineResponse(BaseModel):
     amount_vat: Decimal
     sort_order: int
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class BillAttachmentResponse(BaseModel):
+class BillAttachmentResponse(OrmModel):
     id: uuid.UUID
     filename: str
     content_type: str
@@ -86,10 +85,8 @@ class BillAttachmentResponse(BaseModel):
     # The previous release's single file, not yet a bill_attachments row: download only.
     read_only: bool = False
 
-    model_config = ConfigDict(from_attributes=True)
 
-
-class BillListItem(BaseModel):
+class BillListItem(OrmModel):
     is_archive: bool
     fx_rate_known: bool
     id: uuid.UUID
@@ -118,8 +115,6 @@ class BillListItem(BaseModel):
     purchase_order_id: Optional[uuid.UUID] = None
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class BillResponse(BillListItem):

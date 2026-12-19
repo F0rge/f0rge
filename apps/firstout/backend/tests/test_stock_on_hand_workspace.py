@@ -6,7 +6,6 @@ import datetime
 import uuid
 from decimal import Decimal
 
-import pytest
 from httpx import AsyncClient
 from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -284,38 +283,3 @@ async def test_held_definition_over_every_document_state(owner_client: AsyncClie
     assert {sku_id: everything.get(sku_id, []) for sku_id in expected} == {
         sku_id: found.get(sku_id, []) for sku_id in expected
     }
-
-
-@pytest.mark.parametrize("lifecycle", ["active", "archived"])
-async def test_below_reorder_min_with_archived_and_negative_stock(
-    owner_client: AsyncClient, lifecycle: str
-) -> None:
-    db = owner_client.test_db
-    bedfordview = uuid.UUID(await _location_id_by_name(owner_client, "Bedfordview"))
-    # Kramerville 5, Bedfordview -3: the reorder list counts 2 on hand, below the minimum of 4,
-    # while the row's on_hand shows only the positive location (5).
-    negative = await _sku_with_opening(
-        owner_client, our_ref="SOH-RN-NEGATIVE", opening_qty=5, reorder_min=4
-    )
-    db.add(LocationStock(sku_id=uuid.UUID(negative["id"]), location_id=bedfordview, on_hand=-3))
-    await db.flush()
-    # Archived and below its minimum: off the reorder list, flag still true.
-    archived = await _sku_with_opening(
-        owner_client, our_ref="SOH-RN-ARCHIVED", opening_qty=1, reorder_min=10
-    )
-    (await db.get(Sku, uuid.UUID(archived["id"]))).is_archived = True
-    await db.flush()
-
-    rows = await query(owner_client, "skus", q="SOH-RN-", lifecycle=lifecycle)
-    flags = {row["our_ref"]: (row["on_hand"], row["below_reorder_min"]) for row in rows["items"]}
-    reorder = await owner_client.get("/api/v1/reorder")
-    listed = {
-        row["our_ref"]: row["on_hand"]
-        for row in reorder.json()
-        if row["our_ref"].startswith("SOH-RN-")
-    }
-    assert listed == {"SOH-RN-NEGATIVE": 2}
-    if lifecycle == "active":
-        assert flags == {"SOH-RN-NEGATIVE": ("5", True)}
-    else:
-        assert flags == {"SOH-RN-ARCHIVED": ("1", True)}

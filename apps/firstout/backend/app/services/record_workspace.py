@@ -45,6 +45,7 @@ from app.services.credit_notes import CreditNoteService
 from app.services.customers_crm import CustomersCrmService
 from app.services.customer_credit import CREDIT_OVERRIDE_KEYS
 from app.services.deliveries import DeliveriesService
+from app.services.found import found
 from app.services.invoices import InvoiceService
 from app.services.journals import JournalService, journals_visible_to
 from app.services.laybys import LaybysService
@@ -83,7 +84,7 @@ from app.services.sku_archive import SkuArchiveService
 from app.services.stock_availability import StockAvailability
 from app.services.stock_returns import StockReturnsService
 from app.services.transfers import TransferService
-from f0rge_core.exceptions import NotFoundError, ValidationError
+from f0rge_core.exceptions import ValidationError
 
 
 SERVICES = {
@@ -195,10 +196,9 @@ class RecordWorkspaceService:
 
     async def row(self, resource: str, record_id: uuid.UUID, actor: uuid.UUID) -> BaseModel:
         """Reload just the reviewed record."""
-        record = (await self.load(resource, [record_id], actor)).get(record_id)
-        if record is None:
-            raise NotFoundError("Record not found")
-        return record
+        return found(
+            (await self.load(resource, [record_id], actor)).get(record_id), "Record not found"
+        )
 
     async def query(
         self, resource: str, query: WorkspaceQuery, actor: uuid.UUID

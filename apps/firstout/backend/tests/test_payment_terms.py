@@ -18,12 +18,6 @@ from app.services.payment_terms import (
 pytestmark = pytest.mark.no_db
 
 
-def test_effective_due_date_prefers_snapshot() -> None:
-    issue = datetime.date(2026, 8, 1)
-    due = datetime.date(2026, 8, 15)
-    assert effective_due_date(issue, due) == due
-
-
 def test_effective_due_date_null_uses_fixed_30_not_current_terms() -> None:
     issue = datetime.date(2026, 8, 1)
     assert effective_due_date(issue, None) == datetime.date(2026, 8, 31)

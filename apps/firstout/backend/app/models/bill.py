@@ -11,7 +11,6 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
-    Enum,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -30,6 +29,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.column_types import value_enum
 from app.models.tenant import TenantOwnedMixin
 from app.services.settlement import SettlementStatus, bill_settlement_status
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
@@ -72,13 +72,7 @@ class Bill(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     amount_paid_zar: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
     amount_paid_foreign: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
     payment_status: Mapped[SettlementStatus] = mapped_column(
-        Enum(
-            SettlementStatus,
-            name="bill_payment_status",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
+        value_enum(SettlementStatus, "bill_payment_status"),
         nullable=False,
         default=SettlementStatus.UNPAID,
         server_default=SettlementStatus.UNPAID.value,
@@ -88,13 +82,7 @@ class Bill(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
     due_date: Mapped[Optional[datetime.date]] = mapped_column(Date, nullable=True)
     # Only approved bills are posted to the ledger and can be paid.
     approval_status: Mapped[BillApprovalStatus] = mapped_column(
-        Enum(
-            BillApprovalStatus,
-            name="bill_approval_status",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
+        value_enum(BillApprovalStatus, "bill_approval_status"),
         nullable=False,
         default=BillApprovalStatus.APPROVED,
         server_default=BillApprovalStatus.APPROVED.value,

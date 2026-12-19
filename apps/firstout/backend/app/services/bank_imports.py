@@ -56,6 +56,7 @@ from app.services.bank_match_rank import (
     rank_documents,
     unique_auto_match,
 )
+from app.services.found import found
 from app.services.settlement import cents, format_money
 from app.services.bank_csv import parse_bank_csv
 from app.services.chart_of_accounts import (
@@ -137,16 +138,12 @@ class BankImportService:
         self, import_id: uuid.UUID, closing: BankStatementClosing
     ) -> None:
         async with unit_of_work(self.db):
-            bank_import = await self.crud.lock_import(import_id)
-            if bank_import is None:
-                raise NotFoundError("Bank import not found")
+            bank_import = found(await self.crud.lock_import(import_id), "Bank import not found")
             self._set_statement_closing(bank_import, closing)
 
     async def delete(self, import_id: uuid.UUID, user_id: uuid.UUID) -> None:
         async with unit_of_work(self.db):
-            bank_import = await self.crud.lock_import(import_id)
-            if bank_import is None:
-                raise NotFoundError("Bank import not found")
+            bank_import = found(await self.crud.lock_import(import_id), "Bank import not found")
             matched = await self.crud.lock_and_count_matches(import_id)
             if matched:
                 lines = "line is" if matched == 1 else "lines are"
@@ -166,9 +163,10 @@ class BankImportService:
         self, import_id: uuid.UUID, line_id: uuid.UUID, excluded: bool, user_id: uuid.UUID
     ) -> None:
         async with unit_of_work(self.db):
-            line = await self.line_crud.get_by_id(line_id, import_id=import_id, for_update=True)
-            if line is None:
-                raise NotFoundError("Bank import line not found")
+            line = found(
+                await self.line_crud.get_by_id(line_id, import_id=import_id, for_update=True),
+                "Bank import line not found",
+            )
             if self._is_matched(line):
                 raise ValidationError("Line is already matched")
             if (line.excluded_at is not None) == excluded:
@@ -190,9 +188,9 @@ class BankImportService:
     async def match_candidates(
         self, import_id: uuid.UUID, line_id: uuid.UUID
     ) -> BankMatchCandidates:
-        target = await self.line_crud.get_for_matching(import_id, line_id)
-        if target is None:
-            raise NotFoundError("Bank import line not found")
+        target = found(
+            await self.line_crud.get_for_matching(import_id, line_id), "Bank import line not found"
+        )
         line, account_id = target
         if self._is_matched(line):
             raise ValidationError("Line is already matched")
@@ -261,9 +259,7 @@ class BankImportService:
                 assert data.journal_id is not None
                 await self._match_journal(bank_import, line, data.journal_id)
 
-        reloaded = await self.line_crud.get_by_id(line_id)
-        assert reloaded is not None
-        return await self._line_to_response(reloaded)
+        return await self._reloaded_line(line_id)
 
     async def apply_rule(
         self,
@@ -275,9 +271,7 @@ class BankImportService:
         bank_import = await self._require_import(import_id)
         async with unit_of_work(self.db):
             line = await self._lock_unmatched_line(import_id, line_id)
-            rule = await self.rule_crud.get_by_id(data.rule_id)
-            if rule is None:
-                raise NotFoundError("Bank rule not found")
+            rule = found(await self.rule_crud.get_by_id(data.rule_id), "Bank rule not found")
             if not rule.is_active:
                 raise ValidationError("Bank rule is not active")
             if rule.bank_account_id != bank_import.account_id:
@@ -288,9 +282,7 @@ class BankImportService:
                 bank_import, line, rule.target_account_id, line.description, "bank-rule", user_id
             )
 
-        reloaded = await self.line_crud.get_by_id(line_id)
-        assert reloaded is not None
-        return await self._line_to_response(reloaded)
+        return await self._reloaded_line(line_id)
 
     async def create_journal(
         self,
@@ -303,15 +295,11 @@ class BankImportService:
         bank_import = await self._require_import(import_id)
         async with unit_of_work(self.db):
             line = await self._lock_unmatched_line(import_id, line_id)
-            account = await self.account_crud.get_by_id(data.account_id)
-            if account is None:
-                raise NotFoundError("Account not found")
+            account = found(await self.account_crud.get_by_id(data.account_id), "Account not found")
             require_bank_coding_account(account)
             memo = (data.memo or "").strip() or line.description
             await self._post_line_journal(bank_import, line, account.id, memo, "bank-line", user_id)
-        reloaded = await self.line_crud.get_by_id(line_id)
-        assert reloaded is not None
-        return await self._line_to_response(reloaded)
+        return await self._reloaded_line(line_id)
 
     async def _post_line_journal(
         self,
@@ -363,9 +351,10 @@ class BankImportService:
         if line.matched_journal_id is None:
             raise ValidationError("Line is not matched to a journal")
 
-        journal = await self.journal_crud.get_entry_by_id(line.matched_journal_id, for_update=True)
-        if journal is None:
-            raise NotFoundError("Journal not found")
+        journal = found(
+            await self.journal_crud.get_entry_by_id(line.matched_journal_id, for_update=True),
+            "Journal not found",
+        )
         if journal.document_type != JournalDocumentType.MANUAL:
             raise ValidationError("Line is not matched to a manual journal")
         if journal.status == JournalStatus.VOIDED:
@@ -385,9 +374,7 @@ class BankImportService:
         accounts = await self.account_crud.lock_posting_accounts_by_id(
             {counterparties[0].account_id, data.account_id}
         )
-        target = accounts.get(data.account_id)
-        if target is None:
-            raise NotFoundError("Account not found")
+        target = found(accounts.get(data.account_id), "Account not found")
         require_postable_account(target)
         require_postable_account(accounts[counterparties[0].account_id])
         if target.id == bank_import.account_id:
@@ -420,9 +407,7 @@ class BankImportService:
                     note=note,
                 )
 
-        reloaded = await self.line_crud.get_by_id(line_id)
-        assert reloaded is not None
-        return await self._line_to_response(reloaded)
+        return await self._reloaded_line(line_id)
 
     async def unmatch(
         self, import_id: uuid.UUID, line_id: uuid.UUID, user_id: uuid.UUID
@@ -435,9 +420,10 @@ class BankImportService:
         """
         bank_import = await self._require_import(import_id)
         async with unit_of_work(self.db):
-            line = await self.line_crud.get_by_id(line_id, import_id=import_id, for_update=True)
-            if line is None:
-                raise NotFoundError("Bank import line not found")
+            line = found(
+                await self.line_crud.get_by_id(line_id, import_id=import_id, for_update=True),
+                "Bank import line not found",
+            )
             if not self._is_matched(line):
                 raise ValidationError("Line is not matched")
             reason = f"Bank line unmatched: {line.description[:120]}"
@@ -449,9 +435,10 @@ class BankImportService:
                 [line.matched_payment_id] if line.matched_payment_id is not None else []
             )
             for payment_id in payment_ids:
-                payment = await self.payment_crud.get_by_id(payment_id, for_update=True)
-                if payment is None:
-                    raise NotFoundError("Payment not found")
+                payment = found(
+                    await self.payment_crud.get_by_id(payment_id, for_update=True),
+                    "Payment not found",
+                )
                 payment.is_reconciled = False
                 payment.reconciled_at = None
                 if created:
@@ -465,11 +452,12 @@ class BankImportService:
             line.allocations.clear()
             line.matched_payment = None
             if line.matched_journal_id is not None:
-                journal = await self.journal_crud.get_entry_by_id(
-                    line.matched_journal_id, for_update=True
+                journal = found(
+                    await self.journal_crud.get_entry_by_id(
+                        line.matched_journal_id, for_update=True
+                    ),
+                    "Journal not found",
                 )
-                if journal is None:
-                    raise NotFoundError("Journal not found")
                 if journal.source in JOURNALS_POSTED_BY_MATCH:
                     await assert_date_postable(self.db, journal.entry_date)
                     await self.journals.stage_reversal(
@@ -527,9 +515,9 @@ class BankImportService:
         ]
 
     async def _match_payment(self, line: BankImportLine, payment_id: uuid.UUID) -> None:
-        payment = await self.payment_crud.get_by_id(payment_id, for_update=True)
-        if payment is None:
-            raise NotFoundError("Payment not found")
+        payment = found(
+            await self.payment_crud.get_by_id(payment_id, for_update=True), "Payment not found"
+        )
         if payment.voided_at is not None:
             raise ValidationError("Payment is voided")
         if payment.is_reconciled:
@@ -552,9 +540,7 @@ class BankImportService:
         payment.reconciled_at = now
 
     async def _posted_to_statement(self, line: BankImportLine, payment_id: uuid.UUID) -> bool:
-        bank_import = await self.db.get(BankImport, line.import_id)
-        if bank_import is None:
-            raise NotFoundError("Bank import not found")
+        bank_import = found(await self.db.get(BankImport, line.import_id), "Bank import not found")
         return await self.line_crud.payment_posted_to_statement(
             payment_id, bank_import.account_id, line.amount_zar
         )
@@ -565,9 +551,9 @@ class BankImportService:
         line: BankImportLine,
         journal_id: uuid.UUID,
     ) -> None:
-        target = await self.line_crud.get_journal_match_target(journal_id)
-        if target is None:
-            raise NotFoundError("Journal not found")
+        target = found(
+            await self.line_crud.get_journal_match_target(journal_id), "Journal not found"
+        )
         journal_id, payment_id = target
         if payment_id is not None:
             # Payment voiding acquires the payment lock before changing journals.
@@ -584,47 +570,36 @@ class BankImportService:
         self, account_id: Optional[uuid.UUID], *, for_update: bool = False
     ) -> Account:
         if account_id is None:
-            default_account = await self.account_crud.get_by_code(CODE_BANK)
-            if default_account is None:
-                raise NotFoundError("Account 1100 not found")
+            default_account = found(
+                await self.account_crud.get_by_code(CODE_BANK), "Account 1100 not found"
+            )
             account_id = default_account.id
         # A concurrent upload to the same account must see these committed lines.
-        account = await self.account_crud.get_by_id(account_id, for_update=for_update)
-        if account is None:
-            raise NotFoundError("Account not found")
+        account = found(
+            await self.account_crud.get_by_id(account_id, for_update=for_update),
+            "Account not found",
+        )
         if not account.is_bank:
             raise ValidationError("Account is not a bank reconciliation target")
         return account
 
     async def _require_import(self, import_id: uuid.UUID) -> BankImport:
-        bank_import = await self.crud.get_by_id(import_id)
-        if bank_import is None:
-            raise NotFoundError("Bank import not found")
-        return bank_import
+        return found(await self.crud.get_by_id(import_id), "Bank import not found")
 
     def _require_line(self, bank_import: BankImport, line_id: uuid.UUID) -> BankImportLine:
-        line = next((entry for entry in bank_import.lines if entry.id == line_id), None)
-        if line is None:
-            raise NotFoundError("Bank import line not found")
-        return line
-
-    def _require_unmatched_line(
-        self, bank_import: BankImport, line_id: uuid.UUID
-    ) -> BankImportLine:
-        line = self._require_line(bank_import, line_id)
-        if self._is_matched(line):
-            raise ValidationError("Line is already matched")
-        if line.excluded_at is not None:
-            raise ValidationError("Restore the excluded line before matching it.")
-        return line
+        return found(
+            next((entry for entry in bank_import.lines if entry.id == line_id), None),
+            "Bank import line not found",
+        )
 
     async def _lock_unmatched_line(
         self, import_id: uuid.UUID, line_id: uuid.UUID
     ) -> BankImportLine:
         """Lock and recheck the line within the transaction that will match it."""
-        line = await self.line_crud.get_by_id(line_id, import_id=import_id, for_update=True)
-        if line is None:
-            raise NotFoundError("Bank import line not found")
+        line = found(
+            await self.line_crud.get_by_id(line_id, import_id=import_id, for_update=True),
+            "Bank import line not found",
+        )
         if self._is_matched(line):
             raise ValidationError("Line is already matched")
         if line.excluded_at is not None:
@@ -666,6 +641,11 @@ class BankImportService:
             account_name=bank_import.account.name,
             created_at=bank_import.created_at,
         )
+
+    async def _reloaded_line(self, line_id: uuid.UUID) -> BankImportLineResponse:
+        reloaded = await self.line_crud.get_by_id(line_id)
+        assert reloaded is not None
+        return await self._line_to_response(reloaded)
 
     async def _line_to_response(
         self,
@@ -837,9 +817,7 @@ class BankImportService:
         return await self._line_to_response(line)
 
     async def _difference_account(self, bank_import: BankImport, account_id: uuid.UUID) -> Account:
-        account = await self.account_crud.get_by_id(account_id)
-        if account is None:
-            raise NotFoundError("Account not found")
+        account = found(await self.account_crud.get_by_id(account_id), "Account not found")
         if account.id == bank_import.account_id:
             raise ValidationError("Post the difference to an account other than this bank account.")
         require_bank_coding_account(account)
@@ -850,13 +828,11 @@ class BankImportService:
     ) -> Decimal:
         """What settles the document in full, in rand."""
         if invoice_id is not None:
-            invoice = await self.db.get(TaxInvoice, invoice_id, with_for_update=True)
-            if invoice is None:
-                raise NotFoundError("Invoice not found")
+            invoice = found(
+                await self.db.get(TaxInvoice, invoice_id, with_for_update=True), "Invoice not found"
+            )
             return await self.payments.assert_invoice_owing(invoice)
-        bill = await self.db.get(Bill, bill_id, with_for_update=True)
-        if bill is None:
-            raise NotFoundError("Bill not found")
+        bill = found(await self.db.get(Bill, bill_id, with_for_update=True), "Bill not found")
         if bill.currency.upper() != "ZAR":
             raise ValidationError(
                 "A foreign bill settles at the statement's rate, without a difference."
@@ -1089,9 +1065,7 @@ class BankImportService:
         if invoice_id is not None:
             if line.amount_zar <= 0:
                 raise ValidationError("A customer invoice can only match money in.")
-            invoice = await self.db.get(TaxInvoice, invoice_id)
-            if invoice is None:
-                raise NotFoundError("Invoice not found")
+            invoice = found(await self.db.get(TaxInvoice, invoice_id), "Invoice not found")
             return (
                 PaymentCreate(
                     direction="in",
@@ -1108,9 +1082,7 @@ class BankImportService:
             raise ValidationError("A foreign amount only applies to a foreign bill.")
         if line.amount_zar >= 0:
             raise ValidationError("A supplier bill can only match money out.")
-        bill = await self.db.get(Bill, bill_id)
-        if bill is None:
-            raise NotFoundError("Bill not found")
+        bill = found(await self.db.get(Bill, bill_id), "Bill not found")
         pay_amount, fx_to_zar = amount, bill.fx_to_zar
         if bill.currency.upper() != "ZAR":
             # The statement says what the foreign amount cost in rand: book the payment at
@@ -1168,9 +1140,9 @@ class BankImportService:
                     payment.fx_gain_loss_zar + payment.amount_zar - bank_abs
                 )
                 payment.amount_zar = bank_abs
-                fx = await self.account_crud.get_by_code(CODE_FX)
-                if fx is None:
-                    raise NotFoundError(f"Account {CODE_FX} not found")
+                fx = found(
+                    await self.account_crud.get_by_code(CODE_FX), f"Account {CODE_FX} not found"
+                )
                 await self._post_bank_difference(payment, bank_account_id, bank_abs, fx)
             payment.is_reconciled = True
             payment.reconciled_at = now
@@ -1191,14 +1163,10 @@ class BankImportService:
             totals[document_id] = cents(totals.get(document_id, Decimal(0)) + cents(item.amount))
         for document_id, amount in totals.items():
             if money_in:
-                invoice = await self.db.get(TaxInvoice, document_id)
-                if invoice is None:
-                    raise NotFoundError("Invoice not found")
+                invoice = found(await self.db.get(TaxInvoice, document_id), "Invoice not found")
                 remaining = await self.payments.assert_invoice_owing(invoice)
             else:
-                bill = await self.db.get(Bill, document_id)
-                if bill is None:
-                    raise NotFoundError("Bill not found")
+                bill = found(await self.db.get(Bill, document_id), "Bill not found")
                 if bill.currency.upper() != "ZAR":
                     raise ValidationError(
                         "Split a foreign bill from the single match, not a split."

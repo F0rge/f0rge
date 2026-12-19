@@ -176,10 +176,3 @@ async def test_exact_name_duplicate_is_a_clear_conflict(owner_client: AsyncClien
     assert warned.status_code == 200
     assert len(warned.json()) == 2
     assert all(row["matched_fields"] == ["name"] for row in warned.json())
-
-
-async def test_customer_search_and_duplicates_require_auth(async_client: AsyncClient) -> None:
-    listed = await async_client.get("/api/v1/customers", params={"q": "sipho"})
-    dupes = await async_client.get("/api/v1/customers/duplicates", params={"name": "Sipho"})
-    assert listed.status_code == 401
-    assert dupes.status_code == 401

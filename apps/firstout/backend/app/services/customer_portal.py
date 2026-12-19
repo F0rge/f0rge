@@ -22,7 +22,7 @@ from app.services.pricing import customer_price_warning, resolve_unit_ex_vat
 from app.services.portal_identity import PortalPrincipal
 from app.services.sales_orders import SalesOrdersService
 from app.services.vat import current_vat_rate, ex_to_inc
-from f0rge_core.exceptions import ConflictError, NotFoundError, UnauthorizedError, ValidationError
+from f0rge_core.exceptions import ConflictError, UnauthorizedError, ValidationError
 
 CUSTOMER_COOKIE_NAME = "firstout_customer_session"
 
@@ -123,14 +123,6 @@ class CustomerPortalService:
         if user.customer.customer_type != "trade":
             raise UnauthorizedError("Invalid session")
         return user
-
-    async def _team_id(self) -> uuid.UUID:
-        from app.crud.user import TeamCRUD
-
-        team = await TeamCRUD(self.db).get_first()
-        if team is None:
-            raise NotFoundError("Team not found")
-        return team.id
 
     @staticmethod
     def _to_me(user: CustomerPortalUser) -> PortalMeResponse:

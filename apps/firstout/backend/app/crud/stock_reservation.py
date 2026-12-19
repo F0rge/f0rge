@@ -7,7 +7,6 @@ from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import and_, delete, func, not_, or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.inventory import LocationStock
 from app.models.location import Location, LocationType
@@ -37,9 +36,6 @@ def _not_holder(holder: Optional[Holder]):
 
 
 class StockReservationCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def lock_sku(self, sku_id: uuid.UUID) -> None:
         """Serialise reservers of one SKU until the transaction ends."""
         await self.db.execute(

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.journal import JournalDocumentType
 from app.models.vat201_period import Vat201Period
 from app.services.chart_of_accounts import LedgerPostingService
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 from tests.test_journals import _account_ids
 from tests.test_purchase_orders import _relogin_owner
 from tests.test_vat201_periods import _create_customer, _create_invoice, _create_period
@@ -147,9 +147,7 @@ async def test_control_keeps_totals_but_scopes_live_and_frozen_journals(owner_cl
         "/api/v1/roles", json={"name": "VAT clerk", "permissions": ["books.mutate"]}
     )
     email = "vat@example.com"
-    await create_test_staff(client, email=email, role=role.json()["slug"])
-    client.headers.pop("Authorization", None)
-    assert (await authenticate_as(client, email)).status_code == 200
+    await sign_in_staff(client, email, role.json()["slug"])
     for response in (
         await client.get(RANGE),
         await client.get(url),

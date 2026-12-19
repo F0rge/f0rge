@@ -3,7 +3,9 @@ from __future__ import annotations
 import uuid
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
+
+from app.schemas.base import OrmModel
 
 
 class RoleCreate(BaseModel):
@@ -16,12 +18,10 @@ class RoleUpdate(BaseModel):
     permissions: Optional[list[str]] = None
 
 
-class RoleResponse(BaseModel):
+class RoleResponse(OrmModel):
     id: uuid.UUID
     slug: str
     name: str
     is_system: bool
     is_owner_preset: bool
     permissions: list[str]
-
-    model_config = ConfigDict(from_attributes=True)

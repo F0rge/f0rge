@@ -4,7 +4,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import Row, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.supplier import Supplier
 from app.models.sku_supplier_price import SkuSupplierPrice
@@ -13,9 +12,6 @@ from f0rge_db.crud import BaseCRUD
 
 
 class SupplierCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     async def get_by_id(self, supplier_id: uuid.UUID) -> Optional[Supplier]:
         return (
             await self.db.execute(

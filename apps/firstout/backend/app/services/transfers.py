@@ -7,6 +7,7 @@ from typing import Optional
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.found import found
 from app.shop_dates import shop_today
 from app.crud.location import LocationCRUD
 from app.crud.sku import SkuCRUD
@@ -29,7 +30,7 @@ from app.services.stock_movements import StockMovementService
 from app.services.stocktakes import StocktakeService
 from app.services.settings import SettingsService
 from app.services.transfer_note import build_transfer_note_pdf
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -89,9 +90,7 @@ class TransferService:
 
         lines: list[TransferLine] = []
         for item in data.lines:
-            sku = await self.sku_crud.get_by_id(item.sku_id)
-            if sku is None:
-                raise NotFoundError("SKU not found")
+            sku = found(await self.sku_crud.get_by_id(item.sku_id), "SKU not found")
             if item.from_bin_id is not None:
                 await self.bins.resolve_for_movement(
                     from_location.id,
@@ -119,9 +118,7 @@ class TransferService:
         if pick_id is not None:
             from app.crud.pick import PickCRUD
 
-            pick = await PickCRUD(self.db).get_by_id(pick_id, for_update=True)
-            if pick is None:
-                raise NotFoundError("Pick not found")
+            found(await PickCRUD(self.db).get_by_id(pick_id, for_update=True), "Pick not found")
 
         transfer = Transfer(
             transfer_number="",
@@ -213,9 +210,7 @@ class TransferService:
         if set(payload.keys()) != expected_ids:
             raise ValidationError("Receive must include every transfer line")
 
-        user = await self.user_crud.get_by_id(user_id)
-        if user is None:
-            raise NotFoundError("User not found")
+        user = found(await self.user_crud.get_by_id(user_id), "User not found")
 
         now = datetime.datetime.utcnow()
         for line in sorted(transfer.lines, key=lambda line: (line.sku_id, line.id)):
@@ -320,15 +315,14 @@ class TransferService:
         return await PermissionService(self.db).has_permission(user_id, STOCK_COST_VIEW)
 
     async def _get_or_404(self, transfer_id: uuid.UUID, *, for_update: bool = False) -> Transfer:
-        transfer = await self.crud.get_by_id(transfer_id, for_update=for_update)
-        if transfer is None:
-            raise NotFoundError("Transfer not found")
-        return transfer
+        return found(
+            await self.crud.get_by_id(transfer_id, for_update=for_update), "Transfer not found"
+        )
 
     async def _active_location(self, location_id: uuid.UUID, side: str):
-        location = await self.location_crud.get_by_id(location_id)
-        if location is None:
-            raise NotFoundError(f"{side} location not found")
+        location = found(
+            await self.location_crud.get_by_id(location_id), f"{side} location not found"
+        )
         if location.is_archived:
             if side == "Source":
                 raise ConflictError("Cannot transfer from archived location")

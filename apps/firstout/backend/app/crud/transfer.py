@@ -4,7 +4,6 @@ import uuid
 from typing import Optional
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.transfer import Transfer, TransferLine, TransferStatus
@@ -13,9 +12,6 @@ from f0rge_db.organisation import tenant_id_ctx
 
 
 class TransferCRUD(BaseCRUD):
-    def __init__(self, db: AsyncSession) -> None:
-        super().__init__(db)
-
     def _options(self) -> tuple:
         return (
             selectinload(Transfer.from_location),

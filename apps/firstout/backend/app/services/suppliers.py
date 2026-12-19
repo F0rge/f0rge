@@ -10,7 +10,8 @@ from app.crud.supplier import SupplierCRUD
 from app.models.supplier import Supplier
 from app.schemas.supplier import SupplierCreate, SupplierOption, SupplierResponse, SupplierUpdate
 from app.schemas.party_archive import PartyArchiveCounts
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from app.services.found import found
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -29,9 +30,7 @@ class SupplierService:
         ]
 
     async def get(self, supplier_id: uuid.UUID) -> SupplierResponse:
-        supplier = await self.crud.get_by_id(supplier_id)
-        if supplier is None:
-            raise NotFoundError("Supplier not found")
+        supplier = found(await self.crud.get_by_id(supplier_id), "Supplier not found")
         return SupplierResponse.model_validate(supplier)
 
     async def archive_counts(self) -> PartyArchiveCounts:
@@ -43,9 +42,7 @@ class SupplierService:
         return [SupplierOption(**row._mapping) for row in rows]
 
     async def set_archived(self, supplier_id: uuid.UUID, is_archived: bool) -> SupplierResponse:
-        supplier = await self.crud.get_by_id(supplier_id)
-        if supplier is None:
-            raise NotFoundError("Supplier not found")
+        supplier = found(await self.crud.get_by_id(supplier_id), "Supplier not found")
         async with unit_of_work(self.db):
             supplier.is_archived = is_archived
         return await self.get(supplier.id)
@@ -72,9 +69,7 @@ class SupplierService:
         return SupplierResponse.model_validate(reloaded)
 
     async def update(self, supplier_id: uuid.UUID, data: SupplierUpdate) -> SupplierResponse:
-        supplier = await self.crud.get_by_id(supplier_id)
-        if supplier is None:
-            raise NotFoundError("Supplier not found")
+        supplier = found(await self.crud.get_by_id(supplier_id), "Supplier not found")
         if supplier.is_archived:
             raise ConflictError("Restore the supplier before editing its account")
         fields = data.model_fields_set

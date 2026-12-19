@@ -10,7 +10,6 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
-    Enum,
     ForeignKey,
     Index,
     Numeric,
@@ -23,6 +22,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.models.column_types import value_enum
 from app.models.tenant import TenantOwnedMixin
 from f0rge_db.mixins import TimestampMixin, UUIDPkMixin
 
@@ -51,13 +51,7 @@ class PurchaseOrder(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
         nullable=True,
     )
     status: Mapped[PurchaseOrderStatus] = mapped_column(
-        Enum(
-            PurchaseOrderStatus,
-            name="purchase_order_status",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
+        value_enum(PurchaseOrderStatus, "purchase_order_status"),
         nullable=False,
         default=PurchaseOrderStatus.OPEN,
     )
@@ -147,14 +141,7 @@ class LandingBill(TenantOwnedMixin, UUIDPkMixin, TimestampMixin, Base):
         nullable=False,
     )
     kind: Mapped[LandingBillKind] = mapped_column(
-        Enum(
-            LandingBillKind,
-            name="landing_bill_kind",
-            native_enum=False,
-            length=32,
-            values_callable=lambda members: [member.value for member in members],
-        ),
-        nullable=False,
+        value_enum(LandingBillKind, "landing_bill_kind"), nullable=False
     )
     invoice_number: Mapped[str] = mapped_column(String(64), nullable=False)
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
