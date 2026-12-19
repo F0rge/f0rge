@@ -1,0 +1,775 @@
+//! Route actions: the staff API called through MCP as the owner of the token.
+
+use std::{future::Future, time::Duration};
+
+use chrono::Utc;
+use futures_util::future::join;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::support::{
+    Client, OWNER_EMAIL, TestApp,
+    factories::{
+        ledger::{id_of, post_empty, system_entry},
+        mcp::{
+            self, ACTIONS_URI, Mcp, TwoBusinesses, on_write, pause_inserts, remove_trigger, write,
+        },
+        photos::sha256,
+        rows::insert,
+        skus::insert_sku,
+        stock::add_receipt,
+        values::text,
+    },
+};
+
+const INSTRUCTIONS: &str = "\
+    Firstout is a furniture retailer's back office: catalogue, stock, warehouse, sales, till \
+    and books. Work in three steps. 1) find_actions with a task or a sidebar tab returns up \
+    to three actions you may use, each with its input schema; with no arguments it lists \
+    your domains. 2) run_read runs a read action. 3) run_write runs a write action \
+    immediately, as the token owner and under their Firstout permissions, so confirm intent \
+    with the user first. Give every intended change a fresh UUID request_id. Sending a \
+    recorded request_id again never repeats the change: it returns that change's receipt, \
+    completed, failed or unknown. After a failed or unknown outcome, check with run_read \
+    action operations_lookup and that request_id, then the record itself, and use a new \
+    request_id for any further attempt. The resource firstout://actions lists every action \
+    you may use now, grouped by tab. Domains: Home, Till, Catalogue, Stock, Warehouse, \
+    Sales, Books, Admin. Access, identity, file uploads and document downloads stay in the \
+    Firstout app.";
+const UNAVAILABLE: &str = "unavailable with your current access";
+const UNKNOWN_OUTCOME: &str = "Firstout could not confirm the outcome of this request. Look it \
+    up with operations_lookup. If it stays unknown, check the record in Firstout before \
+    retrying with a new request ID.";
+
+/// The owner of the home business with a token, one SKU and one supplier. Python's
+/// `_staff_connection`.
+struct Connection {
+    app: TestApp,
+    staff: Client,
+    mcp: Mcp,
+    token: Value,
+    sku_id: String,
+}
+
+async fn connection() -> Connection {
+    let app = TestApp::with_config(mcp::settings).await;
+    // A lock held across the route fails a test instead of hanging the run.
+    app.sql(
+        "DO $$ BEGIN
+            EXECUTE format('ALTER DATABASE %I SET lock_timeout = ''10s''', current_database());
+         END $$",
+        &[],
+    );
+    let staff = app.owner().await;
+    mcp::without_display_name(&app, OWNER_EMAIL);
+    let (mcp, token) = mcp::connect(&app, &staff).await;
+    let supplier = json!({"name": "Archive race supplier", "default_currency": "ZAR"});
+    insert(&app, "suppliers", supplier);
+    Connection {
+        sku_id: insert_sku(&app, "RACE-EXISTING").to_string(),
+        mcp: mcp.modern(),
+        app,
+        staff,
+        token,
+    }
+}
+
+impl Connection {
+    fn set_role(&self, role: &str) {
+        mcp::set_role(&self.app, OWNER_EMAIL, role);
+    }
+
+    async fn paused(&self) -> Mcp {
+        let app = self
+            .app
+            .reconfigured(|config| config.mcp_writes_enabled = false);
+        self.mcp.on(app.await)
+    }
+
+    fn suppliers(&self, name: &str) -> Value {
+        self.app.value(
+            "SELECT to_jsonb(count(*)) AS value FROM suppliers WHERE name = $1",
+            &[name],
+        )
+    }
+
+    /// The saved operation of a change, `null` when there is none.
+    fn operation(&self, change: &Value) -> Value {
+        self.app.value(
+            "SELECT to_jsonb(o) AS value FROM mcp_operations o WHERE request_id = $1::uuid",
+            &[text(&change["request_id"])],
+        )
+    }
+
+    async fn events(&self, query: &str) -> Vec<Value> {
+        let request = self
+            .staff
+            .request(actix_web::http::Method::GET, "/api/v1/audit/events")
+            .query(&[("source", "mcp"), ("q", query)]);
+        let page = request.send().await.expect(200);
+        page["items"].as_array().unwrap().clone()
+    }
+
+    /// The label and result of every activity entry of one operation, without its replays.
+    async fn outcomes(&self, operation_id: &Value) -> Vec<(String, String)> {
+        let events = self.events(text(operation_id)).await;
+        let mut outcomes: Vec<(String, String)> = events
+            .iter()
+            .filter(|event| event["operation_id"] == *operation_id)
+            .map(|event| {
+                let parts: Vec<&str> = text(&event["summary"]).split(" · ").collect();
+                (parts[1].to_owned(), parts[parts.len() - 1].to_owned())
+            })
+            .filter(|(label, _)| label != "write replayed")
+            .collect();
+        outcomes.sort();
+        outcomes
+    }
+
+    /// How often a supplier was written since the last call, and how many statements read or
+    /// wrote suppliers at all. Python counts the calls of `run_route`; the route of
+    /// `create_supplier` always looks for the name first, so no statement means no call.
+    fn supplier_statements(&self) -> (usize, usize) {
+        let statements = self.app.take_statements();
+        let about = |words: &str| {
+            let plain = statements.iter().map(|sql| sql.replace('"', ""));
+            plain.filter(|sql| sql.contains(words)).count()
+        };
+        (about("INSERT INTO suppliers"), about("suppliers"))
+    }
+}
+
+fn supplier(name: &str) -> Value {
+    let body = json!({"name": name, "default_currency": "ZAR"});
+    write("create_supplier", json!({"body": body}))
+}
+
+/// Takes the route's own answer out of a first receipt.
+#[track_caller]
+fn response(receipt: &mut Value) -> Value {
+    let taken = receipt.as_object_mut().unwrap().remove("response");
+    taken.unwrap_or_else(|| panic!("no response: {receipt}"))
+}
+
+fn outcomes<const N: usize>(expected: [(&str, &str); N]) -> Vec<(String, String)> {
+    let expected = expected.into_iter();
+    expected
+        .map(|(label, result)| (label.to_owned(), result.to_owned()))
+        .collect()
+}
+
+#[actix_web::test]
+async fn test_route_read_write_receipt_replay_and_audit() {
+    let it = connection().await;
+    let (app, mcp) = (&it.app, &it.mcp);
+    let home = mcp.call("find_actions", json!({})).await;
+    assert!(
+        home["domains"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Books"))
+    );
+    let found = mcp
+        .call("find_actions", json!({"query": "create supplier"}))
+        .await;
+    let create = crate::support::row(&found["actions"], "name", "create_supplier");
+    assert_eq!(create["effect"], "write");
+    assert_eq!(create["tab"], "Catalogue / Suppliers");
+    assert_eq!(create["inputSchema"]["required"], json!(["body"]));
+    assert!(create["inputSchema"].get("$defs").is_some());
+
+    let sku = mcp.read("get_sku", json!({"sku_id": it.sku_id})).await;
+    assert_eq!(sku["our_ref"], "RACE-EXISTING");
+    let listed = mcp.read("list_suppliers", json!({"archived": false})).await;
+    let names: Vec<&str> = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| text(&item["name"]))
+        .collect();
+    assert_eq!(names, ["Archive race supplier"]);
+    let window = json!({"from": "2026-01-01", "to": "2026-01-31"});
+    let report = mcp.read("profit_loss", window).await;
+    assert_eq!(report["from_date"], "2026-01-01");
+    let mut wrong_runner = supplier("x");
+    wrong_runner["action"] = json!("get_sku");
+    mcp.write_refused(&wrong_runner, "runner matching").await;
+    mcp.read_refused("create_supplier", json!({}), "runner matching")
+        .await;
+
+    app.take_statements();
+    let change = supplier("Route Timber");
+    let mut receipt = mcp.write(&change).await;
+    assert_eq!(it.supplier_statements().0, 1);
+    // Only the first answer carries the route's own response.
+    assert_eq!(response(&mut receipt)["default_currency"], "ZAR");
+    assert_eq!(receipt["status"], "completed");
+    assert_eq!(receipt["action"], "create_supplier");
+    // The saved receipt keeps identifiers only. The name was in the first response.
+    let result = &receipt["result"];
+    assert_eq!(result.as_object().unwrap().len(), 2);
+    assert_eq!(result["http_status"], 201);
+    let supplier_id = text(&result["id"]);
+    supplier_id.parse::<Uuid>().unwrap();
+    // The same request ID returns the saved receipt and never runs the route again.
+    assert_eq!(mcp.write(&change).await, receipt);
+    assert_eq!(mcp.lookup(&change["request_id"]).await, receipt);
+    let mut another = supplier("Another name");
+    another["request_id"] = change["request_id"].clone();
+    mcp.write_refused(&another, "already used for a different change")
+        .await;
+    assert_eq!(it.supplier_statements(), (0, 0));
+    assert_eq!(it.suppliers("Route Timber"), 1);
+    assert_eq!(it.suppliers("Another name"), 0);
+
+    let mut events = it.events(supplier_id).await;
+    events.retain(|event| event["operation_id"] == receipt["operation_id"]);
+    let mentioning = |words: &str| {
+        let summaries = events.iter().map(|event| text(&event["summary"]));
+        summaries.filter(|summary| summary.contains(words)).count()
+    };
+    assert_eq!(mentioning("write completed"), 1);
+    // One neutral start, then exactly one outcome.
+    assert_eq!(
+        it.outcomes(&receipt["operation_id"]).await,
+        outcomes([("write completed", "success"), ("write started", "started")])
+    );
+    assert!(mentioning("write replayed") > 0);
+    for event in &events {
+        assert_eq!(event["record_id"], supplier_id);
+        assert_eq!(event["origin"], "mcp");
+        assert_eq!(event["actor"], OWNER_EMAIL);
+        assert_eq!(event["token_id"], it.token["id"]);
+    }
+    let reads = it.events("get sku").await;
+    assert!(
+        reads
+            .iter()
+            .any(|event| text(&event["summary"]).contains("action read · get sku"))
+    );
+}
+
+/// Whether `create_supplier` shows up in a search and in the index, and the index itself.
+async fn visible(mcp: &Mcp) -> (bool, bool, String) {
+    let query = json!({"query": "create supplier"});
+    let found = mcp.call("find_actions", query).await;
+    let mut actions = found["actions"].as_array().unwrap().iter();
+    let listing = mcp.index().await;
+    (
+        actions.any(|action| action["name"] == "create_supplier"),
+        listing.contains("create_supplier (write)"),
+        listing,
+    )
+}
+
+#[actix_web::test]
+async fn test_route_permissions_exclusions_and_paused_writes() {
+    let it = connection().await;
+    let (app, mcp) = (&it.app, &it.mcp);
+    let (in_search, in_index, _) = visible(mcp).await;
+    assert!(in_search && in_index);
+    // Identity routes exist in the API but never in the catalogue.
+    for excluded in [
+        "create_token",
+        "create_user",
+        "update_role",
+        "execute_records",
+    ] {
+        mcp.write_refused(&write(excluded, json!({})), UNAVAILABLE)
+            .await;
+    }
+    mcp.read_refused("list_users", json!({}), "unavailable")
+        .await;
+
+    it.set_role("till"); // No catalogue.mutate.
+    let (in_search, in_index, listing) = visible(mcp).await;
+    assert!(!in_search && !in_index);
+    assert!(listing.contains("get_supplier (read)"));
+    assert!(listing.contains("create_till_sale (write)"));
+    let denied = supplier("Denied Timber");
+    mcp.write_refused(&denied, UNAVAILABLE).await;
+    assert_eq!(it.operation(&denied), Value::Null);
+
+    // Even past MCP's own check, the route refuses with its own permission.
+    let seam = app.anonymous().acting_as(app.mcp_actor(OWNER_EMAIL));
+    let body = denied["arguments"]["body"].clone();
+    assert_eq!(seam.post("/api/v1/suppliers", body).await.status(), 403);
+    // Python makes MCP's check say yes. Here the role changes between the two checks: with
+    // the started receipt, which commits before the route runs.
+    it.set_role("owner");
+    on_write(
+        app,
+        "AFTER INSERT",
+        "mcp_operations",
+        "UPDATE memberships SET role = 'till' WHERE user_id = NEW.user_id AND team_id = NEW.team_id;",
+    );
+    mcp.write_refused(&denied, UNAVAILABLE).await;
+    remove_trigger(app);
+    it.set_role("owner");
+    let refused = mcp.lookup(&denied["request_id"]).await;
+    assert_eq!(refused["status"], "failed");
+    assert!(
+        text(&refused["message"]).contains("unavailable"),
+        "{refused}"
+    );
+    let saved = it.operation(&denied);
+    assert_eq!(saved["result"]["http_status"], 403);
+    assert_eq!(it.suppliers("Denied Timber"), 0);
+    let events = it.events("denied").await;
+    let of_this_write = events
+        .iter()
+        .find(|event| event["operation_id"] == saved["id"]);
+    let summary = text(&of_this_write.unwrap()["summary"]);
+    assert!(
+        summary.contains("write requested · create supplier · denied"),
+        "{summary}"
+    );
+
+    let paused = it.paused().await;
+    let (in_search, in_index, listing) = visible(&paused).await;
+    assert!(!in_search && !in_index && !listing.contains("(write)"));
+    assert!(listing.contains("get_supplier (read)"));
+    paused
+        .write_refused(&supplier("Paused Timber"), "paused")
+        .await;
+    assert_eq!(it.suppliers("Paused Timber"), 0);
+}
+
+#[actix_web::test]
+async fn test_list_transfers_hides_line_cost_without_stock_cost_view() {
+    let it = connection().await;
+    let source = it.app.location_id(&it.staff, "Kramerville").await;
+    let destination = it.app.location_id(&it.staff, "Bedfordview").await;
+    add_receipt(&it.app, &it.sku_id, &source, None, "1.25", "40.00");
+    let draft = it
+        .staff
+        .post(
+            "/api/v1/transfers",
+            json!({
+                "from_location_id": source,
+                "to_location_id": destination,
+                "lines": [{"sku_id": it.sku_id, "qty": 1.25}],
+            }),
+        )
+        .await
+        .expect(201);
+    let dispatch = format!("/api/v1/transfers/{}/dispatch", id_of(&draft));
+    post_empty(&it.staff, &dispatch).await.expect(200);
+
+    let costs = || async {
+        let listed = it.mcp.read("list_transfers", json!({})).await;
+        let transfers = listed["items"].as_array().unwrap().iter();
+        transfers
+            .flat_map(|transfer| transfer["lines"].as_array().unwrap())
+            .map(|line| line["unit_cost_zar"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(costs().await, ["40.0000"]);
+    it.set_role("warehouse"); // No stock.cost.view.
+    assert_eq!(costs().await, [Value::Null]);
+}
+
+#[actix_web::test]
+async fn test_journal_reads_follow_cost_visibility() {
+    let it = connection().await;
+    let today = Utc::now().date_naive().to_string();
+    let entry = |kind: &str, memo: &str, debit: &str, credit: &str| {
+        let lines = [(debit, "12.00", "0"), (credit, "0", "12.00")];
+        system_entry(&it.app, kind, memo, &lines, &today)
+    };
+    let cost_id = entry("invoice", "MCP cost of sales", "5000", "1300");
+    entry("bill", "MCP supplier bill", "1300", "2100");
+    let one = json!({"journal_id": cost_id});
+
+    /// The memos of the list and of the report, whether the cost journal is found, and how
+    /// many journals are.
+    async fn reads(
+        mcp: &Mcp,
+        cost_id: &str,
+        today: &str,
+    ) -> (Vec<String>, Vec<String>, bool, usize) {
+        let memos = |rows: &Value| {
+            let rows = rows.as_array().unwrap().iter();
+            let mut memos: Vec<String> = rows.map(|row| text(&row["memo"]).to_owned()).collect();
+            memos.sort();
+            memos
+        };
+        let listed = mcp.read("list_journals", json!({})).await;
+        let window = json!({"from": today, "to": today});
+        let report = mcp.read("journal_report", window).await;
+        let found = mcp.read("journals_find", json!({})).await;
+        let found = found["items"].as_array().unwrap();
+        (
+            memos(&listed["items"]),
+            memos(&report["entries"]),
+            found.iter().any(|item| item["id"] == cost_id),
+            found.len(),
+        )
+    }
+    let read = || reads(&it.mcp, &cost_id, &today);
+    let both = ["MCP cost of sales", "MCP supplier bill"].map(str::to_owned);
+    let all = (both.to_vec(), both.to_vec(), true, 2);
+    it.mcp.read("get_journal", one.clone()).await;
+    assert_eq!(read().await, all);
+    it.set_role("warehouse"); // No stock.cost.view.
+    it.mcp
+        .read_refused("get_journal", one.clone(), "Journal not found")
+        .await;
+    let bill = both[1..].to_vec();
+    assert_eq!(read().await, (bill.clone(), bill, false, 1));
+    it.set_role("buyer"); // stock.cost.view without any Books key.
+    it.mcp.read("get_journal", one).await;
+    assert_eq!(read().await, all);
+}
+
+#[actix_web::test]
+async fn test_route_refusals_are_reported_and_saved_as_failed() {
+    let it = connection().await;
+    let mcp = &it.mcp;
+    let body = json!({"default_currency": "private-value"});
+    let invalid = write("create_supplier", json!({"body": body}));
+    let refused = mcp.write_refused(&invalid, "Invalid arguments").await;
+    assert!(refused.contains("body.name (missing)"), "{refused}");
+    assert!(!refused.contains("private-value"), "{refused}");
+    mcp.read_refused(
+        "get_sku",
+        json!({"sku_id": "../suppliers"}),
+        "sku_id (uuid_parsing)",
+    )
+    .await;
+    let missing = mcp
+        .read_refused("get_sku", json!({"sku_id": Uuid::new_v4()}), "not found")
+        .await;
+    assert!(missing.contains("SKU"), "{missing}");
+
+    let duplicate = supplier("Archive race supplier");
+    let message = "A supplier with this name already exists";
+    let refused = mcp.write_refused(&duplicate, message).await;
+    assert!(refused.ends_with(&format!(": {message}")), "{refused}");
+    let saved = it.operation(&duplicate);
+    assert_eq!(saved["completed_at"], Value::Null);
+    assert_eq!(
+        saved["result"],
+        json!({"state": "failed", "http_status": 409, "message": message})
+    );
+    // The request ID is spent. A replay reports the refusal and changes nothing.
+    let replay = mcp.write(&duplicate).await;
+    assert_eq!(replay["status"], "failed");
+    let told = text(&replay["message"]);
+    assert!(told.starts_with(message) && told.contains("new request ID"));
+    assert_eq!(mcp.lookup(&duplicate["request_id"]).await, replay);
+    assert_eq!(it.suppliers("Archive race supplier"), 1);
+    // Never a success for a write that failed.
+    assert_eq!(
+        it.outcomes(&saved["id"]).await,
+        outcomes([("write failed", "failed"), ("write started", "started")])
+    );
+}
+
+#[actix_web::test]
+async fn test_unrecorded_outcome_is_unknown_and_never_runs_twice() {
+    let it = connection().await;
+    let (app, mcp) = (&it.app, &it.mcp);
+    let fail = |event: &str, table: &str, cause: &str| {
+        on_write(app, event, table, &format!("RAISE EXCEPTION '{cause}';"));
+    };
+    // The route commits, then the database refuses to record what it answered.
+    let lost = supplier("Lost Receipt Timber");
+    fail(
+        "BEFORE UPDATE",
+        "mcp_operations",
+        "connection lost with password hunter2",
+    );
+    let error = mcp.write_refused(&lost, UNKNOWN_OUTCOME).await;
+    remove_trigger(app);
+    assert!(!error.contains("hunter2"), "{error}");
+    // The route committed its change, but MCP cannot know that.
+    assert_eq!(it.suppliers("Lost Receipt Timber"), 1);
+    let replay = mcp.write(&lost).await;
+    assert_eq!(replay["status"], "unknown");
+    assert!(text(&replay["message"]).contains("new request ID"));
+    assert_eq!(mcp.lookup(&lost["request_id"]).await, replay);
+    assert_eq!(it.suppliers("Lost Receipt Timber"), 1);
+
+    // If two calls ever passed the token lock together, the unique request still decides.
+    // Python makes the first lookup miss. Here the other call's receipt is not committed
+    // until this one has looked and waits to save its own. Without foreign keys, or the
+    // other call would hold the token row and this one would wait before it looks.
+    let mut raced = lost.clone();
+    raced["request_id"] = json!(Uuid::new_v4().to_string());
+    let other_call = format!(
+        "SET LOCAL session_replication_role = replica;
+         INSERT INTO mcp_operations (id, team_id, user_id, token_id, token_version, request_id,
+                                     action_name, arguments, result)
+         SELECT gen_random_uuid(), team_id, user_id, token_id, token_version, '{}',
+                action_name, arguments, result
+         FROM mcp_operations WHERE request_id = '{}'",
+        text(&raced["request_id"]),
+        text(&lost["request_id"]),
+    );
+    app.take_statements();
+    let mut answer = Value::Null;
+    app.overtake(&other_call, async {
+        let call = json!({"name": "run_write", "arguments": raced});
+        let answered = mcp.send("tools/call", call).await;
+        answer = answered.json()["result"].clone();
+        answered
+    })
+    .await;
+    assert_eq!(answer["isError"], false, "{answer}");
+    assert_eq!(answer["structuredContent"]["status"], "unknown");
+    assert_eq!(it.supplier_statements(), (0, 0));
+    // The outcome could not be saved, so the log shows only the neutral start.
+    assert_eq!(
+        it.outcomes(&it.operation(&lost)["id"]).await,
+        outcomes([("write started", "started")])
+    );
+
+    let failing = supplier("Server Error Timber");
+    fail("BEFORE INSERT", "suppliers", "database password is hunter2");
+    let error = mcp.write_refused(&failing, UNKNOWN_OUTCOME).await;
+    remove_trigger(app);
+    assert!(!error.contains("hunter2"), "{error}");
+    assert_eq!(mcp.write(&failing).await["status"], "unknown");
+    assert_eq!(it.suppliers("Server Error Timber"), 0);
+    assert_eq!(
+        it.outcomes(&it.operation(&failing)["id"]).await,
+        outcomes([
+            ("write not confirmed", "unknown"),
+            ("write started", "started"),
+        ])
+    );
+}
+
+/// Holding MCP's lock across the route would make the route wait on it forever.
+async fn bounded<T>(calls: impl Future<Output = T>) -> T {
+    let limit = Duration::from_secs(15);
+    let done = actix_web::rt::time::timeout(limit, calls).await;
+    done.expect("a write waited 15 s: MCP held a lock while the route ran")
+}
+
+#[actix_web::test]
+async fn test_same_request_id_in_parallel_makes_one_record_and_holds_no_lock() {
+    let it = connection().await;
+    let (app, mcp) = (&it.app, &it.mcp);
+    // The route works on its own connection and may need these rows. MCP's authorising
+    // transaction locked them, so it must have committed by the time the route writes.
+    let mut route = pause_inserts(app, "suppliers");
+    app.take_statements();
+    let change = supplier("Unlocked Timber");
+    let (alone, ()) = bounded(join(mcp.write(&change), async {
+        route.wait_for_waiting(1).await;
+        app.sql("SELECT id FROM mcp_tokens FOR UPDATE NOWAIT", &[]);
+        app.sql("SELECT id FROM teams FOR UPDATE NOWAIT", &[]);
+        route.release();
+    }))
+    .await;
+    remove_trigger(app);
+    assert_eq!(alone["status"], "completed");
+    assert_eq!(it.supplier_statements().0, 1);
+
+    let change = supplier("Parallel Timber");
+    let (first, second) = bounded(join(mcp.write(&change), mcp.write(&change))).await;
+    // The loser sees the started receipt, or the finished one if it arrived late.
+    let statuses = [text(&first["status"]), text(&second["status"])];
+    assert!(
+        statuses
+            .iter()
+            .all(|it| ["completed", "unknown"].contains(it))
+    );
+    assert!(statuses.contains(&"completed"), "{statuses:?}");
+    assert_eq!(it.supplier_statements().0, 1);
+    assert_eq!(it.suppliers("Parallel Timber"), 1);
+    let settled = mcp.lookup(&change["request_id"]).await;
+    assert_eq!(settled["status"], "completed");
+}
+
+#[actix_web::test]
+async fn test_unknown_body_keys_are_refused_before_the_route_runs() {
+    let it = connection().await;
+    let mcp = &it.mcp;
+    it.app.take_statements();
+    let mut top = supplier("Misspelt Timber");
+    top["arguments"]["body"]["vat_numbr"] = json!("4000000000");
+    let error = mcp.write_refused(&top, "Invalid arguments").await;
+    assert!(
+        error.ends_with(": Invalid arguments: body.vat_numbr (extra_forbidden)"),
+        "{error}"
+    );
+    let nested = write(
+        "create_transfer",
+        json!({"body": {
+            "from_location_id": Uuid::new_v4(),
+            "to_location_id": Uuid::new_v4(),
+            "lines": [{"sku_id": it.sku_id, "qty": 1, "bin": "A1"}],
+        }}),
+    );
+    let error = mcp.write_refused(&nested, "Invalid arguments").await;
+    assert!(
+        error.ends_with(": Invalid arguments: body.lines.0.bin (extra_forbidden)"),
+        "{error}"
+    );
+    // Neither route ran: the second one would have looked for the locations.
+    let statements = it.app.take_statements();
+    assert!(!statements.is_empty());
+    let ran = |sql: &&String| {
+        ["suppliers", "locations"]
+            .iter()
+            .any(|table| sql.contains(table))
+    };
+    assert_eq!(statements.iter().find(ran), None);
+    assert_eq!(it.suppliers("Misspelt Timber"), 0);
+    for refused in [&top, &nested] {
+        assert_eq!(it.operation(refused), Value::Null);
+    }
+
+    let body = top["arguments"]["body"].as_object_mut().unwrap();
+    body.remove("vat_numbr");
+    assert_eq!(mcp.write(&top).await["status"], "completed");
+    assert_eq!(it.supplier_statements().0, 1);
+}
+
+#[actix_web::test]
+async fn test_route_writes_keep_a_digest_and_identifiers_only() {
+    let it = connection().await;
+    let mcp = &it.mcp;
+    // In the order of the names, which is how the digest is taken.
+    let body = json!({
+        "billing_address": "12 Private Road, Johannesburg",
+        "email": "private.person@example.com",
+        "name": "Private Person",
+        "phone": "+27 82 555 0101",
+    });
+    let change = write("create_customer", json!({"body": body}));
+    let mut first = mcp.write(&change).await;
+    // The caller gets the route's full answer once. It is never stored.
+    let response = response(&mut first);
+    assert_eq!(response["email"], body["email"]);
+
+    let saved = it.operation(&change);
+    let canonical = json!({"body": body}).to_string();
+    assert_eq!(
+        saved["arguments"],
+        json!({"sha256": sha256(canonical.as_bytes()), "path": {}})
+    );
+    assert_eq!(saved["result"]["id"], response["id"]);
+    assert_eq!(saved["result"]["http_status"], 201);
+    for key in saved["result"].as_object().unwrap().keys() {
+        assert!(
+            ["id", "http_status"].contains(&key.as_str()) || key.ends_with("_id"),
+            "{key}"
+        );
+    }
+    let stored = json!([saved["arguments"], saved["result"]]).to_string();
+    for private in body.as_object().unwrap().values() {
+        assert!(!stored.contains(text(private)), "{private}");
+    }
+
+    assert_eq!(mcp.write(&change).await, first);
+    let mut changed = change.clone();
+    changed["arguments"]["body"]["phone"] = json!("+27 82 555 0102");
+    mcp.write_refused(&changed, "already used for a different change")
+        .await;
+
+    // A path value names the record and is kept beside the digest.
+    let update = write(
+        "update_sku",
+        json!({"sku_id": it.sku_id, "body": {"name": "Renamed"}}),
+    );
+    mcp.write(&update).await;
+    let kept = it.operation(&update)["arguments"].clone();
+    assert_eq!(kept["path"], json!({"sku_id": it.sku_id}));
+    assert_eq!(kept.as_object().unwrap().len(), 2);
+    let canonical = format!(
+        r#"{{"body":{{"name":"Renamed"}},"sku_id":"{}"}}"#,
+        it.sku_id
+    );
+    assert_eq!(kept["sha256"], sha256(canonical.as_bytes()));
+}
+
+async fn instructions_and_resource(mcp: Mcp, hello: Value, it: &Connection) {
+    assert_eq!(hello["instructions"], INSTRUCTIONS);
+    let listed = mcp.rpc("resources/list", json!({})).await;
+    let resources = listed["resources"].as_array().unwrap();
+    assert_eq!(resources.len(), 1);
+    assert_eq!(resources[0]["uri"], ACTIONS_URI);
+    let read = mcp.rpc("resources/read", json!({"uri": ACTIONS_URI})).await;
+    let contents = read["contents"].as_array().unwrap();
+    assert_eq!(contents.len(), 1);
+    assert_eq!(contents[0]["mimeType"], "text/plain");
+    let index = text(&contents[0]["text"]);
+    for wanted in [
+        "\n## Warehouse / Transfers\n",
+        "\ntransfers_create_draft (write): ",
+        "\ncreate_supplier (write): ",
+    ] {
+        assert!(index.contains(wanted), "{wanted}");
+    }
+    for unwanted in ["create_token", "inputSchema"] {
+        assert!(!index.contains(unwanted), "{unwanted}");
+    }
+    let events = it.events("actions found").await;
+    assert!(
+        events
+            .iter()
+            .any(|event| text(&event["summary"]).contains("actions found"))
+    );
+}
+
+#[actix_web::test]
+async fn test_instructions_and_actions_resource_on_both_protocols() {
+    assert!(INSTRUCTIONS.len() < 1200);
+    for word in [
+        "find_actions",
+        "run_read",
+        "run_write",
+        "operations_lookup",
+        ACTIONS_URI,
+    ] {
+        assert!(INSTRUCTIONS.contains(word), "{word}");
+    }
+    let modern = connection().await;
+    let hello = modern.mcp.rpc("server/discover", json!({})).await;
+    instructions_and_resource(modern.mcp.clone(), hello, &modern).await;
+
+    let it = connection().await;
+    let (older, _) = mcp::connect_as(&it.app, &it.staff, "Older client").await;
+    let hello = older
+        .rpc(
+            "initialize",
+            json!({
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "fixture", "version": "1"},
+            }),
+        )
+        .await;
+    instructions_and_resource(older, hello, &it).await;
+}
+
+/// With one person who belongs to two businesses.
+#[actix_web::test]
+async fn test_route_actions_stay_inside_the_token_business() {
+    let app = TestApp::with_config(mcp::settings).await;
+    let businesses = TwoBusinesses::new(&app);
+    let (mcp, _) = mcp::connect(&app, &businesses.staff(&app, 0, 0)).await;
+
+    // The same person belongs to both businesses. The token reaches only its own.
+    let skus = mcp.read("list_skus", json!({})).await;
+    let names: Vec<&Value> = skus["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| &item["name"])
+        .collect();
+    assert_eq!(names, ["Catalogue Fixture 0"]);
+    // This role holds no write permission. The API opens the preview to all staff.
+    let change = write("preview_auto_match", json!({}));
+    let mut preview = mcp.write(&change).await;
+    assert_eq!(preview["status"], "completed");
+    assert_eq!(preview["result"]["http_status"], 200);
+    response(&mut preview);
+    assert_eq!(mcp.write(&change).await, preview);
+    let owners = app.rows("SELECT team_id FROM mcp_operations", &[]);
+    assert_eq!(owners, [json!({"team_id": businesses.teams[0].id})]);
+}

@@ -18,6 +18,7 @@ pub mod kits;
 pub mod laybys;
 pub mod ledger;
 pub mod locations;
+pub mod mcp;
 pub mod orders;
 pub mod parties;
 pub mod photos;
