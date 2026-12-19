@@ -47,6 +47,7 @@ import {
   type TaxTreatment,
   type UpsertCategoryMapPayload,
 } from "@/lib/api";
+import { useAction } from "@/hooks/use-action";
 import { usePageError } from "@/hooks/use-page-error";
 import { useCategories } from "@/components/catalogue-lists/hooks";
 import { unmappedCategories } from "@/lib/catalogue-list-view";
@@ -145,7 +146,6 @@ function LedgerContent() {
   const [originalMap, setOriginalMap] = useState<CategoryMap | null>(null);
   const [mapMode, setMapMode] = useState<"add" | "edit">("add");
   const [mapForm, setMapForm] = useState<UpsertCategoryMapPayload>(emptyMapForm);
-  const [saving, setSaving] = useState(false);
   const [mapSearch, setMapSearch] = useState("");
 
   const client = useQueryClient();
@@ -167,6 +167,7 @@ function LedgerContent() {
   );
   const loading = ledgerQuery.isPending;
   const { error, setError } = usePageError(ledgerQuery.error, "Failed to load ledger.");
+  const [saving, run] = useAction(setError);
   // Category posting also shows on Settings → Categories (each category's sales account).
   const loadLedger = () =>
     Promise.all([
@@ -205,9 +206,7 @@ function LedgerContent() {
   }));
 
   async function handleCreate() {
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       await createAccount({
         code: createForm.code.trim(),
         name: createForm.name.trim(),
@@ -217,11 +216,7 @@ function LedgerContent() {
       closeCreate();
       await loadLedger();
       setRefreshKey((value) => value + 1);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create account.");
-    } finally {
-      setSaving(false);
-    }
+    }, "Failed to create account.");
   }
 
   function closeCreate() {
@@ -243,9 +238,7 @@ function LedgerContent() {
     if (!editAccount) {
       return;
     }
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       await updateAccount(editAccount.id, {
         name: editName.trim(),
         is_archived: editArchived,
@@ -255,11 +248,7 @@ function LedgerContent() {
       setEditAccount(null);
       await loadLedger();
       setRefreshKey((value) => value + 1);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update account.");
-    } finally {
-      setSaving(false);
-    }
+    }, "Failed to update account.");
   }
 
   function openAddMap() {
@@ -300,9 +289,7 @@ function LedgerContent() {
 
   async function handleSaveMap() {
     if (!mapReady) return;
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       await upsertCategoryMap({
         category: mapForm.category.trim(),
         sales_code: mapForm.sales_code,
@@ -315,11 +302,7 @@ function LedgerContent() {
       setCategoryOpen(true);
       setMapForm(emptyMapForm);
       setRefreshKey((value) => value + 1);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save category map.");
-    } finally {
-      setSaving(false);
-    }
+    }, "Failed to save category map.");
   }
 
   return (

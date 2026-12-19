@@ -18,10 +18,11 @@ import {
 } from "@carbon/react";
 import { useMemo, useState } from "react";
 
-import { ApiError, createLocationBin, generateLocationBinGrid, updateLocationBin } from "@/lib/api";
+import { createLocationBin, generateLocationBinGrid, updateLocationBin } from "@/lib/api";
 import type { Location } from "@/lib/api";
 import { parseRowCodes, sortLocationBins } from "@/lib/bin-helpers";
 import { printBinLabels } from "@/lib/print-bin-labels";
+import { useAction } from "@/hooks/use-action";
 import { useLocationBins } from "@/hooks/use-location-bins";
 
 type LocationBinsPanelProps = {
@@ -34,7 +35,7 @@ export function LocationBinsPanel({ location, canMutate }: LocationBinsPanelProp
   const [panelError, setPanelError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [saving, setSaving] = useState(false);
+  const [saving, run] = useAction(setPanelError);
   const [gridOpen, setGridOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [gridRows, setGridRows] = useState("A–B");
@@ -77,10 +78,8 @@ export function LocationBinsPanel({ location, canMutate }: LocationBinsPanelProp
     if (!gridValid) {
       return;
     }
-    setSaving(true);
-    setPanelError(null);
     setSuccess(null);
-    try {
+    await run(async () => {
       const result = await generateLocationBinGrid(location.id, {
         rows: parsedRows,
         bays: bayCount,
@@ -97,21 +96,15 @@ export function LocationBinsPanel({ location, canMutate }: LocationBinsPanelProp
       );
       setGridOpen(false);
       await reload();
-    } catch (err) {
-      setPanelError(err instanceof Error ? err.message : "Failed to generate bin grid.");
-    } finally {
-      setSaving(false);
-    }
+    }, "Failed to generate bin grid.");
   }
 
   async function handleCreate() {
     if (!createValid || typeof createBay !== "number" || typeof createLevel !== "number") {
       return;
     }
-    setSaving(true);
-    setPanelError(null);
     setSuccess(null);
-    try {
+    await run(async () => {
       const created = await createLocationBin(location.id, {
         row_code: createRow.trim(),
         bay: createBay,
@@ -123,29 +116,15 @@ export function LocationBinsPanel({ location, canMutate }: LocationBinsPanelProp
       setCreateBay(1);
       setCreateLevel(1);
       await reload();
-    } catch (err) {
-      setPanelError(err instanceof Error ? err.message : "Failed to create bin.");
-    } finally {
-      setSaving(false);
-    }
+    }, "Failed to create bin.");
   }
 
   async function handlePatch(binId: string, payload: { is_archived?: boolean; is_default?: boolean }) {
     if (!current) return;
-    setSaving(true);
-    setPanelError(null);
-    try {
+    await run(async () => {
       await updateLocationBin(location.id, binId, payload);
       await reload();
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
-        setPanelError(err.message);
-      } else {
-        setPanelError(err instanceof Error ? err.message : "Failed to update bin.");
-      }
-    } finally {
-      setSaving(false);
-    }
+    }, "Failed to update bin.");
   }
 
   return (

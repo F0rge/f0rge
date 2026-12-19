@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button, Modal, TextArea, InlineNotification, TextInput } from "@carbon/react";
+import { useAction } from "@/hooks/use-action";
 import { getCurrentQueryData } from "@/lib/query-client";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -44,14 +45,12 @@ export function Reopen({
   const client = useQueryClient();
   const [open, setOpen] = useState(false),
     [reason, setReason] = useState(""),
-    [error, setError] = useState(""),
-    [saving, setSaving] = useState(false);
+    [error, setError] = useState<string | null>(null),
+    [saving, run] = useAction(setError);
   const changed = usePeriodChange();
   async function submit() {
     if (!reason.trim() || saving) return;
-    setSaving(true);
-    setError("");
-    try {
+    await run(async () => {
       const latest = getCurrentQueryData<(BooksPeriod | Vat201Period)[]>(client, [
         vat ? "vat201-periods" : "books-periods",
       ])?.find((b) => b.id === id);
@@ -60,11 +59,7 @@ export function Reopen({
       await (vat ? reopenVat201Period : reopenBooksPeriod)(id, reason);
       setOpen(false);
       await changed();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not reopen the period.");
-    } finally {
-      setSaving(false);
-    }
+    }, "Could not reopen the period.");
   }
   return (
     <>
@@ -114,25 +109,19 @@ export function Reopen({
 export function CreatePeriod({ p, range, vat }: { p: Period; range: Range; vat: boolean }) {
   const [from, setFrom] = useState(range.from),
     [to, setTo] = useState(range.to),
-    [error, setError] = useState(""),
-    [saving, setSaving] = useState(false);
+    [error, setError] = useState<string | null>(null),
+    [saving, run] = useAction(setError);
   const changed = usePeriodChange();
   async function create() {
     if (saving || !from || !to || from > to) return;
-    setSaving(true);
-    setError("");
-    try {
+    await run(async () => {
       const result = await (vat ? createVat201Period : createBooksPeriod)({
         period_from: from,
         period_to: to,
       });
       await changed();
       p.set({ view: vat ? "vat" : "books", record: result.id, selected: result.period_from });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not create period.");
-    } finally {
-      setSaving(false);
-    }
+    }, "Could not create period.");
   }
   return (
     <div className="book-stack">

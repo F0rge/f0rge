@@ -385,63 +385,6 @@ html:has(.firstout-shell) {
   }
 }
 
-.firstout-home-tile {
-  min-height: 10rem;
-}
-
-.firstout-home,
-.firstout-home-actions {
-  margin-inline: 0;
-  padding-inline: 0;
-}
-
-.firstout-home-kpis,
-.firstout-home-tables {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1rem;
-  margin-inline: 0;
-  padding-inline: 0;
-}
-
-@media (min-width: 672px) {
-  .firstout-home-kpis {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }}
-
-@media (min-width: 1056px) {
-  .firstout-home-kpis {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .firstout-home-tables {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }}
-
-.firstout-home-metric {
-  font-size: 1.75rem;
-  font-weight: 600;
-  margin: 0.75rem 0 0.25rem;
-}
-
-.firstout-home-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: stretch;
-  gap: 0.5rem;
-}
-
-.firstout-home-actions .cds--btn {
-  flex: 0 0 auto;
-  width: max-content;
-  max-width: none;
-  white-space: nowrap;
-}
-
-.firstout-home-actions .cds--btn .cds--btn__text {
-  white-space: nowrap;
-}
-
 .firstout-cost-audit {
   margin-top: 2rem;
 }
@@ -471,13 +414,6 @@ html:has(.firstout-shell) {
 
 .firstout-shell .cds--side-nav__items {
   overflow-y: auto;
-}
-
-.firstout-shell-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 100vh;
 }
 
 .firstout-login-page {
@@ -642,11 +578,6 @@ html:has(.firstout-shell) {
   max-width: 40rem;
 }
 
-.firstout-organisation-content {
-  width: 100%;
-  max-width: 56rem;
-}
-
 .firstout-organisation-form-grid,
 .firstout-organisation-workspaces {
   display: grid;
@@ -656,30 +587,6 @@ html:has(.firstout-shell) {
 
 .firstout-organisation-workspaces p {
   overflow-wrap: anywhere;
-}
-
-.firstout-organisation-logo {
-  width: auto;
-  max-width: 12rem;
-  height: auto;
-  max-height: 6rem;
-  object-fit: contain;
-}
-
-.firstout-organisation-table {
-  overflow-x: auto;
-  max-width: 100%;
-}
-
-.firstout-organisation-table caption {
-  padding-block: 1rem;
-  text-align: left;
-}
-
-.firstout-organisation-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1rem 2rem;
 }
 
 @media (max-width: 42rem) {
@@ -736,19 +643,6 @@ html:has(.firstout-shell) {
   width: 100%;
 }
 
-/* Left-aligned max-width like WMS / Create SKU. Superdesign till is 1200px;
-   do not center — that reintroduces the PR #554 inset. */
-.firstout-till {
-  max-width: 75rem;
-  width: 100%;
-  margin-inline: 0;
-}
-
-.firstout-till-layout__summary > .cds--tile {
-  width: 100%;
-  box-sizing: border-box;
-}
-
 .firstout-muted-text {
   color: var(--cds-text-secondary, #525252);
   font-size: 0.75rem;
@@ -764,31 +658,6 @@ html:has(.firstout-shell) {
   margin-top: 0.25rem;
 }
 
-.firstout-till-cart .firstout-till-price-warning.cds--inline-notification {
-  max-inline-size: 100%;
-  min-inline-size: 0;
-  margin: 0;
-}
-
-.firstout-till-layout {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1rem;
-  width: 100%;
-  margin-inline: 0;
-}
-
-@media (min-width: 66rem) {
-  .firstout-till-layout {
-    grid-template-columns: minmax(0, 1.4fr) minmax(20rem, 1fr);
-    align-items: start;
-  }}
-
-.firstout-till-cart {
-  padding: 0;
-  overflow: hidden;
-}
-
 .firstout-till-scan-row {
   display: flex;
   align-items: flex-end;
@@ -798,12 +667,6 @@ html:has(.firstout-shell) {
 .firstout-till-scan-row .cds--form-item {
   flex: 1;
   min-width: 0;
-}
-
-.firstout-till-thumb-cell {
-  width: 48px;
-  padding-right: 0.5rem;
-  vertical-align: middle;
 }
 
 .firstout-till-thumb {
@@ -844,68 +707,6 @@ html:has(.firstout-shell) {
 .firstout-till-picker-row .cds--list-box__wrapper {
   flex: 1;
   min-width: 0;
-}
-
-.firstout-till-layout__summary .cds--form-item,
-.firstout-till-layout__summary .cds--list-box__wrapper,
-.firstout-till-layout__summary .cds--text-input,
-.firstout-till-layout__summary .cds--combo-box,
-.firstout-till-layout__summary .cds--dropdown {
-  width: 100%;
-  max-width: none;
-}
-
-.firstout-tender-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.5rem;
-  width: 100%;
-}
-
-.firstout-tender-tile {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.25rem;
-  width: 100%;
-  min-width: 0;
-  max-width: none;
-  min-height: 4.5rem;
-  margin: 0;
-  padding: 0.75rem 0.5rem;
-  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
-  border-radius: 0;
-  background: var(--cds-layer-01, #fff);
-  color: var(--cds-text-primary, #161616);
-  font-family: inherit;
-  font-size: 0.75rem;
-  font-weight: 400;
-  line-height: 1.25;
-  text-align: center;
-  cursor: pointer;
-  transition: background 70ms cubic-bezier(0, 0, 0.38, 0.9);
-}
-
-.firstout-tender-tile:hover:not(.firstout-tender-tile--selected) {
-  background: var(--cds-layer-hover-01, #f4f4f4);
-}
-
-.firstout-tender-tile:focus-visible {
-  outline: 2px solid var(--cds-focus, #0f62fe);
-  outline-offset: -2px;
-}
-
-.firstout-tender-tile--selected {
-  border-color: var(--cds-button-tertiary, #0f62fe);
-  background: var(--cds-highlight, #e5f6ff);
-  color: var(--cds-link-primary, #00539a);
-  font-weight: 500;
-}
-
-.firstout-tender-tile--selected:hover {
-  background: #cceaff;
 }
 
 .firstout-sale-summary {
@@ -1005,12 +806,6 @@ html:has(.firstout-shell) {
 
 .firstout-catalogue-toolbar__left .cds--text-input-wrapper {
   width: min(16rem, 100%);
-}
-
-.firstout-catalogue-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
 }
 
 .firstout-nav-warehouse {
@@ -1121,32 +916,6 @@ html:has(.firstout-shell) {
   gap: 0.5rem;
 }
 
-.firstout-settings-sequences {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.firstout-settings-sequences__header,
-.firstout-settings-sequences__row {
-  display: grid;
-  grid-template-columns: minmax(8rem, 1.25fr) minmax(5rem, 1fr) minmax(5rem, 0.75fr) minmax(
-      5rem,
-      0.75fr
-    );
-  gap: 0.75rem;
-  align-items: center;
-}
-
-.firstout-settings-sequences__header {
-  padding-bottom: 0.25rem;
-  border-bottom: 1px solid var(--cds-border-subtle-01);
-}
-
-@container firstout-home-kpis (max-width: 42rem) {}
-
-@container firstout-home-kpis (min-width: 56rem) {}
-
 .cds--modal {
   z-index: 9000;
 }
@@ -1156,29 +925,6 @@ html:has(.firstout-shell) {
 .cds--popover,
 .cds--menu {
   z-index: 9100;
-}
-
-/* Class-driven phone sheet — does not depend on rem media matching. */
-
-/* Carbon DataTable cells are nowrap; tags and long emails need to wrap. */
-.cds--data-table tbody td.firstout-cell-wrap {
-  white-space: normal;
-  vertical-align: top;
-  padding-top: 0.75rem;
-  padding-bottom: 0.75rem;
-}
-
-.firstout-tag-wrap {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.375rem;
-  max-width: 52rem;
-}
-
-.firstout-tag-wrap .cds--tag {
-  flex-shrink: 0;
-  max-width: 100%;
 }
 
 .firstout-break-text {
@@ -1196,13 +942,6 @@ html:has(.firstout-shell) {
   min-width: 0;
 }
 
-.cds--data-table tbody td.firstout-customer-cell {
-  white-space: normal;
-  vertical-align: top;
-  padding-top: 0.75rem;
-  padding-bottom: 1.25rem;
-}
-
 .firstout-customer-badges {
   display: flex;
   flex-wrap: wrap;
@@ -1210,40 +949,8 @@ html:has(.firstout-shell) {
   margin-top: 0.375rem;
 }
 
-/* Schedule OverflowMenu (portaled) — keep above header/dock even if Carbon floating layer regresses. */
-
-/* Let schedule row menus escape DataTable clipping when flipped into viewport. */
-
-.firstout-catalogue-row-actions {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.125rem;
-  flex-wrap: nowrap;
-}
-
-.firstout-catalogue-overflow-menu.cds--overflow-menu-options,
-.cds--overflow-menu-options.firstout-catalogue-overflow-menu,
-.cds--menu.firstout-catalogue-overflow-menu {
-  z-index: 9100;
-}
-
-/* Productive form modals: end-aligned Cancel/Save instead of full-bleed 50/50. */
-.firstout-modal--actions-end .cds--modal-footer {
-  justify-content: flex-end;
-  gap: 0;
-}
-
-.firstout-modal--actions-end .cds--modal-footer .cds--btn {
-  flex: 0 0 auto;
-  inline-size: auto;
-  max-inline-size: none;
-  min-inline-size: 5.5rem;
-}
-
 /* Compact back office (phones). Pixel query so 390px always matches, even if 1rem ≠ 16px. */
 @media (max-width: 672px) {
-
   /* Hide the collapsed icon rail; hamburger is the only closed-nav control. */
   .firstout-shell .cds--side-nav:not(.cds--side-nav--expanded),
   .firstout-shell .cds--side-nav--rail:not(.cds--side-nav--expanded) {
@@ -1315,38 +1022,9 @@ html:has(.firstout-shell) {
     max-inline-size: 100%;
   }
 
-  .firstout-home-actions .cds--btn {
-    width: auto;
-    max-width: 100%;
-    justify-self: start;
-  }
-
-  .firstout-home-actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0.5rem;
-  }
-
-  .firstout-home-tile {
-    min-height: 7.5rem;
-  }
-
-  .firstout-home-metric {
-    font-size: 1.375rem;
-  }
-
   .firstout-tax-invoice__parties {
     grid-template-columns: 1fr;
     gap: 1rem;
-  }
-
-  .firstout-settings-sequences__header,
-  .firstout-settings-sequences__row {
-    grid-template-columns: 1fr;
-  }
-
-  .firstout-settings-sequences__header {
-    display: none;
   }
 
   .firstout-login-page {
@@ -1380,14 +1058,10 @@ html:has(.firstout-shell) {
   }
 
   .firstout-sku-form,
-  .firstout-wms,
-  .firstout-till {
+  .firstout-wms {
     max-width: 100%;
   }
-
-  .firstout-tender-grid {
-    grid-template-columns: 1fr 1fr;
-  }}
+}
 
 /* A vertical Carbon Stack is a CSS grid, and a grid item's automatic minimum width is its
    content: one wide table (min-width 36rem on phones) widened the whole column, the page

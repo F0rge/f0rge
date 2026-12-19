@@ -11,6 +11,7 @@ import { useState } from "react";
 import { AdminPageHeader } from "@/components/administration";
 import { useMaterials } from "@/components/catalogue-lists/hooks";
 import { PageLoading } from "@/components/page-loading";
+import { useAction } from "@/hooks/use-action";
 import { ApiError, can } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { groupMaterials } from "@/lib/catalogue-list-view";
@@ -30,24 +31,19 @@ function MaterialModal({
   const [name, setName] = useState(material?.name ?? "");
   const [family, setFamily] = useState<MaterialFamily | "">(material?.family ?? "");
   const [tried, setTried] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, run] = useAction(setError);
   const nameError = !name.trim() ? "Enter a name." : "";
   const familyError = !family ? "Choose a family." : "";
 
   async function save() {
     setTried(true);
     if (nameError || familyError || !family || saving) return;
-    setSaving(true);
-    setError("");
-    try {
+    await run(async () => {
       onSaved(material
         ? await updateMaterial(material.id, { name: name.trim(), family })
         : await createMaterial({ name: name.trim(), family }));
-    } catch (err) {
-      setError(message(err, "Could not save the material."));
-      setSaving(false);
-    }
+    }, (err) => message(err, "Could not save the material."));
   }
 
   return (

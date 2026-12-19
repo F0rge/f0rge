@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, conflictCode, createTillSale, formatHttpError, formatTransportError, listSkus } from "./api";
+import { ApiError, conflictCode, createTillSale, formatHttpError, formatTransportError, listSkuLabels } from "./api";
 import { parseKitRequiresPick } from "./till-kit-pick";
 
 afterEach(() => {
@@ -95,12 +95,12 @@ describe("till kit block", () => {
   });
 });
 
-describe("listSkus errors", () => {
+describe("list errors", () => {
   it("reports a proxy timeout by call name", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("", { status: 499, statusText: "" })),
     );
-    await expect(listSkus()).rejects.toThrow("GET /skus timed out");
+    await expect(listSkuLabels()).rejects.toThrow("GET /skus/labels timed out");
   });
 });

@@ -24,6 +24,7 @@ import {
   PurchaseHistoryTable,
   SupplierPricesTable,
 } from "@/components/records/history-tables";
+import { useAction } from "@/hooks/use-action";
 import {
   apiFetch,
   canMutateCatalogue,
@@ -71,8 +72,8 @@ function SuppliersScreen() {
     vat_number: "",
     address: "",
   });
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [busy, run] = useAction(setError);
   const start = (item?: Supplier) => {
     setEditing(item ?? null);
     setForm({
@@ -85,9 +86,7 @@ function SuppliersScreen() {
     setOpen(true);
   };
   async function save() {
-    setBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       const payload = {
         ...form,
         name: form.name.trim(),
@@ -103,11 +102,7 @@ function SuppliersScreen() {
       else await createSupplier(payload);
       setOpen(false);
       refresh((n) => n + 1);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save supplier.");
-    } finally {
-      setBusy(false);
-    }
+    }, "Could not save supplier.");
   }
   const adapter: RecordWorkspaceAdapter<Supplier> = {
     resource: "suppliers",

@@ -1,5 +1,6 @@
 "use client";
 
+import { useAction } from "@/hooks/use-action";
 import { formatDate } from "@/lib/dates";
 import {
   Button,
@@ -98,7 +99,7 @@ function CustomersScreen() {
   const [duplicates, setDuplicates] = useState<CustomerDuplicateMatch[]>([]);
   const [duplicateError, setDuplicateError] = useState<string | null>(null);
   const [reprice, setReprice] = useState<CustomerCrm | null>(null);
-  const [repriceBusy, setRepriceBusy] = useState(false);
+  const [repriceBusy, run] = useAction(setError);
   const [portal, setPortal] = useState<CustomerCrm | null>(null);
   const closeDuplicates = () => {
     setDuplicateOpen(false);
@@ -180,19 +181,11 @@ function CustomersScreen() {
   }
   async function confirmReprice() {
     if (!reprice) return;
-    setRepriceBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       await repriceCustomerDrafts(reprice.id);
       setReprice(null);
       refresh();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not reprice drafts.",
-      );
-    } finally {
-      setRepriceBusy(false);
-    }
+    }, "Could not reprice drafts.");
   }
   async function exportCustomers(query: WorkspaceQuery) {
     const customers: CustomerCrm[] = [];

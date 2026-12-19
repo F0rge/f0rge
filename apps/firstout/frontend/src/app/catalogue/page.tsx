@@ -1,5 +1,6 @@
 "use client";
 
+import { useAction } from "@/hooks/use-action";
 import { referenceQueries } from "@/lib/queries";
 
 import { PageLoading } from "@/components/page-loading";
@@ -61,7 +62,7 @@ function CatalogueScreen() {
     if (materialsQuery.isError) void materialsQuery.refetch();
   };
   const [actionError, setActionError] = useState<string | null>(null);
-  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchBusy, run] = useAction(setActionError);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
@@ -84,15 +85,13 @@ function CatalogueScreen() {
     downloadCsv(ids ? "firstout-catalogue-selected.csv" : "firstout-catalogue.csv", csv.header, csv.rows);
   }
   async function batchAction(query: WorkspaceQuery, ids: string[], action: "print" | "export") {
-    setBatchBusy(true); setActionError(null);
-    try {
+    await run(async () => {
       if (action === "export") await exportCatalogue(query, ids);
       else {
         const rows = await loadCatalogueSelection(query, ids);
         if (mounted.current) await printSkuLabels(rows);
       }
-    } catch (err) { if (mounted.current) setActionError(err instanceof Error ? err.message : "Could not complete this action."); }
-    finally { if (mounted.current) setBatchBusy(false); }
+    }, "Could not complete this action.");
   }
   const option = (value: string) => ({ value, label: value });
   const filters: WorkspaceField[] = [

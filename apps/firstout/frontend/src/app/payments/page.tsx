@@ -51,6 +51,7 @@ import {
   type PaymentOpenDocument,
   type PaymentSummary,
 } from "@/lib/api";
+import { useAction } from "@/hooks/use-action";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
@@ -374,7 +375,6 @@ function RecordPaymentModal({
   const [paidOn, setPaidOn] = useState(initialDate);
   const [method, setMethod] = useState<PaymentMethod>("eft");
   const [reference, setReference] = useState("");
-  const [saving, setSaving] = useState(false);
   const documentsQuery = useQuery({
     queryKey: ["payments", "open-documents", direction],
     queryFn: () => listOpenPaymentDocuments(direction),
@@ -406,6 +406,7 @@ function RecordPaymentModal({
     documentsQuery.error ?? partiesQuery.error ?? accountsQuery.error,
     "Failed to load payment options.",
   );
+  const [saving, run] = useAction(setError);
 
   function pickParty(id: string) {
     const matches = (documentsQuery.data ?? []).filter((row) => row.party_id === id);
@@ -448,9 +449,7 @@ function RecordPaymentModal({
       setError("Enter the rate your bank used.");
       return;
     }
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       const payment = await createPayment({
         direction,
         party_id: partyId,
@@ -467,10 +466,7 @@ function RecordPaymentModal({
         reference: reference.trim() || undefined,
       });
       onRecorded(payment);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to record payment.");
-      setSaving(false);
-    }
+    }, "Failed to record payment.");
   }
 
   return (
@@ -554,27 +550,22 @@ function ApplyOnAccountModal({ payment, onClose, onApplied }: {
   const [invoiceId, setInvoiceId] = useState("");
   const [amount, setAmount] = useState("");
   const [appliedOn, setAppliedOn] = useState(localIsoDate());
-  const [saving, setSaving] = useState(false);
   const documentsQuery = useQuery({
     queryKey: ["payments", "open-documents", "in"],
     queryFn: () => listOpenPaymentDocuments("in"),
   });
   const invoices = (documentsQuery.data ?? []).filter((row) => row.party_id === payment.party_id);
   const { error, setError } = usePageError(documentsQuery.error, "Failed to load open invoices.");
+  const [saving, run] = useAction(setError);
 
   async function submit() {
     if (!invoiceId || !currentForWrite(documentsQuery) || saving) return;
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       await applyMoneyOnAccount(payment.id, {
         invoice_id: invoiceId, amount: normalizeMoneyInput(amount) ?? amount, applied_on: appliedOn,
       });
       onApplied();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not apply money on account.");
-      setSaving(false);
-    }
+    }, "Could not apply money on account.");
   }
 
   return (
@@ -615,18 +606,13 @@ function VoidPaymentModal({
   onVoided: (payment: Payment) => void;
 }) {
   const [reason, setReason] = useState("");
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saving, run] = useAction(setError);
 
   async function submit() {
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       onVoided(await voidPayment(payment.id, reason.trim()));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to void payment.");
-      setSaving(false);
-    }
+    }, "Failed to void payment.");
   }
 
   return (

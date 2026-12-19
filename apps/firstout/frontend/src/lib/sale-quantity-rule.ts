@@ -7,7 +7,7 @@ import { ApiError, conflictCode, type SaleLinePrice } from "./api";
  */
 export type SellRule = { sell_multiple?: number | null; min_sell_qty?: number | null };
 
-export function sellRule(sku: SellRule): { multiple: number; minimum: number } {
+function sellRule(sku: SellRule): { multiple: number; minimum: number } {
   const multiple = Math.max(1, Math.floor(sku.sell_multiple ?? 1));
   return { multiple, minimum: Math.max(multiple, Math.floor(sku.min_sell_qty ?? 1)) };
 }
@@ -22,17 +22,6 @@ export function quantityRuleHelper(sku: SellRule): string | null {
 /** The quantity a new line starts at. */
 export function startQty(sku: SellRule): number {
   return sellRule(sku).minimum;
-}
-
-export function breaksQuantityRule(sku: SellRule, qty: number): boolean {
-  const { multiple, minimum } = sellRule(sku);
-  return qty < minimum || qty % multiple !== 0;
-}
-
-/** The nearest valid quantity at or above `qty`. */
-export function snapQty(sku: SellRule, qty: number): number {
-  const { multiple, minimum } = sellRule(sku);
-  return Math.max(minimum, Math.ceil(qty / multiple) * multiple);
 }
 
 /**

@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ServerSearchComboBox } from "@/components/server-search-combo-box";
+import { useAction } from "@/hooks/use-action";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import {
   createDelivery,
@@ -44,7 +45,7 @@ export function NewDeliveryModal({ open, onOpen, onClose, onCreated, onError }: 
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [saving, setSaving] = useState(false);
+  const [saving, run] = useAction(onError);
   const [sourceType, setSourceType] = useState<DeliverySourceType>("invoice");
   const [invoiceId, setInvoiceId] = useState("");
   const [laybyId, setLaybyId] = useState("");
@@ -109,6 +110,7 @@ export function NewDeliveryModal({ open, onOpen, onClose, onCreated, onError }: 
     if (!invoicePrefill && !laybyPrefill && !orderPrefill) return;
     prefillConsumed.current = true;
     if (invoicePrefill) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- takes the prefill from the URL once
       setSourceType("invoice");
       setInvoiceId(invoicePrefill);
     } else if (laybyPrefill) {
@@ -136,9 +138,7 @@ export function NewDeliveryModal({ open, onOpen, onClose, onCreated, onError }: 
 
   async function handleCreate() {
     if (!formValid) return;
-    setSaving(true);
-    onError(null);
-    try {
+    await run(async () => {
       const created = await createDelivery({
         source_type: sourceType,
         invoice_id: sourceType === "invoice" ? invoiceId : undefined,
@@ -148,11 +148,7 @@ export function NewDeliveryModal({ open, onOpen, onClose, onCreated, onError }: 
         notes: notes.trim() || undefined,
       });
       onCreated(created);
-    } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to create delivery.");
-    } finally {
-      setSaving(false);
-    }
+    }, "Failed to create delivery.");
   }
 
   const search = (key: string, titleText: string, placeholder: string, selectedId: string, select: (id: string) => void) => (

@@ -56,7 +56,7 @@ export type PermissionHolder = {
   permissions?: readonly string[];
 } | null | undefined;
 
-export function hasPermission(
+function hasPermission(
   permissions: readonly string[] | undefined,
   key: string,
 ): boolean {

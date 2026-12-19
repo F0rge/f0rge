@@ -52,7 +52,7 @@ type AdjustmentLinesTableProps = {
   onRemove?: (lineId: string) => void;
 };
 
-export function onHandAtLocation(
+function onHandAtLocation(
   inventory: InventoryLevel[],
   skuId: string,
   locationId: string,
@@ -62,7 +62,7 @@ export function onHandAtLocation(
   return loc?.on_hand ?? 0;
 }
 
-export function unitCostAtLocation(
+function unitCostAtLocation(
   inventory: InventoryLevel[],
   skuId: string,
   locationId: string,
@@ -72,7 +72,7 @@ export function unitCostAtLocation(
   return loc?.unit_cost_zar ?? sku?.unit_cost_zar ?? null;
 }
 
-export function parseCostAmount(value: string | null | undefined): number | null {
+function parseCostAmount(value: string | null | undefined): number | null {
   if (!value) {
     return null;
   }
@@ -80,7 +80,7 @@ export function parseCostAmount(value: string | null | undefined): number | null
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-export function lineCurrentQty(
+function lineCurrentQty(
   line: AdjustmentLine,
   inventory: InventoryLevel[],
   locationId: string,
@@ -91,7 +91,7 @@ export function lineCurrentQty(
   return onHandAtLocation(inventory, line.sku_id, locationId);
 }
 
-export function lineNewQty(line: AdjustmentLine, currentQty: number, qtyDelta?: number): number {
+function lineNewQty(line: AdjustmentLine, currentQty: number, qtyDelta?: number): number {
   if (qtyDelta === undefined && typeof line.new_qty === "number") {
     return line.new_qty;
   }
@@ -126,7 +126,7 @@ export function draftFromLine(
   };
 }
 
-export function formatValueImpact(total: number): string {
+function formatValueImpact(total: number): string {
   const body = formatZarAmount(formatPriceAmount(Math.abs(total)));
   if (total > 0) {
     return `+${body}`;

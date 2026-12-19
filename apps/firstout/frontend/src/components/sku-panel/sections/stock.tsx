@@ -4,6 +4,7 @@ import { Button, TextInput } from "@carbon/react";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
+import { useAction } from "@/hooks/use-action";
 import { canViewCostAudit, correctUnitCost } from "@/lib/api";
 import { canManageUsers, canReceive } from "@/lib/permissions";
 import { formatZarCents } from "@/lib/money";
@@ -25,21 +26,17 @@ function CostCorrection({ skuId, location, onDone }: { skuId: string; location: 
   const client = useQueryClient();
   const [value, setValue] = useState(location.unit_cost_zar ? Number(location.unit_cost_zar).toFixed(2) : "");
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [saving, run] = useAction(setError, { keepError: true });
   async function save() {
     if (!/^\d+(?:\.\d{1,4})?$/.test(value.trim()) || Number(value) <= 0) {
       setError("Enter a unit cost above 0, up to 4 decimals.");
       return;
     }
-    setSaving(true);
-    try {
+    await run(async () => {
       await correctUnitCost(skuId, { location_id: location.location_id, unit_cost_zar: value.trim() });
       await refreshSku(client, skuId);
       onDone();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not correct the cost.");
-      setSaving(false);
-    }
+    }, "Could not correct the cost.");
   }
   return (
     <form className={styles.correction} onSubmit={(event) => { event.preventDefault(); void save(); }}>

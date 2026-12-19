@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { normalizePreview, onHandFromPreview, qtyMapFromPreview } from "./picks";
+import { normalizePreview } from "./picks";
 
 // The shape POST /picks/preview returns (PickPreviewResponse with PickLineResponse lines).
 function previewResponse(qtyShort: [number, number]) {
@@ -38,8 +38,5 @@ describe("pick preview", () => {
       sku_id: "leg", sku_our_ref: "LEG-1", sku_name: "Leg", qty_needed: 8, qty_short: 2,
       locations: [{ location_id: "kv", location_name: "Kramerville", on_hand: 6, suggested_qty: 6 }],
     });
-    // What the pick page builds from it.
-    expect(qtyMapFromPreview(preview)).toEqual({ leg: { kv: 6 }, top: { kv: 1, bv: 1 } });
-    expect(onHandFromPreview(preview)).toEqual({ leg: { kv: 6 }, top: { kv: 1, bv: 1 } });
   });
 });

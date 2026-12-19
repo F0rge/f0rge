@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDateTime } from "@/lib/dates";
+import { useAction } from "@/hooks/use-action";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { Button, ComboBox, NumberInput, Stack } from "@carbon/react";
 import { Checkmark } from "@carbon/icons-react";
@@ -37,12 +38,12 @@ type AdjustmentDraftProps = {
   canMutate: boolean;
   onLinesChanged: (lines: AdjustmentLine[]) => void;
   onFinished: () => Promise<void>;
-  onError: (message: string) => void;
+  onError: (message: string | null) => void;
   /** Preselects this SKU in the add-line picker (`/adjustments?prefill_sku=<id>`). */
   initialSkuId?: string | null;
 };
 
-export function skuItemToString(item: SkuOption | null): string {
+function skuItemToString(item: SkuOption | null): string {
   if (!item) {
     return "";
   }
@@ -118,9 +119,9 @@ export function AdjustmentDraft({
       ? initialSkuId : "");
   const [qtyDelta, setQtyDelta] = useState<number | "">("");
   const [unitCost, setUnitCost] = useState<number | "">("");
-  const [adding, setAdding] = useState(false);
+  const [adding, runAdd] = useAction(onError, { keepError: true });
   const { confirm, confirmation } = useActionConfirmation();
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction(onError, { keepError: true });
   const [drafts, setDrafts] = useState<Record<string, LineDraft>>(() =>
     draftsFromLines(adjustment.lines, inventory, adjustment.location_id),
   );
@@ -234,8 +235,7 @@ export function AdjustmentDraft({
     if (!canAdd) {
       return;
     }
-    setAdding(true);
-    try {
+    await runAdd(async () => {
       const cost =
         typeof unitCost === "number" && Number.isFinite(unitCost)
           ? formatPriceAmount(unitCost)
@@ -250,27 +250,18 @@ export function AdjustmentDraft({
       setSkuId("");
       setQtyDelta("");
       setUnitCost("");
-    } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to add line.");
-    } finally {
-      setAdding(false);
-    }
+    }, "Failed to add line.");
   }
 
   async function handleRemove(lineId: string) {
     if (!canMutate) {
       return;
     }
-    setBusy(true);
-    try {
+    await run(async () => {
       await deleteAdjustmentLine(adjustment.id, lineId);
       dropDraft(lineId);
       onLinesChanged(adjustment.lines.filter((line) => line.id !== lineId));
-    } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to remove line.");
-    } finally {
-      setBusy(false);
-    }
+    }, "Failed to remove line.");
   }
 
   async function handleLineBlur(lineId: string) {
@@ -285,27 +276,21 @@ export function AdjustmentDraft({
     if (!canMutate) {
       return;
     }
-    setBusy(true);
-    try {
+    await run(async () => {
       await flushDrafts();
       await completeAdjustment(adjustment.id);
       await onFinished();
-    } finally {
-      setBusy(false);
-    }
+    }, null);
   }
 
   async function handleCancel() {
     if (!canMutate) {
       return;
     }
-    setBusy(true);
-    try {
+    await run(async () => {
       await cancelAdjustment(adjustment.id);
       await onFinished();
-    } finally {
-      setBusy(false);
-    }
+    }, null);
   }
 
   return (

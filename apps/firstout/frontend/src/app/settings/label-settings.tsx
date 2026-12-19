@@ -7,6 +7,7 @@ import {
 } from "@carbon/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useState } from "react";
+import { useAction } from "@/hooks/use-action";
 import { updateSettings, type AppSettings } from "@/lib/api";
 import { AdminSaveActions } from "@/components/admin-save-actions";
 import { queryKeys } from "@/lib/queries";
@@ -43,8 +44,8 @@ export function LabelSettings({
     setChanged((previous) => changedSettingsFields(saved, { ...previous, ...patch }));
   }
   const dirty = Object.keys(changed).length > 0;
-  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [saving, run] = useAction(setMessage);
   const [error, setError] = useState(false);
   useLayoutEffect(() => {
     drafts.set("labels", dirty && canMutate ? { fields: changed } : undefined);
@@ -52,23 +53,17 @@ export function LabelSettings({
   async function save() {
     if (!current || !canMutate || !dirty || saving) return;
     const submittedDraft = drafts.get("labels");
-    setSaving(true);
-    setMessage(null);
-    try {
+    await run(async () => {
       const updated = await updateSettings(changed);
       client.setQueryData(queryKeys.settings, updated);
       if (drafts.get("labels") === submittedDraft) drafts.set("labels");
       setChanged({});
       setError(false);
       setMessage("Label settings saved for your organisation.");
-    } catch (err) {
+    }, (err) => {
       setError(true);
-      setMessage(
-        err instanceof Error ? err.message : "Unable to save label settings.",
-      );
-    } finally {
-      setSaving(false);
-    }
+      return err instanceof Error ? err.message : "Unable to save label settings.";
+    });
   }
   return (
     <Stack gap={5}>

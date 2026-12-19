@@ -13,7 +13,7 @@ import {
 import type { Category } from "@/lib/catalogue-lists";
 import styles from "./catalogue-lists.module.css";
 
-export type CategoryValue = { categoryId: string; subcategoryId: string };
+type CategoryValue = { categoryId: string; subcategoryId: string };
 
 export type CategoryPickerProps = {
   /** Prefix for the two select ids: `${idPrefix}-category`, `${idPrefix}-subcategory`. */

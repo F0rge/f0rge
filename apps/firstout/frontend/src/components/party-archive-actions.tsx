@@ -1,49 +1,10 @@
 "use client";
 
-import {
-  Button, InlineNotification, Modal, Tab, TabList, TabPanel, TabPanels, Tabs,
-} from "@carbon/react";
+import { Button, InlineNotification, Modal } from "@carbon/react";
 import { Archive, Undo } from "@carbon/icons-react";
-import { useEffect, useState, type ReactNode } from "react";
-import type { ArchiveCounts } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { useAction } from "@/hooks/use-action";
 import styles from "./party-archive-actions.module.css";
-
-export function PartyArchiveTabs({
-  kind, archived, counts, onChange, children,
-}: {
-  kind: "customers" | "suppliers";
-  archived: boolean;
-  counts: ArchiveCounts | null;
-  onChange: (archived: boolean) => void;
-  children: ReactNode;
-}) {
-  return (
-    <div className={styles.tabs}>
-      <Tabs selectedIndex={archived ? 1 : 0} onChange={({ selectedIndex }) => onChange(selectedIndex === 1)}>
-        <TabList aria-label={`${kind === "customers" ? "Customer" : "Supplier"} account status`}>
-          <Tab>Active{counts ? ` (${counts.active})` : ""}</Tab>
-          <Tab>Archived{counts ? ` (${counts.archived})` : ""}</Tab>
-        </TabList>
-        <TabPanels>
-          <TabPanel>{!archived ? children : null}</TabPanel>
-          <TabPanel>
-            {archived ? <>
-              <InlineNotification
-                kind="info"
-                title={`Archived ${kind} are preserved`}
-                subtitle="Contacts, terms and available history stay linked. Restore an account to use it in new transactions."
-                hideCloseButton
-                lowContrast
-                className={styles.notice}
-              />
-              {children}
-            </> : null}
-          </TabPanel>
-        </TabPanels>
-      </Tabs>
-    </div>
-  );
-}
 
 export function PartyArchiveAction({
   kind, name, archived, onConfirm, disabled = false,
@@ -55,8 +16,8 @@ export function PartyArchiveAction({
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [busy, run] = useAction(setError);
   useEffect(() => {
     if (!open || busy) return;
     const close = (event: KeyboardEvent) => {
@@ -66,10 +27,7 @@ export function PartyArchiveAction({
     return () => window.removeEventListener("keydown", close, true);
   }, [open, busy]);
   async function confirm() {
-    setBusy(true);setError(null);
-    try { await onConfirm();setOpen(false); }
-    catch (err) { setError(err instanceof Error ? err.message : `Could not ${archived ? "restore" : "archive"} ${kind}.`); }
-    finally { setBusy(false); }
+    await run(async () => { await onConfirm();setOpen(false); }, `Could not ${archived ? "restore" : "archive"} ${kind}.`);
   }
   return <>
     <Button

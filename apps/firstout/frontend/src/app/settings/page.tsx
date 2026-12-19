@@ -25,8 +25,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Suspense, useLayoutEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
+import { apiMessage, useAction } from "@/hooks/use-action";
 import {
-  ApiError,
   canMutateSettings,
   isActiveLocation,
   settingsLogoUrl,
@@ -129,10 +129,10 @@ function SettingsEditor({ section, settings, locations, canMutate, current }: {
   const activeSequence = savedSequence && draft.sequence?.doc_type === savedSequence.doc_type
     ? { ...savedSequence, ...draft.sequence } : savedSequence;
   const [addLocationId, setAddLocationId] = useState("");
-  const [logoUploading, setLogoUploading] = useState(false);
   const [logoVersion, setLogoVersion] = useState(0);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [logoUploading, runLogo] = useAction(setError);
+  const [saving, runSave] = useAction(setError);
   const [notice, setNotice] = useState<string | null>(null);
   const warehouses = locations.filter((location) => location.type === "warehouse");
   const showrooms = locations.filter((location) => location.type === "showroom");
@@ -150,10 +150,8 @@ function SettingsEditor({ section, settings, locations, canMutate, current }: {
   async function handleSave() {
     if (!current || !canMutate || saving || logoUploading || !dirty || (section === "locations" && !holdHoursValid)) return;
     const submittedDraft = drafts.get(section);
-    setSaving(true);
-    setError(null);
     setNotice(null);
-    try {
+    await runSave(async () => {
       const { vat_percent, ...editedFields } = draft.fields;
       const patch: Parameters<typeof updateSettings>[0] = { ...editedFields };
       for (const key of ["legal_name", "address", "vat_number"] as const) {
@@ -171,30 +169,18 @@ function SettingsEditor({ section, settings, locations, canMutate, current }: {
       setHoldInput(undefined);
       client.setQueryData(queryKeys.settings, updated);
       setNotice(updated.warning ?? "Settings saved.");
-    } catch (err: unknown) {
-      setError(
-        err instanceof ApiError ? err.message : "Failed to save settings",
-      );
-    } finally {
-      setSaving(false);
-    }
+    }, apiMessage("Failed to save settings"));
   }
 
   async function handleLogoUpload(file: File) {
     if (!current || !canMutate || saving || logoUploading) return;
-    setLogoUploading(true);
-    setError(null);
     setNotice(null);
-    try {
+    await runLogo(async () => {
       const updated = await uploadCompanyLogo(file);
       client.setQueryData(queryKeys.settings, updated);
       setLogoVersion((version) => version + 1);
       setNotice("Company logo uploaded.");
-    } catch (err: unknown) {
-      setError(err instanceof ApiError ? err.message : "Failed to upload logo");
-    } finally {
-      setLogoUploading(false);
-    }
+    }, apiMessage("Failed to upload logo"));
   }
 
   function updateSequence(
