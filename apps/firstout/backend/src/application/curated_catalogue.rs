@@ -225,7 +225,7 @@ fn update_catalogue(
             }
         }
         reconcile_groups(tx, team, manifest)?;
-        if queries::mark_curated(tx, team)? == 0 {
+        if !queries::mark_curated(tx, team, now)? {
             return Err(Error::not_found("Organisation not found"));
         }
         Ok(reviewed.receipt(&current, true, 0))

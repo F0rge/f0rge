@@ -34,10 +34,21 @@ pub fn catalogue_skus(
         .collect())
 }
 
-pub fn mark_curated(conn: &mut PgConnection, team: Uuid) -> QueryResult<usize> {
-    diesel::update(teams::table.find(team))
-        .set(teams::storefront_curated_catalogue.eq(true))
-        .execute(conn)
+pub fn mark_curated(conn: &mut PgConnection, team: Uuid, now: Timestamp) -> QueryResult<bool> {
+    let changed = diesel::update(
+        teams::table
+            .find(team)
+            .filter(teams::storefront_curated_catalogue.eq(false)),
+    )
+    .set((
+        teams::storefront_curated_catalogue.eq(true),
+        teams::updated_at.eq(now),
+    ))
+    .execute(conn)?;
+    if changed != 0 {
+        return Ok(true);
+    }
+    diesel::select(diesel::dsl::exists(teams::table.find(team))).get_result(conn)
 }
 
 pub fn save_group(

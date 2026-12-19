@@ -147,7 +147,7 @@ pub struct ReviewedGroup {
 
 impl ReviewedGroup {
     pub fn folded_title(&self) -> String {
-        case_fold(&self.title)
+        super::python_text::casefold(&self.title)
     }
 
     pub fn options(&self) -> BTreeMap<&str, Vec<&str>> {
@@ -179,8 +179,11 @@ pub struct ReviewedCatalogue {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CuratedCatalogueResult {
     pub applied: bool,
+    #[schema(value_type = i64)]
     pub selected_skus: usize,
+    #[schema(value_type = i64)]
     pub gallery_images: usize,
+    #[schema(value_type = i64)]
     pub groups: usize,
     pub held_without_price: Vec<String>,
 }
@@ -300,113 +303,4 @@ pub fn validate_supplemental(
         )));
     }
     Ok(())
-}
-
-/// Python's Unicode case-fold differs from lowercase for these characters.
-/// Generate the differences with `chr(i).casefold() != chr(i).lower()`.
-fn case_fold(text: &str) -> String {
-    let mut folded = String::new();
-    for ch in text.chars() {
-        match ch {
-            '\u{b5}' => folded.push('\u{3bc}'),
-            '\u{df}' | '\u{1e9e}' => folded.push_str("\u{73}\u{73}"),
-            '\u{149}' => folded.push_str("\u{2bc}\u{6e}"),
-            '\u{17f}' => folded.push('\u{73}'),
-            '\u{1f0}' => folded.push_str("\u{6a}\u{30c}"),
-            '\u{345}' | '\u{1fbe}' => folded.push('\u{3b9}'),
-            '\u{390}' | '\u{1fd3}' => folded.push_str("\u{3b9}\u{308}\u{301}"),
-            '\u{3b0}' | '\u{1fe3}' => folded.push_str("\u{3c5}\u{308}\u{301}"),
-            '\u{3c2}' => folded.push('\u{3c3}'),
-            '\u{3d0}' => folded.push('\u{3b2}'),
-            '\u{3d1}' => folded.push('\u{3b8}'),
-            '\u{3d5}' => folded.push('\u{3c6}'),
-            '\u{3d6}' => folded.push('\u{3c0}'),
-            '\u{3f0}' => folded.push('\u{3ba}'),
-            '\u{3f1}' => folded.push('\u{3c1}'),
-            '\u{3f5}' => folded.push('\u{3b5}'),
-            '\u{587}' => folded.push_str("\u{565}\u{582}"),
-            '\u{13a0}'..='\u{13f5}' => folded.push(ch),
-            '\u{ab70}'..='\u{abbf}' => {
-                folded.push(char::from_u32(u32::from(ch) - 0x97d0).unwrap_or(ch))
-            }
-            '\u{13f8}'..='\u{13fd}' => folded.push(char::from_u32(u32::from(ch) - 8).unwrap_or(ch)),
-            '\u{1c80}' => folded.push('\u{432}'),
-            '\u{1c81}' => folded.push('\u{434}'),
-            '\u{1c82}' => folded.push('\u{43e}'),
-            '\u{1c83}' => folded.push('\u{441}'),
-            '\u{1c84}' | '\u{1c85}' => folded.push('\u{442}'),
-            '\u{1c86}' => folded.push('\u{44a}'),
-            '\u{1c87}' => folded.push('\u{463}'),
-            '\u{1c88}' => folded.push('\u{a64b}'),
-            '\u{1e96}' => folded.push_str("\u{68}\u{331}"),
-            '\u{1e97}' => folded.push_str("\u{74}\u{308}"),
-            '\u{1e98}' => folded.push_str("\u{77}\u{30a}"),
-            '\u{1e99}' => folded.push_str("\u{79}\u{30a}"),
-            '\u{1e9a}' => folded.push_str("\u{61}\u{2be}"),
-            '\u{1e9b}' => folded.push('\u{1e61}'),
-            '\u{1f50}' => folded.push_str("\u{3c5}\u{313}"),
-            '\u{1f52}' => folded.push_str("\u{3c5}\u{313}\u{300}"),
-            '\u{1f54}' => folded.push_str("\u{3c5}\u{313}\u{301}"),
-            '\u{1f56}' => folded.push_str("\u{3c5}\u{313}\u{342}"),
-            '\u{1f80}' | '\u{1f88}' => folded.push_str("\u{1f00}\u{3b9}"),
-            '\u{1f81}' | '\u{1f89}' => folded.push_str("\u{1f01}\u{3b9}"),
-            '\u{1f82}' | '\u{1f8a}' => folded.push_str("\u{1f02}\u{3b9}"),
-            '\u{1f83}' | '\u{1f8b}' => folded.push_str("\u{1f03}\u{3b9}"),
-            '\u{1f84}' | '\u{1f8c}' => folded.push_str("\u{1f04}\u{3b9}"),
-            '\u{1f85}' | '\u{1f8d}' => folded.push_str("\u{1f05}\u{3b9}"),
-            '\u{1f86}' | '\u{1f8e}' => folded.push_str("\u{1f06}\u{3b9}"),
-            '\u{1f87}' | '\u{1f8f}' => folded.push_str("\u{1f07}\u{3b9}"),
-            '\u{1f90}' | '\u{1f98}' => folded.push_str("\u{1f20}\u{3b9}"),
-            '\u{1f91}' | '\u{1f99}' => folded.push_str("\u{1f21}\u{3b9}"),
-            '\u{1f92}' | '\u{1f9a}' => folded.push_str("\u{1f22}\u{3b9}"),
-            '\u{1f93}' | '\u{1f9b}' => folded.push_str("\u{1f23}\u{3b9}"),
-            '\u{1f94}' | '\u{1f9c}' => folded.push_str("\u{1f24}\u{3b9}"),
-            '\u{1f95}' | '\u{1f9d}' => folded.push_str("\u{1f25}\u{3b9}"),
-            '\u{1f96}' | '\u{1f9e}' => folded.push_str("\u{1f26}\u{3b9}"),
-            '\u{1f97}' | '\u{1f9f}' => folded.push_str("\u{1f27}\u{3b9}"),
-            '\u{1fa0}' | '\u{1fa8}' => folded.push_str("\u{1f60}\u{3b9}"),
-            '\u{1fa1}' | '\u{1fa9}' => folded.push_str("\u{1f61}\u{3b9}"),
-            '\u{1fa2}' | '\u{1faa}' => folded.push_str("\u{1f62}\u{3b9}"),
-            '\u{1fa3}' | '\u{1fab}' => folded.push_str("\u{1f63}\u{3b9}"),
-            '\u{1fa4}' | '\u{1fac}' => folded.push_str("\u{1f64}\u{3b9}"),
-            '\u{1fa5}' | '\u{1fad}' => folded.push_str("\u{1f65}\u{3b9}"),
-            '\u{1fa6}' | '\u{1fae}' => folded.push_str("\u{1f66}\u{3b9}"),
-            '\u{1fa7}' | '\u{1faf}' => folded.push_str("\u{1f67}\u{3b9}"),
-            '\u{1fb2}' => folded.push_str("\u{1f70}\u{3b9}"),
-            '\u{1fb3}' | '\u{1fbc}' => folded.push_str("\u{3b1}\u{3b9}"),
-            '\u{1fb4}' => folded.push_str("\u{3ac}\u{3b9}"),
-            '\u{1fb6}' => folded.push_str("\u{3b1}\u{342}"),
-            '\u{1fb7}' => folded.push_str("\u{3b1}\u{342}\u{3b9}"),
-            '\u{1fc2}' => folded.push_str("\u{1f74}\u{3b9}"),
-            '\u{1fc3}' | '\u{1fcc}' => folded.push_str("\u{3b7}\u{3b9}"),
-            '\u{1fc4}' => folded.push_str("\u{3ae}\u{3b9}"),
-            '\u{1fc6}' => folded.push_str("\u{3b7}\u{342}"),
-            '\u{1fc7}' => folded.push_str("\u{3b7}\u{342}\u{3b9}"),
-            '\u{1fd2}' => folded.push_str("\u{3b9}\u{308}\u{300}"),
-            '\u{1fd6}' => folded.push_str("\u{3b9}\u{342}"),
-            '\u{1fd7}' => folded.push_str("\u{3b9}\u{308}\u{342}"),
-            '\u{1fe2}' => folded.push_str("\u{3c5}\u{308}\u{300}"),
-            '\u{1fe4}' => folded.push_str("\u{3c1}\u{313}"),
-            '\u{1fe6}' => folded.push_str("\u{3c5}\u{342}"),
-            '\u{1fe7}' => folded.push_str("\u{3c5}\u{308}\u{342}"),
-            '\u{1ff2}' => folded.push_str("\u{1f7c}\u{3b9}"),
-            '\u{1ff3}' | '\u{1ffc}' => folded.push_str("\u{3c9}\u{3b9}"),
-            '\u{1ff4}' => folded.push_str("\u{3ce}\u{3b9}"),
-            '\u{1ff6}' => folded.push_str("\u{3c9}\u{342}"),
-            '\u{1ff7}' => folded.push_str("\u{3c9}\u{342}\u{3b9}"),
-            '\u{fb00}' => folded.push_str("\u{66}\u{66}"),
-            '\u{fb01}' => folded.push_str("\u{66}\u{69}"),
-            '\u{fb02}' => folded.push_str("\u{66}\u{6c}"),
-            '\u{fb03}' => folded.push_str("\u{66}\u{66}\u{69}"),
-            '\u{fb04}' => folded.push_str("\u{66}\u{66}\u{6c}"),
-            '\u{fb05}' | '\u{fb06}' => folded.push_str("\u{73}\u{74}"),
-            '\u{fb13}' => folded.push_str("\u{574}\u{576}"),
-            '\u{fb14}' => folded.push_str("\u{574}\u{565}"),
-            '\u{fb15}' => folded.push_str("\u{574}\u{56b}"),
-            '\u{fb16}' => folded.push_str("\u{57e}\u{576}"),
-            '\u{fb17}' => folded.push_str("\u{574}\u{56d}"),
-            _ => folded.extend(ch.to_lowercase()),
-        }
-    }
-    folded
 }

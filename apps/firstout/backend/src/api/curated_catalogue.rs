@@ -1,11 +1,12 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, HashSet},
+    pin::Pin,
     rc::Rc,
 };
 
-use actix_web::{HttpRequest, post, web};
-use futures_util::StreamExt;
+use actix_web::{FromRequest, HttpRequest, mime, post, web};
+use futures_util::{Stream, StreamExt, stream};
 use rust_decimal::Decimal;
 use serde_json::{Map, Value};
 use utoipa::ToSchema;
@@ -23,6 +24,7 @@ use super::{
 use crate::{
     application::curated_catalogue,
     domain::{
+        catalogue_imports::decimal_input,
         curated_catalogue::{
             self as reviewed, CuratedCatalogueResult, MAX_ARCHIVE_BYTES, MAX_CATALOGUE_SKUS,
             ReviewedDetails, Scope,
@@ -85,10 +87,15 @@ async fn import_curated_catalogue(
     payload: web::Payload,
     staff: Staff,
 ) -> Reply {
-    let upload = read_upload(&request, payload).await;
+    // Finish the permission transaction before the first read from the upload.
+    staff.run(Require::OWNER, (), |_, ()| Ok(())).await?;
+    let (bytes, dry_run, scope) = read_upload(&request, payload).await?;
+
+    // Check the current session and permission again after the network wait.
+    // The use case still checks the current owner before decoding and under the apply lock.
+    let staff = Staff::extract(&request).await?;
     ok(staff
         .run(Require::OWNER, (), move |tx, ()| {
-            let (bytes, dry_run, scope) = upload?;
             curated_catalogue::import_archive(tx, &bytes, dry_run, scope, parse_manifest)
         })
         .await?)
@@ -98,7 +105,7 @@ async fn read_upload(
     request: &HttpRequest,
     payload: web::Payload,
 ) -> Result<(Vec<u8>, bool, Scope)> {
-    use actix_web::http::header::CONTENT_TYPE;
+    use actix_web::{error::PayloadError, http::header::CONTENT_TYPE};
 
     let content_type = request
         .headers()
@@ -108,32 +115,71 @@ async fn read_upload(
     if content_type.split(';').next().map(str::trim) != Some("multipart/form-data") {
         return Err(Error::validation("A catalogue ZIP upload is required"));
     }
-    let size = Cell::new(0);
-    let oversize = Rc::new(Cell::new(false));
-    let overflow = Rc::clone(&oversize);
-    let limited = payload.map(move |chunk| {
-        let chunk = chunk?;
-        size.set(size.get() + chunk.len());
-        if size.get() > MAX_ARCHIVE_BYTES + 1024 * 1024 {
-            overflow.set(true);
-            return Err(actix_web::error::PayloadError::Overflow);
-        }
-        Ok(chunk)
-    });
-    let multipart_error = |_| {
-        if oversize.get() {
-            Error::validation("The catalogue upload exceeds 41 MiB")
-        } else if !content_type
-            .split(';')
-            .skip(1)
-            .any(|parameter| parameter.trim().starts_with("boundary="))
-        {
-            Error::validation("Missing boundary in multipart.")
-        } else {
-            Error::validation("There was an error parsing the body")
-        }
+    let missing = || Error::validation("Provide an archive file and a true or false dry_run value");
+    let broken = || Error::validation("There was an error parsing the body");
+    let mime = content_type.parse::<mime::Mime>().map_err(|_| broken())?;
+    let boundary = mime
+        .get_param(mime::BOUNDARY)
+        .filter(|value| !value.as_str().is_empty())
+        .ok_or_else(|| Error::validation("Missing boundary in multipart."))?;
+
+    // Keep the remaining stream accessible after Actix reaches the closing delimiter.
+    // The wire budget includes consumed buffering, part headers and the epilogue.
+    let raw = Rc::new(RefCell::new(payload));
+    let bytes_seen = Rc::new(Cell::new(0usize));
+    let stream = || {
+        let raw = Rc::clone(&raw);
+        let bytes_seen = Rc::clone(&bytes_seen);
+        stream::poll_fn(move |cx| Pin::new(&mut *raw.borrow_mut()).poll_next(cx)).map(
+            move |chunk| {
+                let chunk = chunk?;
+                let size = bytes_seen.get().saturating_add(chunk.len());
+                bytes_seen.set(size);
+                if size > MAX_ARCHIVE_BYTES + 1024 * 1024 {
+                    return Err(PayloadError::Overflow);
+                }
+                Ok(chunk)
+            },
+        )
     };
-    let mut upload = actix_multipart::Multipart::new(request.headers(), limited);
+    let stream_error = |error| match error {
+        PayloadError::Overflow => Error::validation("The catalogue upload exceeds 41 MiB"),
+        _ => broken(),
+    };
+    let multipart_error = |error| match error {
+        actix_multipart::MultipartError::Payload(cause) => stream_error(cause),
+        _ => broken(),
+    };
+
+    let mut body = stream();
+    // Actix's multipart parser expects an opening boundary. Starlette also accepts
+    // an empty form whose first boundary is the closing delimiter.
+    let closing = format!("--{}--", boundary.as_str());
+    let mut prefix = Vec::new();
+    let mut buffered = Vec::new();
+    while prefix.len() < closing.len() && closing.as_bytes().starts_with(&prefix) {
+        let Some(chunk) = body.next().await else {
+            if prefix.is_empty() {
+                return Err(missing());
+            }
+            break;
+        };
+        let chunk = chunk.map_err(stream_error)?;
+        let take = (closing.len() - prefix.len()).min(chunk.len());
+        prefix.extend_from_slice(&chunk[..take]);
+        buffered.push(chunk);
+    }
+    if prefix == closing.as_bytes() {
+        while let Some(chunk) = body.next().await {
+            chunk.map_err(stream_error)?;
+        }
+        return Err(missing());
+    }
+
+    let mut upload = actix_multipart::Multipart::new(
+        request.headers(),
+        stream::iter(buffered.into_iter().map(Ok)).chain(body),
+    );
     let mut fields = Map::new();
     let mut archive = None;
     let (mut file_count, mut field_count) = (0, 0);
@@ -177,15 +223,18 @@ async fn read_upload(
             fields.insert(name, value);
         }
     }
+    drop(upload);
+    let mut remainder = stream();
+    while let Some(chunk) = remainder.next().await {
+        chunk.map_err(stream_error)?;
+    }
     let dry_run = match fields.get("dry_run").map(Value::as_str) {
         None | Some(Some("true")) => Some(true),
         Some(Some("false")) => Some(false),
         _ => None,
     };
     let (Some(archive), Some(dry_run)) = (archive, dry_run) else {
-        return Err(Error::validation(
-            "Provide an archive file and a true or false dry_run value",
-        ));
+        return Err(missing());
     };
     let scope = match fields.get("scope").map(Value::as_str) {
         None | Some(Some("catalogue")) => Scope::Catalogue,
@@ -234,18 +283,79 @@ fn sha256(text: String) -> std::result::Result<String, Fault> {
 }
 
 fn literal_version(value: Value) -> std::result::Result<Value, Fault> {
-    if value.as_i64() == Some(1) {
+    if value.as_f64() == Some(1.0) || value == Value::Bool(true) {
         Ok(value)
     } else {
         Err(Fault::new("literal_error", "Input should be 1"))
     }
 }
 
-fn strict_flag(value: Value) -> std::result::Result<Value, Fault> {
-    if value.is_boolean() {
-        Ok(value)
-    } else {
-        Err(Fault::new("bool_type", "Input should be a valid boolean"))
+#[derive(Debug, Default)]
+enum RetainSetting {
+    #[default]
+    Absent,
+    Sent(bool),
+}
+
+impl FromInput for RetainSetting {
+    type Inner = Self;
+
+    fn absent() -> Option<Self> {
+        Some(Self::Absent)
+    }
+
+    fn schema_ref() -> super::input::SchemaRef {
+        bool::schema_ref()
+    }
+
+    fn read(
+        value: &Value,
+        reader: &mut Reader,
+        rule: &dyn Fn(Self) -> std::result::Result<Self, Fault>,
+    ) -> Option<Self> {
+        let parsed = value
+            .as_bool()
+            .map(Self::Sent)
+            .ok_or_else(|| Fault::new("bool_type", "Input should be a valid boolean"))
+            .and_then(rule);
+        manifest_field(reader, value, parsed)
+    }
+}
+
+fn manifest_field<T>(
+    reader: &mut Reader,
+    value: &Value,
+    result: std::result::Result<T, Fault>,
+) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(fault) => {
+            reader.refuse(value, fault);
+            None
+        }
+    }
+}
+
+#[derive(Debug)]
+struct ManifestDecimal(Decimal);
+
+impl FromInput for ManifestDecimal {
+    type Inner = Decimal;
+
+    fn schema_ref() -> super::input::SchemaRef {
+        Decimal::schema_ref()
+    }
+
+    fn read(
+        value: &Value,
+        reader: &mut Reader,
+        rule: &dyn Fn(Decimal) -> std::result::Result<Decimal, Fault>,
+    ) -> Option<Self> {
+        if let Some(text) = value.as_str() {
+            Decimal::read(&Value::String(decimal_input(text)), reader, rule).map(Self)
+        } else {
+            Decimal::read(value, reader, rule).map(Self)
+        }
     }
 }
 
@@ -267,21 +377,71 @@ impl From<ReviewedPhoto> for reviewed::ReviewedPhoto {
     }
 }
 
+#[derive(Debug)]
+struct StudioGallery([ReviewedPhoto; 3]);
+
+impl FromInput for StudioGallery {
+    type Inner = Self;
+
+    fn schema_ref() -> super::input::SchemaRef {
+        Vec::<ReviewedPhoto>::schema_ref()
+    }
+
+    fn read(
+        value: &Value,
+        reader: &mut Reader,
+        rule: &dyn Fn(Self) -> std::result::Result<Self, Fault>,
+    ) -> Option<Self> {
+        let photos = manifest_field(
+            reader,
+            value,
+            value
+                .as_array()
+                .ok_or_else(|| Fault::new("tuple_type", "Input should be a valid array")),
+        )?;
+        if photos.len() > 3 {
+            return manifest_field(
+                reader,
+                value,
+                Err(Fault::new(
+                    "too_long",
+                    format!(
+                        "Tuple should have at most 3 items after validation, not {}",
+                        photos.len()
+                    ),
+                )),
+            );
+        }
+        let mut items = Vec::new();
+        for index in 0..3 {
+            let item = reader.within(index, |reader| match photos.get(index) {
+                Some(photo) => ReviewedPhoto::read(photo, reader, &Ok),
+                None => manifest_field(reader, value, Err(Fault::new("missing", "Field required"))),
+            });
+            if let Some(item) = item {
+                items.push(item);
+            }
+        }
+        let items: [ReviewedPhoto; 3] = items.try_into().ok()?;
+        manifest_field(reader, value, rule(Self(items)))
+    }
+}
+
 input! {
     #[derive(Debug)]
     struct ReviewedSku {
-        pub width_cm: Patch<Decimal>, [digits(8, 2), gt(0)];
-        pub depth_cm: Patch<Decimal>, [digits(8, 2), gt(0)];
-        pub height_cm: Patch<Decimal>, [digits(8, 2), gt(0)];
-        pub diameter_cm: Patch<Decimal>, [digits(8, 2), gt(0)];
+        pub width_cm: Patch<ManifestDecimal>, [digits(8, 2), gt(0)];
+        pub depth_cm: Patch<ManifestDecimal>, [digits(8, 2), gt(0)];
+        pub height_cm: Patch<ManifestDecimal>, [digits(8, 2), gt(0)];
+        pub diameter_cm: Patch<ManifestDecimal>, [digits(8, 2), gt(0)];
         pub notes: Patch<String>, [max_length(4000)];
         pub piece_count: Patch<StrictInt>, [ge(1), le(2_147_483_647)];
         pub sku_id: Uuid;
         pub our_ref: String, [strip(), min_length(1), max_length(64)];
         pub name: Patch<String>, [strip(), min_length(1), max_length(255)];
         pub fabric: Patch<String>, [strip(), min_length(1), max_length(255)];
-        pub gallery: Patch<Vec<ReviewedPhoto>>, [min_length(3), max_length(3)];
-        pub retain_current_photo_as_setting: Patch<Value>, [strict_flag];
+        pub gallery: Patch<StudioGallery>;
+        pub retain_current_photo_as_setting: RetainSetting;
         pub setting_photo: Patch<ReviewedPhoto>;
         pub detail_photo: Patch<ReviewedPhoto>;
         pub second_detail_photo: Patch<ReviewedPhoto>;
@@ -307,10 +467,7 @@ fn preserve_or_replace_gallery(row: &ReviewedSku) -> std::result::Result<(), Fau
         || !matches!(row.name, Patch::Unset)
         || !matches!(row.fabric, Patch::Unset)
         || !matches!(row.gallery, Patch::Unset)
-        || !matches!(row.retain_current_photo_as_setting, Patch::Unset);
-    if matches!(row.retain_current_photo_as_setting, Patch::Set(None)) {
-        return Err(Fault::new("bool_type", "Input should be a valid boolean"));
-    }
+        || !matches!(row.retain_current_photo_as_setting, RetainSetting::Absent);
     if supplemental {
         if has_edits
             || matches!(row.setting_photo, Patch::Set(None))
@@ -328,6 +485,7 @@ fn preserve_or_replace_gallery(row: &ReviewedSku) -> std::result::Result<(), Fau
             ));
         }
         if gallery
+            .0
             .iter()
             .map(|photo| &photo.sha256)
             .collect::<HashSet<_>>()
@@ -354,10 +512,22 @@ impl From<ReviewedSku> for reviewed::ReviewedSku {
             name: row.name.into_option().flatten(),
             fabric: row.fabric.into_option().flatten(),
             details: ReviewedDetails {
-                width_cm: row.width_cm.into_option(),
-                depth_cm: row.depth_cm.into_option(),
-                height_cm: row.height_cm.into_option(),
-                diameter_cm: row.diameter_cm.into_option(),
+                width_cm: row
+                    .width_cm
+                    .into_option()
+                    .map(|value| value.map(|amount| amount.0)),
+                depth_cm: row
+                    .depth_cm
+                    .into_option()
+                    .map(|value| value.map(|amount| amount.0)),
+                height_cm: row
+                    .height_cm
+                    .into_option()
+                    .map(|value| value.map(|amount| amount.0)),
+                diameter_cm: row
+                    .diameter_cm
+                    .into_option()
+                    .map(|value| value.map(|amount| amount.0)),
                 notes: row.notes.into_option(),
                 piece_count: row
                     .piece_count
@@ -368,14 +538,11 @@ impl From<ReviewedSku> for reviewed::ReviewedSku {
                 .gallery
                 .into_option()
                 .flatten()
-                .map(|gallery| gallery.into_iter().map(Into::into).collect()),
-            retain_current_photo_as_setting: row
-                .retain_current_photo_as_setting
-                .into_option()
-                .flatten()
-                .as_ref()
-                .and_then(Value::as_bool)
-                .unwrap_or_default(),
+                .map(|gallery| gallery.0.into_iter().map(Into::into).collect()),
+            retain_current_photo_as_setting: matches!(
+                row.retain_current_photo_as_setting,
+                RetainSetting::Sent(true)
+            ),
             setting_photo: row.setting_photo.into_option().flatten().map(Into::into),
             detail_photo: row.detail_photo.into_option().flatten().map(Into::into),
             second_detail_photo: row
@@ -391,35 +558,61 @@ input! {
     #[derive(Debug)]
     struct ReviewedVariant {
         pub sku_id: Uuid;
-        pub options: Map<String, Value>, [approved_options];
+        pub options: VariantOptions;
     }
     strict
 }
 
-fn approved_options(options: Map<String, Value>) -> std::result::Result<Map<String, Value>, Fault> {
-    if !(1..=4).contains(&options.len()) {
-        return Err(Fault::value_error(
-            "Variant options must have between one and four items",
-        ));
-    }
-    options
-        .into_iter()
-        .map(|(key, value)| {
-            let value = value
-                .as_str()
-                .ok_or_else(|| Fault::new("string_type", "Input should be a valid string"))?;
-            let approved = |text| max_length(255)(min_length(1)(strip()(text)?)?);
-            Ok((approved(key)?, approved(value.to_owned())?.into()))
-        })
-        .collect()
-}
+#[derive(Debug)]
+struct VariantOptions(BTreeMap<String, String>);
 
-fn options(variant: &ReviewedVariant) -> BTreeMap<String, String> {
-    variant
-        .options
-        .iter()
-        .filter_map(|(key, value)| value.as_str().map(|value| (key.clone(), value.into())))
-        .collect()
+impl FromInput for VariantOptions {
+    type Inner = Self;
+
+    fn schema_ref() -> super::input::SchemaRef {
+        Map::<String, Value>::schema_ref()
+    }
+
+    fn read(
+        value: &Value,
+        reader: &mut Reader,
+        rule: &dyn Fn(Self) -> std::result::Result<Self, Fault>,
+    ) -> Option<Self> {
+        let map = manifest_field(
+            reader,
+            value,
+            value
+                .as_object()
+                .ok_or_else(|| Fault::new("dict_type", "Input should be an object")),
+        )?;
+        let approved = |text| max_length(255)(min_length(1)(strip()(text)?)?);
+        let mut options = BTreeMap::new();
+        for (key, value) in map {
+            let pair = reader.within(key.as_str(), |reader| {
+                let key = reader.within("[key]", |reader| {
+                    String::read(&Value::String(key.clone()), reader, &approved)
+                });
+                let value = String::read(value, reader, &approved);
+                Some((key?, value?))
+            });
+            if let Some((key, value)) = pair {
+                options.insert(key, value);
+            }
+        }
+        if !reader.is_clean() {
+            return None;
+        }
+        let count = options.len();
+        if !(1..=4).contains(&count) {
+            let message = if count == 0 {
+                "Dictionary should have at least 1 item after validation, not 0".into()
+            } else {
+                format!("Dictionary should have at most 4 items after validation, not {count}")
+            };
+            return manifest_field(reader, value, Err(Fault::new("dict_length", message)));
+        }
+        manifest_field(reader, value, rule(Self(options)))
+    }
 }
 
 input! {
@@ -433,7 +626,11 @@ input! {
 }
 
 fn same_axes(group: &ReviewedGroup) -> std::result::Result<(), Fault> {
-    let variants: Vec<_> = group.variants.iter().map(options).collect();
+    let variants: Vec<_> = group
+        .variants
+        .iter()
+        .map(|variant| &variant.options.0)
+        .collect();
     let Some(first) = variants.first() else {
         return Ok(());
     };
@@ -484,11 +681,16 @@ fn parse_manifest(bytes: &[u8]) -> Result<reviewed::CuratedCatalogueManifest> {
                         .map_or_else(|| value.to_string(), str::to_owned)
                 })
                 .collect();
-            return invalid(path.join("."), issue.msg.clone());
+            let message = match issue.kind.as_str() {
+                "model_attributes_type" => "Input should be an object".into(),
+                "list_type" => "Input should be a valid array".into(),
+                _ => issue.msg.clone(),
+            };
+            return invalid(path.join("."), message);
         }
         error
     })?;
-    debug_assert_eq!(manifest.schema_version.as_i64(), Some(1));
+    let _ = manifest.schema_version;
     let skus: Vec<reviewed::ReviewedSku> = manifest.skus.into_iter().map(Into::into).collect();
     let groups: Vec<_> = manifest
         .groups
@@ -500,7 +702,7 @@ fn parse_manifest(bytes: &[u8]) -> Result<reviewed::CuratedCatalogueManifest> {
                 .into_iter()
                 .map(|variant| reviewed::ReviewedVariant {
                     sku_id: variant.sku_id,
-                    options: options(&variant),
+                    options: variant.options.0,
                 })
                 .collect(),
         })

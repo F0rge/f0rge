@@ -763,7 +763,21 @@ async fn curated_denies_before_reading_the_upload_and_releases_the_connection() 
     })
     .await;
     let owner = app.token_for(OWNER_EMAIL).sign();
-    let pending = upload(Some(owner.clone()));
+    let mut pending = upload(Some(owner.clone()));
+    pending
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let mut unexpected = [0; 128];
+    let still_waiting = actix_web::web::block(move || {
+        let signal = pending.read(&mut unexpected).unwrap_err();
+        assert!(matches!(
+            signal.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ));
+        pending
+    })
+    .await
+    .unwrap();
     let response = reqwest::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(3))
@@ -776,7 +790,7 @@ async fn curated_denies_before_reading_the_upload_and_releases_the_connection() 
         .await
         .unwrap();
     assert_eq!(response.status(), 200);
-    drop(pending);
+    drop(still_waiting);
     handle.stop(false).await;
     check.unwrap();
 }
@@ -848,6 +862,19 @@ async fn curated_refuses_invalid_manifest_before_staging_or_writing() {
         ),
         Vec::new(),
     ));
+    for version in [json!(true), json!(1.0)] {
+        let mut manifest = base.clone();
+        manifest["schema_version"] = version;
+        let archive = zip(&[(
+            "manifest.json".into(),
+            serde_json::to_vec(&manifest).unwrap(),
+        )]);
+        let preview = upload_archive(&owner, &archive, false, None)
+            .await
+            .expect(200);
+        assert_eq!(preview["applied"], false);
+        assert_eq!(preview["selected_skus"], 1);
+    }
     let mut manifest = base;
     let photos: Vec<_> = [35, 45, 55]
         .into_iter()
@@ -1012,4 +1039,30 @@ async fn curated_validates_duplicate_archive_parts_before_staging() {
         column(&app, "skus", "storefront_catalogue_selected", &product),
         "false"
     );
+}
+
+#[actix_web::test]
+async fn curated_photo_change_invalidates_outstanding_archive_preview() {
+    use firstout_backend::application::sku_archive;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let code = "ARCHIVE-PHOTO-VERSION";
+    let id = create(&app, &owner, code, "50", None).await;
+    let impact = || app.tx(|tx| sku_archive::impact(tx, id.parse().unwrap(), true));
+    let before = impact();
+    assert_eq!(before.reason, None);
+
+    let setting = photo(108);
+    let package = extra_photos(&[(&id, code, &[("setting", &setting)])]);
+    app.fakes().clock.advance(chrono::TimeDelta::seconds(1));
+    upload_archive(&owner, &package, true, Some("photos"))
+        .await
+        .expect(200);
+    assert_image(&staff_photo(&owner, &id, 1).await, &setting);
+
+    let after = impact();
+    assert_eq!(after.reason, None);
+    assert_eq!(after.warnings, before.warnings);
+    assert_ne!(after.fingerprint, before.fingerprint);
 }
