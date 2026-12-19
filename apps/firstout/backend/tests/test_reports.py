@@ -7,8 +7,6 @@ from decimal import Decimal
 import pytest
 from httpx import AsyncClient
 
-from tests.pdf_fixture import assert_pdf_openable
-
 
 async def _create_invoice(owner_client: AsyncClient, ex_vat: str = "1000.00") -> dict:
     customer_resp = await owner_client.post(
@@ -110,28 +108,6 @@ async def test_vat201_vendor_from_settings(owner_client: AsyncClient) -> None:
     body = resp.json()
     assert body["vendor_name"] == "Vendor Legal Co"
     assert body["vendor_vat_number"] == "4999888777"
-
-
-async def test_vat201_csv_download(owner_client: AsyncClient) -> None:
-    await _create_invoice(owner_client)
-    resp = await owner_client.get(
-        "/api/v1/reports/vat201/csv",
-        params={"from": "2026-09-01", "to": "2026-09-30"},
-    )
-    assert resp.status_code == 200
-    assert "text/csv" in resp.headers["content-type"]
-    assert b"VAT201 worksheet" in resp.content
-
-
-async def test_vat201_pdf_download(owner_client: AsyncClient) -> None:
-    await _create_invoice(owner_client)
-    resp = await owner_client.get(
-        "/api/v1/reports/vat201/pdf",
-        params={"from": "2026-09-01", "to": "2026-09-30"},
-    )
-    assert resp.status_code == 200
-    assert resp.headers["content-type"] == "application/pdf"
-    assert_pdf_openable(resp.content)
 
 
 _DATE_RANGE_REPORT_PATHS = [

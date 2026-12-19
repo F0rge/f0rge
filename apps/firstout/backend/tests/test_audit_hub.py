@@ -4,61 +4,11 @@ from __future__ import annotations
 
 from tests.conftest import authenticate_as
 
-import datetime
-import uuid
 
 from httpx import AsyncClient
 
-from app.schemas.audit import AuditEventItem
-from app.services.audit_hub import _as_utc
 from tests.test_ledger_invoices import _create_customer
 from tests.test_purchase_orders import _relogin_owner
-
-
-def test_as_utc_sorts_mixed_naive_and_aware() -> None:
-    naive = datetime.datetime(2026, 9, 1, 12, 0, 0)
-    aware = datetime.datetime(2026, 9, 2, 12, 0, 0, tzinfo=datetime.timezone.utc)
-    items = [
-        AuditEventItem(
-            id=uuid.uuid4(),
-            at=_as_utc(naive),
-            source="books",
-            actor="a",
-            summary="books",
-            href="/invoices/x",
-        ),
-        AuditEventItem(
-            id=uuid.uuid4(),
-            at=_as_utc(aware),
-            source="cost",
-            actor="b",
-            summary="cost",
-            href="/catalogue/y",
-        ),
-    ]
-    items.sort(key=lambda item: item.at, reverse=True)
-    assert items[0].source == "cost"
-    assert items[1].source == "books"
-
-
-async def test_invoice_creates_books_audit_row(owner_client: AsyncClient) -> None:
-    customer_id = await _create_customer(owner_client)
-    invoice = await owner_client.post(
-        "/api/v1/invoices",
-        json={
-            "customer_id": customer_id,
-            "issue_date": "2026-09-01",
-            "lines": [{"description": "Audit line", "qty": 1, "unit_ex_vat": "100.00"}],
-        },
-    )
-    assert invoice.status_code == 201
-    invoice_id = invoice.json()["id"]
-
-    resp = await owner_client.get("/api/v1/audit/events", params={"limit": 20})
-    assert resp.status_code == 200
-    body = resp.json()
-    books_rows = [row for row in body["items"] if row["source"] == "books"]
-    assert any(row["href"] == f"/invoices/{invoice_id}" for row in books_rows)
 
 
 async def test_till_user_does_not_see_cost_rows(

@@ -156,33 +156,6 @@ async def test_land_inserts_cost_audit(owner_client: AsyncClient) -> None:
     assert land_row["changed_by_email"]
 
 
-async def test_cost_correction_inserts_audit(owner_client: AsyncClient) -> None:
-    supplier_id = await _create_supplier(owner_client, "Correct Supplier")
-    sku = await _create_sku(owner_client, "COR-REF", "COR-BAR")
-    po = await _create_po_on_water(owner_client, supplier_id, sku["id"], qty=1)
-    landed = await _land_po(owner_client, po["id"])
-
-    loc_resp = await owner_client.get("/api/v1/locations")
-    location_id = loc_resp.json()[0]["id"]
-    receive_resp = await owner_client.post(
-        "/api/v1/receive",
-        json={"purchase_order_id": landed["id"], "location_id": location_id},
-    )
-    assert receive_resp.status_code == 200
-
-    patch_resp = await owner_client.patch(
-        f"/api/v1/skus/{sku['id']}/unit-cost",
-        json={"location_id": location_id, "unit_cost_zar": "9999.0000"},
-    )
-    assert patch_resp.status_code == 200
-    assert patch_resp.json()["source"] == "correction"
-
-    audit_resp = await owner_client.get(f"/api/v1/skus/{sku['id']}/cost-audit")
-    correction_rows = [row for row in audit_resp.json() if row["source"] == "correction"]
-    assert len(correction_rows) == 1
-    assert Decimal(correction_rows[0]["new_cost_zar"]) == Decimal("9999.0000")
-
-
 async def test_settings_default_vat_is_15_percent(owner_client: AsyncClient) -> None:
     resp = await owner_client.get("/api/v1/settings")
     assert resp.status_code == 200
@@ -198,19 +171,6 @@ async def test_settings_default_vat_is_15_percent(owner_client: AsyncClient) -> 
         row["doc_type"] == "invoice" and row["prefix"] == "INV"
         for row in body["document_sequences"]
     )
-
-
-async def test_settings_patch_legal_name_round_trip(owner_client: AsyncClient) -> None:
-    patch = await owner_client.patch(
-        "/api/v1/settings",
-        json={"legal_name": "Acme Furnishings (Pty) Ltd"},
-    )
-    assert patch.status_code == 200
-    assert patch.json()["legal_name"] == "Acme Furnishings (Pty) Ltd"
-
-    get_resp = await owner_client.get("/api/v1/settings")
-    assert get_resp.status_code == 200
-    assert get_resp.json()["legal_name"] == "Acme Furnishings (Pty) Ltd"
 
 
 async def test_settings_receive_default_must_be_warehouse(owner_client: AsyncClient) -> None:

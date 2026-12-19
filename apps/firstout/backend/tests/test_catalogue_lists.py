@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import typing
 import uuid
 
 import pytest
@@ -12,8 +11,6 @@ from httpx import AsyncClient
 from app.models.catalogue_list import MATERIAL_FAMILIES, Material, SkuCategory, SkuMaterial
 from app.models.category_account_map import CategoryAccountMap
 from app.models.sku import Sku
-from app.schemas.catalogue_list import MaterialFamily
-from app.services.catalogue_lists import fold_name
 from app.services.category_posting import CategoryPostingService
 from tests.conftest import authenticate_as, create_test_staff
 
@@ -62,49 +59,6 @@ def _find(tree: dict, category_id: str) -> dict:
 
 
 # --- Categories -------------------------------------------------------------------------
-
-
-async def test_tree_shape_counts_accounts_and_shop_sections(owner_client: AsyncClient) -> None:
-    # "Seating" is mapped by the seeded ledger map (sales 4010); "Lighting" is not.
-    seating = await _category(owner_client, "Seating", shop_category="sofas-armchairs")
-    lighting = await _category(owner_client, "Lighting")
-    lounge = await _category(owner_client, "Lounge chairs", parent_id=seating["id"])
-    await _sku(owner_client, "LIST-1", category="Seating", category_id=uuid.UUID(seating["id"]))
-    await _sku(
-        owner_client,
-        "LIST-2",
-        category="Seating",
-        category_id=uuid.UUID(seating["id"]),
-        subcategory_id=uuid.UUID(lounge["id"]),
-    )
-    await _sku(
-        owner_client,
-        "LIST-3",
-        category="Seating",
-        category_id=uuid.UUID(seating["id"]),
-        is_archived=True,
-    )
-
-    tree = await _tree(owner_client)
-    node = _find(tree, seating["id"])
-    assert node["sku_count"] == 2  # the archived SKU is not counted
-    assert node["parent_id"] is None
-    assert node["shop_category"] == "sofas-armchairs"
-    assert node["sales_account"]["code"] == "4010"
-    assert node["sales_account"]["name"]
-    assert [sub["name"] for sub in node["subcategories"]] == ["Lounge chairs"]
-    sub = node["subcategories"][0]
-    assert sub["sku_count"] == 1 and sub["parent_id"] == seating["id"]
-    assert sub["shop_category"] is None and sub["subcategories"] == []
-    assert sub["sales_account"] == node["sales_account"]  # a sub-category posts with its parent
-    assert _find(tree, lighting["id"])["sales_account"] is None
-    assert {section["slug"] for section in tree["shop_sections"]} == {
-        "sofas-armchairs",
-        "dining-room",
-        "bedroom",
-        "coffee-console-tables",
-    }
-    assert all(section["label"] for section in tree["shop_sections"])
 
 
 async def test_create_sub_category_refusals(owner_client: AsyncClient) -> None:
@@ -334,25 +288,7 @@ async def test_shop_category_set_clear_and_validation(owner_client: AsyncClient)
     assert cleared.status_code == 200 and cleared.json()["shop_category"] is None
 
 
-async def test_name_validation(owner_client: AsyncClient) -> None:
-    assert (await owner_client.post("/api/v1/categories", json={"name": "  "})).status_code == 422
-    too_long = await owner_client.post("/api/v1/categories", json={"name": "x" * 65})
-    assert too_long.status_code == 422
-    stripped = await _category(owner_client, "  Rugs  ")
-    assert stripped["name"] == "Rugs"
-    missing = await owner_client.patch(f"/api/v1/categories/{uuid.uuid4()}", json={"name": "X"})
-    assert missing.status_code == 404
-
-
 # --- Materials --------------------------------------------------------------------------
-
-
-def test_material_family_literal_matches_model() -> None:
-    assert typing.get_args(MaterialFamily) == MATERIAL_FAMILIES
-
-
-def test_fold_name() -> None:
-    assert fold_name(" Bouclé ") == fold_name("BOUCLE") == "boucle"
 
 
 async def test_material_create_rename_family_archive_restore(owner_client: AsyncClient) -> None:

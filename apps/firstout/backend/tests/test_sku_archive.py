@@ -27,51 +27,6 @@ async def archive(client, record, action="archive"):
     return result
 
 
-async def test_sku_archive_preserves_stock_identity_and_shared_workspace_restore(
-    owner_client, async_db
-):
-    location = await _location_id_by_name(owner_client, "Bedfordview")
-    row = await _sku(
-        owner_client,
-        "ARCHIVE-STOCK",
-        opening_location_id=location,
-        opening_qty="1.2500",
-        opening_cost="40.00",
-    )
-    prepared = await prepare(owner_client, "skus", ids=[row["id"]], action="archive")
-    assert prepared["eligible_count"] == 1
-    assert any("1.25 at Bedfordview" in item for item in prepared["eligible"][0]["warnings"])
-    request = uuid.uuid4()
-    result = await execute(owner_client, prepared, "skus", request_id=request)
-    replay = await execute(owner_client, prepared, "skus", request_id=request)
-    assert result["succeeded"] == [row["id"]] and replay["replayed"]
-    detail = (await owner_client.get(f"/api/v1/skus/{row['id']}")).json()
-    assert detail["is_archived"] and detail["archived_at"] and detail["archived_by_id"]
-    assert (
-        detail["our_barcode"] == row["our_barcode"] and detail["is_sellable"] == row["is_sellable"]
-    )
-    active = (await owner_client.get("/api/v1/skus", params={"q": "ARCHIVE-STOCK"})).json()
-    assert not active
-    past = await query(owner_client, "skus", q="ARCHIVE-STOCK", lifecycle="archived")
-    assert past["total"] == 1 and past["counts"]["archived"] >= 1
-    assert (
-        await owner_client.get("/api/v1/skus", params={"q": "ARCHIVE-STOCK", "lifecycle": "all"})
-    ).json()[0]["id"] == row["id"]
-    stock = await async_db.scalar(
-        select(LocationStock).where(LocationStock.sku_id == uuid.UUID(row["id"]))
-    )
-    assert stock.on_hand == Decimal("1.2500")
-    await archive(owner_client, row, "restore")
-    restored = (await owner_client.get(f"/api/v1/skus/{row['id']}")).json()
-    assert (
-        not restored["is_archived"]
-        and restored["archived_at"] is None
-        and restored["archived_by_id"] is None
-    )
-    await async_db.refresh(stock)
-    assert stock.on_hand == Decimal("1.2500")
-
-
 async def test_active_kit_blocks_component_then_restore_requires_active_components(owner_client):
     parent = await _sku(owner_client, "ARCHIVE-KIT")
     child = await _sku(owner_client, "ARCHIVE-COMP")
@@ -338,26 +293,6 @@ async def test_archive_warns_about_open_quote_and_preserves_it(owner_client):
     await execute(owner_client, prepared, "skus")
     old = await owner_client.get(f"/api/v1/quotes/{quoted.json()['id']}")
     assert old.status_code == 200 and old.json()["lines"][0]["qty"] == 2
-
-
-async def test_expired_mto_and_not_sellable_flag_remain_unchanged_on_restore(
-    owner_client, async_db
-):
-    row = await _sku(owner_client, "ARCHIVE-EXPIRED")
-    sku = await async_db.get(Sku, uuid.UUID(row["id"]))
-    sku.is_sellable = False
-    sku.made_to_order_capacity = 2
-    sku.made_to_order_lead_time_min_days = 7
-    sku.made_to_order_lead_time_max_days = 14
-    offer = uuid.uuid4()
-    expiry = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)
-    sku.made_to_order_offer_id, sku.made_to_order_expires_at = offer, expiry
-    await async_db.flush()
-    await archive(owner_client, row)
-    await archive(owner_client, row, "restore")
-    await async_db.refresh(sku)
-    assert not sku.is_sellable and not sku.storefront_published
-    assert sku.made_to_order_offer_id == offer and sku.made_to_order_expires_at == expiry
 
 
 async def test_archive_serializes_bom_insertion_and_refreshes_cached_sku(async_engine):

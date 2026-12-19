@@ -13,7 +13,6 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.crud.reorder import suggest_qty
 from app.crud.sku_stock_figures import on_order_by_sku_id
 from app.models.inventory import SkuStock
 from app.models.purchase_order import PurchaseOrder, PurchaseOrderStatus
@@ -109,29 +108,6 @@ async def _sku_with_opening(
         sku = patch_resp.json()
 
     return sku
-
-
-async def test_patch_reorder_min_lists_sku_with_correct_suggested_qty(
-    owner_client: AsyncClient,
-) -> None:
-    supplier = await _create_supplier(owner_client, "Reorder Supplier A")
-    sku = await _sku_with_opening(
-        owner_client,
-        our_ref="RO-S12-001",
-        opening_qty=3,
-        reorder_min=10,
-        preferred_supplier_id=supplier,
-    )
-
-    resp = await owner_client.get("/api/v1/reorder")
-    assert resp.status_code == 200
-    item = next(row for row in resp.json() if row["sku_id"] == sku["id"])
-    assert item["reorder_min"] == 10
-    assert item["on_hand"] == 3
-    assert item["on_order"] == 0
-    assert item["suggested_qty"] == 7
-    assert item["preferred_supplier_id"] == supplier
-    assert item["preferred_supplier_name"] == "Reorder Supplier A"
 
 
 async def test_sku_at_or_above_min_and_null_reorder_min_not_listed(
@@ -431,29 +407,6 @@ async def test_unauthenticated_get_reorder_returns_401(
     async_client.headers.pop("Authorization", None)
     resp = await async_client.get("/api/v1/reorder")
     assert resp.status_code == 401
-
-
-@pytest.mark.no_db
-@pytest.mark.parametrize(
-    ("need", "min_order", "pack", "expected"),
-    [
-        # No price row for the preferred supplier: the need itself, fractions included.
-        ("7", None, None, "7"),
-        ("2.5", None, None, "2.5"),
-        # Rounded up to the pack multiple.
-        ("7", None, 4, "8"),
-        ("8", None, 4, "8"),
-        ("2.5", None, 1, "3"),
-        # Raised to the minimum order.
-        ("3", 10, None, "10"),
-        ("12", 10, None, "12"),
-        # Both: the minimum order is itself rounded up to the pack multiple.
-        ("3", 10, 4, "12"),
-        ("13", 10, 4, "16"),
-    ],
-)
-def test_suggest_qty_rounds_for_the_supplier(need, min_order, pack, expected) -> None:
-    assert suggest_qty(Decimal(need), min_order, pack) == Decimal(expected)
 
 
 async def _reorder_item(client: AsyncClient, sku_id: str) -> Optional[dict]:

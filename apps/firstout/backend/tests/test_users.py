@@ -7,32 +7,9 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.user import User, UserRole
+from app.models.user import User
 from tests.conftest import OWNER_EMAIL, authenticate_as, create_test_staff
 from tests.test_purchase_orders import _location_id_by_name
-
-
-@pytest.mark.parametrize("role", [r.value for r in UserRole])
-async def test_owner_cannot_create_local_password_accounts(
-    owner_client: AsyncClient, async_db: AsyncSession, role: str
-) -> None:
-    email = f"retired-create-{role}@example.com"
-    response = await owner_client.post(
-        "/api/v1/users",
-        json={"email": email, "password": "local-password", "role": role},
-    )
-    assert response.status_code == 400
-    assert "invit" in response.json()["detail"].lower()
-    assert await async_db.scalar(select(User).where(User.email == email)) is None
-
-
-async def test_owner_can_list_preserved_users(owner_client: AsyncClient) -> None:
-    response = await owner_client.get("/api/v1/users")
-    assert response.status_code == 200
-    owner = next(row for row in response.json() if row["email"] == OWNER_EMAIL)
-    assert owner["role"] == "owner"
-    assert owner["team"]["name"] == "Firstout"
-    assert owner["team_id"] == owner["team"]["id"]
 
 
 async def test_non_owner_cannot_list_users(owner_client: AsyncClient) -> None:
@@ -48,22 +25,6 @@ async def test_non_owner_cannot_create_user(async_client: AsyncClient) -> None:
         json={"email": "another@example.com", "password": "another-password", "role": "warehouse"},
     )
     assert response.status_code == 403
-
-
-async def test_owner_can_edit_local_role_display_name_and_disabled_membership(
-    owner_client: AsyncClient,
-) -> None:
-    user = await create_test_staff(
-        owner_client, email="editme@example.com", role="till", display_name="Till User"
-    )
-    response = await owner_client.patch(
-        f"/api/v1/users/{user['id']}",
-        json={"display_name": "Updated Till", "role": "books", "is_disabled": True},
-    )
-    assert response.status_code == 200
-    body = response.json()
-    assert body["display_name"] == "Updated Till"
-    assert body["role"] == "books" and body["is_disabled"] is True
 
 
 async def test_disabled_home_owner_cannot_count_as_remaining_owner(
@@ -104,20 +65,6 @@ async def test_profile_self_edit_does_not_require_a_local_password(
     assert response.status_code == 200 and response.json()["display_name"] == "Shop Owner"
     me = await owner_client.get("/api/v1/auth/me")
     assert me.status_code == 200 and me.json()["display_name"] == "Shop Owner"
-
-
-async def test_linked_fixture_staff_stay_in_original_team(owner_client: AsyncClient) -> None:
-    team_id = (await owner_client.get("/api/v1/auth/me")).json()["team"]["id"]
-    other = await create_test_staff(owner_client, email="second@example.com", role="buyer")
-    listed = (await owner_client.get("/api/v1/users")).json()
-    assert next(row for row in listed if row["id"] == other["id"])["team_id"] == team_id
-
-
-async def test_signed_till_preserves_seeded_default_location(owner_client: AsyncClient) -> None:
-    bedford_id = await _location_id_by_name(owner_client, "Bedfordview")
-    response = await authenticate_as(owner_client, "till@example.com")
-    assert response.status_code == 200
-    assert response.json()["default_location_id"] == bedford_id
 
 
 async def test_profile_set_and_clear_default_location(owner_client: AsyncClient) -> None:

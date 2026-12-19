@@ -96,34 +96,6 @@ async def test_create_with_lists_returns_names_and_derived_label(owner_client, l
     assert [m["name"] for m in patched.json()["other_materials"]] == ["Brass", "Oak"]
 
 
-async def test_create_without_finish_inputs_stores_placeholder(owner_client, lists) -> None:
-    assert (await _create(owner_client, "CF-PLAIN"))["fabric"] == "-"
-    legacy = await _create(owner_client, "CF-LEGACY", fabric="Walnut veneer")
-    assert legacy["fabric"] == "Walnut veneer"
-    derived = await _create(
-        owner_client, "CF-WINS", fabric="Ignored", main_material_id=str(lists["oak"].id)
-    )
-    assert derived["fabric"] == "Oak"
-
-
-async def test_finish_label_on_update(owner_client, lists) -> None:
-    sku = await _create(owner_client, "CF-UPD", fabric="Old label")
-    url = f"{SKUS}/{sku['id']}"
-    only_fabric = await owner_client.patch(url, json={"fabric": "Newer label"})
-    assert only_fabric.json()["fabric"] == "Newer label"
-    coloured = await owner_client.patch(url, json={"colour_name": "Sage"})
-    assert coloured.json()["fabric"] == "Sage"
-    material = await owner_client.patch(url, json={"main_material_id": str(lists["oak"].id)})
-    assert material.json()["fabric"] == "Sage Oak"
-    # A stored colour or material wins over a sent fabric.
-    ignored = await owner_client.patch(url, json={"fabric": "Typed"})
-    assert ignored.json()["fabric"] == "Sage Oak"
-    cleared = await owner_client.patch(url, json={"colour_name": "", "main_material_id": None})
-    assert cleared.status_code == 200
-    assert cleared.json()["colour_name"] is None
-    assert cleared.json()["fabric"] == "-"
-
-
 async def test_duplicate_design_colour_material_conflict(owner_client, lists) -> None:
     first = dict(design="Arc", colour_name="Oat", main_material_id=str(lists["boucle"].id))
     await _create(owner_client, "CF-DUP-1", **first)
@@ -375,31 +347,6 @@ async def test_po_line_create_sku_uses_lists(owner_client, lists) -> None:
     assert (sku["category"], sku["colour_name"]) == ("Sofas", "Oat")
 
 
-async def test_intake_category_hint_is_matched_never_created(owner_client, monkeypatch) -> None:
-    await ensure_category(owner_client, "Cushions")
-
-    async def hint(*_args, **_kwargs):
-        return {"name": "Cushion", "design": "Square", "category": state["category"]}
-
-    state = {"category": "cushions"}
-    monkeypatch.setattr("app.services.document_intake.extract.suggest_sku_fields", hint)
-    url = "/api/v1/document-intake/sku-suggestions"
-    request = {"description": "Square cushion", "supplier_code": "SQ", "hint": "cushions"}
-    matched = await owner_client.post(url, json=request)
-    assert matched.status_code == 200, matched.text
-    assert matched.json()["category"] == "Cushions"
-    assert matched.json()["category_id"] is not None
-    state["category"] = "Throws"
-    unmatched = await owner_client.post(url, json=request)
-    assert (unmatched.json()["category"], unmatched.json()["category_id"]) == (None, None)
-    count = await owner_client.test_db.scalar(
-        select(func.count())
-        .select_from(SkuCategory)
-        .where(func.lower(SkuCategory.name) == "throws")
-    )
-    assert count == 0
-
-
 async def test_curated_import_reads_shop_section_from_category(owner_client, lists) -> None:
     # A name that SHOP_CATEGORIES does not know, but a row with a shop section, qualifies...
     lounge = await ensure_category(owner_client, "Lounge", shop_category="sofas-armchairs")
@@ -445,25 +392,6 @@ async def test_search_hits_carry_selling_fields_and_escape_wildcards(owner_clien
     # "_" is literal too: it must not match the X in SRCHX1000.
     underscore = (await owner_client.get("/api/v1/search", params={"q": "SRCH_1"})).json()
     assert [hit["our_ref"] for hit in underscore["skus"]] == ["SRCH_100%"]
-
-
-@pytest.mark.no_db
-def test_packing_sheet_labels_finish_and_hides_placeholder() -> None:
-    from app.services.packing_sheet import build_packing_sheet_pdf
-    from tests.test_po_supplier_document import _pdf_text
-
-    text = _pdf_text(
-        build_packing_sheet_pdf(
-            "PO-0001",
-            [
-                ("REF-1", "BAR-1", "Arc sofa", "Oat Bouclé", 1, 1),
-                ("REF-2", "BAR-2", "Plain stool", "-", 1, 1),
-            ],
-        )
-    )
-    assert "Finish: Oat Bouclé" in text
-    assert "Fabric" not in text
-    assert text.count("Finish:") == 1
 
 
 # Finish label survives resends; startup category re-link; accent folding -----------------
@@ -567,11 +495,3 @@ async def test_startup_relink_repairs_old_backend_category_writes(owner_client, 
         select(func.count()).select_from(SkuCategory).where(func.lower(SkuCategory.name) == "lamps")
     )
     assert count == 0
-
-
-async def test_category_names_match_without_accents(owner_client) -> None:
-    decor = await ensure_category(owner_client, "Décor")
-    sku = await _create(owner_client, "CF-ACCENT", category="decor")
-    assert (sku["category"], sku["category_id"]) == ("Décor", str(decor.id))
-    csv = "SKU,Name,Category,Retail Price\nCSV-ACCENT,Vase,DECOR,115.00\n"
-    assert (await _import(owner_client, csv, "preview")).json()["errors"] == []

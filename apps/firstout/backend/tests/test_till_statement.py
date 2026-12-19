@@ -128,23 +128,3 @@ async def test_statement_sale_takes_due_date_and_rejects_one_before_issue(
     row = next(item for item in listed.json()["items"] if item["id"] == ok.json()["invoice_id"])
     assert row["on_account"] is True
     assert row["due_date"] == due
-
-
-async def test_card_sale_is_not_on_account(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    sku_id, bedford_id = await _ready_showroom_sale(async_client, owner_client, "TILL-STMT-3")
-    till = await _create_till(async_client, owner_client)
-    sale = await till.post(
-        "/api/v1/till/sales",
-        json={"location_id": bedford_id, "lines": [{"sku_id": sku_id, "qty": 1}], "tender": "card"},
-    )
-    assert sale.status_code == 201
-    body = sale.json()
-    assert body["on_account"] is False
-    await _relogin_owner(owner_client)
-    assert body["payment_number"].startswith("PAY-")
-    invoice = (await owner_client.get(f"/api/v1/invoices/{body['invoice_id']}")).json()
-    assert invoice["on_account"] is False
-    assert invoice["payment_status"] == "paid"

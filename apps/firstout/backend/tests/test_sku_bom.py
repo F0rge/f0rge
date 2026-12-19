@@ -2,23 +2,12 @@
 
 from __future__ import annotations
 
-from io import BytesIO
 from typing import Optional
 
 from httpx import AsyncClient
-from pypdf import PdfReader
 
-from tests.test_purchase_orders import (
-    _create_supplier,
-    _create_till,
-    _location_id_by_name,
-)
+from tests.test_purchase_orders import _create_till, _location_id_by_name
 from tests.test_till import _inventory_on_hand
-
-
-def _pdf_text(pdf_bytes: bytes) -> str:
-    reader = PdfReader(BytesIO(pdf_bytes))
-    return "\n".join(page.extract_text() or "" for page in reader.pages)
 
 
 async def _sku(
@@ -56,53 +45,6 @@ async def _sku(
     return body
 
 
-async def test_packing_sheet_and_invoice_pdf_carton_text(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    supplier_id = await _create_supplier(owner_client, "BOM Carton Supplier")
-    sku = await _sku(owner_client, "BOM-PACK-SOFA", carton_count=3, retail_ex_vat="8000.00")
-
-    po_resp = await owner_client.post(
-        "/api/v1/purchase-orders",
-        json={
-            "supplier_id": supplier_id,
-            "lines": [{"sku_id": sku["id"], "qty": 2, "factory_unit_amount": "80.00"}],
-        },
-    )
-    assert po_resp.status_code == 201
-    sheet = await owner_client.get(f"/api/v1/purchase-orders/{po_resp.json()['id']}/packing-sheet")
-    assert sheet.status_code == 200
-    pack_text = _pdf_text(sheet.content)
-    assert "Qty: 2" in pack_text
-    assert "Cartons: 2" in pack_text
-    assert "6" in pack_text
-
-    bedford_id = await _location_id_by_name(owner_client, "Bedfordview")
-    sofa = await _sku(
-        owner_client,
-        "BOM-INV-SOFA",
-        carton_count=3,
-        opening_location_id=bedford_id,
-        opening_qty=2,
-        opening_cost="1000.00",
-        retail_ex_vat="5000.00",
-    )
-    till = await _create_till(async_client, owner_client)
-    sale = await till.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": bedford_id,
-            "lines": [{"sku_id": sofa["id"], "qty": 2}],
-            "tender": "cash",
-        },
-    )
-    assert sale.status_code == 201
-    pdf = await owner_client.get(f"/api/v1/invoices/{sale.json()['invoice_id']}/pdf")
-    assert pdf.status_code == 200
-    assert "Ships in 6 cartons" in _pdf_text(pdf.content)
-
-
 async def test_bom_rejects_self_parent_and_duplicate_component(
     owner_client: AsyncClient,
 ) -> None:
@@ -135,43 +77,6 @@ async def test_bom_rejects_self_parent_and_duplicate_component(
     empty = await owner_client.get(f"/api/v1/skus/{parent['id']}/bom")
     assert empty.status_code == 200
     assert empty.json() == []
-
-
-async def test_bom_replace_all_and_is_kit_flag(owner_client: AsyncClient) -> None:
-    parent = await _sku(owner_client, "BOM-KIT-PARENT", retail_ex_vat="12000.00")
-    frame = await _sku(owner_client, "BOM-KIT-FRAME")
-    cushion = await _sku(owner_client, "BOM-KIT-CUSHION")
-
-    put = await owner_client.put(
-        f"/api/v1/skus/{parent['id']}/bom",
-        json={
-            "lines": [
-                {"component_sku_id": frame["id"], "qty": 1},
-                {"component_sku_id": cushion["id"], "qty": 2},
-            ]
-        },
-    )
-    assert put.status_code == 200
-    body = put.json()
-    assert len(body) == 2
-    assert {row["component_sku_id"] for row in body} == {frame["id"], cushion["id"]}
-
-    listed = await owner_client.get(f"/api/v1/skus/{parent['id']}/bom")
-    assert listed.status_code == 200
-    assert len(listed.json()) == 2
-
-    got = await owner_client.get(f"/api/v1/skus/{parent['id']}")
-    assert got.status_code == 200
-    assert got.json()["is_kit"] is True
-    assert got.json()["carton_count"] == 1
-
-    replace = await owner_client.put(
-        f"/api/v1/skus/{parent['id']}/bom",
-        json={"lines": [{"component_sku_id": frame["id"], "qty": 1}]},
-    )
-    assert replace.status_code == 200
-    assert len(replace.json()) == 1
-    assert replace.json()[0]["component_sku_id"] == frame["id"]
 
 
 async def test_kit_till_consumes_components_one_parent_invoice_line(

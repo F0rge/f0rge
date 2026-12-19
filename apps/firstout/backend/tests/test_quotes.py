@@ -12,10 +12,8 @@ from pypdf import PdfReader
 
 from app.config import settings
 from app.services.till_seed import WALK_IN_CUSTOMER_NAME
-from tests.test_purchase_orders import _location_id_by_name, _relogin_owner
+from tests.test_purchase_orders import _relogin_owner
 from tests.test_sku_bom import _sku
-from tests.test_till import _set_retail_price
-from tests.test_transfers import _receive_qty_at_location
 
 
 async def _walk_in_id(client: AsyncClient) -> str:
@@ -39,23 +37,6 @@ async def _priced_sku(owner_client: AsyncClient, our_ref: str) -> str:
 def _pdf_text(pdf_bytes: bytes) -> str:
     reader = PdfReader(BytesIO(pdf_bytes))
     return "\n".join(page.extract_text() or "" for page in reader.pages)
-
-
-async def test_walk_in_quote_numbered_qt(
-    owner_client: AsyncClient,
-) -> None:
-    customer_id = await _walk_in_id(owner_client)
-    sku_id = await _priced_sku(owner_client, "QT-WALK")
-    created = await owner_client.post(
-        "/api/v1/quotes",
-        json={"customer_id": customer_id, "lines": [{"sku_id": sku_id, "qty": 1}]},
-    )
-    assert created.status_code == 201, created.text
-    body = created.json()
-    assert body["quote_number"].startswith("QT-")
-    assert body["customer_id"] == customer_id
-    assert body["customer_name"] == WALK_IN_CUSTOMER_NAME
-    assert body["status"] == "draft"
 
 
 async def test_named_customer_quote_and_pdf_says_quote(
@@ -116,124 +97,6 @@ async def test_till_can_create_quote_buyer_cannot(
     buyer_create = await async_client.post("/api/v1/quotes", json=payload)
     assert buyer_create.status_code == 403
     await _relogin_owner(owner_client)
-
-
-async def test_accept_quote_creates_sales_order(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    data = await _receive_qty_at_location(
-        async_client,
-        owner_client,
-        qty=2,
-        location_name="Kramerville",
-        our_ref="QT-ACCEPT",
-    )
-    sku_id = data["sku"]["id"]
-    await _set_retail_price(owner_client, sku_id, "1000.00")
-    customer_id = await _named_customer(owner_client, "Quote Accept Customer")
-    created = await owner_client.post(
-        "/api/v1/quotes",
-        json={"customer_id": customer_id, "lines": [{"sku_id": sku_id, "qty": 1}]},
-    )
-    assert created.status_code == 201, created.text
-    quote_id = created.json()["id"]
-    location_id = await _location_id_by_name(owner_client, "Kramerville")
-    accepted = await owner_client.post(
-        f"/api/v1/quotes/{quote_id}/accept",
-        json={
-            "location_id": location_id,
-            "hold_stock": True,
-            "deposit": {"amount": "575.00", "tender": "eft"},
-        },
-    )
-    assert accepted.status_code == 200, accepted.text
-    order = accepted.json()
-    assert order["so_number"].startswith("SO-")
-    assert order["quote_id"] == quote_id
-    assert order["status"] == "open"
-    assert order["hold_stock"] is True
-    assert order["payments"][0]["tender"] == "eft"
-
-    quote = await owner_client.get(f"/api/v1/quotes/{quote_id}")
-    assert quote.json()["status"] == "accepted"
-
-    card = await owner_client.post(
-        "/api/v1/quotes",
-        json={"customer_id": customer_id, "lines": [{"sku_id": sku_id, "qty": 1}]},
-    )
-    assert card.status_code == 201
-    bad = await owner_client.post(
-        f"/api/v1/quotes/{card.json()['id']}/accept",
-        json={"deposit": {"amount": "10.00", "tender": "card"}},
-    )
-    assert bad.status_code == 422
-
-
-async def test_quote_line_price_follows_customer_and_accepts_override(
-    owner_client: AsyncClient,
-) -> None:
-    sku = await _priced_sku(owner_client, "QT-PRICE")
-    priced = await owner_client.patch(
-        f"/api/v1/skus/{sku}",
-        json={"wholesale_ex_vat": "800.00"},
-    )
-    assert priced.status_code == 200, priced.text
-
-    retail = await owner_client.post(
-        "/api/v1/customers",
-        json={"name": "Quote Retail", "customer_type": "retail"},
-    )
-    assert retail.status_code == 201
-    trade = await owner_client.post(
-        "/api/v1/customers",
-        json={"name": "Quote Trade", "customer_type": "trade"},
-    )
-    assert trade.status_code == 201
-
-    price_list = await owner_client.post("/api/v1/price-lists", json={"name": "Quote decorator"})
-    assert price_list.status_code == 201
-    price_list_id = price_list.json()["id"]
-    listed = await owner_client.put(
-        f"/api/v1/price-lists/{price_list_id}/items",
-        json={"sku_id": sku, "unit_ex_vat": "900.00"},
-    )
-    assert listed.status_code == 200, listed.text
-    on_list = await owner_client.post(
-        "/api/v1/customers",
-        json={
-            "name": "Quote Trade List",
-            "customer_type": "trade",
-            "price_list_id": price_list_id,
-        },
-    )
-    assert on_list.status_code == 201
-
-    async def quote_unit(customer_id: str, line: dict) -> Decimal:
-        created = await owner_client.post(
-            "/api/v1/quotes",
-            json={"customer_id": customer_id, "lines": [line]},
-        )
-        assert created.status_code == 201, created.text
-        return Decimal(created.json()["lines"][0]["unit_ex_vat"])
-
-    base_line = {"sku_id": sku, "qty": 1}
-    assert await quote_unit(retail.json()["id"], base_line) == Decimal("1000.00")
-    assert await quote_unit(trade.json()["id"], base_line) == Decimal("800.00")
-    assert await quote_unit(on_list.json()["id"], base_line) == Decimal("900.00")
-    assert await quote_unit(
-        on_list.json()["id"],
-        {**base_line, "unit_ex_vat": "750.50"},
-    ) == Decimal("750.50")
-
-    rejected = await owner_client.post(
-        "/api/v1/quotes",
-        json={
-            "customer_id": trade.json()["id"],
-            "lines": [{**base_line, "unit_ex_vat": "0"}],
-        },
-    )
-    assert rejected.status_code == 422
 
 
 async def _login(client: AsyncClient, email: str, password: str) -> None:

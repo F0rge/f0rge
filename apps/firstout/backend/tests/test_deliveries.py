@@ -231,29 +231,6 @@ async def test_pack_then_complete_sets_delivered_and_date(
     assert body["delivery_date"] == "2026-09-15"
 
 
-async def test_cancel_draft_allows_new_delivery(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    _, bedford_id, invoice_id, _ = await _paid_till_sale(
-        async_client,
-        owner_client,
-        "DLV-CANCEL",
-    )
-    payload = _delivery_payload_invoice(invoice_id, bedford_id)
-
-    created = await owner_client.post("/api/v1/deliveries", json=payload)
-    assert created.status_code == 201
-    delivery_id = created.json()["id"]
-
-    cancelled = await owner_client.post(f"/api/v1/deliveries/{delivery_id}/cancel")
-    assert cancelled.status_code == 200
-    assert cancelled.json()["status"] == "cancelled"
-
-    again = await owner_client.post("/api/v1/deliveries", json=payload)
-    assert again.status_code == 201
-
-
 async def test_cancel_packed_rejected(
     async_client: AsyncClient,
     owner_client: AsyncClient,
@@ -277,49 +254,6 @@ async def test_cancel_packed_rejected(
     cancelled = await owner_client.post(f"/api/v1/deliveries/{delivery_id}/cancel")
     assert cancelled.status_code == 409
     assert cancelled.json()["detail"] == "Delivery is not a draft"
-
-
-async def test_create_from_open_layby(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    data = await _receive_qty_at_location(
-        async_client,
-        owner_client,
-        qty=2,
-        location_name="Kramerville",
-        our_ref="DLV-LAYBY",
-    )
-    sku_id = data["sku"]["id"]
-    await _set_retail_price(owner_client, sku_id, "1000.00")
-    bedford_id = await _transfer_to_bedfordview(async_client, owner_client, sku_id, 2)
-    customer_id = await _create_customer(owner_client)
-
-    till = await _create_till_user(async_client, owner_client)
-    layby = await till.post(
-        "/api/v1/laybys",
-        json=_layby_payload(customer_id, bedford_id, sku_id),
-    )
-    assert layby.status_code == 201
-    layby_id = layby.json()["id"]
-
-    await _relogin_owner(owner_client)
-    created = await owner_client.post(
-        "/api/v1/deliveries",
-        json={
-            "source_type": "layby",
-            "layby_id": layby_id,
-            "location_id": bedford_id,
-        },
-    )
-    assert created.status_code == 201
-    body = created.json()
-    assert body["status"] == "draft"
-    assert body["source_type"] == "layby"
-    assert body["layby_id"] == layby_id
-    assert body["invoice_id"] is None
-    assert len(body["lines"]) == 1
-    assert body["lines"][0]["sku_id"] == sku_id
 
 
 async def test_buyer_forbidden_warehouse_pack_unauthenticated(

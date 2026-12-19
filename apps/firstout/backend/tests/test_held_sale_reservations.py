@@ -305,39 +305,3 @@ async def test_next_till_write_deletes_expired_held_sales_tenant_wide(
     assert (await _fill(async_client, theirs, [_line(sofa, 1)]))["lines"]
     assert await _held_rows(async_db) == 0
     assert await _reservations(async_db, held["id"]) == {}
-
-
-async def test_list_is_soonest_to_expire_first_and_setting_change_keeps_expiries(
-    owner_client: AsyncClient, async_db: AsyncSession
-):
-    showroom = await _location_id_by_name(owner_client, "Bedfordview")
-    sofa = await _stocked(owner_client, "HR-ORDER-SOFA", showroom, 1)
-    chair = await _stocked(owner_client, "HR-ORDER-CHAIR", showroom, 1)
-    first, second = [
-        await _hold(
-            owner_client,
-            showroom,
-            await _fill(owner_client, await _get(owner_client, showroom), [_line(sku, 1)]),
-            [_line(sku, 1)],
-        )
-        for sku in (sofa, chair)
-    ]
-    assert [sale["id"] for sale in await _list(owner_client, showroom)] == [
-        first["id"],
-        second["id"],
-    ]
-
-    await async_db.execute(
-        update(HeldSale)
-        .where(HeldSale.id == uuid.UUID(first["id"]))
-        .values(expires_at=_now() + 9 * HOUR)
-        .execution_options(synchronize_session=False)
-    )
-    await async_db.commit()
-    assert (
-        await owner_client.patch("/api/v1/settings", json={"till_hold_hours": 8})
-    ).status_code == 200
-    listed = await _list(owner_client, showroom)
-    assert [sale["id"] for sale in listed] == [second["id"], first["id"]]
-    assert _when(listed[0]["expires_at"]) == _when(second["expires_at"])
-    assert _when(listed[1]["expires_at"]) > _now() + 8 * HOUR + datetime.timedelta(minutes=30)

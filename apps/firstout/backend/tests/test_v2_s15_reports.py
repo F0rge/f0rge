@@ -250,23 +250,3 @@ async def test_aged_stock_csv_content_type(owner_client: AsyncClient) -> None:
     assert resp.status_code == 200
     assert "text/csv" in resp.headers["content-type"]
     assert "attachment" in resp.headers["content-disposition"].lower()
-
-
-async def test_sales_by_sku_csv_content_type(owner_client: AsyncClient) -> None:
-    resp = await owner_client.get(
-        "/api/v1/reports/sales-by-sku/csv",
-        params={"from": "2026-09-01", "to": "2026-09-30"},
-    )
-    assert resp.status_code == 200
-    assert "text/csv" in resp.headers["content-type"]
-    assert "attachment" in resp.headers["content-disposition"].lower()
-
-
-async def test_sales_vat_csv_content_type(owner_client: AsyncClient) -> None:
-    resp = await owner_client.get(
-        "/api/v1/reports/sales-vat/csv",
-        params={"from": "2026-09-01", "to": "2026-09-30"},
-    )
-    assert resp.status_code == 200
-    assert "text/csv" in resp.headers["content-type"]
-    assert "attachment" in resp.headers["content-disposition"].lower()

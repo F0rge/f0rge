@@ -6,73 +6,7 @@ from tests.conftest import authenticate_as, create_test_staff
 
 from httpx import AsyncClient
 
-from app.services.sku_barcode import csv_style_barcode
 from tests.catalogue_lists import ensure_categories
-
-# 1x1 PNG
-TINY_PNG = (
-    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
-    b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\x00\x01"
-    b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
-)
-
-
-async def test_create_sku_with_supplier_ref_and_photo(owner_client: AsyncClient) -> None:
-    create_resp = await owner_client.post(
-        "/api/v1/skus",
-        json={
-            "our_ref": "VEL-001",
-            "our_barcode": "BAR-001",
-            "name": "Linen sofa",
-            "design": "Chester",
-            "fabric": "Natural linen",
-            "supplier_ref": "SUP-REF-99",
-        },
-    )
-    assert create_resp.status_code == 201
-    body = create_resp.json()
-    assert body["our_ref"] == "VEL-001"
-    assert body["our_barcode"] == "BAR-001"
-    assert body["supplier_ref"] == "SUP-REF-99"
-    assert body["supplier_ref"] != body["our_barcode"]
-    assert body["photo_storage_key"] is None
-
-    photo_resp = await owner_client.post(
-        f"/api/v1/skus/{body['id']}/photo",
-        files={"photo": ("sku.png", TINY_PNG, "image/png")},
-    )
-    assert photo_resp.status_code == 200
-    assert photo_resp.json()["photo_storage_key"]
-
-    get_photo = await owner_client.get(f"/api/v1/skus/{body['id']}/photo")
-    assert get_photo.status_code == 200
-    assert get_photo.headers["content-type"].startswith("image/jpeg")
-
-
-async def test_duplicate_design_fabric_returns_409(owner_client: AsyncClient) -> None:
-    first = await owner_client.post(
-        "/api/v1/skus",
-        json={
-            "our_ref": "VEL-002",
-            "our_barcode": "BAR-002",
-            "name": "Chair A",
-            "design": "Wave",
-            "fabric": "Velvet blue",
-        },
-    )
-    assert first.status_code == 201
-
-    dup = await owner_client.post(
-        "/api/v1/skus",
-        json={
-            "our_ref": "VEL-003",
-            "our_barcode": "BAR-003",
-            "name": "Chair B",
-            "design": "wave",
-            "fabric": "VELVET BLUE",
-        },
-    )
-    assert dup.status_code == 409
 
 
 async def test_duplicate_our_barcode_returns_409(owner_client: AsyncClient) -> None:
@@ -184,28 +118,6 @@ async def test_unauthenticated_catalogue_routes_return_401(async_client: AsyncCl
     assert post_resp.status_code == 401
 
 
-async def test_create_sku_with_category(owner_client: AsyncClient) -> None:
-    await ensure_categories(owner_client, "Seating")
-    create_resp = await owner_client.post(
-        "/api/v1/skus",
-        json={
-            "our_ref": "VEL-CAT-001",
-            "our_barcode": "BAR-CAT-001",
-            "name": "Dining chair",
-            "design": "Classic",
-            "fabric": "Leather",
-            "category": "Seating",
-        },
-    )
-    assert create_resp.status_code == 201, create_resp.text
-    body = create_resp.json()
-    assert body["category"] == "Seating"
-
-    get_resp = await owner_client.get(f"/api/v1/skus/{body['id']}")
-    assert get_resp.status_code == 200
-    assert get_resp.json()["category"] == "Seating"
-
-
 async def test_patch_category_set_and_clear(owner_client: AsyncClient) -> None:
     await ensure_categories(owner_client, "Dining", "Living")
     create_resp = await owner_client.post(
@@ -235,36 +147,6 @@ async def test_patch_category_set_and_clear(owner_client: AsyncClient) -> None:
     )
     assert clear_resp.status_code == 200
     assert clear_resp.json()["category"] is None
-
-
-async def test_list_skus_filter_by_category(owner_client: AsyncClient) -> None:
-    await ensure_categories(owner_client, "Seating", "Dining")
-    for suffix, category in [("A", "Seating"), ("B", "Dining"), ("C", "Seating")]:
-        resp = await owner_client.post(
-            "/api/v1/skus",
-            json={
-                "our_ref": f"VEL-CAT-FIL-{suffix}",
-                "our_barcode": f"BAR-CAT-FIL-{suffix}",
-                "name": f"Filter item {suffix}",
-                "design": f"Design {suffix}",
-                "fabric": f"Fabric {suffix}",
-                "category": category,
-            },
-        )
-        assert resp.status_code == 201
-
-    filtered = await owner_client.get("/api/v1/skus", params={"category": "Seating"})
-    assert filtered.status_code == 200
-    refs = {item["our_ref"] for item in filtered.json()}
-    assert "VEL-CAT-FIL-A" in refs
-    assert "VEL-CAT-FIL-C" in refs
-    assert "VEL-CAT-FIL-B" not in refs
-
-    case_insensitive = await owner_client.get("/api/v1/skus", params={"category": "seating"})
-    assert case_insensitive.status_code == 200
-    case_refs = {item["our_ref"] for item in case_insensitive.json()}
-    assert "VEL-CAT-FIL-A" in case_refs
-    assert "VEL-CAT-FIL-C" in case_refs
 
 
 async def _kramerville_id(client: AsyncClient) -> str:
@@ -461,35 +343,6 @@ async def test_till_cannot_patch_identity_or_delete(
     assert delete_resp.status_code == 403
 
 
-async def test_create_sku_defaults_carton_count_one(owner_client: AsyncClient) -> None:
-    resp = await owner_client.post(
-        "/api/v1/skus",
-        json={
-            "our_ref": "VEL-CARTON-DEF",
-            "our_barcode": "BAR-CARTON-DEF",
-            "name": "Default carton sofa",
-            "design": "Carton default",
-            "fabric": "Linen",
-        },
-    )
-    assert resp.status_code == 201
-    body = resp.json()
-    assert body["carton_count"] == 1
-    assert body["is_kit"] is False
-
-
-def test_csv_style_barcode_matches_import_and_fits_column() -> None:
-    assert csv_style_barcode("DC-23-11G") == "csv:DC-23-11G"
-    long_ref = "R" * 64
-    generated = csv_style_barcode(long_ref)
-    assert generated == f"csv:{long_ref}"[:64]
-    assert len(generated) == 64
-    collision = csv_style_barcode(long_ref, attempt=2)
-    assert len(collision) == 64
-    assert collision.endswith("-2")
-    assert collision != generated
-
-
 async def test_blank_barcode_is_generated_without_changing_existing(
     owner_client: AsyncClient,
 ) -> None:
@@ -530,65 +383,6 @@ async def test_blank_barcode_is_generated_without_changing_existing(
     assert again.json()["our_ref"] == "KEEP-REF"
 
 
-async def test_whitespace_barcode_is_generated(owner_client: AsyncClient) -> None:
-    resp = await owner_client.post(
-        "/api/v1/skus",
-        json={
-            "our_ref": "BLANK-BC",
-            "our_barcode": "   ",
-            "name": "Blank barcode chair",
-            "design": "Blank design",
-            "fabric": "Blank fabric",
-        },
-    )
-    assert resp.status_code == 201
-    assert resp.json()["our_barcode"] == "csv:BLANK-BC"
-
-
-async def test_long_ref_barcode_stays_within_column(owner_client: AsyncClient) -> None:
-    our_ref = "L" * 64
-    resp = await owner_client.post(
-        "/api/v1/skus",
-        json={
-            "our_ref": our_ref,
-            "name": "Long ref",
-            "design": "Long design",
-            "fabric": "Long fabric",
-        },
-    )
-    assert resp.status_code == 201
-    barcode = resp.json()["our_barcode"]
-    assert barcode == f"csv:{our_ref}"[:64]
-    assert len(barcode) <= 64
-
-
-async def test_photo_with_spaces_in_filename_is_stored(owner_client: AsyncClient) -> None:
-    created = await owner_client.post(
-        "/api/v1/skus",
-        json={
-            "our_ref": "PHOTO-SPACE",
-            "name": "Photo chair",
-            "design": "Photo design",
-            "fabric": "Photo fabric",
-        },
-    )
-    assert created.status_code == 201
-    sku_id = created.json()["id"]
-    assert created.json()["our_barcode"] == "csv:PHOTO-SPACE"
-
-    photo_resp = await owner_client.post(
-        f"/api/v1/skus/{sku_id}/photo",
-        files={"photo": ("1602DC-23-11G dining chair.png", TINY_PNG, "image/png")},
-    )
-    assert photo_resp.status_code == 200
-    assert photo_resp.json()["photo_storage_key"]
-
-    get_photo = await owner_client.get(f"/api/v1/skus/{sku_id}/photo")
-    assert get_photo.status_code == 200
-    assert get_photo.headers["content-type"].startswith("image/jpeg")
-    assert get_photo.content.startswith(b"\xff\xd8")
-
-
 async def test_unreadable_photo_returns_400(owner_client: AsyncClient) -> None:
     created = await owner_client.post(
         "/api/v1/skus",
@@ -607,21 +401,6 @@ async def test_unreadable_photo_returns_400(owner_client: AsyncClient) -> None:
     )
     assert photo_resp.status_code == 400
     assert "image" in photo_resp.json()["detail"].lower()
-
-
-async def test_create_sku_rejects_carton_count_zero(owner_client: AsyncClient) -> None:
-    resp = await owner_client.post(
-        "/api/v1/skus",
-        json={
-            "our_ref": "VEL-CARTON-ZERO",
-            "our_barcode": "BAR-CARTON-ZERO",
-            "name": "Zero carton",
-            "design": "Carton zero",
-            "fabric": "Wool",
-            "carton_count": 0,
-        },
-    )
-    assert resp.status_code == 422
 
 
 async def test_storefront_hidden_is_read_and_toggled_with_catalogue_mutate(

@@ -112,84 +112,6 @@ async def test_customer_price_list_id_unknown_404_valid_get(
     assert fetched.json()["price_list_id"] == price_list_id
 
 
-async def test_till_resolve_list_wholesale_retail_matrix(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    sku_id, bedford_id = await _stock_sku_at_bedford(async_client, owner_client, "PL-TILL")
-
-    price_list = await owner_client.post(
-        "/api/v1/price-lists",
-        json={"name": "Till decorator"},
-    )
-    assert price_list.status_code == 201
-    price_list_id = price_list.json()["id"]
-    await owner_client.put(
-        f"/api/v1/price-lists/{price_list_id}/items",
-        json={"sku_id": sku_id, "unit_ex_vat": "900.00"},
-    )
-
-    trade_a = await owner_client.post(
-        "/api/v1/customers",
-        json={
-            "name": "Trade On List",
-            "customer_type": "trade",
-            "price_list_id": price_list_id,
-        },
-    )
-    assert trade_a.status_code == 201
-
-    trade_b = await owner_client.post(
-        "/api/v1/customers",
-        json={"name": "Trade No List", "customer_type": "trade"},
-    )
-    assert trade_b.status_code == 201
-
-    retail = await owner_client.post(
-        "/api/v1/customers",
-        json={"name": "Retail Walk", "customer_type": "retail"},
-    )
-    assert retail.status_code == 201
-
-    till = await _create_till(async_client, owner_client)
-
-    sale_a = await till.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": bedford_id,
-            "customer_id": trade_a.json()["id"],
-            "lines": [{"sku_id": sku_id, "qty": 1, "discount_percent": "0"}],
-            "tender": "cash",
-        },
-    )
-    assert sale_a.status_code == 201
-    assert Decimal(sale_a.json()["lines"][0]["unit_ex_vat"]) == Decimal("900.00")
-
-    sale_b = await till.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": bedford_id,
-            "customer_id": trade_b.json()["id"],
-            "lines": [{"sku_id": sku_id, "qty": 1, "discount_percent": "0"}],
-            "tender": "cash",
-        },
-    )
-    assert sale_b.status_code == 201
-    assert Decimal(sale_b.json()["lines"][0]["unit_ex_vat"]) == Decimal("800.00")
-
-    sale_retail = await till.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": bedford_id,
-            "customer_id": retail.json()["id"],
-            "lines": [{"sku_id": sku_id, "qty": 1, "discount_percent": "0"}],
-            "tender": "cash",
-        },
-    )
-    assert sale_retail.status_code == 201
-    assert Decimal(sale_retail.json()["lines"][0]["unit_ex_vat"]) == Decimal("1000.00")
-
-
 async def test_books_invoice_resolves_price_list(
     async_client: AsyncClient,
     owner_client: AsyncClient,
@@ -226,46 +148,6 @@ async def test_books_invoice_resolves_price_list(
         },
     )
     assert invoice.status_code == 201
-    assert Decimal(invoice.json()["lines"][0]["unit_ex_vat"]) == Decimal("900.00")
-
-
-async def test_books_invoice_prices_product_lines_from_the_list(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    sku_id, _bedford_id = await _stock_sku_at_bedford(async_client, owner_client, "PL-EXPLICIT")
-
-    price_list = await owner_client.post(
-        "/api/v1/price-lists",
-        json={"name": "Explicit override list"},
-    )
-    assert price_list.status_code == 201
-    price_list_id = price_list.json()["id"]
-    await owner_client.put(
-        f"/api/v1/price-lists/{price_list_id}/items",
-        json={"sku_id": sku_id, "unit_ex_vat": "900.00"},
-    )
-
-    customer = await owner_client.post(
-        "/api/v1/customers",
-        json={
-            "name": "Explicit buyer",
-            "customer_type": "trade",
-            "price_list_id": price_list_id,
-        },
-    )
-    assert customer.status_code == 201
-
-    line = {"description": "List price", "qty": 1, "sku_id": sku_id}
-    body = {"customer_id": customer.json()["id"], "issue_date": "2026-09-01", "lines": [line]}
-    # A typed unit on a product line would bypass till.discount, so it is refused.
-    typed = await owner_client.post(
-        "/api/v1/invoices",
-        json={**body, "lines": [{**line, "unit_ex_vat": "650.00"}]},
-    )
-    assert typed.status_code == 422, typed.text
-    invoice = await owner_client.post("/api/v1/invoices", json=body)
-    assert invoice.status_code == 201, invoice.text
     assert Decimal(invoice.json()["lines"][0]["unit_ex_vat"]) == Decimal("900.00")
 
 

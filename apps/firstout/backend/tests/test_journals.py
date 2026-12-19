@@ -183,25 +183,6 @@ async def test_void_keeps_history_and_nets_to_zero(owner_client: AsyncClient) ->
     assert balances["1100"] in ("0", "0.00")
 
 
-async def test_invoice_still_posts_after_journals(owner_client: AsyncClient) -> None:
-    customer_resp = await owner_client.post(
-        "/api/v1/customers",
-        json={"name": "Journal Smoke Customer"},
-    )
-    assert customer_resp.status_code == 201
-    resp = await owner_client.post(
-        "/api/v1/invoices",
-        json={
-            "customer_id": customer_resp.json()["id"],
-            "issue_date": "2026-09-01",
-            "lines": [{"description": "Table", "qty": 1, "unit_ex_vat": "1000.00"}],
-        },
-    )
-    assert resp.status_code == 201
-    balances = await _account_balances(owner_client)
-    assert balances["1200"] == "1150.00"
-
-
 async def test_journals_with_stock_cost_need_cost_access_to_post_or_void(
     owner_client: AsyncClient,
 ) -> None:

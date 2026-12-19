@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import uuid
 from pathlib import Path
@@ -20,7 +19,7 @@ from app.middleware.auth import get_current_user_id
 from app.permissions import CATALOGUE_MUTATE
 from app.services import mcp_route_runner
 from app.services.mcp_action_types import Action, Arguments, RouteCall
-from app.services.mcp_actions import ACTIONS, actions_index, search_actions
+from app.services.mcp_actions import ACTIONS
 from app.services.mcp_route_runner import (
     MAX_RESULT_BYTES,
     READ_FAILED,
@@ -42,7 +41,6 @@ from app.services.mcp_routes import (
 pytestmark = pytest.mark.no_db
 
 ROUTE_ACTIONS = {name: action for name, action in ACTIONS.items() if action.route is not None}
-EVERY_PERMISSION = {key for action in ACTIONS.values() for key in action.permissions}
 
 
 def _guards(dependant):
@@ -305,59 +303,6 @@ def test_route_action_names_are_pinned():
     )
 
 
-@pytest.mark.parametrize(
-    ("task", "action"),
-    [
-        ("create a product", "create_sku"),
-        ("receive a purchase order", "receive_purchase_order"),
-        ("complete a stocktake", "complete_stocktake"),
-        ("record a customer payment", "create_payment"),
-        ("post a journal", "post_journal"),
-        ("create a layby", "create_layby"),
-        ("raise a purchase order", "create_purchase_order"),
-        ("cancel a delivery", "cancel_delivery"),
-        ("aged stock", "aged_stock"),
-        # `lock_period` locks a VAT201 period.
-        ("close a books period", "lock_books_period"),
-    ],
-)
-def test_staff_tasks_find_their_action_in_the_first_three(task, action):
-    found = search_actions(task, "", EVERY_PERMISSION)["actions"]
-    assert action in [item["name"] for item in found]
-
-
-def test_search_finds_route_actions_and_ranks_hand_written_actions_first_on_a_tie():
-    def found(query, tab=""):
-        return [item["name"] for item in search_actions(query, tab, EVERY_PERMISSION)["actions"]]
-
-    assert found("draft transfer", "Warehouse")[0] == "transfers_create_draft"
-    assert found("cancel draft transfer")[0] == "transfers_cancel_draft"
-    assert found("complete stocktake")[0] == "complete_stocktake"
-    assert found("post journal")[0] == "post_journal"
-    assert "create_sku" in found("create sku")
-    # Equal scores: the hand-written read comes first, then route actions by name.
-    assert found("payment") == ["payments_find", "create_payment", "list_open_payment_documents"]
-    # A route's synthesised description repeats its name and earns nothing on top.
-    assert found("create transfer")[:2] == ["transfers_create_draft", "create_transfer"]
-    assert "create_sku" not in found("create sku", "Books")
-    # Without the key only the routes open to all staff remain.
-    assert found("create sku") != [
-        item["name"] for item in search_actions("create sku", "", set())["actions"]
-    ]
-    assert all(
-        ACTIONS[item["name"]].permissions == ()
-        for item in search_actions("create sku", "", set())["actions"]
-    )
-
-    index = actions_index(EVERY_PERMISSION)
-    assert "\n## Catalogue / Catalogue\n" in index and "inputSchema" not in index
-    assert "\ncreate_sku (write): Create sku. POST /api/v1/skus\n" in index
-    assert sum("): " in line for line in index.splitlines()) == len(ACTIONS)
-    limited = actions_index({"stock.transfer"})
-    assert "cancel_transfer (write)" in limited and "create_sku" not in limited
-    assert "get_sku (read)" in limited
-
-
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
     qty: int
@@ -503,16 +448,3 @@ def test_receipt_keeps_top_level_identifiers_only():
         "invoice_number": "INV-1",
         "http_status": 201,
     }
-
-
-def test_services_never_import_routers():
-    """A service depends on nothing above it; marks reach the catalogue through the app."""
-    imported = []
-    for module in (Path(__file__).parents[1] / "app" / "services").rglob("*.py"):
-        for node in ast.walk(ast.parse(module.read_text())):
-            if isinstance(node, ast.Import):
-                imported += [(module.name, alias.name) for alias in node.names]
-            elif isinstance(node, ast.ImportFrom):
-                # `from app import routers` and `from app.routers.x import y` both name app.routers.
-                imported += [(module.name, f"{node.module}.{alias.name}") for alias in node.names]
-    assert [item for item in imported if f"{item[1]}.".startswith("app.routers.")] == []

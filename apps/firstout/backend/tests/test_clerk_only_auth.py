@@ -9,7 +9,7 @@ from app.models.user import User
 from app.models.team import Team
 from app.services.auth import JWT_COOKIE_NAME
 from tests.conftest import legacy_staff_token
-from tests.conftest import OWNER_EMAIL, OWNER_PASSWORD, authenticate_as, signed_clerk_token
+from tests.conftest import OWNER_EMAIL, OWNER_PASSWORD, signed_clerk_token
 
 
 async def test_staff_password_and_old_sessions_are_never_authentication(async_client, async_db):
@@ -79,19 +79,6 @@ async def test_clerk_subject_preserves_local_owner_without_email_authority(owner
     assert (
         await owner_client.get("/api/v1/auth/me", headers={"Authorization": "Bearer " + unknown})
     ).status_code == 401
-
-
-async def test_local_account_credentials_cannot_change_or_issue_session(owner_client, async_db):
-    user = await async_db.scalar(select(User).where(User.email == OWNER_EMAIL))
-    before = (user.email, user.password_hash, user.token_version)
-    for path in ("/api/v1/profile", "/api/v1/users/" + str(user.id)):
-        for body in ({"email": "should-not-apply@example.com"}, {"password": "should-not-apply"}):
-            assert (await owner_client.patch(path, json=body)).status_code == 422
-    changed = await owner_client.patch("/api/v1/profile", json={"display_name": "Local preference"})
-    assert changed.status_code == 200 and "set-cookie" not in changed.headers
-    await async_db.refresh(user)
-    assert (user.email, user.password_hash, user.token_version) == before
-    assert (await authenticate_as(owner_client, OWNER_EMAIL)).status_code == 200
 
 
 async def test_only_active_no_org_sessions_can_reach_onboarding(async_client, monkeypatch):

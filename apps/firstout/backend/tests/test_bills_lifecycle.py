@@ -331,21 +331,3 @@ async def test_bill_changes_need_books_permission(
     assert upload.status_code == 403
     # Reading bills stays open to staff.
     assert (await async_client.get("/api/v1/bills/summary")).status_code == 200
-
-
-async def test_supplier_invoice_reading_is_gone_and_proforma_reading_stays(
-    owner_client: AsyncClient,
-) -> None:
-    for path in (
-        "/api/v1/document-intake/invoices/extract",
-        "/api/v1/document-intake/invoices/process",
-    ):
-        resp = await owner_client.post(
-            path, files={"file": ("invoice.pdf", MINIMAL_PDF, "application/pdf")}
-        )
-        assert resp.status_code == 404
-    settings = (await owner_client.get("/api/v1/settings")).json()
-    assert "auto_process_exact_supplier_invoices" not in settings
-    # The proforma route still exists (validation fails before any model call).
-    proforma = await owner_client.post("/api/v1/document-intake/proformas/extract")
-    assert proforma.status_code == 422

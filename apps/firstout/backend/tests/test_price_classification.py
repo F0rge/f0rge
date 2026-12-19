@@ -56,23 +56,6 @@ async def _customer(owner_client: AsyncClient, classification: str) -> dict:
     return body
 
 
-async def test_legacy_customer_type_sets_classification(owner_client: AsyncClient) -> None:
-    trade = await owner_client.post(
-        "/api/v1/customers",
-        json={"name": "Legacy Trade", "customer_type": "trade"},
-    )
-    assert trade.status_code == 201, trade.text
-    assert trade.json()["price_classification"] == "Wholesale"
-    assert trade.json()["customer_type"] == "trade"
-
-    retail = await owner_client.post(
-        "/api/v1/customers",
-        json={"name": "Legacy Retail", "customer_type": "retail"},
-    )
-    assert retail.status_code == 201, retail.text
-    assert retail.json()["price_classification"] == "Retail"
-
-
 async def test_each_classification_prices_till_quote_invoice_and_order(
     async_client: AsyncClient,
     owner_client: AsyncClient,

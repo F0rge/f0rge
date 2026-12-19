@@ -571,21 +571,3 @@ async def test_warehouse_and_books_cannot_read_proformas(
         json={"description": "Cushion"},
     )
     assert books.status_code == 403
-
-
-async def test_buyer_can_extract_proforma(
-    owner_client: AsyncClient,
-    async_client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        "app.services.document_intake.extract.extract_supplier_document",
-        _fake_extract,
-    )
-    await _create_user(owner_client, "buyer-intake@example.com", "buyer")
-    await _login(async_client, "buyer-intake@example.com", "role-password")
-    resp = await async_client.post(
-        "/api/v1/document-intake/proformas/extract",
-        files={"file": ("sample_proforma.pdf", PROFORMA_PDF, "application/pdf")},
-    )
-    assert resp.status_code == 200

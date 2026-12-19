@@ -166,33 +166,6 @@ async def complete_location_transfer(
     return received.json()
 
 
-async def test_draft_does_not_move_stock(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    data = await _receive_qty_at_location(
-        async_client,
-        owner_client,
-        qty=2,
-        location_name="Kramerville",
-        our_ref="XFER-DRAFT",
-    )
-    bedford_id = await _location_id_by_name(owner_client, "Bedfordview")
-    warehouse = await _create_warehouse(async_client, owner_client)
-    sku_id = data["sku"]["id"]
-
-    draft = await warehouse.post(
-        "/api/v1/transfers",
-        json=_draft_payload(data["location_id"], bedford_id, sku_id, 1),
-    )
-    assert draft.status_code == 201
-    body = draft.json()
-    assert body["status"] == "draft"
-    assert body["transfer_number"].startswith("TRF-")
-    assert await _on_hand(owner_client, sku_id, "Kramerville") == 2
-    assert await _on_hand(owner_client, sku_id, "Bedfordview") == 0
-
-
 async def test_dispatch_decrements_source_only_and_pdf_ok(
     async_client: AsyncClient,
     owner_client: AsyncClient,

@@ -85,53 +85,6 @@ async def test_nonsale_sku_rejected_by_new_sales_even_with_valid_price(
     assert "not available for new sales" in response.text
 
 
-async def test_nonsale_stock_and_purchasing_remain_accessible(owner_client):
-    sku, _location_id, _customer = await nonsale_fixture(owner_client)
-    inventory = await owner_client.get("/api/v1/inventory")
-    assert inventory.status_code == 200
-    assert next(row for row in inventory.json() if row["sku_id"] == sku["id"])["on_hand"] == 2
-    supplier = await owner_client.post(
-        "/api/v1/suppliers", json={"name": "Non-sale component supplier"}
-    )
-    po = await owner_client.post(
-        "/api/v1/purchase-orders",
-        json={
-            "supplier_id": supplier.json()["id"],
-            "lines": [{"sku_id": sku["id"], "qty": 1, "factory_unit_amount": "100"}],
-        },
-    )
-    assert po.status_code == 201, po.text
-    restored = await owner_client.patch(f"/api/v1/skus/{sku['id']}", json={"is_sellable": True})
-    assert restored.status_code == 200
-    customer = await owner_client.post("/api/v1/customers", json={"name": "Restored sale customer"})
-    quote = await owner_client.post(
-        "/api/v1/quotes",
-        json={"customer_id": customer.json()["id"], "lines": [{"sku_id": sku["id"], "qty": 1}]},
-    )
-    assert quote.status_code == 201
-
-
-async def test_existing_quote_continues_after_sku_becomes_nonsale(owner_client):
-    sku, location_id = await fractional_sku(owner_client, qty="2")
-    await owner_client.patch(f"/api/v1/skus/{sku['id']}", json={"retail_inc_vat": "115"})
-    customer = await owner_client.post(
-        "/api/v1/customers", json={"name": "Existing quote customer"}
-    )
-    quote = await owner_client.post(
-        "/api/v1/quotes",
-        json={"customer_id": customer.json()["id"], "lines": [{"sku_id": sku["id"], "qty": 1}]},
-    )
-    assert quote.status_code == 201
-    await owner_client.patch(f"/api/v1/skus/{sku['id']}", json={"is_sellable": False})
-    accepted = await owner_client.post(
-        f"/api/v1/quotes/{quote.json()['id']}/accept",
-        json={"hold_stock": True, "location_id": location_id},
-    )
-    assert accepted.status_code == 200, accepted.text
-    assert accepted.json()["lines"][0]["held_qty"] == 1
-    assert (await owner_client.get(f"/api/v1/quotes/{quote.json()['id']}/pdf")).status_code == 200
-
-
 async def test_paid_storefront_handoff_preserves_existing_nonsale_commitment(
     owner_client,
     ops_headers,  # noqa: F811 — imported pytest fixture

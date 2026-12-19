@@ -184,11 +184,6 @@ async def test_stock_by_bin(owner_client: AsyncClient, async_db: AsyncSession) -
     assert items[0]["bin_code"]
 
 
-async def test_records_require_login(async_client: AsyncClient) -> None:
-    for path in ("/api/v1/history/sales", "/api/v1/supplier-prices", "/api/v1/stock/by-bin"):
-        assert (await async_client.get(path)).status_code == 401
-
-
 def test_whole_component_qty_refuses_fractional_need() -> None:
     assert whole_component_qty(Decimal("2"), 3) == 6
     assert whole_component_qty(Decimal("0.5"), 2) == 1

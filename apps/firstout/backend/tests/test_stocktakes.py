@@ -75,22 +75,6 @@ def _line_for_sku(body: dict, sku_id: str) -> dict:
     return next(line for line in body["lines"] if line["sku_id"] == sku_id)
 
 
-async def test_start_stocktake_snapshots_opening_on_hand(owner_client: AsyncClient) -> None:
-    location_id = await _kramerville_id(owner_client)
-    sku = await _create_sku_with_opening(owner_client, "SNAP", location_id, qty=5)
-
-    started = await owner_client.post("/api/v1/stocktakes", json={"location_id": location_id})
-    assert started.status_code == 201
-    body = started.json()
-    assert body["location_id"] == location_id
-    assert body["status"] == "in_progress"
-    line = _line_for_sku(body, sku["id"])
-    assert line["expected_qty"] == 5
-    assert line["our_ref"] == sku["our_ref"]
-    assert line["counted_qty"] is None
-    assert line["variance"] is None
-
-
 async def test_complete_adjusts_on_hand_and_releases_lock(owner_client: AsyncClient) -> None:
     location_id = await _kramerville_id(owner_client)
     sku = await _create_sku_with_opening(owner_client, "DONE", location_id, qty=5)

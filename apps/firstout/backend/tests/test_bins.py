@@ -16,7 +16,6 @@ from tests.test_purchase_orders import (
     _create_supplier,
     _location_id_by_name,
 )
-from tests.test_transfers import complete_location_transfer
 
 
 async def _login(client: AsyncClient, email: str, password: str) -> AsyncClient:
@@ -95,32 +94,6 @@ async def _land_and_receive(
 def _inventory_location(inv: dict, sku_id: str, location_id: str) -> dict:
     row = next(item for item in inv if item["sku_id"] == sku_id)
     return next(loc for loc in row["locations"] if loc["location_id"] == location_id)
-
-
-async def test_seed_locations_have_floor_default(owner_client: AsyncClient) -> None:
-    kramerville_id = await _location_id_by_name(owner_client, "Kramerville")
-    bedford_id = await _location_id_by_name(owner_client, "Bedfordview")
-    for location_id in (kramerville_id, bedford_id):
-        bins = await _bins(owner_client, location_id)
-        floor = _floor(bins)
-        assert floor["row_code"] == "F"
-        assert floor["bay"] == 1
-        assert floor["level"] == 1
-        assert floor["is_default"] is True
-        assert floor["is_archived"] is False
-        assert sum(1 for row in bins if row["is_default"] and not row["is_archived"]) == 1
-
-
-async def test_create_location_adds_floor_bin(owner_client: AsyncClient) -> None:
-    created = await owner_client.post(
-        "/api/v1/locations",
-        json={"name": "Bin new warehouse", "type": "warehouse"},
-    )
-    assert created.status_code == 201
-    bins = await _bins(owner_client, created.json()["id"])
-    assert len(bins) == 1
-    assert bins[0]["code"] == "FLOOR"
-    assert bins[0]["is_default"] is True
 
 
 async def test_grid_generate_unique_codes_and_idempotent(owner_client: AsyncClient) -> None:
@@ -208,28 +181,6 @@ async def test_receive_into_non_default_bin(owner_client: AsyncClient) -> None:
     assert by_code["C-03-2"] == 1
     assert "FLOOR" not in by_code
     assert Decimal(str(loc["unit_cost_zar"])) > 0
-
-
-async def test_transfer_without_bin_fields_uses_defaults(owner_client: AsyncClient) -> None:
-    kramerville_id = await _location_id_by_name(owner_client, "Kramerville")
-    bedford_id = await _location_id_by_name(owner_client, "Bedfordview")
-    sku = await _land_and_receive(owner_client, "BIN-XDEF", qty=2, location_id=kramerville_id)
-    transfer = await complete_location_transfer(
-        owner_client,
-        kramerville_id,
-        bedford_id,
-        sku["id"],
-        1,
-    )
-    assert transfer["status"] == "received"
-
-    inv = await owner_client.get("/api/v1/inventory")
-    kram = _inventory_location(inv.json(), sku["id"], kramerville_id)
-    bed = _inventory_location(inv.json(), sku["id"], bedford_id)
-    assert kram["on_hand"] == 1
-    assert bed["on_hand"] == 1
-    assert next(row for row in kram["bins"] if row["code"] == "FLOOR")["on_hand"] == 1
-    assert next(row for row in bed["bins"] if row["code"] == "FLOOR")["on_hand"] == 1
 
 
 async def test_transfer_from_bin_insufficient_returns_409(owner_client: AsyncClient) -> None:

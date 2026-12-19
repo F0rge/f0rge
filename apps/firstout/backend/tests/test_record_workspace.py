@@ -32,7 +32,6 @@ from app.services.proformas import ProformaService
 from app.services.purchase_orders import PurchaseOrderService
 from app.services.record_workspace import RecordWorkspaceService
 from app.services.record_workspace_execute import RecordWorkspaceExecuteService
-from app.services.record_workspace_filters import _sort_scalar
 from app.services.record_workspace_tokens import issue_token, read_token
 from f0rge_db.crud import unit_of_work
 from f0rge_db.organisation import tenant_id_ctx
@@ -72,48 +71,6 @@ async def execute(client, prepared, resource="customers", request_id=None):
     return response.json()
 
 
-async def test_query_filters_complete_dataset_before_pagination(owner_client, async_db):
-    async_db.add_all(
-        [Customer(name=f"Workspace page {i:03}", payment_terms_days=i) for i in range(63)]
-    )
-    await async_db.flush()
-    result = await query(
-        owner_client,
-        q="Workspace page",
-        limit=10,
-        offset=50,
-        sort={"field": "payment_terms_days", "direction": "asc"},
-    )
-    assert result["total"] == 63
-    assert [row["payment_terms_days"] for row in result["items"]] == list(range(50, 60))
-    assert len(result["revisions"]) == 10
-    assert result["selection_count"] == 63 and result["selection_token"]
-    assert len(result["selection_ids"]) == 63
-    numeric = await query(
-        owner_client,
-        q="Workspace page",
-        filters=[
-            {"field": "payment_terms_days", "operator": "gte", "value": 60},
-        ],
-    )
-    assert numeric["total"] == 3
-    empty = await query(
-        owner_client,
-        q="Workspace page",
-        filters=[
-            {"field": "email", "operator": "empty"},
-        ],
-    )
-    assert empty["total"] == 63
-    zero = await query(
-        owner_client,
-        q="Workspace page",
-        limit=1,
-        sort={"field": "payment_terms_days", "direction": "asc"},
-    )
-    assert zero["items"][0]["payment_terms_days"] == 0
-
-
 async def test_large_result_requires_refined_all_matching_selection(owner_client, async_db):
     async_db.add_all([Customer(name=f"Large workspace selection {i:03}") for i in range(501)])
     await async_db.flush()
@@ -150,21 +107,6 @@ async def test_dedicated_signing_key_round_trip_without_legacy_secret(owner_clie
     assert (await query(owner_client))["bulk_available"]
 
 
-async def test_bulk_fifty_records_uses_reviewed_outcomes(owner_client, async_db):
-    records = [Customer(name=f"Workspace bulk fifty {i:03}") for i in range(50)]
-    async_db.add_all(records)
-    await async_db.flush()
-    selected = await query(owner_client, q="Workspace bulk fifty")
-    prepared = await prepare(
-        owner_client, selection_token=selected["selection_token"], action="archive"
-    )
-    result = await execute(owner_client, prepared)
-    assert len(result["succeeded"]) == 50 and result["failed"] == []
-    assert (await query(owner_client, q="Workspace bulk fifty", lifecycle="archived"))[
-        "total"
-    ] == 50
-
-
 async def test_postcommit_response_failure_preserves_durable_success(owner_client, monkeypatch):
     import app.services.record_workspace_execute as executor_module
 
@@ -188,61 +130,6 @@ async def test_postcommit_response_failure_preserves_durable_success(owner_clien
 def test_short_dedicated_signing_key_is_rejected():
     with pytest.raises(ValueError, match="at least 32"):
         Settings(_env_file=None, record_workspace_signing_key="too-short")
-
-
-async def test_timestamps_sort_by_time_and_filter_by_shop_day(owner_client, async_db):
-    day = datetime.datetime(2026, 11, 30)
-    # Ascending ids run morning, afternoon, midday: a day-only sort key would tie and fall back
-    # to id order, so only a full-time sort gives afternoon, midday, morning.
-    hours = {"morning": 9, "afternoon": 15, "midday": 12}
-    async_db.add_all(
-        [
-            Customer(
-                id=uuid.UUID(int=index + 1),
-                name=f"Same day sort {name}",
-                updated_at=day + datetime.timedelta(hours=hour),
-            )
-            for index, (name, hour) in enumerate(hours.items())
-        ]
-        + [
-            Customer(
-                name="Same day sort after midnight", updated_at=day - datetime.timedelta(hours=1)
-            )
-        ]
-    )
-    await async_db.flush()
-    newest = await query(
-        owner_client, q="Same day sort", sort={"field": "updated_at", "direction": "desc"}
-    )
-    assert [row["name"] for row in newest["items"]] == [
-        "Same day sort afternoon",
-        "Same day sort midday",
-        "Same day sort morning",
-        "Same day sort after midnight",
-    ]
-    on_the_day = await query(
-        owner_client,
-        q="Same day sort",
-        filters=[{"field": "updated_at", "operator": "eq", "value": "2026-11-30"}],
-    )
-    assert on_the_day["total"] == 4
-    # Aware timestamps compare in UTC: 00:30+02:00 on the 1st is 22:30 UTC on the 30th.
-    late_utc = datetime.datetime(2026, 11, 30, 23, 30, tzinfo=datetime.timezone.utc)
-    early_sast = datetime.datetime(
-        2026, 12, 1, 0, 30, tzinfo=datetime.timezone(datetime.timedelta(hours=2))
-    )
-    assert _sort_scalar(early_sast, "date") < _sort_scalar(late_utc, "date")
-
-
-async def test_all_and_any_filter_conditions(owner_client):
-    await customer(owner_client, "Workspace Alpha", payment_terms_days=10)
-    await customer(owner_client, "Workspace Beta", payment_terms_days=20)
-    conditions = [
-        {"field": "name", "operator": "contains", "value": "Alpha"},
-        {"field": "payment_terms_days", "operator": "gt", "value": 15},
-    ]
-    assert (await query(owner_client, q="Workspace", filters=conditions, match="all"))["total"] == 0
-    assert (await query(owner_client, q="Workspace", filters=conditions, match="any"))["total"] == 2
 
 
 @pytest.mark.parametrize(

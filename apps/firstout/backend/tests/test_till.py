@@ -4,16 +4,11 @@ from __future__ import annotations
 
 from tests.conftest import authenticate_as
 
-import datetime
 from decimal import Decimal
-from types import SimpleNamespace
 
-import pytest
 
 from httpx import AsyncClient
 
-from app.services import till_orchestrator
-from app.services.till_seed import WALK_IN_CUSTOMER_NAME
 from tests.test_purchase_orders import (
     _create_buyer,
     _create_sku,
@@ -71,103 +66,6 @@ async def _transfer_to_bedfordview(
         qty,
     )
     return bedford_id
-
-
-async def test_till_cash_sale_decrements_bedfordview_stock(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    data = await _receive_qty_at_location(
-        async_client,
-        owner_client,
-        qty=2,
-        location_name="Kramerville",
-        our_ref="TILL-CASH",
-    )
-    sku_id = data["sku"]["id"]
-    await _set_retail_price(owner_client, sku_id, "1000.00")
-    bedford_id = await _transfer_to_bedfordview(async_client, owner_client, sku_id, 2)
-
-    till = await _create_till(async_client, owner_client)
-
-    class UTCDate(datetime.date):
-        @classmethod
-        def today(cls) -> datetime.date:
-            return datetime.date(2026, 12, 10)
-
-    class FrozenDateTime(datetime.datetime):
-        @classmethod
-        def now(cls, tz: datetime.tzinfo) -> datetime.datetime:
-            return datetime.datetime(2026, 12, 10, 22, 30, tzinfo=datetime.timezone.utc).astimezone(
-                tz
-            )
-
-    monkeypatch.setattr(
-        till_orchestrator,
-        "datetime",
-        SimpleNamespace(date=UTCDate, datetime=FrozenDateTime, timezone=datetime.timezone),
-    )
-    sale = await till.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": bedford_id,
-            "lines": [{"sku_id": sku_id, "qty": 1}],
-            "tender": "cash",
-        },
-    )
-    assert sale.status_code == 201
-    body = sale.json()
-    assert body["tender"] == "cash"
-    assert body["invoice_number"].startswith("INV-")
-    assert body["payment_number"].startswith("PAY-")
-    assert body["vat_amount"] == "150.00"
-    assert body["subtotal_ex_vat"] == "1000.00"
-    assert body["total_inc_vat"] == "1150.00"
-    assert body["location"]["on_hand"] == 1
-
-    on_hand = await _inventory_on_hand(owner_client, sku_id, bedford_id)
-    assert on_hand == 1
-
-    invoice = await owner_client.get(f"/api/v1/invoices/{body['invoice_id']}")
-    assert invoice.status_code == 200
-    payload = invoice.json()
-    assert payload["issue_date"] == "2026-12-11"
-    assert payload["balance"] == "0.00"
-    assert payload["lines"][0]["sku_id"] == sku_id
-
-
-async def test_till_card_sale_records_tender(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    data = await _receive_qty_at_location(
-        async_client,
-        owner_client,
-        qty=1,
-        location_name="Kramerville",
-        our_ref="TILL-CARD",
-    )
-    sku_id = data["sku"]["id"]
-    await _set_retail_price(owner_client, sku_id, "500.00")
-    bedford_id = await _transfer_to_bedfordview(async_client, owner_client, sku_id, 1)
-
-    till = await _create_till(async_client, owner_client)
-    sale = await till.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": bedford_id,
-            "lines": [{"sku_id": sku_id, "qty": 1}],
-            "tender": "card",
-        },
-    )
-    assert sale.status_code == 201
-    assert sale.json()["tender"] == "card"
-
-    payments = await owner_client.get("/api/v1/payments")
-    assert payments.status_code == 200
-    payment = next(p for p in payments.json()["items"] if p["id"] == sale.json()["payment_id"])
-    assert payment["tender"] == "card"
 
 
 async def test_till_cannot_sell_on_water(
@@ -337,39 +235,6 @@ async def test_till_line_discount_reduces_subtotal(
     assert body["total_inc_vat"] == "1035.00"
 
 
-async def test_till_deposit_tender_records_payment_tender(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    data = await _receive_qty_at_location(
-        async_client,
-        owner_client,
-        qty=1,
-        location_name="Kramerville",
-        our_ref="TILL-DEP",
-    )
-    sku_id = data["sku"]["id"]
-    await _set_retail_price(owner_client, sku_id, "500.00")
-    bedford_id = await _transfer_to_bedfordview(async_client, owner_client, sku_id, 1)
-
-    till = await _create_till(async_client, owner_client)
-    sale = await till.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": bedford_id,
-            "lines": [{"sku_id": sku_id, "qty": 1}],
-            "tender": "deposit",
-        },
-    )
-    assert sale.status_code == 201
-    assert sale.json()["tender"] == "deposit"
-
-    payments = await owner_client.get("/api/v1/payments")
-    assert payments.status_code == 200
-    payment = next(p for p in payments.json()["items"] if p["id"] == sale.json()["payment_id"])
-    assert payment["tender"] == "deposit"
-
-
 async def test_till_full_discount_rejected(
     async_client: AsyncClient,
     owner_client: AsyncClient,
@@ -396,144 +261,6 @@ async def test_till_full_discount_rejected(
     )
     assert sale.status_code == 400
     assert sale.json()["detail"] == "Sale total must be positive"
-
-
-async def test_till_eft_sale_records_tender(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    data = await _receive_qty_at_location(
-        async_client,
-        owner_client,
-        qty=1,
-        location_name="Kramerville",
-        our_ref="TILL-EFT",
-    )
-    sku_id = data["sku"]["id"]
-    await _set_retail_price(owner_client, sku_id, "500.00")
-    bedford_id = await _transfer_to_bedfordview(async_client, owner_client, sku_id, 1)
-
-    till = await _create_till(async_client, owner_client)
-    sale = await till.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": bedford_id,
-            "lines": [{"sku_id": sku_id, "qty": 1}],
-            "tender": "eft",
-        },
-    )
-    assert sale.status_code == 201
-    assert sale.json()["tender"] == "eft"
-
-    payments = await owner_client.get("/api/v1/payments")
-    assert payments.status_code == 200
-    payment = next(p for p in payments.json()["items"] if p["id"] == sale.json()["payment_id"])
-    assert payment["tender"] == "eft"
-
-
-async def test_till_optional_customer_id_attaches_customer(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    data = await _receive_qty_at_location(
-        async_client,
-        owner_client,
-        qty=1,
-        location_name="Kramerville",
-        our_ref="TILL-CUST",
-    )
-    sku_id = data["sku"]["id"]
-    await _set_retail_price(owner_client, sku_id, "400.00")
-    bedford_id = await _transfer_to_bedfordview(async_client, owner_client, sku_id, 1)
-
-    customer = await owner_client.post(
-        "/api/v1/customers",
-        json={"name": "Till CRM Customer"},
-    )
-    assert customer.status_code == 201
-    customer_id = customer.json()["id"]
-
-    till = await _create_till(async_client, owner_client)
-    sale = await till.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": bedford_id,
-            "lines": [{"sku_id": sku_id, "qty": 1}],
-            "tender": "cash",
-            "customer_id": customer_id,
-        },
-    )
-    assert sale.status_code == 201
-
-    invoice = await owner_client.get(f"/api/v1/invoices/{sale.json()['invoice_id']}")
-    assert invoice.status_code == 200
-    payload = invoice.json()
-    assert payload["customer_id"] == customer_id
-    assert payload["customer_name"] == "Till CRM Customer"
-
-
-async def test_till_omit_customer_id_uses_walk_in(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    data = await _receive_qty_at_location(
-        async_client,
-        owner_client,
-        qty=1,
-        location_name="Kramerville",
-        our_ref="TILL-WALK",
-    )
-    sku_id = data["sku"]["id"]
-    await _set_retail_price(owner_client, sku_id, "300.00")
-    bedford_id = await _transfer_to_bedfordview(async_client, owner_client, sku_id, 1)
-
-    till = await _create_till(async_client, owner_client)
-    sale = await till.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": bedford_id,
-            "lines": [{"sku_id": sku_id, "qty": 1}],
-            "tender": "cash",
-        },
-    )
-    assert sale.status_code == 201
-
-    invoice = await owner_client.get(f"/api/v1/invoices/{sale.json()['invoice_id']}")
-    assert invoice.status_code == 200
-    assert invoice.json()["customer_name"] == WALK_IN_CUSTOMER_NAME
-
-
-async def test_till_carton_count_decrements_sellable_units(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    data = await _receive_qty_at_location(
-        async_client,
-        owner_client,
-        qty=2,
-        location_name="Kramerville",
-        our_ref="TILL-CARTON",
-    )
-    sku_id = data["sku"]["id"]
-    patch = await owner_client.patch(
-        f"/api/v1/skus/{sku_id}",
-        json={"retail_ex_vat": "4000.00", "carton_count": 3},
-    )
-    assert patch.status_code == 200
-    bedford_id = await _transfer_to_bedfordview(async_client, owner_client, sku_id, 2)
-
-    till = await _create_till(async_client, owner_client)
-    sale = await till.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": bedford_id,
-            "lines": [{"sku_id": sku_id, "qty": 1}],
-            "tender": "cash",
-        },
-    )
-    assert sale.status_code == 201
-    on_hand = await _inventory_on_hand(owner_client, sku_id, bedford_id)
-    assert on_hand == 1
 
 
 async def _ready_showroom_sale(

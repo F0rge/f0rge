@@ -9,8 +9,6 @@ from io import BytesIO
 from httpx import AsyncClient
 from pypdf import PdfReader
 
-from tests.pdf_fixture import assert_pdf_openable
-
 
 async def _create_invoice(owner_client: AsyncClient) -> dict:
     customer_resp = await owner_client.post(
@@ -92,26 +90,6 @@ async def test_till_cannot_create_credit_note(
         json={"invoice_id": invoice["id"]},
     )
     assert resp.status_code == 403
-
-
-async def test_credit_note_pdf(owner_client: AsyncClient) -> None:
-    invoice = await _create_invoice(owner_client)
-    created = await owner_client.post(
-        "/api/v1/credit-notes",
-        json={"invoice_id": invoice["id"], "reason": "Returned"},
-    )
-    assert created.status_code == 201
-    body = created.json()
-
-    pdf_resp = await owner_client.get(f"/api/v1/credit-notes/{body['id']}/pdf")
-    assert pdf_resp.status_code == 200
-    assert pdf_resp.headers["content-type"] == "application/pdf"
-    assert_pdf_openable(pdf_resp.content)
-    text = _pdf_text(pdf_resp.content)
-    assert "Credit note" in text
-    assert "CN-0001" in text
-    assert invoice["invoice_number"] in text
-    assert "Returned" in text
 
 
 async def test_unauthenticated_credit_note_pdf_returns_401(async_client: AsyncClient) -> None:

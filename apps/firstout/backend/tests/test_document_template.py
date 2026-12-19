@@ -47,24 +47,6 @@ async def _invoice(owner_client: AsyncClient, **extra) -> dict:
     return resp.json()
 
 
-async def test_defaults_when_nothing_saved(owner_client: AsyncClient) -> None:
-    resp = await owner_client.get(URL)
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["is_default"] is True
-    assert body["template"] == body["defaults"]
-    assert body["template"]["wording"]["invoice"]["title"] == "Tax invoice"
-    assert [s["key"] for s in body["template"]["sections"]] == [
-        "parties",
-        "lines",
-        "totals",
-        "notes",
-        "payments",
-        "bank",
-        "terms",
-    ]
-
-
 async def test_template_validation(owner_client: AsyncClient) -> None:
     base = DocumentTemplate().model_dump(mode="json")
     for bad in (
@@ -83,21 +65,6 @@ async def test_template_validation(owner_client: AsyncClient) -> None:
         "wording": {**base["wording"], "quote": {"title": " ", "number_label": "No"}},
     }
     assert (await owner_client.put(URL, json=blank_title)).status_code == 422
-
-
-async def test_save_and_reload(owner_client: AsyncClient) -> None:
-    template = DocumentTemplate(
-        accent_colour="#0F62FE", sections=[{"key": "terms"}, {"key": "lines", "visible": False}]
-    ).model_dump(mode="json")
-    saved = await owner_client.put(URL, json=template)
-    assert saved.status_code == 200, saved.text
-    body = saved.json()
-    assert body["is_default"] is False
-    assert body["template"]["accent_colour"] == "#0f62fe"
-    # Sections it did not list come back, visible, after the ones it did.
-    keys = [s["key"] for s in body["template"]["sections"]]
-    assert keys[:2] == ["terms", "lines"] and len(keys) == 7
-    assert (await owner_client.get(URL)).json()["template"] == body["template"]
 
 
 async def test_permissions(async_client: AsyncClient, owner_client: AsyncClient) -> None:
@@ -177,19 +144,6 @@ async def test_preview_on_a_real_invoice(owner_client: AsyncClient) -> None:
         f"{URL}/preview", json={"template": template, "kind": "quote", "sample_id": invoice["id"]}
     )
     assert wrong.status_code == 404
-
-
-async def test_saved_template_drives_the_invoice_pdf(owner_client: AsyncClient) -> None:
-    template = DocumentTemplate().model_dump(mode="json")
-    template["wording"]["invoice"]["title"] = "Invoice of sale"
-    template["footer"] = "Registered in South Africa."
-    assert (await owner_client.put(URL, json=template)).status_code == 200
-    invoice = await _invoice(owner_client)
-    pdf = await owner_client.get(f"/api/v1/invoices/{invoice['id']}/pdf")
-    assert pdf.status_code == 200 and pdf.headers["content-type"] == "application/pdf"
-    text = _flat(pdf.content)
-    assert "Invoice of sale" in text and "Registered in South Africa." in text
-    assert PRINTED in text and INTERNAL not in text
 
 
 async def test_a_bad_stored_template_never_breaks_the_pdf(

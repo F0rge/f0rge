@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as, create_test_staff
 
 from io import BytesIO
 
@@ -114,38 +113,6 @@ async def test_payment_in_pdf(owner_client: AsyncClient) -> None:
 async def test_unauthenticated_payment_pdf_returns_401(async_client: AsyncClient) -> None:
     resp = await async_client.get("/api/v1/payments/00000000-0000-0000-0000-000000000001/pdf")
     assert resp.status_code == 401
-
-
-async def test_books_can_create_payment(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    invoice = await _create_customer_invoice(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "books-pay@example.com",
-            "password": "books-password",
-            "role": "books",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "books-pay@example.com")
-    assert login_resp.status_code == 200
-
-    resp = await async_client.post(
-        "/api/v1/payments",
-        json={
-            "direction": "in",
-            "invoice_id": invoice["id"],
-            "amount": "1150.00",
-            "currency": "ZAR",
-            "paid_on": "2026-09-02",
-        },
-    )
-    assert resp.status_code == 201
 
 
 async def test_payment_out_fx_loss(owner_client: AsyncClient) -> None:

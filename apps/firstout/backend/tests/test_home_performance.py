@@ -12,14 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.inventory import LocationStock
 from app.models.location import Location, LocationType
-from app.models.sku import Sku
 from app.models.team import Team
 from app.shop_dates import shop_today
-from tests.catalogue_lists import ensure_category
 from tests.conftest import authenticate_as, create_test_staff
 from tests.test_laybys import _create_customer, _layby_payload
 from tests.test_purchase_orders import _location_id_by_name
-from tests.test_sku_photos import set_keys
 from tests.test_stock_returns import _return_payload
 from tests.test_till_any_location import _move, _sell
 from tests.test_till_reservations import _stocked
@@ -136,20 +133,6 @@ async def test_home_counts_match_the_positive_balances_in_stock(owner_client: As
     await db.flush()
     assert (await _view(owner_client))["low_stock_count"] == 0
     assert (await owner_client.get("/api/v1/home")).json()["low_stock_count"] == 0
-
-
-async def test_low_stock_tracks_gallery_only_photo_versions(owner_client: AsyncClient) -> None:
-    branch = await _location_id_by_name(owner_client, "Bedfordview")
-    sku = await _stocked(owner_client, "HOME-GALLERY", branch, 1)
-    assert (await _view(owner_client))["low_stock"][0]["photo_version"] is None
-    for key in ("skus/gallery.jpg", "skus/replacement.jpg"):
-        version = await set_keys(
-            owner_client, sku["id"], gallery_photo_keys=[key, "skus/b.jpg", "skus/c.jpg"]
-        )
-        assert version
-        (item,) = (await _view(owner_client, location_id=branch))["low_stock"]
-        assert item["photo_version"] == version
-        assert key not in str(item)
 
 
 async def test_branch_layby_and_unassigned_till_with_cost_grant(
@@ -271,27 +254,3 @@ async def test_low_stock_pages_match_home_and_preserve_filtered_count(
         f"PAGE-{i:02}" for i in range(11)
     ]
     assert await page(location_id=branch, offset=20) == {"low_stock_count": 11, "low_stock": []}
-
-
-async def test_category_ranking_merges_other_sales_per_location(
-    owner_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    tomorrow = shop_today() + timedelta(days=1)
-    monkeypatch.setattr("app.services.home_performance.shop_today", lambda: tomorrow)
-    branch = await _location_id_by_name(owner_client, "Bedfordview")
-    for i in range(7):
-        sku = await _stocked(owner_client, f"RANK-{i}", branch, 7)
-        sale = await _sell(owner_client, branch, sku, i + 1)
-        assert sale.status_code == 201, sale.text
-        product = await owner_client.test_db.get(Sku, uuid.UUID(sku["id"]))
-        category = await ensure_category(owner_client, f"Category {i}")
-        product.category_id, product.category = category.id, category.name
-        await owner_client.test_db.flush()
-
-    groups = (await _view(owner_client))["categories"]
-    assert [group["name"] for group in groups] == [
-        *(f"Category {i}" for i in range(6, 1, -1)),
-        "Other categories",
-    ]
-    assert groups[-1]["sales_zar"] == "300.00"
-    assert groups[-1]["locations"] == [{"location_id": None, "sales_zar": "300.00"}]

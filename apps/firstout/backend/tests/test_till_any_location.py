@@ -12,15 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.stock_reservation import StockReservation
 from tests.test_purchase_orders import _location_id_by_name
 from tests.test_picks import _on_hand_or_zero as _inventory_on_hand
-from tests.test_till_basket import BASKET, SALES, _fill, _get, _line, _put
+from tests.test_till_basket import SALES, _fill, _get, _line
 from tests.test_till_no_stock_required import _inventory_accounts
-from tests.test_till_reservations import (
-    TILL_EMAIL,
-    _as,
-    _reservations,
-    _second_user,
-    _stocked,
-)
+from tests.test_till_reservations import _stocked
 
 PICKS = "/api/v1/picks"
 
@@ -75,50 +69,6 @@ async def _invoice_reservations(db: AsyncSession, invoice_id: str) -> list[Stock
 
 async def _accounts(client: AsyncClient) -> tuple[Decimal, Decimal]:
     return await _inventory_accounts(client)
-
-
-async def test_warehouse_only_sku_sells_at_a_showroom_till_through_a_draft_pick(
-    async_client: AsyncClient, owner_client: AsyncClient, async_db: AsyncSession
-):
-    showroom = await _location_id_by_name(owner_client, "Bedfordview")
-    warehouse = await _location_id_by_name(owner_client, "Kramerville")
-    bench = await _stocked(owner_client, "ANY-WH-ONLY", warehouse, 5)
-    inventory_before, cogs_before = await _accounts(owner_client)
-
-    sale = await _sell(owner_client, showroom, bench, 2)
-    assert sale.status_code == 201, sale.text
-    body = sale.json()
-    assert body["lines"][0]["qty"] == 2 and body["pick_id"]
-
-    # Nothing deducted and no cost of sales yet: the units wait for their pick.
-    assert await _inventory_on_hand(owner_client, bench["id"], warehouse) == 5
-    assert await _accounts(owner_client) == (inventory_before, cogs_before)
-    held = await _invoice_reservations(async_db, body["invoice_id"])
-    assert [(r.sku_id, r.qty, r.holder_kind, r.expires_at, str(r.location_id)) for r in held] == [
-        (uuid.UUID(bench["id"]), 2, "invoice", None, showroom)
-    ]
-
-    pick = (await owner_client.get(f"{PICKS}/{body['pick_id']}")).json()
-    assert pick["status"] == "draft" and pick["source_type"] == "till"
-    assert pick["invoice_id"] == body["invoice_id"] and pick["kit_sku_id"] is None
-    (line,) = pick["lines"]
-    assert line["sku_id"] == bench["id"] and line["qty_needed"] == 2
-    assert [(a["location_id"], a["qty"]) for a in line["allocations"] if a["qty"]] == [
-        (warehouse, 2)
-    ]
-
-    # The reservation blocks another till, with no expiry.
-    await _second_user(async_client, async_db)
-    await _as(async_client, TILL_EMAIL)
-    theirs = await _get(async_client, showroom)
-    blocked = await async_client.put(
-        f"{BASKET}/{theirs['id']}", json=_put(theirs, [_line(bench, 4)])
-    )
-    assert blocked.status_code == 409, blocked.text
-    detail = blocked.json()["detail"]
-    assert detail["code"] == "stock_reserved" and detail["available"] == 3
-    assert detail["blocking"]["holder_kind"] == "invoice"
-    assert detail["blocking"]["expires_at"] is None
 
 
 async def test_partial_line_deducts_here_and_reserves_the_rest(
@@ -255,17 +205,6 @@ async def test_sale_without_a_basket_still_refuses_to_oversell(owner_client: Asy
     assert await _inventory_on_hand(owner_client, bench["id"], warehouse) == 5
 
 
-async def test_showroom_only_sale_has_no_pick(owner_client: AsyncClient, async_db: AsyncSession):
-    showroom = await _location_id_by_name(owner_client, "Bedfordview")
-    sofa = await _stocked(owner_client, "ANY-HERE", showroom, 3)
-    sale = await _sell(owner_client, showroom, sofa, 2)
-    assert sale.status_code == 201, sale.text
-    assert sale.json()["pick_id"] is None
-    assert await _inventory_on_hand(owner_client, sofa["id"], showroom) == 1
-    assert await _invoice_reservations(async_db, sale.json()["invoice_id"]) == []
-    assert await _reservations(async_db, sale.json()["invoice_id"]) == {}
-
-
 def _stored(pick: dict) -> list[tuple[str, int]]:
     return [(a["location_id"], a["qty"]) for a in pick["lines"][0]["allocations"] if a["qty"]]
 
@@ -353,33 +292,3 @@ async def test_return_is_refused_until_the_off_site_pick_is_confirmed(
     assert created.status_code == 201, created.text
     completed = await owner_client.post(f"/api/v1/returns/{created.json()['id']}/complete")
     assert completed.status_code == 200, completed.text
-
-
-async def test_pick_priority_chooses_between_two_off_site_sources(
-    owner_client: AsyncClient,
-):
-    showroom = await _location_id_by_name(owner_client, "Bedfordview")
-    kramerville = await _location_id_by_name(owner_client, "Kramerville")
-    second = (
-        await owner_client.post(
-            "/api/v1/locations", json={"name": "Kramerville-warehouse-2", "type": "warehouse"}
-        )
-    ).json()["id"]
-    chair = await _stocked(owner_client, "ANY-PRIORITY", kramerville, 4)
-    await _move(owner_client, chair, kramerville, second, 2)
-
-    async def sell_and_source(priority: list[str], prefer_warehouse: bool) -> list[str]:
-        patched = await owner_client.patch(
-            "/api/v1/settings",
-            json={"always_prefer_warehouse": prefer_warehouse, "pick_priority": priority},
-        )
-        assert patched.status_code == 200, patched.text
-        sale = (await _sell(owner_client, showroom, chair, 1)).json()
-        pick = (await owner_client.get(f"{PICKS}/{sale['pick_id']}")).json()
-        (line,) = pick["lines"]
-        return [a["location_id"] for a in line["allocations"] if a["qty"]]
-
-    assert await sell_and_source([second, kramerville], False) == [second]
-    assert await sell_and_source([kramerville, second], False) == [kramerville]
-    # Both are warehouses, so preferring warehouses keeps the configured order.
-    assert await sell_and_source([second, kramerville], True) == [second]

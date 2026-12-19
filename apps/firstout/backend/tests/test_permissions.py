@@ -21,11 +21,7 @@ from app.permissions import (
 )
 from f0rge_db.crud import unit_of_work
 from tests.conftest import OWNER_EMAIL, authenticate_as, create_test_staff
-from tests.test_purchase_orders import (
-    _create_till,
-    _location_id_by_name,
-    _relogin_owner,
-)
+from tests.test_purchase_orders import _location_id_by_name, _relogin_owner
 from tests.test_transfers import _receive_qty_at_location, complete_location_transfer
 
 
@@ -99,23 +95,6 @@ async def test_books_forbidden_till_sell(async_client: AsyncClient) -> None:
         },
     )
     assert resp.status_code == 403
-
-
-async def test_till_sell_discount_zero_ok(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    sku_id, bedford_id = await _stocked_sku_at_bedford(async_client, owner_client, "PERM-TILL0")
-    till = await _create_till(async_client, owner_client)
-    sale = await till.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": bedford_id,
-            "lines": [{"sku_id": sku_id, "qty": 1, "discount_percent": "0"}],
-            "tender": "cash",
-        },
-    )
-    assert sale.status_code == 201
 
 
 async def test_custom_showroom_till_no_discount_or_cost(

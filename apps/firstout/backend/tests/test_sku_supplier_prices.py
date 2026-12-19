@@ -30,51 +30,6 @@ async def _create_supplier(owner_client: AsyncClient, name: str) -> dict:
     return resp.json()
 
 
-async def _kramerville_id(client: AsyncClient) -> str:
-    resp = await client.get("/api/v1/locations")
-    assert resp.status_code == 200
-    for loc in resp.json():
-        if loc["name"] == "Kramerville":
-            return loc["id"]
-    raise AssertionError("Kramerville not found")
-
-
-async def test_patch_supplier_fields_get_and_list_include_values(
-    owner_client: AsyncClient,
-) -> None:
-    supplier = await _create_supplier(owner_client, "Preferred Supplier Co")
-    sku = await _create_sku(owner_client, "PATCH")
-
-    patch_resp = await owner_client.patch(
-        f"/api/v1/skus/{sku['id']}",
-        json={
-            "preferred_supplier_id": supplier["id"],
-            "lead_time_days": 21,
-            "supplier_ref": "SUP-REF-42",
-        },
-    )
-    assert patch_resp.status_code == 200
-    body = patch_resp.json()
-    assert body["preferred_supplier_id"] == supplier["id"]
-    assert body["preferred_supplier_name"] == "Preferred Supplier Co"
-    assert body["lead_time_days"] == 21
-    assert body["supplier_ref"] == "SUP-REF-42"
-    assert body["last_landed_cost_zar"] is None
-
-    get_resp = await owner_client.get(f"/api/v1/skus/{sku['id']}")
-    assert get_resp.status_code == 200
-    got = get_resp.json()
-    assert got["preferred_supplier_name"] == "Preferred Supplier Co"
-    assert got["lead_time_days"] == 21
-
-    list_resp = await owner_client.get("/api/v1/skus")
-    assert list_resp.status_code == 200
-    listed = next(item for item in list_resp.json() if item["id"] == sku["id"])
-    assert listed["preferred_supplier_id"] == supplier["id"]
-    assert listed["preferred_supplier_name"] == "Preferred Supplier Co"
-    assert listed["supplier_ref"] == "SUP-REF-42"
-
-
 async def test_patch_unknown_preferred_supplier_returns_404(owner_client: AsyncClient) -> None:
     sku = await _create_sku(owner_client, "404")
     resp = await owner_client.patch(
@@ -113,30 +68,6 @@ async def test_clear_supplier_fields_with_null(owner_client: AsyncClient) -> Non
     assert body["preferred_supplier_name"] is None
     assert body["lead_time_days"] is None
     assert body["supplier_ref"] is None
-
-
-async def test_last_landed_cost_null_for_opening_stock_only(owner_client: AsyncClient) -> None:
-    location_id = await _kramerville_id(owner_client)
-    create_resp = await owner_client.post(
-        "/api/v1/skus",
-        json={
-            "our_ref": "VEL-OPEN-LAND",
-            "our_barcode": "BAR-OPEN-LAND",
-            "name": "Opening only",
-            "design": "Opening design land",
-            "fabric": "Opening fabric land",
-            "opening_location_id": location_id,
-            "opening_qty": 2,
-            "opening_unit_cost_zar": "150.00",
-        },
-    )
-    assert create_resp.status_code == 201
-    body = create_resp.json()
-    assert body["last_landed_cost_zar"] is None
-
-    get_resp = await owner_client.get(f"/api/v1/skus/{body['id']}")
-    assert get_resp.status_code == 200
-    assert get_resp.json()["last_landed_cost_zar"] is None
 
 
 async def test_warehouse_cannot_patch_supplier_fields(

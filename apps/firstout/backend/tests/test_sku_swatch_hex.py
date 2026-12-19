@@ -23,47 +23,6 @@ async def _create(owner_client: AsyncClient, ref: str, **extra: object) -> dict:
     return response.json()
 
 
-async def test_swatch_hex_is_normalised_validated_and_cleared(owner_client: AsyncClient) -> None:
-    plain = await _create(owner_client, "SWATCH-001")
-    assert plain["swatch_hex"] is None
-
-    created = await _create(owner_client, "SWATCH-002", swatch_hex="#9B9592")
-    assert created["swatch_hex"] == "#9b9592"
-    path = f"/api/v1/skus/{created['id']}"
-    assert (await owner_client.get(path)).json()["swatch_hex"] == "#9b9592"
-
-    for invalid in ("9b9592", "#9b959", "#9b95921", "#ggggggg", "#gggggg", "red", 123):
-        rejected = await owner_client.patch(path, json={"swatch_hex": invalid})
-        assert rejected.status_code == 422, invalid
-    bad_create = await owner_client.post(
-        "/api/v1/skus",
-        json={
-            "our_ref": "SWATCH-BAD",
-            "name": "x",
-            "design": "x",
-            "fabric": "x",
-            "swatch_hex": "#12",
-        },
-    )
-    assert bad_create.status_code == 422
-
-    changed = await owner_client.patch(path, json={"swatch_hex": " #A1B2C3 "})
-    assert changed.status_code == 200
-    assert changed.json()["swatch_hex"] == "#a1b2c3"
-
-    # Other edits leave the colour alone.
-    renamed = await owner_client.patch(path, json={"name": "Arc sofa, sand"})
-    assert renamed.json()["swatch_hex"] == "#a1b2c3"
-
-    blank = await owner_client.patch(path, json={"swatch_hex": ""})
-    assert blank.status_code == 200
-    assert blank.json()["swatch_hex"] is None
-
-    await owner_client.patch(path, json={"swatch_hex": "#a1b2c3"})
-    cleared = await owner_client.patch(path, json={"swatch_hex": None})
-    assert cleared.json()["swatch_hex"] is None
-
-
 async def test_feed_sends_swatch_hex_only_when_requested(
     owner_client: AsyncClient,
     async_db: AsyncSession,

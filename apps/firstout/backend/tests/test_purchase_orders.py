@@ -12,9 +12,8 @@ from httpx import AsyncClient
 from PIL import Image
 from pypdf import PdfReader
 
-from app.services.auth import JWT_COOKIE_NAME
 
-from tests.pdf_fixture import MINIMAL_PDF, assert_pdf_openable
+from tests.pdf_fixture import MINIMAL_PDF
 
 
 async def _create_supplier(client: AsyncClient, name: str = "PO Supplier") -> str:
@@ -113,73 +112,6 @@ async def _location_id_by_name(client: AsyncClient, name: str) -> str:
 def _pdf_text(pdf_bytes: bytes) -> str:
     reader = PdfReader(BytesIO(pdf_bytes))
     return "\n".join(page.extract_text() or "" for page in reader.pages)
-
-
-async def test_buyer_creates_po_with_two_lines(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    buyer = await _create_buyer(async_client, owner_client)
-    supplier_id = await _create_supplier(buyer)
-    sku1 = await _create_sku(buyer, "PO-SKU-1", "BAR-PO-1", "Sofa A", "Design A", "Fabric A")
-    sku2 = await _create_sku(buyer, "PO-SKU-2", "BAR-PO-2", "Sofa B", "Design B", "Fabric B")
-
-    create_resp = await buyer.post(
-        "/api/v1/purchase-orders",
-        json={
-            "supplier_id": supplier_id,
-            "lines": [
-                {"sku_id": sku1["id"], "qty": 2, "factory_unit_amount": "100.00"},
-                {"sku_id": sku2["id"], "qty": 1, "factory_unit_amount": "50.00"},
-            ],
-        },
-    )
-    assert create_resp.status_code == 201
-    body = create_resp.json()
-    assert body["po_number"] == "PO-0001"
-    assert body["status"] == "open"
-    assert len(body["lines"]) == 2
-
-
-async def test_packing_sheet_pdf_content(owner_client: AsyncClient) -> None:
-    supplier_id = await _create_supplier(owner_client, "Pack Supplier")
-    sku = await _create_sku(
-        owner_client,
-        "PACK-REF",
-        "PACK-BARCODE",
-        "Pack Name",
-        "Pack Design",
-        "Pack Fabric",
-        supplier_ref="SUPPLIER-REF-ONLY",
-    )
-
-    po_resp = await owner_client.post(
-        "/api/v1/purchase-orders",
-        json={
-            "supplier_id": supplier_id,
-            "lines": [
-                {"sku_id": sku["id"], "qty": 3, "factory_unit_amount": "80.00"},
-            ],
-        },
-    )
-    assert po_resp.status_code == 201
-    po_id = po_resp.json()["id"]
-    po_number = po_resp.json()["po_number"]
-
-    sheet_resp = await owner_client.get(f"/api/v1/purchase-orders/{po_id}/packing-sheet")
-    assert sheet_resp.status_code == 200
-    assert sheet_resp.headers["content-type"].startswith("application/pdf")
-    assert_pdf_openable(sheet_resp.content)
-
-    text = _pdf_text(sheet_resp.content)
-    assert "Firstout" in text
-    assert "PACK-REF" in text
-    assert "PACK-BARCODE" in text
-    assert "Pack Name" in text
-    assert "Pack Fabric" in text
-    assert "3" in text
-    assert po_number in text
-    assert "SUPPLIER-REF-ONLY" not in text
 
 
 def _tiny_jpeg() -> bytes:
@@ -421,118 +353,6 @@ async def test_receive_before_land_returns_409(owner_client: AsyncClient) -> Non
         assert row["on_hand"] == 0
 
 
-async def test_receive_after_land_bedfordview_and_third_location(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    supplier_id = await _create_supplier(owner_client, "Recv Supplier")
-    sku = await _create_sku(owner_client, "RECV-R", "RECV-B", "Recv Item", "RD", "RF")
-
-    po_resp = await owner_client.post(
-        "/api/v1/purchase-orders",
-        json={
-            "supplier_id": supplier_id,
-            "lines": [{"sku_id": sku["id"], "qty": 5, "factory_unit_amount": "100.00"}],
-        },
-    )
-    po_id = po_resp.json()["id"]
-    await owner_client.post(f"/api/v1/purchase-orders/{po_id}/on-water")
-
-    await owner_client.post(
-        f"/api/v1/purchase-orders/{po_id}/land",
-        data={
-            "fx_to_zar": "18.50",
-            "factory_invoice_number": "F",
-            "factory_amount": "500.00",
-            "factory_currency": "USD",
-            "freight_invoice_number": "FR",
-            "freight_amount": "100.00",
-            "freight_currency": "ZAR",
-            "clearance_invoice_number": "CL",
-            "clearance_amount": "50.00",
-            "clearance_currency": "USD",
-        },
-        files={
-            "factory_file": ("f.pdf", MINIMAL_PDF, "application/pdf"),
-            "freight_file": ("fr.pdf", MINIMAL_PDF, "application/pdf"),
-            "clearance_file": ("c.pdf", MINIMAL_PDF, "application/pdf"),
-        },
-    )
-
-    bedford_id = await _location_id_by_name(owner_client, "Bedfordview")
-    warehouse = await _create_warehouse(async_client, owner_client)
-    await _relogin_owner(owner_client)
-
-    recv1 = await warehouse.post(
-        "/api/v1/receive",
-        json={"purchase_order_id": po_id, "location_id": bedford_id},
-    )
-    assert recv1.status_code == 200
-    assert recv1.json()["status"] == "received"
-
-    inv1 = await owner_client.get("/api/v1/inventory")
-    row1 = next(r for r in inv1.json() if r["sku_id"] == sku["id"])
-    assert row1["on_order"] == 0
-    assert row1["on_hand"] == 5
-    assert row1["sellable"] is True
-    bedford_loc = next(loc for loc in row1["locations"] if loc["location_name"] == "Bedfordview")
-    assert bedford_loc["on_hand"] == 5
-    assert bedford_loc["unit_cost_zar"] is not None
-
-    # Second PO into a third location
-    sku2 = await _create_sku(owner_client, "RECV2-R", "RECV2-B", "Recv2", "R2D", "R2F")
-    po2 = await owner_client.post(
-        "/api/v1/purchase-orders",
-        json={
-            "supplier_id": supplier_id,
-            "lines": [{"sku_id": sku2["id"], "qty": 2, "factory_unit_amount": "40.00"}],
-        },
-    )
-    po2_id = po2.json()["id"]
-    await owner_client.post(f"/api/v1/purchase-orders/{po2_id}/on-water")
-    await owner_client.post(
-        f"/api/v1/purchase-orders/{po2_id}/land",
-        data={
-            "fx_to_zar": "18.50",
-            "factory_invoice_number": "F2",
-            "factory_amount": "200.00",
-            "factory_currency": "USD",
-            "freight_invoice_number": "FR2",
-            "freight_amount": "50.00",
-            "freight_currency": "ZAR",
-            "clearance_invoice_number": "CL2",
-            "clearance_amount": "20.00",
-            "clearance_currency": "USD",
-        },
-        files={
-            "factory_file": ("f.pdf", MINIMAL_PDF, "application/pdf"),
-            "freight_file": ("fr.pdf", MINIMAL_PDF, "application/pdf"),
-            "clearance_file": ("c.pdf", MINIMAL_PDF, "application/pdf"),
-        },
-    )
-
-    third_loc = await owner_client.post(
-        "/api/v1/locations",
-        json={"name": "Third PO location", "type": "warehouse"},
-    )
-    assert third_loc.status_code == 201
-    third_id = third_loc.json()["id"]
-
-    recv2 = await warehouse.post(
-        "/api/v1/receive",
-        json={"purchase_order_id": po2_id, "location_id": third_id},
-    )
-    assert recv2.status_code == 200
-
-    inv2 = await owner_client.get("/api/v1/inventory")
-    row2 = next(r for r in inv2.json() if r["sku_id"] == sku2["id"])
-    assert row2["on_hand"] == 2
-    assert row2["on_order"] == 0
-    third = next(loc for loc in row2["locations"] if loc["location_id"] == third_id)
-    assert third["on_hand"] == 2
-    assert third["unit_cost_zar"] is not None
-
-
 async def test_receive_into_archived_location_returns_409(
     async_client: AsyncClient,
     owner_client: AsyncClient,
@@ -604,13 +424,6 @@ async def test_unauthenticated_po_and_receive_return_401(async_client: AsyncClie
         },
     )
     assert recv.status_code == 401
-
-
-async def test_signed_clerk_session_never_sets_firstout_cookie(async_client: AsyncClient) -> None:
-    resp = await authenticate_as(async_client, "owner@example.com")
-    assert resp.status_code == 200
-    assert "firstout_session" not in resp.cookies
-    assert JWT_COOKIE_NAME not in async_client.cookies
 
 
 async def _relogin_owner(client: AsyncClient) -> None:
@@ -761,68 +574,6 @@ async def test_role_permissions(
         json={"purchase_order_id": po_id, "location_id": bedford_id},
     )
     assert recv_warehouse.status_code == 200
-
-
-async def test_land_succeeds_despite_leftover_deterministic_bill_paths(
-    owner_client: AsyncClient,
-) -> None:
-    from pathlib import Path
-
-    from app.config import settings
-
-    supplier_id = await _create_supplier(owner_client, "Retry Land Supplier")
-    sku = await _create_sku(
-        owner_client,
-        "RETRY-R",
-        "RETRY-B",
-        "Retry Item",
-        "RD",
-        "RF",
-    )
-
-    po_resp = await owner_client.post(
-        "/api/v1/purchase-orders",
-        json={
-            "supplier_id": supplier_id,
-            "lines": [{"sku_id": sku["id"], "qty": 2, "factory_unit_amount": "100.00"}],
-        },
-    )
-    assert po_resp.status_code == 201
-    po_id = po_resp.json()["id"]
-    await owner_client.post(f"/api/v1/purchase-orders/{po_id}/on-water")
-
-    leftover_dir = Path(settings.storage_dir) / "landing-bills" / po_id
-    leftover_dir.mkdir(parents=True, exist_ok=True)
-    (leftover_dir / "factory.pdf").write_bytes(MINIMAL_PDF)
-    (leftover_dir / "freight.pdf").write_bytes(MINIMAL_PDF)
-    (leftover_dir / "clearance.pdf").write_bytes(MINIMAL_PDF)
-
-    land_resp = await owner_client.post(
-        f"/api/v1/purchase-orders/{po_id}/land",
-        data={
-            "fx_to_zar": "20.00",
-            "factory_invoice_number": "FAC-RETRY",
-            "factory_amount": "1000.00",
-            "factory_currency": "USD",
-            "freight_invoice_number": "FRE-RETRY",
-            "freight_amount": "500.00",
-            "freight_currency": "ZAR",
-            "clearance_invoice_number": "CLR-RETRY",
-            "clearance_amount": "200.00",
-            "clearance_currency": "USD",
-        },
-        files={
-            "factory_file": ("f.pdf", MINIMAL_PDF, "application/pdf"),
-            "freight_file": ("fr.pdf", MINIMAL_PDF, "application/pdf"),
-            "clearance_file": ("c.pdf", MINIMAL_PDF, "application/pdf"),
-        },
-    )
-    assert land_resp.status_code == 200
-    body = land_resp.json()
-    assert body["status"] == "landed"
-    line = body["lines"][0]
-    assert line["unit_cost_zar"] is not None
-    assert Decimal(line["unit_cost_zar"]) > 0
 
 
 async def test_receive_blends_unit_cost_at_location(

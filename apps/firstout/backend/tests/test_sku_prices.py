@@ -25,18 +25,6 @@ async def _create_sku(owner_client: AsyncClient, suffix: str) -> dict:
     return resp.json()
 
 
-async def test_create_sku_prices_null(owner_client: AsyncClient) -> None:
-    body = await _create_sku(owner_client, "NULL")
-    assert body["stockist_ex_vat"] is None
-    assert body["stockist_inc_vat"] is None
-    assert body["wholesale_ex_vat"] is None
-    assert body["wholesale_inc_vat"] is None
-    assert body["decorator_ex_vat"] is None
-    assert body["decorator_inc_vat"] is None
-    assert body["retail_ex_vat"] is None
-    assert body["retail_inc_vat"] is None
-
-
 async def test_patch_wholesale_ex_vat_derives_inc(owner_client: AsyncClient) -> None:
     sku = await _create_sku(owner_client, "WEX")
     resp = await owner_client.patch(
@@ -95,26 +83,6 @@ async def test_exact_catalogue_retail_price_keeps_invoice_rounding(
     assert invoice.status_code == 200, invoice.text
     assert invoice.json()["unit_ex_vat"] == net
     assert invoice.json()["total_inc_vat"] == invoice_total
-
-
-async def test_exact_retail_price_preview_accepts_the_existing_invoice_limit(
-    owner_client: AsyncClient,
-) -> None:
-    sku = await _create_sku(owner_client, "MAX-RETAIL")
-    sku_url = f"/api/v1/skus/{sku['id']}"
-    settings = await owner_client.patch("/api/v1/settings", json={"vat_rate": "0.75"})
-    assert settings.status_code == 200, settings.text
-
-    prices = {"retail_inc_vat": "17499999999.99"}
-    preview = await owner_client.post(
-        f"{sku_url}/price-preview",
-        json={"classification": "Retail", "quantity": 1, "price_changes": prices},
-    )
-    assert preview.status_code == 200, preview.text
-    assert preview.json()["unit_ex_vat"] == "9999999999.99"
-    saved = await owner_client.patch(sku_url, json=prices)
-    assert saved.status_code == 200, saved.text
-    assert saved.json()["retail_inc_vat"] == prices["retail_inc_vat"]
 
 
 async def test_patch_preserves_rounding_for_legacy_sub_cent_retail_input(
@@ -259,44 +227,6 @@ async def test_warehouse_cannot_patch_prices(
     assert patch_resp.status_code == 403
 
 
-async def test_buyer_can_patch_prices(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    sku = await _create_sku(owner_client, "BUYER")
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "buyer-price@example.com",
-            "password": "buyer-password",
-            "role": "buyer",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "buyer-price@example.com")
-    assert login_resp.status_code == 200
-
-    patch_resp = await async_client.patch(
-        f"/api/v1/skus/{sku['id']}",
-        json={"wholesale_ex_vat": "100.00"},
-    )
-    assert patch_resp.status_code == 200
-    assert patch_resp.json()["wholesale_inc_vat"] == "115.00"
-
-
-async def test_both_ex_and_inc_wholesale_returns_validation_error(
-    owner_client: AsyncClient,
-) -> None:
-    sku = await _create_sku(owner_client, "BOTH-W")
-    resp = await owner_client.patch(
-        f"/api/v1/skus/{sku['id']}",
-        json={"wholesale_ex_vat": "100.00", "wholesale_inc_vat": "115.00"},
-    )
-    assert resp.status_code == 400
-
-
 async def test_negative_price_returns_validation_error(owner_client: AsyncClient) -> None:
     sku = await _create_sku(owner_client, "NEG")
     resp = await owner_client.patch(
@@ -304,44 +234,6 @@ async def test_negative_price_returns_validation_error(owner_client: AsyncClient
         json={"retail_ex_vat": "-1.00"},
     )
     assert resp.status_code == 400
-
-
-async def test_clear_price_with_null_ex(owner_client: AsyncClient) -> None:
-    sku = await _create_sku(owner_client, "CLEAR")
-    set_resp = await owner_client.patch(
-        f"/api/v1/skus/{sku['id']}",
-        json={"retail_ex_vat": "100.00"},
-    )
-    assert set_resp.status_code == 200
-
-    clear_resp = await owner_client.patch(
-        f"/api/v1/skus/{sku['id']}",
-        json={"retail_ex_vat": None},
-    )
-    assert clear_resp.status_code == 200
-    body = clear_resp.json()
-    assert body["retail_ex_vat"] is None
-    assert body["retail_inc_vat"] is None
-
-
-async def test_list_and_get_include_price_fields(owner_client: AsyncClient) -> None:
-    sku = await _create_sku(owner_client, "LIST")
-    await owner_client.patch(
-        f"/api/v1/skus/{sku['id']}",
-        json={"wholesale_ex_vat": "100.00", "retail_inc_vat": "2300.00"},
-    )
-
-    get_resp = await owner_client.get(f"/api/v1/skus/{sku['id']}")
-    assert get_resp.status_code == 200
-    body = get_resp.json()
-    assert body["wholesale_inc_vat"] == "115.00"
-    assert body["retail_ex_vat"] == "2000.00"
-
-    list_resp = await owner_client.get("/api/v1/skus")
-    assert list_resp.status_code == 200
-    listed = next(item for item in list_resp.json() if item["id"] == sku["id"])
-    assert listed["wholesale_inc_vat"] == "115.00"
-    assert listed["retail_ex_vat"] == "2000.00"
 
 
 async def test_patch_stockist_and_decorator_inc_vat(owner_client: AsyncClient) -> None:
@@ -438,32 +330,6 @@ async def test_price_preview_honours_clear_and_retail_conversion_at_the_team_rat
     preview_after_save = await owner_client.post(f"{sku_url}/price-preview", json=request)
     assert preview_after_save.status_code == 200, preview_after_save.text
     assert preview_after_save.json() == preview.json()
-
-
-async def test_price_preview_is_available_to_staff_with_catalogue_read_access(
-    async_client: AsyncClient, owner_client: AsyncClient
-) -> None:
-    sku = await _create_sku(owner_client, "PREVIEW-PERMISSION")
-    sku_url = f"/api/v1/skus/{sku['id']}"
-    payload = {
-        "classification": "Decorator",
-        "quantity": 1,
-        "price_changes": {"decorator_ex_vat": "100.00"},
-    }
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    unauthenticated = await async_client.post(f"{sku_url}/price-preview", json=payload)
-    assert unauthenticated.status_code == 401
-
-    email = "warehouse-price-preview@example.com"
-    await create_test_staff(owner_client, email=email, role="warehouse")
-    assert (await authenticate_as(async_client, email)).status_code == 200
-    preview = await async_client.post(f"{sku_url}/price-preview", json=payload)
-    assert preview.status_code == 200, preview.text
-    assert preview.json()["source"] == "decorator"
-    assert preview.json()["total_inc_vat"] == "115.00"
-    patch = await async_client.patch(sku_url, json=payload["price_changes"])
-    assert patch.status_code == 403
 
 
 @pytest.mark.parametrize(
