@@ -304,7 +304,15 @@ impl Tx<'_> {
         // checks deferred keys before the commit. AND CHAIN keeps the isolation level,
         // and the new transaction starts with its default constraint modes.
         self.conn.batch_execute("SET CONSTRAINTS ALL IMMEDIATE")?;
-        self.conn.batch_execute("COMMIT AND CHAIN")?;
+        if let Err(cause) = self.conn.batch_execute("COMMIT AND CHAIN") {
+            let status = AnsiTransactionManager::transaction_manager_status_mut(self.conn);
+            if matches!(status.transaction_depth(), Ok(None)) {
+                // PostgreSQL already ended the transaction. Retire this connection so
+                // Diesel keeps the commit error instead of reporting a failed rollback.
+                status.set_in_error();
+            }
+            return Err(cause.into());
+        }
         // Restore only the settings for every request. Temporary privileges, such as
         // invitation approval, expire at the commit.
         start(self.conn)?;

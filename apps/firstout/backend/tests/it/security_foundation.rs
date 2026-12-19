@@ -196,6 +196,56 @@ async fn checkpoint_refuses_a_swallowed_database_error() {
 }
 
 #[actix_web::test]
+async fn checkpoint_preserves_the_database_error_when_commit_ends_the_transaction() {
+    use diesel::result::{DatabaseErrorKind, Error as DieselError};
+
+    let app = TestApp::new().await;
+    let state = app.state_with_pool(1);
+    // Both transactions read both rows and update different rows. Only the second
+    // commit can reveal the serialization failure to the application.
+    state
+        .db()
+        .connection(|conn| {
+            Ok(conn.batch_execute("SET default_transaction_isolation = 'serializable'")?)
+        })
+        .unwrap();
+    let mut other = app.admin();
+    let result = state.tx(Some(app.team_id()), |tx| {
+        tx.batch_execute("SELECT name FROM locations").unwrap();
+        other
+            .batch_execute(
+                "BEGIN ISOLATION LEVEL SERIALIZABLE;
+                 SELECT name FROM locations;
+                 UPDATE locations SET name = 'Committed' WHERE name = 'Bedfordview'",
+            )
+            .unwrap();
+        tx.batch_execute("UPDATE locations SET name = 'Lost' WHERE name = 'Kramerville'")
+            .unwrap();
+        other.batch_execute("COMMIT").unwrap();
+        tx.checkpoint()
+    });
+    let Err(Error::Internal(cause)) = result else {
+        panic!("expected a database error, got {result:?}");
+    };
+    assert!(
+        matches!(
+            cause.downcast_ref::<DieselError>(),
+            Some(DieselError::DatabaseError(
+                DatabaseErrorKind::SerializationFailure,
+                _
+            ))
+        ),
+        "{cause:?}"
+    );
+    assert_eq!(
+        app.rows("SELECT name FROM locations ORDER BY name", &[]),
+        [json!({"name":"Committed"}), json!({"name":"Kramerville"})]
+    );
+    // The next borrower gets a working connection without a tenant.
+    assert_eq!(state.tx(None, tenant_setting).unwrap(), None);
+}
+
+#[actix_web::test]
 async fn checkpoint_keeps_only_the_committed_segment_and_restores_request_settings() {
     let app = TestApp::new().await;
     let state = app.state_with_pool(1);
