@@ -239,6 +239,45 @@ impl ClerkApi {
     }
 }
 
+// Importing existing staff (lane i-release). Not part of the port: requests never do this.
+impl ClerkApi {
+    /// The person an earlier import created for this local ID. Never matched by email.
+    pub fn find_external_user(&self, external_id: &str) -> Result<Option<Value>> {
+        let users = self.list("/users", Some(("external_id", external_id)))?;
+        let mut exact = users
+            .into_iter()
+            .filter(|user| user["external_id"] == external_id);
+        let found = exact.next();
+        if exact.next().is_some() {
+            return Err(Error::conflict("Clerk external identity is ambiguous"));
+        }
+        Ok(found)
+    }
+
+    /// `payload` must hold `external_id`. Returns the Clerk user ID.
+    pub fn create_user(&self, payload: &Value) -> Result<String> {
+        let external_id = payload["external_id"].as_str().unwrap_or_default();
+        if let Some(existing) = self.find_external_user(external_id)? {
+            return record_id(&existing);
+        }
+        record_id(&self.required(&Method::POST, "/users", Some(payload))?)
+    }
+
+    pub fn ban_user(&self, user_id: &str) -> Result<()> {
+        let path = format!("/users/{}/ban", segment(user_id));
+        self.required(&Method::POST, &path, None).map(|_| ())
+    }
+
+    pub fn create_membership(&self, org_id: &str, user_id: &str, role: &str) -> Result<()> {
+        if self.membership(org_id, user_id)?.is_none() {
+            let body = json!({"user_id": user_id, "role": role});
+            let path = format!("/organizations/{}/memberships", segment(org_id));
+            self.required(&Method::POST, &path, Some(&body))?;
+        }
+        Ok(())
+    }
+}
+
 fn request_failed() -> Error {
     Error::external("Clerk request failed; retry safely")
 }

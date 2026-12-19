@@ -26,7 +26,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
 }
 
 input! {
-    #[derive(Debug, ToSchema)]
+    #[derive(Debug)]
     pub struct RoleCreate {
         pub name: String, [min_length(1), max_length(255)];
         pub permissions: Vec<String> = vec![];
@@ -34,7 +34,7 @@ input! {
 }
 
 input! {
-    #[derive(Debug, ToSchema)]
+    #[derive(Debug)]
     pub struct RoleUpdate {
         pub name: Option<String> = None, [min_length(1), max_length(255)];
         pub permissions: Option<Vec<String>> = None;

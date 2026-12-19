@@ -3,12 +3,16 @@
 mod support;
 
 // One line per module, sorted.
+mod architecture;
 mod auth;
 mod boot_fixtures;
+mod clerk_api;
 mod clerk_only_auth;
+mod contract;
 mod directory_scope;
 mod foundation;
 mod health;
+mod ledger;
 mod locations;
 mod mcp_actor;
 mod migration_002;

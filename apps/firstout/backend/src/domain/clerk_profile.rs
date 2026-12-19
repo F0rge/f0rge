@@ -32,29 +32,3 @@ pub fn verified_primary_email(user: &Value) -> Result<String> {
         .map(|email| email.to_lowercase())
         .ok_or_else(|| Error::validation("A valid verified email is required"))
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn verified_email_must_be_primary_and_available() {
-        let mut profile = json!({
-            "primary_email_address_id": "email_primary",
-            "email_addresses": [
-                {"id": "email_secondary", "email_address": "verified@example.com", "verification": {"status": "verified"}},
-                {"id": "email_primary", "email_address": "primary@example.com", "verification": {"status": "unverified"}},
-            ],
-        });
-        assert!(verified_primary_email(&profile).is_err());
-        profile["email_addresses"][1]["verification"]["status"] = json!("verified");
-        assert_eq!(
-            verified_primary_email(&profile).unwrap(),
-            "primary@example.com"
-        );
-        profile["banned"] = json!(true);
-        assert!(verified_primary_email(&profile).is_err());
-    }
-}

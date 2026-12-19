@@ -8,7 +8,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZon
 use rust_decimal::Decimal;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
-use utoipa::{PartialSchema, ToSchema, openapi};
+use utoipa::{PartialSchema, ToSchema, openapi, openapi::schema::Type};
 use uuid::Uuid;
 
 use crate::domain::{
@@ -148,6 +148,8 @@ impl Reader {
     }
 }
 
+pub type SchemaRef = openapi::RefOr<openapi::Schema>;
+
 /// A type that can be read from JSON, a query string, a path or a form.
 pub trait FromInput: Sized {
     /// What the rules of a field apply to: the value inside `Option` and `Patch`.
@@ -159,6 +161,12 @@ pub trait FromInput: Sized {
     fn absent() -> Option<Self> {
         None
     }
+
+    /// How a field of this type appears in the OpenAPI document.
+    fn schema_ref() -> SchemaRef;
+
+    /// Adds the named schemas `schema_ref` refers to.
+    fn collect_schemas(_schemas: &mut Vec<(String, SchemaRef)>) {}
 
     fn read(
         value: &Value,
@@ -189,6 +197,18 @@ impl<T: FromInput> FromInput for Option<T> {
     type Inner = T::Inner;
     const MANY: bool = T::MANY;
 
+    fn schema_ref() -> SchemaRef {
+        let null = openapi::ObjectBuilder::new().schema_type(Type::Null);
+        openapi::schema::AnyOfBuilder::new()
+            .item(T::schema_ref())
+            .item(null)
+            .into()
+    }
+
+    fn collect_schemas(schemas: &mut Vec<(String, SchemaRef)>) {
+        T::collect_schemas(schemas);
+    }
+
     fn read(
         value: &Value,
         reader: &mut Reader,
@@ -209,6 +229,14 @@ impl<T: FromInput> FromInput for Patch<T> {
         Some(Self::Unset)
     }
 
+    fn schema_ref() -> SchemaRef {
+        Option::<T>::schema_ref()
+    }
+
+    fn collect_schemas(schemas: &mut Vec<(String, SchemaRef)>) {
+        T::collect_schemas(schemas);
+    }
+
     fn read(
         value: &Value,
         reader: &mut Reader,
@@ -221,6 +249,14 @@ impl<T: FromInput> FromInput for Patch<T> {
 impl<T: FromInput> FromInput for Vec<T> {
     type Inner = Self;
     const MANY: bool = true;
+
+    fn schema_ref() -> SchemaRef {
+        openapi::ArrayBuilder::new().items(T::schema_ref()).into()
+    }
+
+    fn collect_schemas(schemas: &mut Vec<(String, SchemaRef)>) {
+        T::collect_schemas(schemas);
+    }
 
     fn read(
         value: &Value,
@@ -246,10 +282,14 @@ impl<T: FromInput> FromInput for Vec<T> {
 
 /// A type read by one function from one JSON value.
 macro_rules! leaf {
-    ($($(#[$meta:meta])* $name:ty => $parse:expr;)+) => {$(
+    ($($(#[$meta:meta])* $name:ty, $schema:expr => $parse:expr;)+) => {$(
         $(#[$meta])*
         impl FromInput for $name {
             type Inner = Self;
+
+            fn schema_ref() -> SchemaRef {
+                $schema
+            }
 
             fn read(
                 value: &Value,
@@ -264,36 +304,55 @@ macro_rules! leaf {
     )+};
 }
 
+fn simple(kind: Type, format: Option<&str>) -> SchemaRef {
+    openapi::ObjectBuilder::new()
+        .schema_type(kind)
+        .format(format.map(|name| openapi::SchemaFormat::Custom(name.to_owned())))
+        .into()
+}
+
 leaf! {
-    String => |value| text(value).map(str::to_owned);
-    bool => boolean;
-    i32 => |value| integer(value).and_then(|number| i32::try_from(number).map_err(|_| too_large()));
-    i64 => integer;
-    StrictInt => |value| {
+    String, simple(Type::String, None) => |value| text(value).map(str::to_owned);
+    bool, simple(Type::Boolean, None) => boolean;
+    i32, simple(Type::Integer, None) => |value| integer(value).and_then(|number| i32::try_from(number).map_err(|_| too_large()));
+    i64, simple(Type::Integer, None) => integer;
+    StrictInt, simple(Type::Integer, None) => |value| {
         value.as_i64().map(StrictInt).ok_or_else(|| Fault::new("int_type", "Input should be a valid integer"))
     };
-    f64 => float;
-    Decimal => decimal;
-    Quantity => |value| decimal(value).map(Quantity);
-    Uuid => uuid;
-    NaiveDate => date;
-    DateInput => date_time;
-    Email => |value| {
+    f64, simple(Type::Number, None) => float;
+    Decimal, simple(Type::String, Some("decimal")) => decimal;
+    Quantity, simple(Type::Number, None) => |value| decimal(value).map(Quantity);
+    Uuid, simple(Type::String, Some("uuid")) => uuid;
+    NaiveDate, simple(Type::String, Some("date")) => date;
+    DateInput, simple(Type::String, Some("date-time")) => date_time;
+    Email, simple(Type::String, Some("email")) => |value| {
         normalize_email(text(value)?).map(Email).map_err(|reason| {
             Fault::new("value_error", format!("value is not a valid email address: {reason}"))
                 .with(json!({"reason": reason}))
         })
     };
     /// `dict[str, Any]`
-    Map<String, Value> => |value| {
+    Map<String, Value>, simple(Type::Object, None) => |value| {
         value.as_object().cloned().ok_or_else(|| Fault::new("dict_type", "Input should be a valid dictionary"))
     };
     /// `Any`
-    Value => |value| Ok(value.clone());
+    Value, openapi::ObjectBuilder::new().schema_type(openapi::schema::SchemaType::AnyValue).into() => |value| Ok(value.clone());
 }
 
 impl<T: TextEnum> FromInput for T {
     type Inner = Self;
+
+    fn schema_ref() -> SchemaRef {
+        openapi::Ref::from_schema_name(T::NAME).into()
+    }
+
+    fn collect_schemas(schemas: &mut Vec<(String, SchemaRef)>) {
+        let values = T::ALL.iter().map(|item| item.as_str());
+        let schema = openapi::ObjectBuilder::new()
+            .schema_type(Type::String)
+            .enum_values(Some(values));
+        schemas.push((T::NAME.to_owned(), schema.into()));
+    }
 
     fn read(
         value: &Value,
@@ -325,17 +384,6 @@ pub struct StrictInt(pub i64);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Email(pub String);
 
-impl PartialSchema for Email {
-    fn schema() -> openapi::RefOr<openapi::Schema> {
-        openapi::ObjectBuilder::new()
-            .schema_type(openapi::schema::Type::String)
-            .format(Some(openapi::SchemaFormat::Custom("email".into())))
-            .into()
-    }
-}
-
-impl ToSchema for Email {}
-
 /// Python's `datetime` field: the offset is kept when the caller sent one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DateInput {
@@ -352,14 +400,6 @@ impl DateInput {
         }
     }
 }
-
-impl PartialSchema for DateInput {
-    fn schema() -> openapi::RefOr<openapi::Schema> {
-        crate::domain::time::Timestamp::schema()
-    }
-}
-
-impl ToSchema for DateInput {}
 
 fn text(value: &Value) -> Result<&str, Fault> {
     value
@@ -855,11 +895,64 @@ pub fn strip() -> impl Fn(String) -> Result<String, Fault> {
     |value| Ok(value.trim().to_owned())
 }
 
-/// Declares a request model: the struct and its `FromInput`.
+/// A field of an `input!` struct as the OpenAPI document shows it.
+pub struct InputField {
+    name: &'static str,
+    required: bool,
+    schema: SchemaRef,
+}
+
+impl InputField {
+    pub fn new<T: FromInput>(name: &'static str, has_default: bool) -> Self {
+        Self {
+            name: name.strip_prefix("r#").unwrap_or(name),
+            required: !has_default && T::absent().is_none(),
+            schema: T::schema_ref(),
+        }
+    }
+}
+
+/// Marks request models, whose optional fields stay optional in `api::finish_document`.
+pub const REQUEST_MODEL: &str = "x-request-model";
+
+pub fn model_schema(fields: Vec<InputField>) -> SchemaRef {
+    let mark = openapi::extensions::ExtensionsBuilder::new()
+        .add(REQUEST_MODEL, true)
+        .build();
+    let mut model = openapi::ObjectBuilder::new().extensions(Some(mark));
+    for field in fields {
+        if field.required {
+            model = model.required(field.name);
+        }
+        model = model.property(field.name, field.schema);
+    }
+    model.into()
+}
+
+pub fn model_parameters(
+    fields: Vec<InputField>,
+    place: Option<openapi::path::ParameterIn>,
+) -> Vec<openapi::path::Parameter> {
+    let parameter = |field: InputField| {
+        openapi::path::ParameterBuilder::new()
+            .name(field.name)
+            .parameter_in(place.clone().unwrap_or(openapi::path::ParameterIn::Query))
+            .required(if field.required {
+                openapi::Required::True
+            } else {
+                openapi::Required::False
+            })
+            .schema(Some(field.schema))
+            .build()
+    };
+    fields.into_iter().map(parameter).collect()
+}
+
+/// Declares a request model: the struct, its `FromInput` and its OpenAPI schema.
 ///
 /// ```ignore
 /// input! {
-///     #[derive(Debug, ToSchema)]
+///     #[derive(Debug)]
 ///     pub struct LocationUpdate {
 ///         pub name: Option<String> = None, [min_length(1)];
 ///         pub is_archived: Option<bool> = None;
@@ -888,6 +981,39 @@ macro_rules! input {
             $($(#[$field_meta])* $field_vis $field: $type),*
         }
 
+        impl utoipa::PartialSchema for $name {
+            fn schema() -> $crate::api::input::SchemaRef {
+                $crate::api::input::model_schema(Self::input_fields())
+            }
+        }
+
+        impl utoipa::ToSchema for $name {
+            fn name() -> std::borrow::Cow<'static, str> {
+                stringify!($name).into()
+            }
+
+            fn schemas(schemas: &mut Vec<(String, $crate::api::input::SchemaRef)>) {
+                $(<$type as $crate::api::input::FromInput>::collect_schemas(schemas);)*
+            }
+        }
+
+        impl utoipa::IntoParams for $name {
+            fn into_params(
+                place: impl Fn() -> Option<utoipa::openapi::path::ParameterIn>,
+            ) -> Vec<utoipa::openapi::path::Parameter> {
+                $crate::api::input::model_parameters(Self::input_fields(), place())
+            }
+        }
+
+        impl $name {
+            fn input_fields() -> Vec<$crate::api::input::InputField> {
+                vec![$($crate::api::input::InputField::new::<$type>(
+                    stringify!($field),
+                    $crate::input!(@has_default $($default)?),
+                )),*]
+            }
+        }
+
         impl $crate::api::extract::FromPairs for $name {
             const MANY_FIELDS: &'static [(&'static str, bool)] =
                 &[$((stringify!($field), <$type as $crate::api::input::FromInput>::MANY)),*];
@@ -895,6 +1021,15 @@ macro_rules! input {
 
         impl $crate::api::input::FromInput for $name {
             type Inner = Self;
+
+            fn schema_ref() -> $crate::api::input::SchemaRef {
+                utoipa::openapi::Ref::from_schema_name(stringify!($name)).into()
+            }
+
+            fn collect_schemas(schemas: &mut Vec<(String, $crate::api::input::SchemaRef)>) {
+                schemas.push((stringify!($name).to_owned(), <Self as utoipa::PartialSchema>::schema()));
+                <Self as utoipa::ToSchema>::schemas(schemas);
+            }
 
             fn read(
                 value: &serde_json::Value,
@@ -923,6 +1058,8 @@ macro_rules! input {
             }
         }
     };
+    (@has_default) => { false };
+    (@has_default $default:expr) => { true };
     (@options $reader:ident, $fields:ident, $known:expr, strict $($rest:tt)*) => {
         $reader.forbid_extra($fields, &$known);
     };
@@ -950,8 +1087,17 @@ pub trait Validate: DeserializeOwned {
     fn validate(&self, _reader: &mut Reader) {}
 }
 
-impl<T: Validate> FromInput for Plain<T> {
+impl<T: Validate + ToSchema> FromInput for Plain<T> {
     type Inner = Self;
+
+    fn schema_ref() -> SchemaRef {
+        openapi::Ref::from_schema_name(T::name()).into()
+    }
+
+    fn collect_schemas(schemas: &mut Vec<(String, SchemaRef)>) {
+        schemas.push((T::name().into_owned(), T::schema()));
+        T::schemas(schemas);
+    }
 
     fn read(
         value: &Value,
@@ -1149,7 +1295,7 @@ mod tests {
             json!([{"type": "value_error", "loc": ["body"], "msg": "Value error, model bad", "input": {"a": 1}, "ctx": {"error": {}}}])
         );
 
-        #[derive(Debug, serde::Deserialize)]
+        #[derive(Debug, serde::Deserialize, ToSchema)]
         struct Loose {
             a: i64,
         }

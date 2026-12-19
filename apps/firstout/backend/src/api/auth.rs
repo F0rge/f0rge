@@ -34,7 +34,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
 const RETIRED_COOKIE: &str = "firstout_session";
 
 input! {
-    #[derive(Debug, ToSchema)]
+    #[derive(Debug)]
     pub struct LoginRequest {
         pub email: Email;
         pub password: String;
@@ -42,14 +42,14 @@ input! {
 }
 
 input! {
-    #[derive(Debug, ToSchema)]
+    #[derive(Debug)]
     pub struct PasswordResetRequest {
         pub email: Email;
     }
 }
 
 input! {
-    #[derive(Debug, ToSchema)]
+    #[derive(Debug)]
     pub struct PasswordResetConfirmRequest {
         pub token: String, [min_length(1)];
         pub password: String, [min_length(8)];
@@ -58,7 +58,7 @@ input! {
 }
 
 input! {
-    #[derive(Debug, ToSchema)]
+    #[derive(Debug)]
     pub struct StaffTabClaim {
         pub take_over: bool = false;
     }
@@ -84,7 +84,6 @@ pub struct TeamBrief {
 pub struct MeResponse {
     pub id: Uuid,
     pub email: String,
-    #[schema(required)]
     pub display_name: Option<String>,
     pub role: String,
     pub permissions: Vec<String>,

@@ -6,13 +6,15 @@ use actix_web::{
     web,
 };
 use serde_json::json;
-use utoipa::openapi::{InfoBuilder, OpenApi, OpenApiBuilder};
+use utoipa::openapi::{InfoBuilder, OpenApi, OpenApiBuilder, RefOr, Schema};
 use utoipa_actix_web::service_config::ServiceConfig;
 
 pub mod extract;
 pub mod input;
 pub mod reply;
 pub mod session;
+
+use input::REQUEST_MODEL;
 
 // Routes. One line per module, sorted.
 pub mod auth;
@@ -42,6 +44,49 @@ pub fn openapi_base() -> OpenApi {
                 .build(),
         )
         .build()
+}
+
+/// Two things FastAPI writes that the annotations cannot say. Every field of a response
+/// model is required, because the server always sends it; request models keep their optional
+/// fields. And an operation ID is the function name, the path and the method.
+pub fn finish_document(mut document: OpenApi) -> OpenApi {
+    for (path, item) in &mut document.paths.paths {
+        let operations = [
+            ("get", &mut item.get),
+            ("put", &mut item.put),
+            ("post", &mut item.post),
+            ("delete", &mut item.delete),
+            ("patch", &mut item.patch),
+        ];
+        for (method, operation) in operations {
+            if let Some(id) = operation
+                .as_mut()
+                .and_then(|operation| operation.operation_id.as_mut())
+            {
+                let route = path.replace(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_', "_");
+                *id = format!("{id}{route}_{method}");
+            }
+        }
+    }
+    let schemas = document
+        .components
+        .iter_mut()
+        .flat_map(|components| components.schemas.values_mut());
+    for schema in schemas {
+        let RefOr::T(Schema::Object(model)) = schema else {
+            continue;
+        };
+        let is_request = model
+            .extensions
+            .as_ref()
+            .is_some_and(|marks| marks.contains_key(REQUEST_MODEL));
+        if is_request {
+            model.extensions = None;
+        } else {
+            model.required = model.properties.keys().cloned().collect();
+        }
+    }
+    document
 }
 
 /// FastAPI's answers for a path without a route, a wrong method and a trailing slash.

@@ -36,6 +36,7 @@ pub fn create(
         .openapi(api::openapi_base())
         .configure(api::configure)
         .split_for_parts();
+    let document = api::finish_document(document);
     app.app_data(web::Data::new(state))
         .app_data(config)
         .app_data(web::Data::new(document.clone()))
@@ -47,12 +48,11 @@ pub fn create(
 
 /// The OpenAPI document, without starting anything.
 pub fn openapi() -> OpenApi {
-    App::new()
+    let app = App::new()
         .into_utoipa_app()
         .openapi(api::openapi_base())
-        .configure(api::configure)
-        .split_for_parts()
-        .1
+        .configure(api::configure);
+    api::finish_document(app.split_for_parts().1)
 }
 
 /// Starlette's `CORSMiddleware` with credentials, every method and every header allowed.

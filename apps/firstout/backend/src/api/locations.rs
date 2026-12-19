@@ -29,7 +29,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
 }
 
 input! {
-    #[derive(Debug, ToSchema)]
+    #[derive(Debug)]
     pub struct LocationCreate {
         pub name: String, [min_length(1)];
         pub r#type: LocationType;
@@ -37,7 +37,7 @@ input! {
 }
 
 input! {
-    #[derive(Debug, ToSchema)]
+    #[derive(Debug)]
     pub struct LocationUpdate {
         pub name: Option<String> = None, [min_length(1)];
         pub is_archived: Option<bool> = None;
@@ -50,7 +50,6 @@ pub struct LocationResponse {
     pub name: String,
     pub r#type: LocationType,
     pub is_archived: bool,
-    #[schema(required)]
     pub archived_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

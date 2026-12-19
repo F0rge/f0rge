@@ -27,7 +27,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
 }
 
 input! {
-    #[derive(Debug, ToSchema)]
+    #[derive(Debug)]
     pub struct UserCreate {
         pub email: Email;
         pub password: String, [min_length(8)];
@@ -38,23 +38,20 @@ input! {
 }
 
 input! {
-    #[derive(Debug, ToSchema)]
+    #[derive(Debug)]
     pub struct UserUpdate {
-        #[schema(value_type = Option<String>)]
         pub display_name: Patch<String>;
         pub role: Option<String> = None, [min_length(1), max_length(32)];
         pub is_disabled: Option<bool> = None;
-        #[schema(value_type = Option<Uuid>)]
         pub default_location_id: Patch<Uuid>;
     }
     strict
 }
 
 input! {
-    #[derive(Debug, ToSchema)]
+    #[derive(Debug)]
     pub struct ProfileUpdate {
         pub display_name: Option<String> = None;
-        #[schema(value_type = Option<Uuid>)]
         pub default_location_id: Patch<Uuid>;
     }
     strict
@@ -64,14 +61,12 @@ input! {
 pub struct UserResponse {
     pub id: Uuid,
     pub email: String,
-    #[schema(required)]
     pub display_name: Option<String>,
     pub role: String,
     pub is_disabled: bool,
     pub team_id: Uuid,
     pub team: TeamBrief,
     pub default_location_id: Option<Uuid>,
-    #[schema(required = false)]
     pub can_edit_display_name: bool,
 }
 
