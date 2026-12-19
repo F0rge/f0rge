@@ -3,13 +3,21 @@
 // One line per module, sorted.
 pub mod accounts;
 pub mod auth;
+pub mod books_events;
+pub mod books_periods;
+pub mod category_accounts;
+pub mod journal_import;
+pub mod journals;
+pub mod ledger;
 pub mod locations;
 pub mod numbering;
+pub mod operator_commands;
 pub mod party_archive;
 pub mod permissions;
 pub mod portal_identity;
 pub mod ports;
 pub mod record_tokens;
+pub mod release;
 pub mod roles;
 pub mod skus;
 pub mod staff_access;
