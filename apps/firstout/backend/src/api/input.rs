@@ -328,7 +328,7 @@ fn simple(kind: Type, format: Option<&str>) -> SchemaRef {
 }
 
 /// The decoder reads both JSON numbers and current decimal text, including scientific notation.
-pub(super) fn decimal_schema() -> SchemaRef {
+fn decimal_schema() -> SchemaRef {
     openapi::schema::AnyOfBuilder::new()
         .item(simple(Type::Number, None))
         .item(simple(Type::String, Some("decimal")))

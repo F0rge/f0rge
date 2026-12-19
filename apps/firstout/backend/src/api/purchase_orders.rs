@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{
     extract::{Form, FormFields, Json, PageQuery, Path, Query, Uploads},
-    input::{Patch, decimal_schema, ge, gt, max_length, min_length},
+    input::{FromInput, Patch, ge, gt, max_length, min_length},
     reply::{Reply, created, ok},
     session::Staff,
     skus::TidyText,
@@ -257,22 +257,22 @@ impl LandingForm {
 #[allow(dead_code)] // Read by the OpenAPI document.
 #[schema(as = Body_land_purchase_order_api_v1_purchase_orders__po_id__land_post)]
 struct LandingUploadBody {
-    #[schema(schema_with = decimal_schema)]
+    #[schema(schema_with = Decimal::schema_ref)]
     fx_to_zar: Decimal,
     factory_invoice_number: String,
-    #[schema(schema_with = decimal_schema)]
+    #[schema(schema_with = Decimal::schema_ref)]
     factory_amount: Decimal,
     factory_currency: Option<String>,
     #[schema(value_type = String, format = Binary)]
     factory_file: Vec<u8>,
     freight_invoice_number: String,
-    #[schema(schema_with = decimal_schema)]
+    #[schema(schema_with = Decimal::schema_ref)]
     freight_amount: Decimal,
     freight_currency: String,
     #[schema(value_type = String, format = Binary)]
     freight_file: Vec<u8>,
     clearance_invoice_number: String,
-    #[schema(schema_with = decimal_schema)]
+    #[schema(schema_with = Decimal::schema_ref)]
     clearance_amount: Decimal,
     clearance_currency: String,
     #[schema(value_type = String, format = Binary)]
