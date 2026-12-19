@@ -9,6 +9,7 @@ use uuid::Uuid;
 use super::schema::{locations, unit_cost_audit, users};
 use crate::domain::{
     cost_audit::{CostChange, UnitCostAuditResponse, UnitCostAuditSource},
+    sku_overview::{SkuActivityEntry, source_label},
     time::{Timestamp, UtcTimestamp},
 };
 
@@ -95,6 +96,40 @@ pub fn list_for_sku(
                 created_at: row.created_at.to_string(),
             },
         )
+        .collect())
+}
+
+/// The newest entries of a SKU for its overview, with costs.
+pub fn latest_for_sku(
+    conn: &mut PgConnection,
+    team_id: Uuid,
+    sku_id: Uuid,
+    limit: i64,
+) -> QueryResult<Vec<SkuActivityEntry>> {
+    let rows: Vec<(AuditRow, Option<String>)> = unit_cost_audit::table
+        .left_join(locations::table.on(unit_cost_audit::location_id.eq(locations::id.nullable())))
+        .filter(unit_cost_audit::team_id.eq(team_id))
+        .filter(unit_cost_audit::sku_id.eq(sku_id))
+        .order((
+            unit_cost_audit::created_at.desc(),
+            unit_cost_audit::id.desc(),
+        ))
+        .limit(limit)
+        .select((AuditRow::as_select(), locations::name.nullable()))
+        .load(conn)?;
+    Ok(rows
+        .into_iter()
+        .map(|(row, location_name)| SkuActivityEntry {
+            id: row.id,
+            source: row.source,
+            source_label: source_label(row.source),
+            location_id: row.location_id,
+            location_name,
+            created_at: row.created_at,
+            note: row.note,
+            old_cost_zar: row.old_cost_zar,
+            new_cost_zar: Some(row.new_cost_zar),
+        })
         .collect())
 }
 

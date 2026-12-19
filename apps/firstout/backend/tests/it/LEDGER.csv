@@ -628,7 +628,7 @@ tests/test_records_api.py,test_party_addresses_and_contacts,tests/it/records_api
 tests/test_records_api.py,test_sales_history_includes_archive_credit_notes,tests/it/records_api.rs,ported,
 tests/test_records_api.py,test_purchase_history_and_supplier_prices_hide_cost,tests/it/records_api.rs,ported,
 tests/test_records_api.py,test_stock_by_bin,tests/it/records_api.rs,ported,
-tests/test_records_api.py,test_whole_component_qty_refuses_fractional_need,src/domain/skus.rs,unit_pending,app.services.sku_bom.whole_component_qty; lane i-skus
+tests/test_records_api.py,test_whole_component_qty_refuses_fractional_need,src/domain/sku_bom.rs::test_whole_component_qty_refuses_fractional_need,unit,
 tests/test_refusals.py,test_refused_inputs_name_their_reason,tests/it/refusals.rs,ported,
 tests/test_refusals.py,test_accepted_edits_are_returned,tests/it/refusals.rs,ported,
 tests/test_refusals.py,test_sent_and_cancelled_quotes_cannot_go_back,tests/it/refusals.rs,ported,
