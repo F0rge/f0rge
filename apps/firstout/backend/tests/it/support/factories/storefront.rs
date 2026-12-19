@@ -1,26 +1,12 @@
-//! Paid orders handed over by the shop, Python's helpers in `test_ops_commerce_orders.py`.
-
-use serde_json::{Value, json};
+//! The shop's side of the storefront API, Python's helpers in `test_ops_commerce_orders.py`.
 
 use super::skus::sku;
-use crate::support::{Client, TestApp};
+use crate::support::Client;
+use crate::support::TestApp;
+use serde_json::Value;
+use serde_json::json;
 
 const TOKEN: &str = "storefront-test-token";
-
-/// Python's `ops_headers`: the app with the commerce settings on, called by the shop.
-pub async fn commerce(app: &TestApp) -> Client {
-    let company = app.team_id().to_string();
-    let client = app
-        .reconfigured(|config| {
-            config.ops_commerce_company_id.clone_from(&company);
-            config.ops_commerce_token = TOKEN.into();
-            config.ops_commerce_allowed_host = "test".into();
-        })
-        .await;
-    client
-        .with_bearer(TOKEN)
-        .with_header("X-Ops-Company-ID", &company)
-}
 
 /// One chair at 1 150.00, paid and for delivery, with two in stock at Kramerville. Python's
 /// `_paid_order_payload(fixture_tag=tag)`; returns the order and the SKU's ID. The company is
@@ -107,4 +93,25 @@ pub async fn paid_order(app: &TestApp, owner: &Client, tag: &str) -> (Value, Str
         },
     });
     (order, sku_id)
+}
+
+pub const PRODUCTS: &str = "/api/v1/ops-commerce/v1/products";
+
+/// Python's `ops_headers`: the commerce service of the home business, with its token.
+pub async fn shop(app: &TestApp, auto_publish: bool) -> Client {
+    let company = app.team_id().to_string();
+    let shop = app.reconfigured(|config| {
+        config.ops_commerce_company_id = company.clone();
+        config.ops_commerce_token = TOKEN.into();
+        config.ops_commerce_allowed_host = "test".into();
+        config.ops_commerce_auto_publish_enabled = auto_publish;
+    });
+    shop.await
+        .with_bearer(TOKEN)
+        .with_header("X-Ops-Company-ID", &company)
+}
+
+/// The shop's product feed with these query parameters.
+pub async fn feed(shop: &Client, query: &str) -> Value {
+    shop.get(&format!("{PRODUCTS}{query}")).await.expect(200)
 }
