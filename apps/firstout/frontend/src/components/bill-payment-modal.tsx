@@ -1,5 +1,6 @@
 "use client";
 
+import { useAction } from "@/hooks/use-action";
 import { formatCurrencyAmount, normalizeMoneyInput } from "@/lib/money";
 import { InlineNotification, Modal, Stack, TextInput } from "@carbon/react";
 import { useState } from "react";
@@ -27,8 +28,8 @@ export function BillPaymentModal({
   const [paidOn, setPaidOn] = useState(localIsoDate());
   const [method, setMethod] = useState<PaymentMethod>("eft");
   const [reference, setReference] = useState("");
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saving, run] = useAction(setError);
 
   async function submit() {
     if (disabled) return;
@@ -46,9 +47,7 @@ export function BillPaymentModal({
       setError("Enter the rate your bank used.");
       return;
     }
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       onRecorded(
         await createPayment({
           direction: "out",
@@ -61,10 +60,7 @@ export function BillPaymentModal({
           reference: reference.trim() || undefined,
         }),
       );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to record payment.");
-      setSaving(false);
-    }
+    }, "Failed to record payment.");
   }
 
   return (

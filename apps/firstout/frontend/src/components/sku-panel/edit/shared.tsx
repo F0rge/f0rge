@@ -2,7 +2,8 @@
 
 import { Button, InlineNotification, Layer } from "@carbon/react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useAction } from "@/hooks/use-action";
 import type { Sku } from "@/lib/api";
 import { cardSaveFailure, formChanged, type CardErrors } from "@/lib/catalogue-editor";
 import { catalogueListKeys, type SkuOverview } from "@/lib/catalogue-lists";
@@ -35,8 +36,7 @@ export function useCardDraft<T>(skuId: string, initial: () => T) {
   const [draft, setDraft] = useState(start);
   const [fieldErrors, setFieldErrors] = useState<CardErrors>({});
   const [failure, setFailure] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const busy = useRef(false);
+  const [saving, run] = useAction(setFailure, { once: true });
   const dirty = formChanged(start, draft);
   const setDirty = editing?.setDirty;
   useEffect(() => setDirty?.(dirty), [dirty, setDirty]);
@@ -50,7 +50,7 @@ export function useCardDraft<T>(skuId: string, initial: () => T) {
 
   /** `localErrors` stop the save before any request; `task` returns the updated SKU when it has one. */
   async function save(localErrors: CardErrors, task: () => Promise<Sku | void | null>) {
-    if (busy.current) return;
+    if (saving) return;
     setFieldErrors(localErrors);
     if (Object.keys(localErrors).length) {
       setFailure("Check the highlighted fields.");
@@ -60,22 +60,16 @@ export function useCardDraft<T>(skuId: string, initial: () => T) {
       editing?.finish();
       return;
     }
-    busy.current = true;
-    setSaving(true);
-    setFailure(null);
-    try {
+    await run(async () => {
       const updated = await task();
       await refreshSku(client, skuId, updated ?? undefined);
       editing?.setDirty(false);
       editing?.finish();
-    } catch (error) {
+    }, (error) => {
       const result = cardSaveFailure(error);
       setFieldErrors(result.fields);
-      setFailure(result.message);
-    } finally {
-      busy.current = false;
-      setSaving(false);
-    }
+      return result.message;
+    });
   }
 
   return { draft, setDraft, update, dirty, errors: fieldErrors, failure, setFailure, saving, save };

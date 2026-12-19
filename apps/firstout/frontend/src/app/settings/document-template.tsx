@@ -21,6 +21,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
+import { apiMessage, useAction } from "@/hooks/use-action";
 import {
   ApiError,
   getDocumentTemplate,
@@ -125,8 +126,8 @@ export function DocumentTemplateSettings({ canMutate }: { canMutate: boolean }) 
   const [sampleId, setSampleId] = useState("");
   const [hex, setHex] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [saving, run] = useAction((text) => setMessage(text === null ? null : { kind: "error", text }));
   const preview = usePreview(draft, kind, sampleId, canMutate);
 
   useEffect(() => {
@@ -178,18 +179,12 @@ export function DocumentTemplateSettings({ canMutate }: { canMutate: boolean }) 
 
   async function save() {
     if (!draft || problem) return;
-    setSaving(true);
-    setMessage(null);
-    try {
+    await run(async () => {
       const response = await saveDocumentTemplate(draft);
       setSaved(response.template);
       replace(response.template);
       setMessage({ kind: "success", text: "Template saved. Documents print with it from now on." });
-    } catch (err: unknown) {
-      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Failed to save the template" });
-    } finally {
-      setSaving(false);
-    }
+    }, apiMessage("Failed to save the template"));
   }
 
   const controls = (

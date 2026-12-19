@@ -18,6 +18,7 @@ import {
 import { GuardedDraftModal } from "@/components/guarded-draft-modal";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { useAction } from "@/hooks/use-action";
 import {
   createBankRule,
   deleteBankRule,
@@ -52,8 +53,8 @@ export function BankRulesModal({
   const [rules, setRules] = useState<BankRule[]>([]);
   const [pattern, setPattern] = useState("");
   const [targetAccountId, setTargetAccountId] = useState("");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [busy, run] = useAction(setError);
 
   const targetAccounts = useMemo(
     () => bankCodingAccounts(accounts, bankAccountId),
@@ -80,6 +81,7 @@ export function BankRulesModal({
 
   useEffect(() => {
     if (open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reloads the rules each time the modal opens
       void loadRules();
     }
   }, [open, loadRules]);
@@ -89,9 +91,7 @@ export function BankRulesModal({
     if (!trimmed || !targetAccountId || !bankAccountId) {
       return;
     }
-    setBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       await createBankRule({
         bank_account_id: bankAccountId,
         pattern: trimmed,
@@ -101,25 +101,15 @@ export function BankRulesModal({
       setTargetAccountId("");
       await loadRules();
       onChanged();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create rule.");
-    } finally {
-      setBusy(false);
-    }
+    }, "Failed to create rule.");
   }
 
   async function handleDelete(ruleId: string) {
-    setBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       await deleteBankRule(ruleId);
       await loadRules();
       onChanged();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete rule.");
-    } finally {
-      setBusy(false);
-    }
+    }, "Failed to delete rule.");
   }
 
   return (

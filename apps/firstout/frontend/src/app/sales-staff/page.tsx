@@ -1,5 +1,6 @@
 "use client";
 
+import { useAction } from "@/hooks/use-action";
 import { formatDate } from "@/lib/dates";
 import { ArrowRight, UserFollow } from "@carbon/icons-react";
 import {
@@ -32,8 +33,8 @@ function ColleagueModal({
   const [rate, setRate] = useState(person ? String(Number(person.commission_rate)) : "0");
   const [active, setActive] = useState(person?.is_active ?? true);
   const [tried, setTried] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, run] = useAction(setError);
   const rateNumber = Number(rate);
   const nameError = !name.trim() ? "Enter the colleague's name." : "";
   const rateError = rate.trim() === "" || !(rateNumber >= 0 && rateNumber <= 100) ? "Enter a rate from 0 to 100." : "";
@@ -41,18 +42,13 @@ function ColleagueModal({
   async function save() {
     setTried(true);
     if (nameError || rateError || saving) return;
-    setSaving(true);
-    setError("");
     const payload = {
       name: name.trim(), short_name: shortName.trim() || null,
       commission_rate: rateNumber.toFixed(2), is_active: active,
     };
-    try {
+    await run(async () => {
       onSaved(person ? await updateSalesStaff(person.id, payload) : await createSalesStaff(payload), !person);
-    } catch (err) {
-      setError(message(err, "Could not save the colleague."));
-      setSaving(false);
-    }
+    }, (err) => message(err, "Could not save the colleague."));
   }
 
   return (

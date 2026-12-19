@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDate } from "@/lib/dates";
+import { useAction } from "@/hooks/use-action";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { ErrorNotice } from "@/components/error-notice";
 import { GuardedDraftModal } from "@/components/guarded-draft-modal";
@@ -296,7 +297,7 @@ export default function BankReconciliationPage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [files, setFiles] = useState<File[]>([]);
-  const [changingExclusionId, setChangingExclusionId] = useState<string | null>(null);
+  const [, runExclusion, changingExclusionId] = useAction(setError);
   const [matchLine, setMatchLine] = useState<BankImportLine | null>(null);
   const [matchCandidates, setMatchCandidates] = useState<BankMatchCandidates | null>(null);
   const [candidateError, setCandidateError] = useState<string | null>(null);
@@ -310,8 +311,8 @@ export default function BankReconciliationPage() {
   const [journalLine, setJournalLine] = useState<BankImportLine | null>(null);
   const [journalAccountId, setJournalAccountId] = useState("");
   const [journalMemo, setJournalMemo] = useState("");
-  const [postingJournal, setPostingJournal] = useState(false);
-  const [matching, setMatching] = useState(false);
+  const [postingJournal, runJournal] = useAction(setError);
+  const [matching, runMatch] = useAction(setError);
   const [matchingDocumentIds, setMatchingDocumentIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -320,17 +321,17 @@ export default function BankReconciliationPage() {
   const [rulesOpen, setRulesOpen] = useState(false);
   const [applyImportId, setApplyImportId] = useState<string | null>(null);
   const [applyLine, setApplyLine] = useState<BankImportLine | null>(null);
-  const [applying, setApplying] = useState(false);
+  const [applying, runApply] = useAction(setError);
   const [recodeImportId, setRecodeImportId] = useState<string | null>(null);
   const [recodeLineRow, setRecodeLineRow] = useState<BankImportLine | null>(null);
   const [recodeAccountId, setRecodeAccountId] = useState("");
-  const [recoding, setRecoding] = useState(false);
+  const [recoding, runRecode] = useAction(setError);
   const [splitLineRow, setSplitLineRow] = useState<BankImportLine | null>(null);
   const [splitAmounts, setSplitAmounts] = useState<Record<string, string>>({});
-  const [splitting, setSplitting] = useState(false);
+  const [splitting, runSplit] = useAction(setError);
   const [autoPreview, setAutoPreview] = useState<AutoMatchPreviewItem[] | null>(null);
   const [autoSkipped, setAutoSkipped] = useState<string[]>([]);
-  const [autoMatching, setAutoMatching] = useState(false);
+  const [autoMatching, runAutoMatch] = useAction(setError);
   const importIdByLineRef = useRef<Record<string, string>>({});
   const selectedImportIdRef = useRef<string | null>(null);
 
@@ -602,22 +603,16 @@ export default function BankReconciliationPage() {
   async function handleToggleExclusion(launcher: HTMLElement, line: BankImportLine) {
     if (changingExclusionId) return;
     const exclude = !line.excluded_at;
-    setChangingExclusionId(line.id);
-    setError(null);
     setSuccess(null);
-    try {
+    await runExclusion(async () => {
       await setBankLineExclusion(line.import_id, line.id, exclude);
       setSuccess(exclude ? "Line excluded. Not a transaction of this account." : "Line restored.");
       await refreshAfterMutation(selectedImport?.id ?? null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not update line.");
-    } finally {
-      setChangingExclusionId(null);
-      requestAnimationFrame(() => {
-        const target = launcher.isConnected ? launcher : document.getElementById("import-select");
-        target?.focus();
-      });
-    }
+    }, "Could not update line.", line.id);
+    requestAnimationFrame(() => {
+      const target = launcher.isConnected ? launcher : document.getElementById("import-select");
+      target?.focus();
+    });
   }
 
   function confirmUnmatch(launcher: HTMLElement, line: BankImportLine) {
@@ -710,45 +705,31 @@ export default function BankReconciliationPage() {
       setError("Enter an amount on at least two documents.");
       return;
     }
-    setSplitting(true);
-    setError(null);
-    try {
+    await runSplit(async () => {
       await splitBankLine(importId, splitLineRow.id, allocations);
       setSplitLineRow(null);
       setSuccess("Bank line split across the documents.");
       await refreshAfterMutation(importId);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Split failed.");
-    } finally {
-      setSplitting(false);
-    }
+    }, "Split failed.");
   }
 
   async function handlePreviewAutoMatch() {
-    setAutoMatching(true);
-    setError(null);
     setSuccess(null);
     setAutoSkipped([]);
-    try {
+    await runAutoMatch(async () => {
       const preview = await previewAutoMatch(accountId || undefined);
       setAutoPreview(preview.matches);
       if (preview.matches.length === 0) {
         setSuccess("No exact reference matches to apply.");
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not preview auto-match.");
-    } finally {
-      setAutoMatching(false);
-    }
+    }, "Could not preview auto-match.");
   }
 
   async function handleConfirmAutoMatch() {
     if (!autoPreview || autoPreview.length === 0) {
       return;
     }
-    setAutoMatching(true);
-    setError(null);
-    try {
+    await runAutoMatch(async () => {
       const result = await confirmAutoMatch(autoPreview);
       setAutoPreview(null);
       setAutoSkipped(result.skipped);
@@ -758,20 +739,14 @@ export default function BankReconciliationPage() {
           : null,
       );
       await refreshAfterMutation(selectedImport?.id ?? result.applied[0]?.import_id ?? null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Auto-match failed.");
-    } finally {
-      setAutoMatching(false);
-    }
+    }, "Auto-match failed.");
   }
 
   async function handleMatch() {
     if (!matchLine || !canMatch) {
       return;
     }
-    setMatching(true);
-    setError(null);
-    try {
+    await runMatch(async () => {
       if (matchDocument) {
         const target = matchDocument.kind === "invoice"
           ? { invoice_id: matchDocument.document_id }
@@ -792,11 +767,7 @@ export default function BankReconciliationPage() {
       }
       setMatchLine(null);
       await refreshAfterMutation(matchLine.import_id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Match failed.");
-    } finally {
-      setMatching(false);
-    }
+    }, "Match failed.");
   }
 
   function openMatchModal(line: BankImportLine) {
@@ -822,9 +793,7 @@ export default function BankReconciliationPage() {
 
   async function handleCreateJournal() {
     if (!journalLine || !journalAccountId) return;
-    setPostingJournal(true);
-    setError(null);
-    try {
+    await runJournal(async () => {
       await createBankLineJournal(journalLine.import_id, journalLine.id, {
         account_id: journalAccountId,
         memo: journalMemo,
@@ -832,11 +801,7 @@ export default function BankReconciliationPage() {
       setSuccess("Journal posted and the line matched.");
       setJournalLine(null);
       await refreshAfterMutation(journalLine.import_id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not post the journal.");
-    } finally {
-      setPostingJournal(false);
-    }
+    }, "Could not post the journal.");
   }
 
   async function openApplyModal(line: BankImportLine) {
@@ -854,13 +819,12 @@ export default function BankReconciliationPage() {
   }
 
   async function handleApplyRule() {
-    if (!applyImportId || !applyLine?.suggested_rule_id) {
+    const ruleId = applyLine?.suggested_rule_id;
+    if (!applyImportId || !ruleId) {
       return;
     }
-    setApplying(true);
-    setError(null);
-    try {
-      await applyRule(applyImportId, applyLine.id, applyLine.suggested_rule_id);
+    await runApply(async () => {
+      await applyRule(applyImportId, applyLine.id, ruleId);
       setSuccess(
         `Applied ${applyLine.suggested_rule_pattern ?? "rule"} and posted a journal.`,
       );
@@ -868,11 +832,7 @@ export default function BankReconciliationPage() {
       setApplyImportId(null);
       setApplyLine(null);
       await refreshAfterMutation(importId);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Apply rule failed.");
-    } finally {
-      setApplying(false);
-    }
+    }, "Apply rule failed.");
   }
 
   async function openRecodeModal(line: BankImportLine) {
@@ -891,9 +851,7 @@ export default function BankReconciliationPage() {
     if (!recodeImportId || !recodeLineRow || !recodeAccountId) {
       return;
     }
-    setRecoding(true);
-    setError(null);
-    try {
+    await runRecode(async () => {
       await recodeLine(recodeImportId, recodeLineRow.id, recodeAccountId);
       setSuccess("Line recoded.");
       const importId = recodeImportId;
@@ -901,11 +859,7 @@ export default function BankReconciliationPage() {
       setRecodeLineRow(null);
       setRecodeAccountId("");
       await refreshAfterMutation(importId);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Recode failed.");
-    } finally {
-      setRecoding(false);
-    }
+    }, "Recode failed.");
   }
 
   const matchDocument = matchCandidates?.documents?.find((document) => document.document_id === matchDocumentId) ?? null;

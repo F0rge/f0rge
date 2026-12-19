@@ -11,6 +11,7 @@ import { useState } from "react";
 import { AdminPageHeader } from "@/components/administration";
 import { useCategories } from "@/components/catalogue-lists/hooks";
 import { PageLoading } from "@/components/page-loading";
+import { useAction } from "@/hooks/use-action";
 import { ApiError, can } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { FALLBACK_SALES_CODE, flattenCategoryTree, shopSectionChangeText } from "@/lib/catalogue-list-view";
@@ -33,24 +34,19 @@ function CategoryModal({
   const [name, setName] = useState(renaming?.name ?? "");
   const [section, setSection] = useState("");
   const [tried, setTried] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, run] = useAction(setError);
   const nameError = !name.trim() ? "Enter a name." : "";
   const what = renaming ? (renaming.parent_id ? "sub-category" : "category") : parent ? "sub-category" : "category";
 
   async function save() {
     setTried(true);
     if (nameError || saving) return;
-    setSaving(true);
-    setError("");
-    try {
+    await run(async () => {
       onSaved(renaming
         ? await updateCategory(renaming.id, { name: name.trim() })
         : await createCategory({ name: name.trim(), parent_id: parent?.id ?? null, shop_category: !parent && section ? section : null }));
-    } catch (err) {
-      setError(message(err, `Could not save the ${what}.`));
-      setSaving(false);
-    }
+    }, (err) => message(err, `Could not save the ${what}.`));
   }
 
   return (

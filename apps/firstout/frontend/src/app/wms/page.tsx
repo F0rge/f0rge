@@ -1,5 +1,6 @@
 "use client";
 
+import { apiMessage, useAction } from "@/hooks/use-action";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { currentForWrite, getCurrentQueryData, isAccessDenied } from "@/lib/query-client";
 import { LoadingField, LoadingRegion } from "@/components/page-loading";
@@ -215,6 +216,8 @@ function WmsMobileConsole() {
   const loading = required.some((query) => query.isLoading);
   const failure = required.find((query) => query.error)?.error ?? null;
   const { error, setError } = usePageError(failure, "Failed to load warehouse data.");
+  // A tab clears only its own message; null would hide a load failure too.
+  const clearOrShow = (message: string | null) => setError(message ?? "");
   const locations = useMemo(() => locationsQuery.data?.filter(isActiveLocation) ?? [], [locationsQuery.data]);
   const landedOrders = orders.data?.items.filter((entry) => !entry.is_archive) ?? [];
 
@@ -281,7 +284,7 @@ function WmsMobileConsole() {
                 locationId={locationId}
                 landedOrders={landedOrders}
                 locations={locations}
-                onError={setError}
+                onError={clearOrShow}
                 onSuccess={setSuccess}
                 onReceived={async () => { await orders.refetch(); }}
               />
@@ -291,7 +294,7 @@ function WmsMobileConsole() {
                 canMutate={canRecv}
                 floorLocationId={locationId}
                 stocktake={count.data ?? null}
-                onError={setError}
+                onError={clearOrShow}
                 onSuccess={setSuccess}
                 onStocktakeChange={(value) => client.setQueryData(stocktakeKey, value)}
                 onReload={async () => { await count.refetch(); }}
@@ -301,7 +304,7 @@ function WmsMobileConsole() {
                 canMutate={canXfer}
                 floorLocationId={locationId}
                 locations={locations}
-                onError={setError}
+                onError={clearOrShow}
                 onSuccess={setSuccess}
                 onTransferred={() => client.invalidateQueries({ queryKey: queryKeys.inventory })}
               />
@@ -343,7 +346,7 @@ type ReceiveTabProps = {
   locationId: string;
   locations: Location[];
   landedOrders: PurchaseOrderListItem[];
-  onError: (message: string) => void;
+  onError: (message: string | null) => void;
   onSuccess: (message: string) => void;
   onReceived: () => Promise<void>;
 };
@@ -360,7 +363,7 @@ function ReceiveTab({
   const [poId, setPoId] = useState("");
   const [binId, setBinId] = useState("");
   const [barcode, setBarcode] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [submitting, run] = useAction(onError);
   const order = useQuery({
     queryKey: ["purchase-orders", "detail", poId],
     queryFn: () => getPurchaseOrder(poId),
@@ -370,6 +373,7 @@ function ReceiveTab({
   const { activeBins, defaultBinId, current: binsCurrent } = useLocationBins(locationId);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a new location starts on its default bin
     setBinId(defaultBinId);
   }, [locationId, defaultBinId]);
 
@@ -396,9 +400,7 @@ function ReceiveTab({
     if (!formValid) {
       return;
     }
-    setSubmitting(true);
-    onError("");
-    try {
+    await run(async () => {
       await receivePurchaseOrder({
         purchase_order_id: poId,
         location_id: locationId,
@@ -413,15 +415,7 @@ function ReceiveTab({
       setBinId("");
       setBarcode("");
       await onReceived();
-    } catch (err) {
-      if (err instanceof ApiError && (err.status === 403 || err.status === 409)) {
-        onError(err.message);
-      } else {
-        onError(err instanceof Error ? err.message : "Failed to receive purchase order.");
-      }
-    } finally {
-      setSubmitting(false);
-    }
+    }, "Failed to receive purchase order.");
   }
 
   const standingLocation = locations.find((entry) => entry.id === locationId);
@@ -525,7 +519,7 @@ type CountTabProps = {
   canMutate: boolean;
   floorLocationId: string;
   stocktake: Stocktake | null;
-  onError: (message: string) => void;
+  onError: (message: string | null) => void;
   onSuccess: (message: string) => void;
   onStocktakeChange: (stocktake: Stocktake | null) => void;
   onReload: () => Promise<void>;
@@ -546,9 +540,9 @@ function CountTab({
   const [barcode, setBarcode] = useState("");
   const [activeLine, setActiveLine] = useState<StocktakeLine | null>(null);
   const [countQty, setCountQty] = useState("1");
-  const [lookingUp, setLookingUp] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [completing, setCompleting] = useState(false);
+  const [lookingUp, runLookup] = useAction(onError);
+  const [saving, runSave] = useAction(onError);
+  const [completing, runComplete] = useAction(onError);
   const numericCountQty = countQty.trim() === "" ? "" : Number(countQty);
   const countError = quantityError(numericCountQty, "nonnegative");
 
@@ -593,9 +587,7 @@ function CountTab({
     if (!trimmed) {
       return;
     }
-    setLookingUp(true);
-    onError("");
-    try {
+    await runLookup(async () => {
       const line = await lookupStocktakeBarcode(stocktake.id, { barcode: trimmed });
       setBarcode("");
       setActiveLine(line);
@@ -604,15 +596,7 @@ function CountTab({
           ? line.counted_qty + 1
           : 1;
       setCountQty(formatQuantity(nextQty));
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        onError(err.message || "No line matches that barcode.");
-      } else {
-        onError(err instanceof Error ? err.message : "Barcode lookup failed.");
-      }
-    } finally {
-      setLookingUp(false);
-    }
+    }, "Barcode lookup failed.");
   }
 
   async function handleSaveCount() {
@@ -623,19 +607,13 @@ function CountTab({
       onError(countError ?? "Enter a valid counted quantity.");
       return;
     }
-    setSaving(true);
-    onError("");
-    try {
+    await runSave(async () => {
       const updated = await patchStocktakeLine(stocktake.id, activeLine.id, {
         counted_qty: numericCountQty,
       });
       setActiveLine(updated);
       onSuccess(`Counted ${updated.our_ref}: ${formatQuantity(numericCountQty)}`);
-    } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to save count.");
-    } finally {
-      setSaving(false);
-    }
+    }, "Failed to save count.");
   }
 
   async function handleComplete() {
@@ -645,17 +623,13 @@ function CountTab({
     if (getCurrentQueryData<Stocktake | null>(client, stocktakeKey)?.id !== stocktake.id) {
       throw new Error("The stocktake has changed or is still refreshing. Check the stocktake and try again.");
     }
-    setCompleting(true);
-    onError("");
-    try {
+    await runComplete(async () => {
       await completeStocktake(stocktake.id);
       onStocktakeChange(null);
       setActiveLine(null);
       onSuccess(`Stocktake at ${stocktake.location_name} completed.`);
       await onReload();
-    } finally {
-      setCompleting(false);
-    }
+    }, null);
   }
 
   if (!stocktake) {
@@ -758,7 +732,7 @@ type TransferTabProps = {
   canMutate: boolean;
   floorLocationId: string;
   locations: Location[];
-  onError: (message: string) => void;
+  onError: (message: string | null) => void;
   onSuccess: (message: string) => void;
   onTransferred: () => Promise<void>;
 };
@@ -788,7 +762,7 @@ function TransferTab({
   const [fromBinId, setFromBinId] = useState("");
   const [toBinId, setToBinId] = useState("");
   const [qty, setQty] = useState("1");
-  const [submitting, setSubmitting] = useState<"draft" | "dispatch" | null>(null);
+  const [, runTransfer, submitting] = useAction(onError);
   const [lastDraft, setLastDraft] = useState<Transfer | null>(null);
   const [inboundDestId, setInboundDestId] = useState(floorLocationId);
   const inboundKey = ["transfers", "wms", "in-transit", inboundDestId];
@@ -798,7 +772,7 @@ function TransferTab({
     enabled: canMutate && Boolean(inboundDestId),
   });
   const inbound = inboundQuery.data ?? [];
-  const [inboundBusyId, setInboundBusyId] = useState<string | null>(null);
+  const [, runInbound, inboundBusyId] = useAction(onError);
   const { activeBins: fromBins, defaultBinId: fromDefaultBinId, current: fromBinsCurrent } =
     useLocationBins(fromLocationId);
   const { activeBins: toBins, defaultBinId: toDefaultBinId, current: toBinsCurrent } = useLocationBins(toLocationId);
@@ -829,6 +803,7 @@ function TransferTab({
 
   useEffect(() => {
     if (floorLocationId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the floor location sets the source and the inbound destination each time it changes
       setFromLocationId(floorLocationId);
       setInboundDestId(floorLocationId);
     }
@@ -874,9 +849,7 @@ function TransferTab({
     if (!payload) {
       return;
     }
-    setSubmitting("draft");
-    onError("");
-    try {
+    await runTransfer(async () => {
       const created = await createTransfer(payload);
       setLastDraft(created);
       onSuccess(
@@ -884,15 +857,7 @@ function TransferTab({
       );
       resetLine();
       await onTransferred();
-    } catch (err) {
-      if (err instanceof ApiError && (err.status === 409 || err.status === 400)) {
-        onError(err.message);
-      } else {
-        onError(err instanceof Error ? err.message : "Failed to save transfer draft.");
-      }
-    } finally {
-      setSubmitting(null);
-    }
+    }, "Failed to save transfer draft.", "draft");
   }
 
   function confirmDispatch(launcher: HTMLElement) {
@@ -908,9 +873,7 @@ function TransferTab({
       description: `Remove the dispatched quantities from ${source ?? "the source location"}. Stock will be added to ${destination ?? "the destination"} on receipt.`,
       primaryText: "Dispatch transfer",
       onSubmit: async () => {
-        setSubmitting("dispatch");
-        onError("");
-        try {
+        await runTransfer(async () => {
           if (!draft && payload) {
             if (
               getCurrentQueryData(client, lookup.queryKey) !== selectedSku ||
@@ -934,9 +897,7 @@ function TransferTab({
           } catch (err) {
             onError(err instanceof Error ? err.message : "Could not refresh transfers.");
           }
-        } finally {
-          setSubmitting(null);
-        }
+        }, null, "dispatch");
       },
     });
   }
@@ -946,9 +907,7 @@ function TransferTab({
     if (currentEntry !== entry) {
       throw new Error("The transfer has changed or is still refreshing. Check the transfer and try again.");
     }
-    setInboundBusyId(entry.id);
-    onError("");
-    try {
+    await runInbound(async () => {
       const received = await receiveTransfer(entry.id, fullQtyReceivePayload(entry));
       onSuccess(`${received.transfer_number} received. Destination stock updated.`);
       try {
@@ -956,22 +915,14 @@ function TransferTab({
       } catch (err) {
         onError(err instanceof Error ? err.message : "Could not refresh transfers.");
       }
-    } finally {
-      setInboundBusyId(null);
-    }
+    }, null, entry.id);
   }
 
   async function handleInboundPrint(entry: Transfer) {
-    setInboundBusyId(entry.id);
-    onError("");
-    try {
+    await runInbound(async () => {
       await downloadTransferPdf(entry.id, entry.transfer_number);
       onSuccess(`Downloaded ${entry.transfer_number} transfer note.`);
-    } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to download transfer note.");
-    } finally {
-      setInboundBusyId(null);
-    }
+    }, "Failed to download transfer note.", entry.id);
   }
 
   return (
@@ -1163,7 +1114,7 @@ function TransferTab({
 type FulfillmentTabProps = {
   reload: () => Promise<unknown>;
   canMutate: boolean;
-  onError: (message: string) => void;
+  onError: (message: string | null) => void;
   onSuccess: (message: string) => void;
 };
 
@@ -1175,15 +1126,14 @@ function PickTab({
   reload,
 }: FulfillmentTabProps & { picks: PickDocument[] }) {
   const [barcode, setBarcode] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [submitting, run] = useAction(onError, { keepError: true });
 
   async function advancePick(code: string) {
     if (!canMutate) {
       onError("You cannot mutate picks.");
       return;
     }
-    setSubmitting(true);
-    try {
+    await run(async () => {
       const sku = await getSkuByBarcode(code.trim());
       if (!sku) {
         onError("Unknown barcode.");
@@ -1207,11 +1157,7 @@ function PickTab({
       }
       setBarcode("");
       await reload();
-    } catch (err) {
-      onError(err instanceof ApiError ? err.message : "Could not update pick.");
-    } finally {
-      setSubmitting(false);
-    }
+    }, apiMessage("Could not update pick."));
   }
 
   return (
@@ -1250,7 +1196,7 @@ function PackTab({
 }: FulfillmentTabProps & { deliveries: DeliveryListItem[] }) {
   const [barcode, setBarcode] = useState("");
   const [cartonCount, setCartonCount] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [submitting, run] = useAction(onError, { keepError: true });
 
   async function packFromScan(input: string) {
     const code = input.trim();
@@ -1259,8 +1205,7 @@ function PackTab({
       onError("You cannot pack deliveries.");
       return;
     }
-    setSubmitting(true);
-    try {
+    await run(async () => {
       const sku = await getSkuByBarcode(code);
       const matches = await listDeliveries({
         status: "draft", limit: 50,
@@ -1277,11 +1222,7 @@ function PackTab({
       onSuccess(`Packed ${match.delivery_number}.`);
       setBarcode("");
       await reload();
-    } catch (err) {
-      onError(err instanceof ApiError ? err.message : "Could not pack delivery.");
-    } finally {
-      setSubmitting(false);
-    }
+    }, apiMessage("Could not pack delivery."));
   }
 
   return (
@@ -1320,23 +1261,18 @@ function PackTab({
 function DeliverTab({ canMutate, onError, onSuccess, deliveries, reload }: FulfillmentTabProps & { deliveries: DeliveryListItem[] }) {
   const [tracking, setTracking] = useState("");
   const [carrier, setCarrier] = useState("");
-  const [submitting, setSubmitting] = useState<string | null>(null);
+  const [, run, submitting] = useAction(onError, { keepError: true });
 
   async function handleLoad(id: string) {
     if (!canMutate) {
       onError("You cannot load deliveries.");
       return;
     }
-    setSubmitting(id);
-    try {
+    await run(async () => {
       const row = await loadDelivery(id);
       onSuccess(`Loaded ${row.delivery_number}.`);
       await reload();
-    } catch (err) {
-      onError(err instanceof ApiError ? err.message : "Could not load delivery.");
-    } finally {
-      setSubmitting(null);
-    }
+    }, apiMessage("Could not load delivery."), id);
   }
 
   async function handleComplete(id: string) {
@@ -1344,8 +1280,7 @@ function DeliverTab({ canMutate, onError, onSuccess, deliveries, reload }: Fulfi
       onError("You cannot complete deliveries.");
       return;
     }
-    setSubmitting(id);
-    try {
+    await run(async () => {
       if (tracking.trim() || carrier.trim()) {
         await updateDeliveryTracking(id, {
           tracking_number: tracking.trim() || undefined,
@@ -1360,11 +1295,7 @@ function DeliverTab({ canMutate, onError, onSuccess, deliveries, reload }: Fulfi
       setTracking("");
       setCarrier("");
       await reload();
-    } catch (err) {
-      onError(err instanceof ApiError ? err.message : "Could not complete delivery.");
-    } finally {
-      setSubmitting(null);
-    }
+    }, apiMessage("Could not complete delivery."), id);
   }
 
   return (

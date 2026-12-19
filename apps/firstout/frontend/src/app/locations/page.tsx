@@ -22,6 +22,7 @@ import {
   RecordWorkspace,
   type RecordWorkspaceAdapter,
 } from "@/components/record-workspace";
+import { useAction } from "@/hooks/use-action";
 import {
   LOCATION_TYPES,
   canManageLocations,
@@ -56,26 +57,20 @@ function LocationsScreen() {
     name: "",
     type: "warehouse",
   });
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [busy, run] = useAction(setError);
   const close = () => {
     setCreating(false);
     setEditing(null);
     setError(null);
   };
   async function save() {
-    setBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       if (editing) await updateLocation(editing.id, { name: form.name.trim() });
       else await createLocation({ ...form, name: form.name.trim() });
       close();
       refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save location.");
-    } finally {
-      setBusy(false);
-    }
+    }, "Could not save location.");
   }
   const adapter: RecordWorkspaceAdapter<Location> = {
     resource: "locations",

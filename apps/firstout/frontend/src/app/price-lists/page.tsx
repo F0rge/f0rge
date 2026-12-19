@@ -13,6 +13,7 @@ import { currentForWrite, isAccessDenied } from "@/lib/query-client";
 import { queryKeys, referenceQueries } from "@/lib/queries";
 import { workspaceIdentity } from "@/lib/record-workspace";
 import { ServerSearchComboBox } from "@/components/server-search-combo-box";
+import { useAction } from "@/hooks/use-action";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { PriceListItems } from "./price-list-items";
 import styles from "./price-lists.module.css";
@@ -53,8 +54,6 @@ function PriceListsContent() {
   const [skuSearch, setSkuSearch] = useState("");
   const settledSearch = useDebouncedValue(skuSearch.trim());
   const [unitExVat, setUnitExVat] = useState<number | "">("");
-  const [saving, setSaving] = useState(false);
-  const [itemBusy, setItemBusy] = useState(false);
   const editingId = editing?.id;
 
   const client = useQueryClient();
@@ -74,6 +73,8 @@ function PriceListsContent() {
   const denied = isAccessDenied(detail.error);
   // A product load failure only matters inside the editor that needs the products.
   const { error, setError } = usePageError(editing ? detail.error ?? skusQuery.error : null, "Could not load products.");
+  const [saving, runSave] = useAction(setError);
+  const [itemBusy, runItem] = useAction(setError);
 
   const adapter: RecordWorkspaceAdapter<WorkspacePriceListRow> = {
     resource: "price-lists", title: "Price lists", singular: "price list", breadcrumb: "Products",
@@ -101,19 +102,16 @@ function PriceListsContent() {
 
   async function handleCreate() {
     if (!createName.trim()) return;
-    setSaving(true); setError(null);
-    try {
+    await runSave(async () => {
       await createPriceList({ name: createName.trim(), till_require_listed_price: createRequirePrice });
       setCreateOpen(false); setCreateName(""); setCreateRequirePrice(false); setRefreshKey((value) => value + 1);
       void client.invalidateQueries({ queryKey: queryKeys.priceLists });
-    } catch (err) { setError(err instanceof Error ? err.message : "Could not create price list."); }
-    finally { setSaving(false); }
+    }, "Could not create price list.");
   }
 
   async function handleSaveSettings() {
     if (!editing || !settingsCurrent || !detailName.trim()) return;
-    setSaving(true); setError(null);
-    try {
+    await runSave(async () => {
       const updated = await updatePriceList(editing.id, {
         name: detailName.trim(),
         ...(detailRequirePrice !== (editing.till_require_listed_price === true)
@@ -123,26 +121,20 @@ function PriceListsContent() {
       acceptUpdate(updated);
       setDetailName(updated.name);
       setDetailRequirePrice(updated.till_require_listed_price === true);
-    } catch (err) { setError(err instanceof Error ? err.message : "Could not save price list settings."); }
-    finally { setSaving(false); }
+    }, "Could not save price list settings.");
   }
 
   async function handleUpsertItem() {
     if (!editing || !canUpsert || typeof unitExVat !== "number") return;
-    setItemBusy(true); setError(null);
-    try {
+    await runItem(async () => {
       acceptUpdate(await upsertPriceListItem(editing.id, { sku_id: skuId, unit_ex_vat: formatPriceAmount(unitExVat) }));
       setSkuId(""); setSkuSearch(""); setUnitExVat("");
-    } catch (err) { setError(err instanceof Error ? err.message : "Could not save price."); }
-    finally { setItemBusy(false); }
+    }, "Could not save price.");
   }
 
   async function handleDeleteItem(skuIdToRemove: string) {
     if (!editing || !priceCurrent) return;
-    setItemBusy(true); setError(null);
-    try { acceptUpdate(await deletePriceListItem(editing.id, skuIdToRemove)); }
-    catch (err) { setError(err instanceof Error ? err.message : "Could not remove price."); }
-    finally { setItemBusy(false); }
+    await runItem(async () => { acceptUpdate(await deletePriceListItem(editing.id, skuIdToRemove)); }, "Could not remove price.");
   }
 
   const busy = saving || itemBusy;

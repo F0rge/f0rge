@@ -4,6 +4,7 @@ import { Email, UserFollow } from "@carbon/icons-react";
 import { Button, InlineNotification, Layer, Select, SelectItem, TextInput, Tile } from "@carbon/react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useAdminDraftNavigation } from "@/components/admin-save-actions";
+import { useAction } from "@/hooks/use-action";
 import type { Role } from "@/lib/api";
 import { inviteOrganisationMember, type OrganisationInvitation } from "@/lib/organisations";
 import {
@@ -25,13 +26,12 @@ export function StaffInvitationComposer({
   const emailId = useId();
   const roleId = useId();
   const emailInput = useRef<HTMLInputElement>(null);
-  const inFlight = useRef(false);
   const [email, setEmail] = useState("");
   const [emailTouched, setEmailTouched] = useState(false);
   const [validEmail, setValidEmail] = useState(false);
   const [role, setRole] = useState("");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [busy, run] = useAction(setError, { once: true });
   const selected = roles.find((item) => item.slug === role);
   const matchingInvite = staffInvitationFor(invitations ?? [], email);
   // A pending approval with uncertain Clerk delivery is retriable using the
@@ -55,19 +55,13 @@ export function StaffInvitationComposer({
 
   async function invite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current || !ready || capacityBlocked || !validEmail || !selected || duplicate) return;
-    inFlight.current = true;
-    setBusy(true);
-    setError(null);
-    try {
+    if (!ready || capacityBlocked || !validEmail || !selected || duplicate) return;
+    await run(async () => {
       onInvited(await inviteOrganisationMember({ email: email.trim(), role }));
-    } catch (reason) {
-      setError(adminError(reason, "Could not send the invitation."));
+    }, (reason) => {
       onRefresh();
-    } finally {
-      inFlight.current = false;
-      setBusy(false);
-    }
+      return adminError(reason, "Could not send the invitation.");
+    });
   }
 
   return (

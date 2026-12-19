@@ -4,6 +4,7 @@ import { LoadingField, LoadingRegion } from "@/components/page-loading";
 
 import { Button, InlineNotification, NumberInput, SkeletonText, Stack } from "@carbon/react";
 import { useEffect, useState } from "react";
+import { useAction } from "@/hooks/use-action";
 import {
   ApiError, formatZarAmount, getPortalMe, listPortalCatalogue, placePortalOrder,
   type PortalAccess, type PortalCatalogueItem, type PortalMe,
@@ -18,8 +19,8 @@ export function TradeCatalogue({ access }: { access: PortalAccess }) {
   const [items, setItems] = useState<PortalCatalogueItem[]>([]);
   const [qty, setQty] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [, run, busy] = useAction(setError);
   const [success, setSuccess] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<QuantityRuleRefusal | null>(null);
 
@@ -37,19 +38,19 @@ export function TradeCatalogue({ access }: { access: PortalAccess }) {
 
   async function order(item: PortalCatalogueItem) {
     const itemId = item.id;
-    setBusy(itemId); setError(null); setSuccess(null); setRefusal(null);
-    try {
+    setSuccess(null); setRefusal(null);
+    await run(async () => {
       const order = await placePortalOrder(access.id, { lines: [{ sku_id: itemId, qty: qtyFor(item) }] });
       setSuccess(`Draft order ${order.so_number} placed. Staff will confirm it.`);
-    } catch (err) {
+    }, (err) => {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         setMe(null); setItems([]); setQty({});
       }
       // A batch-sold piece: the message belongs to that item, not the page.
       const rule = quantityRuleRefusal(err);
       if (rule) setRefusal(rule);
-      else setError(err instanceof Error ? err.message : "Could not place order.");
-    } finally { setBusy(null); }
+      return rule ? null : err instanceof Error ? err.message : "Could not place order.";
+    }, itemId);
   }
 
   return <Stack gap={5}>

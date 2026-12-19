@@ -31,6 +31,7 @@ import {
   type CustomerCrm,
   type PriceListOption,
 } from "@/lib/api";
+import { useAction } from "@/hooks/use-action";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { queryKeys, referenceQueries } from "@/lib/queries";
@@ -76,12 +77,12 @@ function CustomerDetail({ id }: { id: string }) {
   const { error, setError } = usePageError(detail.error ?? priceLists.error, "Failed to load customer.");
   // Only the fields changed here, so a refresh never replaces what someone is typing.
   const [edits, setEdits] = useState<Partial<CreateCustomerPayload>>({});
-  const [saving, setSaving] = useState(false);
+  const [saving, runSave] = useAction(setError);
   const [success, setSuccess] = useState<string | null>(null);
   const [repriceOpen, setRepriceOpen] = useState(false);
   // Only the update response carries these counts, so they are kept apart from the customer.
   const [drafts, setDrafts] = useState({ quotes: 0, orders: 0 });
-  const [repriceBusy, setRepriceBusy] = useState(false);
+  const [repriceBusy, runReprice] = useAction(setError);
 
   function saved(updated: CustomerCrm) {
     client.setQueryData(detailKey, updated);
@@ -99,10 +100,8 @@ function CustomerDetail({ id }: { id: string }) {
       setError("Customer name is required.");
       return;
     }
-    setSaving(true);
-    setError(null);
     setSuccess(null);
-    try {
+    await runSave(async () => {
       const previous = customer.price_classification;
       const patch = { ...edits };
       if ("payment_terms_days" in patch) patch.payment_terms_days ??= null;
@@ -121,30 +120,20 @@ function CustomerDetail({ id }: { id: string }) {
       } else {
         setSuccess("Customer updated.");
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update customer.");
-    } finally {
-      setSaving(false);
-    }
+    }, "Failed to update customer.");
   }
 
   async function confirmReprice() {
     if (!customer || !current) {
       return;
     }
-    setRepriceBusy(true);
-    setError(null);
-    try {
+    await runReprice(async () => {
       const result = await repriceCustomerDrafts(customer.id);
       setRepriceOpen(false);
       setSuccess(
         `Repriced ${result.quotes} draft quotes and ${result.sales_orders} draft sales orders. Issued invoices were left unchanged.`,
       );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not reprice drafts.");
-    } finally {
-      setRepriceBusy(false);
-    }
+    }, "Could not reprice drafts.");
   }
 
   if (detail.isPending || priceLists.isPending) {

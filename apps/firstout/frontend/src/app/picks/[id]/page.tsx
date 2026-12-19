@@ -1,5 +1,6 @@
 "use client";
 
+import { apiMessage, useAction } from "@/hooks/use-action";
 import { useActionConfirmation } from "@/hooks/use-action-confirmation";
 import { PageLoading } from "@/components/page-loading";
 import {
@@ -78,8 +79,8 @@ function PickDetail({ id }: { id: string }) {
   const [ackSplit, setAckSplit] = useState(false);
   const [confirmSplitRequired, setConfirmSplitRequired] = useState(false);
   const { confirm, confirmation } = useActionConfirmation();
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [busy, run] = useAction(setError);
   const [notice, setNotice] = useState<string | null>(null);
 
   const activeLocations = (locations.data ?? []).filter(isActiveLocation);
@@ -121,17 +122,11 @@ function PickDetail({ id }: { id: string }) {
     if (!pick || readOnly || !allocationCurrent) {
       return;
     }
-    setBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       const updated = await updatePick(pick.id, allocationsPayload(lines, qty));
       applyPick(updated);
       setNotice("Allocations saved.");
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to save allocations.");
-    } finally {
-      setBusy(false);
-    }
+    }, apiMessage("Failed to save allocations."));
   }
 
   async function handleConfirm() {
@@ -143,31 +138,23 @@ function PickDetail({ id }: { id: string }) {
       setError("Acknowledge the split before confirming.");
       return;
     }
-    setBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       const updated = await confirmPick(pick.id, requireAck && ackSplit ? true : undefined);
       applyPick(updated);
       setNotice(`${updated.pick_number || "Pick"} confirmed.`);
-    } catch (err) {
+    }, (err) => {
       if (err instanceof ApiError && err.status === 409 && isConfirmSplitRequiredMessage(err.message)) {
         setConfirmSplitRequired(true);
-        setError(err.message);
-      } else {
-        setError(err instanceof ApiError ? err.message : "Failed to confirm pick.");
       }
-    } finally {
-      setBusy(false);
-    }
+      return apiMessage("Failed to confirm pick.")(err);
+    });
   }
 
   async function handleComplete() {
     if (!pick || !canMutate || !current || !currentForWrite(locations) || !canCompletePick(pick.status)) {
       return;
     }
-    setBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       const updated = await completePick(pick.id, {
         ...(stagingLocationId ? { staging_location_id: stagingLocationId } : {}),
         collect_from_showroom: collectFromShowroom,
@@ -175,11 +162,7 @@ function PickDetail({ id }: { id: string }) {
       applyPick(updated);
       const number = updated.pick_number || "Pick";
       setNotice(updated.status === "staged" ? `${number} staged.` : `${number} is awaiting transfer receipt.`);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to complete pick.");
-    } finally {
-      setBusy(false);
-    }
+    }, apiMessage("Failed to complete pick."));
   }
 
   async function handleCancel() {
@@ -189,30 +172,20 @@ function PickDetail({ id }: { id: string }) {
     if (getCurrentQueryData<PickDocument>(client, detailOptions.queryKey) !== pick) {
       throw new Error("The pick has changed or is still refreshing. Check the pick and try again.");
     }
-    setBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       const updated = await cancelPick(pick.id);
       applyPick(updated);
       setNotice(`${updated.pick_number || "Pick"} cancelled.`);
-    } finally {
-      setBusy(false);
-    }
+    }, null);
   }
 
   async function handlePrint() {
     if (!pick) {
       return;
     }
-    setBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       await downloadPickPdf(pick.id, pick.pick_number || "pick");
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to print pick slip.");
-    } finally {
-      setBusy(false);
-    }
+    }, apiMessage("Failed to print pick slip."));
   }
 
   const showSplitBanner = pick?.status === "draft" && (needsConfirm || confirmSplitRequired);
