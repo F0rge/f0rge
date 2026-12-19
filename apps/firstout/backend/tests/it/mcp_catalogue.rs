@@ -260,8 +260,8 @@ fn unique_texts(value: &Value) -> Option<BTreeSet<&str>> {
     (texts.len() == items.len()).then_some(texts)
 }
 
-/// Python's `Draft202012Validator.check_schema` for the keywords a model schema can use,
-/// and that each `$ref` stays inside the document. Returns what is wrong.
+/// Checks the shape of the emitted model schema and that each `$ref` resolves locally.
+/// The ledger tracks full Draft 2020-12 validation with the schema generator.
 fn check_schema(schema: &Value, root: &Value) -> Result<(), String> {
     let Some(keywords) = schema.as_object() else {
         return match schema {

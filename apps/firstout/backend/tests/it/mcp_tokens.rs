@@ -1,5 +1,6 @@
 //! Personal MCP tokens: who may have one, what it opens, and when it stops working.
 
+use actix_web::{App, HttpRequest, HttpResponse, HttpServer, http::StatusCode, web};
 use chrono::{DateTime, TimeDelta, Utc};
 use firstout_backend::{
     application::ports::IdentityProvider,
@@ -9,12 +10,7 @@ use firstout_backend::{
 };
 use futures_util::future::join;
 use serde_json::{Value, json};
-use std::{
-    io::{BufRead, BufReader, Write},
-    net::TcpListener,
-    sync::{Arc, Mutex},
-    thread,
-};
+use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 use crate::support::{
@@ -318,64 +314,61 @@ impl Boundary {
         };
         (200, json!({"data": members}))
     }
-
-    /// Serves Clerk's API for the rest of the test run. Returns its address.
-    fn serve(boundary: Arc<Mutex<Self>>) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}/v1", listener.local_addr().unwrap());
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                let lines = BufReader::new(stream.try_clone().unwrap()).lines();
-                let head: Vec<String> = lines
-                    .map(|line| line.unwrap())
-                    .take_while(|line| !line.is_empty())
-                    .collect();
-                let authorised = head.iter().any(|line| {
-                    line.eq_ignore_ascii_case("authorization: bearer fixture-mcp-clerk-key")
-                });
-                let target = head[0].split(' ').nth(1).unwrap();
-                let (status, body) = match authorised {
-                    true => boundary.lock().unwrap().respond(target),
-                    false => (401, Value::Null),
-                };
-                let body = body.to_string();
-                write!(
-                    stream,
-                    "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\n\
-                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                )
-                .unwrap();
-            }
-        });
-        base
-    }
 }
 
 /// The part of the Python test above that Clerk's adapter decides.
-#[test]
-fn clerk_removals_and_restrictions_end_staff_access() {
+#[actix_web::test]
+async fn clerk_removals_and_restrictions_end_staff_access() {
     let boundary = Arc::new(Mutex::new(Boundary {
         member: true,
         ..Boundary::default()
     }));
-    let mut config = Config::default();
-    mcp::settings(&mut config);
-    let clerk = ClerkApi::with_base(&config, &Boundary::serve(boundary.clone()));
-    let active = || clerk.staff_access_active("user_0", "org_0");
-    assert!(active().unwrap());
-    boundary.lock().unwrap().member = false;
-    assert!(!active().unwrap());
-    boundary.lock().unwrap().member = true;
-    for restriction in ["banned", "locked", "deprovisioned"] {
-        boundary.lock().unwrap().restriction = Some(restriction);
-        assert!(!active().unwrap(), "{restriction}");
-    }
-    boundary.lock().unwrap().restriction = None;
-    assert!(active().unwrap());
-    boundary.lock().unwrap().unavailable = true;
-    assert_eq!(active().unwrap_err().kind(), Some(Kind::ExternalService));
+    let data = web::Data::from(boundary.clone());
+    let server = HttpServer::new(move || {
+        App::new().app_data(data.clone()).default_service(web::to(
+            |request: HttpRequest, boundary: web::Data<Mutex<Boundary>>| async move {
+                let authorised = request
+                    .headers()
+                    .get("authorization")
+                    .is_some_and(|value| value == "Bearer fixture-mcp-clerk-key");
+                if !authorised {
+                    return HttpResponse::Unauthorized().finish();
+                }
+                let (status, body) = boundary.lock().unwrap().respond(&request.uri().to_string());
+                HttpResponse::build(StatusCode::from_u16(status).unwrap()).json(body)
+            },
+        ))
+    })
+    .workers(1)
+    .disable_signals()
+    .bind(("127.0.0.1", 0))
+    .unwrap();
+    let base = format!("http://{}/v1", server.addrs()[0]);
+    let running = server.run();
+    let handle = running.handle();
+    actix_web::rt::spawn(running);
+
+    let checked = web::block(move || {
+        let mut config = Config::default();
+        mcp::settings(&mut config);
+        let clerk = ClerkApi::with_base(&config, &base);
+        let active = || clerk.staff_access_active("user_0", "org_0");
+        assert!(active().unwrap());
+        boundary.lock().unwrap().member = false;
+        assert!(!active().unwrap());
+        boundary.lock().unwrap().member = true;
+        for restriction in ["banned", "locked", "deprovisioned"] {
+            boundary.lock().unwrap().restriction = Some(restriction);
+            assert!(!active().unwrap(), "{restriction}");
+        }
+        boundary.lock().unwrap().restriction = None;
+        assert!(active().unwrap());
+        boundary.lock().unwrap().unavailable = true;
+        assert_eq!(active().unwrap_err().kind(), Some(Kind::ExternalService));
+    })
+    .await;
+    handle.stop(false).await;
+    checked.unwrap();
 }
 
 #[actix_web::test]

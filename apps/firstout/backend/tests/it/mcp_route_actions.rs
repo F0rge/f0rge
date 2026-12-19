@@ -561,6 +561,13 @@ async fn test_same_request_id_in_parallel_makes_one_record_and_holds_no_lock() {
         route.wait_for_waiting(1).await;
         app.sql("SELECT id FROM mcp_tokens FOR UPDATE NOWAIT", &[]);
         app.sql("SELECT id FROM teams FOR UPDATE NOWAIT", &[]);
+        let started = it.operation(&change);
+        assert!(
+            started.is_object(),
+            "no committed receipt while the route waits"
+        );
+        assert_eq!(started["completed_at"], Value::Null);
+        assert_eq!(started["result"], json!({"state": "started"}));
         route.release();
     }))
     .await;
