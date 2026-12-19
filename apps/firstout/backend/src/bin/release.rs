@@ -20,7 +20,8 @@ const USAGE: &str = "usage: release [--describe | --bootstrap-test-database | --
   (none)                     migrate the deployed database, write the receipt and the grants
   --describe                 print the image's schema, without a database
   --bootstrap-test-database  the same as a release, on an empty firstout_cd_test_ database
-  --schema-only              migrate an empty or local database as its owner, nothing else
+  --schema-only              migrate an empty or local database as its owner, nothing else;
+                             refused on a database that Alembic built
 
 MIGRATION_DATABASE_URL names the owner and defaults to the runtime's DATABASE_URL.
 SOURCE_COMMIT is the commit the image was built from.";

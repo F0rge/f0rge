@@ -94,8 +94,8 @@ pub fn migrate(release: &Release<'_>) -> Result<Released> {
     })
 }
 
-/// `alembic upgrade head`: the schema alone, as one owner, without a receipt or grants. For a
-/// local database and the image check. The server never calls itself ready after it.
+/// The schema alone, as one owner, without a receipt or grants. For a local database and the
+/// image check, never one that Alembic built. The server never calls itself ready after it.
 pub fn migrate_schema_only(migration_url: &str) -> Result<Vec<String>> {
     let policy = migrations::policy()?;
     let database = database_name(migration_url)?;
@@ -164,7 +164,7 @@ fn with_release_lock<T>(
 /// The role the server signs in as, once it is proven to reach the owner's database. Equal
 /// names on two servers are not enough, and two addresses of one server are fine.
 fn runtime_role(owner: &mut PgConnection, runtime_url: &str) -> Result<String> {
-    let mut runtime = connect(&with_connect_timeout(runtime_url))?;
+    let mut runtime = connect(runtime_url)?;
     if !migrations::share_database(owner, &mut runtime)? {
         return Err(refuse(
             "Migration and runtime credentials reach different databases",
@@ -182,14 +182,12 @@ pub fn owner_url(url: &str) -> String {
     config.libpq_url()
 }
 
-/// libpq repeats part of a malformed address in its error, which can be the password.
+/// A server that does not answer within 10 seconds is an error. libpq repeats
+/// part of a malformed address in its error, which can be the password.
 pub fn connect(url: &str) -> Result<PgConnection> {
-    PgConnection::establish(url).map_err(|_| Error::internal("Cannot connect to the database"))
-}
-
-fn with_connect_timeout(url: &str) -> String {
     let separator = if url.contains('?') { '&' } else { '?' };
-    format!("{url}{separator}connect_timeout=10")
+    PgConnection::establish(&format!("{url}{separator}connect_timeout=10"))
+        .map_err(|_| Error::internal("Cannot connect to the database"))
 }
 
 fn database_name(url: &str) -> Result<String> {

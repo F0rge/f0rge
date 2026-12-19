@@ -13,7 +13,7 @@ use std::{
 use diesel::{
     Connection, PgConnection, RunQueryDsl, connection::SimpleConnection, sql_query, sql_types::Text,
 };
-use firstout_backend::infrastructure::db::migrations;
+use firstout_backend::{domain::release::ALEMBIC_HEAD, infrastructure::db::migrations};
 
 /// The role the app under test connects as: it owns nothing and cannot bypass RLS.
 pub const APP_ROLE: &str = "fo_test_app";
@@ -240,13 +240,13 @@ impl TestDatabase {
             let mut owner = template.admin();
             migrations::run_pending(&mut owner).unwrap();
             owner
-                .batch_execute(
+                .batch_execute(&format!(
                     "DROP TABLE __diesel_schema_migrations;
                      CREATE TABLE alembic_version (
                          version_num varchar(32) NOT NULL CONSTRAINT alembic_version_pkc PRIMARY KEY
                      );
-                     INSERT INTO alembic_version VALUES ('153_home_page');",
-                )
+                     INSERT INTO alembic_version VALUES ('{ALEMBIC_HEAD}');",
+                ))
                 .unwrap();
             migrations::grant_runtime(&mut owner, APP_ROLE).unwrap();
             template.name.clone()

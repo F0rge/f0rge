@@ -425,7 +425,7 @@ pub struct SkuUnitCostPage {
 text_enum! {
     /// Which records a list shows.
     #[derive(Default)]
-    pub enum Lifecycle {
+    pub enum Lifecycle: Literal {
         #[default]
         Active = "active",
         Archived = "archived",

@@ -5,11 +5,13 @@
 //! "handed over" below. Nothing here may be skipped without reading `db/README.md`.
 
 use std::{
+    collections::BTreeSet,
     fs,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     path::Path,
     process::Command,
+    sync::mpsc,
     thread,
     time::Duration,
 };
@@ -226,6 +228,48 @@ fn test_changed_migration_checksum_is_rejected() {
     refused(policy.check_source(&version, &edited), "modified migration");
 }
 
+/// Every value that a line starting with `name` assigns, across all Alembic revisions.
+fn assigned(revisions: &[String], name: &str) -> BTreeSet<String> {
+    revisions
+        .iter()
+        .flat_map(|source| source.lines())
+        .filter(|line| line.starts_with(name))
+        .filter_map(|line| line.split_once('='))
+        .flat_map(|(_, value)| value.split('"').skip(1).step_by(2))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A revision added to Alembic must be in the baseline before a Rust release can take over,
+/// so it fails here and not in production. See "If Alembic gained a revision" in
+/// `db/README.md`. Without the Python's folder there is nothing left to compare.
+#[test]
+fn the_baseline_stands_for_the_last_alembic_revision() {
+    let (_, baseline) = sources().remove(0);
+    let title = baseline.lines().next().unwrap();
+    assert!(
+        title.ends_with(&format!(" Alembic head {ALEMBIC_HEAD}.")),
+        "up.sql was made for another revision than ALEMBIC_HEAD: {title}"
+    );
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations/versions");
+    let Ok(files) = fs::read_dir(&folder) else {
+        eprintln!("skipped: {} is gone with the Python", folder.display());
+        return;
+    };
+    let revisions: Vec<String> = files
+        .map(|file| file.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|kind| kind == "py"))
+        .map(|path| fs::read_to_string(path).unwrap())
+        .collect();
+    let known = assigned(&revisions, "revision");
+    assert_eq!(known.len(), revisions.len(), "a revision was not read");
+    let heads: Vec<String> = known
+        .difference(&assigned(&revisions, "down_revision"))
+        .cloned()
+        .collect();
+    assert_eq!(heads, [ALEMBIC_HEAD], "the baseline is not Alembic's head");
+}
+
 // Releases.
 
 #[test]
@@ -309,6 +353,36 @@ async fn test_release_upgrade_preserves_old_reads_and_receipt_is_repeat_safe() {
         .expect(503);
     // But that image must not release again.
     refused(run(&database), "not an ancestor");
+}
+
+/// The image check's mode makes no grants, so a handoff by it would leave Diesel's version
+/// table writable by the app role, as the operator's default privileges made it.
+#[test]
+fn the_schema_alone_never_takes_over_from_alembic() {
+    let database = TestDatabase::at_alembic_head();
+    database
+        .admin()
+        .batch_execute(&format!(
+            "ALTER DEFAULT PRIVILEGES IN SCHEMA public
+             GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {APP_ROLE}"
+        ))
+        .unwrap();
+    refused(
+        migrate_schema_only(&database.admin_url()),
+        "Only a full release does the handoff",
+    );
+    assert_untouched(&database);
+    // The release it asks for is still possible, and protects the table.
+    assert_eq!(run(&database).unwrap().adopted_revision, Some(ALEMBIC_HEAD));
+    let forged = PgConnection::establish(&database.app_url())
+        .unwrap()
+        .batch_execute("INSERT INTO __diesel_schema_migrations (version) VALUES ('forged')");
+    assert!(
+        forged
+            .unwrap_err()
+            .to_string()
+            .contains("permission denied")
+    );
 }
 
 /// One row per refusal of the handoff table, on a real database.
@@ -693,6 +767,18 @@ fn test_wrong_source_commit_and_database_target_are_denied() {
     refused(migrate(&branch), "full source SHA");
     let other = runtime_url.replace(database.name(), "unrelated");
     refused(migrate(&release(&url, &other)), "names differ");
+}
+
+/// The host waits for the pre-deploy command, so a silent server must end it.
+#[test]
+fn an_owner_address_that_never_answers_ends_the_release() {
+    // Accepts the connection and never says a word.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("postgres://owner:x@{}/d", silent.local_addr().unwrap());
+    let (ended, wait) = mpsc::channel();
+    thread::spawn(move || ended.send(migrate(&release(&url, &url)).unwrap_err().to_string()));
+    let failed = wait.recv_timeout(Duration::from_secs(20));
+    assert_eq!(failed.unwrap(), "Cannot connect to the database");
 }
 
 /// Another PostgreSQL server as far as the client can tell: every login to `named` ends up in

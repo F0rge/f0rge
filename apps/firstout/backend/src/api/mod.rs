@@ -136,7 +136,7 @@ pub async fn no_route(req: HttpRequest) -> HttpResponse {
     let known = |path: &str| req.resource_map().has_resource(path);
     if known(path) {
         return HttpResponse::MethodNotAllowed()
-            .insert_header((ALLOW, allowed_methods(&req)))
+            .insert_header((ALLOW, allowed_method(&req)))
             .json(json!({"detail": "Method Not Allowed"}));
     }
     if let Some(stripped) = path.strip_suffix('/').filter(|path| known(path)) {
@@ -157,28 +157,48 @@ pub async fn no_route(req: HttpRequest) -> HttpResponse {
     HttpResponse::NotFound().json(json!({"detail": "Not Found"}))
 }
 
-/// The methods some route accepts at this path, from the OpenAPI document.
-fn allowed_methods(req: &HttpRequest) -> String {
+/// FastAPI names only the methods of the first route that has the path, whatever others accept.
+/// That is nearly always the `GET`. These paths declare another one first; the last one is
+/// also matched by `PATCH /till/held-sales/{held_id}`, which comes before it.
+const NOT_GET_FIRST: [(&str, &str); 9] = [
+    ("/api/v1/auth/staff-tab", "POST"),
+    ("/api/v1/customers/{customer_id}/portal-invitations", "POST"),
+    ("/api/v1/picks", "POST"),
+    ("/api/v1/portal/orders", "POST"),
+    ("/api/v1/purchase-orders/{po_id}", "PATCH"),
+    ("/api/v1/settings/logo", "POST"),
+    ("/api/v1/skus/{sku_id}/photo", "POST"),
+    ("/api/v1/storefront/orders/{handoff_id}/refunds", "POST"),
+    ("/api/v1/till/held-sales/delete", "PATCH"),
+];
+
+/// The `Allow` header of a 405. Actix does not tell the order of its routes, so the order is
+/// written down here.
+fn allowed_method(req: &HttpRequest) -> &'static str {
     let pattern = req
         .resource_map()
         .match_pattern(req.path())
         .unwrap_or_default();
+    if let Some((_, method)) = NOT_GET_FIRST.iter().find(|(path, _)| *path == pattern) {
+        return method;
+    }
     let item = req
         .app_data::<web::Data<OpenApi>>()
-        .and_then(|document| document.paths.get_path_item(&pattern).cloned());
-    let item = item.unwrap_or_default();
+        .and_then(|document| document.paths.get_path_item(&pattern));
+    // The three pages of `configure_docs` are not in the document.
+    let Some(item) = item else {
+        return "GET";
+    };
+    // Without a `GET`, only `PATCH` and `DELETE` share a path, in that order.
     let methods = [
-        ("DELETE", item.delete.is_some()),
-        ("GET", item.get.is_some()),
-        ("PATCH", item.patch.is_some()),
-        ("POST", item.post.is_some()),
-        ("PUT", item.put.is_some()),
+        ("GET", &item.get),
+        ("PATCH", &item.patch),
+        ("POST", &item.post),
+        ("PUT", &item.put),
+        ("DELETE", &item.delete),
     ];
-    let allowed: Vec<&str> = methods
-        .into_iter()
-        .filter_map(|(name, known)| known.then_some(name))
-        .collect();
-    allowed.join(", ")
+    let first = methods.iter().find(|(_, operation)| operation.is_some());
+    first.map_or("GET", |(method, _)| method)
 }
 
 /// The OpenAPI document and the two pages that show it.
