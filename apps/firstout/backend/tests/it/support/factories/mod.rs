@@ -39,3 +39,6 @@ pub mod till_baskets;
 pub mod transfers;
 pub mod values;
 pub mod vat201;
+pub mod workspace_data;
+pub mod workspace_registry;
+pub mod workspace_rules;
