@@ -75,8 +75,10 @@ pub const ACTIVITY_STREAM: &str = "
     FROM mcp_action_activity WHERE team_id = $1 AND ($2 IS NULL OR user_id = $2)
 ";
 
+// Only actor IDs recorded by trusted writers in already-scoped event rows can name a user.
+// The client filters the result of that join and cannot nominate a directory ID.
 const EVENTS: &str = "
-), events AS (
+), events AS MATERIALIZED (
     SELECT id, created_at AT TIME ZONE 'UTC' AS at, 'books' AS source, actor_user_id,
            CASE WHEN document_type = 'bank_import' THEN coalesce(note, 'Updated bank import')
                 ELSE concat(action, ' ', document_type) END AS summary,
@@ -118,11 +120,7 @@ const EVENTS: &str = "
 ), visible AS (
     SELECT e.*, coalesce(nullif(u.display_name, ''), u.email::text, 'system') AS actor
     FROM events e
-    LEFT JOIN users u ON u.id = e.actor_user_id AND (
-        u.team_id = $1 OR EXISTS (
-            SELECT 1 FROM memberships m WHERE m.user_id = u.id AND m.team_id = $1
-        )
-    )
+    LEFT JOIN users u ON u.id = e.actor_user_id
 ), filtered AS (
     SELECT * FROM visible
     WHERE $5 IS NULL OR summary ILIKE $5 OR actor ILIKE $5 OR href ILIKE $5

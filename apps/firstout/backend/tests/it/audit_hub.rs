@@ -213,6 +213,21 @@ async fn audit_names_a_former_member_only_through_the_tenants_events() {
         "DELETE FROM memberships WHERE user_id = $1::uuid AND team_id = $2::uuid",
         &[&former, &team],
     );
+    #[derive(diesel::QueryableByName)]
+    struct Boundary {
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        confined: bool,
+    }
+
+    use diesel::RunQueryDsl as _;
+    let boundary: Boundary = diesel::sql_query(
+        "SELECT NOT (rolsuper OR rolbypassrls) AND NOT EXISTS (
+            SELECT 1 FROM books_events WHERE note = 'Local history fixture'
+         ) AS confined FROM pg_roles WHERE rolname = current_user",
+    )
+    .get_result(&mut app.app_connection())
+    .unwrap();
+    assert!(boundary.confined);
     let found = owner
         .get(&format!("{EVENTS}?q=Fictional%20Former"))
         .await
