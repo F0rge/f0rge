@@ -30,6 +30,7 @@ pub mod skus;
 pub mod stock;
 pub mod storefront;
 pub mod till;
+pub mod till_baskets;
 pub mod transfers;
 pub mod values;
 pub mod vat201;
