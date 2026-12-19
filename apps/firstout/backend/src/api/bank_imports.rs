@@ -70,6 +70,7 @@ input! {
 
 impl FormFields for BankImportForm {
     const REQUIRED_FILES: &'static [&'static str] = &["file"];
+    const FILE_ISSUES_FIRST: bool = true;
 }
 
 /// FastAPI exposes the multipart fields together with the file.

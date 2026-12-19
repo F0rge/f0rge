@@ -412,6 +412,8 @@ pub trait FormFields: FromPairs {
     const REQUIRED_FILES: &'static [&'static str] = &[];
     const OPTIONAL_FILES: &'static [&'static str] = &[];
     const REQUIRED_FILE_LISTS: &'static [&'static str] = &[];
+    /// Use when FastAPI declares the file parameters before the metadata.
+    const FILE_ISSUES_FIRST: bool = false;
 }
 
 /// A multipart or URL-encoded form. Reads into `(T, Uploads)`.
@@ -587,7 +589,11 @@ impl<T: FormFields + Send + 'static> Input for Form<T> {
             };
             Some((name.clone(), value))
         });
-        let fields = T::from_values("body", values, true, reader);
+        let mut metadata = Reader::default();
+        let fields = T::from_values("body", values, true, &mut metadata);
+        if !T::FILE_ISSUES_FIRST {
+            reader.absorb(std::mem::take(&mut metadata), |_| {});
+        }
         let mut complete = true;
         for (names, required) in [(T::REQUIRED_FILES, true), (T::OPTIONAL_FILES, false)] {
             for name in names {
@@ -631,6 +637,7 @@ impl<T: FormFields + Send + 'static> Input for Form<T> {
                 }
             }
         }
+        reader.absorb(metadata, |_| {});
         complete.then_some((fields?, self.uploads))
     }
 }
