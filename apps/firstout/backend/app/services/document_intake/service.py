@@ -17,6 +17,7 @@ from app.crud.proforma import ProformaCRUD
 from app.crud.purchase_order import PurchaseOrderCRUD
 from app.crud.sku import SkuCRUD
 from app.crud.supplier import SupplierCRUD
+from app.services.found import found
 from app.services.party_archive import assert_supplier_active
 from app.models.catalogue_list import SkuCategory
 from app.models.proforma import Proforma
@@ -63,7 +64,7 @@ from app.services.sku_classification import category_by_name
 from app.services.skus import SkuService
 from app.schemas.supplier import SupplierCreate
 from app.services.suppliers import SupplierService, normalize_vat_number, require_proforma_currency
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -194,9 +195,7 @@ class DocumentIntakeService:
         for line in kept:
             if line.sku_id is None:
                 continue
-            sku = await self.sku_crud.get_by_id(line.sku_id)
-            if sku is None:
-                raise NotFoundError("SKU not found")
+            sku = found(await self.sku_crud.get_by_id(line.sku_id), "SKU not found")
             if sku.is_archived:
                 raise ValidationError(f"Restore SKU {sku.our_ref} before creating a purchase order")
         unmatched = any(line.sku_id is None for line in kept)
@@ -294,9 +293,7 @@ class DocumentIntakeService:
         )
 
     async def create_sku(self, data: IntakeSkuCreate, user_id: uuid.UUID) -> IntakeSkuResponse:
-        supplier = await self.supplier_crud.get_by_id(data.supplier_id)
-        if supplier is None:
-            raise NotFoundError("Supplier not found")
+        supplier = found(await self.supplier_crud.get_by_id(data.supplier_id), "Supplier not found")
         assert_supplier_active(supplier)
         created = await self.skus.create(
             SkuCreate(
@@ -324,9 +321,9 @@ class DocumentIntakeService:
 
     async def _resolve_supplier(self, data: ProformaConfirmIn, document_currency: str) -> uuid.UUID:
         if data.supplier_id is not None:
-            supplier = await self.supplier_crud.get_by_id(data.supplier_id)
-            if supplier is None:
-                raise NotFoundError("Supplier not found")
+            supplier = found(
+                await self.supplier_crud.get_by_id(data.supplier_id), "Supplier not found"
+            )
             assert_supplier_active(supplier)
             require_proforma_currency(document_currency, supplier.default_currency)
             return data.supplier_id
@@ -344,9 +341,7 @@ class DocumentIntakeService:
         data: ProformaConfirmIn,
         kept: list[ConfirmLineIn],
     ) -> None:
-        po = await self.po_crud.get_by_id(po_id)
-        if po is None:
-            raise NotFoundError("Purchase order not found")
+        po = found(await self.po_crud.get_by_id(po_id), "Purchase order not found")
         kept_lines = []
         for line in kept:
             if line.sku_id is not None:

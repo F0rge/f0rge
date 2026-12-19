@@ -35,6 +35,7 @@ from app.schemas.page import Page, PageParams
 from app.services.chart_of_accounts import CODE_INVENTORY
 from app.services.permissions import PermissionService
 from app.services.vat import CENT
+from app.services.paging import list_page
 from f0rge_core.exceptions import NotFoundError, ValidationError
 from f0rge_db.crud import unit_of_work
 from f0rge_db.organisation import tenant_id_ctx
@@ -71,15 +72,11 @@ class JournalService:
         self.events = BooksEventService(db)
 
     async def list(self, params: PageParams, viewer_id: uuid.UUID) -> Page[JournalListItem]:
-        entries, total = await self.crud.list_page(
-            limit=params.limit,
-            offset=params.offset,
-            q=params.q,
+        return await list_page(
+            self.crud.list_page,
+            params,
+            self._to_list_item,
             where=await journals_visible_to(self.db, viewer_id),
-        )
-        return Page(
-            items=[self._to_list_item(entry) for entry in entries],
-            total=total,
         )
 
     async def list_by_ids(self, journal_ids: list[uuid.UUID]) -> list[JournalListItem]:

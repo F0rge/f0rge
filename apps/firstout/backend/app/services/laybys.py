@@ -7,6 +7,9 @@ from typing import Optional
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.found import found
+from app.services.items_label import items_label
+from app.services.paging import list_page
 from app.shop_dates import shop_today
 from app.crud.customer import CustomerCRUD
 from app.services.party_archive import require_active_customer
@@ -53,7 +56,7 @@ from app.services.sale_line_pricing import (
     SaleLineRequest,
     line_amounts,
 )
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -76,16 +79,7 @@ class LaybysService:
         params: PageParams,
         status: Optional[LaybyStatus] = None,
     ) -> Page[LaybyListItem]:
-        rows, total = await self.crud.list_page(
-            limit=params.limit,
-            offset=params.offset,
-            q=params.q,
-            status=status,
-        )
-        return Page(
-            items=[self._to_list_item(row) for row in rows],
-            total=total,
-        )
+        return await list_page(self.crud.list_page, params, self._to_list_item, status=status)
 
     async def list_by_ids(self, layby_ids: list[uuid.UUID]) -> list[LaybyListItem]:
         return [self._to_list_item(row) for row in await self.crud.list_by_ids(layby_ids)]
@@ -122,9 +116,7 @@ class LaybysService:
     async def create(self, data: LaybyCreate, user_id: uuid.UUID) -> LaybyResponse:
         customer = await require_active_customer(self.db, data.customer_id)
 
-        location = await self.location_crud.get_by_id(data.location_id)
-        if location is None:
-            raise NotFoundError("Location not found")
+        location = found(await self.location_crud.get_by_id(data.location_id), "Location not found")
         if location.is_archived:
             raise ConflictError("Cannot create layby at archived location")
 
@@ -411,9 +403,7 @@ class LaybysService:
     ) -> SalePricePreview:
         requests = []
         for line in lines:
-            sku = await self.sku_crud.get_by_id(line.sku_id)
-            if sku is None:
-                raise NotFoundError("SKU not found")
+            sku = found(await self.sku_crud.get_by_id(line.sku_id), "SKU not found")
             assert_sku_sellable(sku)
             # Layby lines carry no discount or price override.
             requests.append(SaleLineRequest(sku=sku, qty=line.qty))
@@ -454,10 +444,7 @@ class LaybysService:
         )
 
     async def _get_or_404(self, layby_id: uuid.UUID, *, for_update: bool = False) -> Layby:
-        layby = await self.crud.get_by_id(layby_id, for_update=for_update)
-        if layby is None:
-            raise NotFoundError("Layby not found")
-        return layby
+        return found(await self.crud.get_by_id(layby_id, for_update=for_update), "Layby not found")
 
     async def _require_active(self, layby_id: uuid.UUID) -> Layby:
         layby = await self._get_or_404(layby_id, for_update=True)
@@ -484,16 +471,6 @@ class LaybysService:
         else:
             layby.status = LaybyStatus.OPEN
 
-    @staticmethod
-    def _items_label(layby: Layby) -> str:
-        if not layby.lines:
-            return "—"
-        first = layby.lines[0]
-        base = f"{first.sku.our_ref} — {first.sku.name}"
-        if len(layby.lines) == 1:
-            return base
-        return f"{base} +{len(layby.lines) - 1}"
-
     def _to_list_item(self, layby: Layby) -> LaybyListItem:
         balance = layby.total_inc_vat - layby.amount_paid
         return LaybyListItem(
@@ -514,7 +491,7 @@ class LaybysService:
             amount_paid=layby.amount_paid,
             balance=balance,
             notes=layby.notes,
-            items_label=self._items_label(layby),
+            items_label=items_label(layby.lines, lambda line: line.sku.name),
             created_at=layby.created_at,
             updated_at=layby.updated_at,
         )

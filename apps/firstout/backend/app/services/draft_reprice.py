@@ -16,6 +16,7 @@ from app.crud.customer import CustomerCRUD
 from app.crud.sku import SkuCRUD
 from app.models.quote import Quote, QuoteStatus
 from app.models.sales_order import SalesOrder, SalesOrderStatus
+from app.services.found import found
 from app.services.pricing import shows_prices_including_vat
 from app.services.sale_line_pricing import (
     PricingAuthority,
@@ -23,7 +24,6 @@ from app.services.sale_line_pricing import (
     SaleLineRequest,
     document_totals,
 )
-from f0rge_core.exceptions import NotFoundError
 from f0rge_db.crud import unit_of_work
 
 
@@ -56,9 +56,7 @@ class DraftRepriceService:
         return DraftDocumentCounts(quotes=int(quotes or 0), sales_orders=int(orders or 0))
 
     async def reprice(self, customer_id: uuid.UUID) -> DraftDocumentCounts:
-        customer = await self.customers.get_by_id(customer_id)
-        if customer is None:
-            raise NotFoundError("Customer not found")
+        customer = found(await self.customers.get_by_id(customer_id), "Customer not found")
         including_vat = shows_prices_including_vat(customer)
 
         quotes = (
@@ -97,9 +95,7 @@ class DraftRepriceService:
                 lines = [line for line in document.lines if line.discount_percent is not None]
                 requests = []
                 for line in lines:
-                    sku = await self.skus.get_by_id(line.sku_id)
-                    if sku is None:
-                        raise NotFoundError("SKU not found")
+                    sku = found(await self.skus.get_by_id(line.sku_id), "SKU not found")
                     requests.append(
                         SaleLineRequest(
                             sku=sku, qty=line.qty, discount_percent=line.discount_percent

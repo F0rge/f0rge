@@ -14,6 +14,7 @@ from app.services.invoice_pdf import (
     SellerDetails,
     draw_seller_logo,
 )
+from f0rge_core.exceptions import ValidationError
 
 
 def build_packing_sheet_pdf(
@@ -78,6 +79,14 @@ def build_packing_sheet_pdf(
 
     pdf.save()
     return buffer.getvalue()
+
+
+def resolve_fx(currency: str, fx_to_zar: Optional[Decimal]) -> Decimal:
+    if currency == "ZAR":
+        return Decimal("1")
+    if fx_to_zar is None or fx_to_zar <= 0:
+        raise ValidationError("fx_to_zar is required and must be positive for foreign currency")
+    return fx_to_zar
 
 
 def convert_bill_to_zar(

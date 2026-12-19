@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.crud.catalogue_list import MaterialCRUD, SkuCategoryCRUD
 from app.crud.ops_commerce import SHOP_CATEGORIES
 from app.models.catalogue_list import MATERIAL_FAMILIES, Material, SkuCategory
+from app.services.found import found
 from app.services.sku_classification import finish_label
 from app.services.skus import field_errors
 from app.schemas.catalogue_list import (
@@ -218,10 +219,7 @@ class CategoryService:
         return value
 
     async def _get(self, category_id: uuid.UUID) -> SkuCategory:
-        category = await self.crud.get_by_id(category_id)
-        if category is None:
-            raise NotFoundError("Category not found")
-        return category
+        return found(await self.crud.get_by_id(category_id), "Category not found")
 
     async def _response(self, category_id: uuid.UUID) -> CategoryResponse:
         category = await self._get(category_id)
@@ -364,10 +362,7 @@ class MaterialService:
         return f"An active material is already called '{name}'."
 
     async def _get(self, material_id: uuid.UUID) -> Material:
-        material = await self.crud.get_by_id(material_id)
-        if material is None:
-            raise NotFoundError("Material not found")
-        return material
+        return found(await self.crud.get_by_id(material_id), "Material not found")
 
     async def _reloaded(self, material_id: uuid.UUID) -> MaterialResponse:
         return self._response(await self._get(material_id), await self.crud.active_sku_counts())

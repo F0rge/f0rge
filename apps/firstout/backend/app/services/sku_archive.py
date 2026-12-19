@@ -29,6 +29,7 @@ from app.models.stocktake import Stocktake, StocktakeLine
 from app.models.team import Team
 from app.models.transfer import Transfer, TransferLine
 from app.schemas.quantity import quantity_text
+from app.services.found import found
 from app.services.record_workspace_filters import payload_hash
 from f0rge_core.exceptions import ConflictError, NotFoundError
 from f0rge_db.crud import unit_of_work
@@ -53,9 +54,7 @@ class SkuArchiveService:
         The tenant row serializes graph edits, including insertion of a previously
         absent dependency. Locking existing BOM rows alone cannot protect that gap.
         """
-        team_id = tenant_id_ctx.get()
-        if team_id is None:
-            raise NotFoundError("Organisation not found")
+        team_id = found(tenant_id_ctx.get(), "Organisation not found")
         await self.db.execute(select(Team.id).where(Team.id == team_id).with_for_update())
         if ids:
             refreshed = await self.db.scalars(

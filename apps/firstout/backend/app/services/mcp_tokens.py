@@ -20,8 +20,9 @@ from app.schemas.mcp_token import (
     McpTokenIssued,
     McpTokenResponse,
 )
+from app.services.found import found
 from app.services.record_workspace_tokens import signing_key
-from f0rge_core.exceptions import ConflictError, NotFoundError, UnauthorizedError
+from f0rge_core.exceptions import ConflictError, UnauthorizedError
 from f0rge_db.crud import unit_of_work
 
 _RECENT_ACTIVITY_LIMIT = 30
@@ -145,9 +146,7 @@ class McpTokenService:
             )
 
     async def _lock_owned(self, user_id: uuid.UUID, token_id: uuid.UUID) -> McpToken:
-        token = await self.crud.lock_owned(user_id, token_id)
-        if token is None:
-            raise NotFoundError("MCP token not found")
+        token = found(await self.crud.lock_owned(user_id, token_id), "MCP token not found")
         if await self.crud.active_clerk_identity(user_id) is None:
             raise ForbiddenError("Active staff membership is required")
         return token

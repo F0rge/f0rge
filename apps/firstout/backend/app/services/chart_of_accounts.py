@@ -7,6 +7,7 @@ from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.found import found
 from app.shop_dates import shop_today
 from app.crud.account import AccountCRUD
 from app.crud.category_account_map import CategoryAccountMapCRUD
@@ -15,7 +16,7 @@ from app.models.category_account_map import CategoryAccountMap
 from app.models.journal import JournalDocumentType, JournalEntry, JournalLine, JournalStatus
 from app.services.accounts import require_postable_account
 from app.services.books_periods import assert_date_postable
-from f0rge_core.exceptions import NotFoundError, ValidationError
+from f0rge_core.exceptions import ValidationError
 from f0rge_db.crud import unit_of_work
 
 # Seeded chart-of-accounts codes (S6).
@@ -135,32 +136,21 @@ class ChartOfAccountsSeedService:
                 await self.crud.add_and_flush(self._system_account(code, name, account_type))
 
     async def ensure_opening_equity(self) -> None:
-        if await self.crud.get_by_code(CODE_OPENING) is not None:
-            return
-        async with unit_of_work(self.db):
-            await self.crud.add_and_flush(
-                self._system_account(CODE_OPENING, "Opening balances", AccountType.EQUITY)
-            )
+        await self._ensure(CODE_OPENING)
 
     async def ensure_customer_deposits(self) -> None:
-        if await self.crud.get_by_code(CODE_DEPOSITS) is not None:
-            return
-        async with unit_of_work(self.db):
-            await self.crud.add_and_flush(
-                self._system_account(CODE_DEPOSITS, "Customer deposits", AccountType.LIABILITY)
-            )
+        await self._ensure(CODE_DEPOSITS)
 
     async def ensure_storefront_gateway_clearing(self) -> None:
-        if await self.crud.get_by_code(CODE_STOREFRONT_CLEARING) is not None:
+        await self._ensure(CODE_STOREFRONT_CLEARING)
+
+    async def _ensure(self, code: str) -> None:
+        """Add one ``CHART_OF_ACCOUNTS`` account when the books lack it."""
+        if await self.crud.get_by_code(code) is not None:
             return
+        account = next(row for row in CHART_OF_ACCOUNTS if row[0] == code)
         async with unit_of_work(self.db):
-            await self.crud.add_and_flush(
-                self._system_account(
-                    CODE_STOREFRONT_CLEARING,
-                    "Storefront gateway clearing",
-                    AccountType.ASSET,
-                )
-            )
+            await self.crud.add_and_flush(self._system_account(*account))
 
     async def ensure_category_chart(self) -> None:
         async with unit_of_work(self.db):
@@ -247,9 +237,7 @@ class LedgerPostingService:
         codes = {code for code, _, _ in lines}
         accounts = await self.account_crud.lock_posting_accounts_by_code(codes)
         for code, _, _ in lines:
-            account = accounts.get(code)
-            if account is None:
-                raise NotFoundError(f"Account {code} not found")
+            account = found(accounts.get(code), f"Account {code} not found")
             require_postable_account(account)
 
         entry = JournalEntry(

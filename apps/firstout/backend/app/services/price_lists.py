@@ -19,8 +19,9 @@ from app.schemas.price_list import (
     PriceListResponse,
     PriceListUpdate,
 )
+from app.services.found import found
 from app.services.suspect_price import average_costs_by_sku_id, is_below_average_cost
-from f0rge_core.exceptions import ConflictError, NotFoundError
+from f0rge_core.exceptions import ConflictError
 from f0rge_db.crud import unit_of_work
 
 
@@ -97,9 +98,7 @@ class PriceListService:
         data: PriceListItemUpsert,
     ) -> PriceListResponse:
         self._require_active(await self.crud.get_by_id(price_list_id))
-        sku = await self.sku_crud.get_by_id(data.sku_id)
-        if sku is None:
-            raise NotFoundError("SKU not found")
+        found(await self.sku_crud.get_by_id(data.sku_id), "SKU not found")
         item = await self.crud.get_item(price_list_id, data.sku_id)
         async with unit_of_work(self.db):
             if item is None:
@@ -115,9 +114,7 @@ class PriceListService:
 
     async def delete_item(self, price_list_id: uuid.UUID, sku_id: uuid.UUID) -> PriceListResponse:
         self._require_active(await self.crud.get_by_id(price_list_id))
-        item = await self.crud.get_item(price_list_id, sku_id)
-        if item is None:
-            raise NotFoundError("Price list item not found")
+        item = found(await self.crud.get_item(price_list_id, sku_id), "Price list item not found")
         async with unit_of_work(self.db):
             await self.db.delete(item)
         return await self.get(price_list_id)

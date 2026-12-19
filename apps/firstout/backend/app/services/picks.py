@@ -4,6 +4,7 @@ from f0rge_db.organisation import tenant_id_ctx
 
 import uuid
 from collections import defaultdict
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Optional
 
@@ -20,6 +21,7 @@ from app.crud.purchase_order import LocationStockCRUD
 from app.crud.sales_order import SalesOrderCRUD
 from app.crud.sku import SkuCRUD
 from app.crud.sku_bom_line import SkuBomLineCRUD
+from app.services.found import found
 from app.services.sku_bom import whole_component_qty
 from app.crud.tax_invoice import TaxInvoiceCRUD
 from app.crud.team_settings import TeamSettingsCRUD
@@ -67,7 +69,7 @@ from app.services.settlement import assert_invoice_fulfillable
 from app.services.till_invoice_pick import TillInvoicePick, is_invoice_reserved
 from app.services.transfers import TransferService
 from app.services.sku_archive import SkuArchiveService
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -284,9 +286,9 @@ class PickService:
                 available = on_hand.get((line.sku_id, item.location_id), 0)
                 if item.qty > available:
                     raise ValidationError("Allocated qty exceeds on-hand")
-                location = await self.location_crud.get_by_id(item.location_id)
-                if location is None:
-                    raise NotFoundError("Location not found")
+                location = found(
+                    await self.location_crud.get_by_id(item.location_id), "Location not found"
+                )
                 if location.is_archived:
                     raise ConflictError("Cannot allocate from archived location")
                 new_allocs.append(PickAllocation(location_id=item.location_id, qty=item.qty))
@@ -303,9 +305,7 @@ class PickService:
         data: PickConfirm,
         user_id: uuid.UUID,
     ) -> PickResponse:
-        pick = await self.crud.get_by_id(pick_id, for_update=True)
-        if pick is None:
-            raise NotFoundError("Pick not found")
+        pick = found(await self.crud.get_by_id(pick_id, for_update=True), "Pick not found")
         if pick.status != PickStatus.DRAFT:
             raise ConflictError("Pick is not a draft")
         for line in pick.lines:
@@ -552,41 +552,34 @@ class PickService:
             existing = await self.delivery_crud.get_active_by_invoice_id(pick.invoice_id)
             if existing is not None:
                 return
-        invoice_id = None
-        layby_id = None
-        sales_order_id = None
-        if (
-            retain_document_source
-            and pick.source_type == PickSourceType.LAYBY
-            and pick.source_id is not None
-        ):
-            existing = await self.delivery_crud.get_active_by_layby_id(pick.source_id)
-            if existing is not None:
+        documents = {
+            PickSourceType.LAYBY: (
+                DeliverySourceType.LAYBY,
+                "layby_id",
+                self.delivery_crud.get_active_by_layby_id,
+            ),
+            PickSourceType.SALES_ORDER: (
+                DeliverySourceType.SALES_ORDER,
+                "sales_order_id",
+                self.delivery_crud.get_active_by_sales_order_id,
+            ),
+        }
+        document = documents.get(pick.source_type) if retain_document_source else None
+        if document is not None and pick.source_id is not None:
+            source_type, id_field, get_active = document
+            if await get_active(pick.source_id) is not None:
                 return
-            source_type = DeliverySourceType.LAYBY
-            layby_id = pick.source_id
-        elif (
-            retain_document_source
-            and pick.source_type == PickSourceType.SALES_ORDER
-            and pick.source_id is not None
-        ):
-            existing = await self.delivery_crud.get_active_by_sales_order_id(pick.source_id)
-            if existing is not None:
-                return
-            source_type = DeliverySourceType.SALES_ORDER
-            sales_order_id = pick.source_id
+            source_id = pick.source_id
         elif pick.invoice_id is not None:
-            source_type = DeliverySourceType.INVOICE
-            invoice_id = pick.invoice_id
+            source_type, id_field = DeliverySourceType.INVOICE, "invoice_id"
+            source_id = pick.invoice_id
         else:
             return
 
-        if invoice_id is None and pick.invoice_id is not None:
+        if source_type != DeliverySourceType.INVOICE and pick.invoice_id is not None:
             from app.services.archive_documents import assert_operational_document
 
-            invoice = await self.invoice_crud.get_by_id(pick.invoice_id)
-            if invoice is None:
-                raise NotFoundError("Invoice not found")
+            invoice = found(await self.invoice_crud.get_by_id(pick.invoice_id), "Invoice not found")
             assert_operational_document(invoice)
             assert_invoice_fulfillable(invoice)
             await self.deliveries.deliverable_invoice_lines(invoice)
@@ -607,11 +600,7 @@ class PickService:
         ]
         await self.deliveries.create_from_pick(
             DeliveryCreate(
-                source_type=source_type,
-                invoice_id=invoice_id,
-                layby_id=layby_id,
-                sales_order_id=sales_order_id,
-                location_id=location_id,
+                source_type=source_type, location_id=location_id, **{id_field: source_id}
             ),
             user_id,
             lines_override=overrides,
@@ -619,9 +608,7 @@ class PickService:
 
     async def _assert_new_sku_active(self, sku_id: uuid.UUID) -> None:
         await SkuArchiveService(self.db).lock_skus([sku_id])
-        sku = await self.sku_crud.get_by_id(sku_id)
-        if sku is None:
-            raise NotFoundError("SKU not found")
+        sku = found(await self.sku_crud.get_by_id(sku_id), "SKU not found")
         if sku.is_archived:
             raise ValidationError(f"Restore SKU {sku.our_ref} before creating a new pick")
 
@@ -634,9 +621,7 @@ class PickService:
         await self._assert_new_sku_active(sku_id)
         kit, kit_qty, needs = await self._explode_sku(sku_id, qty)
         if customer_id is not None:
-            customer = await self.customer_crud.get_by_id(customer_id)
-            if customer is None:
-                raise NotFoundError("Customer not found")
+            found(await self.customer_crud.get_by_id(customer_id), "Customer not found")
         return _PickOrigin(
             source_type=PickSourceType.TILL,
             source_id=None,
@@ -648,9 +633,9 @@ class PickService:
         )
 
     async def _origin_from_invoice(self, invoice_id: uuid.UUID) -> "_PickOrigin":
-        invoice = await self.invoice_crud.get_by_id(invoice_id, for_update=True)
-        if invoice is None:
-            raise NotFoundError("Invoice not found")
+        invoice = found(
+            await self.invoice_crud.get_by_id(invoice_id, for_update=True), "Invoice not found"
+        )
         from app.services.archive_documents import assert_operational_document
 
         assert_operational_document(invoice)
@@ -670,9 +655,7 @@ class PickService:
         )
 
     async def _origin_from_layby(self, layby_id: uuid.UUID) -> "_PickOrigin":
-        layby = await self.layby_crud.get_by_id(layby_id, for_update=True)
-        if layby is None:
-            raise NotFoundError("Layby not found")
+        layby = found(await self.layby_crud.get_by_id(layby_id, for_update=True), "Layby not found")
         if layby.status not in (LaybyStatus.OPEN, LaybyStatus.READY):
             raise ConflictError("Layby is not open")
         kit_sku_id, kit_qty, needs = await self._explode_document_lines(
@@ -738,12 +721,13 @@ class PickService:
         )
 
     async def _origin_from_sales_order_line(self, line_id: uuid.UUID) -> "_PickOrigin":
-        line = await self.sales_order_crud.get_line_by_id(line_id)
-        if line is None:
-            raise NotFoundError("Sales order line not found")
-        order = await self.sales_order_crud.get_by_id(line.sales_order_id, for_update=True)
-        if order is None:
-            raise NotFoundError("Sales order not found")
+        line = found(
+            await self.sales_order_crud.get_line_by_id(line_id), "Sales order line not found"
+        )
+        order = found(
+            await self.sales_order_crud.get_by_id(line.sales_order_id, for_update=True),
+            "Sales order not found",
+        )
         from app.services.archive_documents import assert_operational_document
 
         assert_operational_document(order)
@@ -814,9 +798,7 @@ class PickService:
         sku_id: uuid.UUID,
         qty: int,
     ) -> tuple[object, int, list[ComponentNeed]]:
-        sku = await self.sku_crud.get_by_id(sku_id)
-        if sku is None:
-            raise NotFoundError("SKU not found")
+        sku = found(await self.sku_crud.get_by_id(sku_id), "SKU not found")
         bom = await self.bom_crud.list_by_parent(sku.id)
         if not bom:
             raise ValidationError("SKU is not a kit")
@@ -839,9 +821,7 @@ class PickService:
         return allocate(needs, stocks, prefer, priority)
 
     async def _settings(self, user_id: uuid.UUID) -> tuple[bool, list[uuid.UUID]]:
-        user = await self.user_crud.get_by_id(user_id)
-        if user is None:
-            raise NotFoundError("User not found")
+        user = found(await self.user_crud.get_by_id(user_id), "User not found")
         settings = await self.settings_crud.get_or_create_for_team(
             (tenant_id_ctx.get() or user.team_id)
         )
@@ -888,9 +868,7 @@ class PickService:
         return first_warehouse_id(metas, priority, prefer)
 
     async def _active_location(self, location_id: uuid.UUID):
-        location = await self.location_crud.get_by_id(location_id)
-        if location is None:
-            raise NotFoundError("Location not found")
+        location = found(await self.location_crud.get_by_id(location_id), "Location not found")
         if location.is_archived:
             raise ConflictError("Location is archived")
         return location
@@ -935,9 +913,7 @@ class PickService:
 
         lines = []
         for line in result.lines:
-            sku = await self.sku_crud.get_by_id(line.sku_id)
-            if sku is None:
-                raise NotFoundError("SKU not found")
+            sku = found(await self.sku_crud.get_by_id(line.sku_id), "SKU not found")
             qty_by_location = {item.location_id: item.qty for item in line.allocations}
             lines.append(
                 PickLineResponse(
@@ -953,10 +929,7 @@ class PickService:
         return lines
 
     async def _get_or_404(self, pick_id: uuid.UUID, *, for_update: bool = False) -> Pick:
-        pick = await self.crud.get_by_id(pick_id, for_update=for_update)
-        if pick is None:
-            raise NotFoundError("Pick not found")
-        return pick
+        return found(await self.crud.get_by_id(pick_id, for_update=for_update), "Pick not found")
 
     async def _to_response(
         self,
@@ -1017,23 +990,13 @@ class PickService:
 _StockSnapshot = tuple[list[Location], dict[tuple[uuid.UUID, uuid.UUID], LocationStock]]
 
 
+@dataclass
 class _PickOrigin:
-    def __init__(
-        self,
-        source_type: PickSourceType,
-        source_id: Optional[uuid.UUID],
-        kit_sku_id: Optional[uuid.UUID],
-        kit_qty: Optional[int],
-        customer_id: Optional[uuid.UUID],
-        invoice_id: Optional[uuid.UUID],
-        needs: list[ComponentNeed],
-        sales_order_line_id: Optional[uuid.UUID] = None,
-    ) -> None:
-        self.source_type = source_type
-        self.source_id = source_id
-        self.kit_sku_id = kit_sku_id
-        self.kit_qty = kit_qty
-        self.customer_id = customer_id
-        self.invoice_id = invoice_id
-        self.needs = needs
-        self.sales_order_line_id = sales_order_line_id
+    source_type: PickSourceType
+    source_id: Optional[uuid.UUID]
+    kit_sku_id: Optional[uuid.UUID]
+    kit_qty: Optional[int]
+    customer_id: Optional[uuid.UUID]
+    invoice_id: Optional[uuid.UUID]
+    needs: list[ComponentNeed]
+    sales_order_line_id: Optional[uuid.UUID] = None

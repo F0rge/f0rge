@@ -9,13 +9,13 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.found import found
+from app.services.paging import list_page
 from app.shop_dates import shop_today
 from app.crud.account import AccountCRUD
 from app.crud.bill import BillCRUD
 from app.crud.journal import JournalCRUD
 from app.crud.payment import PaymentCRUD
-from app.crud.team_settings import TeamSettingsCRUD
-from app.crud.user import TeamCRUD
 from app.crud.tax_invoice import TaxInvoiceCRUD
 from app.models.bill import Bill, BillApprovalStatus
 from app.models.credit_note import CreditNote
@@ -41,7 +41,7 @@ from app.services.chart_of_accounts import (
     CODE_FX,
     LedgerPostingService,
 )
-from app.services.packing_sheet import convert_bill_to_zar
+from app.services.packing_sheet import convert_bill_to_zar, resolve_fx
 from app.services.books_periods import assert_date_postable
 from app.services.settings import SettingsService
 from app.services.document_pdf import DocumentData, DocumentParty
@@ -87,17 +87,13 @@ class PaymentService:
         bill_id: Optional[uuid.UUID] = None,
         customer_id: Optional[uuid.UUID] = None,
     ) -> Page[PaymentResponse]:
-        payments, total = await self.crud.list_page(
-            limit=params.limit,
-            offset=params.offset,
-            q=params.q,
+        return await list_page(
+            self.crud.list_page,
+            params,
+            self._to_response,
             invoice_id=invoice_id,
             bill_id=bill_id,
             customer_id=customer_id,
-        )
-        return Page(
-            items=[self._to_response(payment) for payment in payments],
-            total=total,
         )
 
     async def create(
@@ -193,9 +189,9 @@ class PaymentService:
         return payment, invoice
 
     async def _invoice_for_allocation(self, invoice_id: uuid.UUID, amount: Decimal) -> TaxInvoice:
-        invoice = await self.invoice_crud.get_by_id(invoice_id, for_update=True)
-        if invoice is None:
-            raise NotFoundError("Invoice not found")
+        invoice = found(
+            await self.invoice_crud.get_by_id(invoice_id, for_update=True), "Invoice not found"
+        )
         assert_operational_document(invoice)
         remaining = await self.assert_invoice_owing(invoice)
         if amount > remaining:
@@ -241,7 +237,7 @@ class PaymentService:
         currency = SupplierService.normalize_currency(data.currency)
         amount = assert_payment_cents(data.amount)
         bill, cleared_zar = await self._bill_for_allocation(data.bill_id, amount, currency)
-        fx_to_zar = self._resolve_fx(currency, data.fx_to_zar)
+        fx_to_zar = resolve_fx(currency, data.fx_to_zar)
         settlement_zar = cents(convert_bill_to_zar(amount, currency, fx_to_zar))
         if settlement_zar <= 0:
             raise ValidationError("Payment is too small to reduce this bill.")
@@ -267,9 +263,7 @@ class PaymentService:
     async def _bill_for_allocation(
         self, bill_id: uuid.UUID, amount: Decimal, currency: str
     ) -> tuple[Bill, Decimal]:
-        bill = await self.bill_crud.get_by_id(bill_id, for_update=True)
-        if bill is None:
-            raise NotFoundError("Bill not found")
+        bill = found(await self.bill_crud.get_by_id(bill_id, for_update=True), "Bill not found")
         assert_operational_document(bill)
         if bill.approval_status != BillApprovalStatus.APPROVED:
             raise ValidationError("Approve this bill before recording a payment against it.")
@@ -362,7 +356,7 @@ class PaymentService:
             if total_allocated != amount:
                 raise ValidationError("Allocate the full amount to bills.")
             await require_active_supplier(self.db, data.party_id)
-        fx = self._resolve_fx(currency, data.fx_to_zar)
+        fx = resolve_fx(currency, data.fx_to_zar)
         amount_zar = cents(convert_bill_to_zar(amount, currency, fx))
         if amount_zar <= 0:
             raise ValidationError("Payment is too small to reduce this bill.")
@@ -515,10 +509,9 @@ class PaymentService:
         return self._to_response(await self._get_payment(payment_id))
 
     async def _get_payment(self, payment_id: uuid.UUID, *, for_update: bool = False) -> Payment:
-        payment = await self.crud.get_by_id(payment_id, for_update=for_update)
-        if payment is None:
-            raise NotFoundError("Payment not found")
-        return payment
+        return found(
+            await self.crud.get_by_id(payment_id, for_update=for_update), "Payment not found"
+        )
 
     async def void(
         self, payment_id: uuid.UUID, reason: str, user_id: Optional[uuid.UUID] = None
@@ -648,9 +641,7 @@ class PaymentService:
         )
 
     async def document_data(self, payment_id: uuid.UUID) -> DocumentData:
-        payment = await self.crud.get_by_id(payment_id)
-        if payment is None:
-            raise NotFoundError("Payment not found")
+        payment = found(await self.crud.get_by_id(payment_id), "Payment not found")
         received = payment.direction == PaymentDirection.IN
         amount = f"{payment.amount:.2f} {payment.currency}"
         details: list[tuple[str, str]] = []
@@ -721,23 +712,7 @@ class PaymentService:
         )
 
     async def serve_pdf(self, payment_id: uuid.UUID) -> Response:
-        data = await self.document_data(payment_id)
-        pdf_bytes = await SettingsService(self.db).render_document(data)
-        return Response(content=pdf_bytes, media_type="application/pdf")
-
-    async def _team_settings(self):
-        team = await TeamCRUD(self.db).get_first()
-        if team is None:
-            raise NotFoundError("Team not found")
-        return await TeamSettingsCRUD(self.db).get_or_create_for_team(team.id)
-
-    @staticmethod
-    def _resolve_fx(currency: str, fx_to_zar: Optional[Decimal]) -> Decimal:
-        if currency == "ZAR":
-            return Decimal("1")
-        if fx_to_zar is None or fx_to_zar <= 0:
-            raise ValidationError("fx_to_zar is required and must be positive for foreign currency")
-        return fx_to_zar
+        return await SettingsService(self.db).serve_document(await self.document_data(payment_id))
 
     @staticmethod
     def _allocation_responses(payment: Payment) -> list[PaymentAllocationResponse]:

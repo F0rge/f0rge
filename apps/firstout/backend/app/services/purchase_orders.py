@@ -13,6 +13,8 @@ from fastapi.responses import Response
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.found import found
+from app.services.paging import list_page
 from app.shop_dates import shop_today
 from app.crud.location import LocationCRUD
 from app.crud.proforma import ProformaCRUD
@@ -66,7 +68,7 @@ from app.services.suppliers import SupplierService, require_proforma_currency
 from app.permissions import USERS_MANAGE
 from app.services.permissions import PermissionService
 from app.services.sku_archive import SkuArchiveService
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 
 
@@ -111,16 +113,8 @@ class PurchaseOrderService:
         status: Optional[PurchaseOrderStatus] = None,
         needs_skus: bool = False,
     ) -> Page[PurchaseOrderListItem]:
-        orders, total = await self.crud.list_page(
-            limit=params.limit,
-            offset=params.offset,
-            q=params.q,
-            status=status,
-            needs_skus=needs_skus,
-        )
-        return Page(
-            items=[self._to_list_item(po) for po in orders],
-            total=total,
+        return await list_page(
+            self.crud.list_page, params, self._to_list_item, status=status, needs_skus=needs_skus
         )
 
     async def list_by_ids(self, po_ids: list[uuid.UUID]) -> list[PurchaseOrderListItem]:
@@ -139,9 +133,7 @@ class PurchaseOrderService:
         return response
 
     async def create(self, data: PurchaseOrderCreate, user_id: uuid.UUID) -> PurchaseOrderResponse:
-        user = await self.user_crud.get_by_id(user_id)
-        if user is None:
-            raise NotFoundError("User not found")
+        user = found(await self.user_crud.get_by_id(user_id), "User not found")
         # A missing settings row is committed by get_or_create. Initialize it
         # before taking proforma/catalogue locks, and reuse it below.
         team_settings = await TeamSettingsCRUD(self.db).get_or_create_for_team(
@@ -150,9 +142,10 @@ class PurchaseOrderService:
         supplier = await require_active_supplier(self.db, data.supplier_id)
 
         if data.proforma_id is not None:
-            proforma = await self.proforma_crud.get_by_id(data.proforma_id, for_update=True)
-            if proforma is None:
-                raise NotFoundError("Proforma not found")
+            proforma = found(
+                await self.proforma_crud.get_by_id(data.proforma_id, for_update=True),
+                "Proforma not found",
+            )
             if proforma.is_archived:
                 raise ValidationError(
                     "Restore the proforma before using it on a new purchase order"
@@ -219,9 +212,7 @@ class PurchaseOrderService:
                 if item.id is None:
                     await self.crud.add_and_flush(_po_line_from_write(po.id, item, supplier_code))
                     continue
-                row = existing.get(item.id)
-                if row is None:
-                    raise NotFoundError("Purchase order line not found")
+                row = found(existing.get(item.id), "Purchase order line not found")
                 _apply_line_write(row, item, supplier_code)
                 seen.add(item.id)
             for line_id, row in existing.items():
@@ -240,9 +231,10 @@ class PurchaseOrderService:
         assert_operational_document(po)
         if po.status != PurchaseOrderStatus.PENDING_APPROVAL:
             raise ConflictError("Only a purchase order waiting for approval can be edited.")
-        line = next((row for row in po.lines if row.id == line_id), None)
-        if line is None:
-            raise NotFoundError("Purchase order line not found")
+        line = found(
+            next((row for row in po.lines if row.id == line_id), None),
+            "Purchase order line not found",
+        )
         if line.sku_id is not None:
             raise ConflictError("This line already has a SKU.")
         supplier_code = _blank_to_none(line.supplier_code)
@@ -260,17 +252,16 @@ class PurchaseOrderService:
         # SKU creation committed independently. Reacquire and refresh before
         # assigning it: it may have been archived during that commit boundary.
         await SkuArchiveService(self.db).lock_skus([created.id])
-        created_sku = await self.sku_crud.get_by_id(created.id)
-        if created_sku is None:
-            raise NotFoundError("SKU not found")
+        created_sku = found(await self.sku_crud.get_by_id(created.id), "SKU not found")
         if created_sku.is_archived:
             raise ValidationError(
                 f"Restore SKU {created_sku.our_ref} before assigning it to a purchase order"
             )
         po = await self._reload(po_id)
-        current = next((row for row in po.lines if row.id == line_id), None)
-        if current is None:
-            raise NotFoundError("Purchase order line not found")
+        current = found(
+            next((row for row in po.lines if row.id == line_id), None),
+            "Purchase order line not found",
+        )
         price = SkuSupplierPrice(
             sku_id=created.id,
             supplier_id=po.supplier_id,
@@ -354,67 +345,52 @@ class PurchaseOrderService:
         if po.status != PurchaseOrderStatus.ON_WATER:
             raise ConflictError("Purchase order must be on water to land")
 
-        supplier = po.supplier
-        factory_cur = SupplierService.normalize_currency(
-            factory_currency or supplier.default_currency
-        )
-        freight_cur = SupplierService.normalize_currency(freight_currency)
-        clearance_cur = SupplierService.normalize_currency(clearance_currency)
-
-        foreign_currencies = {factory_cur, freight_cur, clearance_cur} - {"ZAR"}
-        if len(foreign_currencies) > 1:
+        bills = [
+            (kind, number, amount, SupplierService.normalize_currency(currency), file)
+            for kind, number, amount, currency, file in (
+                (
+                    LandingBillKind.FACTORY,
+                    factory_invoice_number,
+                    factory_amount,
+                    factory_currency or po.supplier.default_currency,
+                    factory_file,
+                ),
+                (
+                    LandingBillKind.FREIGHT,
+                    freight_invoice_number,
+                    freight_amount,
+                    freight_currency,
+                    freight_file,
+                ),
+                (
+                    LandingBillKind.CLEARANCE,
+                    clearance_invoice_number,
+                    clearance_amount,
+                    clearance_currency,
+                    clearance_file,
+                ),
+            )
+        ]
+        factory_cur = bills[0][3]
+        if len({currency for _, _, _, currency, _ in bills} - {"ZAR"}) > 1:
             raise ValidationError("One exchange rate can only convert one foreign currency.")
 
-        factory_zar = convert_bill_to_zar(factory_amount, factory_cur, fx_to_zar)
-        freight_zar = convert_bill_to_zar(freight_amount, freight_cur, fx_to_zar)
-        clearance_zar = convert_bill_to_zar(clearance_amount, clearance_cur, fx_to_zar)
+        bills_zar = [
+            convert_bill_to_zar(amount, currency, fx_to_zar) for _, _, amount, currency, _ in bills
+        ]
         line_factory_total = sum(
             (Decimal(line.qty) * line.factory_unit_amount for line in po.lines),
             Decimal(0),
         )
         line_zar = convert_bill_to_zar(line_factory_total, factory_cur, fx_to_zar)
-        await self._assert_po_cap(user_id, max(factory_zar, line_zar))
+        await self._assert_po_cap(user_id, max(bills_zar[0], line_zar))
 
-        factory_pdf = await factory_file.read()
-        freight_pdf = await freight_file.read()
-        clearance_pdf = await clearance_file.read()
-        if not factory_pdf or not freight_pdf or not clearance_pdf:
+        pdfs = [await file.read() for *_, file in bills]
+        if not all(pdfs):
             raise ValidationError("All three bill PDFs are required")
 
         line_inputs = [(line.qty, line.factory_unit_amount) for line in po.lines]
-        unit_costs = compute_landed_unit_costs(
-            line_inputs,
-            factory_zar,
-            freight_zar,
-            clearance_zar,
-        )
-
-        bill_specs = [
-            (
-                LandingBillKind.FACTORY,
-                factory_invoice_number,
-                factory_amount,
-                factory_cur,
-                factory_pdf,
-                "factory",
-            ),
-            (
-                LandingBillKind.FREIGHT,
-                freight_invoice_number,
-                freight_amount,
-                freight_cur,
-                freight_pdf,
-                "freight",
-            ),
-            (
-                LandingBillKind.CLEARANCE,
-                clearance_invoice_number,
-                clearance_amount,
-                clearance_cur,
-                clearance_pdf,
-                "clearance",
-            ),
-        ]
+        unit_costs = compute_landed_unit_costs(line_inputs, *bills_zar)
 
         async with unit_of_work(self.db):
             po.fx_to_zar = fx_to_zar
@@ -436,9 +412,9 @@ class PurchaseOrderService:
                     note=f"Landed on {po.po_number}",
                 )
 
-            for kind, invoice_number, amount, currency, pdf_bytes, kind_slug in bill_specs:
+            for (kind, invoice_number, amount, currency, _), pdf_bytes in zip(bills, pdfs):
                 bill_id = uuid.uuid4()
-                relative_path = f"landing-bills/{po_id}/{kind_slug}-{bill_id}.pdf"
+                relative_path = f"landing-bills/{po_id}/{kind.value}-{bill_id}.pdf"
                 storage_key = await asyncio.to_thread(save_bytes, relative_path, pdf_bytes)
 
                 bill = LandingBill(
@@ -541,9 +517,7 @@ class PurchaseOrderService:
         if po.status != PurchaseOrderStatus.LANDED:
             raise ConflictError("Landed cost is required before receive")
 
-        location = await self.location_crud.get_by_id(data.location_id)
-        if location is None:
-            raise NotFoundError("Location not found")
+        location = found(await self.location_crud.get_by_id(data.location_id), "Location not found")
         if location.is_archived:
             raise ConflictError("Cannot receive into archived location")
 
@@ -632,9 +606,7 @@ class PurchaseOrderService:
             if line.sku_id is None and not (line.description or "").strip():
                 raise ValidationError("A line without a SKU needs a description.")
             if line.sku_id is not None:
-                sku = await self.sku_crud.get_by_id(line.sku_id)
-                if sku is None:
-                    raise NotFoundError("SKU not found")
+                sku = found(await self.sku_crud.get_by_id(line.sku_id), "SKU not found")
                 if sku.is_archived:
                     prior = previous.get(getattr(line, "id", None))
                     if prior is None or prior.sku_id != sku.id or line.qty > prior.qty:
@@ -658,10 +630,9 @@ class PurchaseOrderService:
         return await self._get_po_or_404(po_id)
 
     async def _get_po_or_404(self, po_id: uuid.UUID, *, for_update: bool = False) -> PurchaseOrder:
-        po = await self.crud.get_by_id(po_id, for_update=for_update)
-        if po is None:
-            raise NotFoundError("Purchase order not found")
-        return po
+        return found(
+            await self.crud.get_by_id(po_id, for_update=for_update), "Purchase order not found"
+        )
 
     async def _factory_total_zar(
         self,
@@ -696,9 +667,7 @@ class PurchaseOrderService:
         return PurchaseOrderStatus.PENDING_APPROVAL
 
     async def _assert_po_cap(self, user_id: uuid.UUID, total_zar: Optional[Decimal]) -> None:
-        user = await self.user_crud.get_by_id(user_id)
-        if user is None:
-            raise NotFoundError("User not found")
+        user = found(await self.user_crud.get_by_id(user_id), "User not found")
         team_settings = await TeamSettingsCRUD(self.db).get_or_create_for_team(
             (tenant_id_ctx.get() or user.team_id)
         )

@@ -22,6 +22,7 @@ from app.models.portal_identity import PortalAccess, PortalInvitation
 from app.models.team import Team
 from app.services.clerk import ClerkSession
 from app.services.clerk_api import ClerkAPI, verified_primary_email
+from app.services.found import found
 from app.services.permissions import PermissionService
 from app.services.party_archive import assert_customer_active
 from app.services.staff_identity import staff_identity_ctx
@@ -86,11 +87,14 @@ class PortalIdentityService:
             raise UnauthorizedError("Staff organisation required")
         if not await PermissionService(self.db).has_permission(identity.user_id, "sales.customers"):
             raise ForbiddenError("Customer access permission required")
-        customer = await self.db.scalar(
-            select(Customer).where(Customer.id == customer_id, Customer.team_id == identity.team_id)
+        customer = found(
+            await self.db.scalar(
+                select(Customer).where(
+                    Customer.id == customer_id, Customer.team_id == identity.team_id
+                )
+            ),
+            "Customer not found",
         )
-        if customer is None:
-            raise NotFoundError("Customer not found")
         if customer.customer_type != "trade":
             raise ValidationError("Portal access is only for trade customers")
         team = await self.db.get(Team, identity.team_id)

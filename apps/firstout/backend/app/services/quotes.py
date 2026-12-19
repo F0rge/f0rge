@@ -10,6 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.services.found import found
+from app.services.items_label import items_label
 from app.shop_dates import shop_date, shop_today
 from app.crud.customer import CustomerCRUD
 from app.services.party_archive import assert_customer_active
@@ -326,9 +328,7 @@ class QuotesService:
         )
 
     async def serve_pdf(self, quote_id: uuid.UUID) -> Response:
-        data = await self.document_data(quote_id)
-        pdf_bytes = await SettingsService(self.db).render_document(data)
-        return Response(content=pdf_bytes, media_type="application/pdf")
+        return await SettingsService(self.db).serve_document(await self.document_data(quote_id))
 
     async def accept(self, quote_id: uuid.UUID, data: QuoteAccept, user_id: uuid.UUID):
         from app.services.sales_orders import SalesOrdersService
@@ -339,10 +339,7 @@ class QuotesService:
         return await SalesOrdersService(self.db).create_from_quote(quote, data, user_id)
 
     async def _require_customer(self, customer_id: uuid.UUID):
-        customer = await self.customer_crud.get_by_id(customer_id)
-        if customer is None:
-            raise NotFoundError("Customer not found")
-        return customer
+        return found(await self.customer_crud.get_by_id(customer_id), "Customer not found")
 
     async def _build_line_models(
         self,
@@ -368,9 +365,7 @@ class QuotesService:
         skus = []
         requests = []
         for line in lines:
-            sku = await self.sku_crud.get_by_id(line.sku_id)
-            if sku is None:
-                raise NotFoundError("SKU not found")
+            sku = found(await self.sku_crud.get_by_id(line.sku_id), "SKU not found")
             prior = next((row for row in unmatched if row.sku_id == sku.id), None)
             if prior is None:
                 assert_sku_sellable(sku)
@@ -410,20 +405,7 @@ class QuotesService:
         return models, preview
 
     async def _get_or_404(self, quote_id: uuid.UUID) -> Quote:
-        quote = await self.crud.get_by_id(quote_id)
-        if quote is None:
-            raise NotFoundError("Quote not found")
-        return quote
-
-    @staticmethod
-    def _items_label(quote: Quote) -> str:
-        if not quote.lines:
-            return "—"
-        first = quote.lines[0]
-        base = f"{first.sku.our_ref} — {first.description}"
-        if len(quote.lines) == 1:
-            return base
-        return f"{base} +{len(quote.lines) - 1}"
+        return found(await self.crud.get_by_id(quote_id), "Quote not found")
 
     async def _labels(
         self, quotes: list[Quote]
@@ -507,7 +489,7 @@ class QuotesService:
             is_converted=quote.status in (QuoteStatus.CONVERTED, QuoteStatus.ACCEPTED),
             state=quote_state(quote, today),
             item_count=sum(line.qty for line in quote.lines),
-            items_label=self._items_label(quote),
+            items_label=items_label(quote.lines, lambda line: line.description),
             created_at=quote.created_at,
             updated_at=quote.updated_at,
         )

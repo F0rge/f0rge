@@ -38,6 +38,8 @@ from app.services.archive_documents import assert_operational_document
 from app.services.category_posting import CategoryPostingService
 from app.services.chart_of_accounts import CODE_INVENTORY, LedgerPostingService
 from app.services.credit_notes import CreditNoteService
+from app.services.found import found
+from app.services.paging import list_page
 from app.services.stock_movements import StockCost, StockMovementService
 from app.services.stocktakes import StocktakeService
 from app.services.till_invoice_pick import TillInvoicePick
@@ -74,16 +76,7 @@ class StockReturnsService:
         params: PageParams,
         status: Optional[StockReturnStatus] = None,
     ) -> Page[StockReturnListItem]:
-        rows, total = await self.crud.list_page(
-            limit=params.limit,
-            offset=params.offset,
-            q=params.q,
-            status=status,
-        )
-        return Page(
-            items=[self._to_list_item(row) for row in rows],
-            total=total,
-        )
+        return await list_page(self.crud.list_page, params, self._to_list_item, status=status)
 
     async def list_by_ids(self, return_ids: list[uuid.UUID]) -> list[StockReturnListItem]:
         return [self._to_list_item(row) for row in await self.crud.list_by_ids(return_ids)]
@@ -92,18 +85,16 @@ class StockReturnsService:
         return self._to_response(await self._get_or_404(return_id))
 
     async def create(self, data: StockReturnCreate, user_id: uuid.UUID) -> StockReturnResponse:
-        invoice = await self.invoice_crud.get_by_id(data.invoice_id, for_update=True)
-        if invoice is None:
-            raise NotFoundError("Invoice not found")
+        invoice = found(
+            await self.invoice_crud.get_by_id(data.invoice_id, for_update=True), "Invoice not found"
+        )
         assert_operational_document(invoice)
         await TillInvoicePick(self.db).assert_picks_confirmed(invoice.id, invoice.invoice_number)
 
         await self._assert_invoice_not_credited(data.invoice_id)
         await self._assert_no_active_return(data.invoice_id)
 
-        location = await self.location_crud.get_by_id(data.location_id)
-        if location is None:
-            raise NotFoundError("Location not found")
+        location = found(await self.location_crud.get_by_id(data.location_id), "Location not found")
         if location.is_archived:
             raise ConflictError("Cannot return to archived location")
 
@@ -132,16 +123,15 @@ class StockReturnsService:
         return self._to_response(await self._get_or_404(stock_return.id))
 
     async def complete(self, return_id: uuid.UUID, user_id: uuid.UUID) -> StockReturnResponse:
-        invoice_id = await self.db.scalar(
-            select(StockReturn.invoice_id).where(StockReturn.id == return_id)
+        invoice_id = found(
+            await self.db.scalar(select(StockReturn.invoice_id).where(StockReturn.id == return_id)),
+            "Return not found",
         )
-        if invoice_id is None:
-            raise NotFoundError("Return not found")
         await self.invoice_crud.get_by_id(invoice_id, for_update=True)
         async with unit_of_work(self.db):
-            stock_return = await self.crud.get_by_id(return_id, for_update=True)
-            if stock_return is None:
-                raise NotFoundError("Return not found")
+            stock_return = found(
+                await self.crud.get_by_id(return_id, for_update=True), "Return not found"
+            )
             if stock_return.status != StockReturnStatus.DRAFT:
                 raise ConflictError("Return is not a draft")
             if not stock_return.lines:
@@ -210,25 +200,16 @@ class StockReturnsService:
 
     async def cancel(self, return_id: uuid.UUID) -> StockReturnResponse:
         async with unit_of_work(self.db):
-            stock_return = await self.crud.get_by_id(return_id, for_update=True)
-            if stock_return is None:
-                raise NotFoundError("Return not found")
+            stock_return = found(
+                await self.crud.get_by_id(return_id, for_update=True), "Return not found"
+            )
             if stock_return.status != StockReturnStatus.DRAFT:
                 raise ConflictError("Return is not a draft")
             stock_return.status = StockReturnStatus.CANCELLED
         return self._to_response(await self._get_or_404(stock_return.id))
 
     async def _get_or_404(self, return_id: uuid.UUID) -> StockReturn:
-        stock_return = await self.crud.get_by_id(return_id)
-        if stock_return is None:
-            raise NotFoundError("Return not found")
-        return stock_return
-
-    async def _require_draft(self, return_id: uuid.UUID) -> StockReturn:
-        stock_return = await self._get_or_404(return_id)
-        if stock_return.status != StockReturnStatus.DRAFT:
-            raise ConflictError("Return is not a draft")
-        return stock_return
+        return found(await self.crud.get_by_id(return_id), "Return not found")
 
     async def _assert_invoice_not_credited(self, invoice_id: uuid.UUID) -> None:
         existing_cn = await self.credit_note_crud.get_by_invoice_id(invoice_id)

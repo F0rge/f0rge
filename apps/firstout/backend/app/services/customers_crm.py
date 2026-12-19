@@ -8,6 +8,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.found import found
 from app.shop_dates import shop_today
 from app.crud.customer import CustomerCRUD, CustomerInvoiceAgg, CustomerLaybyAgg
 from app.crud.price_list import PriceListCRUD
@@ -37,7 +38,7 @@ from app.services.customer_match import (
 )
 from app.services.customer_credit import CREDIT_OVERRIDE_KEYS
 from app.services.permissions import PermissionService
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 from f0rge_db.organisation import tenant_id_ctx
 
@@ -93,9 +94,7 @@ class CustomersCrmService:
         return PartyArchiveCounts(active=active, archived=archived)
 
     async def set_archived(self, customer_id: uuid.UUID, is_archived: bool) -> CustomerCrmResponse:
-        customer = await self.crud.get_by_id(customer_id)
-        if customer is None:
-            raise NotFoundError("Customer not found")
+        customer = found(await self.crud.get_by_id(customer_id), "Customer not found")
         async with unit_of_work(self.db):
             customer.is_archived = is_archived
         return await self.get(customer.id)
@@ -157,9 +156,7 @@ class CustomersCrmService:
         return matches
 
     async def get(self, customer_id: uuid.UUID) -> CustomerCrmResponse:
-        customer = await self.crud.get_by_id(customer_id)
-        if customer is None:
-            raise NotFoundError("Customer not found")
+        customer = found(await self.crud.get_by_id(customer_id), "Customer not found")
         responses = await self._to_responses([customer])
         return responses[0]
 
@@ -195,9 +192,7 @@ class CustomersCrmService:
         data: CustomerCrmUpdate,
         user_id: uuid.UUID,
     ) -> CustomerCrmResponse:
-        customer = await self.crud.get_by_id(customer_id)
-        if customer is None:
-            raise NotFoundError("Customer not found")
+        customer = found(await self.crud.get_by_id(customer_id), "Customer not found")
 
         fields_set = data.model_fields_set
         await self._assert_patch_permissions(user_id, fields_set)

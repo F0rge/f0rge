@@ -15,6 +15,7 @@ from sqlalchemy import Row, delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.found import found
 from app.shop_dates import shop_today
 from app.crud.location import LocationCRUD
 from app.crud.sku import SkuCRUD
@@ -67,7 +68,7 @@ from app.services.vat import (
 )
 from app.services.object_storage import save_bytes
 from app.services.stored_image import ImageSize, keys_digest, serve_stored_image
-from f0rge_core.exceptions import ConflictError, NotFoundError, ValidationError
+from f0rge_core.exceptions import ConflictError, ValidationError
 from f0rge_db.crud import unit_of_work
 from f0rge_db.organisation import tenant_id_ctx
 from f0rge_storage.images import resize_image
@@ -235,9 +236,7 @@ class SkuService:
         )
 
     async def get(self, sku_id: uuid.UUID, user_id: Optional[uuid.UUID] = None) -> SkuResponse:
-        sku = await self.crud.get_by_id(sku_id)
-        if sku is None:
-            raise NotFoundError("SKU not found")
+        sku = found(await self.crud.get_by_id(sku_id), "SKU not found")
         return (await self._to_responses([sku], user_id))[0]
 
     async def list_by_ids(
@@ -248,9 +247,7 @@ class SkuService:
     async def price_preview(
         self, sku_id: uuid.UUID, data: SkuPricePreviewRequest
     ) -> SkuPricePreviewResponse:
-        sku = await self.crud.get_by_id(sku_id)
-        if sku is None:
-            raise NotFoundError("SKU not found")
+        sku = found(await self.crud.get_by_id(sku_id), "SKU not found")
         vat_rate = await current_vat_rate(self.db)
         updates = _sku_price_updates(data.price_changes, vat_rate)
         retail = updates.get("retail_ex_vat")
@@ -276,9 +273,7 @@ class SkuService:
         from app.services.sku_archive import SkuArchiveService
 
         await SkuArchiveService(self.db).lock_skus([sku_id])
-        sku = await self.crud.get_by_id(sku_id)
-        if sku is None:
-            raise NotFoundError("SKU not found")
+        sku = found(await self.crud.get_by_id(sku_id), "SKU not found")
         if sku.is_archived:
             raise ConflictError("Restore the SKU before editing it")
 
@@ -333,9 +328,10 @@ class SkuService:
 
         if "preferred_supplier_id" in fields_set:
             if data.preferred_supplier_id is not None:
-                supplier = await self.supplier_crud.get_by_id(data.preferred_supplier_id)
-                if supplier is None:
-                    raise NotFoundError("Supplier not found")
+                supplier = found(
+                    await self.supplier_crud.get_by_id(data.preferred_supplier_id),
+                    "Supplier not found",
+                )
                 if data.preferred_supplier_id != sku.preferred_supplier_id:
                     assert_supplier_active(supplier)
             sku.preferred_supplier_id = data.preferred_supplier_id
@@ -423,9 +419,7 @@ class SkuService:
         from app.services.sku_archive import SkuArchiveService
 
         await SkuArchiveService(self.db).lock_skus([sku_id])
-        sku = await self.crud.get_by_id(sku_id)
-        if sku is None:
-            raise NotFoundError("SKU not found")
+        sku = found(await self.crud.get_by_id(sku_id), "SKU not found")
         if sku.is_archived:
             raise ConflictError(
                 "Archived SKUs are retained with their history; restore the SKU instead"
@@ -444,9 +438,9 @@ class SkuService:
         await self._ensure_unique_fields(data.our_ref, barcode)
 
         if data.opening_location_id is not None:
-            location = await self.location_crud.get_by_id(data.opening_location_id)
-            if location is None:
-                raise NotFoundError("Location not found")
+            location = found(
+                await self.location_crud.get_by_id(data.opening_location_id), "Location not found"
+            )
             if location.is_archived:
                 raise ConflictError("Cannot set opening stock at archived location")
 
@@ -498,9 +492,7 @@ class SkuService:
         from app.services.sku_archive import SkuArchiveService
 
         await SkuArchiveService(self.db).lock_skus([sku_id])
-        sku = await self.crud.get_by_id(sku_id)
-        if sku is None:
-            raise NotFoundError("SKU not found")
+        sku = found(await self.crud.get_by_id(sku_id), "SKU not found")
         if sku.is_archived:
             raise ConflictError("Restore the SKU before editing its photo")
         if sku.gallery_photo_keys:

@@ -47,6 +47,7 @@ from app.services.chart_of_accounts import (
     CODE_SUPPLIER_CLEARING,
     CODE_STOREFRONT_CLEARING,
 )
+from app.services.found import found
 from app.services.journals import journals_visible_to
 from app.services.reports import ReportsService
 from app.services.vat201_sales import worksheet_sales
@@ -482,11 +483,14 @@ class BooksReports:
 
     async def vat_sources(self, period_id: uuid.UUID) -> VatSources:
         team = tenant_id_ctx.get()
-        period = await self.db.scalar(
-            select(Vat201Period).where(Vat201Period.id == period_id, Vat201Period.team_id == team)
+        period = found(
+            await self.db.scalar(
+                select(Vat201Period).where(
+                    Vat201Period.id == period_id, Vat201Period.team_id == team
+                )
+            ),
+            "VAT201 period not found",
         )
-        if period is None:
-            raise NotFoundError("VAT201 period not found")
         events = await self.db.execute(
             select(Vat201PeriodEvent, func.coalesce(User.display_name, User.email))
             .join(User, User.id == Vat201PeriodEvent.actor_user_id)
