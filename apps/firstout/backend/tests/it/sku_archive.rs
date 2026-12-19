@@ -1,6 +1,7 @@
 //! SKU lifecycle through the shared signed workspace against real PostgreSQL.
 
 use actix_web::http::Method;
+use diesel::connection::SimpleConnection;
 use firstout_backend::application::sku_archive;
 use futures_util::future::join;
 use rust_decimal::Decimal;
@@ -366,35 +367,46 @@ async fn test_archive_warns_about_open_quote_and_preserves_it() {
     assert_eq!(kept.expect(200)["lines"][0]["qty"], 2.0);
 }
 
-/// A recipe writer that waited for an archive must see it. Python runs the two services in
-/// two sessions. Here the test holds the component's row, as archiving does, while the
-/// request waits for it.
+/// A recipe writer that waited for an archive must see it. The fixture row lock pauses the
+/// archive use case after it has taken the business lock and before it can archive the SKU.
 #[actix_web::test]
 async fn test_archive_serializes_bom_insertion_and_refreshes_cached_sku() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
     let parent = sku("RACE-0").create(&owner).await;
     let component = sku("RACE-1").create(&owner).await;
-    let mut archiving = RowLock::hold(
+    let active = owner.get(&sku_path(&component)).await.expect(200);
+    assert_eq!(active["is_archived"], false);
+    let mut blocker = RowLock::hold(
         &app,
         "SELECT id FROM skus WHERE id = $1::uuid",
         id(&component),
     );
+    let state = app.state().clone();
+    let team_id = app.team_id();
+    let component_id = id(&component).parse().unwrap();
+    let actor: Uuid = owner_id(&app).parse().unwrap();
+    let archive = actix_web::web::block(move || {
+        state.tx(Some(team_id), |tx| {
+            sku_archive::set_archived(tx, component_id, true, actor)
+        })
+    });
+    blocker.wait_for_waiting(1).await;
     let path = bom_path(&parent);
     let lines = recipe(&[(&component, json!(1))]);
-    let recipe = async { owner.put(&path, lines).await };
-    let archive = async {
-        archiving.wait_for_waiting(1).await;
-        archiving.change(
-            "UPDATE skus SET is_archived = true, archived_at = now() AT TIME ZONE 'UTC' WHERE id = $1::uuid",
-            id(&component),
-        );
-        archiving.release();
+    let release = async {
+        blocker.wait_for_waiting(2).await;
+        blocker.release();
     };
-    let (refused, ()) = join(recipe, archive).await;
+    let (refused, ()) = join(owner.put(&path, lines), release).await;
+    archive.await.unwrap().unwrap();
     assert_eq!(refused.status(), 409, "{}", refused.text());
     assert!(refused.detail().contains("Restore the component"));
     assert_eq!(column(&app, "skus", "is_archived", id(&component)), "true");
+    assert_eq!(
+        column(&app, "skus", "archived_by_id", id(&component)),
+        actor.to_string()
+    );
     let lines = app.rows(
         "SELECT id FROM sku_bom_lines WHERE parent_sku_id = $1::uuid",
         &[id(&parent)],
@@ -452,6 +464,124 @@ async fn test_invalid_graph_repair_allows_only_removing_existing_dependencies() 
     assert_eq!(still_blocked["blocked_count"], 1);
     let cleared = owner.put(&path, json!({"lines": []})).await;
     cleared.expect(200);
+}
+
+#[actix_web::test]
+async fn test_nonfinite_legacy_recipe_can_be_repaired_by_removing_dependencies() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let records = skus(&owner, "ARCHIVE-NONFINITE", 4).await;
+    let [kit, invalid, nested, leaf] = records.as_slice() else {
+        panic!("expected four SKUs");
+    };
+    imported_edge(&app, kit, invalid);
+    imported_edge(&app, kit, nested);
+    imported_edge(&app, nested, leaf);
+    app.sql(
+        "UPDATE sku_bom_lines SET qty = 'NaN' WHERE component_sku_id = $1::uuid",
+        &[id(invalid)],
+    );
+    let path = bom_path(kit);
+    let invalid_input = owner.put(&path, recipe(&[(invalid, json!("NaN"))])).await;
+    invalid_input.expect(422);
+    let retained = owner.put(&path, recipe(&[(invalid, json!(1))])).await;
+    assert_eq!(retained.status(), 500, "{}", retained.text());
+    let grown = owner.put(&path, recipe(&[(nested, json!(2))])).await;
+    assert_eq!(grown.expect(400)["detail"], "Nested kits are not supported");
+
+    let repaired = owner
+        .put(&path, recipe(&[(nested, json!(1))]))
+        .await
+        .expect(200);
+    assert_eq!(repaired.as_array().unwrap().len(), 1);
+    assert_eq!(repaired[0]["component_sku_id"], nested["id"]);
+    assert_eq!(repaired[0]["qty"].as_f64(), Some(1.0));
+    assert_eq!(owner.put(&path, recipe(&[])).await.expect(200), json!([]));
+}
+
+#[actix_web::test]
+async fn test_nonfinite_legacy_recipe_blocks_archive_until_cleared() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let kit = sku("NONFINITE-KIT").create(&owner).await;
+    let part = sku("NONFINITE-PART").create(&owner).await;
+    let unrelated = sku("NONFINITE-UNRELATED").create(&owner).await;
+    insert(
+        &app,
+        "sku_bom_lines",
+        json!({
+            "parent_sku_id": kit["id"], "component_sku_id": part["id"], "qty": "NaN",
+        }),
+    );
+    let kit_id = id(&kit).parse().unwrap();
+    let impact = || app.tx(|tx| sku_archive::impact(tx, kit_id, true));
+    assert_eq!(
+        impact().reason.as_deref(),
+        Some("The kit recipe needs correction before changing archive status")
+    );
+    let unrelated_id = id(&unrelated).parse().unwrap();
+    let unrelated_impact = app.tx(|tx| sku_archive::impact(tx, unrelated_id, true));
+    assert_eq!(unrelated_impact.reason, None);
+    assert_eq!(
+        owner.put(&bom_path(&kit), recipe(&[])).await.expect(200),
+        json!([])
+    );
+    assert_eq!(impact().reason, None);
+}
+
+#[actix_web::test]
+async fn test_empty_archive_fingerprint_matches_python() {
+    let app = TestApp::new().await;
+    let sku_id = "dac26d1d-d1b9-4d2c-8a67-90fc6635402d";
+    insert(
+        &app,
+        "skus",
+        json!({
+            "id": sku_id, "our_ref": "HASH-EMPTY", "our_barcode": "HASH-EMPTY", "name": "Empty",
+            "design": "Empty", "fabric": "-", "updated_at": "2030-01-02 04:05:06.123456",
+        }),
+    );
+    let impact = app.tx(|tx| sku_archive::impact(tx, sku_id.parse().unwrap(), true));
+    assert_eq!(
+        impact.fingerprint,
+        "5983e9e2d455aa5e02a6dd6c2ef4746835bbe2033e030458b57d19a47621fe15"
+    );
+}
+
+#[actix_web::test]
+async fn test_archive_fingerprint_matches_python_for_all_document_kinds() {
+    let app = TestApp::new().await;
+    app.admin()
+        .batch_execute(include_str!("fixtures/sku_archive_snapshot.sql"))
+        .unwrap();
+    let team_id = "00000000-0000-0000-0000-000000000101";
+    let sku_id = "00000000-0000-0000-0000-000000000110";
+    let line_id = "00000000-0000-0000-0000-000000000121";
+    let impact = || {
+        app.state()
+            .tx(Some(team_id.parse().unwrap()), |tx| {
+                sku_archive::impact(tx, sku_id.parse().unwrap(), true)
+            })
+            .unwrap()
+    };
+    let before = impact();
+    assert_eq!(before.reason, None);
+    assert_eq!(before.warnings.len(), 12);
+    // Both vectors come from Python SkuArchiveService.impact on these same IDs and values.
+    assert_eq!(
+        before.fingerprint,
+        "f867e8969c0f779067667e55ebc910615f99c44630665cfe510bb4e0f35292b9"
+    );
+    app.sql(
+        "UPDATE quote_lines SET qty = 2 WHERE id = $1::uuid",
+        &[line_id],
+    );
+    let after = impact();
+    assert_eq!(before.warnings, after.warnings);
+    assert_eq!(
+        after.fingerprint,
+        "b5ecf0f8b7ec6f95fa3c7fd7d6187792d5631f9e34c952be3973ff8e58593457"
+    );
 }
 
 /// Exercises the archive use cases before the record workspace routes are available.

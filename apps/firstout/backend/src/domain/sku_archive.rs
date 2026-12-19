@@ -8,7 +8,7 @@ use super::{
     canonical_json::payload_hash,
     location_stock::SkuStock,
     quantity::quantity_text,
-    sku_bom::{BomLine, graph_of, graph_problem},
+    sku_bom::{RecipeEdge, graph_problem},
     skus::Sku,
     time::UtcTimestamp,
 };
@@ -62,8 +62,8 @@ pub struct DocumentLine {
     /// The index in `DOCUMENT_KINDS`.
     pub kind: usize,
     pub document_id: Uuid,
-    /// The document's status and time, and the whole line, as text.
-    pub state: String,
+    /// The document header and mapped line columns, formatted as in the Python snapshot.
+    pub state: Vec<String>,
 }
 
 /// Whether the shop may sell the SKU before there is stock.
@@ -79,8 +79,8 @@ pub fn has_active_offer(sku: &Sku, now: UtcTimestamp) -> bool {
 
 /// What the rules below look at. `lines` are the recipes connected to the SKU, and `skus`
 /// those SKUs.
-pub struct Surroundings<'a> {
-    pub lines: &'a [BomLine],
+pub(crate) struct Surroundings<'a> {
+    pub lines: &'a [RecipeEdge],
     pub skus: &'a [Sku],
     pub stock: &'a StockSnapshot,
     pub documents: &'a [DocumentLine],
@@ -91,9 +91,9 @@ pub struct Surroundings<'a> {
 
 impl ArchiveImpact {
     /// Of archiving `sku`, or with `archive` false of restoring it.
-    pub fn new(sku: &Sku, archive: bool, around: &Surroundings<'_>) -> Self {
+    pub(crate) fn new(sku: &Sku, archive: bool, around: &Surroundings<'_>) -> Self {
         let mut impact = Self::default();
-        let related = |is_related: &dyn Fn(&BomLine) -> Option<Uuid>| {
+        let related = |is_related: &dyn Fn(&RecipeEdge) -> Option<Uuid>| {
             let ids: Vec<Uuid> = around.lines.iter().filter_map(is_related).collect();
             let mut found: Vec<&Sku> = around.skus.iter().filter(|s| ids.contains(&s.id)).collect();
             found.sort_by(|a, b| a.our_ref.cmp(&b.our_ref));
@@ -111,7 +111,7 @@ impl ArchiveImpact {
                 })
                 .collect()
         };
-        if let Some(problem) = graph_problem(&graph_of(around.lines)) {
+        if let Some(problem) = graph_problem(around.lines) {
             impact.reason = Some(problem.into());
         } else if archive {
             impact.dependencies = named(parents.iter().filter(|kit| !kit.is_archived).collect());
@@ -199,7 +199,7 @@ fn fingerprint(nodes: &[&Sku], around: &Surroundings<'_>) -> String {
             json!([
                 sku.id,
                 sku.is_archived,
-                sku.updated_at,
+                sku.updated_at.python_text(),
                 sku.storefront_published,
                 has_active_offer(sku, around.now),
             ])
@@ -213,7 +213,7 @@ fn fingerprint(nodes: &[&Sku], around: &Surroundings<'_>) -> String {
                 line.id.to_string(),
                 line.parent_sku_id.to_string(),
                 line.component_sku_id.to_string(),
-                quantity_text(line.qty.0),
+                line.qty.text(),
             ]
         })
         .collect();
@@ -231,13 +231,22 @@ fn fingerprint(nodes: &[&Sku], around: &Surroundings<'_>) -> String {
         .iter()
         .map(|(id, bin_id, qty)| json!([id, bin_id, quantity_text(*qty)]))
         .collect();
-    let on_order = on_order
-        .as_ref()
-        .map(|row| json!([row.id, quantity_text(row.on_order)]));
-    let documents: Vec<_> = around
-        .documents
+    let on_order: Vec<_> = on_order
         .iter()
-        .map(|line| json!([line.kind, line.document_id, line.state]))
+        .map(|row| json!([row.id, quantity_text(row.on_order)]))
+        .collect();
+    let documents: serde_json::Map<String, serde_json::Value> = DOCUMENT_KINDS
+        .iter()
+        .enumerate()
+        .map(|(kind, title)| {
+            let rows = around
+                .documents
+                .iter()
+                .filter(|line| line.kind == kind)
+                .map(|line| &line.state)
+                .collect::<Vec<_>>();
+            ((*title).to_owned(), json!(rows))
+        })
         .collect();
     payload_hash(&json!({
         "graph_nodes": nodes,

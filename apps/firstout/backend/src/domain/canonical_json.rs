@@ -112,7 +112,7 @@ fn write_string(out: &mut String, text: &str) {
 
 /// Python's `repr` of a float: plain digits from 1e-4 up to 1e16, else an exponent of at least
 /// two digits.
-fn number_text(number: &Number) -> String {
+pub(super) fn number_text(number: &Number) -> String {
     let float = match number.as_f64() {
         Some(float) if number.is_f64() => float,
         _ => return number.to_string(),

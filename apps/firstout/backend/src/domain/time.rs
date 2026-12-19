@@ -28,6 +28,11 @@ impl Timestamp {
     pub fn shop_date(self) -> NaiveDate {
         shop_date(self.0.and_utc())
     }
+
+    /// Python's `str(datetime)` in persisted or reviewed fingerprints.
+    pub(crate) fn python_text(self) -> String {
+        self.to_string().replace('T', " ")
+    }
 }
 
 impl Deref for Timestamp {

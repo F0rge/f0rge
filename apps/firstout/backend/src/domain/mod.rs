@@ -40,6 +40,7 @@ pub mod portal;
 pub mod price_lists;
 pub mod pricing;
 pub mod printed_document;
+pub mod python_text;
 pub mod quantity;
 pub mod release;
 pub mod roles;

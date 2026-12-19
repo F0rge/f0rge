@@ -2,16 +2,21 @@
 
 use diesel::{
     prelude::*,
-    sql_types::{Integer, Text, Uuid as SqlUuid},
+    sql_types::{Integer, Json, Text, Timestamp as SqlTimestamp, Uuid as SqlUuid},
 };
 use rust_decimal::Decimal;
+use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
     location_stock,
     schema::{bin_stock, location_stock as stock, locations},
 };
-use crate::domain::sku_archive::{DocumentLine, StockSnapshot};
+use crate::domain::{
+    python_text::json_column_text,
+    sku_archive::{DocumentLine, StockSnapshot},
+    time::Timestamp,
+};
 
 pub fn stock(conn: &mut PgConnection, team_id: Uuid, sku_id: Uuid) -> QueryResult<StockSnapshot> {
     let at_locations: Vec<(Uuid, String, Decimal)> = stock::table
@@ -40,55 +45,90 @@ struct DocumentRow {
     #[diesel(sql_type = SqlUuid)]
     document_id: Uuid,
     #[diesel(sql_type = Text)]
-    state: String,
+    status: String,
+    #[diesel(sql_type = SqlTimestamp)]
+    document_updated_at: Timestamp,
+    #[diesel(sql_type = Json)]
+    fields: Value,
+    #[diesel(sql_type = SqlTimestamp)]
+    created_at: Timestamp,
+    #[diesel(sql_type = SqlTimestamp)]
+    updated_at: Timestamp,
 }
 
 /// Open documents that keep the SKU, one row per line. `kind` follows `DOCUMENT_KINDS`.
-/// Imported archive documents are no commitment.
+/// Only open commitments count. Keep the line projection in the order of the legacy
+/// SQLAlchemy model columns. Cast NUMERIC values to text to preserve their scale in JSON.
 const OPEN_DOCUMENTS: &str = "
-SELECT 0 AS kind, d.id AS document_id, concat_ws(' ', d.status, d.updated_at, to_jsonb(l)) AS state
+SELECT 0 AS kind, d.id AS document_id, l.id AS line_id, d.status, d.updated_at AS document_updated_at,
+       json_build_array(l.quote_id, l.sku_id, l.qty, l.unit_ex_vat::text, l.discount_percent::text,
+                     l.description, l.notes, l.price_warning, l.team_id, l.id) AS fields,
+       l.created_at, l.updated_at
   FROM quotes d JOIN quote_lines l ON l.quote_id = d.id
  WHERE d.team_id = $1 AND l.sku_id = $2 AND d.status IN ('draft', 'sent')
 UNION ALL
-SELECT 1, d.id, concat_ws(' ', d.status, d.updated_at, to_jsonb(l))
+SELECT 1, d.id, l.id, d.status, d.updated_at,
+       json_build_array(l.sales_order_id, l.sku_id, l.qty, l.unit_ex_vat::text, l.discount_percent::text,
+                     l.description, l.notes, l.price_warning, l.fulfillment_promise, l.held_qty,
+                     l.hold_location_id, l.hold_unit_cost_zar::text, l.kit_hold, l.team_id, l.id),
+       l.created_at, l.updated_at
   FROM sales_orders d JOIN sales_order_lines l ON l.sales_order_id = d.id
  WHERE d.team_id = $1 AND l.sku_id = $2 AND NOT d.is_archive
    AND d.status IN ('draft', 'open', 'awaiting_stock')
 UNION ALL
-SELECT 2, d.id, concat_ws(' ', d.status, d.updated_at, to_jsonb(l))
+SELECT 2, d.id, l.id, d.status, d.updated_at,
+       json_build_array(l.layby_id, l.sku_id, l.qty, l.unit_ex_vat::text, l.hold_unit_cost_zar::text,
+                     l.kit_hold, l.team_id, l.id),
+       l.created_at, l.updated_at
   FROM laybys d JOIN layby_lines l ON l.layby_id = d.id
  WHERE d.team_id = $1 AND l.sku_id = $2 AND d.status IN ('open', 'ready')
 UNION ALL
-SELECT 3, d.id, concat_ws(' ', d.status, d.updated_at, to_jsonb(l))
+SELECT 3, d.id, l.id, d.status, d.updated_at,
+       json_build_array(l.po_id, l.sku_id, l.supplier_code, l.description, l.notes, l.qty::text,
+                     l.factory_unit_amount::text, l.unit_cost_zar::text, l.team_id, l.id),
+       l.created_at, l.updated_at
   FROM purchase_orders d JOIN po_lines l ON l.po_id = d.id
  WHERE d.team_id = $1 AND l.sku_id = $2 AND NOT d.is_archive
    AND d.status IN ('pending_approval', 'open', 'on_water', 'landed')
 UNION ALL
-SELECT 4, d.id, concat_ws(' ', d.status, d.updated_at, to_jsonb(l))
+SELECT 4, d.id, l.id, d.status, d.updated_at,
+       json_build_array(l.transfer_id, l.sku_id, l.qty_dispatched::text, l.qty_received::text, l.from_bin_id,
+                     l.to_bin_id, l.unit_cost_zar::text, l.team_id, l.id),
+       l.created_at, l.updated_at
   FROM transfers d JOIN transfer_lines l ON l.transfer_id = d.id
  WHERE d.team_id = $1 AND l.sku_id = $2 AND d.status IN ('draft', 'in_transit')
 UNION ALL
-SELECT 5, d.id, concat_ws(' ', d.status, d.updated_at, to_jsonb(l))
+SELECT 5, d.id, l.id, d.status, d.updated_at,
+       json_build_array(l.delivery_id, l.sku_id, l.description, l.qty, l.sort_order, l.team_id, l.id),
+       l.created_at, l.updated_at
   FROM deliveries d JOIN delivery_lines l ON l.delivery_id = d.id
  WHERE d.team_id = $1 AND l.sku_id = $2 AND d.status IN ('draft', 'packed', 'loaded')
 UNION ALL
-SELECT 6, d.id, concat_ws(' ', d.status, d.updated_at, to_jsonb(l))
+SELECT 6, d.id, l.id, d.status, d.updated_at,
+       json_build_array(l.stocktake_id, l.sku_id, l.expected_qty::text, l.counted_qty::text, l.team_id, l.id),
+       l.created_at, l.updated_at
   FROM stocktakes d JOIN stocktake_lines l ON l.stocktake_id = d.id
  WHERE d.team_id = $1 AND l.sku_id = $2 AND d.status = 'in_progress'
 UNION ALL
-SELECT 7, d.id, concat_ws(' ', d.status, d.updated_at, to_jsonb(l))
+SELECT 7, d.id, l.id, d.status, d.updated_at,
+       json_build_array(l.adjustment_id, l.sku_id, l.qty_delta::text, l.unit_cost_zar::text, l.team_id, l.id),
+       l.created_at, l.updated_at
   FROM stock_adjustments d JOIN stock_adjustment_lines l ON l.adjustment_id = d.id
  WHERE d.team_id = $1 AND l.sku_id = $2 AND d.status = 'draft'
 UNION ALL
-SELECT 8, d.id, concat_ws(' ', d.status, d.updated_at, to_jsonb(l))
+SELECT 8, d.id, l.id, d.status, d.updated_at,
+       json_build_array(l.return_id, l.invoice_line_id, l.sku_id, l.qty, l.team_id, l.id),
+       l.created_at, l.updated_at
   FROM stock_returns d JOIN stock_return_lines l ON l.return_id = d.id
  WHERE d.team_id = $1 AND l.sku_id = $2 AND d.status = 'draft'
 UNION ALL
-SELECT 9, d.id, concat_ws(' ', d.status, d.updated_at, to_jsonb(l))
+SELECT 9, d.id, l.id, d.status, d.updated_at,
+       json_build_array(l.pick_id, l.sku_id, l.qty_needed, l.team_id, l.id),
+       l.created_at, l.updated_at
   FROM picks d JOIN pick_lines l ON l.pick_id = d.id
  WHERE d.team_id = $1 AND (l.sku_id = $2 OR d.kit_sku_id = $2)
    AND d.status IN ('draft', 'confirmed', 'picking', 'staged')
-ORDER BY kind, document_id, state";
+ORDER BY kind, document_id, line_id";
 
 pub fn open_documents(
     conn: &mut PgConnection,
@@ -99,12 +139,27 @@ pub fn open_documents(
         .bind::<SqlUuid, _>(team_id)
         .bind::<SqlUuid, _>(sku_id)
         .load(conn)?;
-    Ok(rows
-        .into_iter()
-        .map(|row| DocumentLine {
-            kind: usize::try_from(row.kind).unwrap_or_default(),
-            document_id: row.document_id,
-            state: row.state,
+    rows.into_iter()
+        .map(|row| {
+            let kind = usize::try_from(row.kind)
+                .map_err(|error| diesel::result::Error::DeserializationError(Box::new(error)))?;
+            let Value::Array(fields) = row.fields else {
+                return Err(diesel::result::Error::DeserializationError(
+                    "archive line is not an array".into(),
+                ));
+            };
+            let mut state = vec![
+                row.document_id.to_string(),
+                row.status,
+                row.document_updated_at.python_text(),
+            ];
+            state.extend(fields.into_iter().map(json_column_text));
+            state.extend([row.created_at.python_text(), row.updated_at.python_text()]);
+            Ok(DocumentLine {
+                kind,
+                document_id: row.document_id,
+                state,
+            })
         })
-        .collect())
+        .collect()
 }
