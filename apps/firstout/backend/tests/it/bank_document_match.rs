@@ -13,9 +13,8 @@ use crate::support::{
             BANK_IMPORTS, customer_invoice, import_path, line_path, payment_lines, receipt,
             supplier_bill, upload, upload_to,
         },
-        ledger::{
-            account_balances, account_ids, create_books_period, dec, id_of, list, money, post_empty,
-        },
+        ledger::{account_balances, account_ids, create_books_period, id_of, list, post_empty},
+        values::{dec, decimal},
     },
     row,
 };
@@ -213,7 +212,7 @@ async fn final_foreign_bill_match(bill_rate: &str, statement_amount: &str, auto_
         "paid_on": "2026-09-01",
     });
     let partial = owner.post(PAYMENTS, partial).await.expect(201);
-    assert!(money(&partial["fx_gain_loss_zar"]) < Decimal::ZERO);
+    assert!(decimal(&partial["fx_gain_loss_zar"]) < Decimal::ZERO);
     let before = owner.get(&bill_url).await.expect(200);
     assert_eq!(before["balance_zar"], statement_amount);
     let csv = format!(
@@ -283,7 +282,7 @@ async fn test_split_one_bank_line_across_two_invoices() {
     let owner = app.owner().await;
     let first = customer_invoice(&owner, "Split One", "400.00").await;
     let second = customer_invoice(&owner, "Split Two", "600.00").await;
-    let total = money(&first["total_inc_vat"]) + money(&second["total_inc_vat"]);
+    let total = decimal(&first["total_inc_vat"]) + decimal(&second["total_inc_vat"]);
     let csv =
         format!("Date,Description,Reference,Amount\n2026-09-02,Combined receipt,REF,{total:.2}\n");
     let uploaded = upload_for(&owner, "1120", &csv).await;

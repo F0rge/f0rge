@@ -1,8 +1,6 @@
 //! Payment method/reference, voiding, open documents and the payments workspace.
 
 use actix_web::rt::spawn;
-use chrono::Utc;
-use firstout_backend::domain::time::shop_date;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
@@ -13,26 +11,23 @@ use crate::support::{
         concurrency::RowLock,
         customers::create_customer,
         invoices::create_invoice,
-        ledger::{account_balances, dec, id_of, list, money},
+        ledger::{account_balances, id_of, list},
+        values::{dec, decimal, today},
     },
     row,
 };
 
 const PAYMENTS: &str = "/api/v1/payments";
 
-fn today() -> String {
-    shop_date(Utc::now()).to_string()
-}
-
 /// R1 150.00, issued today.
 async fn invoice(client: &Client, name: &str) -> Value {
     let customer = create_customer(client, name).await;
-    create_invoice(client, &customer, &today(), "1000.00", "Desk").await
+    create_invoice(client, &customer, &today().to_string(), "1000.00", "Desk").await
 }
 
 /// USD 100 at 18.00, issued today.
 async fn usd_bill(client: &Client, name: &str) -> Value {
-    let extra = json!({"fx_to_zar": "18.00", "issue_date": today()});
+    let extra = json!({"fx_to_zar": "18.00", "issue_date": today().to_string()});
     supplier_bill(client, name, "USD", "100.00", extra).await
 }
 
@@ -42,7 +37,7 @@ fn pay_in(invoice: &Value, amount: &str, tender: &str) -> Value {
         "invoice_id": invoice["id"],
         "amount": amount,
         "currency": "ZAR",
-        "paid_on": today(),
+        "paid_on": today().to_string(),
         "tender": tender,
     })
 }
@@ -54,7 +49,7 @@ fn pay_out(bill: &Value, amount: &str, fx_to_zar: &str) -> Value {
         "amount": amount,
         "currency": "USD",
         "fx_to_zar": fx_to_zar,
-        "paid_on": today(),
+        "paid_on": today().to_string(),
         "tender": "eft",
     })
 }
@@ -185,8 +180,8 @@ async fn test_void_reverses_invoice_balance_and_ledger() {
     let count = |summary: &Value| summary["received_this_month_count"].as_i64().unwrap();
     assert_eq!(count(&summary_after), count(&summary_before) - 1);
     assert_eq!(
-        money(&summary_after["received_this_month_zar"]),
-        money(&summary_before["received_this_month_zar"]) - dec("400")
+        decimal(&summary_after["received_this_month_zar"]),
+        decimal(&summary_before["received_this_month_zar"]) - dec("400")
     );
 
     // The balance is owing again, so the invoice can be paid afresh.

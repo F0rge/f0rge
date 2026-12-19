@@ -8,7 +8,8 @@ use crate::support::{
     Client, TestApp,
     factories::{
         bank::{line_path, payment_lines, supplier_bill, upload, usd_bill},
-        ledger::{account_balances, dec, id_of, money, post_empty},
+        ledger::{account_balances, id_of, post_empty},
+        values::{dec, decimal},
     },
     row,
 };
@@ -44,7 +45,7 @@ async fn settles_at_the_statement_rate(statement: &str, fx_line: [&str; 3], gain
     let suggestion = row(suggestions, "document_id", id_of(&bill));
     assert_eq!(suggestion["currency"], "USD");
     assert_eq!(suggestion["outstanding_foreign"], "100.00");
-    assert_eq!(money(&suggestion["fx_to_zar"]), dec("18"));
+    assert_eq!(decimal(&suggestion["fx_to_zar"]), dec("18"));
 
     let url = line_path(&uploaded, 0);
     let matched = owner

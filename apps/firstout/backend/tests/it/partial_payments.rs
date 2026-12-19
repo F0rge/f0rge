@@ -1,7 +1,5 @@
 //! Partial customer and supplier payments. `test_booked_portion_...` is a `unit_pending` row.
 
-use chrono::{Days, Utc};
-use firstout_backend::domain::time::shop_date;
 use serde_json::{Value, json};
 
 use crate::support::{
@@ -11,6 +9,7 @@ use crate::support::{
         customers::create_customer,
         invoices::create_invoice,
         ledger::{account_balances, id_of, list},
+        values::day,
     },
     row,
 };
@@ -175,7 +174,7 @@ async fn test_aged_ar_and_overdue_use_outstanding_balance() {
     assert_eq!(line["balance_zar"], "750.00");
     assert_eq!(report["total_zar"], "750.00");
 
-    let issued = (shop_date(Utc::now()) - Days::new(40)).to_string();
+    let issued = day(-40);
     let customer = create_customer(&owner, "Overdue Partial Customer").await;
     let overdue = create_invoice(&owner, &customer, &issued, "500.00", "Desk").await;
     assert_eq!(overdue["total_inc_vat"], "575.00");

@@ -8,7 +8,8 @@ use crate::support::{
     factories::{
         customers::create_customer,
         invoices::create_invoice,
-        ledger::{account_balances, account_ids, dec, id_of, list, money, post_empty},
+        ledger::{account_balances, account_ids, id_of, list, post_empty},
+        values::{dec, decimal},
     },
     row,
 };
@@ -26,14 +27,14 @@ async fn assert_receivables(client: &Client, expected: &[(&str, &str)]) {
     let invoices = client.get("/api/v1/invoices").await.expect(200);
     for (invoice_id, balance) in expected {
         let invoice = row(&invoices["items"], "id", invoice_id);
-        assert_eq!(money(&invoice["balance"]), dec(balance));
+        assert_eq!(decimal(&invoice["balance"]), dec(balance));
     }
     let total: Decimal = expected.iter().map(|(_, balance)| dec(balance)).sum();
     let aged = client
         .get("/api/v1/reports/aged-ar?as_of=2026-09-15")
         .await
         .expect(200);
-    assert_eq!(money(&aged["total_zar"]), total);
+    assert_eq!(decimal(&aged["total_zar"]), total);
     assert_balances(client, &[("1200", &total.to_string())]).await;
 }
 
@@ -66,7 +67,7 @@ async fn test_receipt_allocates_three_invoices_and_can_apply_and_reverse_money_o
     });
     let receipt = owner.post(PAYMENTS, payload).await.expect(201);
     assert_eq!(list(&receipt["allocations"]).len(), 3);
-    assert_eq!(money(&receipt["amount_on_account"]), dec("40"));
+    assert_eq!(decimal(&receipt["amount_on_account"]), dec("40"));
     let path = format!("{PAYMENTS}/{}", id_of(&receipt));
     let listed = owner
         .get(&format!("{PAYMENTS}?customer_id={customer}"))
@@ -93,7 +94,7 @@ async fn test_receipt_allocates_three_invoices_and_can_apply_and_reverse_money_o
         .filter(|line| line["account_code"] == "1100")
         .collect();
     assert_eq!(bank_lines.len(), 1);
-    assert_eq!(money(&bank_lines[0]["debit_zar"]), dec("300"));
+    assert_eq!(decimal(&bank_lines[0]["debit_zar"]), dec("300"));
 
     let applied = owner
         .post(
@@ -102,7 +103,7 @@ async fn test_receipt_allocates_three_invoices_and_can_apply_and_reverse_money_o
         )
         .await
         .expect(200);
-    assert_eq!(money(&applied["amount_on_account"]), Decimal::ZERO);
+    assert_eq!(decimal(&applied["amount_on_account"]), Decimal::ZERO);
     let application = list(&applied["allocations"])
         .iter()
         .find(|allocation| allocation["applied_on"].is_string())
@@ -121,12 +122,12 @@ async fn test_receipt_allocates_three_invoices_and_can_apply_and_reverse_money_o
     );
     let reverse = format!("{path}/allocations/{}/reverse", id_of(application));
     let undone = post_empty(&owner, &reverse).await.expect(200);
-    assert_eq!(money(&undone["amount_on_account"]), dec("40"));
+    assert_eq!(decimal(&undone["amount_on_account"]), dec("40"));
     assert_receivables(&owner, &part_paid).await;
 
     let voided = owner.post(&void, reason).await.expect(200);
     assert_eq!(voided["is_voided"], true);
-    assert_eq!(money(&voided["amount_on_account"]), Decimal::ZERO);
+    assert_eq!(decimal(&voided["amount_on_account"]), Decimal::ZERO);
     assert_receivables(
         &owner,
         &[(&first, "115"), (&second, "115"), (&third, "115")],
@@ -170,7 +171,7 @@ async fn test_payment_rejects_overallocation_and_cross_customer_application() {
         .post(PAYMENTS, payload("20.00", json!([])))
         .await
         .expect(201);
-    assert_eq!(money(&deposit["amount_on_account"]), dec("20"));
+    assert_eq!(decimal(&deposit["amount_on_account"]), dec("20"));
     let refused = owner
         .post(
             &format!("{PAYMENTS}/{}/apply-on-account", id_of(&deposit)),
@@ -221,7 +222,7 @@ async fn test_supplier_payment_requires_full_allocation_and_keeps_exchange_diffe
     assert_eq!(refused.status(), 400);
     assert_eq!(refused.detail(), "Allocate the full amount to bills.");
     let paid = pay("200.00").await.expect(201);
-    assert_eq!(money(&paid["fx_gain_loss_zar"]), dec("-300"));
+    assert_eq!(decimal(&paid["fx_gain_loss_zar"]), dec("-300"));
     assert_balances(&owner, &[("1100", "-4000"), ("2100", "0"), ("6100", "300")]).await;
 
     owner
@@ -262,5 +263,5 @@ async fn test_account_ledger_names_the_party_of_a_multi_document_receipt() {
         .expect(200);
     let entry = row(&ledger["items"], "document_id", id_of(&paid));
     assert_eq!(entry["party"], "Ledger Party Customer");
-    assert_eq!(money(&entry["debit_zar"]), dec("230.00"));
+    assert_eq!(decimal(&entry["debit_zar"]), dec("230.00"));
 }

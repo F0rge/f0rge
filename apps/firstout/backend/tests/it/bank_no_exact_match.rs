@@ -9,7 +9,8 @@ use crate::support::{
     Client, TestApp,
     factories::{
         bank::{BANK_IMPORTS, customer_invoice, line_path, payment_lines, supplier_bill, upload},
-        ledger::{account_balances, account_ids, dec, id_of, list, money, post_empty},
+        ledger::{account_balances, account_ids, id_of, list, post_empty},
+        values::{dec, decimal},
     },
     row,
 };
@@ -21,7 +22,7 @@ async fn fee_account(owner: &Client) -> Value {
 
 async fn invoice_balance(owner: &Client, invoice: &Value) -> Decimal {
     let path = format!("/api/v1/invoices/{}", id_of(invoice));
-    money(&owner.get(&path).await.expect(200)["balance"])
+    decimal(&owner.get(&path).await.expect(200)["balance"])
 }
 
 fn document_numbers(documents: &[Value]) -> BTreeSet<&str> {
@@ -192,7 +193,7 @@ async fn test_settle_a_bill_when_the_bank_charged_a_fee_on_top() {
     let fees = fee_account(&owner).await;
     let approved = json!({"approval_status": "approved"});
     let bill = supplier_bill(&owner, "Fee On Top Supplier", "ZAR", "1000.00", approved).await;
-    let owing = money(&bill["amount_zar"]);
+    let owing = decimal(&bill["amount_zar"]);
     let paid = format!("{:.2}", owing + dec("5"));
     let csv = format!("Date,Description,Reference,Amount\n2026-09-03,Supplier EFT,R,-{paid}\n");
     let url = format!(
@@ -223,5 +224,5 @@ async fn test_settle_a_bill_when_the_bank_charged_a_fee_on_top() {
         .get(&format!("/api/v1/bills/{}", id_of(&bill)))
         .await
         .expect(200);
-    assert_eq!(money(&detail["balance_zar"]), Decimal::ZERO);
+    assert_eq!(decimal(&detail["balance_zar"]), Decimal::ZERO);
 }

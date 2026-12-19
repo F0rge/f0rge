@@ -1,28 +1,16 @@
 //! Accounts, journals and books periods, and reading their amounts back.
+//! Reading money back: account balances as exact decimals.
 
-use std::collections::HashMap;
-
+use crate::support::Client;
+use crate::support::Response;
+use crate::support::TestApp;
+use crate::support::row;
 use actix_web::http::Method;
 use rust_decimal::Decimal;
-use serde_json::{Value, json};
+use serde_json::Value;
+use serde_json::json;
+use std::collections::HashMap;
 use uuid::Uuid;
-
-use crate::support::{Client, Response, TestApp};
-
-/// A JSON amount as a number: `"0"` and `"0.00"` are equal, as with Python's `Decimal`.
-#[track_caller]
-pub fn money(value: &Value) -> Decimal {
-    let text = value
-        .as_str()
-        .unwrap_or_else(|| panic!("not a decimal string: {value}"));
-    dec(text)
-}
-
-#[track_caller]
-pub fn dec(text: &str) -> Decimal {
-    text.parse()
-        .unwrap_or_else(|_| panic!("not a decimal: {text}"))
-}
 
 #[track_caller]
 pub fn id_of(record: &Value) -> &str {
@@ -180,4 +168,25 @@ pub fn foreign_books_period(app: &TestApp, team_id: Uuid, from: &str, to: &str) 
         &[&id, &team_id.to_string(), from, to],
     );
     id
+}
+
+/// A money field, for where the Python compares `Decimal(value)` and not the text.
+#[track_caller]
+pub fn decimal(value: &Value) -> Decimal {
+    let text = value
+        .as_str()
+        .unwrap_or_else(|| panic!("money is a string, not {value}"));
+    text.parse().unwrap()
+}
+
+/// A decimal literal.
+#[track_caller]
+pub fn d(text: &str) -> Decimal {
+    text.parse().unwrap()
+}
+
+/// Python's `_account_balance`.
+pub async fn account_balance(client: &Client, code: &str) -> Decimal {
+    let accounts = client.get("/api/v1/accounts").await.expect(200);
+    decimal(&row(&accounts, "code", code)["balance_zar"])
 }

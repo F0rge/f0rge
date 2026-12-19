@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::support::{
     TestApp,
-    factories::{accounts::decimal, rows::insert_all, stock::default_bin},
+    factories::{rows::insert_all, stock::default_bin, values::decimal},
     row,
 };
 
