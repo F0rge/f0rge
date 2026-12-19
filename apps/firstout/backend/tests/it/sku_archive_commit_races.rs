@@ -78,9 +78,9 @@ async fn test_new_po_sku_is_revalidated_after_creation_commit() {
     );
 
     // Adding a SKU passes this lock on the business. Locking SKUs for an order does not.
-    let mut team = RowLock::hold_as_written(
+    let mut team = RowLock::hold_key(
         &app,
-        "SELECT id FROM teams WHERE id = $1::uuid FOR KEY SHARE",
+        "SELECT id FROM teams WHERE id = $1::uuid",
         &app.team_id().to_string(),
     );
     let attach = async {
