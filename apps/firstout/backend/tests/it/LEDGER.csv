@@ -252,7 +252,7 @@ tests/test_fractional_inventory.py,test_fractional_overdraw_rolls_back_and_nonne
 tests/test_fractional_inventory.py,test_whole_pick_allocator_does_not_combine_fractional_locations,src/domain/picks.rs,unit_pending,app.services.pick_allocator.allocate; written by i-fulfilment with the code
 tests/test_fractional_inventory.py,test_whole_till_sale_consumes_one_and_retains_fraction,tests/it/fractional_inventory.rs,ported,
 tests/test_fractional_inventory.py,test_fractional_purchase_history_responses_reload_without_truncation,tests/it/fractional_inventory.rs,ported,
-tests/test_fractional_inventory.py,test_service_quantity_validation_never_rounds,src/domain/quantity.rs,unit_pending,"app.services.quantities.exact_quantity, 4 cases; written by i-kernel with the code"
+tests/test_fractional_inventory.py,test_service_quantity_validation_never_rounds,src/domain/quantity.rs,unit,4 cases
 tests/test_fractional_inventory.py,test_quantity_totals_accept_multiple_maximum_cells_and_keep_json_numbers,tests/it/fractional_inventory.rs,ported,
 tests/test_health.py,test_health_returns_ok,tests/it/health.rs,ported,
 tests/test_health.py,test_readiness_without_build_revision_is_public_and_unavailable,tests/it/health.rs,ported,
@@ -368,7 +368,7 @@ tests/test_ledger_payments.py,test_payment_in_pdf,tests/it/ledger_payments.rs,po
 tests/test_ledger_payments.py,test_payment_out_fx_loss,tests/it/ledger_payments.rs,ported,
 tests/test_ledger_payments.py,test_payment_out_fx_gain,tests/it/ledger_payments.rs,ported,
 tests/test_ledger_payments.py,test_manual_cash_payment_matches_only_the_selected_account,tests/it/ledger_payments.rs,ported,
-tests/test_light_lists.py,test_catalogue_size_cost_lookup_uses_one_id_array,tests/it/light_lists.rs,unit_pending,"app.crud.purchase_order.LocationStockCRUD.on_hand_cost_pairs; needs a database, so use app.tx; written by i-kernel with the code"
+tests/test_light_lists.py,test_catalogue_size_cost_lookup_uses_one_id_array,tests/it/kernel.rs,ported,
 tests/test_light_lists.py,test_light_lists_need_a_sign_in_and_nothing_more,tests/it/light_lists.rs,ported,8 cases
 tests/test_light_lists.py,test_sku_options_agree_with_the_full_list,tests/it/light_lists.rs,ported,2 cases
 tests/test_light_lists.py,test_sku_labels_search_across_active_catalogue_before_limiting,tests/it/light_lists.rs,ported,
