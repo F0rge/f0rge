@@ -1,4 +1,4 @@
-//! Billing's HTTP transaction boundaries with the real database and a storage port.
+//! Billing's HTTP transaction boundaries and customer documents with the real database.
 
 use std::sync::Arc;
 
@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::support::{
     Client, OWNER_EMAIL, TestApp,
     factories::{customers::create_customer, invoices::invoice_body},
+    pdf,
 };
 
 async fn paid_invoice_body(app: &TestApp, owner: &Client) -> Value {
@@ -28,6 +29,56 @@ async fn paid_invoice_body(app: &TestApp, owner: &Client) -> Value {
     let mut body = invoice_body(&customer, "2026-10-15", "100.00", "Assembly");
     body["payment"] = json!({"tender": "eft", "paid_on": "2026-10-15"});
     body
+}
+
+#[actix_web::test]
+async fn invoice_and_credit_pdfs_keep_staff_list_names_private() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let customer = create_customer(&owner, "Document privacy fixture").await;
+    let body = invoice_body(&customer, "2026-10-15", "100.00", "Assembly");
+    let invoice = owner.post("/api/v1/invoices", body).await.expect(201);
+    let id = invoice["id"].as_str().unwrap();
+    // Historical records store both messages in one field. Punctuation belongs to
+    // the list name and a space may be part of the SKU reference.
+    let warning = "No price in Rates for tier. Confidential for A 1. Wholesale price is missing for A 1; using Retail price";
+    assert_eq!(
+        app.sql(
+            "UPDATE invoice_lines SET price_warning = $1 WHERE invoice_id = $2::uuid",
+            &[warning, id],
+        ),
+        1
+    );
+    let invoice_pdf = owner.get(&format!("/api/v1/invoices/{id}/pdf")).await;
+    let credit = owner
+        .post("/api/v1/credit-notes", json!({"invoice_id": id}))
+        .await
+        .expect(201);
+    let credit_id = credit["id"].as_str().unwrap();
+    let credit_pdf = owner
+        .get(&format!("/api/v1/credit-notes/{credit_id}/pdf"))
+        .await;
+    for document in [invoice_pdf, credit_pdf] {
+        assert_eq!(document.status(), 200);
+        let words = pdf::text(document.bytes())
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            words.contains("Wholesale price is missing for A 1; using Retail price"),
+            "{words}"
+        );
+        for private in ["No price in", "Rates for tier", "Confidential"] {
+            assert!(!words.contains(private), "{words}");
+        }
+    }
+    assert_eq!(
+        app.value(
+            "SELECT to_jsonb(price_warning) AS value FROM invoice_lines WHERE invoice_id = $1::uuid",
+            &[id],
+        ),
+        warning
+    );
 }
 
 #[actix_web::test]
