@@ -4,7 +4,10 @@ use actix_web::{HttpResponse, ResponseError, http::StatusCode};
 use serde::Serialize;
 use serde_json::json;
 
-use crate::domain::error::{Error, Kind};
+use crate::{
+    diagnostics::internal_failure_class,
+    domain::error::{Error, Kind},
+};
 
 /// What a handler returns.
 pub type Reply = Result<HttpResponse, Error>;
@@ -73,7 +76,10 @@ impl ResponseError for Error {
             }
             Self::Invalid(issues) => answer.json(json!({"detail": issues})),
             Self::Internal(cause) => {
-                tracing::error!(error = %cause, "unhandled error");
+                tracing::error!(
+                    error_class = internal_failure_class(cause.as_ref()),
+                    "unhandled error"
+                );
                 answer
                     .content_type("text/plain; charset=utf-8")
                     .body("Internal Server Error")
