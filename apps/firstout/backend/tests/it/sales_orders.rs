@@ -132,3 +132,51 @@ async fn test_remainder_invoice_half_ar_held_stock_unchanged() {
     assert_eq!(balance(&owner, "2300").await, deposits_before);
     assert_eq!(balance(&owner, "1200").await - ar_before, dec("575.00"));
 }
+
+#[actix_web::test]
+async fn remainder_invoice_rolls_back_when_the_storefront_callback_refuses() {
+    use firstout_backend::{
+        application::sales_orders,
+        domain::{cost_audit::UnitCostAuditSource, error::Error},
+    };
+    use uuid::Uuid;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let held = open_held_order(&app, &owner, "SO-ROLLBACK", Some("575.00")).await;
+    let order: Uuid = held.order["id"].as_str().unwrap().parse().unwrap();
+    let user = app.create_staff(crate::support::OWNER_EMAIL, "owner");
+    let deposits = balance(&owner, "2300").await;
+    let receivables = balance(&owner, "1200").await;
+
+    let mut attempted_invoice = None;
+    let error = app
+        .state()
+        .tx(Some(app.team_id()), |tx| {
+            sales_orders::create_remainder_invoice(
+                tx,
+                order,
+                user,
+                UnitCostAuditSource::Storefront,
+                |_, invoice| {
+                    attempted_invoice = Some(invoice);
+                    Err(Error::conflict("Synthetic storefront handoff refusal"))
+                },
+            )
+        })
+        .unwrap_err();
+    assert_eq!(error.to_string(), "Synthetic storefront handoff refusal");
+
+    let attempt = attempted_invoice.unwrap();
+    let missing = owner.get(&format!("/api/v1/invoices/{attempt}")).await;
+    assert_eq!(missing.status(), 404);
+    let unchanged = owner
+        .get(&format!("/api/v1/orders/{order}"))
+        .await
+        .expect(200);
+    assert_eq!(unchanged["status"], "open");
+    assert_eq!(unchanged["invoice_id"], Value::Null);
+    assert_eq!(balance(&owner, "2300").await, deposits);
+    assert_eq!(balance(&owner, "1200").await, receivables);
+    assert_eq!(held.on_hand(&owner).await, 1.0);
+}
