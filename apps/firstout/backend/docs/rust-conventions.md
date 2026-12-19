@@ -70,6 +70,7 @@ Messages, types and locations match Pydantic; `tests/it/fixtures/pydantic_golden
 
 - Without `= value` a field is required, also an `Option`, as in Pydantic.
 - `[rule, ...]` are functions from `api::input` (`ge gt le lt min_length max_length digits strip`) or your own `fn(T) -> Result<T, Fault>`. A Python `raise ValueError("x")` is `Err(Fault::value_error("x"))`. Put `digits` before bounds and `strip()` first. `Quantity` checks `numeric(14, 4)` itself.
+- The common length, bound, and `matches_pattern` rules also describe the request schema. Decimal and quantity inputs accept numbers and decimal strings. The decoder applies the precision and bounds to either representation. Use `strict` for Python's `extra="forbid"` in runtime validation and in the schema.
 - Types: `String bool i32 i64 StrictInt f64 Decimal Quantity Uuid NaiveDate DateInput Email`, `Vec<T>`, `Option<T>`, other `input!` structs, `text_enum!` enums, `Map<String, Value>`, `Value`.
 - A field that is `Literal["a", "b"]` in Python, not an `Enum` class, is `text_enum! { pub enum Name: Literal { .. } }`: the 422 says `literal_error` and the document has no schema with that name. A contract test finds a forgotten one.
 - A Python name that is a Rust keyword: `r#type`.
@@ -77,8 +78,13 @@ Messages, types and locations match Pydantic; `tests/it/fixtures/pydantic_golden
 
 Extractors are `Json<T>`, `Path<Uuid>` or `Path<(Uuid, Uuid)>`, `Query<T>`, `Form<T>`,
 `Option<Json<T>>`, `()`. Pass several as a tuple in the order path, query, body. `Form<T>`
-gives `(T, Uploads)`; list required files in `impl FormFields for T`.
+gives `(T, Uploads)`. Declare file arguments as required scalars, optional scalars, or required lists in `impl FormFields for T`. `Uploads::take` selects the last part for a scalar. `Uploads::take_all` keeps list order.
 For `Depends(get_page_params)` use `Query<PageQuery>`, beside your own `Query<...>`.
+
+The OpenAPI export adds the shared 422 response to validated routes, including routes whose only
+inputs come from hidden authentication dependencies. For a route that reads raw bytes or accepts
+no validated parameters or body, use `extensions(("x-firstout-no-validation" = json!(true)))`
+in its `utoipa::path` annotation. The export removes the internal marker.
 
 Who is calling:
 
