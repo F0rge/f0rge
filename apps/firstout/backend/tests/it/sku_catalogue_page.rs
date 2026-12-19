@@ -51,6 +51,18 @@ async fn test_sku_list_without_limit_stays_an_array() {
 }
 
 #[actix_web::test]
+async fn test_sku_categories_use_full_unicode_casefold_order() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    for (our_ref, name) in [("FOLD-1", "Strassey"), ("FOLD-2", "Straße")] {
+        ensure_category(&app, name);
+        create(&owner, our_ref, name).await;
+    }
+    let page = owner.get("/api/v1/skus?limit=10").await.expect(200);
+    assert_eq!(page["categories"], json!(["Straße", "Strassey"]));
+}
+
+#[actix_web::test]
 async fn test_sku_page_and_unit_costs_share_filters() {
     let app = app_with_categories().await;
     let owner = app.owner().await;

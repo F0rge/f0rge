@@ -20,7 +20,7 @@ use crate::{
 pub fn impact(tx: &mut Tx<'_>, sku_id: Uuid, archive: bool) -> Result<ArchiveImpact> {
     let sku = skus::find(tx, sku_id)?;
     let team_id = tx.team_id()?;
-    let lines = connected(sku_id, sku_bom::list_all(tx, team_id)?);
+    let lines = connected(sku_id, sku_bom::graph(tx, team_id)?);
     let related: Vec<Uuid> = lines
         .iter()
         .flat_map(|line| [line.parent_sku_id, line.component_sku_id])

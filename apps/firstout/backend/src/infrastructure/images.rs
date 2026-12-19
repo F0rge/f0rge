@@ -1,45 +1,31 @@
 //! Photos made smaller, Python's `f0rge_storage.images`.
 
-use std::{io::Cursor, sync::Once};
+use std::io::Cursor;
 
 use image::{
-    DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader,
+    ColorType, DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader, Limits, RgbImage,
     codecs::jpeg::JpegEncoder,
-    error::{DecodingError, LimitError, LimitErrorKind},
+    error::{DecodingError, ImageFormatHint, LimitError, LimitErrorKind},
     imageops::FilterType,
 };
-use libheif_rs::integration::image::register_all_decoding_hooks;
+use libheif_rs::{
+    ColorSpace, DecodingOptions, FileTypeResult, HeifContext, LibHeif, RgbChroma, check_file_type,
+};
 
 pub const DEFAULT_LONGEST_EDGE: u32 = 2048;
 const QUALITY: u8 = 85;
 /// Pillow's limit against files that unpack to far more than their size.
 const MAX_PIXELS: u64 = 178_956_970;
 
-/// HEIC and AVIF are read by libheif. It turns a photo upright itself and reports no orientation;
-/// Pillow ignores an EXIF orientation in these files too.
-static HEIF: Once = Once::new();
-
 /// The photo upright as a JPEG, no side longer than `longest_edge`. Never enlarges. Reads
-/// JPEG, PNG, WebP, GIF, AVIF and the HEIC photos iPhones take; an error means the bytes are not
-/// a whole readable image.
+/// JPEG, PNG, WebP, GIF, BMP, TIFF, AVIF and the HEIC photos iPhones take.
 pub fn resize_image(bytes: &[u8], longest_edge: u32) -> Result<Vec<u8>, ImageError> {
-    HEIF.call_once(register_all_decoding_hooks);
-    let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
-    if reader.format() == Some(ImageFormat::Jpeg) && !has_jpeg_end(bytes) {
-        let cut = DecodingError::new(ImageFormat::Jpeg.into(), "the file is cut off");
-        return Err(ImageError::Decoding(cut));
-    }
-    let mut decoder = reader.into_decoder()?;
-    let (width, height) = decoder.dimensions();
-    if u64::from(width) * u64::from(height) > MAX_PIXELS {
-        return Err(ImageError::Limits(LimitError::from_kind(
-            LimitErrorKind::DimensionError,
-        )));
-    }
-    let orientation = decoder.orientation()?;
-    let mut photo = DynamicImage::from_decoder(decoder)?;
-    photo.apply_orientation(orientation);
-    let mut photo = DynamicImage::ImageRgb8(photo.into_rgb8());
+    let pixels = if bytes.len() >= 12 && check_file_type(bytes) != FileTypeResult::No {
+        read_heif(bytes)?
+    } else {
+        read_standard_image(bytes)?
+    };
+    let mut photo = DynamicImage::ImageRgb8(pixels);
     if photo.width() > longest_edge || photo.height() > longest_edge {
         let (width, height) = fitted(photo.width(), photo.height(), longest_edge);
         photo = photo.resize_exact(width, height, FilterType::Lanczos3);
@@ -47,6 +33,76 @@ pub fn resize_image(bytes: &[u8], longest_edge: u32) -> Result<Vec<u8>, ImageErr
     let mut out = Vec::new();
     photo.write_with_encoder(JpegEncoder::new_with_quality(&mut out, QUALITY))?;
     Ok(out)
+}
+
+fn read_standard_image(bytes: &[u8]) -> Result<RgbImage, ImageError> {
+    let input = Cursor::new(bytes);
+    let reader = if matches!(bytes.get(..4), Some(b"II+\0" | b"MM\0+")) {
+        // The TIFF decoder reads BigTIFF even though `image` only sniffs classic TIFF.
+        ImageReader::with_format(input, ImageFormat::Tiff)
+    } else {
+        ImageReader::new(input).with_guessed_format()?
+    };
+    if reader.format() == Some(ImageFormat::Jpeg) && !has_jpeg_end(bytes) {
+        let cut = DecodingError::new(ImageFormat::Jpeg.into(), "the file is cut off");
+        return Err(ImageError::Decoding(cut));
+    }
+    let mut decoder = reader.into_decoder()?;
+    let (width, height) = decoder.dimensions();
+    check_dimensions(width, height)?;
+    let orientation = decoder.orientation()?;
+    let mut photo = DynamicImage::from_decoder(decoder)?;
+    photo.apply_orientation(orientation);
+    Ok(photo.into_rgb8())
+}
+
+fn check_dimensions(width: u32, height: u32) -> Result<(), ImageError> {
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return Err(ImageError::Limits(LimitError::from_kind(
+            LimitErrorKind::DimensionError,
+        )));
+    }
+    Ok(())
+}
+
+/// Ask libheif for RGB even when the file's native plane is monochrome. The decoder applies
+/// HEIF rotation, crop and mirror metadata. Pillow also ignores EXIF-only rotations here.
+fn read_heif(bytes: &[u8]) -> Result<RgbImage, ImageError> {
+    let lib = LibHeif::new();
+    let context = HeifContext::read_from_bytes(bytes).map_err(heif_error)?;
+    let handle = context.primary_image_handle().map_err(heif_error)?;
+    check_dimensions(handle.width(), handle.height())?;
+    Limits::default().reserve_buffer(handle.width(), handle.height(), ColorType::Rgb8)?;
+    let mut options = DecodingOptions::new().ok_or_else(|| heif_error("no decoding options"))?;
+    options.set_convert_hdr_to_8bit(true);
+    let image = lib
+        .decode(&handle, ColorSpace::Rgb(RgbChroma::Rgb), Some(options))
+        .map_err(heif_error)?;
+    let plane = image
+        .planes()
+        .interleaved
+        .ok_or_else(|| heif_error("missing RGB plane"))?;
+    let (width, height) = (plane.width, plane.height);
+    check_dimensions(width, height)?;
+    let row_bytes = width as usize * 3;
+    if plane.storage_bits_per_pixel != 24 || plane.stride < row_bytes {
+        return Err(heif_error("invalid RGB plane layout"));
+    }
+    let mut pixels = Vec::with_capacity(row_bytes * height as usize);
+    for row in plane.data.chunks(plane.stride).take(height as usize) {
+        pixels.extend_from_slice(
+            row.get(..row_bytes)
+                .ok_or_else(|| heif_error("incomplete RGB row"))?,
+        );
+    }
+    RgbImage::from_raw(width, height, pixels).ok_or_else(|| heif_error("incomplete RGB plane"))
+}
+
+fn heif_error(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> ImageError {
+    ImageError::Decoding(DecodingError::new(
+        ImageFormatHint::Name("heif".into()),
+        error,
+    ))
 }
 
 /// Whether the end marker of the photo is there. Pillow refuses a JPEG without it; the decoder
@@ -175,5 +231,13 @@ mod tests {
         assert_eq!(size(&small), (160, 80));
         assert_eq!(size(&resize_image(&png(40, 20), 160).unwrap()), (40, 20));
         assert!(resize_image(b"plain text", 160).is_err());
+    }
+
+    #[test]
+    fn refuses_incomplete_heif_and_out_of_bounds_dimensions() {
+        let photo = include_bytes!("../../tests/it/fixtures/heic/right.heic");
+        assert!(resize_image(&photo[..photo.len() / 2], 160).is_err());
+        assert!(check_dimensions(0, 100).is_err());
+        assert!(check_dimensions(20_000, 20_000).is_err());
     }
 }

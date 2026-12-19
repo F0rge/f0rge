@@ -2,7 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use diesel::prelude::*;
+use diesel::{dsl::sql, prelude::*, result::Error, sql_types::Text};
+use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use super::{
@@ -11,7 +12,7 @@ use super::{
 };
 use crate::domain::{
     quantity::Quantity,
-    sku_bom::{BomLine, Component},
+    sku_bom::{BomLine, Component, RecipeEdge, StoredQuantity},
     sku_overview::SkuKitUse,
     time::Timestamp,
 };
@@ -73,12 +74,37 @@ pub fn kits(
     Ok(query.load(conn)?.into_iter().collect())
 }
 
-pub fn list_all(conn: &mut PgConnection, team_id: Uuid) -> QueryResult<Vec<BomLine>> {
-    let rows = sku_bom_lines::table
+/// Reads the graph independently of the finite quantities required by stock operations.
+pub(crate) fn graph(conn: &mut PgConnection, team_id: Uuid) -> QueryResult<Vec<RecipeEdge>> {
+    use sku_bom_lines::{component_sku_id, id, parent_sku_id};
+    let rows: Vec<(Uuid, Uuid, Uuid, String)> = sku_bom_lines::table
         .filter(sku_bom_lines::team_id.eq(team_id))
-        .select(LineRow::as_select())
+        .select((
+            id,
+            parent_sku_id,
+            component_sku_id,
+            sql::<Text>("sku_bom_lines.qty::text"),
+        ))
         .load(conn)?;
-    Ok(rows.into_iter().map(BomLine::from).collect())
+    rows.into_iter()
+        .map(|(key, parent, component, text)| {
+            let qty = match text.as_str() {
+                "NaN" => StoredQuantity::NaN,
+                "Infinity" => StoredQuantity::PositiveInfinity,
+                "-Infinity" => StoredQuantity::NegativeInfinity,
+                _ => StoredQuantity::Finite(
+                    Decimal::from_str_exact(&text)
+                        .map_err(|error| Error::DeserializationError(Box::new(error)))?,
+                ),
+            };
+            Ok(RecipeEdge {
+                id: key,
+                parent_sku_id: parent,
+                component_sku_id: component,
+                qty,
+            })
+        })
+        .collect()
 }
 
 /// The kits a SKU is a component of, by their reference.
