@@ -272,8 +272,8 @@ async fn test_kits_and_no_stock_needed_skus_reserve_nothing() {
 }
 
 /// Python starts both replaces at once on sessions of their own. Here the showroom's row is
-/// held until both requests wait for it, so they always overlap. The lock is the one the
-/// basket takes, `FOR NO KEY UPDATE`.
+/// held until both requests wait, so they always overlap. The test's lock is stronger than the
+/// basket's own `FOR NO KEY UPDATE` and says nothing about which one the app should take.
 #[actix_web::test]
 async fn test_last_unit_race_has_exactly_one_winner() {
     let app = TestApp::new().await;
@@ -287,8 +287,8 @@ async fn test_last_unit_race_has_exactly_one_winner() {
     );
     let one = [line(&sku, 1, "0")];
 
-    let showroom_row = "SELECT id FROM locations WHERE id = $1::uuid FOR NO KEY UPDATE";
-    let mut held = RowLock::hold_as_written(&app, showroom_row, &showroom);
+    let showroom_row = "SELECT id FROM locations WHERE id = $1::uuid";
+    let mut held = RowLock::hold(&app, showroom_row, &showroom);
     let release = async {
         held.wait_for_waiting(2).await;
         held.release();
