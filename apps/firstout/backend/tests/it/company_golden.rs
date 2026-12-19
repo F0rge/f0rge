@@ -22,6 +22,46 @@ const SIGNUP: &str = "/api/v1/tenant-signup";
 const INVITATIONS: &str = "/api/v1/organisations/current/invitations";
 
 #[actix_web::test]
+async fn python_string_strip_removes_information_separators_from_bin_rows() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let location = app.location_id(&owner, "Kramerville").await;
+    let path = format!("/api/v1/locations/{location}/bins");
+    let response = owner
+        .post(
+            &path,
+            json!({"row_code": "\u{1c}\u{1d}z\u{1e}\u{1f}", "bay": 1, "level": 1}),
+        )
+        .await
+        .expect(201);
+    assert_eq!(response["code"], "Z-01-1");
+    assert_eq!(response["row_code"], "Z");
+}
+
+#[actix_web::test]
+async fn clerk_webhook_checks_the_next_signature_after_an_unreadable_digest() {
+    let app =
+        TestApp::with_config(|config| config.clerk_webhook_secret = WEBHOOK_SECRET.into()).await;
+    let client = app.anonymous();
+    let payload = json!({"type": "user.created"}).to_string();
+    let mut headers = webhook_headers("msg_rotated", unix_now(), &payload);
+    headers[2].1 = format!("v1,**** {}", headers[2].1);
+    assert_eq!(
+        send_webhook(&client, &headers, &payload).await.expect(200),
+        json!({"status": "quarantined"})
+    );
+    assert_eq!(
+        send_webhook(&client, &headers, &payload).await.expect(200),
+        json!({"status": "duplicate"})
+    );
+    headers[2].1 = "v1,****".into();
+    assert_eq!(
+        send_webhook(&client, &headers, &payload).await.status(),
+        400
+    );
+}
+
+#[actix_web::test]
 async fn settings_answer_as_python_did() {
     let app = TestApp::new().await;
     let owner = app.owner().await;

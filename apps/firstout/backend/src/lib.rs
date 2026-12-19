@@ -5,6 +5,7 @@ pub mod api;
 pub mod app;
 pub mod application;
 pub mod config;
+mod diagnostics;
 pub mod domain;
 pub mod infrastructure;
 pub mod state;

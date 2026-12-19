@@ -15,6 +15,7 @@ use crate::{
             INVITATION_LIFETIME, NewPortalAccess, NewPortalInvitation, PortalAccess,
             PortalInvitation,
         },
+        text::strip,
         time::Timestamp,
         users::Team,
     },
@@ -66,7 +67,7 @@ pub fn invite(
     let invitation = NewPortalInvitation {
         organisation_id: team.id,
         customer_id: customer.id,
-        email: email.trim().to_lowercase(),
+        email: strip(email).to_lowercase(),
         token_hash: token_hash(&token),
         expires_at: Timestamp::new(*now + INVITATION_LIFETIME),
         invited_by: tx.user_id()?,

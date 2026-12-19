@@ -1,6 +1,6 @@
 //! B7 SimplePay journal CSV import (#568).
 
-use actix_web::http::Method;
+use actix_web::{HttpServer, http::Method};
 use serde_json::{Value, json};
 
 use crate::support::{
@@ -25,6 +25,215 @@ const MULTI_DATE: &str = "Date,Narration,Account,Debit,Credit\n\
     2026-09-01,Sept salaries,1100,,100.00\n\
     2026-10-31,Oct salaries,5000,200.00,\n\
     2026-10-31,Oct salaries,1100,,200.00\n";
+
+#[actix_web::test]
+async fn urlencoded_form_limits_and_unsupported_media_match_fastapi() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let post = |kind, body: String| {
+        owner
+            .request(Method::POST, "/api/v1/journal-imports/preview")
+            .bytes(kind, body)
+            .send()
+    };
+    let issue =
+        json!({"type":"missing", "loc":["body","file"], "msg":"Field required", "input":null});
+    for kind in [
+        "text/plain",
+        "application/octet-stream",
+        "application/json",
+        "",
+    ] {
+        let reply = post(kind, "file=ignored".into()).await;
+        assert_eq!(reply.expect(422), json!({"detail":[issue]}));
+    }
+    let urlencoded = "application/x-www-form-urlencoded";
+    let reply = post(urlencoded, "file=first&file=last".into()).await;
+    assert_eq!(
+        reply.expect(422),
+        json!({"detail":[{
+            "type":"value_error", "loc":["body","file"],
+            "msg":"Value error, Expected UploadFile, received: <class 'str'>", "input":"last", "ctx":{"error":{}}
+        }]})
+    );
+    let reply = post(urlencoded, "note=x&".repeat(1000)).await;
+    assert_eq!(reply.expect(422), json!({"detail":[issue]}));
+    let reply = post(urlencoded, "note=x&".repeat(1001)).await;
+    assert_eq!(
+        reply.expect(400),
+        json!({"detail":"Too many fields. Maximum number of fields is 1000."})
+    );
+    let reply = post(urlencoded, format!("k={}", "x".repeat(1024 * 1024 - 1))).await;
+    assert_eq!(reply.expect(422), json!({"detail":[issue]}));
+    let reply = post(urlencoded, format!("k={}", "x".repeat(1024 * 1024))).await;
+    assert_eq!(
+        reply.expect(400),
+        json!({"detail":"Field exceeded maximum size of 1024KB."})
+    );
+}
+
+#[actix_web::test]
+async fn multipart_journal_preview_keeps_the_wire_order_of_mixed_fields() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = "/api/v1/journal-imports/preview";
+    let csv = |filename, text: &'static str| ("file", filename, "text/csv", text.as_bytes());
+    let both = owner
+        .request(Method::POST, path)
+        .multipart(
+            &[("file", "earlier text"), ("other", "ignored")],
+            &[csv("first.csv", UNBALANCED), csv("last.csv", BALANCED)],
+        )
+        .send()
+        .await
+        .expect(200);
+    assert_eq!(both["balanced"], true);
+    assert_eq!(both["credit_total"], "100.00");
+
+    for (text, issue) in [
+        (
+            "",
+            json!({"type":"missing", "loc":["body","file"], "msg":"Field required", "input":null}),
+        ),
+        (
+            "last text",
+            json!({"type":"value_error", "loc":["body","file"], "msg":"Value error, Expected UploadFile, received: <class 'str'>", "input":"last text", "ctx":{"error":{}}}),
+        ),
+    ] {
+        let body = format!(
+            "--fx4\r\nContent-Disposition: form-data; name=\"file\"; filename=\"payroll.csv\"\r\nContent-Type: text/csv\r\n\r\n{BALANCED}\r\n--fx4\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\n{text}\r\n--fx4--\r\n"
+        );
+        let answer = owner
+            .request(Method::POST, path)
+            .bytes("multipart/form-data; boundary=fx4", body)
+            .send()
+            .await;
+        assert_eq!(answer.expect(422), json!({"detail":[issue]}));
+    }
+}
+
+#[actix_web::test]
+async fn multipart_journal_preview_distinguishes_empty_form_from_malformed_body() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = "/api/v1/journal-imports/preview";
+    for body in ["--fx4--\r\n", "--fx4--", ""] {
+        let answer = owner
+            .request(Method::POST, path)
+            .bytes("multipart/form-data; boundary=\"fx4\"", body)
+            .send()
+            .await;
+        assert_eq!(
+            answer.expect(422),
+            json!({"detail":[{"type":"missing", "loc":["body","file"], "msg":"Field required", "input":null}]})
+        );
+    }
+    let answer = owner
+        .request(Method::POST, path)
+        .bytes("multipart/form-data; boundary=fx4", "--wrong--\r\n")
+        .send()
+        .await;
+    assert_eq!(
+        answer.expect(400),
+        json!({"detail":"There was an error parsing the body"})
+    );
+    let answer = owner
+        .request(Method::POST, path)
+        .bytes("multipart/form-data", "--fx4--\r\n")
+        .send()
+        .await;
+    assert_eq!(
+        answer.expect(400),
+        json!({"detail":"Missing boundary in multipart."})
+    );
+}
+
+#[actix_web::test]
+async fn multipart_journal_preview_preserves_parser_limits() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = "/api/v1/journal-imports/preview";
+    let too_large = "x".repeat(1024 * 1024 + 1);
+    let too_many_fields = vec![("note", "synthetic"); 1001];
+    let too_many_files = vec![("file", "synthetic.csv", "text/csv", BALANCED.as_bytes()); 1001];
+    for (fields, files, detail) in [
+        (
+            &[("note", too_large.as_str())][..],
+            &[][..],
+            "Part exceeded maximum size of 1024KB.",
+        ),
+        (
+            too_many_fields.as_slice(),
+            &[][..],
+            "Too many fields. Maximum number of fields is 1000.",
+        ),
+        (
+            &[][..],
+            too_many_files.as_slice(),
+            "Too many files. Maximum number of files is 1000.",
+        ),
+    ] {
+        let response = owner
+            .request(Method::POST, path)
+            .multipart(fields, files)
+            .send()
+            .await;
+        assert_eq!(response.expect(400), json!({"detail":detail}));
+    }
+}
+
+#[actix_web::test]
+async fn local_multipart_round_trip_for_journal() {
+    let app = TestApp::new().await;
+    let token = app.token_for("owner@example.com").sign();
+    let state = app.state().clone();
+    let server = HttpServer::new(move || firstout_backend::app::create(state.clone()))
+        .workers(1)
+        .bind(("127.0.0.1", 0))
+        .unwrap();
+    let url = format!(
+        "http://{}/api/v1/journal-imports/preview",
+        server.addrs()[0]
+    );
+    let running = server.run();
+    let stop = running.handle();
+    actix_web::rt::spawn(running);
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .unwrap();
+    let post = |body: String| {
+        client
+            .post(&url)
+            .bearer_auth(&token)
+            .header("host", "test")
+            .header("content-type", "multipart/form-data; boundary=fx4")
+            .body(body)
+            .send()
+    };
+    let file = |name, csv| {
+        format!(
+            "--fx4\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n{csv}\r\n"
+        )
+    };
+    let preview = post(format!(
+        "{}{}--fx4--\r\n",
+        file("first.csv", UNBALANCED),
+        file("final.csv", BALANCED)
+    ))
+    .await
+    .unwrap();
+    assert_eq!(preview.status(), 200);
+    assert_eq!(preview.json::<Value>().await.unwrap()["balanced"], true);
+    let missing = post("--fx4--\r\n".into()).await.unwrap();
+    assert_eq!(missing.status(), 422);
+    assert_eq!(
+        missing.json::<Value>().await.unwrap()["detail"][0]["type"],
+        "missing"
+    );
+    stop.stop(false).await;
+}
 
 async fn upload(client: &Client, action: &str, csv: &str) -> Response {
     client

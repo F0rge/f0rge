@@ -137,6 +137,25 @@ fn application_never_knows_http() {
 }
 
 #[test]
+fn settings_uses_image_and_pdf_ports() {
+    let (_, code) = sources("application")
+        .into_iter()
+        .find(|(file, _)| file.ends_with("/settings.rs"))
+        .unwrap();
+    let adapters: Vec<_> = paths(&code)
+        .into_iter()
+        .filter(|path| {
+            path.starts_with("crate::infrastructure::")
+                && !path.starts_with("crate::infrastructure::db::")
+        })
+        .collect();
+    assert!(
+        adapters.is_empty(),
+        "settings uses adapters directly: {adapters:?}"
+    );
+}
+
+#[test]
 fn infrastructure_stays_below_the_use_cases() {
     let broken: Vec<String> = sources("infrastructure")
         .into_iter()

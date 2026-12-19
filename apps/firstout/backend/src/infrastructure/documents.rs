@@ -8,7 +8,10 @@ use super::http::HTTP;
 use crate::{
     application::ports::{DocumentModel, ModelAnswer},
     config::Config,
-    domain::error::{Error, Result},
+    domain::{
+        error::{Error, Result},
+        text::strip,
+    },
 };
 
 pub struct OpenRouter {
@@ -25,7 +28,7 @@ impl OpenRouter {
         let path = "/chat/completions";
         Self {
             url: format!("{}{path}", base.trim_end_matches(path)),
-            api_key: config.openrouter_api_key.trim().to_owned(),
+            api_key: strip(&config.openrouter_api_key).to_owned(),
         }
     }
 }

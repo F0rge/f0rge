@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use super::{
     accounts::{CODE_COGS, CODE_SALES, CategoryCodes},
+    text::strip,
     time::Timestamp,
 };
 
@@ -51,7 +52,7 @@ impl CategoryPosting {
     }
 
     pub fn map_for(&self, category: Option<&str>) -> Option<&CategoryAccountMap> {
-        self.0.get(&category?.trim().to_lowercase())
+        self.0.get(&strip(category?).to_lowercase())
     }
 
     pub fn sales_code(&self, category: Option<&str>) -> &str {

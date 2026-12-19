@@ -1,6 +1,9 @@
 //! Document numbers such as `INV-0001`.
 
-use super::error::{Error, Result};
+use super::{
+    error::{Error, Result},
+    text::strip,
+};
 use crate::text_enum;
 
 pub const DEFAULT_PADDING: i32 = 4;
@@ -62,7 +65,7 @@ impl DocumentSequence {
 }
 
 pub fn normalize_prefix(prefix: &str) -> Result<String> {
-    let cleaned = prefix.trim();
+    let cleaned = strip(prefix);
     let plain = cleaned.bytes().all(|byte| byte.is_ascii_alphanumeric());
     if !plain || !(1..=8).contains(&cleaned.len()) {
         return Err(Error::validation(

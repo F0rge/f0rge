@@ -9,6 +9,7 @@ use crate::{
     domain::{
         customers::{CREDIT_OVERRIDE_KEYS, Customer},
         error::{Error, Result},
+        text::strip,
     },
     infrastructure::db::{Tx, customers},
 };
@@ -42,7 +43,7 @@ pub fn authorize_override(tx: &mut Tx<'_>, credit: CreditOverride<'_>) -> Result
     if !credit.wanted {
         return Ok(None);
     }
-    let reason = credit.reason.unwrap_or_default().trim();
+    let reason = strip(credit.reason.unwrap_or_default());
     if reason.is_empty() {
         return Err(Error::validation("credit_override_reason is required"));
     }

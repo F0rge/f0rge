@@ -19,6 +19,7 @@ use super::{
 };
 use crate::domain::{
     catalogue_lists::{FinishedSku, Material, MaterialFamily, SalesAccount, SkuCategory},
+    text::strip,
     time::Timestamp,
 };
 
@@ -271,7 +272,7 @@ pub fn account_map(
 ) -> QueryResult<Option<(Uuid, String)>> {
     category_account_maps::table
         .filter(category_account_maps::team_id.eq(team_id))
-        .filter(lower(category_account_maps::category).eq(name.trim().to_lowercase()))
+        .filter(lower(category_account_maps::category).eq(strip(name).to_lowercase()))
         .select((category_account_maps::id, category_account_maps::category))
         .first(conn)
         .optional()

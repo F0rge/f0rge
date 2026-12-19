@@ -4,23 +4,40 @@
 //! `Json`, `Path`, `Query` and `Form` only collect raw values. Pass them, alone or as a
 //! tuple in the order path, query, body, to `Staff::run` and the like.
 
-use std::marker::PhantomData;
+mod json_diagnostic;
+
+use std::{
+    cell::RefCell,
+    marker::PhantomData,
+    pin::Pin,
+    rc::Rc,
+    task::{Context, Poll},
+};
 
 use actix_web::{
-    FromRequest, HttpMessage, HttpRequest, dev::Payload, http::header::CONTENT_TYPE, web::Bytes,
+    FromRequest, HttpMessage, HttpRequest,
+    dev::Payload,
+    error::PayloadError,
+    http::header::{CONTENT_TYPE, HeaderMap},
+    mime,
+    web::Bytes,
 };
 use chrono::{DateTime, Utc};
-use futures_util::{StreamExt, future::LocalBoxFuture};
+use futures_util::{Stream, StreamExt, future::LocalBoxFuture, stream};
 use serde_json::{Map, Value, json};
 
 use super::input::{Fault, FromInput, Reader, ge, le};
 use crate::domain::{
     error::{Error, Issue, Result},
     page::PageParams,
+    text::strip,
 };
 
 /// The largest request body. Each upload route has its own, smaller limit.
 const MAX_BODY: usize = 64 * 1024 * 1024;
+// Starlette's multipart defaults. Smaller file size limits belong to the upload use case.
+const MAX_FORM_PARTS_OF_EACH_KIND: usize = 1000;
+const MAX_FORM_TEXT: usize = 1024 * 1024;
 
 /// Raw request values that can be validated later.
 pub trait Input: Send + 'static {
@@ -118,7 +135,8 @@ impl<T: 'static> FromRequest for Json<T> {
     }
 }
 
-/// `application/json` and `application/*+json`.
+/// The pinned FastAPI uses strict content types: only `application/json` and
+/// `application/*+json` enable JSON decoding, even for JSON-looking bytes.
 fn is_json(content_type: &str) -> bool {
     let kind = content_type.trim().to_ascii_lowercase();
     kind == "application/json" || (kind.starts_with("application/") && kind.ends_with("+json"))
@@ -131,25 +149,16 @@ fn parse_body(body: &[u8], is_json: bool) -> Result<Value> {
     if !is_json {
         return Ok(Value::String(String::from_utf8_lossy(body).into_owned()));
     }
-    serde_json::from_slice(body).map_err(|cause| {
-        // serde counts columns from one, except past the end.
-        let column = if cause.is_eof() {
-            cause.column()
-        } else {
-            cause.column().saturating_sub(1)
-        };
-        let before: usize = body
-            .split(|byte| *byte == b'\n')
-            .take(cause.line() - 1)
-            .map(|line| line.len() + 1)
-            .sum();
+    let text = std::str::from_utf8(body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body))
+        .map_err(|_| broken_body())?;
+    serde_json::from_str(text).map_err(|cause| {
+        let (position, reason) = json_diagnostic::describe(text, &cause);
         Error::Invalid(vec![Issue {
             kind: "json_invalid".into(),
-            loc: vec![json!("body"), json!(before + column)],
+            loc: vec![json!("body"), json!(position)],
             msg: "JSON decode error".into(),
             input: json!({}),
-            // serde's words, not Python's: only a person reads this one.
-            ctx: Some(json!({"error": cause.to_string()})),
+            ctx: Some(json!({"error": reason})),
         }])
     })
 }
@@ -158,7 +167,7 @@ fn parse_body(body: &[u8], is_json: bool) -> Result<Value> {
 pub async fn read_body(mut payload: Payload) -> Result<Bytes> {
     let mut body = actix_web::web::BytesMut::new();
     while let Some(chunk) = payload.next().await {
-        let chunk = chunk.map_err(|_| Error::validation("There was an error parsing the body"))?;
+        let chunk = chunk.map_err(|_| broken_body())?;
         if body.len() + chunk.len() > MAX_BODY {
             return Err(Error::validation("The request body is too large"));
         }
@@ -265,6 +274,22 @@ pub trait FromPairs: FromInput<Inner = Self> {
         pairs: Vec<(String, String)>,
         reader: &mut Reader,
     ) -> Option<Self> {
+        Self::from_values(
+            section,
+            pairs
+                .into_iter()
+                .map(|(name, value)| (name, Value::String(value))),
+            false,
+            reader,
+        )
+    }
+
+    fn from_values(
+        section: &str,
+        pairs: impl IntoIterator<Item = (String, Value)>,
+        empty_scalar_is_missing: bool,
+        reader: &mut Reader,
+    ) -> Option<Self> {
         let mut object = Map::new();
         for (name, value) in pairs {
             let many = Self::MANY_FIELDS
@@ -273,10 +298,12 @@ pub trait FromPairs: FromInput<Inner = Self> {
             if many {
                 let list = object.entry(name).or_insert_with(|| json!([]));
                 if let Value::Array(items) = list {
-                    items.push(Value::String(value));
+                    items.push(value);
                 }
+            } else if empty_scalar_is_missing && value.as_str() == Some("") {
+                object.shift_remove(&name);
             } else {
-                object.insert(name, Value::String(value));
+                object.insert(name, value);
             }
         }
         let mut found = Reader::default();
@@ -308,24 +335,41 @@ pub struct Upload {
     pub data: Vec<u8>,
 }
 
-/// The files of a form by field name.
+/// The text or file parts of a form, in wire order.
 #[derive(Debug, Default)]
-pub struct Uploads(Vec<(String, Upload)>);
+pub struct Uploads(Vec<(String, FormPart)>);
+
+#[derive(Debug)]
+enum FormPart {
+    Text(String),
+    File(Upload),
+}
 
 impl Uploads {
+    /// A scalar file field uses the last occurrence, which can be a text part.
     pub fn take(&mut self, name: &str) -> Option<Upload> {
-        let index = self.0.iter().position(|(field, _)| field == name)?;
-        Some(self.0.swap_remove(index).1)
+        let index = self.0.iter().rposition(|(field, _)| field == name)?;
+        let (_, part) = self.0.remove(index);
+        self.0.retain(|(field, _)| field != name);
+        match part {
+            FormPart::File(upload) => Some(upload),
+            FormPart::Text(_) => None,
+        }
     }
 
-    /// Every file of a `list[UploadFile]` field.
+    /// Every file of a `list[UploadFile]` field, in its original order.
     pub fn take_all(&mut self, name: &str) -> Vec<Upload> {
-        let (wanted, rest) = std::mem::take(&mut self.0)
-            .into_iter()
-            .partition(|(field, _)| field == name);
+        let mut files = Vec::new();
+        let mut rest = Vec::new();
+        for (field, part) in std::mem::take(&mut self.0) {
+            match part {
+                FormPart::File(upload) if field == name => files.push(upload),
+                part if field != name => rest.push((field, part)),
+                _ => {}
+            }
+        }
         self.0 = rest;
-        let wanted: Vec<(String, Upload)> = wanted;
-        wanted.into_iter().map(|(_, upload)| upload).collect()
+        files
     }
 }
 
@@ -346,21 +390,21 @@ impl From<PageQuery> for PageParams {
             offset: query.offset,
             q: query
                 .q
-                .map(|text| text.trim().to_owned())
+                .map(|text| strip(&text).to_owned())
                 .filter(|text| !text.is_empty()),
         }
     }
 }
 
-/// The text fields of a form as an `input!` struct; its files arrive beside it.
+/// The text fields of a form as an `input!` struct. Declare file parameters separately.
 pub trait FormFields: FromPairs {
-    /// `UploadFile = File(...)` parameters.
     const REQUIRED_FILES: &'static [&'static str] = &[];
+    const OPTIONAL_FILES: &'static [&'static str] = &[];
+    const REQUIRED_FILE_LISTS: &'static [&'static str] = &[];
 }
 
 /// A multipart or URL-encoded form. Reads into `(T, Uploads)`.
 pub struct Form<T> {
-    pairs: Vec<(String, String)>,
     uploads: Uploads,
     shape: PhantomData<fn() -> T>,
 }
@@ -377,17 +421,21 @@ impl<T: 'static> FromRequest for Form<T> {
                 .get(CONTENT_TYPE)
                 .and_then(|value| value.to_str().ok())
                 .unwrap_or_default();
-            let (pairs, uploads) = if kind.starts_with("multipart/form-data") {
-                read_multipart(actix_multipart::Multipart::new(&headers, payload)).await?
+            let media_type = kind.split(';').next().unwrap_or_default().trim();
+            let uploads = if media_type.eq_ignore_ascii_case("multipart/form-data") {
+                let content_type = kind.parse::<mime::Mime>().map_err(|_| broken_body())?;
+                let boundary = content_type
+                    .get_param(mime::BOUNDARY)
+                    .filter(|value| !value.as_str().is_empty())
+                    .ok_or_else(|| Error::validation("Missing boundary in multipart."))?;
+                read_multipart(&headers, boundary.as_str(), payload, MAX_BODY).await?
+            } else if media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
+                read_urlencoded(FormBody::new(payload, MAX_BODY)).await?
             } else {
-                let body = read_body(payload).await?;
-                (
-                    form_pairs(&String::from_utf8_lossy(&body)),
-                    Uploads::default(),
-                )
+                FormBody::new(payload, MAX_BODY).discard().await?;
+                Uploads::default()
             };
             Ok(Self {
-                pairs,
                 uploads,
                 shape: PhantomData,
             })
@@ -395,74 +443,313 @@ impl<T: 'static> FromRequest for Form<T> {
     }
 }
 
-async fn read_multipart(
-    mut form: actix_multipart::Multipart,
-) -> Result<(Vec<(String, String)>, Uploads)> {
-    let broken = || Error::validation("There was an error parsing the body");
-    let (mut pairs, mut uploads, mut total) = (Vec::new(), Vec::new(), 0);
-    while let Some(field) = form.next().await {
-        let mut field = field.map_err(|_| broken())?;
-        let mut data = Vec::new();
-        while let Some(chunk) = field.next().await {
-            let chunk = chunk.map_err(|_| broken())?;
-            total += chunk.len();
-            if total > MAX_BODY {
-                return Err(Error::validation("The request body is too large"));
-            }
-            data.extend_from_slice(&chunk);
+fn broken_body() -> Error {
+    Error::validation("There was an error parsing the body")
+}
+
+fn form_payload_error(error: PayloadError) -> Error {
+    match error {
+        PayloadError::Overflow => Error::validation("The request body is too large"),
+        _ => broken_body(),
+    }
+}
+
+fn multipart_error(error: actix_multipart::MultipartError) -> Error {
+    match error {
+        actix_multipart::MultipartError::Payload(cause) => form_payload_error(cause),
+        _ => broken_body(),
+    }
+}
+
+/// One wire budget shared with the multipart parser. After it recognizes the closing
+/// boundary, the caller can finish polling the same payload without buffering the epilogue.
+#[derive(Clone)]
+struct FormBody(Rc<RefCell<(Payload, usize)>>);
+
+impl FormBody {
+    fn new(payload: Payload, limit: usize) -> Self {
+        Self(Rc::new(RefCell::new((payload, limit))))
+    }
+
+    async fn discard(&mut self) -> Result<()> {
+        while let Some(chunk) = self.next().await {
+            chunk.map_err(form_payload_error)?;
         }
-        let name = field.name().unwrap_or_default().to_owned();
+        Ok(())
+    }
+}
+
+impl Stream for FormBody {
+    type Item = std::result::Result<Bytes, PayloadError>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let (payload, remaining) = &mut *self.0.borrow_mut();
+        let chunk = match payload.poll_next_unpin(cx) {
+            Poll::Ready(Some(Ok(chunk))) => chunk,
+            other => return other,
+        };
+        match remaining.checked_sub(chunk.len()) {
+            Some(left) => {
+                *remaining = left;
+                Poll::Ready(Some(Ok(chunk)))
+            }
+            None => Poll::Ready(Some(Err(PayloadError::Overflow))),
+        }
+    }
+}
+
+async fn read_urlencoded(mut body: FormBody) -> Result<Uploads> {
+    let mut parts = Vec::new();
+    let mut field = Vec::new();
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk.map_err(form_payload_error)?;
+        for segment in chunk.split_inclusive(|&byte| byte == b'&') {
+            if let Some(last) = segment.strip_suffix(b"&") {
+                extend_encoded_field(&mut field, last)?;
+                push_encoded_field(&mut parts, &field)?;
+                field.clear();
+            } else {
+                extend_encoded_field(&mut field, segment)?;
+            }
+        }
+    }
+    push_encoded_field(&mut parts, &field)?;
+    Ok(Uploads(parts))
+}
+
+fn extend_encoded_field(field: &mut Vec<u8>, more: &[u8]) -> Result<()> {
+    // Starlette counts the undecoded name and value, excluding the first equals sign.
+    let mut size = field.len() + more.len();
+    if size > MAX_FORM_TEXT {
+        size -= usize::from(field.contains(&b'=') || more.contains(&b'='));
+        if size > MAX_FORM_TEXT {
+            return Err(Error::validation(format!(
+                "Field exceeded maximum size of {}KB.",
+                MAX_FORM_TEXT / 1024
+            )));
+        }
+    }
+    field.extend_from_slice(more);
+    Ok(())
+}
+
+fn push_encoded_field(parts: &mut Vec<(String, FormPart)>, field: &[u8]) -> Result<()> {
+    if field.is_empty() {
+        return Ok(());
+    }
+    if parts.len() >= MAX_FORM_PARTS_OF_EACH_KIND {
+        return Err(Error::validation(format!(
+            "Too many fields. Maximum number of fields is {MAX_FORM_PARTS_OF_EACH_KIND}."
+        )));
+    }
+    let (name, value) = match field.iter().position(|&byte| byte == b'=') {
+        Some(index) => (&field[..index], &field[index + 1..]),
+        None => (field, &[][..]),
+    };
+    parts.push((
+        decode_form_component(name),
+        FormPart::Text(decode_form_component(value)),
+    ));
+    Ok(())
+}
+
+fn decode_form_component(mut encoded: &[u8]) -> String {
+    fn escape(bytes: &[u8]) -> Option<u8> {
+        let [b'%', high, low, ..] = bytes else {
+            return None;
+        };
+        Some((char::from(*high).to_digit(16)? * 16 + char::from(*low).to_digit(16)?) as u8)
+    }
+
+    let mut text = String::new();
+    let mut escaped = Vec::new();
+    while let Some(&first) = encoded.first() {
+        if let Some(byte) = escape(encoded) {
+            escaped.push(byte);
+            encoded = &encoded[3..];
+        } else {
+            text.push_str(&String::from_utf8_lossy(&escaped));
+            escaped.clear();
+            // Raw bytes use Latin-1. Percent escapes use UTF-8.
+            text.push(if first == b'+' {
+                ' '
+            } else {
+                char::from(first)
+            });
+            encoded = &encoded[1..];
+        }
+    }
+    text.push_str(&String::from_utf8_lossy(&escaped));
+    text
+}
+
+async fn read_multipart(
+    headers: &HeaderMap,
+    boundary: &str,
+    payload: Payload,
+    limit: usize,
+) -> Result<Uploads> {
+    // Limit the stream before the parser buffers headers, preamble, or part contents.
+    let mut body = FormBody::new(payload, limit);
+
+    // Actix 0.7 does not recognize the closing delimiter as the first boundary.
+    // Inspect only its possible prefix, replaying the original chunks for ordinary forms.
+    let ending = format!("--{boundary}--\r\n");
+    let mut prefix = Vec::new();
+    let mut chunks = Vec::new();
+    while prefix.len() < ending.len() && ending.as_bytes().starts_with(&prefix) {
+        let Some(chunk) = body.next().await else {
+            if prefix.is_empty() || prefix.len() == ending.len() - 2 {
+                return Ok(Uploads::default());
+            }
+            break;
+        };
+        let chunk = chunk.map_err(form_payload_error)?;
+        if !chunk.is_empty() {
+            let lookahead = (ending.len() - prefix.len()).min(chunk.len());
+            prefix.extend_from_slice(&chunk[..lookahead]);
+            chunks.push(chunk);
+        }
+    }
+    if prefix == ending.as_bytes() {
+        body.discard().await?;
+        return Ok(Uploads::default());
+    }
+
+    let mut form = actix_multipart::Multipart::new(
+        headers,
+        stream::iter(chunks.into_iter().map(Ok)).chain(body.clone()),
+    );
+    let mut parts = Vec::new();
+    let (mut files, mut fields) = (0, 0);
+    while let Some(field) = form.next().await {
+        let mut field = field.map_err(multipart_error)?;
         let filename = field
             .content_disposition()
             .and_then(|value| value.get_filename())
             .map(str::to_owned);
-        match filename {
-            Some(filename) => uploads.push((
-                name,
-                Upload {
-                    filename,
-                    content_type: field.content_type().map(ToString::to_string),
-                    data,
-                },
-            )),
-            None => pairs.push((name, String::from_utf8_lossy(&data).into_owned())),
+        let (count, kind) = if filename.is_some() {
+            (&mut files, "files")
+        } else {
+            (&mut fields, "fields")
+        };
+        *count += 1;
+        if *count > MAX_FORM_PARTS_OF_EACH_KIND {
+            return Err(Error::validation(format!(
+                "Too many {kind}. Maximum number of {kind} is {MAX_FORM_PARTS_OF_EACH_KIND}."
+            )));
         }
+        let mut data = Vec::new();
+        while let Some(chunk) = field.next().await {
+            let chunk = chunk.map_err(multipart_error)?;
+            if filename.is_none() && data.len() + chunk.len() > MAX_FORM_TEXT {
+                return Err(Error::validation(format!(
+                    "Part exceeded maximum size of {}KB.",
+                    MAX_FORM_TEXT / 1024
+                )));
+            }
+            data.extend_from_slice(&chunk);
+        }
+        let name = field.name().unwrap_or_default().to_owned();
+        let part = match filename {
+            Some(filename) => FormPart::File(Upload {
+                filename,
+                content_type: field.content_type().map(ToString::to_string),
+                data,
+            }),
+            None => FormPart::Text(String::from_utf8_lossy(&data).into_owned()),
+        };
+        parts.push((name, part));
     }
-    Ok((pairs, Uploads(uploads)))
+    drop(form);
+    body.discard().await?;
+    Ok(Uploads(parts))
 }
 
 impl<T: FormFields + Send + 'static> Input for Form<T> {
     type Out = (T, Uploads);
 
     fn read(self, reader: &mut Reader) -> Option<Self::Out> {
-        // FastAPI takes an empty form value for an absent one.
-        let pairs = self
-            .pairs
-            .iter()
-            .filter(|(_, value)| !value.is_empty())
-            .cloned()
-            .collect();
-        let fields = T::from_pairs("body", pairs, reader);
-        let mut complete = true;
-        for name in T::REQUIRED_FILES {
-            if self.uploads.0.iter().any(|(field, _)| field == name) {
-                continue;
+        let declared_file = |name: &str| {
+            [T::REQUIRED_FILES, T::OPTIONAL_FILES, T::REQUIRED_FILE_LISTS]
+                .iter()
+                .any(|names| names.contains(&name))
+        };
+        let values = self.uploads.0.iter().filter_map(|(name, part)| {
+            if declared_file(name) {
+                return None;
             }
-            complete = false;
-            let text = self.pairs.iter().find(|(field, _)| field == name);
-            let (input, fault) = match text {
-                Some((_, value)) => (
-                    json!(value),
-                    Fault::value_error("Expected UploadFile, received: <class 'str'>"),
-                ),
-                None => (Value::Null, Fault::new("missing", "Field required")),
+            let value = match part {
+                FormPart::Text(value) => json!(value),
+                FormPart::File(file) if T::MANY_FIELDS.iter().any(|(field, _)| field.trim_start_matches("r#") == name) => {
+                    json!({"filename": file.filename, "content_type": file.content_type, "size": file.data.len()})
+                }
+                FormPart::File(_) => return None,
             };
-            reader.within("body", |reader| {
-                reader.within(*name, |reader| reader.refuse(&input, fault))
-            });
+            Some((name.clone(), value))
+        });
+        let fields = T::from_values("body", values, true, reader);
+        let mut complete = true;
+        for (names, required) in [(T::REQUIRED_FILES, true), (T::OPTIONAL_FILES, false)] {
+            for name in names {
+                let part = self
+                    .uploads
+                    .0
+                    .iter()
+                    .rev()
+                    .find(|(field, _)| field == name)
+                    .map(|(_, part)| part);
+                match part {
+                    Some(FormPart::File(_)) => {}
+                    Some(FormPart::Text(text)) if !text.is_empty() => {
+                        file_fault(reader, name, None, Some(text));
+                        complete = false;
+                    }
+                    _ if required => {
+                        file_fault(reader, name, None, None);
+                        complete = false;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for name in T::REQUIRED_FILE_LISTS {
+            let mut matching = self
+                .uploads
+                .0
+                .iter()
+                .filter(|(field, _)| field == name)
+                .enumerate()
+                .peekable();
+            if matching.peek().is_none() {
+                file_fault(reader, name, None, None);
+                complete = false;
+            }
+            for (index, (_, part)) in matching {
+                if let FormPart::Text(text) = part {
+                    file_fault(reader, name, Some(index), Some(text));
+                    complete = false;
+                }
+            }
         }
         complete.then_some((fields?, self.uploads))
     }
+}
+
+fn file_fault(reader: &mut Reader, name: &str, index: Option<usize>, text: Option<&str>) {
+    let fault = match text {
+        Some(_) => Fault::value_error("Expected UploadFile, received: <class 'str'>"),
+        None => Fault::new("missing", "Field required"),
+    };
+    reader.within("body", |reader| {
+        reader.within(name, |reader| {
+            if let Some(index) = index {
+                reader.within(index, |reader| reader.refuse(&json!(text), fault));
+            } else {
+                reader.refuse(&json!(text), fault);
+            }
+        })
+    });
 }
 
 #[cfg(test)]
@@ -573,24 +860,22 @@ mod tests {
         const REQUIRED_FILES: &'static [&'static str] = &["scan"];
     }
 
-    async fn form(parts: &str) -> Result<(Landing, Uploads)> {
+    async fn form<T: FormFields + Send + 'static>(parts: &str) -> Result<(T, Uploads)> {
         let body = parts.replace('|', "\r\n");
         let (request, mut payload) = TestRequest::post()
             .insert_header((CONTENT_TYPE, "multipart/form-data; boundary=b"))
             .set_payload(body)
             .to_http_parts();
-        validate(
-            Form::<Landing>::from_request(&request, &mut payload)
-                .await
-                .unwrap(),
-        )
+        validate(Form::<T>::from_request(&request, &mut payload).await?)
     }
 
     #[actix_web::test]
     async fn forms_read_fields_and_files_and_report_both() {
         let scan = "--b|Content-Disposition: form-data; name=\"scan\"; filename=\"a.pdf\"|Content-Type: application/pdf||%PDF|";
         let invoice = "--b|Content-Disposition: form-data; name=\"invoice\"||INV-1|";
-        let (fields, mut uploads) = form(&format!("{invoice}{scan}--b--|")).await.unwrap();
+        let (fields, mut uploads) = form::<Landing>(&format!("{invoice}{scan}--b--|"))
+            .await
+            .unwrap();
         assert_eq!((fields.invoice.as_str(), fields.copies), ("INV-1", 1));
         let file = uploads.take("scan").unwrap();
         assert_eq!(
@@ -602,7 +887,7 @@ mod tests {
         // FastAPI takes an empty field for an absent one, and text is not a file.
         let empty = "--b|Content-Disposition: form-data; name=\"invoice\"|||";
         let text = "--b|Content-Disposition: form-data; name=\"scan\"||str|";
-        let got = issues(form(&format!("{empty}{text}--b--|")).await);
+        let got = issues(form::<Landing>(&format!("{empty}{text}--b--|")).await);
         assert_eq!(
             (&got[0]["type"], &got[0]["loc"]),
             (&json!("missing"), &json!(["body", "invoice"]))
@@ -611,10 +896,161 @@ mod tests {
             got[1]["msg"],
             "Value error, Expected UploadFile, received: <class 'str'>"
         );
-        let got = issues(form(&format!("{invoice}--b--|")).await);
+        let got = issues(form::<Landing>(&format!("{invoice}--b--|")).await);
         assert_eq!(
             got,
             json!([{"type": "missing", "loc": ["body", "scan"], "msg": "Field required", "input": null}])
         );
+    }
+
+    crate::input! {
+        #[derive(Debug)]
+        struct MixedUploads {
+            note: Option<String> = None;
+            labels: Vec<String> = vec![];
+        }
+        strict
+    }
+
+    impl FormFields for MixedUploads {
+        const OPTIONAL_FILES: &'static [&'static str] = &["cover"];
+        const REQUIRED_FILE_LISTS: &'static [&'static str] = &["scans"];
+    }
+
+    #[actix_web::test]
+    async fn multipart_lists_preserve_order_and_scalar_blanks_replace_earlier_values() {
+        let file = |name, filename| {
+            format!(
+                "--b|Content-Disposition: form-data; name=\"{name}\"; filename=\"{filename}\"||file|"
+            )
+        };
+        let text =
+            |name, value| format!("--b|Content-Disposition: form-data; name=\"{name}\"||{value}|");
+        let cover = file("cover", "cover.jpg");
+        let first = file("scans", "one.pdf");
+        let second = file("scans", "two.pdf");
+        let note = text("note", "earlier");
+        let blank_note = text("note", "");
+        let labels = format!("{}{}", text("labels", "a"), text("labels", ""));
+        let (fields, mut uploads) = form::<MixedUploads>(&format!(
+            "{cover}{first}{note}{blank_note}{labels}{second}--b--|"
+        ))
+        .await
+        .unwrap();
+        assert_eq!(fields.note, None);
+        assert_eq!(fields.labels, ["a", ""]);
+        assert_eq!(uploads.take("cover").unwrap().filename, "cover.jpg");
+        let files = uploads.take_all("scans");
+        assert_eq!(
+            files
+                .iter()
+                .map(|file| file.filename.as_str())
+                .collect::<Vec<_>>(),
+            ["one.pdf", "two.pdf"]
+        );
+
+        let blank_cover = text("cover", "");
+        let (_, mut uploads) = form::<MixedUploads>(&format!("{cover}{first}{blank_cover}--b--|"))
+            .await
+            .unwrap();
+        assert!(uploads.take("cover").is_none());
+        assert!(uploads.take("cover").is_none());
+        let bad = text("scans", "");
+        let got = issues(form::<MixedUploads>(&format!("{first}{bad}{second}--b--|")).await);
+        assert_eq!(
+            got,
+            json!([{"type":"value_error", "loc":["body","scans",1], "msg":"Value error, Expected UploadFile, received: <class 'str'>", "input":"", "ctx":{"error":{}}}])
+        );
+    }
+
+    #[actix_web::test]
+    async fn multipart_wire_limit_and_empty_delimiter_apply_across_chunks() {
+        let request = TestRequest::post()
+            .insert_header((CONTENT_TYPE, "multipart/form-data; boundary=b"))
+            .to_http_request();
+        let payload = || -> Payload {
+            let chunks: actix_http::BoxedPayloadStream = Box::pin(stream::iter([
+                Ok(Bytes::from_static(b"-")),
+                Ok(Bytes::from_static(b"-b-")),
+                Ok(Bytes::from_static(b"-\r")),
+                Ok(Bytes::from_static(b"\n")),
+            ]));
+            chunks.into()
+        };
+        assert!(
+            read_multipart(request.headers(), "b", payload(), 7)
+                .await
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        assert_eq!(
+            read_multipart(request.headers(), "b", payload(), 6)
+                .await
+                .unwrap_err()
+                .to_string(),
+            "The request body is too large"
+        );
+    }
+
+    #[actix_web::test]
+    async fn multipart_budget_counts_delayed_epilogue_after_a_file() {
+        let form = b"--b\r\nContent-Disposition: form-data; name=\"scan\"; filename=\"a.pdf\"\r\n\r\n%PDF\r\n--b--\r\n";
+        let epilogue = b"trailing text";
+        let request = TestRequest::post()
+            .insert_header((CONTENT_TYPE, "multipart/form-data; boundary=b"))
+            .to_http_request();
+        let payload = || -> Payload {
+            let first = stream::iter([Ok(Bytes::from_static(form))]);
+            let last = stream::once(async {
+                actix_web::rt::time::sleep(std::time::Duration::from_millis(5)).await;
+                Ok(Bytes::from_static(epilogue))
+            });
+            let chunks: actix_http::BoxedPayloadStream = Box::pin(first.chain(last));
+            chunks.into()
+        };
+        let mut accepted = read_multipart(
+            request.headers(),
+            "b",
+            payload(),
+            form.len() + epilogue.len(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(accepted.take("scan").unwrap().data, b"%PDF");
+        let refused = read_multipart(request.headers(), "b", payload(), form.len())
+            .await
+            .unwrap_err();
+        assert_eq!(refused.to_string(), "The request body is too large");
+    }
+
+    #[actix_web::test]
+    async fn urlencoded_and_ignored_media_share_the_wire_budget() {
+        let chunks = [b"tag=one&na".as_slice(), b"me=%C3", b"%A9+\xe9"];
+        let size = chunks.iter().map(|chunk| chunk.len()).sum::<usize>();
+        let payload = || -> Payload {
+            let stream: actix_http::BoxedPayloadStream = Box::pin(stream::iter(
+                chunks.map(|chunk| Ok(Bytes::from_static(chunk))),
+            ));
+            stream.into()
+        };
+        let form = read_urlencoded(FormBody::new(payload(), size))
+            .await
+            .unwrap();
+        assert!(matches!(
+            &form.0[..],
+            [(tag, FormPart::Text(first)), (name, FormPart::Text(second))]
+                if tag == "tag" && first == "one" && name == "name" && second == "é é"
+        ));
+        let over = read_urlencoded(FormBody::new(payload(), size - 1))
+            .await
+            .unwrap_err();
+        assert_eq!(over.to_string(), "The request body is too large");
+        FormBody::new(payload(), size).discard().await.unwrap();
+        let over = FormBody::new(payload(), size - 1)
+            .discard()
+            .await
+            .unwrap_err();
+        assert_eq!(over.to_string(), "The request body is too large");
     }
 }

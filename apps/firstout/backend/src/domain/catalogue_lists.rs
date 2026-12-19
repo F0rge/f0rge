@@ -12,13 +12,14 @@ use super::{
     shop_categories::{SHOP_CATEGORIES, is_section},
     sku_classification::finish_label,
     skus::Lifecycle,
+    text::strip,
 };
 use crate::text_enum;
 
 /// Case- and accent-insensitive key: "Boucle" and "Bouclé" are the same name. Python's
 /// `casefold`, then NFKD without its combining marks.
 pub fn fold_name(name: &str) -> String {
-    let folded = name.trim().chars().flat_map(|ch| {
+    let folded = strip(name).chars().flat_map(|ch| {
         // Upper and then lower case is the full case folding of every character but this one
         // (and Cherokee letters, which keep one case here and the other there).
         let keep = (ch == 'ı').then_some(ch);
@@ -169,7 +170,9 @@ impl CategoryTree {
         let count = |id: &Uuid| sku_counts.get(id).copied().unwrap_or_default();
         let mut categories = Vec::new();
         for top in tops {
-            let account = sales_accounts.get(&top.name.trim().to_lowercase()).cloned();
+            let account = sales_accounts
+                .get(&strip(&top.name).to_lowercase())
+                .cloned();
             let subcategories: Vec<CategoryResponse> = children
                 .remove(&top.id)
                 .unwrap_or_default()

@@ -98,7 +98,7 @@ async fn login(body: Json<LoginRequest>) -> Reply {
     Err(auth::local_login_retired())
 }
 
-#[utoipa::path(tag = "auth", responses((status = 204)))]
+#[utoipa::path(tag = "auth", responses((status = 204)), extensions(("x-firstout-no-validation" = json!(true))))]
 #[post("/api/v1/auth/logout")]
 async fn logout(public: Public) -> Reply {
     let secure = public

@@ -10,7 +10,10 @@ use utoipa::{
     },
 };
 
-use super::error::{Error, Result};
+use super::{
+    error::{Error, Result},
+    text::strip,
+};
 
 /// Python's `Quantity` and `QuantityTotal`: at most four decimal places, a JSON number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -44,7 +47,7 @@ pub fn exact_quantity(value: Decimal) -> Result<Decimal> {
 
 /// `exact_quantity` of typed text, as imports need it.
 pub fn parse_exact_quantity(text: &str) -> Result<Decimal> {
-    let text = text.trim();
+    let text = strip(text);
     Decimal::from_str_exact(text)
         .or_else(|_| Decimal::from_scientific(text))
         .map_err(|_| not_exact())

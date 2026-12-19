@@ -70,6 +70,7 @@ Messages, types and locations match Pydantic; `tests/it/fixtures/pydantic_golden
 
 - Without `= value` a field is required, also an `Option`, as in Pydantic.
 - `[rule, ...]` are functions from `api::input` (`ge gt le lt min_length max_length digits strip`) or your own `fn(T) -> Result<T, Fault>`. A Python `raise ValueError("x")` is `Err(Fault::value_error("x"))`. Put `digits` before bounds and `strip()` first. `Quantity` checks `numeric(14, 4)` itself.
+- The common length, bound, and `matches_pattern` rules also describe the request schema. Decimal and quantity inputs accept numbers and decimal strings. The generator uses `digits` and the built-in `Quantity` limits to describe decimal strings and numeric increments. The decoder applies precision and bounds to either representation and also reads scientific notation. Use `strict` for Python's `extra="forbid"` in runtime validation and in the schema.
 - Types: `String bool i32 i64 StrictInt f64 Decimal Quantity Uuid NaiveDate DateInput Email`, `Vec<T>`, `Option<T>`, other `input!` structs, `text_enum!` enums, `Map<String, Value>`, `Value`.
 - A field that is `Literal["a", "b"]` in Python, not an `Enum` class, is `text_enum! { pub enum Name: Literal { .. } }`: the 422 says `literal_error` and the document has no schema with that name. A contract test finds a forgotten one.
 - A Python name that is a Rust keyword: `r#type`.
@@ -77,8 +78,18 @@ Messages, types and locations match Pydantic; `tests/it/fixtures/pydantic_golden
 
 Extractors are `Json<T>`, `Path<Uuid>` or `Path<(Uuid, Uuid)>`, `Query<T>`, `Form<T>`,
 `Option<Json<T>>`, `()`. Pass several as a tuple in the order path, query, body. `Form<T>`
-gives `(T, Uploads)`; list required files in `impl FormFields for T`.
+gives `(T, Uploads)`. Declare file arguments as required scalars, optional scalars, or required lists in `impl FormFields for T`. `Uploads::take` selects the last part for a scalar. `Uploads::take_all` keeps list order.
 For `Depends(get_page_params)` use `Query<PageQuery>`, beside your own `Query<...>`.
+
+The pinned FastAPI decodes JSON only for `application/json` or `application/*+json`.
+Send one of those media types with a JSON request body.
+
+The OpenAPI export adds the shared 422 response to validated routes, including routes whose only
+inputs come from hidden authentication dependencies. Use
+`extensions(("x-firstout-no-validation" = json!(true)))` in the `utoipa::path` annotation only
+when the route has no validated parameters, body or dependencies. Keep 422 on authenticated
+raw-body routes with validated dependencies. The export removes the internal marker. Malformed
+transport or form bodies can still produce parser 400s.
 
 Who is calling:
 
@@ -148,7 +159,10 @@ Ports are synchronous. Calling Clerk while holding a row lock is allowed where P
 | an error with `payload` | `Error::coded_conflict(code, message)` or `Error::conflict(json!({...}))` | 409 |
 | `field_errors([("rows.0.sku_id", "x")])` | `Error::fields([("rows.0.sku_id", "x".into())])` | 422 |
 | `ExternalServiceError`, `RateLimitedError`, unconfigured | `Error::external`, `Error::rate_limited`, `Error::unavailable` | 502, 429, 503 |
-| any other exception | any other error | 500, text only, cause logged |
+| any other exception | `Error::Internal` | 500, generic text, failure class logged |
+
+Use the typed internal cause for recovery. Driver messages, details, hints and SQL can contain
+request data. The HTTP boundary and connection pool emit only an allowlisted failure class.
 
 Permission names: `domain::permissions`, same constants as `app/permissions.py`. After
 `directory::lock_team`, check authority again with `application::permissions`, never with `tx.may`.
@@ -288,8 +302,17 @@ Tests may be `unit` in the ledger when they call an internal function: put the p
 
 - `rust_decimal` holds 28 digits and drops an exponent: Python's `1E+2` prints `100`. Division can differ from Python's in the last of 28 digits; round at the same place as the Python.
 - `Decimal::round_dp` rounds half to even, like `quantize` without a mode. `ROUND_HALF_UP` is `RoundingStrategy::MidpointAwayFromZero`.
+- Use `domain::text::strip` for Python `str.strip()` and `domain::text::words` for `str.split()` with no separator. Pydantic `StringConstraints(strip_whitespace=True)` uses `api::input::strip()`.
 - `BTreeSet<String>` and Python's `sorted()` agree on order; PostgreSQL's `ORDER BY` on text uses the locale.
 - `Error` in `unit_of_work` undoes only that step. The request still commits if you swallow it. A failed statement swallowed **outside** a savepoint or `unit_of_work` makes the whole request a 500 and saves nothing.
 - Never call `reqwest` outside a port: the blocking client panics on an async thread. Use `infrastructure::http::HTTP`; it follows no redirect, as httpx does not.
 - Never use `connection_info()` or a forwarded header to learn the host: the caller chooses them.
 - `staff.run` closures are `'static`: move what you need into them.
+
+## Known Python wire differences
+
+- Signed webhook JSON with `NaN`, overflowing exponents, a BOM, excessive nesting or lone surrogates can be accepted or fail differently in Python. Rust rejects these payloads.
+- Rust accepts an unpadded authentic webhook signature and the `webhook-*` header aliases alone. Python refuses the unpadded digest and requires `svix-id` after verification. Rust continues to the next candidate when a digest cannot be decoded, including padding errors that may stop the Python verifier.
+- Out-of-range numbers can produce different validation or server errors (decimals beyond Rust's capacity, integers beyond the field's representable type and numeric date strings). Quantities serialize signed zero as `0.0`.
+- Required JSON handles UTF-8, including a UTF-8 BOM. Python's decoder also accepts UTF-16, UTF-32 and some values outside Serde's number, string and nesting limits.
+- Rust's 64 MiB request-body cap includes form framing and epilogue bytes. Multipart uploads stay in memory within the cap. Starlette spools large files to disk.

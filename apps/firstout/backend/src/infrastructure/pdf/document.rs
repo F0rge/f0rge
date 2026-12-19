@@ -7,6 +7,7 @@ use super::{
     flow::{Align, Cell, Edge, Flow, Frame, Rule, Style, Table, TooHigh},
     string_width,
 };
+use crate::application::ports::DocumentPrinter;
 use crate::domain::{
     document_template::{
         DEFAULT_ACCENT, Density, DocumentFont, DocumentTemplate, LogoPosition, SectionKey,
@@ -15,6 +16,7 @@ use crate::domain::{
     error::{Error, Result},
     printed_document::{DocumentData, DocumentStatus, Row},
     seller::SellerDetails,
+    text::{strip, words},
     vat::vat_percent,
 };
 
@@ -25,6 +27,19 @@ const MARGIN: f64 = 18.0 * MILLIMETRE;
 const FOOTER_SPACE: f64 = 18.0 * MILLIMETRE;
 const PAGE: (f64, f64) = (210.0 * MILLIMETRE, 297.0 * MILLIMETRE);
 const BODY_WIDTH: f64 = PAGE.0 - 2.0 * MARGIN;
+
+pub struct PdfDocumentPrinter;
+
+impl DocumentPrinter for PdfDocumentPrinter {
+    fn print(
+        &self,
+        data: &DocumentData,
+        template: &DocumentTemplate,
+        seller: &SellerDetails,
+    ) -> Result<Vec<u8>> {
+        build(data, template, seller)
+    }
+}
 
 /// The PDF. Fails when one line, or an address, is higher than a page.
 pub fn build(
@@ -76,9 +91,13 @@ pub fn build(
 fn footer_lines(footer: &str, font: Font) -> Vec<String> {
     let most = BODY_WIDTH as f32 - 25.0 * MM;
     let mut lines: Vec<String> = Vec::new();
-    for paragraph in footer.lines() {
+    // Python's splitlines also separates on the ASCII line, file, group and record separators.
+    // Splitting CRLF twice is harmless because empty paragraphs are omitted.
+    for paragraph in footer.split([
+        '\r', '\n', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+    ]) {
         let mut line = String::new();
-        for word in paragraph.split_whitespace() {
+        for word in words(paragraph) {
             let longer = format!("{line} {word}");
             if line.is_empty() {
                 line = word.to_owned();
@@ -539,7 +558,7 @@ impl<'a> Layout<'a> {
 
     fn terms(&self) -> Vec<Flow> {
         let terms = &self.template.wording.of(self.data.kind).terms;
-        if terms.trim().is_empty() {
+        if strip(terms).is_empty() {
             return Vec::new();
         }
         self.block("Terms", &[terms])

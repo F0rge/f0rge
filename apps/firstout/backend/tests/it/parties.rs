@@ -615,6 +615,62 @@ async fn a_reprice_changes_drafts_and_nothing_else() {
     assert_eq!(column(&app, "quotes", "updated_at", &draft), stamp);
 }
 
+#[actix_web::test]
+async fn a_reprice_writes_only_the_changed_columns() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let sku = insert_sku(&app, "DIRTY-COLUMNS").to_string();
+    app.sql(
+        "UPDATE skus SET decorator_ex_vat = 100 WHERE id = $1::uuid",
+        &[&sku],
+    );
+    let customer = create_customer(&owner, "Repriced").await;
+    let path = format!("/api/v1/customers/{customer}");
+    owner
+        .patch(&path, json!({"price_classification": "Decorator"}))
+        .await
+        .expect(200);
+    let quote = insert(
+        &app,
+        "quotes",
+        json!({
+            "quote_number": "Q-CHANGED", "customer_id": customer, "status": "draft",
+            "subtotal_ex_vat": "100.00", "vat_amount": "15.00", "total_inc_vat": "115.00",
+            "created_by_user_id": owner_id(&app), "prices_include_vat": true, "vat_rate": "0.15",
+        }),
+    );
+    let line = insert(
+        &app,
+        "quote_lines",
+        json!({
+            "quote_id": quote, "sku_id": sku, "qty": 1, "unit_ex_vat": "99.00",
+            "description": "Chair", "discount_percent": "0.00",
+        }),
+    );
+    app.sql(
+        "CREATE FUNCTION reject_unchanged_reprice() RETURNS trigger LANGUAGE plpgsql
+             AS $$ BEGIN RAISE EXCEPTION 'a column outside the reprice was written'; END $$",
+        &[],
+    );
+    // UPDATE OF fires when the column is assigned, even if its value stays equal.
+    app.sql(
+        "CREATE TRIGGER keep_warning BEFORE UPDATE OF price_warning ON quote_lines
+             FOR EACH ROW EXECUTE FUNCTION reject_unchanged_reprice()",
+        &[],
+    );
+    app.sql("CREATE TRIGGER keep_totals BEFORE UPDATE OF subtotal_ex_vat, vat_amount, total_inc_vat ON quotes
+             FOR EACH ROW EXECUTE FUNCTION reject_unchanged_reprice()", &[]);
+    let reply = owner
+        .post(&format!("{path}/reprice-drafts"), Value::Null)
+        .await;
+    assert_eq!(reply.expect(200), json!({"quotes": 1, "sales_orders": 0}));
+    assert_eq!(column(&app, "quote_lines", "unit_ex_vat", &line), "100.00");
+    assert_eq!(
+        column(&app, "quotes", "prices_include_vat", &quote),
+        "false"
+    );
+}
+
 /// `sale_line_pricing::test_draft_reprice_keeps_legacy_net_order_lines` with the SKUs written
 /// as rows: a draft order line from before discounts were kept (NULL) has a net unit.
 #[actix_web::test]

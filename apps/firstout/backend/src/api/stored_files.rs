@@ -18,6 +18,7 @@ use crate::{
     domain::{
         error::{Error, Found, Result},
         stored_files::{ImageSize, keys_digest, media_type_for_storage_key},
+        text::strip,
     },
 };
 
@@ -57,7 +58,7 @@ pub async fn stored_image(req: &HttpRequest, image: StoredImage) -> Reply {
         answer
     };
     let known = header(req, IF_NONE_MATCH.as_str()).unwrap_or_default();
-    let is_known = known.split(',').map(str::trim).any(|tag| {
+    let is_known = known.split(',').map(strip).any(|tag| {
         let tag = tag.strip_prefix("W/").unwrap_or(tag);
         tag == etag || tag == "*"
     });
@@ -126,7 +127,7 @@ pub async fn stored_document(
 /// An ASCII `filename` for old clients and an RFC 5987 `filename*` with the real name.
 pub fn content_disposition(filename: &str) -> String {
     let printable: String = filename.chars().filter(|ch| is_printable(*ch)).collect();
-    let name = match printable.trim() {
+    let name = match strip(&printable) {
         "" => "download",
         name => name,
     };

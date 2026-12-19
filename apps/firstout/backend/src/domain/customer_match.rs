@@ -5,7 +5,10 @@
 
 use uuid::Uuid;
 
-use super::customers::Customer;
+use super::{
+    customers::Customer,
+    text::{strip, words},
+};
 use crate::text_enum;
 
 pub const NAME_UNIQUE_INDEX: &str = "ix_customers_name_lower";
@@ -20,12 +23,12 @@ fn fold(text: &str) -> String {
 }
 
 pub fn fold_name(value: &str) -> String {
-    let words: Vec<&str> = value.split_whitespace().collect();
+    let words: Vec<&str> = words(value).collect();
     fold(&words.join(" "))
 }
 
 pub fn fold_email(value: &str) -> String {
-    fold(value.trim())
+    fold(strip(value))
 }
 
 fn digits(raw: &str) -> String {
