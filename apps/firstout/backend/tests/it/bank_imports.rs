@@ -740,3 +740,36 @@ async fn test_bank_multipart_file_and_metadata_use_parameter_order_and_last_part
     assert_eq!(chosen["closing_date"], Value::Null);
     assert_eq!(list(&owner.get(BANK_IMPORTS).await.expect(200)).len(), 1);
 }
+
+#[actix_web::test]
+async fn test_replay_strips_python_whitespace_before_deduplication() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let first = upload(
+        &owner,
+        "Date,Description,Reference,Amount\n2026-09-02,Synthetic receipt,,12.34\n",
+    )
+    .await;
+
+    let csv =
+        "Date,Description,Reference,Amount\n2026-09-02,\u{1c}Synthetic receipt,\u{1f},12.34\n";
+    let repeat = post_statement(&owner, "replay.csv", &[], csv).await;
+    assert_eq!(repeat.status(), 400, "{}", repeat.text());
+    assert_eq!(repeat.detail(), "This statement is already imported.");
+
+    // A genuine new movement in an overlapping statement must still be retained.
+    let csv = format!(
+        "\u{1e}Date,Description,Reference,Amount\n\u{1c},\u{1d},\u{1f},\n{}2026-09-03,New movement,,3.45\n",
+        csv.split_once('\n').unwrap().1,
+    );
+    let overlap = upload(&owner, &csv).await;
+    assert_eq!(overlap["skipped_duplicate_count"], 1);
+    assert_eq!(overlap["line_count"], 1);
+    assert_eq!(overlap["lines"][0]["description"], "New movement");
+    let stored = owner.get(&import_path(&first)).await.expect(200);
+    assert_eq!(stored["lines"][0]["id"], first["lines"][0]["id"]);
+    assert_eq!(stored["lines"][0]["description"], "Synthetic receipt");
+    assert_eq!(stored["lines"][0]["reference"], Value::Null);
+    assert_eq!(list(&owner.get(BANK_IMPORTS).await.expect(200)).len(), 2);
+    assert_eq!(owner.get(PAYMENTS).await.expect(200)["items"], json!([]));
+}
