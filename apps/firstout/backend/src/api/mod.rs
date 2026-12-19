@@ -22,6 +22,7 @@ use input::REQUEST_MODEL;
 // Routes. One line per module, sorted.
 pub mod accounts;
 pub mod auth;
+pub mod bank_rules;
 pub mod bills;
 pub mod books_events;
 pub mod books_periods;
@@ -54,6 +55,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
     // One line per module, sorted.
     cfg.configure(accounts::configure)
         .configure(auth::configure)
+        .configure(bank_rules::configure)
         .configure(bills::configure)
         .configure(books_events::configure)
         .configure(books_periods::configure)
