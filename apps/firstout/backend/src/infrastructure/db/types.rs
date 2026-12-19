@@ -65,6 +65,8 @@ text_columns! {
     crate::domain::cost_audit::UnitCostAuditSource,
     crate::domain::customers::CustomerType,
     crate::domain::customers::PriceClassification,
+    crate::domain::deliveries::DeliverySourceType,
+    crate::domain::deliveries::DeliveryStatus,
     crate::domain::journals::JournalDocumentType,
     crate::domain::journals::JournalStatus,
     crate::domain::laybys::LaybyStatus,
@@ -72,6 +74,8 @@ text_columns! {
     crate::domain::numbering::DocumentType,
     crate::domain::payments::PaymentDirection,
     crate::domain::payments::PaymentTender,
+    crate::domain::picks::PickSourceType,
+    crate::domain::picks::PickStatus,
     crate::domain::quotes::QuoteStatus,
     crate::domain::sales_orders::SalesOrderStatus,
     crate::domain::settlement::SettlementStatus,
@@ -80,8 +84,11 @@ text_columns! {
     crate::domain::stock_adjustments::StockAdjustmentStatus,
     crate::domain::stock_reservations::HolderKind,
     crate::domain::stocktakes::StocktakeStatus,
+    crate::domain::storefront_fulfillment::FulfillmentType,
+    crate::domain::storefront_fulfillment::FulfillmentStatus,
     crate::domain::tax_invoices::InvoiceSource,
     crate::domain::tenant_signup::InvitationStatus,
+    crate::domain::transfers::TransferStatus,
 }
 
 column_type!(Timestamp, diesel::sql_types::Timestamp);

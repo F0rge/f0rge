@@ -32,6 +32,7 @@ pub mod cost_audit;
 pub mod credit_notes;
 pub mod customer_portal;
 pub mod customers;
+pub mod deliveries;
 pub mod health;
 pub mod inventory;
 pub mod journal_import;
@@ -39,6 +40,7 @@ pub mod journals;
 pub mod laybys;
 pub mod locations;
 pub mod payments;
+pub mod picks;
 pub mod price_lists;
 pub mod quotes;
 pub mod roles;
@@ -51,6 +53,7 @@ pub mod stocktakes;
 pub mod suppliers;
 pub mod tax_invoices;
 pub mod tenant_signup;
+pub mod transfers;
 pub mod users;
 
 /// Every route. A path with a fixed segment must be registered before one with a parameter
@@ -69,6 +72,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(credit_notes::configure)
         .configure(customer_portal::configure)
         .configure(customers::configure)
+        .configure(deliveries::configure)
         .configure(health::configure)
         .configure(inventory::configure)
         .configure(journal_import::configure)
@@ -76,6 +80,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(laybys::configure)
         .configure(locations::configure)
         .configure(payments::configure)
+        .configure(picks::configure)
         .configure(price_lists::configure)
         .configure(quotes::configure)
         .configure(roles::configure)
@@ -88,6 +93,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(suppliers::configure)
         .configure(tax_invoices::configure)
         .configure(tenant_signup::configure)
+        .configure(transfers::configure)
         .configure(users::configure);
 }
 

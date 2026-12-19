@@ -6,9 +6,11 @@ pub mod document;
 pub mod flow;
 pub mod laybys;
 pub mod packing_sheet;
+pub mod pick_sheet;
 pub mod placeholder;
 #[cfg(test)]
 mod recording;
+pub mod transfer_note;
 
 pub use canvas::{A4, Canvas, Colour, Font, Image, MM, split_lines, string_width};
 
