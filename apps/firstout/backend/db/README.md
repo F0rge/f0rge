@@ -113,7 +113,7 @@ Run everything in one shell, from `apps/firstout/backend`, with PostgreSQL 18's 
      SOURCE_COMMIT=$PYTHON_COMMIT DATABASE_URL=${SCRATCH/postgres:postgres/reference_app:x}/firstout_cd_test_reference \
      MIGRATION_DATABASE_URL=$SCRATCH/firstout_cd_test_reference \
      uv run python -m app.commands.release_migrate --bootstrap-test-database &&
-     uv run alembic upgrade 153_home_page:154_example --sql) > /tmp/154.sql
+     uv run alembic upgrade 153_home_page:154_example --sql > /tmp/154.sql)
    ```
 
    Alembic cannot print a revision that queries the database first. Write its SQL by hand then; step 4
