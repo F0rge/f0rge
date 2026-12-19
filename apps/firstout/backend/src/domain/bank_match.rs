@@ -4,6 +4,7 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 
 use super::{
+    bank_python_chars::is_alphanumeric,
     money::cents,
     payments::{PaidDocumentKind, PaymentOpenDocument},
 };
@@ -23,7 +24,7 @@ impl RankedMatch<'_> {
 }
 
 fn word_or_hyphen(character: char) -> bool {
-    character.is_alphanumeric() || matches!(character, '_' | '-')
+    is_alphanumeric(character) || matches!(character, '_' | '-')
 }
 
 pub fn payment_reference_tokens<'a>(

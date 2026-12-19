@@ -6,6 +6,7 @@ pub mod archive_documents;
 pub mod bank_csv;
 pub mod bank_imports;
 pub mod bank_match;
+mod bank_python_chars;
 pub mod bank_rules;
 pub mod bills;
 pub mod books_events;

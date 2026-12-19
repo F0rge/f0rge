@@ -29,33 +29,45 @@ pub struct BankCsvLine {
     pub amount_zar: Decimal,
 }
 
-/// `2026-12-31`, `31/12/2026`, `31-12-2026` or `2026/12/31`; a leading zero may be missing.
+/// The four legacy CSV layouts accept an unpadded month or day, and a single
+/// space before a one-digit day. CPython's year and some day digits may be Unicode.
 pub fn parse_date(value: &str) -> Result<NaiveDate> {
-    let text = value.trim();
+    use super::bank_python_chars::decimal_digit;
+
+    let text =
+        value.trim_matches(|ch: char| ch.is_whitespace() || matches!(ch, '\u{1c}'..='\u{1f}'));
     ['-', '/']
         .into_iter()
         .find_map(|separator| {
-            let parts: Vec<&str> = text.split(separator).collect();
-            let &[first, month, last] = parts.as_slice() else {
+            let mut parts = text.split(separator);
+            let (first, month, last) = (parts.next()?, parts.next()?, parts.next()?);
+            if parts.next().is_some() {
                 return None;
-            };
-            let (year, day) = if first.len() == 4 {
+            }
+            let (year, day) = if first.chars().count() == 4 {
                 (first, last)
             } else {
                 (last, first)
             };
-            // Four digits of year; one or two of month and day.
-            let number = |text: &str, most: usize| -> Option<u32> {
-                (is_digits(text) && text.len() <= most)
-                    .then(|| text.parse().ok())
-                    .flatten()
+            if year.chars().count() != 4 || !(1..=2).contains(&month.len()) || !is_digits(month) {
+                return None;
+            }
+            let year = year.chars().try_fold(0, |acc, digit| {
+                Some(10 * acc + decimal_digit(digit)? as i32)
+            })?;
+            let mut digits = day.chars();
+            let day = match (digits.next(), digits.next(), digits.next()) {
+                (Some(' ' | '0'), Some(digit @ '1'..='9'), None)
+                | (Some(digit @ '1'..='9'), None, None) => digit.to_digit(10)?,
+                (Some(tens @ '1'..='2'), Some(units), None) => {
+                    10 * tens.to_digit(10)? + decimal_digit(units)?
+                }
+                (Some('3'), Some(digit @ '0'..='1'), None) => 30 + digit.to_digit(10)?,
+                _ => return None,
             };
-            let year = number(year, 4).filter(|number| year.len() == 4 && *number > 0)?;
-            NaiveDate::from_ymd_opt(
-                i32::try_from(year).ok()?,
-                number(month, 2)?,
-                number(day, 2)?,
-            )
+            (year > 0)
+                .then(|| NaiveDate::from_ymd_opt(year, month.parse().ok()?, day))
+                .flatten()
         })
         .ok_or_else(|| Error::validation(format!("Unrecognised date format: {value}")))
 }
