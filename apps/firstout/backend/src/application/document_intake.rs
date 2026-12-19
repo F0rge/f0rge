@@ -274,7 +274,7 @@ pub fn confirm(
         tx,
         NewPurchaseOrder {
             supplier_id,
-            proforma_id: Some(filed.id),
+            proforma_id: Some(filed),
             supplier_ref: Some(invoice_number.into()),
             notes: data.payment_terms.clone(),
             submit_for_approval: data.submit_for_approval
@@ -293,7 +293,6 @@ pub fn confirm(
                 .collect(),
         },
     )?;
-    tx.checkpoint()?;
     for line in &kept {
         if let Some(id) = line.sku_id {
             sku_supplier_prices::record_intake_price(
@@ -311,7 +310,7 @@ pub fn confirm(
     orders::save_intake_snapshot(tx, created.id, &snapshot, now)?;
     tx.checkpoint()?;
     Ok(ProformaConfirmResponse {
-        proforma: proformas::get(tx, filed.id)?,
+        proforma: proformas::get(tx, filed)?,
         purchase_order: purchase_orders::get(tx, created.id)?,
     })
 }
@@ -449,9 +448,8 @@ pub fn create_sku(
     let supplier = suppliers::get(tx, supplier_id)?;
     assert_supplier_active(supplier.is_archived)?;
     let user = tx.user_id()?;
-    let created = skus::create(tx, data, user)?;
-    tx.checkpoint()?;
-    skus::update(
+    let created = skus::create_and_reload(tx, data, user)?;
+    skus::update_and_reload(
         tx,
         created.id,
         &SkuChange {
@@ -459,7 +457,6 @@ pub fn create_sku(
             ..SkuChange::default()
         },
     )?;
-    tx.checkpoint()?;
     let code = code
         .filter(|code| !code.is_empty())
         .or(data.supplier_ref.as_deref());

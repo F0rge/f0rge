@@ -86,6 +86,11 @@ fn read_response(tx: &mut Tx<'_>, id: Uuid) -> Result<PurchaseOrderResponse> {
     Ok(order.into_response(supplier.name, lines, bills))
 }
 
+fn commit_and_read(tx: &mut Tx<'_>, id: Uuid) -> Result<PurchaseOrderResponse> {
+    tx.checkpoint()?;
+    read_response(tx, id)
+}
+
 pub fn create(tx: &mut Tx<'_>, mut data: NewPurchaseOrder) -> Result<PurchaseOrderResponse> {
     // Initializing settings can commit. Do it before taking either of the reference locks.
     let threshold = team_settings::get_or_create(tx)?.po_approval_threshold_zar;
@@ -123,7 +128,7 @@ pub fn create(tx: &mut Tx<'_>, mut data: NewPurchaseOrder) -> Result<PurchaseOrd
     let now = tx.now();
     orders::insert(tx, id, &number, &data, status, now)?;
     orders::insert_lines(tx, id, &data.lines, now)?;
-    read_response(tx, id)
+    commit_and_read(tx, id)
 }
 
 pub fn update_pending(
@@ -141,7 +146,7 @@ pub fn update_pending(
     fill_codes(tx, order.supplier_id, &catalogue, &mut lines)?;
     let now = tx.now();
     let tidy = |value: Option<String>| nonblank(value.as_deref());
-    orders::edit_header(tx, &order, reference.map(tidy), notes.map(tidy), now)?;
+    let mut header = Some((reference.map(tidy), notes.map(tidy)));
     let mut stored: HashMap<_, _> = existing
         .into_iter()
         .map(|line| (line.row.id, line.row))
@@ -150,10 +155,18 @@ pub fn update_pending(
     // Python flushes staged edits when it inserts a new line. Within each flush,
     // the last edit to an existing line wins, even when it restores the prior values.
     for batch in lines.split_inclusive(|line| line.id.is_none()) {
-        let edits: BTreeMap<_, _> = batch
-            .iter()
-            .filter_map(|line| line.id.map(|id| (id, line)))
-            .collect();
+        let mut edits = BTreeMap::new();
+        for line in batch {
+            if let Some(line_id) = line.id {
+                stored
+                    .get(&line_id)
+                    .found("Purchase order line not found")?;
+                edits.insert(line_id, line);
+            }
+        }
+        if let Some((reference, notes)) = header.take() {
+            orders::edit_header(tx, &order, reference, notes, now)?;
+        }
         for (line_id, edit) in edits {
             let before = stored
                 .get_mut(&line_id)
@@ -171,7 +184,7 @@ pub fn update_pending(
         }
     }
     orders::delete_lines(tx, id, &seen)?;
-    read_response(tx, id)
+    commit_and_read(tx, id)
 }
 
 pub fn create_line_sku(
@@ -193,9 +206,8 @@ pub fn create_line_sku(
     let code = nonblank(line.row.supplier_code.as_deref());
     new.supplier_ref = code.as_ref().map(|code| code.chars().take(64).collect());
     let user = tx.user_id()?;
-    let created = skus::create(tx, &new, user)?;
-    // SKU creation commits independently. The assignment must re-lock and validate the SKU.
-    tx.checkpoint()?;
+    let created = skus::create_and_reload(tx, &new, user)?;
+    // SKU creation committed independently. The assignment must re-lock and validate the SKU.
     let created = skus::lock_one(tx, created.id)?;
     if created.is_archived {
         return Err(Error::validation(format!(
@@ -226,7 +238,7 @@ pub fn create_line_sku(
         },
     )?;
     orders::assign_sku(tx, line_id, created.id, now)?;
-    read_response(tx, id)
+    commit_and_read(tx, id)
 }
 
 fn ensure_pending_edit(order: &PurchaseOrder) -> Result<()> {
@@ -258,7 +270,7 @@ fn approval(tx: &mut Tx<'_>, id: Uuid, status: Status) -> Result<PurchaseOrderRe
     }
     let now = tx.now();
     orders::set_status(tx, &order, status, now)?;
-    read_response(tx, id)
+    commit_and_read(tx, id)
 }
 
 pub fn mark_on_water(tx: &mut Tx<'_>, id: Uuid) -> Result<PurchaseOrderResponse> {
@@ -276,7 +288,7 @@ pub fn mark_on_water(tx: &mut Tx<'_>, id: Uuid) -> Result<PurchaseOrderResponse>
             stock_movements::add_on_order(tx, sku_id, line.row.qty)?;
         }
     }
-    read_response(tx, id)
+    commit_and_read(tx, id)
 }
 
 pub fn land(
@@ -345,12 +357,15 @@ pub fn land(
     }
     let landed = landed_unit_costs(&line_amounts, bills_zar.iter().sum())?;
     let now = tx.now();
-    orders::land(tx, &order, fx, now)?;
     let user_id = tx.user_id()?;
     let note = format!("Landed on {}", order.po_number);
-    for (line, cost) in lines.iter().zip(landed) {
+    for (index, (line, cost)) in lines.iter().zip(landed).enumerate() {
         if cost <= Decimal::ZERO {
             return Err(Error::validation("Computed unit cost must be positive"));
+        }
+        if index == 0 {
+            // The first audit insert flushes the header after this line's validation.
+            orders::land(tx, &order, fx, now)?;
         }
         let sku_id = line.row.sku_id.found("SKU not found")?;
         orders::cost_line(tx, line.row.id, cost, now)?;
@@ -381,7 +396,7 @@ pub fn land(
         let key = tx.ports().storage.save(tenant, &path, &bill.pdf)?;
         orders::insert_bill(tx, id, bill, &currency, &key, now)?;
     }
-    read_response(tx, id)
+    commit_and_read(tx, id)
 }
 
 pub fn receive(
@@ -416,25 +431,20 @@ pub fn receive(
         let Some(sku_id) = line.row.sku_id else {
             continue;
         };
-        stock_movements::take_on_order(tx, sku_id, line.row.qty)?;
-        let cost = line
-            .row
-            .unit_cost_zar
-            .ok_or_else(|| Error::internal("Missing cost on a landed order line"))?;
         let why =
             Reason::new(user_id, UnitCostAuditSource::Receive, &note).for_order_line(AuditLine {
                 po_id: id,
                 po_line_id: line.row.id,
             });
-        stock_movements::put_in(
+        stock_movements::receive_ordered(
             tx,
             Place::new(sku_id, location).in_bin(bin),
             line.row.qty,
-            Some(cost),
+            line.row.unit_cost_zar,
             &why,
         )?;
     }
-    read_response(tx, id)
+    commit_and_read(tx, id)
 }
 
 pub fn packing_pdf(tx: &mut Tx<'_>, id: Uuid) -> Result<Vec<u8>> {

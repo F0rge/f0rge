@@ -82,8 +82,26 @@ pub fn lock_for_movement(
     sku_id: Uuid,
     location_id: Uuid,
 ) -> QueryResult<Option<LocationStock>> {
+    lock_movement_key(conn, sku_id, location_id)?;
+    balance_for_update(conn, sku_id, location_id)
+}
+
+pub fn lock_movement_key(
+    conn: &mut PgConnection,
+    sku_id: Uuid,
+    location_id: Uuid,
+) -> QueryResult<()> {
     let key = format!("firstout:stock:{location_id}:{sku_id}");
     diesel::select(pg_advisory_xact_lock(hashtextextended(key, 0))).execute(conn)?;
+    Ok(())
+}
+
+/// Read the balance after acquiring the advisory key for this movement.
+pub fn balance_for_update(
+    conn: &mut PgConnection,
+    sku_id: Uuid,
+    location_id: Uuid,
+) -> QueryResult<Option<LocationStock>> {
     let found = location_stock::table
         .filter(location_stock::sku_id.eq(sku_id))
         .filter(location_stock::location_id.eq(location_id))

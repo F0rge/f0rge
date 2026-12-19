@@ -93,6 +93,13 @@ pub fn create_drafts(
             missing.push(row.our_ref.as_str());
             continue;
         };
+        // Python constructs all validated PoLineCreate inputs before the first supplier write.
+        // A legacy reorder rule can produce zero where the public PO schema requires one.
+        if qty < 1 || amount <= Decimal::ZERO {
+            return Err(Error::internal(
+                "Reorder generated an invalid purchase order line",
+            ));
+        }
         let index = by_supplier
             .iter()
             .position(|(id, _)| *id == supplier)
@@ -129,7 +136,6 @@ pub fn create_drafts(
                 lines,
             },
         )?;
-        tx.checkpoint()?;
         drafts.push(draft);
     }
     Ok(ReorderDraftPoResponse {

@@ -34,12 +34,17 @@ pub fn options(tx: &mut Tx<'_>, supplier: Option<Uuid>) -> Result<Vec<ProformaOp
 
 pub fn set_archived(tx: &mut Tx<'_>, id: Uuid, archived: bool) -> Result<ProformaResponse> {
     let row = proformas::get(tx, id, true)?.found("Proforma not found")?;
-    if row.is_archived == archived {
-        return Ok(row);
+    if row.is_archived != archived {
+        let now = *tx.now();
+        proformas::set_archived(tx, id, archived, now)?;
     }
-    let now = *tx.now();
-    proformas::set_archived(tx, id, archived, now)?;
-    get(tx, id)
+    tx.checkpoint()?;
+    refresh_written_proforma(tx, id)
+}
+
+fn refresh_written_proforma(tx: &mut Tx<'_>, id: Uuid) -> Result<ProformaResponse> {
+    proformas::get(tx, id, false)?
+        .ok_or_else(|| Error::internal("Written proforma could not be reloaded"))
 }
 
 pub fn create(tx: &mut Tx<'_>, new: NewProforma<'_>, data: &[u8]) -> Result<ProformaResponse> {
@@ -48,7 +53,7 @@ pub fn create(tx: &mut Tx<'_>, new: NewProforma<'_>, data: &[u8]) -> Result<Prof
         return Err(Error::validation("PDF file is required"));
     }
     let currency = normalize_currency(Some(new.currency));
-    file(
+    let id = file(
         tx,
         NewProforma {
             currency: &currency,
@@ -57,7 +62,9 @@ pub fn create(tx: &mut Tx<'_>, new: NewProforma<'_>, data: &[u8]) -> Result<Prof
         "pdf",
         data,
         false,
-    )
+    )?;
+    tx.checkpoint()?;
+    refresh_written_proforma(tx, id)
 }
 
 pub(super) fn exists_for_supplier(tx: &mut Tx<'_>, supplier: Uuid, invoice: &str) -> Result<bool> {
@@ -81,7 +88,7 @@ pub(super) fn file(
     ext: &str,
     data: &[u8],
     from_intake: bool,
-) -> Result<ProformaResponse> {
+) -> Result<Uuid> {
     let id = Uuid::new_v4();
     let key = tx
         .ports()
@@ -103,5 +110,5 @@ pub(super) fn file(
         proformas::insert(tx, id, &new, &key, now)?;
         tx.unit_of_work(|_| Ok(())).on_integrity(duplicate)?;
     }
-    get(tx, id)
+    Ok(id)
 }
