@@ -308,3 +308,114 @@ async fn reserved_invoice_pick_confirms_stock_cost_and_reservation_together() {
     assert_eq!(postings[1]["code"], "5000");
     assert_eq!(decimal(&postings[1]["debit"]), dec("250.00"));
 }
+
+#[actix_web::test]
+async fn invoice_and_layby_picks_expand_the_bom_rows_already_read() {
+    use std::time::Duration;
+
+    use crate::support::factories::{
+        concurrency::RowLock,
+        customers::retail_customer,
+        laybys::layby_payload,
+        skus::{priced_sku, put_bom},
+    };
+
+    for source in ["invoice", "layby"] {
+        let app = TestApp::new().await;
+        let owner = app.owner().await;
+        let warehouse = app.location_id(&owner, "Kramerville").await;
+        let component = opening_sku(
+            &owner,
+            "RACE-COMPONENT",
+            &warehouse,
+            6,
+            "50.00",
+            Some("100.00"),
+        )
+        .await;
+        let kit = priced_sku(&owner, "RACE-KIT", "500.00").await;
+        put_bom(&owner, id_of(&kit), &[(id_of(&component), 3)]).await;
+        let customer = retail_customer(&owner, "BOM Snapshot Customer").await;
+        let document = if source == "invoice" {
+            owner
+                .post(
+                    "/api/v1/invoices",
+                    json!({
+                        "customer_id": customer,
+                        "issue_date": "2026-09-01",
+                        "payment": {"tender": "cash", "paid_on": "2026-09-01"},
+                        "lines": [{"sku_id": kit["id"], "qty": 1, "description": "Snapshot kit"}],
+                    }),
+                )
+                .await
+                .expect(201)
+        } else {
+            let mut input = layby_payload(&customer, &warehouse, id_of(&kit), "100.00");
+            input["hold_stock"] = json!(false);
+            owner.post("/api/v1/laybys", input).await.expect(201)
+        };
+        let mut pick_input = json!({});
+        pick_input[format!("{source}_id")] = document["id"].clone();
+
+        // The restricted reader pauses while evaluating the row it found. The admin
+        // edits only this disposable database and commits before that SELECT returns.
+        app.sql(
+            "CREATE FUNCTION fixture_wait_for_bom_edit() RETURNS boolean VOLATILE
+             LANGUAGE plpgsql AS $$
+             BEGIN
+                 PERFORM pg_advisory_xact_lock(607119::bigint);
+                 RETURN true;
+             END;
+             $$",
+            &[],
+        );
+        app.sql(
+            "CREATE POLICY fixture_bom_read_barrier ON sku_bom_lines AS RESTRICTIVE
+             FOR SELECT USING (fixture_wait_for_bom_edit())",
+            &[],
+        );
+        let mut edit =
+            RowLock::hold_as_written(&app, "SELECT pg_advisory_xact_lock($1::bigint)", "607119");
+        let (reader, request) = (owner.clone(), pick_input.clone());
+        let creating =
+            actix_web::rt::spawn(async move { reader.post("/api/v1/picks", request).await });
+        edit.wait_for_waiting(1).await;
+        assert_eq!(
+            app.value(
+                "SELECT to_jsonb(count(*)) AS value FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event = 'advisory'
+                   AND query LIKE '%sku_bom_lines%'",
+                &[],
+            ),
+            1,
+            "{source}: the first recipe SELECT must have found a row",
+        );
+        edit.change(
+            "DELETE FROM sku_bom_lines WHERE parent_sku_id = $1::uuid",
+            id_of(&kit),
+        );
+        edit.release();
+
+        let pick = actix_web::rt::time::timeout(Duration::from_secs(10), creating)
+            .await
+            .expect("pick request timed out")
+            .unwrap()
+            .expect(201);
+        assert_eq!(pick["kit_sku_id"], kit["id"], "{source}");
+        let saved = owner
+            .get(&format!("/api/v1/picks/{}", id_of(&pick)))
+            .await
+            .expect(200);
+        assert_eq!(saved["lines"].as_array().unwrap().len(), 1, "{source}");
+        assert_eq!(saved["lines"][0]["sku_id"], component["id"]);
+        assert_eq!(saved["lines"][0]["qty_needed"], 3);
+
+        let later = owner.post("/api/v1/picks", pick_input).await.expect(400);
+        assert_eq!(later["detail"], "Document has no kit lines");
+        assert_eq!(
+            app.value("SELECT to_jsonb(count(*)) AS value FROM picks", &[]),
+            1,
+            "{source}: the later request must leave no pick",
+        );
+    }
+}
