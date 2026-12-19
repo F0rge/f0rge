@@ -592,3 +592,151 @@ async fn test_statement_balance_uses_ledger_through_closing_date() {
     close(None, None).await.expect(204);
     assert_eq!(balance("1100").await, Value::Null);
 }
+
+#[actix_web::test]
+async fn test_bank_upload_persists_if_suggestion_read_fails() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let invoice = bank_customer_invoice(&owner).await;
+    let payment = receive(&owner, &invoice, "2026-09-02").await;
+    app.sql(
+        "ALTER TABLE payments DROP CONSTRAINT ck_payments_direction,
+                              DROP CONSTRAINT ck_payments_direction_target",
+        &[],
+    );
+    app.sql(
+        "UPDATE payments SET direction = 'invalid' WHERE id = $1::uuid",
+        &[id_of(&payment)],
+    );
+
+    let csv = "Date,Description,Amount\n2026-09-02,Already recorded receipt,1150.00\n";
+    let failed = post_statement(&owner, "committed.csv", &[], csv).await;
+    assert_eq!(failed.status(), 500, "{}", failed.text());
+
+    let statements = owner.get(BANK_IMPORTS).await.expect(200);
+    let statement = row(&statements, "filename", "committed.csv");
+    assert_eq!(statement["line_count"], 1);
+    let duplicate = post_statement(&owner, "retry.csv", &[], csv).await;
+    assert_eq!(duplicate.status(), 400, "{}", duplicate.text());
+    assert_eq!(duplicate.detail(), "This statement is already imported.");
+
+    app.sql(
+        "UPDATE payments SET direction = 'in' WHERE id = $1::uuid",
+        &[id_of(&payment)],
+    );
+    let saved = owner.get(&import_path(statement)).await.expect(200);
+    assert_eq!(saved["lines"][0]["suggested_payment_id"], payment["id"]);
+}
+
+#[actix_web::test]
+async fn test_bank_upload_accepts_space_padded_day_in_year_first_dates() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let csv = "Date,Description,Amount\n2026-12- 7,December receipt,10.00\n2026/12/ 8,December receipt,11.00\n";
+    let saved = upload(&owner, csv).await;
+    assert_eq!(saved["lines"][0]["transaction_date"], "2026-12-07");
+    assert_eq!(saved["lines"][1]["transaction_date"], "2026-12-08");
+}
+
+async fn bank_multipart(owner: &Client, parts: &[(&str, Option<&str>, &str)]) -> Response {
+    use actix_web::http::Method;
+
+    let mut body = String::new();
+    for (name, filename, content) in parts {
+        body.push_str(&format!(
+            "--bank-order\r\nContent-Disposition: form-data; name=\"{name}\""
+        ));
+        if let Some(filename) = filename {
+            body.push_str(&format!(
+                "; filename=\"{filename}\"\r\nContent-Type: text/csv"
+            ));
+        }
+        body.push_str(&format!("\r\n\r\n{content}\r\n"));
+    }
+    body.push_str("--bank-order--\r\n");
+    owner
+        .request(Method::POST, BANK_IMPORTS)
+        .bytes("multipart/form-data; boundary=bank-order", body)
+        .send()
+        .await
+}
+
+#[actix_web::test]
+async fn test_bank_multipart_file_and_metadata_use_parameter_order_and_last_parts() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let check = |response: Response, expected: &[(&str, &str)]| {
+        assert_eq!(response.status(), 422, "{}", response.text());
+        let body = response.json();
+        let actual: Vec<_> = list(&body["detail"])
+            .iter()
+            .map(|issue| {
+                (
+                    issue["loc"][1].as_str().unwrap(),
+                    issue["type"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(actual, expected, "{body}");
+    };
+    check(
+        bank_multipart(&owner, &[("closing_date", None, "invalid-date")]).await,
+        &[
+            ("file", "missing"),
+            ("closing_date", "date_from_datetime_parsing"),
+        ],
+    );
+
+    let older = "Date,Description,Amount\n2026-09-10,Earlier receipt,10.00\n";
+    let latest = "Date,Description,Amount\n2026-09-11,Selected receipt,11.00\n";
+    for (field, kind) in [
+        ("account_id", "uuid_type"),
+        ("closing_balance_zar", "decimal_type"),
+        ("closing_date", "date_type"),
+    ] {
+        check(
+            bank_multipart(
+                &owner,
+                &[
+                    ("file", Some("correct.csv"), latest),
+                    (field, Some("wrong.csv"), "not metadata"),
+                ],
+            )
+            .await,
+            &[(field, kind)],
+        );
+    }
+
+    let wrong = bank_multipart(
+        &owner,
+        &[
+            ("file", Some("selected.csv"), latest),
+            ("file", None, "not a file"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        wrong.json()["detail"][0]["msg"],
+        "Value error, Expected UploadFile, received: <class 'str'>",
+    );
+    check(wrong, &[("file", "value_error")]);
+
+    let chosen = bank_multipart(
+        &owner,
+        &[
+            ("file", Some("earlier.csv"), older),
+            ("closing_balance_zar", None, "20.00"),
+            ("closing_date", None, "2026-09-10"),
+            ("file", Some("selected.csv"), latest),
+            ("closing_balance_zar", None, ""),
+            ("closing_date", None, ""),
+        ],
+    )
+    .await
+    .expect(201);
+    assert_eq!(chosen["filename"], "selected.csv");
+    assert_eq!(chosen["lines"][0]["description"], "Selected receipt");
+    assert_eq!(chosen["closing_balance_zar"], Value::Null);
+    assert_eq!(chosen["closing_date"], Value::Null);
+    assert_eq!(list(&owner.get(BANK_IMPORTS).await.expect(200)).len(), 1);
+}

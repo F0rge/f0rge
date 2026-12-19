@@ -733,3 +733,147 @@ async fn test_split_rolls_back_after_database_rejects_later_allocation() {
     assert_eq!(list(&retried["allocations"]).len(), 2);
     assert_all_reconciled(&payments(&owner).await, 2);
 }
+
+#[actix_web::test]
+async fn test_auto_confirm_preserves_unicode_payment_reference_priority() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let old = customer_invoice(&owner, "Previously paid customer", "100.00").await;
+    let paid = record_receipt(&owner, &old, "2026-09-01").await;
+    let open = customer_invoice(&owner, "Customer with the open invoice", "100.00").await;
+    let document = text(&open, "invoice_number");
+    let number = text(&paid, "payment_number");
+
+    // The vowel sign is a combining mark. CPython sees the preceding number as a full token.
+    let csv = format!("Date,Description,Amount\n2026-09-10,{number}\u{093f} {document},115.00\n");
+    let first = upload(&owner, &csv).await;
+    let line = &first["lines"][0];
+    assert_eq!(line["suggested_payment_id"], paid["id"]);
+    assert_eq!(line["suggested_payment_exact"], true);
+    assert_no_auto_match(line);
+    let shown = preview(&owner).await;
+    let target = row(&shown, "line_id", id_of(line));
+    assert_eq!(target["kind"], "payment");
+    assert_eq!(target["document_id"], paid["id"]);
+
+    let stale = json!({
+        "line_ids": [line["id"]],
+        "expected_targets": { (id_of(line)): { "kind": "invoice", "document_id": open["id"] } },
+    });
+    let refused = owner.post(CONFIRM, stale).await.expect(200);
+    assert_eq!(refused["applied"], json!([]));
+    assert_eq!(
+        refused["skipped"],
+        json!([format!(
+            "{number}\u{093f} {document}: The match target changed. Refresh the preview."
+        )])
+    );
+    assert_unmatched(&statement_of(&owner, &first).await["lines"][0]);
+    assert_eq!(list(&payments(&owner).await["items"]).len(), 1);
+    assert_eq!(invoice_detail(&owner, &open).await["balance"], "115.00");
+
+    let linked = owner
+        .post(CONFIRM, confirm_payload([target]))
+        .await
+        .expect(200);
+    assert_eq!(linked["applied"][0]["document_id"], paid["id"]);
+    assert_eq!(
+        statement_of(&owner, &first).await["lines"][0]["matched_payment_id"],
+        paid["id"]
+    );
+    assert_all_reconciled(&payments(&owner).await, 1);
+
+    // Reconciled references still suppress the exact invoice hit on a different bank line.
+    let csv = format!("Date,Description,Amount\n2026-09-11,{number}\u{0345} {document},115.00\n");
+    let second = upload(&owner, &csv).await;
+    let line = &second["lines"][0];
+    assert_no_auto_match(line);
+    assert_eq!(preview(&owner).await, json!([]));
+    let refused = owner.post(CONFIRM, json!({
+        "line_ids": [line["id"]],
+        "expected_targets": { (id_of(line)): {"kind": "invoice", "document_id": open["id"]} },
+    })).await.expect(200);
+    assert_eq!(refused["applied"], json!([]));
+    assert_eq!(
+        refused["skipped"],
+        json!([format!(
+            "{number}\u{0345} {document}: The previewed target is no longer eligible."
+        )])
+    );
+    assert_unmatched(&statement_of(&owner, &second).await["lines"][0]);
+    assert_all_reconciled(&payments(&owner).await, 1);
+    assert_eq!(invoice_detail(&owner, &open).await["balance"], "115.00");
+}
+
+#[actix_web::test]
+async fn test_document_number_before_unicode_mark_can_auto_confirm() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let invoice = customer_invoice(&owner, "Unicode reference customer", "100.00").await;
+    let number = text(&invoice, "invoice_number");
+    let csv = format!("Date,Description,Amount\n2026-09-10,{number}\u{093f},115.00\n");
+    let statement = upload(&owner, &csv).await;
+    let line = &statement["lines"][0];
+    let suggestions = list(&line["document_suggestions"]);
+    assert_eq!(suggestions[0]["document_id"], invoice["id"]);
+    assert_eq!(suggestions[0]["auto_match"], true);
+    let shown = preview(&owner).await;
+    let choice = row(&shown, "line_id", id_of(line));
+    assert_eq!(choice["document_id"], invoice["id"]);
+    let confirmed = owner
+        .post(CONFIRM, confirm_payload([choice]))
+        .await
+        .expect(200);
+    assert_eq!(confirmed["applied"][0]["document_id"], invoice["id"]);
+    assert_eq!(invoice_detail(&owner, &invoice).await["balance"], "0.00");
+    assert_all_reconciled(&payments(&owner).await, 1);
+}
+
+#[actix_web::test]
+async fn test_auto_confirm_rolls_back_at_deferred_allocation_check() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let one = customer_invoice(&owner, "Deferred receipt one", "100.00").await;
+    let two = customer_invoice(&owner, "Deferred receipt two", "100.00").await;
+    let csv = format!(
+        "Date,Description,Amount\n2026-09-10,{},115.00\n2026-09-11,{},115.00\n",
+        text(&one, "invoice_number"),
+        text(&two, "invoice_number"),
+    );
+    let statement = upload(&owner, &csv).await;
+    let previewed = preview(&owner).await;
+    assert_eq!(list(&previewed).len(), 2);
+    let journals = || {
+        app.value(
+            "SELECT to_jsonb(count(*)) AS value FROM journal_entries",
+            &[],
+        )
+    };
+    let before = journals();
+    app.sql(
+        "CREATE FUNCTION public.reject_deferred_allocation() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF (SELECT count(*) FROM bank_import_line_allocations) = 2 THEN
+                 RAISE check_violation USING MESSAGE = 'deferred bank allocation check';
+             END IF;
+             RETURN NEW;
+         END $$",
+        &[],
+    );
+    app.sql(
+        "CREATE CONSTRAINT TRIGGER reject_deferred_allocation AFTER INSERT ON bank_import_line_allocations
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.reject_deferred_allocation()",
+        &[],
+    );
+
+    let failed = owner.post(CONFIRM, confirm_payload(list(&previewed))).await;
+    assert_eq!(failed.status(), 500, "{}", failed.text());
+    assert_eq!(journals(), before);
+    assert_eq!(payments(&owner).await["items"], json!([]));
+    for invoice in [one, two] {
+        assert_eq!(invoice_detail(&owner, &invoice).await["balance"], "115.00");
+    }
+    for line in list(&statement_of(&owner, &statement).await["lines"]) {
+        assert_unmatched(line);
+    }
+}

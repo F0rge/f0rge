@@ -243,3 +243,21 @@ fn an_enum_that_requests_name_is_a_legacy_schema() {
     sent.retain(|name, _| !known.contains(name));
     assert!(sent.is_empty(), "{sent:#?}");
 }
+
+#[test]
+fn repeating_run_accepts_nullable_json_in_the_contract() {
+    const POINTER: &str =
+        "/paths/~1api~1v1~1repeating-invoices~1{schedule_id}~1run/post/requestBody";
+    for document in [legacy(), rust()] {
+        let body = document.pointer(POINTER).unwrap();
+        assert_ne!(body["required"], true);
+        let schema = &body["content"]["application/json"]["schema"];
+        let choices = schema["anyOf"].as_array().expect("nullable JSON schema");
+        assert!(choices.iter().any(|choice| choice["type"] == "null"));
+        assert!(
+            choices
+                .iter()
+                .any(|choice| choice["$ref"] == "#/components/schemas/RepeatingInvoiceRun")
+        );
+    }
+}

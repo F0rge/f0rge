@@ -266,3 +266,162 @@ async fn test_repeating_invoice_delete_requires_never_issued() {
     let paused = owner.patch(&issued_path, json!({"is_active": false})).await;
     assert_eq!(paused.status(), 200);
 }
+
+fn issuance_counts(app: &TestApp) -> Value {
+    app.value(
+        "SELECT jsonb_build_array(
+            (SELECT count(*) FROM tax_invoices),
+            (SELECT count(*) FROM journal_entries)
+         ) AS value",
+        &[],
+    )
+}
+
+async fn assert_schedule_not_issued(
+    app: &TestApp,
+    owner: &Client,
+    schedule: &Value,
+    before: &Value,
+) {
+    assert_eq!(&issuance_counts(app), before);
+    let after = owner.get(&path_of(schedule)).await.expect(200);
+    assert_eq!(after["next_date"], schedule["next_date"]);
+    assert_eq!(after["has_issued"], false);
+}
+
+#[actix_web::test]
+async fn test_invalid_repeating_run_json_cannot_issue_or_advance() {
+    use actix_web::http::Method;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let customer_id = create_customer(&owner, "Run JSON customer").await;
+    let schedule = telephone_schedule(&owner, &customer_id).await;
+    let run = format!("{}/run", path_of(&schedule));
+    let before = issuance_counts(&app);
+
+    let invalid = owner
+        .request(Method::POST, &run)
+        .bytes("application/json", b"{".to_vec())
+        .send()
+        .await;
+    assert_eq!(invalid.status(), 422, "{}", invalid.text());
+    assert_eq!(invalid.json()["detail"][0]["type"], "json_invalid");
+    assert_schedule_not_issued(&app, &owner, &schedule, &before).await;
+
+    let missing = owner.post(&run, json!({})).await;
+    assert_eq!(missing.status(), 422, "{}", missing.text());
+    assert_eq!(
+        missing.json()["detail"][0]["loc"],
+        json!(["body", "expected_next_date"])
+    );
+    assert_schedule_not_issued(&app, &owner, &schedule, &before).await;
+
+    let stale = owner
+        .post(&run, json!({"expected_next_date": "2025-01-15"}))
+        .await;
+    assert_eq!(stale.status(), 409, "{}", stale.text());
+    assert_schedule_not_issued(&app, &owner, &schedule, &before).await;
+
+    let issued = owner.request(Method::POST, &run).send().await.expect(201);
+    assert_eq!(issued["schedule"]["next_date"], "2026-02-15");
+    let issued = owner.post(&run, Value::Null).await.expect(201);
+    assert_eq!(issued["schedule"]["next_date"], "2026-03-15");
+    assert_eq!(
+        issuance_counts(&app),
+        json!([
+            before[0].as_i64().unwrap() + 2,
+            before[1].as_i64().unwrap() + 2
+        ]),
+    );
+}
+
+#[actix_web::test]
+async fn test_repeating_run_revalidates_each_stored_line() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let customer_id = create_customer(&owner, "Legacy schedule customer").await;
+    let before = issuance_counts(&app);
+
+    for (description, price) in [("", "100"), ("A legacy zero-priced line", "0")] {
+        let schedule = telephone_schedule(&owner, &customer_id).await;
+        app.sql(
+            "INSERT INTO repeating_invoice_lines
+                (id, team_id, schedule_id, description, qty, unit_ex_vat, sort_order)
+             SELECT gen_random_uuid(), team_id, id, $2, 1, $3::numeric, 1
+             FROM repeating_invoices WHERE id = $1::uuid",
+            &[text(&schedule["id"]), description, price],
+        );
+        let refused = owner
+            .post(&format!("{}/run", path_of(&schedule)), Value::Null)
+            .await;
+        assert_eq!(refused.status(), 500, "{}", refused.text());
+        assert_schedule_not_issued(&app, &owner, &schedule, &before).await;
+    }
+}
+
+#[actix_web::test]
+async fn test_repeating_run_rolls_back_at_deferred_schedule_check() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let customer_id = create_customer(&owner, "Deferred schedule customer").await;
+    let schedule = telephone_schedule(&owner, &customer_id).await;
+    let before = issuance_counts(&app);
+    app.sql(
+        "CREATE FUNCTION public.reject_deferred_advance() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             RAISE check_violation USING MESSAGE = 'deferred schedule check';
+         END $$",
+        &[],
+    );
+    app.sql(
+        "CREATE CONSTRAINT TRIGGER reject_deferred_advance AFTER UPDATE ON repeating_invoices
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+         WHEN (OLD.next_date IS DISTINCT FROM NEW.next_date)
+         EXECUTE FUNCTION public.reject_deferred_advance()",
+        &[],
+    );
+    let refused = owner
+        .post(&format!("{}/run", path_of(&schedule)), Value::Null)
+        .await;
+    assert_eq!(refused.status(), 500, "{}", refused.text());
+    assert_schedule_not_issued(&app, &owner, &schedule, &before).await;
+}
+
+#[actix_web::test]
+async fn test_schedule_edit_commits_before_a_failed_response_read() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let customer_id = create_customer(&owner, "Schedule edit customer").await;
+    let schedule = telephone_schedule(&owner, &customer_id).await;
+    let before = issuance_counts(&app);
+    app.sql(
+        "CREATE FUNCTION public.deny_edited_schedule_read() RETURNS trigger
+         LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+         BEGIN
+             REVOKE SELECT ON public.repeating_invoices FROM fo_test_app;
+             RETURN NEW;
+         END $$",
+        &[],
+    );
+    app.sql(
+        "CREATE CONSTRAINT TRIGGER deny_edited_schedule_read AFTER UPDATE ON repeating_invoices
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+         EXECUTE FUNCTION public.deny_edited_schedule_read()",
+        &[],
+    );
+
+    let failed = owner
+        .patch(&path_of(&schedule), json!({"name": "Committed name"}))
+        .await;
+    assert_eq!(failed.status(), 500, "{}", failed.text());
+    assert_eq!(issuance_counts(&app), before);
+    app.sql(
+        "GRANT SELECT ON public.repeating_invoices TO fo_test_app",
+        &[],
+    );
+    let saved = owner.get(&path_of(&schedule)).await.expect(200);
+    assert_eq!(saved["name"], "Committed name");
+    assert_eq!(saved["next_date"], schedule["next_date"]);
+    assert_eq!(saved["has_issued"], false);
+}
