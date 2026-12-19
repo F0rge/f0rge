@@ -360,21 +360,25 @@ async fn test_portal_choices_and_authorization_hide_unavailable_business_rows() 
     }
 }
 
-#[actix_web::test]
-async fn test_same_customer_identity_selects_only_approved_organisation_bindings() {
-    let app = portal_app().await;
-    let owner = app.owner().await;
+fn other_portal_owner(app: &TestApp) -> Client {
     let other = app.add_team("other-portal-business").to_string();
     app.sql(
         "INSERT INTO memberships (id, user_id, team_id, role, permission_source, is_disabled, is_legacy_home, created_at, updated_at)
          VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'owner', 'legacy', false, false, now(), now())",
         &[&app.person(OWNER_EMAIL).to_string(), &other],
     );
-    let other_staff = app.anonymous().with_bearer(
+    app.anonymous().with_bearer(
         &app.token_for(OWNER_EMAIL)
             .organisation("org_other-portal-business", "other-portal-business")
             .sign(),
-    );
+    )
+}
+
+#[actix_web::test]
+async fn test_same_customer_identity_selects_only_approved_organisation_bindings() {
+    let app = portal_app().await;
+    let owner = app.owner().await;
+    let other_staff = other_portal_owner(&app);
 
     let customer = personal(&app);
     let (own_customer, _, own_token) = invitation(&owner).await;
@@ -429,4 +433,77 @@ async fn test_concurrent_invite_claims_create_one_customer_binding() {
     assert_eq!(count(&app, "portal_access"), 1);
     assert_eq!(count(&app, "customer_portal_users"), 1);
     assert_eq!(count(&app, "memberships"), 0);
+}
+
+#[actix_web::test]
+async fn populated_portal_catalogues_and_histories_respect_customer_and_business_selection() {
+    use crate::support::factories::{portal::portal_client, skus::priced_sku};
+
+    let app = portal_app().await;
+    let owner = app.owner().await;
+    let other_owner = other_portal_owner(&app);
+    let same_sku = priced_sku(&owner, "PORTAL-OWN-ITEM", "200.00").await;
+    let foreign_sku = priced_sku(&other_owner, "PORTAL-FOREIGN-ITEM", "300.00").await;
+    let (own_customer, _, own_token) = invitation(&owner).await;
+    let personal = personal(&app);
+    let own_access = accept(&personal, &own_token).await;
+    let own = choosing(personal.clone(), id(&own_access));
+
+    let unrelated_customer = trade_customer(&owner, "Other buyer in same business").await;
+    let unrelated = portal_client(
+        &app,
+        &owner,
+        &unrelated_customer,
+        "user_second_buyer",
+        "second@example.com",
+    )
+    .await;
+    let other_customer = trade_customer(&other_owner, "Other approved business buyer").await;
+    let (_, other_token) = invite(&other_owner, &other_customer).await;
+    let other_access = accept(&personal, &other_token).await;
+    let other = choosing(personal.clone(), id(&other_access));
+    let orders = "/api/v1/portal/orders";
+    let catalogue = "/api/v1/portal/catalogue";
+    let body = |sku: &Value| json!({"lines": [{"sku_id":sku["id"], "qty":1}]});
+    let own_draft = own.post(orders, body(&same_sku)).await.expect(201);
+    let unrelated_draft = unrelated.post(orders, body(&same_sku)).await.expect(201);
+    let other_draft = other.post(orders, body(&foreign_sku)).await.expect(201);
+    assert_eq!(own_draft["customer_id"], own_customer);
+    assert_eq!(unrelated_draft["customer_id"], unrelated_customer);
+    assert_eq!(other_draft["customer_id"], other_customer);
+
+    for (client, order, sku) in [
+        (&own, own_draft, same_sku.clone()),
+        (&unrelated, unrelated_draft, same_sku),
+        (&other, other_draft, foreign_sku.clone()),
+    ] {
+        let history = client.get(orders).await.expect(200);
+        assert_eq!(history.as_array().unwrap().len(), 1);
+        assert_eq!(history[0]["id"], order["id"]);
+        let items = client.get(catalogue).await.expect(200);
+        assert_eq!(items.as_array().unwrap().len(), 1);
+        assert_eq!(items[0]["id"], sku["id"]);
+    }
+    assert_eq!(own.post(orders, body(&foreign_sku)).await.status(), 404);
+    let wrong_host = own
+        .clone()
+        .with_header("Host", "other-portal-business.app.firstout.co.za");
+    assert_eq!(wrong_host.get(orders).await.status(), 403);
+    let revoke = format!(
+        "/api/v1/customers/{own_customer}/portal-access/{}",
+        id(&own_access)
+    );
+    assert_eq!(owner.delete(&revoke).await.status(), 204);
+    assert_eq!(own.get(orders).await.status(), 401);
+    assert_eq!(own.get(catalogue).await.status(), 401);
+    assert_eq!(
+        other
+            .get(orders)
+            .await
+            .expect(200)
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }

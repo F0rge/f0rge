@@ -164,7 +164,8 @@ async fn test_existing_optional_list_still_falls_back_with_preview_warning() {
 async fn test_layby_prices_from_the_customers_price_list() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let (sku_id, bedford_id) = stocked_at_bedfordview(&app, &owner, "LAYBY-LIST", 2).await;
+    let (sku_id, bedford_id) =
+        super::laybys::stocked_layby_sku(&app, &owner, "LAYBY-LIST", 2).await;
     let list_id = price_list(&owner, "Layby trade list", &[(&sku_id, "800.00")]).await;
     let customer_id = customer("Layby list account")
         .with("price_list_id", list_id)

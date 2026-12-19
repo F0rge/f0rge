@@ -14,7 +14,6 @@ use crate::support::{
         invoices::create_invoice,
         ledger::{id_of, post_empty},
         skus::opening_sku,
-        stock::stocked_at_bedford,
         values::{dec, decimal},
         vat201::set_vat_rate,
     },
@@ -137,7 +136,7 @@ async fn assert_invoiced_at_15_percent(client: &Client, document: &Value) {
 async fn test_layby_completion_invoices_at_the_rate_it_was_concluded_at() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let (sku_id, bedford) = stocked_at_bedford(&app, &owner, "VAT-SNAP-LB", 2).await;
+    let (sku_id, bedford) = super::laybys::stocked_layby_sku(&app, &owner, "VAT-SNAP-LB", 2).await;
     let customer = create_customer(&owner, "Layby Customer").await;
     let till = app.staff("till-s6-lb@example.com", "till").await;
     let layby = till
