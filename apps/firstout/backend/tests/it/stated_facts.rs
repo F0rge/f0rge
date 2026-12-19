@@ -212,7 +212,11 @@ async fn order(
     po_number: &str,
     lines: &[(bool, &str, i64)],
 ) -> Value {
-    let supplier = insert(app, "suppliers", json!({"name": "Factory"}));
+    let supplier = insert(
+        app,
+        "suppliers",
+        json!({"name": format!("Factory of {po_number}")}),
+    );
     let order = json!({
         "po_number": po_number,
         "supplier_id": supplier,

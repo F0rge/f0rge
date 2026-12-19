@@ -243,16 +243,20 @@ async fn statements(app: &TestApp, warehouse: &Client, limit: usize, body: &Valu
     let page = json!({"q": "SOH-COUNT-", "limit": limit});
     app.take_statements();
     let result = query(warehouse, "skus", merged(page, body)).await;
-    let log = app.take_statements();
-    println!("{log:#?}");
-    let count = log.len();
+    let mut statements = app.take_statements();
+    // The settings of the transaction are not queries; Python's test database has none.
+    statements.retain(|sql| {
+        !["SELECT set_config", "SET ", "RESET ", "BEGIN", "COMMIT"]
+            .iter()
+            .any(|setting| sql.starts_with(setting))
+    });
     let rows = result["items"].as_array().unwrap();
     assert_eq!(rows.len(), limit);
     // A staff member without stock.cost.view still sees no cost on any row.
     for row in rows {
         assert_eq!(row.get("average_unit_cost_zar"), Some(&Value::Null));
     }
-    count
+    statements.len()
 }
 
 #[actix_web::test]

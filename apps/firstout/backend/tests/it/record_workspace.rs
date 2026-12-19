@@ -441,6 +441,8 @@ async fn test_pending_invite_blocks_direct_and_stale_bulk_delete() {
         "role": role["slug"],
         "invited_by_user_id": owner_id(&app),
         "status": "pending",
+        // Production's trigger revokes a pending invitation without approved permissions.
+        "approved_keys": [],
     });
     let invite = insert(&app, "tenant_invitations", invite);
 
