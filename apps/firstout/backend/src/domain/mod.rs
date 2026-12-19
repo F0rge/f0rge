@@ -3,9 +3,14 @@
 // One line per module, sorted.
 pub mod accounts;
 pub mod archive_documents;
+pub mod bank_csv;
+pub mod books_events;
+pub mod books_periods;
 pub mod canonical_json;
+pub mod category_accounts;
 pub mod clerk_profile;
 pub mod csv;
+pub mod csv_reader;
 pub mod customer_match;
 pub mod customers;
 pub mod draft_documents;
@@ -13,6 +18,8 @@ pub mod email;
 pub mod error;
 pub mod identity;
 pub mod items_label;
+pub mod journal_csv;
+pub mod journals;
 pub mod landed_cost;
 pub mod location_stock;
 pub mod locations;

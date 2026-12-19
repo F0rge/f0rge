@@ -60,6 +60,7 @@ mod ledger_accounts;
 mod ledger_archiving;
 mod ledger_bills;
 mod ledger_credit_notes;
+mod ledger_golden;
 mod ledger_invoices;
 mod ledger_payments;
 mod light_lists;

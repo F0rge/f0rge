@@ -2,8 +2,16 @@
 
 use actix_web::http::Method;
 use chrono::{NaiveDateTime, Utc};
-use firstout_backend::domain::time::shop_date;
+use firstout_backend::{
+    application::{books_periods, ledger},
+    domain::{
+        error::Kind,
+        journals::{JournalDocumentType, Posting, PostingLine},
+        time::shop_date,
+    },
+};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::support::{
     Client, OWNER_EMAIL, Response, TestApp,
@@ -518,4 +526,45 @@ async fn test_locked_books_period_blocks_layby_deposit() {
     let laybys = owner.get("/api/v1/laybys").await.expect(200);
     assert_eq!(laybys["total"], 0);
     assert_eq!(on_hand(&owner, &sku_id, &bedford).await, 2.0);
+}
+
+/// Calls the posting seam itself: no route posts on a date of its own choosing for a document.
+#[actix_web::test]
+async fn test_post_refuses_a_locked_date_and_writes_nothing() {
+    let app = TestApp::new().await;
+    let owner_id = app.person(OWNER_EMAIL);
+    let (start, end) = ("2026-03-01".parse().unwrap(), "2026-03-31".parse().unwrap());
+    app.tx(|tx| {
+        let period = books_periods::create(tx, start, end)?;
+        books_periods::lock(tx, period.id, owner_id)
+    });
+
+    let document_id = Uuid::new_v4();
+    let amount = "10.00".parse().unwrap();
+    let lines = [
+        PostingLine::debit("1100", amount),
+        PostingLine::credit("2300", amount),
+    ];
+    let payment = JournalDocumentType::Payment;
+    let posting = Posting::new(payment, document_id, "Locked day", &lines);
+    let dates = || -> Vec<Value> {
+        let query =
+            "SELECT entry_date::text AS day FROM journal_entries WHERE document_id = $1::uuid";
+        let rows = app.rows(query, &[&document_id.to_string()]);
+        rows.iter().map(|row| row["day"].clone()).collect()
+    };
+
+    let refused = app
+        .state()
+        .tx(Some(app.team_id()), |tx| {
+            ledger::post(tx, &posting.clone().on(end))
+        })
+        .unwrap_err();
+    assert!(refused.is(Kind::Conflict));
+    assert_eq!(refused.to_string(), LOCKED);
+    assert!(dates().is_empty());
+
+    let next_day = "2026-04-01".parse().unwrap();
+    app.tx(|tx| ledger::post(tx, &posting.clone().on(next_day)));
+    assert_eq!(dates(), ["2026-04-01"]);
 }

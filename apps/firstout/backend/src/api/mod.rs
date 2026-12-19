@@ -20,9 +20,15 @@ pub mod stored_files;
 use input::REQUEST_MODEL;
 
 // Routes. One line per module, sorted.
+pub mod accounts;
 pub mod auth;
+pub mod books_events;
+pub mod books_periods;
+pub mod category_accounts;
 pub mod customers;
 pub mod health;
+pub mod journal_import;
+pub mod journals;
 pub mod locations;
 pub mod price_lists;
 pub mod roles;
@@ -34,9 +40,15 @@ pub mod users;
 /// in the same place, as in FastAPI.
 pub fn configure(cfg: &mut ServiceConfig<'_>) {
     // One line per module, sorted.
-    cfg.configure(auth::configure)
+    cfg.configure(accounts::configure)
+        .configure(auth::configure)
+        .configure(books_events::configure)
+        .configure(books_periods::configure)
+        .configure(category_accounts::configure)
         .configure(customers::configure)
         .configure(health::configure)
+        .configure(journal_import::configure)
+        .configure(journals::configure)
         .configure(locations::configure)
         .configure(price_lists::configure)
         .configure(roles::configure)
