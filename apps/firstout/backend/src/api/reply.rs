@@ -21,6 +21,12 @@ pub fn no_content() -> Reply {
     Ok(HttpResponse::NoContent().finish())
 }
 
+pub fn pdf(file: Vec<u8>) -> Reply {
+    Ok(HttpResponse::Ok()
+        .content_type("application/pdf")
+        .body(file))
+}
+
 /// The keys a refused caller lacked. An extension, so tests can read it and it never
 /// leaves the process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

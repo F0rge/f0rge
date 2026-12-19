@@ -26,6 +26,7 @@ pub mod books_events;
 pub mod books_periods;
 pub mod catalogue_lists;
 pub mod category_accounts;
+pub mod clerk_webhooks;
 pub mod cost_audit;
 pub mod customers;
 pub mod health;
@@ -36,8 +37,10 @@ pub mod locations;
 pub mod price_lists;
 pub mod roles;
 pub mod sales_staff;
+pub mod settings;
 pub mod stocktakes;
 pub mod suppliers;
+pub mod tenant_signup;
 pub mod users;
 
 /// Every route. A path with a fixed segment must be registered before one with a parameter
@@ -50,6 +53,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(books_periods::configure)
         .configure(catalogue_lists::configure)
         .configure(category_accounts::configure)
+        .configure(clerk_webhooks::configure)
         .configure(cost_audit::configure)
         .configure(customers::configure)
         .configure(health::configure)
@@ -60,8 +64,10 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(price_lists::configure)
         .configure(roles::configure)
         .configure(sales_staff::configure)
+        .configure(settings::configure)
         .configure(stocktakes::configure)
         .configure(suppliers::configure)
+        .configure(tenant_signup::configure)
         .configure(users::configure);
 }
 

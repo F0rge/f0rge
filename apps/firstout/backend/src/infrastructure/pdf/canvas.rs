@@ -4,9 +4,9 @@ use std::{collections::BTreeMap, sync::LazyLock};
 
 pub use printpdf::BuiltinFont as Font;
 use printpdf::{
-    Color, ImageOptimizationOptions, Line, LinePoint, Op, PaintMode, PdfDocument, PdfFontHandle,
-    PdfPage, PdfSaveOptions, Point, Pt, RawImage, Rect, Rgb, TextItem, WindingOrder,
-    XObjectTransform,
+    Color, ImageOptimizationOptions, Line, LineCapStyle, LineJoinStyle, LinePoint, Op, PaintMode,
+    PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions, Point, Pt, RawImage, Rect, Rgb, TextItem,
+    WindingOrder, XObjectTransform,
 };
 
 /// One millimetre in points.
@@ -36,6 +36,7 @@ impl From<Colour> for Color {
 }
 
 /// A decoded picture, for `Canvas::draw_image`.
+#[derive(Clone)]
 pub struct Image(RawImage);
 
 impl Image {
@@ -103,6 +104,23 @@ impl Canvas {
 
     pub fn set_line_width(&mut self, width: f32) {
         self.ops.push(Op::SetOutlineThickness { pt: Pt(width) });
+    }
+
+    /// Makes every blank this much wider, or narrower.
+    pub fn set_word_spacing(&mut self, extra: f32) {
+        self.ops.push(Op::SetWordSpacing { pt: Pt(extra) });
+    }
+
+    /// Lines end in a half circle and meet in one, as those of a ReportLab table do.
+    pub fn set_round_line_ends(&mut self) {
+        self.ops.extend([
+            Op::SetLineCapStyle {
+                cap: LineCapStyle::Round,
+            },
+            Op::SetLineJoinStyle {
+                join: LineJoinStyle::Round,
+            },
+        ]);
     }
 
     /// One line of text with its baseline starting at `x`, `y`. Characters outside Windows-1252

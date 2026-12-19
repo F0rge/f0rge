@@ -152,6 +152,31 @@ pub fn team_by_id(conn: &mut PgConnection, id: Uuid) -> QueryResult<Option<Team>
     Ok(found.map(Team::from))
 }
 
+pub fn team_by_clerk_org(conn: &mut PgConnection, clerk_org_id: &str) -> QueryResult<Option<Team>> {
+    let found = teams::table
+        .filter(teams::clerk_org_id.eq(clerk_org_id))
+        .select(TeamRow::as_select())
+        .first(conn)
+        .optional()?;
+    Ok(found.map(Team::from))
+}
+
+/// The businesses a person may enter now.
+pub fn active_memberships(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+) -> QueryResult<Vec<(Membership, Team)>> {
+    let rows: Vec<(MembershipRow, TeamRow)> = memberships::table
+        .inner_join(teams::table)
+        .filter(memberships::user_id.eq(user_id))
+        .filter(memberships::is_disabled.eq(false))
+        .filter(teams::status.eq("active"))
+        .select((MembershipRow::as_select(), TeamRow::as_select()))
+        .load(conn)?;
+    let entry = |(member, team): (MembershipRow, TeamRow)| (member.into(), team.into());
+    Ok(rows.into_iter().map(entry).collect())
+}
+
 pub fn active_teams(conn: &mut PgConnection) -> QueryResult<Vec<Team>> {
     let rows = teams::table
         .filter(teams::status.eq("active"))

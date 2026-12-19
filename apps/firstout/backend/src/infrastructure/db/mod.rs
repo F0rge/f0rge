@@ -33,5 +33,6 @@ pub mod stock_reservations;
 pub mod stocktakes;
 pub mod suppliers;
 pub mod team_settings;
+pub mod tenant_signup;
 
 pub use tx::{Db, IntegrityViolation, Isolation, OnIntegrity, StatementLog, Tx};
