@@ -19,6 +19,7 @@ mod migration_002;
 mod password_reset;
 mod permissions;
 mod role_user_seed;
+mod session;
 mod staff_tabs;
 mod tenant_auth_integration;
 mod tenant_database;
