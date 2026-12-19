@@ -115,6 +115,52 @@ async fn a_failed_invoice_response_keeps_the_invoice_payment_and_postings() {
 }
 
 #[actix_web::test]
+async fn allocation_read_failure_does_not_undo_a_payment() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let customer = create_customer(&owner, "Payment boundary fixture").await;
+    let body = invoice_body(&customer, "2026-10-15", "100.00", "Assembly");
+    let invoice = owner.post("/api/v1/invoices", body).await.expect(201);
+    let payment = json!({
+        "direction": "in", "invoice_id": invoice["id"], "paid_on": "2026-10-15",
+        "amount": "115.00", "currency": "ZAR", "tender": "eft"
+    });
+
+    // A single-invoice payment needs no allocation rows. Only its response reads them.
+    app.sql("REVOKE SELECT ON payment_allocations FROM fo_test_app", &[]);
+    let response = owner.post("/api/v1/payments", payment).await;
+    app.sql("GRANT SELECT ON payment_allocations TO fo_test_app", &[]);
+    assert_eq!(response.status(), 500);
+
+    let payments = owner.get("/api/v1/payments").await.expect(200);
+    assert_eq!(payments["total"], 1);
+    let stored = &payments["items"][0];
+    assert_eq!(stored["invoice_id"], invoice["id"]);
+    assert_eq!(stored["amount"], "115.00");
+    assert_eq!(stored["allocations"], json!([]));
+    let invoices = owner.get("/api/v1/invoices").await.expect(200);
+    assert_eq!(invoices["items"][0]["balance"], "0.00");
+    assert_eq!(invoices["items"][0]["payment_status"], "paid");
+    let id = stored["id"].as_str().unwrap();
+    assert_eq!(
+        app.value(
+            "SELECT to_jsonb(count(*)) AS value FROM books_events
+             WHERE document_type = 'payment' AND document_id = $1::uuid AND action = 'created'",
+            &[id],
+        ),
+        1
+    );
+    assert_eq!(
+        app.value(
+            "SELECT to_jsonb(count(*)) AS value FROM journal_entries
+             WHERE document_type = 'payment' AND document_id = $1::uuid",
+            &[id],
+        ),
+        1
+    );
+}
+
+#[actix_web::test]
 async fn the_invoice_and_initial_payment_roll_back_on_a_deferred_write_failure() {
     let app = TestApp::new().await;
     let owner = app.owner().await;

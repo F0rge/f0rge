@@ -325,17 +325,21 @@ pub fn insert(conn: &mut PgConnection, payment: &Payment) -> QueryResult<Payment
         ))
         .returning(PaymentRow::as_returning())
         .get_result(conn)?;
+    // Keep the stored scales and the same order as load(), without a response
+    // query inside the posting transaction. A single-document receipt has no rows.
+    let mut allocations = Vec::with_capacity(payment.allocations.len());
     for allocation in &payment.allocations {
-        insert_allocation(conn, payment.id, allocation)?;
+        allocations.push(insert_allocation(conn, payment.id, allocation)?);
     }
-    Ok(load(conn, vec![stored])?.remove(0))
+    allocations.sort_unstable_by_key(|row| row.id);
+    Ok(stored.with(allocations))
 }
 
 pub fn insert_allocation(
     conn: &mut PgConnection,
     payment_id: Uuid,
     allocation: &PaymentAllocation,
-) -> QueryResult<()> {
+) -> QueryResult<PaymentAllocation> {
     diesel::insert_into(payment_allocations::table)
         .values((
             payment_allocations::id.eq(allocation.id),
@@ -347,8 +351,9 @@ pub fn insert_allocation(
             payment_allocations::cleared_zar.eq(allocation.cleared_zar),
             payment_allocations::applied_on.eq(allocation.applied_on),
         ))
-        .execute(conn)
-        .map(|_| ())
+        .returning(AllocationRow::as_returning())
+        .get_result(conn)
+        .map(Into::into)
 }
 
 pub fn set_allocation_reversed(
