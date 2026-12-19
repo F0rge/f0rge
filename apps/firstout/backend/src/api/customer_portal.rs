@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use actix_web::{HttpRequest, HttpResponse, get, http::header::SET_COOKIE, post};
 use chrono::Utc;
 use utoipa_actix_web::service_config::ServiceConfig;
@@ -62,7 +60,7 @@ fn require_bearer(request: &HttpRequest) -> Result<()> {
         .ok_or_else(|| Error::unauthorized("A Clerk customer sign-in is required"))
 }
 
-#[utoipa::path(tag = "customer-portal", responses((status = 200, body = Vec<HashMap<String, serde_json::Value>>)))]
+#[utoipa::path(tag = "customer-portal", responses((status = 200, body = Vec<std::collections::HashMap<String, serde_json::Value>>)))]
 #[get("/api/v1/portal/organisations")]
 async fn portal_organisations(request: HttpRequest, account: Account) -> Reply {
     require_bearer(&request)?;
@@ -77,7 +75,7 @@ async fn portal_organisations(request: HttpRequest, account: Account) -> Reply {
         .await?)
 }
 
-#[utoipa::path(tag = "customer-portal", responses((status = 201, body = HashMap<String, serde_json::Value>)))]
+#[utoipa::path(tag = "customer-portal", responses((status = 201, body = std::collections::HashMap<String, serde_json::Value>)))]
 #[post("/api/v1/portal/invitations/accept")]
 async fn accept_portal_invitation(
     request: HttpRequest,
