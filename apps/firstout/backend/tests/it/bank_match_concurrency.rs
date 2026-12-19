@@ -85,6 +85,7 @@ async fn match_then_unmatch(split: bool) {
     use crate::support::factories::{
         bank::upload_to,
         ledger::{account_balances, account_ids, post_empty},
+        values::dec,
     };
 
     let app = TestApp::new().await;
@@ -224,5 +225,9 @@ async fn match_then_unmatch(split: bool) {
     for receipt in payments {
         assert!(note.contains(receipt["payment_number"].as_str().unwrap()));
     }
-    assert_eq!(account_balances(&owner).await, before);
+    let after = account_balances(&owner).await;
+    assert_eq!(after.len(), before.len());
+    for (code, balance) in before {
+        assert_eq!(dec(&after[&code]), dec(&balance), "account {code}");
+    }
 }
