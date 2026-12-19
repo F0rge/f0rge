@@ -7,6 +7,7 @@ use super::{
     error::{Error, Result},
     time::{Timestamp, UtcTimestamp},
 };
+use crate::text_enum;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sku {
@@ -87,12 +88,26 @@ impl Sku {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Lifecycle {
-    #[default]
-    Active,
-    Archived,
-    All,
+text_enum! {
+    /// Which records a list shows.
+    #[derive(Default)]
+    pub enum Lifecycle {
+        #[default]
+        Active = "active",
+        Archived = "archived",
+        All = "all",
+    }
+}
+
+impl Lifecycle {
+    /// Whether a list with this filter shows the record.
+    pub fn shows(self, is_archived: bool) -> bool {
+        match self {
+            Self::Active => !is_archived,
+            Self::Archived => is_archived,
+            Self::All => true,
+        }
+    }
 }
 
 /// Which SKUs a list shows. The default is every active one.
