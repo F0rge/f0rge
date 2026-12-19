@@ -57,7 +57,8 @@ pub fn by_team(conn: &mut PgConnection, team_id: Uuid) -> QueryResult<Option<Tea
     Ok(found.map(TeamSettings::from))
 }
 
-/// The other columns have their defaults in the database.
+/// The other columns have their defaults in the database. The rate comes back as Python has it
+/// at this point, `0.15`, not with the column's four decimals.
 pub fn insert_default(
     conn: &mut PgConnection,
     team_id: Uuid,
@@ -75,5 +76,64 @@ pub fn insert_default(
         ))
         .returning(SettingsRow::as_returning())
         .get_result(conn)
-        .map(TeamSettings::from)
+        .map(|row| TeamSettings {
+            vat_rate: DEFAULT_VAT_RATE,
+            ..row.into()
+        })
+}
+
+/// The columns whose values differ between two `TeamSettings`.
+macro_rules! changed {
+    ($before:ident, $after:ident: $($column:ident),+ $(,)?) => {
+        ($(($before.$column != $after.$column)
+            .then(|| team_settings::$column.eq(&$after.$column)),)+)
+    };
+}
+
+/// Writes the fields that differ from `before`, and no other. Nothing when none does.
+pub fn save(
+    conn: &mut PgConnection,
+    before: &TeamSettings,
+    after: &TeamSettings,
+    now: Timestamp,
+) -> QueryResult<()> {
+    if before == after {
+        return Ok(());
+    }
+    let changed = changed!(before, after:
+        label_width_mm,
+        label_height_mm,
+        label_show_name,
+        label_show_reference,
+        label_show_barcode,
+        label_show_logo,
+        financial_year_start_month,
+        vat_rate,
+        home_currency,
+        always_prefer_warehouse,
+        pick_priority,
+        legal_name,
+        trading_name,
+        address,
+        vat_number,
+        cipc_number,
+        bank_name,
+        bank_account,
+        bank_branch_code,
+        payment_terms_days,
+        default_receive_location_id,
+        default_till_location_id,
+        logo_storage_key,
+        document_template,
+        max_till_discount_percent,
+        po_approval_threshold_zar,
+        till_hold_hours,
+    );
+    diesel::update(team_settings::table.find(after.id))
+        .set((
+            changed,
+            team_settings::updated_at.eq(UtcTimestamp(now.and_utc())),
+        ))
+        .execute(conn)?;
+    Ok(())
 }

@@ -75,3 +75,28 @@ pub fn list(conn: &mut PgConnection, team_id: Uuid) -> QueryResult<Vec<DocumentS
         .load(conn)?;
     Ok(rows.into_iter().map(DocumentSequence::from).collect())
 }
+
+/// Writes the prefix and padding that differ from `before`. The counter itself never: another
+/// document may have moved it on.
+pub fn save_format(
+    conn: &mut PgConnection,
+    team_id: Uuid,
+    before: &DocumentSequence,
+    after: &DocumentSequence,
+    now: Timestamp,
+) -> QueryResult<()> {
+    if before == after {
+        return Ok(());
+    }
+    diesel::update(document_sequences::table)
+        .filter(document_sequences::team_id.eq(team_id))
+        .filter(document_sequences::doc_type.eq(after.doc_type))
+        .set((
+            (before.prefix != after.prefix).then(|| document_sequences::prefix.eq(&after.prefix)),
+            (before.padding != after.padding)
+                .then(|| document_sequences::padding.eq(after.padding)),
+            document_sequences::updated_at.eq(now),
+        ))
+        .execute(conn)?;
+    Ok(())
+}

@@ -2,8 +2,12 @@
 //! from the bottom left corner, so the numbers of the Python drawing code carry over.
 
 pub mod canvas;
+pub mod document;
+pub mod flow;
 pub mod packing_sheet;
 pub mod placeholder;
+#[cfg(test)]
+mod recording;
 
 pub use canvas::{A4, Canvas, Colour, Font, Image, MM, split_lines, string_width};
 
