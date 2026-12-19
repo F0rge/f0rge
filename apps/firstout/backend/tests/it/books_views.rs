@@ -205,3 +205,43 @@ async fn test_lock_through_is_atomic_and_team_year_is_editable() {
     let till = app.staff("till-only@example.com", "till").await;
     assert_eq!(till.post(LOCK, dates("2026-10-31")).await.status(), 403);
 }
+
+#[actix_web::test]
+async fn test_pre_lock_ignores_excluded_bank_lines_until_restored() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    // The statement is a fixture so this report check also runs before the bank lane lands.
+    let ids = account_ids(&owner).await;
+    let statement = uuid::Uuid::new_v4().to_string();
+    app.sql(
+        "INSERT INTO bank_imports (id, filename, line_count, account_id, created_at, updated_at)
+         VALUES ($1::uuid, 'pre-lock-fixture.csv', 3, $2::uuid, now(), now())",
+        &[&statement, &ids["1100"]],
+    );
+    app.sql(
+        "INSERT INTO bank_import_lines (id, import_id, transaction_date, description, amount_zar, excluded_at, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1::uuid, '2026-09-04', 'Excluded synthetic line', 50, now(), now(), now()),
+                (gen_random_uuid(), $1::uuid, '2026-09-09', 'Synthetic gap', 20, NULL, now(), now()),
+                (gen_random_uuid(), $1::uuid, '2026-10-01', 'After period end', 20, NULL, now(), now())",
+        &[&statement],
+    );
+    let report = async || {
+        let path = format!("{REPORTS}pre-lock{RANGE}");
+        let report = owner.get(&path).await.expect(200);
+        let bank = row(&report["banks"], "code", "1100");
+        json!([
+            bank["last_imported"],
+            bank["first_unmatched"],
+            bank["matched_through"]
+        ])
+    };
+    assert_eq!(
+        report().await,
+        json!(["2026-09-09", "2026-09-09", "2026-09-04"])
+    );
+    app.sql(
+        "UPDATE bank_import_lines SET excluded_at = NULL WHERE import_id = $1::uuid",
+        &[&statement],
+    );
+    assert_eq!(report().await, json!(["2026-09-09", "2026-09-04", null]));
+}

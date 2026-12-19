@@ -126,3 +126,115 @@ async fn test_invalid_range_returns_400() {
     assert_eq!(owner.post(PERIODS, duplicate).await.status(), 409);
     assert_eq!(created["period_from"], "2026-09-01");
 }
+
+/// Live HTTP, synthetic documents, and one durable snapshot from overlapping lock requests.
+#[actix_web::test]
+async fn test_vat_period_over_loopback_serializes_lock_and_refuses_unsigned_post() {
+    use actix_web::HttpServer;
+    use firstout_backend::app::create;
+    use std::{net::TcpListener, time::Duration};
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let customer = create_customer(&owner, "Loopback VAT customer").await;
+    create_invoice(
+        &owner,
+        &customer,
+        "2026-03-10",
+        "100.00",
+        "Loopback VAT sale",
+    )
+    .await;
+    let period = create_vat_period(&owner, "2026-03-01", "2026-04-30").await;
+
+    let token = app.token_for("owner@example.com").sign();
+    let state = app.state().clone();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = HttpServer::new(move || create(state.clone()))
+        .workers(1)
+        .disable_signals()
+        .listen(listener)
+        .unwrap()
+        .run();
+    let handle = server.handle();
+    let serving = actix_web::rt::spawn(server);
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        reqwest::header::HOST,
+        reqwest::header::HeaderValue::from_static("test"),
+    );
+    let http = reqwest::Client::builder()
+        .default_headers(headers)
+        .no_proxy()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    assert_eq!(
+        http.get(format!("{base}/api/v1/health"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+
+    let path = format!("{base}{}", path_of(&period));
+    let lock = format!("{path}/lock");
+    let unsigned = http
+        .post(&lock)
+        .json(&json!({"lock_books": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unsigned.status(), 401);
+
+    let signed = || {
+        http.post(&lock)
+            .bearer_auth(&token)
+            .json(&json!({"lock_books": true}))
+            .send()
+    };
+    let (a, b) = futures_util::future::join(signed(), signed()).await;
+    let mut responses = [a.unwrap(), b.unwrap()];
+    responses.sort_by_key(reqwest::Response::status);
+    let [accepted, denied] = responses;
+    let status = accepted.status();
+    let body = accepted.text().await.unwrap();
+    assert_eq!(status, 200, "{body}");
+    let locked: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(locked["status"], "locked");
+    assert_eq!(locked["draft"]["output_tax"], "15.00");
+    assert_eq!(denied.status(), 409);
+    assert_eq!(
+        denied.json::<Value>().await.unwrap(),
+        json!({"detail":"VAT201 period is already locked"})
+    );
+
+    let vat_sources = format!("{base}/api/v1/reports/vat-sources/{}", id_of(&period));
+    let history = http
+        .get(vat_sources)
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(history.status(), 200);
+    let history = history.json::<Value>().await.unwrap();
+    assert_eq!(list(&history["events"]).len(), 1);
+    assert_eq!(history["events"][0]["action"], "lock");
+    assert_eq!(list(&history["documents"]).len(), 1);
+
+    let pdf = http
+        .get(format!("{path}/pdf"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(pdf.status(), 200);
+    let pdf = pdf.bytes().await.unwrap();
+    pdf::assert_openable(&pdf);
+    assert!(pdf::text(&pdf).contains("VAT201 worksheet"));
+
+    handle.stop(true).await;
+    serving.await.unwrap().unwrap();
+}
