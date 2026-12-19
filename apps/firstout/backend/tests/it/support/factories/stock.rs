@@ -3,7 +3,8 @@
 
 use uuid::Uuid;
 
-use crate::support::TestApp;
+use super::{purchasing::receive, skus::set_retail_price, transfers::complete_transfer};
+use crate::support::{Client, TestApp, row};
 
 /// Puts `quantity` of a SKU on the default bin of a location, at this unit cost.
 /// `location_stock` holds the total and the cost, `bin_stock` the same quantity per bin.
@@ -35,4 +36,31 @@ pub fn put_on_hand(
          VALUES ($1::uuid, $2::uuid, $3::uuid, $4::numeric, now(), now())",
         &[&bin_stock_id, sku_id, id("bin"), quantity],
     );
+}
+
+/// On-hand quantity of a SKU at a location as `GET /inventory` shows it. Python's
+/// `_inventory_on_hand` and `_location_on_hand`.
+pub async fn on_hand(client: &Client, sku_id: &str, location_id: &str) -> f64 {
+    let inventory = client.get("/api/v1/inventory").await.expect(200);
+    let item = row(&inventory, "sku_id", sku_id);
+    row(&item["locations"], "location_id", location_id)["on_hand"]
+        .as_f64()
+        .unwrap()
+}
+
+/// Receives a priced SKU at Kramerville and moves it all to Bedfordview. Returns the SKU
+/// and the Bedfordview location ID. Python's `_stocked_sku_at_bedford`.
+pub async fn stocked_at_bedford(
+    app: &TestApp,
+    owner: &Client,
+    our_ref: &str,
+    quantity: i64,
+) -> (String, String) {
+    let sku = receive(app, owner, our_ref, quantity, "Kramerville").await;
+    let sku_id = sku["id"].as_str().unwrap().to_owned();
+    set_retail_price(owner, &sku_id, "1000.00").await;
+    let kramerville = app.location_id(owner, "Kramerville").await;
+    let bedford = app.location_id(owner, "Bedfordview").await;
+    complete_transfer(owner, &kramerville, &bedford, &sku_id, quantity).await;
+    (sku_id, bedford)
 }
