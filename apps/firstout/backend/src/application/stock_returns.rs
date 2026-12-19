@@ -14,5 +14,10 @@ pub fn completed_for_credit(
     credit_note_id: Uuid,
 ) -> Result<Option<Uuid>> {
     let team = tx.team_id()?;
-    Ok(db::completed_for_credit(tx, team, invoice_id, credit_note_id)?)
+    Ok(db::completed_for_credit(
+        tx,
+        team,
+        invoice_id,
+        credit_note_id,
+    )?)
 }

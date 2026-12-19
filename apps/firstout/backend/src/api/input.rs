@@ -35,7 +35,7 @@ impl Fault {
         }
     }
 
-    fn with(mut self, context: Value) -> Self {
+    pub(super) fn with(mut self, context: Value) -> Self {
         self.context = Some(context);
         self
     }
