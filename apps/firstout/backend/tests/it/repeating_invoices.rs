@@ -5,6 +5,7 @@ use std::time::Duration;
 use actix_web::rt::{spawn, time::sleep};
 use diesel::{Connection, PgConnection, QueryableByName, RunQueryDsl, sql_query, sql_types};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::support::{
     Client, TestApp,
@@ -303,7 +304,13 @@ async fn test_invalid_repeating_run_json_cannot_issue_or_advance() {
     // Both would issue if parsed as JSON. Only a genuinely empty body may
     // take the omitted-body path without a JSON media type.
     for body in [r#"{"expected_next_date":"2026-01-15"}"#, "null"] {
-        for media in [None, Some(""), Some("text/plain")] {
+        for media in [
+            None,
+            Some(""),
+            Some("text/plain"),
+            // Python reads a type with two slashes as text/plain.
+            Some("application/vnd.firstout/run+json"),
+        ] {
             let request = owner.request(Method::POST, &run).bytes("", body);
             let request = match media {
                 Some(value) => request.header("content-type", value),
@@ -356,6 +363,112 @@ async fn test_invalid_repeating_run_json_cannot_issue_or_advance() {
             before[0].as_i64().unwrap() + 2,
             before[1].as_i64().unwrap() + 2
         ]),
+    );
+}
+
+#[actix_web::test]
+async fn refused_repeating_runs_leave_the_schedule_untouched() {
+    use actix_web::http::Method;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let customer_id = create_customer(&owner, "Refused run customer").await;
+    let schedule = telephone_schedule(&owner, &customer_id).await;
+    let run = format!("{}/run", path_of(&schedule));
+    let before = issuance_counts(&app);
+
+    for (media, body, kind, loc) in [
+        ("application/json", "  ", "json_invalid", json!(["body", 2])),
+        (
+            "application/json",
+            "[]",
+            "model_attributes_type",
+            json!(["body"]),
+        ),
+        (
+            "application/json",
+            "false",
+            "model_attributes_type",
+            json!(["body"]),
+        ),
+        (
+            "application/json",
+            "\"\"",
+            "model_attributes_type",
+            json!(["body"]),
+        ),
+        (
+            "application/json",
+            r#"{"expected_next_date":null}"#,
+            "date_type",
+            json!(["body", "expected_next_date"]),
+        ),
+        (
+            "application/json",
+            r#"{"expected_next_date":"2026-02-30"}"#,
+            "date_from_datetime_parsing",
+            json!(["body", "expected_next_date"]),
+        ),
+        // Read as JSON: the missing field is what is wrong with it.
+        (
+            "application/problem+json; charset=utf-8",
+            "{}",
+            "missing",
+            json!(["body", "expected_next_date"]),
+        ),
+    ] {
+        let response = owner
+            .request(Method::POST, &run)
+            .bytes(media, body)
+            .send()
+            .await;
+        assert_schedule_not_issued(&app, &owner, &schedule, &before).await;
+        let detail = &response.expect(422)["detail"];
+        assert_eq!(detail[0]["type"], kind, "{body}: {detail}");
+        assert_eq!(detail[0]["loc"], loc, "{body}: {detail}");
+    }
+
+    let current = json!({"expected_next_date": "2026-01-15"});
+    app.anonymous()
+        .post(&run, current.clone())
+        .await
+        .expect(401);
+    let till = app.staff("till-repeating@example.com", "till").await;
+    till.post(&run, current.clone()).await.expect(403);
+    assert_schedule_not_issued(&app, &owner, &schedule, &before).await;
+
+    // Another business's schedule, customer and line.
+    let team = app.add_team("other-schedules").to_string();
+    let [other, customer, line] = [(); 3].map(|()| Uuid::new_v4().to_string());
+    app.sql(
+        "INSERT INTO customers (id, team_id, name, created_at, updated_at)
+         VALUES ($1::uuid, $2::uuid, 'Other customer', now(), now())",
+        &[&customer, &team],
+    );
+    app.sql(
+        "INSERT INTO repeating_invoices (id, team_id, customer_id, day_of_month, next_date, has_issued, created_at, updated_at)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 15, '2026-01-15', false, now(), now())",
+        &[&other, &team, &customer],
+    );
+    app.sql(
+        "INSERT INTO repeating_invoice_lines (id, team_id, schedule_id, description, qty, unit_ex_vat)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 'Rent', 1, 100.00)",
+        &[&line, &team, &other],
+    );
+    let hidden = owner
+        .post(&format!("{SCHEDULES}/{other}/run"), current)
+        .await;
+    assert_eq!(hidden.status(), 404);
+    // Not the answer of a route that does not exist.
+    assert_ne!(hidden.detail(), "Not Found");
+    assert_eq!(issuance_counts(&app), before);
+    assert_eq!(
+        app.value(
+            "SELECT jsonb_build_array(next_date, has_issued) AS value
+             FROM repeating_invoices WHERE id = $1::uuid",
+            &[&other],
+        ),
+        json!(["2026-01-15", false])
     );
 }
 

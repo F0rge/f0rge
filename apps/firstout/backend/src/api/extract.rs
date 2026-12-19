@@ -132,7 +132,10 @@ fn collect_json<T: 'static>(
 /// `application/json` and `application/*+json`.
 fn is_json(content_type: &str) -> bool {
     let kind = content_type.trim().to_ascii_lowercase();
-    kind == "application/json" || (kind.starts_with("application/") && kind.ends_with("+json"))
+    // Python's header parser takes a type with a second slash for plain text.
+    kind.strip_prefix("application/").is_some_and(|subtype| {
+        subtype == "json" || (subtype.ends_with("+json") && !subtype.contains('/'))
+    })
 }
 
 fn parse_body(body: &[u8], is_json: bool) -> Result<Value> {
