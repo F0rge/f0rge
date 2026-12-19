@@ -1,3 +1,4 @@
+pub use super::ledger::id_of as id;
 use crate::support::Client;
 use crate::support::TestApp;
 use serde_json::Value;
@@ -135,4 +136,19 @@ pub fn set_sell_rule(app: &TestApp, sku_id: &str, multiple: i64, minimum: i64) {
         &[sku_id, &multiple.to_string(), &minimum.to_string()],
     );
     assert_eq!(changed, 1, "no SKU {sku_id}");
+}
+
+/// `/api/v1/skus/{id}` of a SKU.
+#[track_caller]
+pub fn sku_path(sku: &Value) -> String {
+    format!("/api/v1/skus/{}", id(sku))
+}
+
+/// Archives a SKU by its row, for tests of what an archived SKU still may do.
+pub fn archive_row(app: &TestApp, sku: &Value) {
+    let changed = app.sql(
+        "UPDATE skus SET is_archived = true, archived_at = now() AT TIME ZONE 'UTC' WHERE id = $1::uuid",
+        &[id(sku)],
+    );
+    assert_eq!(changed, 1);
 }
