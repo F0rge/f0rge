@@ -41,7 +41,7 @@ async fn portal_login(body: Json<PortalLoginRequest>) -> Reply {
     ))
 }
 
-#[utoipa::path(tag = "customer-portal", responses((status = 204)), extensions(("x-firstout-no-validation" = serde_json::json!(true))))]
+#[utoipa::path(tag = "customer-portal", responses((status = 204)), extensions(("x-firstout-no-validation" = json!(true))))]
 #[post("/api/v1/portal/logout")]
 async fn portal_logout(public: Public) -> Reply {
     let secure = public

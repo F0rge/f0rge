@@ -305,6 +305,17 @@ async fn accept_quote(staff: Staff, id: Path<Uuid>, body: Json<QuoteAccept>) -> 
 }
 
 /// PDF bytes on the wire, represented as a binary string in OpenAPI.
-#[derive(utoipa::ToSchema)]
-#[schema(value_type = String, format = Binary)]
 pub(super) struct BinaryPdf;
+
+impl utoipa::PartialSchema for BinaryPdf {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        use utoipa::openapi::schema::{KnownFormat, Object, SchemaFormat, Type};
+
+        Object::builder()
+            .schema_type(Type::String)
+            .format(Some(SchemaFormat::KnownFormat(KnownFormat::Binary)))
+            .into()
+    }
+}
+
+impl utoipa::ToSchema for BinaryPdf {}
