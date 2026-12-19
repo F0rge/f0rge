@@ -11,6 +11,7 @@ pub mod catalogue_lists;
 pub mod category_accounts;
 pub mod clerk_webhooks;
 pub mod cost_audit;
+pub mod curated_catalogue;
 pub mod customer_credit;
 pub mod customers;
 pub mod draft_reprice;

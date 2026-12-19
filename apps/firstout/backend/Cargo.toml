@@ -15,9 +15,11 @@ bcrypt = "0.17"
 blake2 = "0.10"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
+crc32fast = "1"
 diesel = { version = "~2.3", default-features = false, features = ["postgres", "r2d2", "chrono", "uuid", "serde_json", "numeric", "64-column-tables"] }
 diesel_migrations = "~2.3"
 firstout-schema = { path = "schema" }
+flate2 = "1"
 futures-util = { version = "0.3", default-features = false }
 hmac = "0.12"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }

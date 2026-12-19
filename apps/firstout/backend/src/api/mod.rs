@@ -30,6 +30,7 @@ pub mod catalogue_lists;
 pub mod category_accounts;
 pub mod clerk_webhooks;
 pub mod cost_audit;
+pub mod curated_catalogue;
 pub mod customers;
 pub mod health;
 pub mod inventory;
@@ -63,6 +64,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(category_accounts::configure)
         .configure(clerk_webhooks::configure)
         .configure(cost_audit::configure)
+        .configure(curated_catalogue::configure)
         .configure(customers::configure)
         .configure(health::configure)
         .configure(inventory::configure)

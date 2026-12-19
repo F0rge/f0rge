@@ -569,3 +569,151 @@ async fn test_apply_is_scoped_repeatable_and_adds_gallery_to_only_the_opt_in_fee
     assert_eq!(&orange["product_group_id"], group);
     assert_eq!(orange["options"], json!({"Colour": "ORANGE"}));
 }
+
+/// Sends the same multipart wire format a client uses to a real local Actix listener.
+#[actix_web::test]
+async fn curated_zip_success_and_refusal_over_http() {
+    use crate::support::OWNER_EMAIL;
+    use std::time::Duration;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let sku = create(&app, &owner, "LOOPBACK-CURATED", "50", None).await;
+    let photos = [photo(37), photo(54), photo(71)];
+    let archive = catalogue(&[(&sku, "LOOPBACK-CURATED", &photos)]).build();
+    let refusal = json!({"detail":"Specify catalogue, sku, or photos as the import scope"});
+    let receipt = json!({
+        "applied": true, "selected_skus": 1, "gallery_images": 3, "groups": 0, "held_without_price": []
+    });
+    if std::env::var_os("FO_BRIDGE").is_some() {
+        let declined = upload_archive(&owner, &archive, true, Some("unknown")).await;
+        assert_eq!(declined.expect(400), refusal);
+        let applied = upload_archive(&owner, &archive, true, Some("catalogue")).await;
+        assert_eq!(applied.expect(200), receipt);
+        assert_image(&staff_photo(&owner, &sku, 1).await, &photos[0]);
+        return;
+    }
+    let token = app.token_for(OWNER_EMAIL).sign();
+    let state = app.state().clone();
+    let server = actix_web::HttpServer::new(move || firstout_backend::app::create(state.clone()))
+        .workers(1)
+        .bind(("127.0.0.1", 0))
+        .unwrap();
+    let base = format!("http://{}/api/v1", server.addrs()[0]);
+    let server = server.run();
+    let handle = server.handle();
+    rt::spawn(server);
+
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let post = |scope: &str| {
+        let header = format!(
+            "--review\r\nContent-Disposition: form-data; name=\"dry_run\"\r\n\r\nfalse\r\n\
+             --review\r\nContent-Disposition: form-data; name=\"scope\"\r\n\r\n{scope}\r\n\
+             --review\r\nContent-Disposition: form-data; name=\"archive\"; filename=\"review.zip\"\r\n\
+             Content-Type: application/zip\r\n\r\n"
+        );
+        let body = [header.as_bytes(), &archive, b"\r\n--review--\r\n"].concat();
+        client
+            .post(format!("{base}/skus/curated-catalogue"))
+            .header("host", "test")
+            .bearer_auth(&token)
+            .header("content-type", "multipart/form-data; boundary=review")
+            .body(body)
+            .send()
+    };
+    let declined = post("unknown").await.unwrap();
+    assert_eq!(declined.status(), 400);
+    assert_eq!(declined.json::<Value>().await.unwrap(), refusal);
+    let applied = post("catalogue").await.unwrap();
+    assert_eq!(applied.status(), 200);
+    assert_eq!(applied.json::<Value>().await.unwrap(), receipt);
+    let image = client
+        .get(format!("{base}/skus/{sku}/photo?slot=1"))
+        .header("host", "test")
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(image.status(), 200);
+    assert_eq!(image.bytes().await.unwrap().as_ref(), photos[0]);
+    handle.stop(false).await;
+}
+
+#[actix_web::test]
+async fn curated_scopes_preserve_group_and_setting_without_storefront_routes() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let legacy = photo(30);
+    let first = create(&app, &owner, "SCOPED-RED", "100", Some(&legacy)).await;
+    let primary = staff_photo(&owner, &first, 1).await;
+    assert_eq!(primary.status(), 200);
+    let legacy = primary.bytes().to_vec();
+    let second = create(&app, &owner, "SCOPED-BLUE", "100", None).await;
+    let third = create(&app, &owner, "SCOPED-EXCLUDED", "100", None).await;
+    let red = [photo(37), photo(54), photo(71)];
+    let blue = [photo(38), photo(55), photo(72)];
+    let bundle = catalogue(&[
+        (&first, "SCOPED-RED", &red),
+        (&second, "SCOPED-BLUE", &blue),
+    ])
+    .colour("SCOPED-RED", "Red")
+    .colour("SCOPED-BLUE", "Blue")
+    .build();
+    let applied = upload_archive(&owner, &bundle, true, Some("catalogue"))
+        .await
+        .expect(200);
+    assert_eq!(applied["groups"], 1);
+    let links = || {
+        app.value(
+            "SELECT coalesce(jsonb_agg(to_jsonb(v) ORDER BY v.source_sku_id), '[]'::jsonb) AS value
+         FROM product_group_variants v",
+            &[],
+        )
+    };
+    let initial_links = links();
+    assert_eq!(initial_links.as_array().unwrap().len(), 2);
+    assert_ne!(
+        column(&app, "skus", "storefront_catalogue_selected", &third),
+        "true"
+    );
+    upload_archive(&owner, &bundle, true, Some("catalogue"))
+        .await
+        .expect(200);
+    assert_eq!(links(), initial_links);
+
+    let new_studio = [photo(40), photo(60), photo(80)];
+    let single = catalogue(&[(&first, "SCOPED-RED", &new_studio)])
+        .keeping_photo_as_setting()
+        .build();
+    let preview = upload_archive(&owner, &single, false, Some("sku"))
+        .await
+        .expect(200);
+    assert_eq!(preview["gallery_images"], 4);
+    let applied = upload_archive(&owner, &single, true, Some("sku"))
+        .await
+        .expect(200);
+    assert_eq!(applied["gallery_images"], 4);
+    assert_eq!(links(), initial_links);
+    assert_image(&staff_photo(&owner, &first, 1).await, &new_studio[0]);
+    assert_image(&staff_photo(&owner, &first, 4).await, &legacy);
+    assert_image(&staff_photo(&owner, &second, 1).await, &blue[0]);
+
+    let detail = photo(70);
+    let second_detail = photo(90);
+    let extras = extra_photos(&[(
+        &first,
+        "SCOPED-RED",
+        &[("detail", &detail), ("second_detail", &second_detail)],
+    )]);
+    upload_archive(&owner, &extras, true, Some("photos"))
+        .await
+        .expect(200);
+    assert_image(&staff_photo(&owner, &first, 4).await, &legacy);
+    assert_image(&staff_photo(&owner, &first, 5).await, &detail);
+    assert_image(&staff_photo(&owner, &first, 6).await, &second_detail);
+    assert_eq!(links(), initial_links);
+}

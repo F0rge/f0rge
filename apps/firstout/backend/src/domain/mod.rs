@@ -16,6 +16,7 @@ pub mod clerk_webhooks;
 pub mod cost_audit;
 pub mod csv;
 pub mod csv_reader;
+pub mod curated_catalogue;
 pub mod customer_match;
 pub mod customers;
 pub mod document_template;
