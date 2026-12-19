@@ -81,24 +81,28 @@ pub fn lock(conn: &mut PgConnection, id: Uuid) -> QueryResult<Option<Adjustment>
     }
 }
 
-/// The lines of these adjustments, each in the order they were added.
+/// Keep the same line scan as the legacy relationship. In particular a separate SKU
+/// lookup must not reorder the effects of mixed count corrections.
 pub fn lines_of(
     conn: &mut PgConnection,
     adjustment_ids: &[Uuid],
 ) -> QueryResult<HashMap<Uuid, Vec<AdjustmentLine>>> {
-    let rows: Vec<(LineRow, String, String, Option<String>)> = lines::table
-        .inner_join(skus::table.on(skus::id.eq(lines::sku_id)))
+    let rows = lines::table
         .filter(lines::adjustment_id.eq_any(adjustment_ids))
-        .order((lines::created_at, lines::id))
-        .select((
-            LineRow::as_select(),
-            skus::our_ref,
-            skus::name,
-            skus::category,
-        ))
+        .select(LineRow::as_select())
         .load(conn)?;
+    let sku_ids: Vec<_> = rows.iter().map(|row| row.sku_id).collect();
+    let labels: HashMap<_, _> = skus::table
+        .filter(skus::id.eq_any(sku_ids))
+        .select((skus::id, (skus::our_ref, skus::name, skus::category)))
+        .load::<(Uuid, (String, String, Option<String>))>(conn)?
+        .into_iter()
+        .collect();
     let mut found: HashMap<Uuid, Vec<AdjustmentLine>> = HashMap::new();
-    for (row, our_ref, name, category) in rows {
+    for row in rows {
+        let Some((our_ref, name, category)) = labels.get(&row.sku_id).cloned() else {
+            continue;
+        };
         let line = AdjustmentLine {
             id: row.id,
             adjustment_id: row.adjustment_id,
