@@ -264,6 +264,7 @@ async fn test_commission_keeps_python_month_validation_boundaries() {
         ("2026-13", 400),
         ("2026-9", 422),
         ("２０２６-09", 200),
+        ("٢٠٢٦-09", 200),
         ("2026-٠٩", 400),
     ] {
         let res = owner
@@ -273,7 +274,7 @@ async fn test_commission_keeps_python_month_validation_boundaries() {
             .await;
         let body = res.expect(status);
         if status == 200 {
-            assert_eq!(body["month"], month);
+            assert_eq!(body["month"], "2026-09");
             assert_eq!(body["from_date"], "2026-09-01");
         } else if status == 400 {
             assert_eq!(body["detail"], "month must be YYYY-MM");

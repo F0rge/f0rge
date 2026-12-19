@@ -253,14 +253,3 @@ pub fn sku_lead_times(tx: &mut Tx<'_>, id: Option<Uuid>) -> Result<SkuLeadTimesR
         purchase_orders::list_received_sku_lines(tx, id)?,
     ))
 }
-
-/// Keep the submitted month in the response while sharing the parties calculation.
-pub fn commission(
-    tx: &mut Tx<'_>,
-    month: String,
-) -> Result<crate::domain::sales_staff::CommissionReport> {
-    let normalized = normalize_commission_month(&month)?;
-    let mut report = crate::application::sales_staff::commission_report(tx, &normalized)?;
-    report.month = month;
-    Ok(report)
-}

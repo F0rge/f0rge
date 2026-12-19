@@ -12,7 +12,7 @@ use super::{
     session::Staff,
 };
 use crate::{
-    application::reports,
+    application::{reports, sales_staff},
     domain::{
         abc::SkuCriticalityReport,
         lead_times::{SkuLeadTimesReport, SupplierLeadTimesReport},
@@ -105,7 +105,8 @@ pub(super) fn download(
 async fn commission_report(staff: Staff, query: Query<CommissionQuery>) -> Reply {
     ok(staff
         .run(Require::COMMISSION_VIEW, query, |tx, query| {
-            reports::commission(tx, query.month)
+            let month = crate::domain::reports::normalize_commission_month(&query.month)?;
+            sales_staff::commission_report(tx, &month)
         })
         .await?)
 }
