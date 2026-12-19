@@ -20,17 +20,17 @@ use crate::text_enum;
 
 text_enum! {
     /// `In` from a customer, `Out` to a supplier.
-    pub enum PaymentDirection { In = "in", Out = "out" }
+    pub enum PaymentDirection: Literal { In = "in", Out = "out" }
 }
 
 text_enum! {
     /// How staff say they were paid.
-    pub enum PaymentMethod { Eft = "eft", Card = "card", Cash = "cash", Other = "other" }
+    pub enum PaymentMethod: Literal { Eft = "eft", Card = "card", Cash = "cash", Other = "other" }
 }
 
 text_enum! {
     /// How a stored payment was made; `Deposit` comes from laybys and orders only.
-    pub enum PaymentTender {
+    pub enum PaymentTender: Literal {
         Cash = "cash",
         Card = "card",
         Deposit = "deposit",
@@ -282,7 +282,7 @@ pub struct PaymentOpenDocument {
 }
 
 text_enum! {
-    pub enum PaidDocumentKind { Invoice = "invoice", Bill = "bill" }
+    pub enum PaidDocumentKind: Literal { Invoice = "invoice", Bill = "bill" }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]

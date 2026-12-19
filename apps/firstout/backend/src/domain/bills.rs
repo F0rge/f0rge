@@ -26,7 +26,7 @@ pub const MAX_UPLOAD_BYTES: usize = 8 * 1024 * 1024;
 
 text_enum! {
     /// Only an approved bill is in the books and can be paid.
-    pub enum BillApproval {
+    pub enum BillApproval: Literal {
         Draft = "draft",
         AwaitingApproval = "awaiting_approval",
         Approved = "approved",
@@ -34,7 +34,7 @@ text_enum! {
 }
 
 text_enum! {
-    pub enum BillSettlement {
+    pub enum BillSettlement: Literal {
         Unpaid = "unpaid",
         PartiallyPaid = "partially_paid",
         Paid = "paid",
@@ -44,7 +44,7 @@ text_enum! {
 
 text_enum! {
     /// Approval first, then settlement. Overdue is approved, unpaid and past its due date.
-    pub enum BillStatus {
+    pub enum BillStatus: Literal {
         Draft = "draft",
         AwaitingApproval = "awaiting_approval",
         Unpaid = "unpaid",
@@ -58,7 +58,7 @@ text_enum! {
 
 text_enum! {
     /// `Standard` adds the business's VAT rate as input VAT.
-    pub enum BillLineVat { None = "none", Standard = "standard" }
+    pub enum BillLineVat: Literal { None = "none", Standard = "standard" }
 }
 
 #[derive(Debug, Clone, PartialEq)]

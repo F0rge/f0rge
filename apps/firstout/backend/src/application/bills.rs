@@ -27,7 +27,10 @@ use crate::{
         tax_invoices::tidy_note,
         time::UtcTimestamp,
     },
-    infrastructure::db::{Tx, accounts, bills, books_periods, journals, payments, suppliers},
+    infrastructure::{
+        db::{Tx, accounts, bills, books_periods, journals, payments, suppliers},
+        storage::StorageError,
+    },
 };
 
 const NOT_FOUND: &str = "Bill not found";
@@ -506,9 +509,21 @@ pub fn add_attachment(
     let extension = stored_extension(content_type);
     let path = format!("bills/{id}/{attachment_id}.{extension}");
     let team_id = tx.team_id()?;
+    let storage_key =
+        tx.ports()
+            .storage
+            .save(team_id, &path, data)
+            .map_err(|error| match error {
+                Error::Internal(ref cause)
+                    if matches!(cause.downcast_ref(), Some(StorageError::Exists)) =>
+                {
+                    Error::conflict("Bill attachment already exists")
+                }
+                other => other,
+            })?;
     let attachment = BillAttachment {
         id: attachment_id,
-        storage_key: tx.ports().storage.save(team_id, &path, data)?,
+        storage_key,
         filename: attachment_name(filename),
         content_type: content_type.into(),
         uploaded_at: UtcTimestamp(tx.now().and_utc()),

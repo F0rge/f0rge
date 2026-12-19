@@ -27,13 +27,13 @@ use crate::text_enum;
 
 text_enum! {
     /// `Imported` is never stored: imports are told apart by `is_archive`.
-    pub enum InvoiceSource { Till = "till", Manual = "manual", Imported = "imported" }
+    pub enum InvoiceSource: Literal { Till = "till", Manual = "manual", Imported = "imported" }
 }
 
 text_enum! {
     /// The stored settlement as the API shows it. An import's is unknown, and an invoice that
     /// credit notes cover is credited, never paid.
-    pub enum InvoiceSettlement {
+    pub enum InvoiceSettlement: Literal {
         Unpaid = "unpaid",
         PartiallyPaid = "partially_paid",
         Paid = "paid",
@@ -43,7 +43,7 @@ text_enum! {
 }
 
 text_enum! {
-    pub enum InvoiceStatus {
+    pub enum InvoiceStatus: Literal {
         Paid = "paid",
         PartiallyPaid = "partially_paid",
         Unpaid = "unpaid",

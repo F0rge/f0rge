@@ -93,12 +93,16 @@ impl<'a> Walk<'a> {
             return;
         }
         let kind = answer.header("content-type").unwrap_or_default().to_owned();
-        let text = pdf::text(answer.bytes());
-        let mut words: Vec<&str> = text.split_whitespace().collect();
-        if what == "print applied" {
-            words.sort_unstable(); // Its rows have no fixed order either.
-        }
-        self.note(what, json!({"type": kind, "text": words.join(" ")}));
+        let text = pdf::text(answer.bytes())
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let text = if what == "print applied" {
+            sort_receipt_allocations(&text)
+        } else {
+            text
+        };
+        self.note(what, json!({"type": kind, "text": text}));
     }
 
     fn note(&mut self, what: &str, value: Value) {
@@ -125,6 +129,35 @@ impl<'a> Walk<'a> {
     }
 }
 
+/// Python does not order allocation rows. Keep each document number with its amount and
+/// currency, and preserve the rest of the receipt's reading order.
+fn sort_receipt_allocations(text: &str) -> String {
+    let tail = [" Amount received ", " Amount paid "]
+        .into_iter()
+        .find_map(|label| text.split_once(label).map(|(_, tail)| tail))
+        .expect("receipt has a total");
+    let allocations = tail.splitn(3, ' ').nth(2).unwrap_or_default();
+    let (rows, on_account) = allocations.split_at(
+        allocations
+            .find("Stays on account")
+            .unwrap_or(allocations.len()),
+    );
+    let fields = rows.split_whitespace().collect::<Vec<_>>();
+    let rows = fields.chunks_exact(3);
+    assert!(
+        rows.remainder().is_empty(),
+        "receipt has a partial allocation row: {text}"
+    );
+    let mut sorted = rows.collect::<Vec<_>>();
+    sorted.sort_unstable();
+    let before_rows = text[..text.len() - allocations.len()].trim_end();
+    std::iter::once(before_rows)
+        .chain(sorted.into_iter().flatten().copied())
+        .chain((!on_account.is_empty()).then_some(on_account))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Allocations come in the order of their random IDs: by amount instead. And the exact times
 /// count here, so `Transcript` must not blank them.
 fn tidy(value: &mut Value) {
@@ -137,10 +170,6 @@ fn tidy(value: &mut Value) {
             // A hash over IDs that differ from run to run.
             if let Some(revision) = fields.get_mut("price_revision") {
                 *revision = json!(revision.as_str().map(str::len));
-            }
-            // The known difference of `input.rs`: one fault type for enums and literals.
-            if fields.get("type") == Some(&json!("literal_error")) {
-                fields.insert("type".into(), json!("enum"));
             }
             fields.values_mut().for_each(tidy);
         }
