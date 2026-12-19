@@ -119,8 +119,7 @@ impl<T: 'static> FromRequest for OptionalJson<T> {
     type Future = LocalBoxFuture<'static, Result<Self>>;
 
     fn from_request(req: &HttpRequest, payload: &mut Payload) -> Self::Future {
-        let json = req.headers().get(CONTENT_TYPE).is_none() || is_json(req.content_type());
-        let body = collect_json(payload.take(), json);
+        let body = Json::<T>::from_request(req, payload);
         Box::pin(async move { body.await.map(Self) })
     }
 }

@@ -300,6 +300,29 @@ async fn test_invalid_repeating_run_json_cannot_issue_or_advance() {
     let run = format!("{}/run", path_of(&schedule));
     let before = issuance_counts(&app);
 
+    // Both would issue if parsed as JSON. Only a genuinely empty body may
+    // take the omitted-body path without a JSON media type.
+    for body in [r#"{"expected_next_date":"2026-01-15"}"#, "null"] {
+        for media in [None, Some(""), Some("text/plain")] {
+            let request = owner.request(Method::POST, &run).bytes("", body);
+            let request = match media {
+                Some(value) => request.header("content-type", value),
+                None => request,
+            };
+            let response = request.send().await;
+            assert_schedule_not_issued(&app, &owner, &schedule, &before).await;
+            assert_eq!(
+                response.expect(422),
+                json!({"detail":[{
+                    "type":"model_attributes_type", "loc":["body"],
+                    "msg":"Input should be a valid dictionary or object to extract fields from",
+                    "input":body
+                }]}),
+                "{media:?}"
+            );
+        }
+    }
+
     let invalid = owner
         .request(Method::POST, &run)
         .bytes("application/json", b"{".to_vec())
