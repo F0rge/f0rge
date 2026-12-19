@@ -13,6 +13,7 @@ use crate::support::{
     Client, Response, TestApp,
     factories::{
         photos::{dimensions, jpeg, sha256},
+        rows::column,
         skus::{id, sku, sku_path},
     },
     row,
@@ -361,8 +362,7 @@ async fn test_every_sku_response_carries_the_same_version() {
         assert_eq!(carrier["photo_version"], version);
     }
     // Python's `photo_version` of the stored row: the digest of its only key.
-    let stored =
-        crate::support::factories::rows::column(&app, "skus", "photo_storage_key", sku_id(&path));
+    let stored = column(&app, "skus", "photo_storage_key", sku_id(&path));
     assert_eq!(sha256(stored.as_str().unwrap().as_bytes())[..16], *version);
 }
 

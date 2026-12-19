@@ -137,8 +137,11 @@ impl<'a> Catalogue<'a> {
     }
 }
 
-/// Python's `_photo_bundle`: extra photos by role (`setting`, `detail`, `second_detail`).
-pub fn extra_photos(items: &[(&str, &str, &[(&str, &[u8])])]) -> Vec<u8> {
+/// A SKU's ID, its code, and its photos by role: `setting`, `detail` or `second_detail`.
+pub type ExtraPhotos<'a> = (&'a str, &'a str, &'a [(&'a str, &'a [u8])]);
+
+/// Python's `_photo_bundle`.
+pub fn extra_photos(items: &[ExtraPhotos<'_>]) -> Vec<u8> {
     let (mut files, mut skus) = (Vec::new(), Vec::new());
     for (sku_id, code, photos) in items {
         let mut row = json!({"sku_id": sku_id, "our_ref": code});
