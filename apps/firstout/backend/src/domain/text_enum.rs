@@ -4,6 +4,8 @@
 pub trait TextEnum: Copy + PartialEq + Sized + 'static {
     const ALL: &'static [Self];
     const NAME: &'static str;
+    /// Python's `Literal[...]`, not an `Enum` class: a 422 and the OpenAPI document differ.
+    const IS_LITERAL: bool;
 
     fn as_str(self) -> &'static str;
 
@@ -22,9 +24,14 @@ pub trait TextEnum: Copy + PartialEq + Sized + 'static {
 ///     pub enum LocationType { Warehouse = "warehouse", Showroom = "showroom" }
 /// }
 /// ```
+///
+/// Write `pub enum Lifecycle: Literal { .. }` when the Python has `Literal[...]` there and not
+/// an `Enum` class.
 #[macro_export]
 macro_rules! text_enum {
-    ($(#[$meta:meta])* $vis:vis enum $name:ident {
+    (@is_literal) => { false };
+    (@is_literal Literal) => { true };
+    ($(#[$meta:meta])* $vis:vis enum $name:ident $(: $literal:ident)? {
         $($(#[$item_meta:meta])* $variant:ident = $text:literal),+ $(,)?
     }) => {
         $(#[$meta])*
@@ -34,6 +41,7 @@ macro_rules! text_enum {
         impl $crate::domain::text_enum::TextEnum for $name {
             const ALL: &'static [Self] = &[$(Self::$variant),+];
             const NAME: &'static str = stringify!($name);
+            const IS_LITERAL: bool = $crate::text_enum!(@is_literal $($literal)?);
 
             fn as_str(self) -> &'static str {
                 match self { $(Self::$variant => $text),+ }

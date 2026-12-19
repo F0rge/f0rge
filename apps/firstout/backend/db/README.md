@@ -58,25 +58,100 @@ version tables for the server's role, and the grants on newer tables. It prints 
 | absent or empty | absent | some | Refused: unknown database |
 | absent or empty | absent | none | Refused, unless told to create it |
 
-`--bootstrap-test-database` creates a database named `firstout_cd_test_*`. `--schema-only` does what
-`alembic upgrade head` did, for a local database and the image check: one owner, no receipt, no
-grants, so the server on it never reports ready.
+`--bootstrap-test-database` creates a database named `firstout_cd_test_*`. `--schema-only` builds the
+schema of a local database and of the image check: one owner, no receipt, no grants, so the server on
+it never reports ready. It refuses the handoff, because without the grants step the server's role
+could write Diesel's version table. Recreate a local database that Alembic built.
 
 **Adding a migration.** Add its folder, then its entry in `release_policy.json`: the SHA-256 of
 `up.sql`, the new `target_revision`, and `automatic`, which is true only when a release may run it
 without an operator. Never edit a released migration. A new table goes into `GRANTED_TABLES` in
-`src/infrastructure/db/migrations.rs`. If a migration is added to Alembic before the cutover,
-regenerate the baseline, its checksum and `ALEMBIC_HEAD`.
+`src/infrastructure/db/migrations.rs`.
 
 **Going back.** Until the first migration after the baseline, the last Python image works on a
-handed-over database unchanged. After it, go back to an earlier Rust image only.
+handed-over database unchanged. After it, go back to an earlier Rust image only: Python's release does
+not look at Diesel's table, so it answers `ok` on a schema it does not know. While Python serves, add
+no Alembic revision. If one was needed, the next section is the way out.
 
 A later migration that adds a tenant table must create its `organisation_isolation` policy and, when
 RLS is already active on the other tables, enable and force it too.
 
+## If Alembic gained a revision
+
+There are two cases, with one recipe. Before the cutover, the test
+`the_baseline_stands_for_the_last_alembic_revision` fails. After a fallback to Python that added a
+revision, every Rust release answers `"Alembic changed this database after the handoff"`. The database
+is undamaged and Python keeps serving. Do not edit either version table and do not drop Diesel's: the
+release then refuses for another reason. Bring the baseline up to that revision instead.
+
+This is the only reason to edit a released migration, and only while `alembic_version` exists.
+**Once that table is retired, never do this**: a database with the old baseline would count as current
+and lack the new schema.
+
+The example adds `154_example`. `$SCRATCH` is a disposable PostgreSQL 18, never a deployed database.
+Run everything in one shell, from `apps/firstout/backend`, with PostgreSQL 18's `psql` and `pg_dump`.
+
+1. After a fallback, look at the deployed database (read-only, with Leo's authorisation):
+
+   ```bash
+   psql "$MIGRATION_DATABASE_URL" -Atc "SELECT 'diesel', version FROM __diesel_schema_migrations
+     UNION ALL SELECT 'alembic', version_num FROM alembic_version"
+   ```
+
+   It must print exactly `diesel|00000000000000` and `alembic|154_example`. **Stop if there is another
+   Diesel version**: Python then changed a schema it did not know, and this recipe does not cover that.
+
+2. Let the Python that has the revision build the reference, and print the revision's SQL:
+
+   ```bash
+   SCRATCH=postgresql://postgres:postgres@127.0.0.1:55432
+   PYTHON_COMMIT=<full sha of the Python commit that has 154_example>
+   git worktree add --detach ../../../../firstout-python "$PYTHON_COMMIT"
+   psql $SCRATCH/postgres -c "CREATE ROLE reference_app LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'x'" \
+     -c "CREATE DATABASE firstout_cd_test_reference" -c "CREATE DATABASE firstout_baseline"
+   (cd ../../../../firstout-python/apps/firstout/backend && uv sync --frozen &&
+     SOURCE_COMMIT=$PYTHON_COMMIT DATABASE_URL=${SCRATCH/postgres:postgres/reference_app:x}/firstout_cd_test_reference \
+     MIGRATION_DATABASE_URL=$SCRATCH/firstout_cd_test_reference \
+     uv run python -m app.commands.release_migrate --bootstrap-test-database &&
+     uv run alembic upgrade 153_home_page:154_example --sql > /tmp/154.sql)
+   ```
+
+   Alembic cannot print a revision that queries the database first. Write its SQL by hand then; step 4
+   proves it.
+
+3. Edit four places:
+   - `db/migrations/00000000000000_baseline/up.sql`: append the SQL, without `BEGIN`, `COMMIT` and the
+     `UPDATE alembic_version`, and name `154_example` in the first line;
+   - `src/domain/release.rs`: `ALEMBIC_HEAD`;
+   - `db/release_policy.json`: the baseline's new checksum, from
+     `shasum -a 256 db/migrations/00000000000000_baseline/up.sql`;
+   - `src/infrastructure/db/migrations.rs`: a new table goes into `GRANTED_TABLES`.
+
+4. Build the new baseline, rewrite `schema.rs` and compare. The comparison must print nothing. If the
+   revision also writes rows, compare those tables by hand.
+
+   ```bash
+   DATABASE_URL=$SCRATCH/firstout_baseline diesel migration run
+   schema() { pg_dump --schema-only --no-owner --no-privileges --exclude-table=public.alembic_version \
+     --exclude-table=public.__diesel_schema_migrations "$SCRATCH/$1" | grep -vE '^\\(un)?restrict '; }
+   diff <(schema firstout_cd_test_reference) <(schema firstout_baseline)
+   ```
+
+5. Run `cargo test`, clean up, and merge. The release prints `"adopted_revision":null`,
+   `"applied_revisions":[]` and `"status":"ok"` after a fallback, and
+   `"adopted_revision":"154_example"` when it is the first handoff.
+
+   ```bash
+   psql $SCRATCH/postgres -c "DROP DATABASE firstout_cd_test_reference" -c "DROP DATABASE firstout_baseline" \
+     -c "DROP ROLE reference_app"
+   git worktree remove ../../../../firstout-python
+   ```
+
+Recreate local databases that the old baseline built: nothing tells them apart from new ones.
+
 ## Regenerating `schema.rs`
 
-Never edit `src/infrastructure/db/schema.rs` by hand. It is written by the Diesel CLI
+Never edit `schema/src/lib.rs` by hand. It is written by the Diesel CLI
 (`cargo install diesel_cli --version '~2.3' --locked --no-default-features --features postgres`,
 with `PQ_LIB_DIR=/opt/homebrew/opt/libpq/lib` on macOS). From `apps/firstout/backend`, against an
 empty scratch database:

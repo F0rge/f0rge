@@ -71,6 +71,7 @@ Messages, types and locations match Pydantic; `tests/it/fixtures/pydantic_golden
 - Without `= value` a field is required, also an `Option`, as in Pydantic.
 - `[rule, ...]` are functions from `api::input` (`ge gt le lt min_length max_length digits strip`) or your own `fn(T) -> Result<T, Fault>`. A Python `raise ValueError("x")` is `Err(Fault::value_error("x"))`. Put `digits` before bounds and `strip()` first. `Quantity` checks `numeric(14, 4)` itself.
 - Types: `String bool i32 i64 StrictInt f64 Decimal Quantity Uuid NaiveDate DateInput Email`, `Vec<T>`, `Option<T>`, other `input!` structs, `text_enum!` enums, `Map<String, Value>`, `Value`.
+- A field that is `Literal["a", "b"]` in Python, not an `Enum` class, is `text_enum! { pub enum Name: Literal { .. } }`: the 422 says `literal_error` and the document has no schema with that name. A contract test finds a forgotten one.
 - A Python name that is a Rust keyword: `r#type`.
 - The macro is optional. `Json<Plain<T>>` takes an ordinary `serde::Deserialize` struct with a `validate` function (trait `Validate`), but reports only serde's first error, at the body.
 

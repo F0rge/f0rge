@@ -36,12 +36,12 @@ pub fn assert_customer_active(is_archived: bool) -> Result<()> {
 
 text_enum! {
     /// The old retail or trade flag. It follows the price classification.
-    pub enum CustomerType { Retail = "retail", Trade = "trade" }
+    pub enum CustomerType: Literal { Retail = "retail", Trade = "trade" }
 }
 
 text_enum! {
     /// The catalogue price a customer pays. Only Retail sees prices including VAT.
-    pub enum PriceClassification {
+    pub enum PriceClassification: Literal {
         Stockist = "Stockist",
         Wholesale = "Wholesale",
         Decorator = "Decorator",
