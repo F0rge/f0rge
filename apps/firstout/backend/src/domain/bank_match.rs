@@ -55,14 +55,19 @@ fn has_document_number(haystack: &str, number: &str) -> bool {
             .is_some_and(word_or_hyphen)
     };
     if haystack.is_ascii() && number.is_ascii() {
-        let number = number.to_ascii_lowercase();
-        return haystack.match_indices(&number).any(|(start, hit)| {
-            at_boundary(start)
-                && !haystack[start + hit.len()..]
-                    .chars()
-                    .next()
-                    .is_some_and(word_or_hyphen)
-        });
+        // A failed boundary check must not consume an overlapping occurrence.
+        return haystack
+            .as_bytes()
+            .windows(number.len())
+            .enumerate()
+            .any(|(start, hit)| {
+                hit.eq_ignore_ascii_case(number.as_bytes())
+                    && at_boundary(start)
+                    && !haystack[start + hit.len()..]
+                        .chars()
+                        .next()
+                        .is_some_and(word_or_hyphen)
+            });
     }
     let number: Vec<_> = number.chars().map(regex_case).collect();
     haystack.char_indices().any(|(start, _)| {

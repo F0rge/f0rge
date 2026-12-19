@@ -949,6 +949,49 @@ async fn stored_document_case(number: &str, phrase: &str, should_post: bool) {
 }
 
 #[actix_web::test]
+async fn overlapping_document_number_can_be_an_exact_match() {
+    stored_document_case("..42...", "X..42...42...", true).await;
+}
+
+#[actix_web::test]
+async fn overlapping_document_number_prevents_ambiguous_posting() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let first = customer_invoice(&owner, "First customer", "100.00").await;
+    let second = customer_invoice(&owner, "Second customer", "100.00").await;
+    for (invoice, number) in [(&first, "..42..."), (&second, "INV-77")] {
+        app.sql(
+            "UPDATE tax_invoices SET invoice_number = $2 WHERE id = $1::uuid",
+            &[id_of(invoice), number],
+        );
+    }
+    let before = account_balances(&owner).await;
+    let statement = upload_for(
+        &owner,
+        "1120",
+        "Date,Description,Amount\n2026-09-10,X..42...42... INV-77,115.00\n",
+    )
+    .await;
+    let shown = preview(&owner).await;
+    let selection = json!({
+        "line_id": statement["lines"][0]["id"], "kind": "invoice", "document_id": second["id"]
+    });
+    let confirmed = owner
+        .post(CONFIRM, confirm_payload([&selection]))
+        .await
+        .expect(200);
+    assert_eq!(receipt_effects(&app), json!([0, 0, 0, 0]), "{confirmed}");
+    assert_eq!(shown, json!([]));
+    assert_eq!(confirmed["applied"], json!([]));
+    assert_eq!(list(&confirmed["skipped"]).len(), 1);
+    assert_unmatched(&statement_of(&owner, &statement).await["lines"][0]);
+    assert_eq!(account_balances(&owner).await, before);
+    for invoice in [first, second] {
+        assert_eq!(invoice_detail(&owner, &invoice).await["balance"], "115.00");
+    }
+}
+
+#[actix_web::test]
 async fn test_stored_document_regex_matches_legacy_ligatures() {
     stored_document_case("INV-ﬅ9", "Receipt INV-ﬆ9", true).await;
 }
