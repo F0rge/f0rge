@@ -30,7 +30,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 utoipa = { version = "6", features = ["actix_extras", "chrono", "decimal", "preserve_order", "uuid"] }
 utoipa-actix-web = "0.2"
-uuid = { version = "1", features = ["v4", "serde"] }
+uuid = { version = "1", features = ["v4", "v5", "serde"] }
 
 # The target directory is shared by many checkouts, so keep artifacts small. Incremental
 # state for Diesel's types is about 3 GB per build variant of this crate.

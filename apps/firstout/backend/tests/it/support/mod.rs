@@ -11,6 +11,6 @@ mod database;
 pub mod factories;
 pub mod fakes;
 
-pub use app::{OWNER_EMAIL, TestApp, row};
+pub use app::{OWNER_EMAIL, TestApp, row, state_on};
 pub use client::{Client, Response};
-pub use database::APP_ROLE;
+pub use database::{APP_ROLE, TestDatabase};

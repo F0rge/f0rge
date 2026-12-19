@@ -153,9 +153,27 @@ impl Db {
             .map_err(|_| Error::internal("No database connection became available in time"))
     }
 
-    /// For startup checks and the readiness probe, which have no request context.
+    /// For startup checks, which have no request context.
     pub fn connection<T>(&self, work: impl FnOnce(&mut PgConnection) -> Result<T>) -> Result<T> {
         work(&mut *self.connect()?)
+    }
+
+    /// For the readiness probe: an unreachable or stuck database is an error after
+    /// `patience`, not after the pool's own wait.
+    pub fn probe<T>(
+        &self,
+        patience: Duration,
+        work: impl FnOnce(&mut PgConnection) -> Result<T>,
+    ) -> Result<T> {
+        let mut conn = self
+            .pool
+            .get_timeout(patience)
+            .map_err(|_| Error::internal("No database connection became available in time"))?;
+        conn.transaction(|conn| {
+            let milliseconds = patience.as_millis().to_string();
+            set_config(conn, "statement_timeout", &milliseconds)?;
+            work(conn)
+        })
     }
 }
 

@@ -4,9 +4,11 @@
 pub mod accounts;
 pub mod auth;
 pub mod locations;
+pub mod operator_commands;
 pub mod permissions;
 pub mod portal_identity;
 pub mod ports;
+pub mod release;
 pub mod roles;
 pub mod staff_access;
 pub mod staff_tab;

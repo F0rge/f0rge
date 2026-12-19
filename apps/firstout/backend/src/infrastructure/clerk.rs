@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::http::{HTTP, PUBLIC_HTTP, percent_encode};
 use crate::{
-    application::ports::{IdentityProvider, NewOrganisation, SessionVerifier},
+    application::ports::{IdentityProvider, NewOrganisation, SessionVerifier, StaffImport},
     config::Config,
     domain::{
         error::{Error, Result},
@@ -263,7 +263,7 @@ impl ClerkApi {
     }
 }
 
-// Importing existing staff (lane i-release). Not part of the port: requests never do this.
+// Importing existing staff: `StaffImport`, never part of a request.
 impl ClerkApi {
     /// The person an earlier import created for this local ID. Never matched by email.
     pub fn find_external_user(&self, external_id: &str) -> Result<Option<Value>> {
@@ -299,6 +299,28 @@ impl ClerkApi {
             self.required(&Method::POST, &path, Some(&body))?;
         }
         Ok(())
+    }
+}
+
+impl StaffImport for ClerkApi {
+    fn create_user(&self, payload: &Value) -> Result<String> {
+        self.create_user(payload)
+    }
+
+    fn user(&self, subject: &str) -> Result<Value> {
+        IdentityProvider::user(self, subject)
+    }
+
+    fn ensure_organisation(&self, request: &NewOrganisation) -> Result<String> {
+        IdentityProvider::ensure_organisation(self, request)
+    }
+
+    fn ban_user(&self, subject: &str) -> Result<()> {
+        self.ban_user(subject)
+    }
+
+    fn create_membership(&self, org_id: &str, subject: &str, role: &str) -> Result<()> {
+        self.create_membership(org_id, subject, role)
     }
 }
 

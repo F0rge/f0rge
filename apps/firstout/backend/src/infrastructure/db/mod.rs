@@ -11,6 +11,7 @@ pub mod types;
 pub mod accounts;
 pub mod directory;
 pub mod locations;
+pub mod operator_commands;
 pub mod portal;
 pub mod roles;
 
