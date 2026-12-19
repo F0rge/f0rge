@@ -36,6 +36,8 @@ pub mod locations;
 pub mod price_lists;
 pub mod roles;
 pub mod sales_staff;
+pub mod skus;
+pub mod stock_adjustments;
 pub mod stocktakes;
 pub mod suppliers;
 pub mod users;
@@ -60,6 +62,8 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(price_lists::configure)
         .configure(roles::configure)
         .configure(sales_staff::configure)
+        .configure(skus::configure)
+        .configure(stock_adjustments::configure)
         .configure(stocktakes::configure)
         .configure(suppliers::configure)
         .configure(users::configure);

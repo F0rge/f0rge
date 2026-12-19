@@ -75,7 +75,8 @@ pub fn list(tx: &mut Tx<'_>) -> Result<Vec<InventorySkuResponse>> {
     Ok(rows.collect())
 }
 
-fn location(
+/// One location of a SKU with its bins by code. Costs only when `shows_cost`.
+pub(super) fn location(
     place: StockAtLocation,
     mut bins: Vec<StockedBin>,
     shows_cost: bool,

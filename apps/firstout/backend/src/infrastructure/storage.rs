@@ -60,6 +60,12 @@ impl From<StorageError> for Error {
     }
 }
 
+/// Whether `save` refused because the name is taken, Python's `FileExistsError`.
+pub fn already_exists(error: &Error) -> bool {
+    matches!(error, Error::Internal(cause)
+        if matches!(cause.downcast_ref(), Some(StorageError::Exists)))
+}
+
 fn tenant_prefix(tenant: Uuid) -> String {
     format!("tenants/{tenant}")
 }
