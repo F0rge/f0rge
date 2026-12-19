@@ -22,6 +22,9 @@ use crate::support::{TestApp, clerk::Token, factories::locations::location};
 
 #[actix_web::test]
 async fn database_http_failures_keep_classification_and_hide_driver_diagnostics() {
+    use firstout_backend::{
+        domain::locations::LocationType, infrastructure::db::locations as location_rows,
+    };
     use std::{
         io,
         sync::{Arc, Mutex},
