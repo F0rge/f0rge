@@ -10,9 +10,9 @@ use crate::support::{
     factories::{
         accounts::balance,
         customers::retail_customer,
+        fulfilment::kit_on_hand,
         laybys::layby_payload,
         skus::{Kit, put_bom, stocked_kit},
-        stock::on_hand_or_zero,
         values::{dec, decimal},
     },
     row,
@@ -95,15 +95,6 @@ async fn open_sale(
     Sale { kind, path, body }
 }
 
-/// On hand of the kit itself, its table and its chairs.
-async fn on_hand(client: &Client, kit: &Kit, location: &str) -> [f64; 3] {
-    [
-        on_hand_or_zero(client, &kit.parent, location).await,
-        on_hand_or_zero(client, &kit.table, location).await,
-        on_hand_or_zero(client, &kit.chairs, location).await,
-    ]
-}
-
 const NOTHING: [f64; 3] = [0.0; 3];
 
 /// Changes the recipe after the sale: two chairs and no table.
@@ -181,7 +172,11 @@ async fn test_kit_sale_issues_component_stock_and_preserves_cost() {
         let sale = open_sale(&owner, kind, &kit.parent, &location, held).await;
         assert_eq!(sale.body["hold_stock"], held, "{case}");
         let expected = if held { NOTHING } else { [0.0, 1.0, 4.0] };
-        assert_eq!(on_hand(&owner, &kit, &location).await, expected, "{case}");
+        assert_eq!(
+            kit_on_hand(&owner, &kit, &location).await,
+            expected,
+            "{case}"
+        );
         assert_eq!(balance(&owner, "1300").await, inventory_before, "{case}");
         if held {
             // The saved hold describes what left the shelf even if the shop later changes the kit.
@@ -206,7 +201,11 @@ async fn test_kit_sale_issues_component_stock_and_preserves_cost() {
             .collect();
         assert_eq!(invoiced, [kit.parent.as_str()], "{case}");
         assert_eq!(decimal(&invoice["amount_paid"]), dec("5750.00"), "{case}");
-        assert_eq!(on_hand(&owner, &kit, &location).await, NOTHING, "{case}");
+        assert_eq!(
+            kit_on_hand(&owner, &kit, &location).await,
+            NOTHING,
+            "{case}"
+        );
         assert_eq!(balance(&owner, "2300").await, deposits_before, "{case}");
         assert_eq!(
             inventory_before - balance(&owner, "1300").await,
@@ -238,13 +237,17 @@ async fn test_cancelling_a_held_kit_restores_the_original_recipe() {
         let kit = stocked_kit(&owner, "KIT-CANCEL", (&location, 1), (&location, 4)).await;
         let deposits_before = balance(&owner, "2300").await;
         let sale = open_sale(&owner, kind, &kit.parent, &location, true).await;
-        assert_eq!(on_hand(&owner, &kit, &location).await, NOTHING, "{kind}");
+        assert_eq!(
+            kit_on_hand(&owner, &kit, &location).await,
+            NOTHING,
+            "{kind}"
+        );
         change_recipe(&owner, &kit).await;
 
         let cancelled = sale.act(&owner, "cancel").await.expect(200);
         assert_eq!(cancelled["status"], "cancelled", "{kind}");
         assert_eq!(
-            on_hand(&owner, &kit, &location).await,
+            kit_on_hand(&owner, &kit, &location).await,
             [0.0, 1.0, 4.0],
             "{kind}"
         );
@@ -273,7 +276,7 @@ async fn test_short_kit_issue_preserves_remaining_stock_and_deposit() {
             refused.detail()
         );
         assert_eq!(
-            on_hand(&owner, &kit, &location).await,
+            kit_on_hand(&owner, &kit, &location).await,
             [0.0, 1.0, 3.0],
             "{kind}"
         );
@@ -334,7 +337,11 @@ async fn test_sales_order_pick_stages_existing_kit_withdrawal() {
             "held: {held}"
         );
         for place in [&showroom, &warehouse] {
-            assert_eq!(on_hand(&owner, &kit, place).await, NOTHING, "held: {held}");
+            assert_eq!(
+                kit_on_hand(&owner, &kit, place).await,
+                NOTHING,
+                "held: {held}"
+            );
         }
     }
 }
@@ -411,7 +418,7 @@ async fn test_unheld_kit_uses_its_pick() {
         let linked = owner.get(&pick_path).await.json();
         assert_eq!(linked["invoice_id"], result["invoice_id"], "{case}");
         for place in [&showroom, &warehouse] {
-            assert_eq!(on_hand(&owner, &kit, place).await, NOTHING, "{case}");
+            assert_eq!(kit_on_hand(&owner, &kit, place).await, NOTHING, "{case}");
         }
         let line = stored_line(&app, &result["invoice_id"]);
         assert_eq!(line["sku_id"], kit.parent.as_str(), "{case}");
@@ -440,7 +447,7 @@ async fn test_sold_document_pick_can_only_stage_at_its_withdrawal_location() {
         let pick = document_pick(&owner, &sale).await;
         let issued = sale.issue(&owner).await.expect(200);
         let left = [0.0, 1.0, 4.0];
-        assert_eq!(on_hand(&owner, &kit, &showroom).await, left, "{kind}");
+        assert_eq!(kit_on_hand(&owner, &kit, &showroom).await, left, "{kind}");
         let inventory_after_sale = balance(&owner, "1300").await;
         let complete = format!("/api/v1/picks/{}/complete", id(&pick));
 
@@ -454,7 +461,7 @@ async fn test_sold_document_pick_can_only_stage_at_its_withdrawal_location() {
         );
         let deliveries = owner.get("/api/v1/deliveries").await.json();
         assert_eq!(deliveries["items"], json!([]), "{kind}");
-        assert_eq!(on_hand(&owner, &kit, &showroom).await, left, "{kind}");
+        assert_eq!(kit_on_hand(&owner, &kit, &showroom).await, left, "{kind}");
 
         let completed = owner.post(&complete, json!({})).await.expect(200);
         assert_eq!(completed["status"], "staged", "{kind}");
@@ -473,8 +480,12 @@ async fn test_sold_document_pick_can_only_stage_at_its_withdrawal_location() {
                 .all(|row| row["pick_id"] != pick["id"]),
             "{kind}"
         );
-        assert_eq!(on_hand(&owner, &kit, &showroom).await, left, "{kind}");
-        assert_eq!(on_hand(&owner, &kit, &warehouse).await, NOTHING, "{kind}");
+        assert_eq!(kit_on_hand(&owner, &kit, &showroom).await, left, "{kind}");
+        assert_eq!(
+            kit_on_hand(&owner, &kit, &warehouse).await,
+            NOTHING,
+            "{kind}"
+        );
         assert_eq!(
             balance(&owner, "1300").await,
             inventory_after_sale,
