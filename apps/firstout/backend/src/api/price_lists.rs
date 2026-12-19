@@ -136,7 +136,7 @@ impl From<PriceListSummary> for PriceListOption {
     }
 }
 
-#[utoipa::path(tag = "price-lists", responses((status = 200, body = Vec<PriceListResponse>)))]
+#[utoipa::path(tag = "price-lists", params(PriceListQuery), responses((status = 200, body = Vec<PriceListResponse>)))]
 #[get("/api/v1/price-lists")]
 async fn list_price_lists(staff: Staff, query: Query<PriceListQuery>) -> Reply {
     let found = staff

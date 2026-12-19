@@ -292,7 +292,7 @@ impl From<DraftDocumentCounts> for DraftRepriceResponse {
     }
 }
 
-#[utoipa::path(tag = "customers", responses((status = 200, body = Vec<CustomerCrmResponse>)))]
+#[utoipa::path(tag = "customers", params(CustomerListQuery), responses((status = 200, body = Vec<CustomerCrmResponse>)))]
 #[get("/api/v1/customers")]
 async fn list_customers(staff: Staff, query: Query<CustomerListQuery>) -> Reply {
     let found = staff
@@ -313,7 +313,7 @@ async fn list_customers(staff: Staff, query: Query<CustomerListQuery>) -> Reply 
         .collect::<Vec<_>>())
 }
 
-#[utoipa::path(tag = "customers", responses((status = 200, body = Vec<CustomerOption>)))]
+#[utoipa::path(tag = "customers", params(ArchiveQuery), responses((status = 200, body = Vec<CustomerOption>)))]
 #[get("/api/v1/customers/options")]
 async fn list_customer_options(staff: Staff, query: Query<ArchiveQuery>) -> Reply {
     let found = staff
@@ -335,7 +335,7 @@ async fn customer_archive_counts(staff: Staff) -> Reply {
         .await?)
 }
 
-#[utoipa::path(tag = "customers", responses((status = 200, body = Vec<CustomerDuplicateMatch>)))]
+#[utoipa::path(tag = "customers", params(CustomerDuplicateQuery), responses((status = 200, body = Vec<CustomerDuplicateMatch>)))]
 #[get("/api/v1/customers/duplicates")]
 async fn list_customer_duplicates(staff: Staff, query: Query<CustomerDuplicateQuery>) -> Reply {
     let found = staff

@@ -115,7 +115,7 @@ impl From<SalesColleague> for SalesStaffOption {
     }
 }
 
-#[utoipa::path(tag = "sales-staff", responses((status = 200, body = Vec<SalesStaffResponse>)))]
+#[utoipa::path(tag = "sales-staff", params(SalesStaffQuery), responses((status = 200, body = Vec<SalesStaffResponse>)))]
 #[get("/api/v1/sales-staff")]
 async fn list_sales_staff(staff: Staff, query: Query<SalesStaffQuery>) -> Reply {
     let found = staff

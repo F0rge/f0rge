@@ -112,7 +112,7 @@ impl From<SupplierSummary> for SupplierOption {
     }
 }
 
-#[utoipa::path(tag = "suppliers", responses((status = 200, body = Vec<SupplierResponse>)))]
+#[utoipa::path(tag = "suppliers", params(SupplierListQuery), responses((status = 200, body = Vec<SupplierResponse>)))]
 #[get("/api/v1/suppliers")]
 async fn list_suppliers(staff: Staff, query: Query<SupplierListQuery>) -> Reply {
     let found = staff
@@ -126,7 +126,7 @@ async fn list_suppliers(staff: Staff, query: Query<SupplierListQuery>) -> Reply 
         .collect::<Vec<_>>())
 }
 
-#[utoipa::path(tag = "suppliers", responses((status = 200, body = Vec<SupplierOption>)))]
+#[utoipa::path(tag = "suppliers", params(ArchiveQuery), responses((status = 200, body = Vec<SupplierOption>)))]
 #[get("/api/v1/suppliers/options")]
 async fn list_supplier_options(staff: Staff, query: Query<ArchiveQuery>) -> Reply {
     let found = staff
