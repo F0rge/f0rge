@@ -104,9 +104,7 @@ impl ImageProcessor for JpegImageProcessor {
         Some(Box::new(AdmittedImage { _permit: permit }))
     }
 
-    fn start(
-        &self,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Option<Box<dyn ImageJob>>> + Send + '_>> {
+    fn start(&self) -> futures_util::future::BoxFuture<'_, Option<Box<dyn ImageJob>>> {
         Box::pin(async {
             let permit = self.slot.clone().acquire_owned().await.ok()?;
             Some(Box::new(AdmittedImage { _permit: permit }) as Box<dyn ImageJob>)

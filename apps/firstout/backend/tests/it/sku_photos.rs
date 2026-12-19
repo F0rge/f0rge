@@ -675,7 +675,6 @@ async fn test_upload_releases_database_and_rechecks_gallery_after_decode() {
         state::AppState,
     };
     use std::{
-        pin::Pin,
         sync::{Arc, Mutex, mpsc},
         time::Duration,
     };
@@ -703,7 +702,7 @@ async fn test_upload_releases_database_and_rechecks_gallery_after_decode() {
             }))
         }
 
-        fn start(&self) -> Pin<Box<dyn Future<Output = Option<Box<dyn ImageJob>>> + Send + '_>> {
+        fn start(&self) -> futures_util::future::BoxFuture<'_, Option<Box<dyn ImageJob>>> {
             self.real.start()
         }
     }

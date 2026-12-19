@@ -89,9 +89,7 @@ pub trait ImageProcessor: Send + Sync {
     fn try_start(&self) -> Option<Box<dyn ImageJob>>;
     /// Queued cold copies call this only after taking a bounded request slot and releasing
     /// the database. A waiting copy does not own its source bytes.
-    fn start(
-        &self,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Option<Box<dyn ImageJob>>> + Send + '_>>;
+    fn start(&self) -> futures_util::future::BoxFuture<'_, Option<Box<dyn ImageJob>>>;
 }
 
 pub trait ImageJob: Send {
