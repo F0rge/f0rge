@@ -33,6 +33,7 @@ pub mod pricing;
 pub mod record_tokens;
 pub mod release;
 pub mod roles;
+pub mod sale_kit_stock;
 pub mod sale_line_pricing;
 pub mod sales_staff;
 pub mod settings;

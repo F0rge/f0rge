@@ -30,6 +30,7 @@ pub mod payments;
 pub mod portal;
 pub mod price_lists;
 pub mod roles;
+pub mod sale_kit_stock;
 pub mod sales_staff;
 pub mod sku_archive;
 pub mod sku_bom;

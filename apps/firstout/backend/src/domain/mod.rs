@@ -46,6 +46,7 @@ pub mod printed_document;
 pub mod quantity;
 pub mod release;
 pub mod roles;
+pub mod sale_kit_stock;
 pub mod sale_line_pricing;
 pub mod sales_staff;
 pub mod seller;
