@@ -8,7 +8,8 @@ use crate::support::{
     factories::{
         customers::create_customer,
         invoices::create_invoice,
-        ledger::{account_ids, dec, list, money, post_pair},
+        ledger::{account_ids, list, post_pair},
+        values::{dec, decimal},
     },
     row,
 };
@@ -78,8 +79,8 @@ async fn test_vat201_draft_totals_15_percent() {
     assert_eq!(body["standard_rated_supplies_ex_vat"], "1000.00");
     assert_eq!(body["output_tax"], "150.00");
     assert_eq!(
-        money(&body["output_tax"]),
-        money(&body["standard_rated_supplies_ex_vat"]) * dec("0.15")
+        decimal(&body["output_tax"]),
+        decimal(&body["standard_rated_supplies_ex_vat"]) * dec("0.15")
     );
     assert_eq!(body["net_vat_payable"], "150.00");
     let disclaimer = body["disclaimer"].as_str().unwrap();
@@ -175,12 +176,12 @@ async fn test_balance_sheet_balances_owner_equity_and_debit_liability() {
     post_pair(&owner, &ids, "2026-09-10", "2200", "1100", "150.00").await;
 
     let body = balance_sheet(&owner, "2026-09-30").await;
-    assert_eq!(money(&body["total_assets_zar"]), dec("850.00"));
-    assert_eq!(money(&body["total_liabilities_zar"]), dec("-150.00"));
-    assert_eq!(money(&body["equity_zar"]), dec("1000.00"));
+    assert_eq!(decimal(&body["total_assets_zar"]), dec("850.00"));
+    assert_eq!(decimal(&body["total_liabilities_zar"]), dec("-150.00"));
+    assert_eq!(decimal(&body["equity_zar"]), dec("1000.00"));
     let liabilities: Vec<(&Value, Decimal)> = list(&body["liabilities"])
         .iter()
-        .map(|line| (&line["code"], money(&line["balance_zar"])))
+        .map(|line| (&line["code"], decimal(&line["balance_zar"])))
         .collect();
     assert_eq!(liabilities, [(&json!("2200"), dec("-150.00"))]);
 }
@@ -189,13 +190,14 @@ async fn test_balance_sheet_balances_owner_equity_and_debit_liability() {
 fn assert_equity_identity(body: &Value) {
     let accounts: Decimal = list(&body["equity"])
         .iter()
-        .map(|line| money(&line["balance_zar"]))
+        .map(|line| decimal(&line["balance_zar"]))
         .sum();
-    let parts =
-        accounts + money(&body["profit_this_year_zar"]) + money(&body["profit_earlier_years_zar"]);
-    assert_eq!(parts, money(&body["equity_zar"]));
+    let parts = accounts
+        + decimal(&body["profit_this_year_zar"])
+        + decimal(&body["profit_earlier_years_zar"]);
+    assert_eq!(parts, decimal(&body["equity_zar"]));
     assert_eq!(
-        money(&body["total_assets_zar"]) - money(&body["total_liabilities_zar"]),
+        decimal(&body["total_assets_zar"]) - decimal(&body["total_liabilities_zar"]),
         parts
     );
 }
@@ -221,10 +223,10 @@ async fn test_balance_sheet_lists_equity_and_profit_by_financial_year() {
     assert_eq!(equity.len(), 1);
     assert_eq!(equity[0]["code"], "3000");
     assert_eq!(equity[0]["type"], "equity");
-    assert_eq!(money(&equity[0]["balance_zar"]), dec("1000.00"));
-    assert_eq!(money(&body["profit_earlier_years_zar"]), dec("380.00"));
-    assert_eq!(money(&body["profit_this_year_zar"]), dec("250.00"));
-    assert_eq!(money(&body["equity_zar"]), dec("1630.00"));
+    assert_eq!(decimal(&equity[0]["balance_zar"]), dec("1000.00"));
+    assert_eq!(decimal(&body["profit_earlier_years_zar"]), dec("380.00"));
+    assert_eq!(decimal(&body["profit_this_year_zar"]), dec("250.00"));
+    assert_eq!(decimal(&body["equity_zar"]), dec("1630.00"));
     assert_equity_identity(&body);
 
     // A team year starting in July moves the split; the totals stay the same.
@@ -234,8 +236,8 @@ async fn test_balance_sheet_lists_equity_and_profit_by_financial_year() {
         .expect(200);
     let july = balance_sheet(&owner, "2026-09-30").await;
     assert_eq!(july["financial_year_start"], "2026-07-01");
-    assert_eq!(money(&july["profit_this_year_zar"]), dec("0"));
-    assert_eq!(money(&july["profit_earlier_years_zar"]), dec("630.00"));
+    assert_eq!(decimal(&july["profit_this_year_zar"]), dec("0"));
+    assert_eq!(decimal(&july["profit_earlier_years_zar"]), dec("630.00"));
     assert_equity_identity(&july);
 }
 
@@ -247,9 +249,9 @@ async fn test_balance_sheet_shows_a_loss_as_negative_profit() {
     post_pair(&owner, &ids, "2026-03-05", "1100", "3000", "200.00").await;
     post_pair(&owner, &ids, "2026-04-05", "5000", "1100", "260.00").await;
     let body = balance_sheet(&owner, "2026-04-30").await;
-    assert_eq!(money(&body["profit_this_year_zar"]), dec("-260.00"));
-    assert_eq!(money(&body["profit_earlier_years_zar"]), dec("0"));
-    assert_eq!(money(&body["equity_zar"]), dec("-60.00"));
-    assert_eq!(money(&body["total_assets_zar"]), dec("-60.00"));
+    assert_eq!(decimal(&body["profit_this_year_zar"]), dec("-260.00"));
+    assert_eq!(decimal(&body["profit_earlier_years_zar"]), dec("0"));
+    assert_eq!(decimal(&body["equity_zar"]), dec("-60.00"));
+    assert_eq!(decimal(&body["total_assets_zar"]), dec("-60.00"));
     assert_equity_identity(&body);
 }

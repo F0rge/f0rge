@@ -520,10 +520,7 @@ async fn test_duplicate_sku_invoice_keys_and_authenticated_uuid_idor() {
         factories::rows::{business_with_owner, insert},
     };
 
-    let app = TestApp::unseeded(|config| {
-        config.jwt_secret = "test-jwt-secret-for-tests-only-32b".into();
-    })
-    .await;
+    let app = TestApp::unseeded(|_| {}).await;
     // The owner's client and the IDs of the business, its SKU and its invoice.
     let business = |slug: &str| {
         let (team, owner) = business_with_owner(&app, slug);
@@ -642,11 +639,7 @@ async fn test_http_directory_media_trade_inverse_and_public_isolation() {
         found
     }
 
-    let app = TestApp::unseeded(|config| {
-        config.jwt_secret = "test-jwt-secret-for-tests-only-32b".into();
-        config.frontend_proxy_secret = SECRET.into();
-    })
-    .await;
+    let app = TestApp::unseeded(|config| config.frontend_proxy_secret = SECRET.into()).await;
     let business = |slug: &'static str| {
         let (team, owner) = business_with_owner(&app, slug);
         let mut business = Business {
@@ -735,7 +728,7 @@ async fn test_http_directory_media_trade_inverse_and_public_isolation() {
             .with_header("x-firstout-proxy-signature", &signature)
             .get("/api/v1/users")
             .await;
-        assert_eq!(sorted(&directory.expect(200), "id"), [own.user.clone()]);
+        assert_eq!(sorted(&directory.expect(200), "id"), [&*own.user]);
         assert!(!directory.text().contains("password_hash"));
         // Someone Clerk knows and we do not, with the owner's address.
         let unknown = own
@@ -767,7 +760,7 @@ async fn test_http_directory_media_trade_inverse_and_public_isolation() {
         own_skus.sort();
         assert_eq!(sorted(&catalogue, "id"), own_skus);
         let approved = personal.get("/api/v1/portal/organisations").await;
-        assert_eq!(sorted(&approved.expect(200), "id"), [own.access.clone()]);
+        assert_eq!(sorted(&approved.expect(200), "id"), [&*own.access]);
         let retired = Token::new(&own.portal_user)
             .claim("typ", "customer")
             .claim("team_id", own.team.as_str())
@@ -807,10 +800,7 @@ async fn test_http_directory_media_trade_inverse_and_public_isolation() {
     let public = as_shop(&shop(false).await, &a.team);
     let photo = |sku: &str| format!("{FEED}/{sku}/photo");
     let products = public.get(FEED).await.expect(200);
-    assert_eq!(
-        sorted(&products["products"], "source_sku_id"),
-        [a.sku.clone()]
-    );
+    assert_eq!(sorted(&products["products"], "source_sku_id"), [&*a.sku]);
     let own_photo = public.get(&photo(&a.sku)).await;
     assert_eq!(own_photo.status(), 200, "{}", own_photo.text());
     assert_eq!(own_photo.bytes(), a.image());

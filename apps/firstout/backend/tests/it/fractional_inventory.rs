@@ -8,12 +8,12 @@ use serde_json::{Value, json};
 use crate::support::{
     Client, TestApp,
     factories::{
-        accounts::decimal,
         purchasing::MINIMAL_PDF,
         rows::{column, create, insert},
         skus::sku,
         stock::{average_cost, default_bin, inventory_row},
         transfers::complete_transfer,
+        values::decimal,
     },
     row,
 };

@@ -6,7 +6,10 @@ use serde_json::{Value, json};
 
 use crate::support::{
     Client, Response, TestApp,
-    factories::ledger::{account_ids, dec, list, manual_body, money},
+    factories::{
+        ledger::{account_ids, list, manual_body},
+        values::{dec, decimal},
+    },
     row,
 };
 
@@ -31,8 +34,8 @@ async fn test_trial_balance_equals_after_posted_manual() {
         .await
         .expect(200);
     assert_eq!(
-        money(&body["total_debit_zar"]),
-        money(&body["total_credit_zar"])
+        decimal(&body["total_debit_zar"]),
+        decimal(&body["total_credit_zar"])
     );
     assert_eq!(row(&body["lines"], "code", "5000")["debit_zar"], "100.00");
     assert_eq!(row(&body["lines"], "code", "1100")["credit_zar"], "100.00");
@@ -112,8 +115,8 @@ async fn test_draft_excluded_from_trial_balance_and_cash() {
     assert!(!codes.contains("5000"));
     assert!(!codes.contains("1100"));
     assert_eq!(
-        money(&trial["total_debit_zar"]),
-        money(&trial["total_credit_zar"])
+        decimal(&trial["total_debit_zar"]),
+        decimal(&trial["total_credit_zar"])
     );
 
     let cash = owner
@@ -121,6 +124,6 @@ async fn test_draft_excluded_from_trial_balance_and_cash() {
         .await
         .expect(200);
     let bank = row(&cash["accounts"], "code", "1100");
-    assert_eq!(money(&bank["cash_in_zar"]), dec("0"));
-    assert_eq!(money(&bank["cash_out_zar"]), dec("0"));
+    assert_eq!(decimal(&bank["cash_in_zar"]), dec("0"));
+    assert_eq!(decimal(&bank["cash_out_zar"]), dec("0"));
 }

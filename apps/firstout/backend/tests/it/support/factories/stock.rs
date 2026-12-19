@@ -53,7 +53,8 @@ pub async fn on_hand(client: &Client, sku_id: &str, location_id: &str) -> f64 {
 }
 
 /// Receives a priced SKU at Kramerville and moves it all to Bedfordview. Returns the SKU
-/// and the Bedfordview location ID. Python's `_stocked_sku_at_bedford`.
+/// and the Bedfordview location ID. `_stocked_sku_at_bedford` of `test_permissions.py`, where
+/// the owner moves the stock; `stocked_at_bedfordview` has the warehouse move it.
 pub async fn stocked_at_bedford(
     app: &TestApp,
     owner: &Client,
@@ -155,4 +156,35 @@ pub async fn inventory_location(client: &Client, sku_id: &str, location_id: &str
 /// How much of a SKU `GET /inventory` shows at a location. Python's `_location_on_hand`.
 pub async fn on_hand_at(client: &Client, sku_id: &str, location_id: &str) -> Option<f64> {
     inventory_location(client, sku_id, location_id).await["on_hand"].as_f64()
+}
+
+/// Python's `_on_hand_or_zero`: what the inventory list shows at a location. Quantities are
+/// JSON numbers with a fraction (`2.0`), so compare them as `f64`.
+pub async fn on_hand_or_zero(client: &Client, sku_id: &str, location_id: &str) -> f64 {
+    let inventory = client.get("/api/v1/inventory").await.expect(200);
+    let found = |list: &Value, field: &str, wanted: &str| {
+        let rows = list.as_array().unwrap();
+        rows.iter().find(|row| row[field] == wanted).cloned()
+    };
+    found(&inventory, "sku_id", sku_id)
+        .and_then(|item| found(&item["locations"], "location_id", location_id))
+        .map_or(0.0, |place| place["on_hand"].as_f64().unwrap())
+}
+
+/// Python's `_stocked_sku_at_bedford`: received at Kramerville, priced at R1000 and moved to
+/// Bedfordview by the warehouse. Returns the SKU's and the location's ID.
+pub async fn stocked_at_bedfordview(
+    app: &TestApp,
+    owner: &Client,
+    our_ref: &str,
+    quantity: i64,
+) -> (String, String) {
+    let item = receive(app, owner, our_ref, quantity, "Kramerville").await;
+    let sku_id = item["id"].as_str().unwrap().to_owned();
+    set_retail_price(owner, &sku_id, "1000.00").await;
+    let kramerville = app.location_id(owner, "Kramerville").await;
+    let bedfordview = app.location_id(owner, "Bedfordview").await;
+    let warehouse = app.sign_in("warehouse@example.com").await;
+    complete_transfer(&warehouse, &kramerville, &bedfordview, &sku_id, quantity).await;
+    (sku_id, bedfordview)
 }
