@@ -352,12 +352,19 @@ impl TestApp {
     pub async fn overtake(&self, change: &str, request: impl Future<Output = Response>) {
         let (mut other, mut watcher) = (self.admin(), self.admin());
         other.batch_execute(&format!("BEGIN; {change}")).unwrap();
+        let holder = value(
+            &mut other,
+            "SELECT to_jsonb(pg_backend_pid()) AS value",
+            &[],
+        )
+        .to_string();
         let commit = web::block(move || {
             let waits = "SELECT to_jsonb(count(*) > 0) AS value FROM pg_stat_activity
-                         WHERE datname = current_database() AND wait_event_type = 'Lock'";
+                         WHERE datname = current_database() AND wait_event_type = 'Lock'
+                         AND $1::integer = ANY(pg_blocking_pids(pid))";
             let blocked = (0..1000).any(|_| {
                 thread::sleep(Duration::from_millis(10));
-                value(&mut watcher, waits, &[]) == true
+                value(&mut watcher, waits, &[&holder]) == true
             });
             assert!(blocked, "the request never waited for the changed row");
             other.batch_execute("COMMIT").unwrap();

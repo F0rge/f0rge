@@ -161,7 +161,9 @@ async fn test_personal_token_domain_workflow() {
     assert_eq!(failed["status"], "in_transit");
     let lines = failed["lines"].as_array().unwrap();
     assert_eq!(lines.len(), 2);
-    assert!(lines.iter().all(|line| line["qty_received"].is_null()));
+    for line in lines {
+        assert_eq!(line.get("qty_received"), Some(&Value::Null));
+    }
     assert_eq!(balances(&mcp, &sku_id).await, at_source("0"));
     let delivered = mcp.write(&receive("1")).await;
     assert_eq!(delivered["status"], "completed");

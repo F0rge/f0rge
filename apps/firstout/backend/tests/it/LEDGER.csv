@@ -438,7 +438,7 @@ tests/test_mcp_tokens.py,test_discovery_paging_and_runners_follow_current_member
 tests/test_mcp_transfers.py,test_mcp_and_staff_competing_for_stock,tests/it/mcp_transfers.rs,ported,"2 cases, over HTTP"
 tests/test_mcp_transfers.py,test_stocktake_start_waits_for_committed_dispatch,tests/it/mcp_transfers.rs,ported,The count is seen waiting instead of a 200 ms lock timeout
 tests/test_mcp_transfers.py,test_direct_dispatch_keeps_nonstandalone_or_large_transfers_in_warehouse,tests/it/mcp_transfers.rs,ported,
-tests/test_mcp_transfers.py,test_cancel_draft_leaves_shipped_and_pick_linked_transfers,tests/it/mcp_transfers.rs,ported,
+tests/test_mcp_transfers.py,test_cancel_draft_leaves_shipped_and_pick_linked_transfers,tests/it/mcp_transfers.rs,ported,HTTP case only. i-mcp must also call the cancellation handler with a visible draft and a different token team and verify typed not-found and unchanged draft.
 tests/test_mcp_transfers.py,test_catalogue_fails_closed,tests/it/mcp_transfers.rs,unit_pending,"HTTP half ported in mcp_transfers.rs; i-mcp owes the unit test of refused declarations (app.services.mcp_action_types.mcp_action and mcp_actions.catalogue), then sets ported"
 tests/test_mcp_workflow.py,test_personal_token_domain_workflow,tests/it/mcp_workflow.rs,ported,
 tests/test_migration_002.py,test_migration_002_seed_stores_lowercase_role,tests/it/migration_002.rs,ported,

@@ -199,7 +199,7 @@ async fn test_scoped_read_catalogue_and_safe_transfer_line_pagination() {
             json!({"transfer_id": transfer, "limit": 1, "offset": first["next_offset"]}),
         )
         .await;
-    assert_eq!(second["next_offset"], Value::Null);
+    assert_eq!(second.get("next_offset"), Some(&Value::Null));
     let lines: Vec<&Value> = [&first, &second]
         .iter()
         .flat_map(|page| page["lines"].as_array().unwrap())

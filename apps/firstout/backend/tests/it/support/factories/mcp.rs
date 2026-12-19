@@ -151,6 +151,7 @@ impl Mcp {
     /// The same as rows.
     pub async fn listed(&self) -> Vec<Listed> {
         let (mut tab, mut actions) = (String::new(), Vec::new());
+        let mut names = BTreeSet::new();
         let index = self.index().await;
         for line in index.lines().skip(1).filter(|line| !line.is_empty()) {
             if let Some(heading) = line.strip_prefix("## ") {
@@ -163,6 +164,7 @@ impl Mcp {
             });
             let (name, effect, description) =
                 parts.unwrap_or_else(|| panic!("not an action: {line}"));
+            assert!(names.insert(name), "duplicate action in resource: {name}");
             actions.push(Listed {
                 name: name.to_owned(),
                 tab: tab.clone(),
@@ -179,15 +181,27 @@ impl Mcp {
         let mut offered = BTreeMap::new();
         let found = self.call("find_actions", json!({})).await;
         for tab in found["domains"].as_array().unwrap() {
-            let mut offset = json!(0);
-            while !offset.is_null() {
+            // Actions may be relevant to several tabs, but only once within each tab.
+            let mut names = BTreeSet::new();
+            let mut offset = 0_u64;
+            loop {
                 let page = self
                     .call("find_actions", json!({"tab": tab, "offset": offset}))
                     .await;
                 for action in page["actions"].as_array().unwrap() {
-                    offered.insert(text(&action["name"]).to_owned(), action.clone());
+                    let name = text(&action["name"]);
+                    assert!(names.insert(name.to_owned()), "duplicate {name} in {tab}");
+                    offered.insert(name.to_owned(), action.clone());
                 }
-                offset = page["next_offset"].clone();
+                let next = page.get("next_offset").expect("missing next_offset");
+                if next.is_null() {
+                    break;
+                }
+                let next = next
+                    .as_u64()
+                    .expect("next_offset must be a nonnegative integer");
+                assert!(next > offset && next <= 10_000, "{tab}: {offset} -> {next}");
+                offset = next;
             }
         }
         offered
