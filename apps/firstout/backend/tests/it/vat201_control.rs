@@ -6,16 +6,17 @@ use actix_web::http::Method;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
-use super::ledger_invoices::pdf_pages;
 use crate::support::{
     TestApp,
     factories::{
         customers::create_customer,
         invoices::create_invoice,
-        ledger::{account_ids, dec, id_of, list, money, post_empty, signed_journal, system_entry},
+        ledger::{account_ids, id_of, list, post_empty, signed_journal, system_entry},
         roles::create_role,
+        values::{dec, decimal},
         vat201::create_vat_period,
     },
+    pdf,
 };
 
 const START: &str = "2026-09-01";
@@ -82,30 +83,30 @@ async fn test_control_reconciles_purchases_sales_settlements_and_other() {
     );
 
     let draft = client.get(&format!("{REPORT}{PERIOD}")).await.expect(200);
-    assert_eq!(money(&draft["input_tax"]), dec("180.06"));
-    assert_eq!(money(&draft["output_tax"]), dec("300"));
-    assert_eq!(money(&draft["net_vat_payable"]), dec("119.94"));
+    assert_eq!(decimal(&draft["input_tax"]), dec("180.06"));
+    assert_eq!(decimal(&draft["output_tax"]), dec("300"));
+    assert_eq!(decimal(&draft["net_vat_payable"]), dec("119.94"));
     let control = &draft["control"];
     let purchases: BTreeSet<&str> = list(&control["purchases"]).iter().map(id_of).collect();
     assert_eq!(purchases, BTreeSet::from([id_of(&purchase), &bill]));
     let others: BTreeMap<&str, Decimal> = list(&control["other"])
         .iter()
-        .map(|entry| (id_of(entry), money(&entry["amount"])))
+        .map(|entry| (id_of(entry), decimal(&entry["amount"])))
         .collect();
     let expected = [(id_of(&other), dec("12")), (id_of(&adjustment), dec("-5"))];
     assert_eq!(others, BTreeMap::from(expected));
-    assert_eq!(money(&control["opening"]), dec("30.03"));
-    assert_eq!(money(&control["settlements"]), dec("70"));
-    assert_eq!(money(&control["other_total"]), dec("7"));
-    assert_eq!(money(&control["sales_difference"]), dec("0"));
-    assert_eq!(money(&control["difference"]), dec("-32.97"));
-    assert_eq!(money(&control["closing"]), dec("86.97"));
+    assert_eq!(decimal(&control["opening"]), dec("30.03"));
+    assert_eq!(decimal(&control["settlements"]), dec("70"));
+    assert_eq!(decimal(&control["other_total"]), dec("7"));
+    assert_eq!(decimal(&control["sales_difference"]), dec("0"));
+    assert_eq!(decimal(&control["difference"]), dec("-32.97"));
+    assert_eq!(decimal(&control["closing"]), dec("86.97"));
     assert_eq!(
-        money(&control["closing"]),
-        money(&control["opening"]) + money(&draft["output_tax"])
-            - money(&draft["input_tax"])
-            - money(&control["settlements"])
-            + money(&control["other_total"])
+        decimal(&control["closing"]),
+        decimal(&control["opening"]) + decimal(&draft["output_tax"])
+            - decimal(&draft["input_tax"])
+            - decimal(&control["settlements"])
+            + decimal(&control["other_total"])
     );
 }
 
@@ -129,7 +130,7 @@ async fn test_imported_purchase_and_locked_exports() {
         .await
         .expect(200)["draft"]
         .take();
-    assert_eq!(money(&locked["net_vat_payable"]), dec("-15"));
+    assert_eq!(decimal(&locked["net_vat_payable"]), dec("-15"));
     assert_eq!(
         id_of(&locked["control"]["purchases"][0]),
         id_of(&imported[0])
@@ -146,7 +147,7 @@ async fn test_imported_purchase_and_locked_exports() {
         assert!(csv.text().contains(&line), "{}", csv.text());
         let pdf = client.get(&format!("{path}/pdf{suffix}")).await;
         assert_eq!(pdf.status(), 200);
-        let first = &pdf_pages(pdf.bytes())[0];
+        let first = &pdf::pages(pdf.bytes())[0];
         let lines =
             format!("19\nTotal input tax\n{amount}\n20\nVAT payable / refundable\n-{amount}");
         assert!(first.contains(&lines), "{first}");
@@ -177,7 +178,7 @@ async fn test_control_keeps_totals_but_scopes_live_and_frozen_journals() {
         let text = response.text();
         assert!(!text.contains(id_of(&purchase)) && !text.contains(id_of(&other)));
         let draft = body.get("draft").unwrap_or(&body);
-        assert_eq!(money(&draft["input_tax"]), dec("30"));
+        assert_eq!(decimal(&draft["input_tax"]), dec("30"));
         assert_eq!(draft["control"]["restricted"], json!(true));
         assert_eq!(draft["control"]["other"], json!([]));
         assert_eq!(draft["control"]["purchases"], json!([]));
@@ -208,7 +209,7 @@ async fn test_legacy_lock_does_not_recalculate_input() {
     signed_journal(&client, &ids, &bought, START, "posted").await;
 
     let draft = client.get(&url).await.expect(200)["draft"].take();
-    assert_eq!(money(&draft["input_tax"]), dec("0"));
+    assert_eq!(decimal(&draft["input_tax"]), dec("0"));
     assert_eq!(draft.get("control"), Some(&Value::Null));
     let note = draft["field_note"].as_str().unwrap();
     assert!(note.starts_with("As filed."));
@@ -238,13 +239,13 @@ async fn test_payment_refund_mixed_vat_and_unmatched_output() {
     ];
     let mixed = signed_journal(&owner, &ids, &lines, START, "posted").await;
     let draft = owner.get(&format!("{REPORT}{PERIOD}")).await.expect(200);
-    assert_eq!(money(&draft["output_tax"]), dec("0"));
-    assert_eq!(money(&draft["input_tax"]), dec("0"));
+    assert_eq!(decimal(&draft["output_tax"]), dec("0"));
+    assert_eq!(decimal(&draft["input_tax"]), dec("0"));
     let control = &draft["control"];
-    assert_eq!(money(&control["settlements"]), dec("-25"));
-    assert_eq!(money(&control["sales_difference"]), dec("25"));
-    assert_eq!(money(&control["closing"]), dec("40"));
+    assert_eq!(decimal(&control["settlements"]), dec("-25"));
+    assert_eq!(decimal(&control["sales_difference"]), dec("25"));
+    assert_eq!(decimal(&control["closing"]), dec("40"));
     let others: Vec<&str> = list(&control["other"]).iter().map(id_of).collect();
     assert_eq!(others, [id_of(&mixed)]);
-    assert_eq!(money(&control["other_total"]), dec("-10"));
+    assert_eq!(decimal(&control["other_total"]), dec("-10"));
 }

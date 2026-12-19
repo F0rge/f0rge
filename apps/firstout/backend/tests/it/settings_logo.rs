@@ -3,10 +3,7 @@
 use actix_web::http::Method;
 use serde_json::{Value, json};
 
-use crate::{
-    document_template::{pdf_page_count, pdf_text},
-    support::{Client, TestApp},
-};
+use crate::support::{Client, TestApp, pdf};
 
 /// 40 by 30 pixels of one colour.
 const TINY_JPEG: &[u8] = include_bytes!("fixtures/logo.jpg");
@@ -33,7 +30,7 @@ async fn test_invoice_pdf_ok_with_and_without_logo() {
         .await
         .expect(201);
     let without = printed(&owner, &customer, "2026-09-01", "Table", "1000.00").await;
-    assert!(!pdf_text(&without).is_empty());
+    assert!(!pdf::text(&without).is_empty());
 
     let upload = owner
         .request(Method::POST, "/api/v1/settings/logo")
@@ -43,5 +40,5 @@ async fn test_invoice_pdf_ok_with_and_without_logo() {
     assert_eq!(upload.status(), 200, "{}", upload.text());
 
     let with_logo = printed(&owner, &customer, "2026-09-02", "Chair", "500.00").await;
-    assert!(pdf_page_count(&with_logo) > 0);
+    assert!(!pdf::pages(&with_logo).is_empty());
 }

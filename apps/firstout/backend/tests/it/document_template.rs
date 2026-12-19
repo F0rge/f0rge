@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::support::{Client, Response, TestApp};
+use crate::support::{Client, Response, TestApp, pdf};
 
 const URL: &str = "/api/v1/settings/document-template";
 const PRINTED: &str = "Deliver after 10am please.";
@@ -22,30 +22,9 @@ fn with(template: &Value, changes: Value) -> Value {
     changed
 }
 
-// harness: proposed `support::pdf::text` and `support::pdf::pages`, over `lopdf` (notes/t-identity.md).
-/// Every page's text, one page per line. Python's `_pdf_text`.
-pub fn pdf_text(pdf: &[u8]) -> String {
-    panic!("harness needs support::pdf::text ({} bytes)", pdf.len())
-}
-
-// harness: proposed
-pub fn pdf_page_count(pdf: &[u8]) -> usize {
-    panic!("harness needs support::pdf::pages ({} bytes)", pdf.len())
-}
-
-/// Python's `assert_pdf_openable`.
-#[track_caller]
-fn assert_pdf_openable(pdf: &[u8]) {
-    assert!(pdf.starts_with(b"%PDF"), "missing %PDF header");
-    assert!(
-        pdf.windows(9).any(|part| part == b"startxref"),
-        "missing startxref"
-    );
-}
-
 /// The text with every run of white space as one space.
 fn flat(pdf: &[u8]) -> String {
-    let text = pdf_text(pdf);
+    let text = pdf::text(pdf);
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -151,7 +130,7 @@ async fn test_preview_without_a_document_uses_sample_data() {
         ("receipt", "Payment receipt"),
     ] {
         let pdf = previewed(&owner, json!({"template": template, "kind": kind})).await;
-        assert_pdf_openable(&pdf);
+        pdf::assert_openable(&pdf);
         assert_prints(&flat(&pdf), &[title, "Sample Customer"], &[]);
     }
     // The draft was only previewed, never saved.
@@ -276,7 +255,7 @@ async fn test_every_layout_option_renders() {
             json!({"table_header": "solid", "accent_colour": "#198038", "columns": {"line_vat": false}}),
         ] {
             let body = json!({"template": with(&base, options), "kind": kind});
-            assert_pdf_openable(&previewed(&owner, body).await);
+            pdf::assert_openable(&previewed(&owner, body).await);
         }
     }
     let quote = previewed(&owner, json!({"template": base, "kind": "quote"})).await;

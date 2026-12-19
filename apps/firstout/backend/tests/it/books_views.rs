@@ -9,10 +9,11 @@ use crate::support::{
         customers::create_customer,
         invoices::create_invoice,
         ledger::{
-            account_ids, dec, foreign_account, foreign_books_period, id_of, list, manual_body,
-            money, post_empty,
+            account_ids, foreign_account, foreign_books_period, id_of, list, manual_body,
+            post_empty,
         },
         roles::create_role,
+        values::{dec, decimal},
         vat201::{create_vat_period, foreign_vat_period},
     },
     row,
@@ -56,25 +57,25 @@ async fn test_books_ledger_balances_chart_and_comparison() {
     assert!(!response.text().contains("Another tenant"));
     let bank = row(&data["accounts"], "code", "1100");
     let figures =
-        ["opening", "debit", "credit", "movement", "closing"].map(|key| money(&bank[key]));
+        ["opening", "debit", "credit", "movement", "closing"].map(|key| decimal(&bank[key]));
     assert_eq!(figures, [80, 140, 60, 80, 160].map(Decimal::from));
     let month_ends = list(&bank["month_ends"]);
     let last_two: Vec<Decimal> = month_ends[month_ends.len() - 2..]
         .iter()
-        .map(money)
+        .map(decimal)
         .collect();
     assert_eq!(last_two, [80, 160].map(Decimal::from));
-    assert_eq!(money(&data["profit"]["gross_profit"]), dec("80"));
+    assert_eq!(decimal(&data["profit"]["gross_profit"]), dec("80"));
     let months = list(&data["months"]);
     assert_eq!(months.len(), 12);
     let previous = owner
         .get(&format!("{REPORTS}ledger?from=2026-08-01&to=2026-08-31"))
         .await
         .expect(200);
-    assert_eq!(money(&months[10]["sales"]), dec("80"));
-    assert_eq!(money(&previous["profit"]["sales"]), dec("80"));
-    assert_eq!(money(&months[11]["net_profit"]), dec("80"));
-    assert_eq!(money(&data["profit"]["net_profit"]), dec("80"));
+    assert_eq!(decimal(&months[10]["sales"]), dec("80"));
+    assert_eq!(decimal(&previous["profit"]["sales"]), dec("80"));
+    assert_eq!(decimal(&months[11]["net_profit"]), dec("80"));
+    assert_eq!(decimal(&data["profit"]["net_profit"]), dec("80"));
 
     let late = owner.get(&format!("{REPORTS}pre-lock{RANGE}")).await;
     let checks = late.expect(200);
@@ -145,7 +146,7 @@ async fn test_vat_period_documents_history_and_tenant() {
     let documents = list(&sources["documents"]);
     assert_eq!(documents.len(), 1);
     assert_eq!(documents[0]["id"], invoice["id"]);
-    assert_eq!(money(&documents[0]["vat"]), dec("15"));
+    assert_eq!(decimal(&documents[0]["vat"]), dec("15"));
 
     let other = app.add_team("vat-other");
     let hidden = foreign_vat_period(&app, other, "2026-01-01", "2026-02-28", None);

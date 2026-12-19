@@ -7,19 +7,21 @@ use serde_json::json;
 use crate::support::{
     Client, TestApp,
     factories::{
+        catalogue::ensure_category,
         customers::create_customer,
         invoices::create_invoice,
-        ledger::{account_balances, dec, id_of, list, money, post_empty},
+        ledger::{account_balances, id_of, list, post_empty},
         purchasing::receive,
-        skus::{ensure_category, set_retail_price, sku},
+        skus::{set_retail_price, sku},
         transfers::complete_transfer,
+        values::{dec, decimal},
     },
 };
 
 /// Python's autouse fixture: SKU writes resolve category names to existing categories only.
 async fn with_seating() -> TestApp {
     let app = TestApp::new().await;
-    ensure_category(&app, "Seating", None);
+    ensure_category(&app, "Seating");
     app
 }
 
@@ -69,9 +71,9 @@ async fn test_till_sale_of_seating_sku_hits_4010_on_pnl() {
         list(&report["income"])
             .iter()
             .find(|line| line["code"] == code)
-            .map(|line| money(&line["amount_zar"]))
+            .map(|line| decimal(&line["amount_zar"]))
     };
-    assert_eq!(income("4010"), Some(money(&sale["subtotal_ex_vat"])));
+    assert_eq!(income("4010"), Some(decimal(&sale["subtotal_ex_vat"])));
     assert_eq!(income("4000").unwrap_or_default(), dec("0"));
 }
 
@@ -128,8 +130,8 @@ async fn test_damage_on_seating_sku_hits_stock_adj_5110() {
             row["document_type"] == "stock_adjustment" && row["document_id"] == created["id"]
         })
         .unwrap();
-    assert_eq!(money(&posted["debit_total_zar"]), dec("200.00"));
-    assert_eq!(money(&posted["credit_total_zar"]), dec("200.00"));
+    assert_eq!(decimal(&posted["debit_total_zar"]), dec("200.00"));
+    assert_eq!(decimal(&posted["credit_total_zar"]), dec("200.00"));
 }
 
 #[actix_web::test]

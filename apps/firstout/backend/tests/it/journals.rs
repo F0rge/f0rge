@@ -6,8 +6,9 @@ use uuid::Uuid;
 use crate::support::{
     TestApp,
     factories::{
-        ledger::{account_balances, account_ids, dec, id_of, list, manual_body, money, post_empty},
+        ledger::{account_balances, account_ids, id_of, list, manual_body, post_empty},
         roles::create_role,
+        values::{dec, decimal},
     },
     row,
 };
@@ -303,5 +304,5 @@ async fn test_draft_journal_can_be_deleted() {
 #[test]
 #[should_panic(expected = "not a decimal string")]
 fn money_refuses_a_missing_amount() {
-    money(&Value::Null);
+    decimal(&Value::Null);
 }
