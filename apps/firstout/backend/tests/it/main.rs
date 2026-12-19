@@ -12,6 +12,7 @@ mod contract;
 mod directory_scope;
 mod foundation;
 mod health;
+mod kernel;
 mod ledger;
 mod locations;
 mod mcp_actor;
