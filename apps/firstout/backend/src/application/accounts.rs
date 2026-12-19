@@ -1,15 +1,92 @@
-//! Seeding the chart of accounts. Lane i-ledger adds the account use cases.
+//! Ledger accounts, and seeding the chart of accounts. Posting to them is in `ledger`.
+
+use rust_decimal::Decimal;
+use uuid::Uuid;
 
 use crate::{
     domain::{
         accounts::{
-            AccountType, BANK_ACCOUNT_SEEDS, CATEGORY_ACCOUNTS, CATEGORY_MAPS, CHART_OF_ACCOUNTS,
-            CODE_BANK, NewAccount,
+            AccountChange, AccountOption, AccountResponse, AccountType, BANK_ACCOUNT_SEEDS,
+            CATEGORY_ACCOUNTS, CATEGORY_MAPS, CHART_OF_ACCOUNTS, CODE_BANK, NewAccount,
+            archive_block_reason, require_bank_flag_allowed,
         },
-        error::Result,
+        error::{Error, Found, Result},
     },
-    infrastructure::db::{Tx, accounts},
+    infrastructure::db::{
+        Tx,
+        accounts::{self, BalanceFilter},
+    },
 };
+
+/// Every account by code, with its balance.
+pub fn list(tx: &mut Tx<'_>) -> Result<Vec<AccountResponse>> {
+    let team_id = tx.team_id()?;
+    let accounts = accounts::list(tx, team_id)?;
+    let mut balances = accounts::balances(tx, &BalanceFilter::default())?;
+    Ok(accounts
+        .into_iter()
+        .map(|account| {
+            let balance = balances.remove(&account.id).unwrap_or_default();
+            AccountResponse::new(account, balance)
+        })
+        .collect())
+}
+
+pub fn options(tx: &mut Tx<'_>) -> Result<Vec<AccountOption>> {
+    let team_id = tx.team_id()?;
+    let accounts = accounts::list(tx, team_id)?;
+    Ok(accounts.into_iter().map(AccountOption::from).collect())
+}
+
+pub fn create(tx: &mut Tx<'_>, new: &NewAccount) -> Result<AccountResponse> {
+    if accounts::by_code(tx, &new.code)?.is_some() {
+        return Err(Error::conflict("An account with this code already exists"));
+    }
+    require_bank_flag_allowed(new.kind, new.is_bank)?;
+    let now = tx.now();
+    // As in Python, the loser of two simultaneous creates gets a 500.
+    let id = accounts::insert(tx, new, now)?;
+    let team_id = tx.team_id()?;
+    let account = accounts::by_id(tx, team_id, id)?.found("Account not found")?;
+    Ok(AccountResponse::new(account, Decimal::ZERO))
+}
+
+pub fn update(tx: &mut Tx<'_>, id: Uuid, change: AccountChange) -> Result<AccountResponse> {
+    let team_id = tx.team_id()?;
+    // Postings lock the account for share, so a balance cannot move while it is archived.
+    let found = if change.is_archived.is_some() {
+        accounts::lock_by_id(tx, team_id, id)?
+    } else {
+        accounts::by_id(tx, team_id, id)?
+    };
+    let before = found.found("Account not found")?;
+    if change.is_archived == Some(true) {
+        let balance = accounts::balance(tx, id)?;
+        if let Some(reason) = archive_block_reason(before.is_system, balance) {
+            return Err(Error::conflict(reason));
+        }
+    }
+    let mut account = before.clone();
+    if let Some(name) = change.name {
+        account.name = name;
+    }
+    if let Some(is_archived) = change.is_archived {
+        account.is_archived = is_archived;
+    }
+    if let Some(tax_treatment) = change.tax_treatment {
+        account.tax_treatment = tax_treatment;
+    }
+    if let Some(is_bank) = change.is_bank {
+        require_bank_flag_allowed(account.kind, is_bank)?;
+        account.is_bank = is_bank;
+    }
+    if account != before {
+        let now = tx.now();
+        account = accounts::save(tx, &before, &account, now)?;
+    }
+    let balance = accounts::balance(tx, id)?;
+    Ok(AccountResponse::new(account, balance))
+}
 
 pub fn seed_chart_if_empty(tx: &mut Tx<'_>) -> Result<()> {
     if accounts::count(tx)? == 0 {
