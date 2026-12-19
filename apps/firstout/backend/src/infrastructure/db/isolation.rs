@@ -4,7 +4,7 @@
 
 use diesel::{
     prelude::*,
-    sql_types::{Bool, Nullable, Text},
+    sql_types::{Bool, Integer, Nullable, Text},
 };
 
 use crate::{
@@ -104,7 +104,7 @@ pub fn verify_runtime_role(conn: &mut PgConnection, require_rls: bool) -> Result
 }
 
 /// Tables the migration role created need explicit grants to the runtime role.
-fn verify_portal_directory_grants(conn: &mut PgConnection) -> Result<()> {
+pub fn verify_portal_directory_grants(conn: &mut PgConnection) -> Result<()> {
     for table in ["public.portal_access", "public.portal_invitations"] {
         let exists: Answer = diesel::sql_query("SELECT to_regclass($1) IS NOT NULL AS answer")
             .bind::<Text, _>(table)
@@ -127,6 +127,56 @@ fn verify_portal_directory_grants(conn: &mut PgConnection) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// What turning isolation on needs, before any table changes: the role the server really
+/// uses, on the database the owner is about to change, with every grant it will need.
+pub fn verify_before_activation(
+    owner: &mut PgConnection,
+    runtime: &mut PgConnection,
+) -> Result<()> {
+    verify_runtime_role(runtime, false)?;
+    if endpoint(owner)? != endpoint(runtime)? {
+        return Err(refuse(
+            "Migration and runtime connections must target the same database",
+        ));
+    }
+    let lacks_grants = format!(
+        "SELECT NOT bool_and(has_table_privilege(current_user, c.oid, privilege)) AS answer
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS privilege
+         WHERE {TENANT_TABLES}"
+    );
+    if ask(runtime, &lacks_grants)? {
+        return Err(refuse("Runtime role lacks application DML grants"));
+    }
+    Ok(())
+}
+
+#[derive(QueryableByName, PartialEq, Eq)]
+struct Endpoint {
+    #[diesel(sql_type = Text)]
+    database: String,
+    #[diesel(sql_type = Nullable<Text>)]
+    address: Option<String>,
+    #[diesel(sql_type = Nullable<Integer>)]
+    port: Option<i32>,
+}
+
+fn endpoint(conn: &mut PgConnection) -> QueryResult<Endpoint> {
+    diesel::sql_query(
+        "SELECT current_database()::text AS database, inet_server_addr()::text AS address,
+                inet_server_port() AS port",
+    )
+    .get_result(conn)
+}
+
+/// Whether the original business is the only one.
+pub fn is_home_only(conn: &mut PgConnection) -> Result<bool> {
+    ask(
+        conn,
+        "SELECT count(*) = 1 AND bool_and(slug = 'firstout') AS answer FROM teams",
+    )
 }
 
 #[derive(QueryableByName)]

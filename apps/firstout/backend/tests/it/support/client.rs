@@ -21,7 +21,7 @@ pub struct Client {
 }
 
 impl Client {
-    pub(super) fn new(app: InProcess) -> Self {
+    pub fn new(app: InProcess) -> Self {
         Self {
             app,
             headers: vec![("host".into(), "test".into())],

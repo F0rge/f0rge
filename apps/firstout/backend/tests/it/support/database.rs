@@ -217,6 +217,54 @@ impl TestDatabase {
         Self { name, keep: false }
     }
 
+    /// Without a single table. Its name starts with `kind`.
+    pub fn empty(kind: &str) -> Self {
+        ensure_app_role();
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let number = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let name = format!("{kind}{}empty{number}", prefix());
+        connect(server())
+            .batch_execute(&format!("CREATE DATABASE \"{name}\""))
+            .unwrap();
+        Self { name, keep: false }
+    }
+
+    /// As the last Python release leaves one: Alembic's version table and no Diesel table,
+    /// the app role granted, isolation not yet active.
+    pub fn at_alembic_head() -> Self {
+        static TEMPLATE: OnceLock<String> = OnceLock::new();
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let template = TEMPLATE.get_or_init(|| {
+            let mut template = Self::empty("");
+            template.keep = true;
+            let mut owner = template.admin();
+            migrations::run_pending(&mut owner).unwrap();
+            owner
+                .batch_execute(
+                    "DROP TABLE __diesel_schema_migrations;
+                     CREATE TABLE alembic_version (
+                         version_num varchar(32) NOT NULL CONSTRAINT alembic_version_pkc PRIMARY KEY
+                     );
+                     INSERT INTO alembic_version VALUES ('153_home_page');",
+                )
+                .unwrap();
+            migrations::grant_runtime(&mut owner, APP_ROLE).unwrap();
+            template.name.clone()
+        });
+        let number = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let name = format!("{}alembic{number}", prefix());
+        connect(server())
+            .batch_execute(&format!(
+                "CREATE DATABASE \"{name}\" TEMPLATE \"{template}\""
+            ))
+            .unwrap();
+        Self { name, keep: false }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     /// As the superuser: sees and writes every business's rows.
     pub fn admin(&self) -> PgConnection {
         connect(&url_for(&self.name))
