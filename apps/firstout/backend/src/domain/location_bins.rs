@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use super::{
     error::{Error, Result},
+    text::strip,
     time::Timestamp,
 };
 
@@ -35,7 +36,7 @@ pub fn grid_bin_code(row_code: &str, bay: i32, level: i32) -> String {
 }
 
 pub fn normalize_row_code(raw: &str) -> Result<String> {
-    let value = raw.trim().to_uppercase();
+    let value = strip(raw).to_uppercase();
     if value.is_empty() || value.chars().count() > 8 {
         return Err(Error::validation("row_code must be 1–8 characters"));
     }

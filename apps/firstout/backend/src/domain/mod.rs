@@ -62,6 +62,7 @@ pub mod suspect_price;
 pub mod tax_invoices;
 pub mod team_settings;
 pub mod tenant_signup;
+pub mod text;
 pub mod text_enum;
 pub mod time;
 pub mod users;

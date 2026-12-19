@@ -10,8 +10,11 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::domain::{
+    document_template::DocumentTemplate,
     error::Result,
     identity::{ClerkSession, SessionNeeds},
+    printed_document::DocumentData,
+    seller::SellerDetails,
 };
 
 pub trait Clock: Send + Sync {
@@ -78,6 +81,20 @@ pub trait Storage: Send + Sync {
     fn presigned_url(&self, tenant: Uuid, reference: &str, seconds: u32) -> Result<Option<String>>;
 }
 
+pub trait ImageProcessor: Send + Sync {
+    /// Prepares an uploaded image as a bounded JPEG.
+    fn prepare_upload(&self, image: &[u8]) -> Result<Vec<u8>>;
+}
+
+pub trait DocumentPrinter: Send + Sync {
+    fn print(
+        &self,
+        data: &DocumentData,
+        template: &DocumentTemplate,
+        seller: &SellerDetails,
+    ) -> Result<Vec<u8>>;
+}
+
 /// The model that reads supplier documents (OpenRouter chat completions).
 pub trait DocumentModel: Send + Sync {
     /// 503 `document_llm_unconfigured` without a key, 400 when the service is unreachable.
@@ -98,5 +115,7 @@ pub struct Ports {
     pub sessions: Arc<dyn SessionVerifier>,
     pub identity: Arc<dyn IdentityProvider>,
     pub storage: Arc<dyn Storage>,
+    pub images: Arc<dyn ImageProcessor>,
+    pub printer: Arc<dyn DocumentPrinter>,
     pub documents: Arc<dyn DocumentModel>,
 }

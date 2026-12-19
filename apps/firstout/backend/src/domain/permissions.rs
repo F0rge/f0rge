@@ -1,5 +1,6 @@
 //! The permission catalogue, the role presets and what each kind of route requires.
 
+use super::text::strip;
 use std::collections::BTreeSet;
 
 pub const USERS_MANAGE: &str = "users.manage";
@@ -181,7 +182,7 @@ pub fn validate_permission_keys(keys: &[String]) -> Result<BTreeSet<String>, Str
 
 pub fn slugify_role_name(name: &str, suffix: Option<u32>) -> String {
     let mut slug = String::new();
-    for ch in name.trim().to_lowercase().chars() {
+    for ch in strip(name).to_lowercase().chars() {
         if ch.is_alphanumeric() {
             slug.push(ch);
         } else if !slug.ends_with('-') {

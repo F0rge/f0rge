@@ -292,13 +292,21 @@ impl Tx<'_> {
     ///
     /// Only for the places listed under "Transactions" in the port's plan. Inside a savepoint
     /// it does nothing: the outer step decides.
+    /// Propagate errors to `Db::tx`. A failed constraint check leaves the current segment
+    /// aborted. If setting up the next segment fails after the commit, the prior segment is
+    /// already durable.
     pub fn checkpoint(&mut self) -> Result<()> {
         let status = AnsiTransactionManager::transaction_manager_status_mut(self.conn);
         if status.transaction_depth()?.map(u32::from) != Some(1) {
             return Ok(());
         }
-        // AND CHAIN keeps the isolation level. The settings were local to the old transaction.
+        // A failed transaction would answer COMMIT with a silent rollback. This also
+        // checks deferred keys before the commit. AND CHAIN keeps the isolation level,
+        // and the new transaction starts with its default constraint modes.
+        self.conn.batch_execute("SET CONSTRAINTS ALL IMMEDIATE")?;
         self.conn.batch_execute("COMMIT AND CHAIN")?;
+        // Restore only the settings for every request. Temporary privileges, such as
+        // invitation approval, expire at the commit.
         start(self.conn)?;
         match self.context.tenant {
             Some(tenant) => set_config(self.conn, "app.tenant_id", &tenant.to_string()),

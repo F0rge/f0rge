@@ -3,7 +3,7 @@
 use rust_decimal::Decimal;
 
 use super::{A4, Canvas, Font, MM};
-use crate::domain::seller::SellerDetails;
+use crate::domain::{seller::SellerDetails, text::strip};
 
 pub struct PackingLine {
     pub our_ref: String,
@@ -42,7 +42,7 @@ pub fn build(po_number: &str, lines: &[PackingLine], seller: &SellerDetails) -> 
             format!("Barcode: {}", line.our_barcode),
             format!("Name: {}", line.name),
         ];
-        let finish = line.fabric.trim();
+        let finish = strip(&line.fabric);
         if !finish.is_empty() && finish != "-" {
             rows.push(format!("Finish: {finish}"));
         }

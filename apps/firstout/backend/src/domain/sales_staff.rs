@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::{
     error::{Error, Result},
     money::cents,
+    text::words,
     time::Timestamp,
 };
 
@@ -37,7 +38,7 @@ impl SalesColleague {
     pub fn served_by(&self) -> &str {
         match self.short_name.as_deref() {
             Some(short_name) if !short_name.is_empty() => short_name,
-            _ => self.name.split_whitespace().next().unwrap_or_default(),
+            _ => words(&self.name).next().unwrap_or_default(),
         }
     }
 }
@@ -202,6 +203,7 @@ pub fn commission_report(
     let unattributed = CommissionRow::new(None, by_colleague.remove(&None).unwrap_or_default());
     let everyone = || rows.iter().chain([&unattributed]);
     let sum = |amount: fn(&CommissionRow) -> Decimal| everyone().map(amount).fold(zero(), add);
+    let commission = rows.iter().map(|row| row.commission).fold(zero(), add);
     CommissionReport {
         month: from_date.format("%Y-%m").to_string(),
         from_date,
@@ -211,7 +213,11 @@ pub fn commission_report(
         excluded_ex_vat: sum(|row| row.excluded_ex_vat),
         credit_deductions: sum(|row| row.credit_deductions),
         net_commissionable: sum(|row| row.net_commissionable),
-        commission: sum(|row| row.commission),
+        commission: if commission.is_zero() {
+            zero()
+        } else {
+            commission
+        },
         rows,
         unattributed,
     }
@@ -233,6 +239,13 @@ impl CommissionRow {
         let rate = colleague
             .as_ref()
             .map_or_else(zero, |colleague| colleague.commission_rate);
+        let mut commission = cents(net_commissionable * rate / Decimal::ONE_HUNDRED);
+        // Decimal multiplication by zero loses the sign that Python retains. The
+        // same sign is needed when a tiny negative result rounds to zero cents.
+        if commission.is_zero() {
+            commission
+                .set_sign_negative((net_commissionable < Decimal::ZERO) ^ (rate < Decimal::ZERO));
+        }
         let invoices = documents
             .iter()
             .filter(|document| document.kind == "invoice");
@@ -246,7 +259,7 @@ impl CommissionRow {
             excluded_ex_vat: sum("invoice", |document| document.excluded_ex_vat),
             credit_deductions,
             net_commissionable,
-            commission: cents(net_commissionable * rate / Decimal::ONE_HUNDRED),
+            commission,
             commission_rate: rate,
             short_name: colleague
                 .as_ref()
@@ -260,6 +273,26 @@ impl CommissionRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_credit_only_month_keeps_negative_zero_on_the_commission_row() {
+        let day = NaiveDate::from_ymd_opt(2026, 3, 1).unwrap();
+        let credit = CommissionDocument {
+            kind: "credit_note",
+            id: Uuid::nil(),
+            number: "CN-1".into(),
+            invoice_id: Uuid::nil(),
+            invoice_number: "INV-1".into(),
+            issue_date: day,
+            customer_name: "Synthetic buyer".into(),
+            commissionable_ex_vat: Decimal::ONE,
+            excluded_ex_vat: zero(),
+        };
+        let report = commission_report((day, day), vec![], vec![(None, credit)]);
+        let value = serde_json::to_value(report).unwrap();
+        assert_eq!(value["unattributed"]["commission"], "-0.00");
+        assert_eq!(value["commission"], "0.00");
+    }
 
     #[test]
     fn months_are_read_as_python_reads_them() {
