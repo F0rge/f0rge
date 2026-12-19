@@ -8,6 +8,7 @@ use crate::support::{
         skus::{id, opening_sku},
         storefront::{feed, publish, shop},
         till::{SALES, basket, fill_basket, line},
+        till_baskets::lapse,
         values::text,
     },
     row,
@@ -51,19 +52,6 @@ impl Shelf {
         let lines = [line(&self.sofa, quantity, "0")];
         fill_basket(&self.owner, &open, &lines, &[]).await
     }
-
-    /// Python's `_lapse`: the basket and its reservations expired five minutes ago.
-    fn lapse(&self, basket: &Value) {
-        for (table, column) in [("till_baskets", "id"), ("stock_reservations", "holder_id")] {
-            let changed = self.app.sql(
-                &format!(
-                    "UPDATE {table} SET expires_at = now() - interval '5 minutes' WHERE {column} = $1::uuid"
-                ),
-                &[id(basket)],
-            );
-            assert_eq!(changed, 1, "{table}");
-        }
-    }
 }
 
 #[track_caller]
@@ -95,7 +83,7 @@ async fn test_expired_reservation_is_not_subtracted() {
     let reserved = shelf.product().await;
     assert_eq!(reserved["available_quantity"], 1);
 
-    shelf.lapse(&basket);
+    lapse(&shelf.app, "till_baskets", id(&basket));
     let lapsed = shelf.product().await;
     assert_eq!(lapsed["available_quantity"], 5);
     assert_newer(&lapsed, &reserved);
@@ -138,7 +126,7 @@ async fn test_revision_is_stable_without_change_and_survives_prune() {
     assert_eq!(shelf.product().await["revision"], reserved["revision"]);
 
     // Lazy expiry (not yet pruned): the revision rises to the expiry time.
-    shelf.lapse(&basket);
+    lapse(&shelf.app, "till_baskets", id(&basket));
     let lapsed = shelf.product().await;
     assert_eq!(lapsed["available_quantity"], 5);
     assert_newer(&lapsed, &reserved);
