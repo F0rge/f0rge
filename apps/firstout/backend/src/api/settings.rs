@@ -11,7 +11,7 @@ use super::{
     extract::{FormFields, Json},
     input::{Fault, Patch, StrictInt, ge, le, max_length, min_length, pattern},
     reply::{Reply, ok, pdf},
-    session::{Staff, blocking},
+    session::{Staff, app_state, blocking},
     stored_files::{StoredImage, admit_photo_read, photo_form, stored_image_admitted},
 };
 use crate::{
@@ -273,7 +273,7 @@ async fn upload_logo(
     request: HttpRequest,
     payload: actix_web::web::Payload,
 ) -> Reply {
-    let (decoder, form) = photo_form::<LogoForm>(&request, payload).await?;
+    let (decoder, form) = photo_form::<LogoForm>(&request, payload, Require::SETTINGS).await?;
     let (data, decoder, original_rate) = staff
         .run(Require::SETTINGS, form, move |tx, (_, mut files)| {
             let (content_type, data) = files.take("logo").map_or_else(Default::default, |file| {
@@ -291,18 +291,25 @@ async fn upload_logo(
     })
     .await?;
     let staff = Staff::extract(&request).await?;
-    let company = staff
-        .run_steps(Require::SETTINGS, (), move |steps, ()| {
-            let _admitted = decoder;
-            let (company, replaced) =
-                steps.tx(|tx| settings::replace_logo(tx, &jpeg, original_rate))?;
-            if let Some(key) = replaced {
-                let storage = &*steps.state().ports().storage;
-                settings::delete_logo(storage, company.0.team_id, &key);
-            }
-            Ok(company)
+    let (company, replaced) = staff
+        .run_photo_write(
+            Require::SETTINGS,
+            settings::lock_logo_write,
+            move |tx, ()| {
+                let _admitted = decoder;
+                settings::replace_logo(tx, &jpeg, original_rate)
+            },
+        )
+        .await?;
+    if let Some(key) = replaced {
+        let storage = app_state(&request)?.ports().storage.clone();
+        let tenant = company.0.team_id;
+        blocking(move || {
+            settings::delete_logo(&*storage, tenant, &key);
+            Ok(())
         })
         .await?;
+    }
     ok(SettingsResponse::try_from(company)?)
 }
 

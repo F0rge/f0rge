@@ -686,7 +686,8 @@ async fn upload_sku_photo(
     sku_id: Path<Uuid>,
     payload: actix_web::web::Payload,
 ) -> Reply {
-    let (decoder, form) = photo_form::<SkuPhotoForm>(&request, payload).await?;
+    let (decoder, form) =
+        photo_form::<SkuPhotoForm>(&request, payload, Require::CATALOGUE_MUTATE).await?;
     let (id, data, decoder) = staff
         .run(
             Require::CATALOGUE_MUTATE,
@@ -714,10 +715,14 @@ async fn upload_sku_photo(
     // Permissions and archive/gallery state can change while the body is being decoded.
     let staff = Staff::extract(&request).await?;
     ok(staff
-        .run(Require::CATALOGUE_MUTATE, (), move |tx, ()| {
-            let _admitted = decoder;
-            skus::save_photo(tx, id, &jpeg)
-        })
+        .run_photo_write(
+            Require::CATALOGUE_MUTATE,
+            move |tx| skus::lock_photo_upload(tx, id),
+            move |tx, sku| {
+                let _admitted = decoder;
+                skus::save_photo(tx, sku, &jpeg)
+            },
+        )
         .await?)
 }
 

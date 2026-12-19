@@ -76,6 +76,29 @@ impl Staff {
         .await
     }
 
+    /// The final photo write runs after decoding. The domain lock also orders this write
+    /// with staff and role changes. Refresh authority after any wait for those locks.
+    pub(super) async fn run_photo_write<L: Send + 'static, T: Send + 'static>(
+        self,
+        require: Require,
+        lock: impl FnOnce(&mut Tx<'_>) -> Result<L> + Send + 'static,
+        write: impl FnOnce(&mut Tx<'_>, L) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        blocking(move || {
+            let credential = self.caller?.verify(&self.state)?;
+            self.state.tx(None, |tx| {
+                let staff = staff_access::enter(tx, &credential)?;
+                staff_access::require(tx, require)?;
+                let target = lock(tx)?;
+                staff_access::lock_photo_writer(tx, &staff)?;
+                staff_access::enter(tx, &credential)?;
+                staff_access::require(tx, require)?;
+                write(tx, target)
+            })
+        })
+        .await
+    }
+
     /// Like `run`, for the few use cases that commit more than once or call another service
     /// between transactions. Authorisation commits first; `work` opens its own transactions.
     pub async fn run_steps<I: Input, T: Send + 'static>(

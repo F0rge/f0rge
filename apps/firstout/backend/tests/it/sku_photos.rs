@@ -662,7 +662,18 @@ async fn test_cold_copy_rejects_an_upload_before_collecting_its_form() {
     assert_eq!(cold.status(), 200, "{}", cold.text());
     assert_eq!(busy.status(), 503, "{}", busy.text());
     assert_eq!(busy.header("cache-control"), Some("no-store"));
-    assert!(queued.is_empty(), "{queued:#?}");
+    assert!(
+        queued.iter().any(|sql| sql.contains("memberships")),
+        "{queued:#?}"
+    );
+    assert!(
+        queued.iter().all(|sql| {
+            ["FOR UPDATE", "FOR NO KEY UPDATE", "INSERT", "UPDATE"]
+                .iter()
+                .all(|word| !sql.contains(word))
+        }),
+        "{queued:#?}"
+    );
     assert_eq!(ordinary.status(), 200);
     upload(&owner, &second, &jpeg(20, 20, GREY)).await;
 }
@@ -920,4 +931,137 @@ async fn test_storefront_legacy_png_becomes_a_black_jpeg() {
         .into_rgb8();
     assert_eq!(jpeg.dimensions(), (1, 1));
     assert_eq!(jpeg.get_pixel(0, 0).0, [0, 0, 0]);
+}
+
+#[actix_web::test]
+async fn test_photo_writes_recheck_membership_after_the_team_lock() {
+    use std::time::Duration;
+
+    use crate::support::factories::concurrency::RowLock;
+
+    let image = jpeg(20, 20, GREY);
+    for logo in [false, true] {
+        let app = TestApp::new().await;
+        let owner = app.owner().await;
+        let sku = create_sku(&owner).await;
+        let (url, field) = if logo {
+            ("/api/v1/settings/logo".to_owned(), "logo")
+        } else {
+            (format!("{sku}/photo"), "photo")
+        };
+        let bucket = Bucket::new(&app);
+        let before = if logo {
+            owner
+                .request(Method::POST, &url)
+                .multipart(&[], &[(field, "original.jpg", "image/jpeg", &image)])
+                .send()
+                .await
+                .expect(200);
+            let fetched = owner.get(&url).await;
+            assert_eq!(fetched.status(), 200);
+            fetched.bytes().to_vec()
+        } else {
+            Vec::new()
+        };
+        bucket.taken();
+        let team_id = app.team_id().to_string();
+        let mut team = RowLock::hold(&app, "SELECT id FROM teams WHERE id = $1::uuid", &team_id);
+        let pending = owner
+            .request(Method::POST, &url)
+            .multipart(&[], &[(field, "new.jpg", "image/jpeg", &image)])
+            .send();
+        let revoke = async {
+            let waiting = tokio::time::timeout(Duration::from_secs(3), team.wait_for_waiting(1))
+                .await
+                .is_ok();
+            team.change(
+                "UPDATE memberships SET is_disabled = true WHERE team_id = $1::uuid
+                 AND user_id = (SELECT id FROM users WHERE email = 'owner@example.com')",
+                &team_id,
+            );
+            team.release();
+            waiting
+        };
+        let (response, waiting) = futures_util::future::join(pending, revoke).await;
+        assert_eq!(
+            response.status(),
+            401,
+            "{url}, waited={waiting}: {}",
+            response.text()
+        );
+        assert!(waiting, "write never waited for the team lock at {url}");
+        assert_eq!(response.json()["detail"], "Invalid membership");
+        assert_eq!(bucket.taken(), (0, 0), "{url}");
+        assert_eq!(
+            app.sql(
+                "UPDATE memberships SET is_disabled = false WHERE team_id = $1::uuid
+                 AND user_id = (SELECT id FROM users WHERE email = 'owner@example.com')",
+                &[&team_id],
+            ),
+            1,
+        );
+        let after = owner.get(&url).await;
+        if logo {
+            assert_eq!(after.status(), 200);
+            assert_eq!(after.bytes(), before);
+        } else {
+            assert_eq!(after.status(), 404);
+        }
+    }
+}
+
+#[actix_web::test]
+async fn test_slow_photo_body_leaves_the_only_database_connection_free() {
+    use std::time::Duration;
+
+    use actix_web::{test::TestRequest, web::Bytes};
+    use firstout_backend::app::InProcess;
+    use futures_util::stream;
+    use tokio::sync::oneshot;
+
+    let app = TestApp::new().await;
+    let state = app.state_with_pool(1);
+    let server = InProcess::new(state.clone()).await;
+    let token = app.token_for("owner@example.com").sign();
+    let client = Client::new(server.clone()).with_bearer(&token);
+    let url = format!("{}/photo", create_sku(&client).await);
+    let request = || {
+        TestRequest::post()
+            .uri(&url)
+            .insert_header(("content-type", "multipart/form-data; boundary=b"))
+    };
+
+    let denied_body: actix_http::BoxedPayloadStream = Box::pin(stream::poll_fn(|_| {
+        panic!("the anonymous request's body was polled")
+    }));
+    let (denied, _) = request().to_request().replace_payload(denied_body.into());
+    assert_eq!(server.call(denied).await.unwrap().status(), 401);
+
+    let (entered, observed) = oneshot::channel();
+    let (release, resume) = oneshot::channel();
+    let slow_body: actix_http::BoxedPayloadStream = Box::pin(stream::once(async move {
+        entered.send(()).unwrap();
+        resume.await.unwrap();
+        Ok(Bytes::from_static(b"--b--\r\n"))
+    }));
+    let (pending, _) = request()
+        .insert_header(("authorization", format!("Bearer {token}")))
+        .to_request()
+        .replace_payload(slow_body.into());
+    let other_request = async {
+        tokio::time::timeout(Duration::from_secs(3), observed)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(state.ports().images.try_start().is_none());
+        let ordinary =
+            tokio::time::timeout(Duration::from_secs(2), client.get("/api/v1/auth/me")).await;
+        release.send(()).unwrap();
+        ordinary
+    };
+    let (uploaded, ordinary) =
+        futures_util::future::join(server.call(pending), other_request).await;
+    assert_eq!(ordinary.unwrap().status(), 200);
+    assert_eq!(uploaded.unwrap().status(), 422);
+    assert!(state.ports().images.try_start().is_some());
 }

@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use actix_web::{
-    HttpRequest, HttpResponse,
+    FromRequest, HttpRequest, HttpResponse,
     http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, ETAG, IF_NONE_MATCH, VARY},
     web,
 };
@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::{
     extract::Form,
     reply::Reply,
-    session::{app_state, blocking, header},
+    session::{Staff, app_state, blocking, header},
 };
 use crate::{
     application::{
@@ -24,6 +24,7 @@ use crate::{
     },
     domain::{
         error::{Error, Found, Result},
+        permissions::Require,
         stored_files::{ImageSize, keys_digest, media_type_for_storage_key},
         text::strip,
     },
@@ -42,11 +43,16 @@ pub(super) fn admit_photo_read(req: &HttpRequest) -> Result<OwnedSemaphorePermit
     app_state(req)?.try_photo_request().ok_or_else(photos_busy)
 }
 
-/// Reserve capacity before polling the upload stream or scheduling database work.
+/// Authorize in a short transaction, then reserve capacity before polling the upload stream.
 pub(super) async fn photo_form<T: 'static>(
     req: &HttpRequest,
     payload: web::Payload,
+    require: Require,
 ) -> Result<(Box<dyn ImageJob>, Form<T>)> {
+    Staff::extract(req)
+        .await?
+        .run(require, (), |_, ()| Ok(()))
+        .await?;
     let decoder = app_state(req)?
         .ports()
         .images

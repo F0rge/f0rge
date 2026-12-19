@@ -550,10 +550,15 @@ pub fn check_photo_upload(tx: &mut Tx<'_>, id: Uuid) -> Result<()> {
     check_photo_target(&find(tx, id)?)
 }
 
-/// Rechecks the target with the catalogue and SKU locked before writing the prepared photo.
-pub fn save_photo(tx: &mut Tx<'_>, id: Uuid, jpeg: &[u8]) -> Result<SkuResponse> {
-    let before = lock_one(tx, id)?;
+/// The target held across the final authorization and write.
+pub fn lock_photo_upload(tx: &mut Tx<'_>, id: Uuid) -> Result<Sku> {
+    lock_one(tx, id)
+}
+
+/// Rechecks the locked target before writing the prepared photo.
+pub fn save_photo(tx: &mut Tx<'_>, before: Sku, jpeg: &[u8]) -> Result<SkuResponse> {
     check_photo_target(&before)?;
+    let id = before.id;
     // The curated import names these files after their content.
     let digest = content_digest(jpeg);
     let is_digest = |key: &String| {
