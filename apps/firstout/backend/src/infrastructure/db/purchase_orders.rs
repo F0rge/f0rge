@@ -302,7 +302,7 @@ pub fn edit_line(
     before: &PoLine,
     data: &LineWrite,
     now: Timestamp,
-) -> QueryResult<()> {
+) -> QueryResult<PoLine> {
     let qty = Decimal::from(data.qty);
     let description = nonblank(data.description.as_deref());
     let notes = nonblank(data.notes.as_deref());
@@ -313,7 +313,7 @@ pub fn edit_line(
         && before.notes == notes
         && before.factory_unit_amount == Some(data.factory_unit_amount)
     {
-        return Ok(());
+        return Ok(before.clone());
     }
     diesel::update(l::table.find(before.id))
         .set((
@@ -327,8 +327,9 @@ pub fn edit_line(
                 .then(|| l::factory_unit_amount.eq(data.factory_unit_amount)),
             l::updated_at.eq(now),
         ))
-        .execute(conn)?;
-    Ok(())
+        .returning(LineRow::as_returning())
+        .get_result::<LineRow>(conn)
+        .map(PoLine::from)
 }
 
 pub fn assign_sku(

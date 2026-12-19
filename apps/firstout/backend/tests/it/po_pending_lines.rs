@@ -366,3 +366,26 @@ async fn test_proforma_confirm_keeps_unmatched_lines_pending() {
     assert_eq!(unmatched["description"], "Uncoded throw");
     assert_eq!(unmatched["supplier_code"], "UNKNOWN");
 }
+
+#[actix_web::test]
+async fn test_repeated_line_id_replaces_each_field_with_the_last_edit() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_supplier(&owner, "Repeated line supplier").await;
+    let item = sku("REPEATED-PO-LINE").create(&owner).await;
+    let order = raise_order(
+        &owner,
+        &supplier,
+        json!([loose_line("Original", 2, "10.00")]),
+    )
+    .await;
+    let id = &order["lines"][0]["id"];
+    let saved = owner.patch(&order_path(&order), json!({
+        "lines": [
+            {"id": id, "sku_id": item["id"], "description": "Temporary", "qty": 3, "factory_unit_amount": "30.00"},
+            {"id": id, "sku_id": null, "description": "Original", "qty": 2, "factory_unit_amount": "10.00"},
+        ]
+    })).await.expect(200);
+    assert_eq!(saved["lines"], order["lines"]);
+    assert_eq!(saved["needs_sku_count"], 1);
+}

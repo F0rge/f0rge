@@ -1,6 +1,6 @@
 //! Purchase-order lifecycle, commercial documents, and stock receipt.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rust_decimal::Decimal;
 use uuid::Uuid;
@@ -142,20 +142,30 @@ pub fn update_pending(
     let now = tx.now();
     let tidy = |value: Option<String>| nonblank(value.as_deref());
     orders::edit_header(tx, &order, reference.map(tidy), notes.map(tidy), now)?;
+    let mut stored: HashMap<_, _> = existing
+        .into_iter()
+        .map(|line| (line.row.id, line.row))
+        .collect();
     let mut seen = HashSet::new();
-    for line in &lines {
-        if let Some(line_id) = line.id {
-            let before = existing
-                .iter()
-                .find(|row| row.row.id == line_id)
+    // Python flushes staged edits when it inserts a new line. Within each flush,
+    // the last edit to an existing line wins, even when it restores the prior values.
+    for batch in lines.split_inclusive(|line| line.id.is_none()) {
+        let edits: BTreeMap<_, _> = batch
+            .iter()
+            .filter_map(|line| line.id.map(|id| (id, line)))
+            .collect();
+        for (line_id, edit) in edits {
+            let before = stored
+                .get_mut(&line_id)
                 .found("Purchase order line not found")?;
-            orders::edit_line(tx, &before.row, line, now)?;
+            *before = orders::edit_line(tx, before, edit, now)?;
             seen.insert(line_id);
-        } else {
+        }
+        if let Some(new) = batch.last().filter(|line| line.id.is_none()) {
             seen.extend(orders::insert_lines(
                 tx,
                 id,
-                std::slice::from_ref(line),
+                std::slice::from_ref(new),
                 now,
             )?);
         }
