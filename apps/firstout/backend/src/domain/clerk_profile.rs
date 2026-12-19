@@ -32,3 +32,13 @@ pub fn verified_primary_email(user: &Value) -> Result<String> {
         .map(|email| email.to_lowercase())
         .ok_or_else(|| Error::validation("A valid verified email is required"))
 }
+
+/// First and last name, else the username, else nothing.
+pub fn display_name(user: &Value) -> String {
+    let part = |name: &str| user[name].as_str().unwrap_or_default().trim().to_owned();
+    let name = format!("{} {}", part("first_name"), part("last_name"));
+    match name.trim() {
+        "" => user["username"].as_str().unwrap_or_default().to_owned(),
+        name => name.to_owned(),
+    }
+}

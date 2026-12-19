@@ -1,7 +1,7 @@
 //! The refusals, formats and orders of the ledger routes that Python's own tests leave open.
 //!
 //! Each test sends a list of requests and compares every status and body with what the Python
-//! app answered, kept in `fixtures/ledger_<name>.json`. IDs are numbered in order of
+//! app answered, kept in `fixtures/<name>.json`. IDs are numbered in order of
 //! appearance and times are blanked.
 
 use std::{collections::HashMap, fs, path::PathBuf};
@@ -22,13 +22,13 @@ use crate::support::{
 };
 
 #[derive(Default)]
-struct Transcript {
+pub(crate) struct Transcript {
     steps: Vec<Value>,
     ids: HashMap<Uuid, usize>,
 }
 
 impl Transcript {
-    fn add(&mut self, what: &str, response: &Response) {
+    pub(crate) fn add(&mut self, what: &str, response: &Response) {
         let text = response.text();
         let body = serde_json::from_str(&text).unwrap_or(Value::String(text));
         let body = self.plain(body);
@@ -60,8 +60,8 @@ impl Transcript {
 
     /// `LEDGER_GOLDEN=write` with `FO_BRIDGE=1` records Python's answers instead.
     #[track_caller]
-    fn compare(self, name: &str) {
-        let file = format!("tests/it/fixtures/ledger_{name}.json");
+    pub(crate) fn compare(self, name: &str) {
+        let file = format!("tests/it/fixtures/{name}.json");
         let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(file);
         if std::env::var("LEDGER_GOLDEN").is_ok_and(|mode| mode == "write") {
             let lines: Vec<String> = self.steps.iter().map(Value::to_string).collect();
@@ -147,7 +147,7 @@ async fn accounts_and_category_maps_answer_as_python_did() {
         log.add("set map", &owner.put(MAPS, body).await);
     }
     log.add("maps after", &owner.get(MAPS).await);
-    log.compare("accounts");
+    log.compare("ledger_accounts");
 }
 
 #[actix_web::test]
@@ -429,7 +429,7 @@ async fn journals_answer_as_python_did() {
     log.add("bad history query", &owner.get(&events("quote", "x")).await);
     log.add("no history query", &owner.get("/api/v1/books-events").await);
     log.add("balances", &owner.get("/api/v1/accounts").await);
-    log.compare("journals");
+    log.compare("ledger_journals");
 }
 
 #[actix_web::test]
@@ -518,7 +518,7 @@ async fn books_periods_answer_as_python_did() {
         "books may not reopen",
         &books.post(&format!("{second}/reopen"), reason("x")).await,
     );
-    log.compare("periods");
+    log.compare("ledger_periods");
 }
 
 #[actix_web::test]
@@ -592,7 +592,7 @@ async fn journal_imports_answer_as_python_did() {
         "till may not",
         &send_file(&till, "preview", "csv", b"x").await,
     );
-    log.compare("imports");
+    log.compare("ledger_imports");
 }
 
 async fn send_file(client: &Client, action: &str, field: &str, csv: &[u8]) -> Response {

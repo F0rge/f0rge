@@ -74,6 +74,7 @@ text_columns! {
     crate::domain::stock_adjustments::StockAdjustmentStatus,
     crate::domain::stock_reservations::HolderKind,
     crate::domain::stocktakes::StocktakeStatus,
+    crate::domain::tenant_signup::InvitationStatus,
 }
 
 column_type!(Timestamp, diesel::sql_types::Timestamp);

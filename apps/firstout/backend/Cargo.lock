@@ -1075,6 +1075,7 @@ dependencies = [
  "actix-http",
  "actix-multipart",
  "actix-web",
+ "base64 0.22.1",
  "bcrypt",
  "blake2",
  "chrono",
