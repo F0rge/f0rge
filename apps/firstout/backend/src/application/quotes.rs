@@ -265,19 +265,30 @@ fn build_lines(
 }
 
 pub fn mark_sent(tx: &mut Tx<'_>, id: Uuid, user_id: Uuid) -> Result<QuoteResponse> {
-    stage_mark_sent(tx, id)?;
-    get(tx, id, Some(user_id))
+    let resent = stage_mark_sent(tx, id)?;
+    read_marked_sent(tx, id, user_id, resent)
 }
 
-pub fn stage_mark_sent(tx: &mut Tx<'_>, id: Uuid) -> Result<()> {
+pub fn stage_mark_sent(tx: &mut Tx<'_>, id: Uuid) -> Result<Option<Quote>> {
     let quote = find(tx, id)?;
     require_draft_or_sent(&quote, "marked sent")?;
-    // SQLAlchemy assigns the same value to an already-sent quote without writing it.
-    if quote.status == QuoteStatus::Draft {
-        let now = tx.now();
-        db::set_status(tx, id, QuoteStatus::Sent, now)?;
+    if quote.status == QuoteStatus::Sent {
+        return Ok(Some(quote));
     }
-    Ok(())
+    let now = tx.now();
+    db::set_status(tx, id, QuoteStatus::Sent, now)?;
+    Ok(None)
+}
+
+pub fn read_marked_sent(
+    tx: &mut Tx<'_>,
+    id: Uuid,
+    user_id: Uuid,
+    resent: Option<Quote>,
+) -> Result<QuoteResponse> {
+    let current = find(tx, id)?;
+    // On a no-op resend the Python request retains its original quote header.
+    response(tx, resent.unwrap_or(current), Some(user_id))
 }
 
 pub fn cancel(tx: &mut Tx<'_>, id: Uuid, user_id: Uuid) -> Result<QuoteResponse> {
@@ -455,6 +466,11 @@ fn linked_orders(tx: &mut Tx<'_>, quotes: &[Quote]) -> Result<HashMap<Uuid, (Uui
 
 pub fn get(tx: &mut Tx<'_>, id: Uuid, user_id: Option<Uuid>) -> Result<QuoteResponse> {
     let quote = find(tx, id)?;
+    response(tx, quote, user_id)
+}
+
+fn response(tx: &mut Tx<'_>, quote: Quote, user_id: Option<Uuid>) -> Result<QuoteResponse> {
+    let id = quote.id;
     let customer = customer(tx, quote.customer_id)?;
     let lines = db::lines(tx, &[id])?;
     let skus = line_skus(tx, &lines)?;

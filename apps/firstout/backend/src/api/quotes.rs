@@ -233,9 +233,9 @@ async fn mark_quote_sent(staff: Staff, id: Path<Uuid>) -> Reply {
     ok(staff
         .run(Require::QUOTES, id, |tx, id| {
             let user_id = tx.user_id()?;
-            quotes::stage_mark_sent(tx, id)?;
+            let resent = quotes::stage_mark_sent(tx, id)?;
             tx.checkpoint()?;
-            quotes::get(tx, id, Some(user_id))
+            quotes::read_marked_sent(tx, id, user_id, resent)
         })
         .await?)
 }
