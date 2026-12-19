@@ -191,6 +191,41 @@ async fn test_preview_on_a_real_invoice() {
 }
 
 #[actix_web::test]
+async fn test_preview_on_a_real_payment_receipt() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let invoice = invoice(&owner, json!({})).await;
+    let payment = owner
+        .post(
+            "/api/v1/payments",
+            json!({
+                "direction": "in",
+                "invoice_id": invoice["id"],
+                "amount": "25.00",
+                "currency": "ZAR",
+                "paid_on": "2026-09-02",
+                "tender": "eft",
+            }),
+        )
+        .await
+        .expect(201);
+    let mut template = default_template();
+    template["wording"]["receipt"]["title"] = json!("Receipt preview");
+    let pdf = previewed(
+        &owner,
+        json!({"template": template, "kind": "receipt", "sample_id": payment["id"]}),
+    )
+    .await;
+    let shown = [
+        "Receipt preview",
+        payment["payment_number"].as_str().unwrap(),
+        invoice["invoice_number"].as_str().unwrap(),
+        "Invoice Customer",
+    ];
+    assert_prints(&flat(&pdf), &shown, &["Sample Customer"]);
+}
+
+#[actix_web::test]
 async fn test_a_bad_stored_template_never_breaks_the_pdf() {
     let app = TestApp::new().await;
     let owner = app.owner().await;

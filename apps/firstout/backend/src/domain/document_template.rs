@@ -1,5 +1,6 @@
 //! How a business prints its customer documents: tax invoice, quote, credit note, receipt.
 
+use super::text::strip;
 use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
@@ -234,7 +235,7 @@ pub fn is_colour(text: &str) -> bool {
 
 /// The text without its outer blanks, or `None` when nothing is left.
 pub fn not_blank(text: &str) -> Option<String> {
-    Some(text.trim().to_owned()).filter(|text| !text.is_empty())
+    Some(strip(text).to_owned()).filter(|text| !text.is_empty())
 }
 
 pub fn each_section_once(keys: &[SectionKey]) -> bool {

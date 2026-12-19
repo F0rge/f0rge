@@ -24,8 +24,9 @@ use crate::{
     },
 };
 
-type SaveLine = fn(&mut PgConnection, &DraftLine, Timestamp) -> QueryResult<()>;
-type SaveTotals = fn(&mut PgConnection, &DraftDocument, Timestamp) -> QueryResult<()>;
+type SaveLine = fn(&mut PgConnection, &DraftLine, &DraftLine, Timestamp) -> QueryResult<()>;
+type SaveTotals =
+    fn(&mut PgConnection, &DraftDocument, &DraftDocument, Timestamp) -> QueryResult<()>;
 
 pub fn count(tx: &mut Tx<'_>, customer_id: Uuid) -> Result<DraftDocumentCounts> {
     Ok(DraftDocumentCounts {
@@ -72,11 +73,11 @@ pub fn reprice(tx: &mut Tx<'_>, customer_id: Uuid) -> Result<DraftDocumentCounts
             let now = tx.now();
             for (line, old) in draft.lines.iter().zip(&before.lines) {
                 if line != old {
-                    save_line(tx, line, now)?;
+                    save_line(tx, old, line, now)?;
                 }
             }
             if draft.totals() != before.totals() {
-                save_totals(tx, &draft, now)?;
+                save_totals(tx, before, &draft, now)?;
             }
         }
     }

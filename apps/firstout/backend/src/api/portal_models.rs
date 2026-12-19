@@ -1,5 +1,6 @@
 //! Request and response models of the trade portal. Lane i-orders writes its routes.
 
+use crate::domain::text::strip;
 use rust_decimal::Decimal;
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -33,7 +34,7 @@ pub struct PortalMeResponse {
 }
 
 fn address(value: String) -> Result<String, Fault> {
-    let cleaned = value.trim().to_lowercase();
+    let cleaned = strip(&value).to_lowercase();
     if cleaned.contains('@') {
         Ok(cleaned)
     } else {

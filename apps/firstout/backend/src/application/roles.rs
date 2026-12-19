@@ -10,6 +10,7 @@ use crate::{
         error::{Error, Found, Result},
         permissions::{ROLE_PRESETS, SLUG_OWNER, slugify_role_name, validate_permission_keys},
         roles::{NewRole, Role},
+        text::strip,
     },
     infrastructure::db::{Tx, directory, roles},
 };
@@ -26,7 +27,7 @@ pub fn create(tx: &mut Tx<'_>, name: &str, keys: &[String]) -> Result<Role> {
     permissions::require_delegable_permissions(tx, &actor_role, &keys, None)?;
     let role = NewRole {
         slug: unique_slug(tx, team_id, name)?,
-        name: name.trim().to_owned(),
+        name: strip(name).to_owned(),
         is_system: false,
         is_owner_preset: false,
         permissions: keys,
@@ -55,7 +56,7 @@ pub fn update(
     permissions::require_delegable_permissions(tx, &actor_role, &touched, Some(&role.slug))?;
 
     let now = tx.now();
-    let name = name.map(str::trim);
+    let name = name.map(strip);
     if let Some(name) = name.filter(|name| *name != role.name) {
         let renamed = Role {
             name: name.to_owned(),

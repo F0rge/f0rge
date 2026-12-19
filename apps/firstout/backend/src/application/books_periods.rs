@@ -10,6 +10,7 @@ use crate::{
             check_lock_range, check_range, overlaps, period_locked, plan_lock,
         },
         error::{Error, Found, Result},
+        text::strip,
     },
     infrastructure::db::{OnIntegrity, Tx, books_periods},
 };
@@ -105,7 +106,7 @@ pub fn lock_through(
 }
 
 pub fn reopen(tx: &mut Tx<'_>, id: Uuid, user_id: Uuid, reason: &str) -> Result<BooksPeriod> {
-    let reason = reason.trim();
+    let reason = strip(reason);
     if reason.is_empty() {
         return Err(Error::validation("reason is required"));
     }

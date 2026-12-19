@@ -4,6 +4,7 @@
 //! Build a list of `Flow` and give it to `print`. Sizes are in points. Layout is worked out in
 //! `f64`, as in Python, so a line that just fits there just fits here.
 
+use crate::domain::text::is_space;
 use std::collections::VecDeque;
 
 use super::{Canvas, Colour, Font, Image, string_width};
@@ -205,7 +206,7 @@ fn width(text: &str, font: Font, size: f64) -> f64 {
 
 /// Blanks that separate words. A no-break space does not.
 fn is_blank(ch: char) -> bool {
-    (ch.is_whitespace() && ch != '\u{a0}') || matches!(ch, '\u{1c}'..='\u{1f}' | '\u{200b}')
+    (is_space(ch) && ch != '\u{a0}') || ch == '\u{200b}'
 }
 
 fn words(spans: impl Iterator<Item = Span>) -> Vec<Word> {

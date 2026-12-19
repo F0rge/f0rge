@@ -86,7 +86,6 @@ fn is_signed(secret: &str, delivery: &Delivery, payload: &[u8], now: i64) -> boo
     mac.update(format!("{id}.{}.", sent.floor() as i64).as_bytes());
     mac.update(payload);
     for part in signature.split(' ') {
-        // As the Svix library does: a part it cannot read refuses the whole header.
         let mut fields = part.split(',');
         let (Some(version), Some(digest), None) = (fields.next(), fields.next(), fields.next())
         else {
@@ -96,7 +95,9 @@ fn is_signed(secret: &str, delivery: &Delivery, payload: &[u8], now: i64) -> boo
             continue;
         }
         let Ok(digest) = BASE64.decode(digest) else {
-            return false;
+            // An unreadable digest cannot match. A delivery can also carry a valid
+            // signature from another key during rotation.
+            continue;
         };
         // Compares in constant time.
         if mac.clone().verify_slice(&digest).is_ok() {

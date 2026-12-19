@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use super::{numbering, ports::Storage, team_settings};
+use super::{credit_notes, numbering, payments, ports::Storage, tax_invoices, team_settings};
 use crate::{
     domain::{
         document_template::{DocumentKind, DocumentTemplate},
@@ -12,12 +12,11 @@ use crate::{
         printed_document::DocumentData,
         seller::SellerDetails,
         team_settings::{SequenceChange, SettingsChange, TeamSettings},
+        text::strip,
         text_enum::TextEnum,
     },
-    infrastructure::{
-        db::{Tx, document_sequences, locations, team_settings as rows},
-        images::{DEFAULT_LONGEST_EDGE, resize_image},
-        pdf::document,
+    infrastructure::db::{
+        Tx, document_sequences, draft_documents, locations, team_settings as rows,
     },
 };
 
@@ -115,14 +114,14 @@ pub fn replace_logo(
     data: &[u8],
 ) -> Result<(Company, Option<String>)> {
     let before = team_settings::get_or_create(tx)?;
-    let content_type = content_type.split(';').next().unwrap_or_default().trim();
+    let content_type = strip(content_type.split(';').next().unwrap_or_default());
     if !content_type.is_empty() && !LOGO_TYPES.contains(&content_type.to_lowercase().as_str()) {
         return Err(Error::validation("Logo must be JPEG or PNG"));
     }
     if data.is_empty() {
         return Err(Error::validation("Logo file is required"));
     }
-    let image = resize_image(data, DEFAULT_LONGEST_EDGE).map_err(Error::internal)?;
+    let image = tx.ports().images.prepare_upload(data)?;
     let path = format!("company/logo-{}.jpg", Uuid::new_v4());
     let key = tx.ports().storage.save(before.team_id, &path, &image)?;
     let settings = TeamSettings {
@@ -173,9 +172,10 @@ pub fn print_document(
 ) -> Result<Vec<u8>> {
     let settings = team_settings::get_or_create(tx)?;
     let seller = seller_from(tx, &settings)?;
+    let printer = &tx.ports().printer;
     match draft {
-        Some(template) => document::build(data, template, &seller),
-        None => document::build(data, &saved_template(&settings).0, &seller),
+        Some(template) => printer.print(data, template, &seller),
+        None => printer.print(data, &saved_template(&settings).0, &seller),
     }
 }
 
@@ -221,10 +221,17 @@ pub fn preview_document(
     print_document(tx, &data, Some(template))
 }
 
-/// What a stored document prints. i-billing adds invoices, credit notes and receipts here,
-/// i-orders adds quotes: `invoices::document_data(tx, id)` and so on.
-fn document_data(_tx: &mut Tx<'_>, kind: DocumentKind, _id: Uuid) -> Result<DocumentData> {
-    Err(Error::internal(format!(
-        "printing a stored {kind} is not ported yet"
-    )))
+/// What a stored document prints. i-orders replaces the last arm with its own
+/// `document_data(tx, id)`: until then an unknown quote is refused as it should be, and a real
+/// one fails.
+fn document_data(tx: &mut Tx<'_>, kind: DocumentKind, id: Uuid) -> Result<DocumentData> {
+    match kind {
+        DocumentKind::Invoice => tax_invoices::document_data(tx, id),
+        DocumentKind::CreditNote => credit_notes::document_data(tx, id),
+        DocumentKind::Receipt => payments::document_data(tx, id),
+        DocumentKind::Quote if !draft_documents::quote_exists(tx, id)? => {
+            Err(Error::not_found("Quote not found"))
+        }
+        DocumentKind::Quote => Err(Error::internal("printing a stored quote is not ported yet")),
+    }
 }

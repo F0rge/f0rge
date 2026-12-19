@@ -6,6 +6,7 @@ use super::{
     customers::{Customer, PriceClassification},
     error::{Error, Result},
     skus::Sku,
+    text::{is_space, strip},
     vat::ex_to_inc,
 };
 
@@ -14,7 +15,7 @@ use super::{
 /// These never override the customer's classification: `Cin7 Tier 4` stored prices including
 /// VAT as excluding. Only the name counts.
 pub fn is_cin7_generated_price_list(name: &str) -> bool {
-    let Some(kind) = name.trim().strip_prefix("Cin7 ") else {
+    let Some(kind) = strip(name).strip_prefix("Cin7 ") else {
         return false;
     };
     if let Some(tier) = kind.strip_prefix("Tier ") {
@@ -92,7 +93,7 @@ pub fn price_list_missing_note(list_name: &str, our_ref: &str) -> String {
 
 /// A line's price warning as a customer may see it: without `price_list_missing_note`.
 pub fn customer_price_warning(warning: &str) -> Option<String> {
-    let shown = without_list_note(warning).unwrap_or(warning).trim();
+    let shown = strip(without_list_note(warning).unwrap_or(warning));
     (!shown.is_empty()).then(|| shown.to_owned())
 }
 
@@ -107,7 +108,7 @@ fn without_list_note(warning: &str) -> Option<&str> {
         if name.is_empty() || name.contains('\n') {
             return None;
         }
-        let word_end = after.find(char::is_whitespace).unwrap_or(after.len());
+        let word_end = after.find(is_space).unwrap_or(after.len());
         let stop = after[..word_end].rfind('.').filter(|stop| *stop > 0)?;
         Some(&after[stop + 1..])
     })
@@ -146,7 +147,7 @@ pub fn pdf_unit_basis_note(including_vat: bool) -> &'static str {
 }
 
 /// Python's `f"{value:.2f}"`, which rounds half to even.
-pub(super) fn two_decimals(value: Decimal) -> String {
+pub fn two_decimals(value: Decimal) -> String {
     super::money::quantize(value, 2, super::money::HALF_EVEN).to_string()
 }
 

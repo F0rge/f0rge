@@ -56,6 +56,7 @@ macro_rules! text_columns {
 text_columns! {
     crate::domain::accounts::AccountType,
     crate::domain::accounts::TaxTreatment,
+    crate::domain::bills::BillApproval,
     crate::domain::books_events::BooksDocumentType,
     crate::domain::books_events::BooksEventAction,
     crate::domain::books_periods::BooksPeriodEventAction,
@@ -68,12 +69,15 @@ text_columns! {
     crate::domain::journals::JournalStatus,
     crate::domain::locations::LocationType,
     crate::domain::numbering::DocumentType,
+    crate::domain::payments::PaymentDirection,
+    crate::domain::payments::PaymentTender,
     crate::domain::settlement::SettlementStatus,
     crate::domain::sku_overview::ArrivingStatus,
     crate::domain::stock_adjustments::StockAdjustmentReason,
     crate::domain::stock_adjustments::StockAdjustmentStatus,
     crate::domain::stock_reservations::HolderKind,
     crate::domain::stocktakes::StocktakeStatus,
+    crate::domain::tax_invoices::InvoiceSource,
     crate::domain::tenant_signup::InvitationStatus,
 }
 

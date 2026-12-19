@@ -10,6 +10,7 @@ use crate::{
             NewSupplier, Supplier, SupplierChange, SupplierSummary, normalize_address,
             normalize_currency, normalize_vat_number,
         },
+        text::strip,
     },
     infrastructure::db::{OnIntegrity, Tx, suppliers},
 };
@@ -86,7 +87,7 @@ pub fn update(tx: &mut Tx<'_>, id: Uuid, change: SupplierChange) -> Result<Suppl
     }
     let mut supplier = before.clone();
     if let Some(name) = change.name {
-        let name = name.unwrap_or_default().trim().to_owned();
+        let name = strip(&name.unwrap_or_default()).to_owned();
         if name.is_empty() {
             return Err(Error::validation("Supplier name is required"));
         }

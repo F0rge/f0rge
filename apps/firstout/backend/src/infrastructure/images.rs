@@ -17,6 +17,8 @@ use libheif_rs::{
     ColorSpace, DecodingOptions, FileTypeResult, HeifContext, LibHeif, RgbChroma, check_file_type,
 };
 
+use crate::{application::ports::ImageProcessor, domain::error::Error};
+
 pub const DEFAULT_LONGEST_EDGE: u32 = 2048;
 const QUALITY: u8 = 85;
 const MIB: u64 = 1024 * 1024;
@@ -73,6 +75,14 @@ pub(super) fn limit_memory() -> ImageError {
 
 fn pixel_count(width: u32, height: u32) -> u64 {
     u64::from(width) * u64::from(height)
+}
+
+pub struct JpegImageProcessor;
+
+impl ImageProcessor for JpegImageProcessor {
+    fn prepare_upload(&self, image: &[u8]) -> crate::domain::error::Result<Vec<u8>> {
+        resize_image(image, DEFAULT_LONGEST_EDGE).map_err(Error::internal)
+    }
 }
 
 /// The photo upright as a JPEG, no side longer than `longest_edge`. Never enlarges. Reads

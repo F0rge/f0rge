@@ -288,8 +288,15 @@ Tests may be `unit` in the ledger when they call an internal function: put the p
 
 - `rust_decimal` holds 28 digits and drops an exponent: Python's `1E+2` prints `100`. Division can differ from Python's in the last of 28 digits; round at the same place as the Python.
 - `Decimal::round_dp` rounds half to even, like `quantize` without a mode. `ROUND_HALF_UP` is `RoundingStrategy::MidpointAwayFromZero`.
+- Use `domain::text::strip` for Python `str.strip()` and `domain::text::words` for `str.split()` with no separator. Pydantic `StringConstraints(strip_whitespace=True)` uses `api::input::strip()`.
 - `BTreeSet<String>` and Python's `sorted()` agree on order; PostgreSQL's `ORDER BY` on text uses the locale.
 - `Error` in `unit_of_work` undoes only that step. The request still commits if you swallow it. A failed statement swallowed **outside** a savepoint or `unit_of_work` makes the whole request a 500 and saves nothing.
 - Never call `reqwest` outside a port: the blocking client panics on an async thread. Use `infrastructure::http::HTTP`; it follows no redirect, as httpx does not.
 - Never use `connection_info()` or a forwarded header to learn the host: the caller chooses them.
 - `staff.run` closures are `'static`: move what you need into them.
+
+## Known Python wire differences
+
+- Signed webhook JSON with `NaN`, overflowing exponents, a BOM, excessive nesting or lone surrogates can be accepted or fail differently in Python. Rust rejects these payloads.
+- Rust accepts an unpadded authentic webhook signature and the `webhook-*` header aliases alone. Python refuses the unpadded digest and requires `svix-id` after verification. Rust continues to the next candidate when a digest cannot be decoded, including padding errors that may stop the Python verifier.
+- Out-of-range numbers can produce different validation or server errors (decimals beyond Rust's capacity, integers beyond the field's representable type and numeric date strings). Quantities serialize signed zero as `0.0`.

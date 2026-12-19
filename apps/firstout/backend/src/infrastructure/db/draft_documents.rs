@@ -102,13 +102,16 @@ macro_rules! drafts {
 
             pub fn save_line(
                 conn: &mut PgConnection,
+                before: &DraftLine,
                 line: &DraftLine,
                 now: Timestamp,
             ) -> QueryResult<()> {
                 diesel::update($lines::table.find(line.id))
                     .set((
-                        $lines::unit_ex_vat.eq(line.unit_ex_vat),
-                        $lines::price_warning.eq(&line.price_warning),
+                        (before.unit_ex_vat != line.unit_ex_vat)
+                            .then(|| $lines::unit_ex_vat.eq(line.unit_ex_vat)),
+                        (before.price_warning != line.price_warning)
+                            .then(|| $lines::price_warning.eq(&line.price_warning)),
                         $lines::updated_at.eq(now),
                     ))
                     .execute(conn)?;
@@ -117,15 +120,21 @@ macro_rules! drafts {
 
             pub fn save_totals(
                 conn: &mut PgConnection,
+                before: &DraftDocument,
                 document: &DraftDocument,
                 now: Timestamp,
             ) -> QueryResult<()> {
                 diesel::update($documents::table.find(document.id))
                     .set((
-                        $documents::subtotal_ex_vat.eq(document.subtotal_ex_vat),
-                        $documents::vat_amount.eq(document.vat_amount),
-                        $documents::total_inc_vat.eq(document.total_inc_vat),
-                        $documents::prices_include_vat.eq(document.prices_include_vat),
+                        (before.subtotal_ex_vat != document.subtotal_ex_vat)
+                            .then(|| $documents::subtotal_ex_vat.eq(document.subtotal_ex_vat)),
+                        (before.vat_amount != document.vat_amount)
+                            .then(|| $documents::vat_amount.eq(document.vat_amount)),
+                        (before.total_inc_vat != document.total_inc_vat)
+                            .then(|| $documents::total_inc_vat.eq(document.total_inc_vat)),
+                        (before.prices_include_vat != document.prices_include_vat).then(|| {
+                            $documents::prices_include_vat.eq(document.prices_include_vat)
+                        }),
                         $documents::updated_at.eq(now),
                     ))
                     .execute(conn)?;
@@ -142,3 +151,7 @@ drafts!(
     sales_order_lines,
     sales_order_id
 );
+
+pub fn quote_exists(conn: &mut PgConnection, id: Uuid) -> QueryResult<bool> {
+    diesel::select(diesel::dsl::exists(quotes::table.find(id))).get_result(conn)
+}
