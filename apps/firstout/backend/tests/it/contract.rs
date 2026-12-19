@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use firstout_backend::app;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 /// Schemas FastAPI generates itself, and names that only differ between the generators.
 const NOT_OURS: [&str; 2] = ["HTTPValidationError", "ValidationError"];
@@ -106,6 +106,71 @@ fn operations_in_both_contracts_agree() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn shared_operations_document_the_legacy_validation_response() {
+    let (old, new) = (legacy(), rust());
+    let response = |operation: &Value| operation["responses"]["422"].clone();
+    let mut missing = Vec::new();
+    for (path, item) in object(&new, "/paths") {
+        for (method, operation) in item.as_object().unwrap() {
+            if response(operation) != response(&old["paths"][path][method]) {
+                missing.push(format!("{method} {path}"));
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "validation response differs: {missing:?}"
+    );
+    let schemas = object(&new, "/components/schemas");
+    let detail = &schemas["HTTPValidationError"]["properties"]["detail"];
+    assert_eq!(detail["type"], "array");
+    assert_eq!(
+        detail["items"]["$ref"],
+        "#/components/schemas/ValidationError"
+    );
+    let issue = &schemas["ValidationError"];
+    assert_eq!(issue["required"], json!(["loc", "msg", "type"]));
+    assert_eq!(
+        issue["properties"]["loc"]["items"]["anyOf"],
+        json!([{"type":"string"}, {"type":"integer"}])
+    );
+    assert_eq!(issue["properties"]["ctx"]["type"], "object");
+    assert!(issue["properties"].get("input").is_some());
+}
+
+#[test]
+fn shared_input_schemas_expose_decoder_types_and_constraints() {
+    let doc = rust();
+    let schemas = object(&doc, "/components/schemas");
+    let props = |model: &str| &schemas[model]["properties"];
+    let decimal = &props("JournalLineCreate")["debit_zar"]["anyOf"];
+    assert_eq!(decimal[0]["type"], "number");
+    assert_eq!(decimal[1]["type"], "string");
+    assert_eq!(props("JournalCreate")["memo"]["anyOf"][0]["maxLength"], 512);
+    assert_eq!(props("JournalCreate")["lines"]["minItems"], 2);
+    assert_eq!(props("SalesStaffCreate")["name"]["minLength"], 1);
+    assert_eq!(props("SalesStaffCreate")["name"]["maxLength"], 120);
+    assert_eq!(schemas["SalesStaffCreate"]["additionalProperties"], false);
+    assert_eq!(
+        props("SalesStaffCreate")["commission_rate"]["anyOf"][0]["minimum"],
+        0
+    );
+    assert_eq!(
+        props("SalesStaffCreate")["commission_rate"]["anyOf"][0]["maximum"],
+        100
+    );
+    let params = doc["paths"]["/api/v1/journals"]["get"]["parameters"]
+        .as_array()
+        .unwrap();
+    let limit = params
+        .iter()
+        .find(|parameter| parameter["name"] == "limit")
+        .unwrap();
+    assert_eq!(limit["schema"]["minimum"], 1);
+    assert_eq!(limit["schema"]["maximum"], 100);
 }
 
 /// Pydantic splits a model that differs between input and output; Rust has one name each.
