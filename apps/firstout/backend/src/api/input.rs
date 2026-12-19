@@ -913,6 +913,15 @@ impl InputField {
     }
 }
 
+/// The schema name of a request model. One that is also a response has Pydantic's `-Input` name:
+/// `DocumentTemplateInput` is `DocumentTemplate-Input` in the document.
+pub fn model_name(name: &'static str) -> String {
+    match name.strip_suffix("Input") {
+        Some(model) => format!("{model}-Input"),
+        None => name.to_owned(),
+    }
+}
+
 /// Marks request models, whose optional fields stay optional in `api::finish_document`.
 pub const REQUEST_MODEL: &str = "x-request-model";
 
@@ -990,7 +999,7 @@ macro_rules! input {
 
         impl utoipa::ToSchema for $name {
             fn name() -> std::borrow::Cow<'static, str> {
-                stringify!($name).into()
+                $crate::api::input::model_name(stringify!($name)).into()
             }
 
             fn schemas(schemas: &mut Vec<(String, $crate::api::input::SchemaRef)>) {
@@ -1025,11 +1034,11 @@ macro_rules! input {
             type Inner = Self;
 
             fn schema_ref() -> $crate::api::input::SchemaRef {
-                utoipa::openapi::Ref::from_schema_name(stringify!($name)).into()
+                utoipa::openapi::Ref::from_schema_name($crate::api::input::model_name(stringify!($name))).into()
             }
 
             fn collect_schemas(schemas: &mut Vec<(String, $crate::api::input::SchemaRef)>) {
-                schemas.push((stringify!($name).to_owned(), <Self as utoipa::PartialSchema>::schema()));
+                schemas.push(($crate::api::input::model_name(stringify!($name)), <Self as utoipa::PartialSchema>::schema()));
                 <Self as utoipa::ToSchema>::schemas(schemas);
             }
 

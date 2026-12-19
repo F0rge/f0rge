@@ -33,6 +33,7 @@ mod catalogue_lists_isolation;
 mod category_coa;
 mod clerk_api;
 mod clerk_only_auth;
+mod company_golden;
 mod company_settings_wave2;
 mod contract;
 mod csv_export;
