@@ -1,6 +1,9 @@
 //! Reading CSV files people upload, as Python's `csv.reader(io.StringIO(text))` does.
 
-use super::error::{Error, Result};
+use super::{
+    error::{Error, Result},
+    text::{strip, words},
+};
 
 /// Python's `csv.field_size_limit`, in characters.
 const FIELD_LIMIT: usize = 131_072;
@@ -89,7 +92,7 @@ pub fn rows(text: &str) -> Result<Vec<Vec<String>>> {
 
 /// Whether a row has nothing but blanks.
 pub fn is_blank(row: &[String]) -> bool {
-    row.iter().all(|cell| cell.trim().is_empty())
+    row.iter().all(|cell| strip(cell).is_empty())
 }
 
 /// The first alias some header has, whatever the capitals and blanks.
@@ -97,7 +100,7 @@ pub fn find_column(headers: &[String], aliases: &[&str]) -> Option<usize> {
     let normalized: Vec<String> = headers
         .iter()
         .map(|header| {
-            let words: Vec<&str> = header.split_whitespace().collect();
+            let words: Vec<&str> = words(header).collect();
             words.join(" ").to_lowercase()
         })
         .collect();

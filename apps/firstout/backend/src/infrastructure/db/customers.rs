@@ -26,6 +26,7 @@ use crate::domain::{
         PriceClassification,
     },
     party_archive::PartyArchiveCounts,
+    text::strip,
     time::Timestamp,
 };
 
@@ -86,7 +87,7 @@ fn any_of(conditions: Vec<Condition>) -> Option<Condition> {
 
 /// Part of a name, an email or a phone number in any South African notation.
 fn matches_search(text: &str) -> Option<Condition> {
-    let term = text.trim();
+    let term = strip(text);
     if term.is_empty() {
         return None;
     }

@@ -18,6 +18,7 @@ use crate::{
     domain::{
         permissions::Require,
         sales_staff::{NewSalesColleague, SalesColleague, SalesColleagueChange},
+        text,
         time::Timestamp,
     },
     input, text_enum,
@@ -68,7 +69,7 @@ input! {
 /// Blank is none.
 fn short_name(value: Option<String>) -> Option<String> {
     value
-        .map(|name| name.trim().to_owned())
+        .map(|name| text::strip(&name).to_owned())
         .filter(|name| !name.is_empty())
 }
 

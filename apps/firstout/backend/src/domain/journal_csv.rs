@@ -13,6 +13,7 @@ use super::{
     error::{Error, Result},
     journals::is_one_sided,
     money::{HALF_EVEN, quantize},
+    text::strip,
 };
 
 const DATE_HEADERS: [&str; 2] = ["date", "transaction date"];
@@ -228,7 +229,7 @@ fn parse_row(
     errors: &mut Vec<RowError>,
 ) -> JournalCsvLine {
     // A short row reads as blank cells.
-    let cell = |column: usize| row.get(column).map_or("", |cell| cell.trim());
+    let cell = |column: usize| row.get(column).map_or("", |cell| strip(cell));
     let mut refuse = |message: String| errors.push(RowError::new(number, message));
 
     let date = cell(columns.date);

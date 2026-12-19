@@ -17,6 +17,8 @@ use firstout_backend::{
     infrastructure::{
         clerk::ClerkSessions,
         db::{Db, StatementLog, Tx},
+        images::JpegImageProcessor,
+        pdf::document::PdfDocumentPrinter,
     },
     state::AppState,
 };
@@ -65,6 +67,8 @@ fn state_for(config: Config, fakes: &Fakes, url: &str, log: StatementLog) -> App
         sessions: Arc::new(ClerkSessions::new(&config, clerk::key_source())),
         identity: fakes.clerk.clone(),
         storage: fakes.storage.clone(),
+        images: Arc::new(JpegImageProcessor),
+        printer: Arc::new(PdfDocumentPrinter),
         documents: fakes.documents.clone(),
     };
     AppState::new(config, ports, Db::new(url, 5, Some(log)))

@@ -16,6 +16,7 @@ use super::input::{Fault, FromInput, Reader, ge, le};
 use crate::domain::{
     error::{Error, Issue, Result},
     page::PageParams,
+    text::strip,
 };
 
 /// The largest request body. Each upload route has its own, smaller limit.
@@ -330,7 +331,7 @@ impl From<PageQuery> for PageParams {
             offset: query.offset,
             q: query
                 .q
-                .map(|text| text.trim().to_owned())
+                .map(|text| strip(&text).to_owned())
                 .filter(|text| !text.is_empty()),
         }
     }
