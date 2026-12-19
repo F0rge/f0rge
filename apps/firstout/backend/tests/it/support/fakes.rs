@@ -4,7 +4,7 @@ use std::{
     collections::{HashMap, VecDeque},
     fs,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, mpsc},
     time::Duration,
 };
 
@@ -245,11 +245,18 @@ impl IdentityProvider for FakeClerk {
 }
 
 /// The real local storage in a folder of its own, with a log of calls.
+struct PausedRead {
+    key: String,
+    entered: tokio::sync::oneshot::Sender<()>,
+    resume: mpsc::Receiver<()>,
+}
+
 pub struct FakeStorage {
     folder: PathBuf,
     local: LocalStorage,
     calls: Mutex<Vec<String>>,
     presigned: Mutex<Option<String>>,
+    pause: Mutex<Option<PausedRead>>,
 }
 
 impl FakeStorage {
@@ -260,6 +267,7 @@ impl FakeStorage {
             folder,
             calls: Mutex::default(),
             presigned: Mutex::default(),
+            pause: Mutex::default(),
         }
     }
 
@@ -275,6 +283,32 @@ impl FakeStorage {
     /// Behave like a bucket: download addresses are `<base>/<reference>`.
     pub fn presign_with(&self, base: &str) {
         *lock(&self.presigned) = Some(base.to_owned());
+    }
+
+    pub fn pause_read(&self, key: &str) -> (tokio::sync::oneshot::Receiver<()>, mpsc::Sender<()>) {
+        let (entered, observed) = tokio::sync::oneshot::channel();
+        let (release, resume) = mpsc::channel();
+        *lock(&self.pause) = Some(PausedRead {
+            key: key.to_owned(),
+            entered,
+            resume,
+        });
+        (observed, release)
+    }
+
+    fn wait_if_paused(&self, reference: &str) {
+        let paused = {
+            let mut gate = lock(&self.pause);
+            if gate.as_ref().is_some_and(|gate| gate.key == reference) {
+                gate.take()
+            } else {
+                None
+            }
+        };
+        if let Some(gate) = paused {
+            let _ = gate.entered.send(());
+            let _ = gate.resume.recv_timeout(Duration::from_secs(8));
+        }
     }
 
     fn called(&self, method: &str, argument: &str) {
@@ -296,6 +330,7 @@ impl Storage for FakeStorage {
 
     fn read(&self, tenant: Uuid, reference: &str) -> Result<Option<Vec<u8>>> {
         self.called("read", reference);
+        self.wait_if_paused(reference);
         self.local.read(tenant, reference)
     }
 

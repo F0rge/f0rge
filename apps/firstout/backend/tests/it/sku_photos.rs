@@ -539,3 +539,129 @@ async fn test_palette_tiff_and_ppm_upload_as_rgb_jpeg() {
         }
     }
 }
+
+const LEGACY_24MP: &[u8] = include_bytes!("fixtures/legacy_photos/legacy-24mp.jpg");
+
+#[actix_web::test]
+async fn test_upload_keeps_supported_24mp_jpeg() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = create_sku(&owner).await;
+    upload(&owner, &path, LEGACY_24MP).await;
+    let stored = owner.get(&format!("{path}/photo")).await;
+    assert_eq!(stored.status(), 200);
+    assert_eq!(dimensions(stored.bytes()), (2048, 1365));
+}
+
+#[actix_web::test]
+async fn test_cold_derivative_keeps_supported_24mp_jpeg() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let bucket = Bucket::new(&app);
+    let path = create_sku(&owner).await;
+    let original = bucket.put("legacy-24mp.jpg", LEGACY_24MP);
+    set_key(&app, &owner, &path, "photo_storage_key", &original).await;
+    let address = format!("{path}/photo?size=thumb");
+    let cold = owner.get(&address).await;
+    assert_eq!(cold.status(), 200, "{}", cold.text());
+    assert_eq!(dimensions(cold.bytes()), (160, 107));
+    assert_eq!(bucket.taken(), (2, 1));
+    let warm = owner.get(&address).await;
+    assert_eq!(cold.bytes(), warm.bytes());
+    assert_eq!(bucket.taken(), (1, 0));
+    assert_eq!(fs::read(original).unwrap(), LEGACY_24MP);
+}
+
+#[actix_web::test]
+async fn test_reversed_palette_and_plain_pnm_comments_match_pillow() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let samples: [(&str, &[u8], [[u8; 3]; 2]); 5] = [
+        (
+            "raw-fill-order",
+            include_bytes!("fixtures/legacy_photos/palette-reversed.tiff"),
+            [[210, 35, 18], [7, 25, 211]],
+        ),
+        (
+            "lzw-fill-order",
+            include_bytes!("fixtures/legacy_photos/palette-reversed-lzw.tiff"),
+            [[210, 35, 18], [7, 25, 211]],
+        ),
+        (
+            "plain-ppm",
+            include_bytes!("fixtures/legacy_photos/plain-comment.ppm"),
+            [[210, 35, 18], [7, 25, 211]],
+        ),
+        (
+            "plain-pgm",
+            include_bytes!("fixtures/legacy_photos/plain-comment.pgm"),
+            [[0, 0, 0], [255, 255, 255]],
+        ),
+        (
+            "plain-pbm",
+            include_bytes!("fixtures/legacy_photos/plain-comment.pbm"),
+            [[255, 255, 255], [0, 0, 0]],
+        ),
+    ];
+    for (name, bytes, expected) in samples {
+        let path = sku_path(&sku(name).create(&owner).await);
+        upload(&owner, &path, bytes).await;
+        let served = owner.get(&format!("{path}/photo")).await;
+        assert_eq!(served.status(), 200, "{name}");
+        let rgb = image::load_from_memory(served.bytes()).unwrap().into_rgb8();
+        assert_eq!(rgb.dimensions(), (32, 24), "{name}");
+        for (x, expected) in [8, 24].into_iter().zip(expected) {
+            let actual = rgb.get_pixel(x, 8).0;
+            assert!(
+                actual
+                    .into_iter()
+                    .zip(expected)
+                    .all(|(a, b)| a.abs_diff(b) <= 5),
+                "{name} at x={x}: {actual:?} vs {expected:?}"
+            );
+        }
+    }
+}
+
+#[actix_web::test]
+async fn test_cold_copy_rejects_an_upload_before_collecting_its_form() {
+    use std::time::Duration;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let bucket = Bucket::new(&app);
+    let path = create_sku(&owner).await;
+    let second = sku_path(&sku("PH-2").create(&owner).await);
+    let original = bucket.put("paused.jpg", &jpeg(320, 160, GREY));
+    set_key(&app, &owner, &path, "photo_storage_key", &original).await;
+    let (observed, release) = app.fakes().storage.pause_read(&original);
+    let cold_url = format!("{path}/photo?size=thumb");
+    let uploading = format!("{second}/photo");
+    let cold = owner.get(&cold_url);
+    let contenders = async {
+        tokio::time::timeout(Duration::from_secs(3), observed)
+            .await
+            .unwrap()
+            .unwrap();
+        app.take_statements();
+        let busy = owner
+            .request(Method::POST, &uploading)
+            .bytes(
+                "multipart/form-data",
+                b"there is no multipart boundary".to_vec(),
+            )
+            .send()
+            .await;
+        let queued = app.take_statements();
+        let ordinary = owner.get(&second).await;
+        let _ = release.send(());
+        (busy, queued, ordinary)
+    };
+    let (cold, (busy, queued, ordinary)) = futures_util::future::join(cold, contenders).await;
+    assert_eq!(cold.status(), 200, "{}", cold.text());
+    assert_eq!(busy.status(), 503, "{}", busy.text());
+    assert_eq!(busy.header("cache-control"), Some("no-store"));
+    assert!(queued.is_empty(), "{queued:#?}");
+    assert_eq!(ordinary.status(), 200);
+    upload(&owner, &second, &jpeg(20, 20, GREY)).await;
+}
