@@ -12,6 +12,7 @@ pub mod clerk_webhooks;
 pub mod cost_audit;
 pub mod credit_notes;
 pub mod customer_credit;
+pub mod customer_portal;
 pub mod customers;
 pub mod draft_reprice;
 pub mod inventory;

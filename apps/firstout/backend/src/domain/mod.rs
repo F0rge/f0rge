@@ -17,6 +17,7 @@ pub mod credit_notes;
 pub mod csv;
 pub mod csv_reader;
 pub mod customer_match;
+pub mod customer_portal;
 pub mod customers;
 pub mod document_template;
 pub mod draft_documents;

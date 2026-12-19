@@ -16,6 +16,7 @@ pub mod books_periods;
 pub mod catalogue_lists;
 pub mod cost_audit;
 pub mod credit_notes;
+pub mod customer_portal;
 pub mod customers;
 pub mod directory;
 pub mod document_sequences;
