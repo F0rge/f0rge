@@ -203,7 +203,9 @@ pub fn stage_cancel_draft(tx: &mut Tx<'_>, id: Uuid) -> Result<TransferResponse>
     transfer.require_status(TransferStatus::Draft, "Transfer is not a draft")?;
     let now = tx.now();
     db::mark_cancelled(tx, id, now)?;
-    load(tx, id, false)
+    let mut cancelled = load(tx, id, false)?;
+    cancelled.mask_costs(false);
+    Ok(cancelled)
 }
 
 fn active_location(tx: &mut Tx<'_>, id: Uuid, incoming: bool) -> Result<()> {

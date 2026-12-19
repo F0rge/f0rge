@@ -42,7 +42,7 @@ input! {
         pub sales_order_id: Option<Uuid> = None;
         pub location_id: Uuid;
         pub notes: Option<String> = None;
-        pub carton_count: Option<i32> = None, [ge(0)];
+        pub carton_count: Option<i64> = None, [ge(0)];
     } check delivery_source
 }
 
