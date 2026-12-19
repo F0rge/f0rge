@@ -32,6 +32,7 @@ pub mod price_lists;
 pub mod pricing;
 pub mod record_tokens;
 pub mod release;
+pub mod repeating_invoices;
 pub mod roles;
 pub mod sale_line_pricing;
 pub mod sales_staff;

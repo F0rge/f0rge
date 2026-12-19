@@ -45,6 +45,7 @@ pub mod pricing;
 pub mod printed_document;
 pub mod quantity;
 pub mod release;
+pub mod repeating_invoices;
 pub mod roles;
 pub mod sale_line_pricing;
 pub mod sales_staff;
