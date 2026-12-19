@@ -5,5 +5,7 @@ pub mod clock;
 pub mod db;
 pub mod documents;
 pub mod http;
+pub mod images;
 pub mod passwords;
+pub mod pdf;
 pub mod storage;

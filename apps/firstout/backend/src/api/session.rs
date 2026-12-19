@@ -343,13 +343,13 @@ impl FromRequest for Public {
     }
 }
 
-async fn blocking<T: Send + 'static>(
+pub(super) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
     web::block(work).await.map_err(Error::internal)?
 }
 
-fn app_state(req: &HttpRequest) -> Result<AppState> {
+pub(super) fn app_state(req: &HttpRequest) -> Result<AppState> {
     req.app_data::<web::Data<AppState>>()
         .map(|state| state.get_ref().clone())
         .ok_or_else(|| Error::internal("the application has no state"))

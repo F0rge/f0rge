@@ -73,3 +73,37 @@ pub async fn receive(
     warehouse.post("/api/v1/receive", receipt).await.expect(200);
     item
 }
+
+/// Orders `quantity` of a SKU at this factory price, ships it and lands it with the given
+/// form. Returns the order's ID.
+pub async fn landed_order(
+    client: &Client,
+    supplier_id: &str,
+    sku_id: &str,
+    quantity: i64,
+    factory_unit_amount: &str,
+    landing: &[(&str, &str)],
+) -> String {
+    let line =
+        json!({"sku_id": sku_id, "qty": quantity, "factory_unit_amount": factory_unit_amount});
+    let order = client
+        .post(
+            "/api/v1/purchase-orders",
+            json!({"supplier_id": supplier_id, "lines": [line]}),
+        )
+        .await
+        .expect(201);
+    let id = order["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/v1/purchase-orders/{id}");
+    client
+        .post(&format!("{path}/on-water"), Value::Null)
+        .await
+        .expect(200);
+    client
+        .request(Method::POST, &format!("{path}/land"))
+        .multipart(landing, &LANDING_FILES)
+        .send()
+        .await
+        .expect(200);
+    id
+}

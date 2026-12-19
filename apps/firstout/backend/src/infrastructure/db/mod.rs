@@ -3,6 +3,7 @@
 pub mod functions;
 pub mod isolation;
 pub mod migrations;
+mod rows;
 pub mod schema;
 mod tx;
 pub mod types;
@@ -10,8 +11,14 @@ pub mod types;
 // Repositories. One line per module, sorted.
 pub mod accounts;
 pub mod directory;
+pub mod document_sequences;
+pub mod location_stock;
 pub mod locations;
+pub mod payment_terms;
 pub mod portal;
 pub mod roles;
+pub mod skus;
+pub mod suppliers;
+pub mod team_settings;
 
 pub use tx::{Db, IntegrityViolation, Isolation, OnIntegrity, StatementLog, Tx};

@@ -1,0 +1,169 @@
+//! V2-S3 stock adjustments.
+
+use serde_json::{Value, json};
+
+use crate::support::{
+    Client, TestApp,
+    factories::{
+        accounts::{balance, balances},
+        rows::create,
+        skus::sku,
+        stock::on_hand_at,
+    },
+};
+
+async fn sku_with_opening(
+    client: &Client,
+    suffix: &str,
+    location_id: &str,
+    quantity: i64,
+) -> Value {
+    sku(&format!("ADJ-{suffix}-REF"))
+        .opening(location_id, quantity)
+        .create(client)
+        .await
+}
+
+#[actix_web::test]
+async fn test_opening_increase_posts_inventory_and_equity() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let location_id = app.location_id(&owner, "Kramerville").await;
+    let item = sku_with_opening(&owner, "OPEN", &location_id, 5).await;
+    let sku_id = item["id"].as_str().unwrap();
+    let (stock, equity) = (balance(&owner, "1300").await, balance(&owner, "3000").await);
+
+    let created = owner
+        .post(
+            "/api/v1/adjustments",
+            json!({"location_id": location_id, "reason": "opening"}),
+        )
+        .await
+        .expect(201);
+    assert_eq!(created["location_name"], "Kramerville");
+    assert_eq!(created["status"], "draft");
+    let path = format!("/api/v1/adjustments/{}", created["id"].as_str().unwrap());
+
+    let line = owner
+        .post(
+            &format!("{path}/lines"),
+            json!({"sku_id": sku_id, "qty_delta": 2, "unit_cost_zar": "100.00"}),
+        )
+        .await
+        .expect(201);
+    assert_eq!(line["our_ref"], item["our_ref"]);
+    assert_eq!(line["name"], item["name"]);
+    assert_eq!(line["current_qty"].as_f64(), Some(5.0));
+    assert_eq!(line["new_qty"].as_f64(), Some(7.0));
+
+    let completed = owner
+        .post(&format!("{path}/complete"), Value::Null)
+        .await
+        .expect(200);
+    assert_eq!(completed["status"], "completed");
+    assert_eq!(on_hand_at(&owner, sku_id, &location_id).await, Some(7.0));
+
+    let after = balances(&owner).await;
+    assert!(
+        after.contains(&("1300".into(), "200.00".into())),
+        "{after:?}"
+    );
+    assert!(
+        after.contains(&("3000".into(), "-200.00".into())),
+        "{after:?}"
+    );
+    assert!(balance(&owner, "1300").await > stock);
+    assert!(balance(&owner, "3000").await < equity);
+}
+
+#[actix_web::test]
+async fn test_damage_decrease_posts_cogs_and_inventory() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let location_id = app.location_id(&owner, "Kramerville").await;
+    let item = sku_with_opening(&owner, "DMG", &location_id, 5).await;
+    let sku_id = item["id"].as_str().unwrap();
+    let (cost, stock) = (balance(&owner, "5000").await, balance(&owner, "1300").await);
+
+    let draft = json!({"location_id": location_id, "reason": "damage"});
+    let path = format!(
+        "/api/v1/adjustments/{}",
+        create(&owner, "adjustments", draft).await
+    );
+    let line = json!({"sku_id": sku_id, "qty_delta": -2});
+    owner.post(&format!("{path}/lines"), line).await.expect(201);
+    owner
+        .post(&format!("{path}/complete"), Value::Null)
+        .await
+        .expect(200);
+    assert_eq!(on_hand_at(&owner, sku_id, &location_id).await, Some(3.0));
+
+    let after = balances(&owner).await;
+    assert!(
+        after.contains(&("5000".into(), "200.00".into())),
+        "{after:?}"
+    );
+    assert!(
+        after.contains(&("1300".into(), "-200.00".into())),
+        "{after:?}"
+    );
+    assert!(balance(&owner, "5000").await > cost);
+    assert!(balance(&owner, "1300").await < stock);
+}
+
+#[actix_web::test]
+async fn test_in_progress_stocktake_blocks_create() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let location_id = app.location_id(&owner, "Kramerville").await;
+    sku_with_opening(&owner, "LOCK", &location_id, 2).await;
+    create(&owner, "stocktakes", json!({"location_id": location_id})).await;
+
+    let refused = owner
+        .post(
+            "/api/v1/adjustments",
+            json!({"location_id": location_id, "reason": "count_fix"}),
+        )
+        .await;
+    assert_eq!(refused.status(), 409);
+    assert_eq!(refused.json()["detail"], "Location is locked for stocktake");
+}
+
+#[actix_web::test]
+async fn test_cancel_draft_leaves_stock_and_books_unchanged() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let location_id = app.location_id(&owner, "Kramerville").await;
+    let item = sku_with_opening(&owner, "CAN", &location_id, 6).await;
+    let sku_id = item["id"].as_str().unwrap();
+    let quantity = on_hand_at(&owner, sku_id, &location_id).await;
+    let books = balances(&owner).await;
+
+    let draft = json!({"location_id": location_id, "reason": "theft"});
+    let path = format!(
+        "/api/v1/adjustments/{}",
+        create(&owner, "adjustments", draft).await
+    );
+    let line = json!({"sku_id": sku_id, "qty_delta": -1});
+    owner.post(&format!("{path}/lines"), line).await.expect(201);
+    let cancelled = owner
+        .post(&format!("{path}/cancel"), Value::Null)
+        .await
+        .expect(200);
+    assert_eq!(cancelled["status"], "cancelled");
+    assert_eq!(on_hand_at(&owner, sku_id, &location_id).await, quantity);
+    assert_eq!(balances(&owner).await, books);
+}
+
+#[actix_web::test]
+async fn test_complete_with_no_lines_is_rejected() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let location_id = app.location_id(&owner, "Kramerville").await;
+    let draft = json!({"location_id": location_id, "reason": "write_off"});
+    let id = create(&owner, "adjustments", draft).await;
+    let completed = owner
+        .post(&format!("/api/v1/adjustments/{id}/complete"), Value::Null)
+        .await;
+    assert_eq!(completed.status(), 400);
+}
