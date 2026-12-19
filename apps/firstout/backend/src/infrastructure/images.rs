@@ -15,8 +15,15 @@ const QUALITY: u8 = 85;
 const MAX_PIXELS: u64 = 178_956_970;
 
 /// The photo upright as a JPEG, no side longer than `longest_edge`. Never enlarges. Reads
-/// JPEG, PNG, WebP and GIF; an error means the bytes are not a readable image.
+/// JPEG, PNG, WebP, GIF and, with the feature `heic`, the HEIC photos iPhones take; an error
+/// means the bytes are not a readable image.
 pub fn resize_image(bytes: &[u8], longest_edge: u32) -> Result<Vec<u8>, ImageError> {
+    // libheif turns a photo upright itself, so it reports no orientation below.
+    #[cfg(feature = "heic")]
+    {
+        static REGISTER: std::sync::Once = std::sync::Once::new();
+        REGISTER.call_once(libheif_rs::integration::image::register_all_decoding_hooks);
+    }
     let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let mut decoder = reader.into_decoder()?;
     let (width, height) = decoder.dimensions();

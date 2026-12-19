@@ -133,11 +133,15 @@ pub fn replace(
     }
     let mut rows = for_sku(tx, &sku)?;
     if shows_cost {
-        // Python answers with the prices as they were sent: 12.5, not 12.5000.
+        // Python still holds the rows that were there before and the last one sent, and answers
+        // with their prices as they were typed: 12.5. The others it reads again: 12.5000.
+        let last = sent.last().map(|row| row.supplier_id);
         for row in &mut rows {
-            if let Some(sent) = sent.iter().find(|sent| sent.supplier_id == row.supplier_id) {
-                row.latest_price = sent.latest_price;
-                row.fixed_price = sent.fixed_price;
+            let is_held = stored.contains_key(&row.supplier_id) || last == Some(row.supplier_id);
+            let typed = sent.iter().find(|sent| sent.supplier_id == row.supplier_id);
+            if let Some(typed) = typed.filter(|_| is_held) {
+                row.latest_price = typed.latest_price;
+                row.fixed_price = typed.fixed_price;
             }
         }
     }

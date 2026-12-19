@@ -22,12 +22,22 @@ pub fn cents(value: Decimal) -> Decimal {
 }
 
 /// Python's `value / by` for a quotient that is shown unrounded: 28 digits where `Decimal` can
-/// hold 29. Below 0.1 it has fewer, because its 28 places include the leading zeros. `None`
-/// for a division by zero.
+/// hold 29, and an exact one with the decimals of `value` less those of `by` or as many as it
+/// needs. Below 0.1 it has fewer, because its 28 places include the leading zeros. `None` for a
+/// division by zero.
 pub fn divide(value: Decimal, by: Decimal) -> Option<Decimal> {
     let quotient = value.checked_div(by)?;
-    let digits = quotient.mantissa().unsigned_abs().checked_ilog10();
-    let extra = digits.map_or(0, |log| (log + 1).saturating_sub(28));
+    let digits = |number: Decimal| {
+        let log = number.mantissa().unsigned_abs().checked_ilog10();
+        log.map_or(0, |log| log + 1)
+    };
+    let mut shortest = quotient.normalize();
+    if digits(shortest) < 28 && shortest.checked_mul(by) == Some(value) {
+        let places = value.scale().saturating_sub(by.scale());
+        shortest.rescale(shortest.scale().max(places));
+        return Some(shortest);
+    }
+    let extra = digits(quotient).saturating_sub(28);
     let places = quotient.scale().saturating_sub(extra);
     Some(quotient.round_dp_with_strategy(places, HALF_EVEN))
 }
@@ -72,6 +82,23 @@ mod tests {
         assert_eq!(text("2.005", 2, HALF_EVEN), "2.00");
         assert_eq!(text("2.015", 2, HALF_EVEN), "2.02");
         assert_eq!(text("2.0099", 2, DOWN), "2.00");
+    }
+
+    /// Expected values from Python's `decimal`.
+    #[test]
+    fn divide_matches_python() {
+        for (value, by, expected) in [
+            ("449.99985000", "7.5000", "59.99998"),
+            ("450.00000000", "7.5000", "60.0000"),
+            ("0.00000000", "3.0000", "0.0000"),
+            ("100.00000000", "3.0000", "33.33333333333333333333333333"),
+            ("1000.00000000", "0.0300", "33333.33333333333333333333333"),
+            ("1", "8", "0.125"),
+        ] {
+            let quotient = divide(value.parse().unwrap(), by.parse().unwrap()).unwrap();
+            assert_eq!(quotient.to_string(), expected, "{value} / {by}");
+        }
+        assert_eq!(divide(Decimal::ONE, Decimal::ZERO), None);
     }
 
     #[test]

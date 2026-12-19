@@ -397,3 +397,20 @@ async fn test_logo_is_revalidated_without_reading_storage() {
     assert_eq!(replaced.status(), 200);
     assert_ne!(sha256(replaced.bytes()), sha256(first.bytes()));
 }
+
+/// iPhones send HEIC. The fixture lies on its side: red is on top once it is upright. Made and
+/// read with the Python's pillow-heif. Needs the cargo feature `heic`.
+#[actix_web::test]
+async fn a_heic_photo_is_stored_upright_as_a_jpeg() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = create_sku(&owner).await;
+    upload(&owner, &path, include_bytes!("fixtures/photo.heic")).await;
+    let stored = owner.get(&format!("{path}/photo")).await;
+    assert_eq!(dimensions(stored.bytes()), (32, 64));
+    let photo = image::load_from_memory(stored.bytes()).unwrap().into_rgb8();
+    let [red, _, blue] = photo.get_pixel(16, 8).0;
+    assert!(red > 150 && blue < 80, "{red} {blue}");
+    let [red, _, blue] = photo.get_pixel(16, 56).0;
+    assert!(red < 80 && blue > 150, "{red} {blue}");
+}

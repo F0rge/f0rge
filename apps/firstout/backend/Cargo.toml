@@ -21,6 +21,7 @@ futures-util = { version = "0.3", default-features = false }
 hmac = "0.12"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 jsonwebtoken = { version = "10.4.0", features = ["rust_crypto"] }
+libheif-rs = { version = "3.1", default-features = false, features = ["image", "v1_17"], optional = true }
 lopdf = { version = "0.47", default-features = false }
 printpdf = { version = "0.13.4", default-features = false, features = ["jpeg", "png"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
@@ -37,6 +38,10 @@ unicode-normalization = "0.1"
 utoipa = { version = "6", features = ["actix_extras", "chrono", "decimal", "preserve_order", "uuid"] }
 utoipa-actix-web = "0.2"
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
+
+[features]
+# Photos from iPhones. Links the C library libheif, 1.17 or later.
+heic = ["dep:libheif-rs"]
 
 # The target directory is shared by many checkouts, so keep artifacts small. Incremental
 # state for Diesel's types is about 3 GB per build variant of this crate.
