@@ -121,6 +121,17 @@ pub fn create(
     user_id: Option<Uuid>,
     note: Option<&str>,
 ) -> Result<BillResponse> {
+    let id = stage_create(tx, new, user_id, note)?;
+    get(tx, id)
+}
+
+/// Stages the bill, its optional posting and its history for the caller's transaction.
+pub fn stage_create(
+    tx: &mut Tx<'_>,
+    new: &NewBill,
+    user_id: Option<Uuid>,
+    note: Option<&str>,
+) -> Result<Uuid> {
     party_archive::require_active_supplier(tx, new.supplier_id)?;
     let currency = normalize_currency(Some(&new.currency));
     let fx_to_zar = resolve_fx(&currency, new.fx_to_zar)?;
@@ -172,16 +183,11 @@ pub fn create(
     };
     let note = note.filter(|note| !note.is_empty()).or(saved);
     log(tx, bill.id, BooksEventAction::Created, user_id, note)?;
-    get(tx, bill.id)
+    Ok(bill.id)
 }
 
 /// Changes the due date and notes of any bill, and the rest of one that is not yet approved.
-pub fn update(
-    tx: &mut Tx<'_>,
-    id: Uuid,
-    change: BillChange,
-    user_id: Option<Uuid>,
-) -> Result<BillResponse> {
+pub fn update(tx: &mut Tx<'_>, id: Uuid, change: BillChange, user_id: Option<Uuid>) -> Result<()> {
     let before = lock_active(tx, id)?;
     let is_draft_change = change.touches_draft_fields();
     if is_draft_change && before.is_approved() {
@@ -246,7 +252,7 @@ pub fn update(
         let action = BooksEventAction::Updated;
         log(tx, id, action, user_id, Some("Draft changed"))?;
     }
-    get(tx, id)
+    Ok(())
 }
 
 fn save(tx: &mut Tx<'_>, before: &Bill, bill: &Bill) -> Result<()> {
@@ -314,7 +320,7 @@ fn price_lines(tx: &mut Tx<'_>, lines: &[NewBillLine]) -> Result<Vec<BillLine>> 
     let rate = team_settings::current_vat_rate(tx)?;
     Ok((0..)
         .zip(lines)
-        .map(|(index, line)| line.priced(index, rate))
+        .map(|(index, line)| line.priced(Uuid::new_v4(), index, rate))
         .collect())
 }
 
@@ -337,7 +343,7 @@ fn log(
 
 // From draft to the books and back.
 
-pub fn submit(tx: &mut Tx<'_>, id: Uuid) -> Result<BillResponse> {
+pub fn submit(tx: &mut Tx<'_>, id: Uuid) -> Result<()> {
     let before = lock_active(tx, id)?;
     if before.approval_status != BillApproval::Draft {
         return Err(Error::validation(
@@ -349,12 +355,12 @@ pub fn submit(tx: &mut Tx<'_>, id: Uuid) -> Result<BillResponse> {
         ..before.clone()
     };
     save(tx, &before, &bill)?;
-    get(tx, id)
+    Ok(())
 }
 
 /// Approves a draft or a submitted bill and posts it on its issue date. A locked period
 /// refuses it: the date is never moved for the user.
-pub fn approve(tx: &mut Tx<'_>, id: Uuid, user_id: Uuid) -> Result<BillResponse> {
+pub fn approve(tx: &mut Tx<'_>, id: Uuid, user_id: Uuid) -> Result<()> {
     let before = lock_active(tx, id)?;
     if before.is_approved() {
         return Err(Error::validation("This bill is already approved"));
@@ -377,7 +383,7 @@ pub fn approve(tx: &mut Tx<'_>, id: Uuid, user_id: Uuid) -> Result<BillResponse>
     post(tx, &bill, &lines)?;
     let action = BooksEventAction::Posted;
     log(tx, id, action, Some(user_id), Some("Approved for payment"))?;
-    get(tx, id)
+    Ok(())
 }
 
 /// Hides a bill from the active list, or shows it again. Its journal and payments stay.
@@ -387,6 +393,11 @@ pub fn set_archived(
     archived: bool,
     user_id: Uuid,
 ) -> Result<BillResponse> {
+    stage_set_archived(tx, id, archived, user_id)?;
+    get(tx, id)
+}
+
+pub fn stage_set_archived(tx: &mut Tx<'_>, id: Uuid, archived: bool, user_id: Uuid) -> Result<()> {
     let before = lock(tx, id)?;
     if before.voided_at.is_some() {
         return Err(Error::validation(
@@ -419,12 +430,12 @@ pub fn set_archived(
         ..before.clone()
     };
     save(tx, &before, &bill)?;
-    get(tx, id)
+    Ok(())
 }
 
 /// Reverses the posting of an approved bill on its own date, and archives it. Nothing may be
 /// paid on it.
-pub fn void(tx: &mut Tx<'_>, id: Uuid, user_id: Uuid) -> Result<BillResponse> {
+pub fn void(tx: &mut Tx<'_>, id: Uuid, user_id: Uuid) -> Result<()> {
     let before = lock_active(tx, id)?;
     if !before.is_approved() {
         return Err(Error::validation(
@@ -455,7 +466,7 @@ pub fn void(tx: &mut Tx<'_>, id: Uuid, user_id: Uuid) -> Result<BillResponse> {
     };
     save(tx, &before, &bill)?;
     log(tx, id, BooksEventAction::Voided, Some(user_id), None)?;
-    get(tx, id)
+    Ok(())
 }
 
 /// Deletes a bill that never reached the books. Returns the keys of its files, for
@@ -501,7 +512,7 @@ pub fn add_attachment(
     filename: &str,
     data: &[u8],
     user_id: Uuid,
-) -> Result<BillResponse> {
+) -> Result<()> {
     let bill = bills::by_id(tx, id)?.found(NOT_FOUND)?;
     bill.require_active()?;
     let content_type = accepted_file(data)?;
@@ -530,7 +541,7 @@ pub fn add_attachment(
         uploaded_by_id: Some(user_id),
     };
     bills::insert_attachment(tx, id, &attachment)?;
-    get(tx, id)
+    Ok(())
 }
 
 /// Where a file is stored and the name to download it as.
@@ -551,11 +562,7 @@ pub fn attachment_file(
 }
 
 /// Takes a file off a bill. Returns its key too, for `delete_files` after the commit.
-pub fn remove_attachment(
-    tx: &mut Tx<'_>,
-    id: Uuid,
-    attachment_id: Uuid,
-) -> Result<(BillResponse, String)> {
+pub fn remove_attachment(tx: &mut Tx<'_>, id: Uuid, attachment_id: Uuid) -> Result<String> {
     let before = bills::by_id(tx, id)?.found(NOT_FOUND)?;
     before.require_active()?;
     let files = files_of(tx, id)?;
@@ -570,5 +577,5 @@ pub fn remove_attachment(
         save(tx, &before, &bill)?;
     }
     bills::delete_attachment(tx, file.id)?;
-    Ok((get(tx, id)?, file.storage_key))
+    Ok(file.storage_key)
 }

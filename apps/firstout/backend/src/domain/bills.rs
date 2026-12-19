@@ -242,12 +242,12 @@ pub struct NewBillLine {
 
 impl NewBillLine {
     /// The line at its place, net and VAT each rounded to cents. `rate` is the business's.
-    pub fn priced(&self, sort_order: i32, rate: Decimal) -> BillLine {
+    pub fn priced(&self, id: Uuid, sort_order: i32, rate: Decimal) -> BillLine {
         let quantity = Decimal::from(self.qty);
         let net = cents(quantity * self.unit_amount);
         let vat_rate = (self.vat == BillLineVat::Standard).then_some(rate);
         BillLine {
-            id: Uuid::new_v4(),
+            id,
             description: self.description.clone(),
             qty: Quantity(quantity),
             unit_amount: self.unit_amount,
@@ -803,7 +803,7 @@ mod tests {
             account_code: account_code.into(),
             vat,
         };
-        new.priced(0, d("0.15"))
+        new.priced(Uuid::from_u128(1), 0, d("0.15"))
     }
 
     /// The journal of the same bill in the Python app (`fixtures/billing_bills.json`).

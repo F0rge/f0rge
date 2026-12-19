@@ -70,7 +70,7 @@ pub fn responses(tx: &mut Tx<'_>, payments: Vec<Payment>) -> Result<Vec<PaymentR
         .collect())
 }
 
-fn response(tx: &mut Tx<'_>, id: Uuid) -> Result<PaymentResponse> {
+pub fn get(tx: &mut Tx<'_>, id: Uuid) -> Result<PaymentResponse> {
     let payment = payments::by_id(tx, id)?.found(NOT_FOUND)?;
     let documents = documents_of(tx, std::slice::from_ref(&payment))?;
     Ok(PaymentResponse::new(payment, &documents))
@@ -157,6 +157,16 @@ pub fn create(
     bank_account_id: Option<Uuid>,
     user_id: Option<Uuid>,
 ) -> Result<PaymentResponse> {
+    let id = stage_create(tx, new, bank_account_id, user_id)?;
+    get(tx, id)
+}
+
+pub fn stage_create(
+    tx: &mut Tx<'_>,
+    new: &NewPayment,
+    bank_account_id: Option<Uuid>,
+    user_id: Option<Uuid>,
+) -> Result<Uuid> {
     let code = match bank_account_id {
         None => CODE_BANK.to_owned(),
         Some(id) => {
@@ -169,7 +179,7 @@ pub fn create(
         }
     };
     let payment = stage(tx, new, user_id, &code)?;
-    response(tx, payment.id)
+    Ok(payment.id)
 }
 
 /// Every check of `stage` for a payment of one document, without recording it. The bank lane
@@ -609,7 +619,7 @@ pub fn apply_on_account(
     amount: Decimal,
     applied_on: NaiveDate,
     user_id: Uuid,
-) -> Result<PaymentResponse> {
+) -> Result<()> {
     let payment = lock(tx, payment_id)?;
     let amount = assert_payment_cents(amount)?;
     if amount > payment.amount_on_account() {
@@ -646,7 +656,7 @@ pub fn apply_on_account(
     let note = format!("Applied R {} to {number}", two_decimals(amount));
     let action = BooksEventAction::Updated;
     log(tx, payment.id, action, Some(user_id), Some(&note))?;
-    response(tx, payment.id)
+    Ok(())
 }
 
 /// Puts applied money back on account.
@@ -655,7 +665,7 @@ pub fn reverse_application(
     payment_id: Uuid,
     allocation_id: Uuid,
     user_id: Uuid,
-) -> Result<PaymentResponse> {
+) -> Result<()> {
     let payment = lock(tx, payment_id)?;
     let allocation = payment
         .allocations
@@ -682,7 +692,7 @@ pub fn reverse_application(
     let note = format!("Undid application to {number}");
     let action = BooksEventAction::Updated;
     log(tx, payment.id, action, Some(user_id), Some(&note))?;
-    response(tx, payment.id)
+    Ok(())
 }
 
 fn posted(tx: &mut Tx<'_>, document_id: Uuid, scope: JournalScope) -> Result<Vec<Journal>> {
@@ -703,12 +713,7 @@ fn reverse(tx: &mut Tx<'_>, entry: &Journal, memo: &str, document_id: Uuid) -> R
 // Voiding.
 
 /// Keeps the payment on record, reverses its journal and opens the balance again.
-pub fn void(
-    tx: &mut Tx<'_>,
-    id: Uuid,
-    reason: &str,
-    user_id: Option<Uuid>,
-) -> Result<PaymentResponse> {
+pub fn void(tx: &mut Tx<'_>, id: Uuid, reason: &str, user_id: Option<Uuid>) -> Result<()> {
     let payment = lock(tx, id)?;
     if payment.voided_at.is_some() {
         return Err(Error::validation("This payment is already voided"));
@@ -716,8 +721,7 @@ pub fn void(
     if payment.is_reconciled {
         return Err(Error::validation("A reconciled payment cannot be voided"));
     }
-    stage_void(tx, &payment, reason, user_id)?;
-    response(tx, id)
+    stage_void(tx, &payment, reason, user_id)
 }
 
 /// Voids a payment from `lock`, as a part of the caller's work. Whether it may be voided is
