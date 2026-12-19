@@ -147,6 +147,7 @@ pub struct SalesOrderResponse {
     pub location_name: Option<String>,
     pub invoice_id: Option<Uuid>,
     pub invoice_number: Option<String>,
+    #[schema(inline)]
     pub storefront_handoff_status: Option<StorefrontHandoffStatus>,
     pub hold_stock: bool,
     pub awaiting_stock: bool,

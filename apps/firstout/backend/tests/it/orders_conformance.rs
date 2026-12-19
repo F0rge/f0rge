@@ -406,7 +406,18 @@ fn combined_order_openapi_preserves_the_scoped_validation_contract() {
         }
     }
     assert_eq!((scoped, validated), (34, 33));
+    let portal_object = |path: &str, method: &str, status: &str| {
+        &contract["paths"][path][method]["responses"][status]["content"]["application/json"]["schema"]
+    };
+    for schema in [
+        &portal_object("/api/v1/portal/organisations", "get", "200")["items"],
+        portal_object("/api/v1/portal/invitations/accept", "post", "201"),
+    ] {
+        assert_eq!(schema["type"], "object");
+        assert!(schema.get("additionalProperties").is_some(), "{schema}");
+    }
     let schemas = &contract["components"]["schemas"];
+    assert!(schemas.get("StorefrontHandoffStatus").is_none());
     assert_eq!(
         schemas["HTTPValidationError"]["properties"]["detail"]["items"]["$ref"],
         "#/components/schemas/ValidationError",
