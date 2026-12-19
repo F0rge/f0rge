@@ -345,11 +345,16 @@ impl SkuResponse {
             decorator_inc_vat: including(sku.decorator_ex_vat),
             retail_ex_vat: sku.retail_ex_vat.map(cents),
             retail_inc_vat: including(sku.retail_ex_vat),
-            average_unit_cost_zar: around.shows_cost.then(|| {
-                around.average_cost_texts.get(&sku.id).cloned().or_else(|| {
-                    average_cost.map(|cost| cost.to_string())
+            average_unit_cost_zar: around
+                .shows_cost
+                .then(|| {
+                    around
+                        .average_cost_texts
+                        .get(&sku.id)
+                        .cloned()
+                        .or_else(|| average_cost.map(|cost| cost.to_string()))
                 })
-            }).flatten(),
+                .flatten(),
             stockist_below_cost: below_cost(sku.stockist_ex_vat),
             wholesale_below_cost: below_cost(sku.wholesale_ex_vat),
             decorator_below_cost: below_cost(sku.decorator_ex_vat),

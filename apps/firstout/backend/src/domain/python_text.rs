@@ -76,7 +76,9 @@ impl<'de> Deserialize<'de> for Object<'de> {
 
 fn write_repr(out: &mut String, value: &RawValue, depth: u16) -> Result<(), serde_json::Error> {
     if depth > 256 {
-        return Err(serde_json::Error::custom("archive JSON nesting limit exceeded"));
+        return Err(serde_json::Error::custom(
+            "archive JSON nesting limit exceeded",
+        ));
     }
     let raw = value.get();
     match raw.as_bytes().first() {
@@ -86,7 +88,10 @@ fn write_repr(out: &mut String, value: &RawValue, depth: u16) -> Result<(), serd
         Some(b'"') => write_quoted(out, &serde_json::from_str::<String>(raw)?),
         Some(b'[') => {
             out.push('[');
-            for (index, item) in serde_json::from_str::<Vec<&RawValue>>(raw)?.into_iter().enumerate() {
+            for (index, item) in serde_json::from_str::<Vec<&RawValue>>(raw)?
+                .into_iter()
+                .enumerate()
+            {
                 separate(out, index);
                 write_repr(out, item, depth + 1)?;
             }
@@ -94,7 +99,11 @@ fn write_repr(out: &mut String, value: &RawValue, depth: u16) -> Result<(), serd
         }
         Some(b'{') => {
             out.push('{');
-            for (index, (key, item)) in serde_json::from_str::<Object<'_>>(raw)?.0.into_iter().enumerate() {
+            for (index, (key, item)) in serde_json::from_str::<Object<'_>>(raw)?
+                .0
+                .into_iter()
+                .enumerate()
+            {
                 separate(out, index);
                 write_quoted(out, &key);
                 out.push_str(": ");

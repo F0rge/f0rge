@@ -3,9 +3,7 @@
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
-use super::{
-    inventory, sku_classification, stock_movements, team_settings::current_vat_rate,
-};
+use super::{inventory, sku_classification, stock_movements, team_settings::current_vat_rate};
 use crate::{
     domain::{
         cost_audit::UnitCostAuditSource,
@@ -32,7 +30,8 @@ use crate::{
     },
     infrastructure::{
         db::{
-            IntegrityViolation, OnIntegrity, Tx, cost_audit, location_stock, locations, sku_bom, skus, suppliers,
+            IntegrityViolation, OnIntegrity, Tx, cost_audit, location_stock, locations, sku_bom,
+            skus, suppliers,
         },
         images::{DEFAULT_LONGEST_EDGE, resize_image},
         storage::already_exists,

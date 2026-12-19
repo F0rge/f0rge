@@ -67,7 +67,9 @@ fn stock(tx: &mut Tx<'_>, sku: &Sku) -> Result<SkuOverviewStock> {
     let arriving = sku_stock_figures::arriving_orders(tx, team_id, sku.id)?;
     let unit_cost_zar = if shows_cost {
         let (quantity, value) = priced_stock_total(
-            places.iter().map(|place| (place.stock.on_hand, place.stock.unit_cost_zar)),
+            places
+                .iter()
+                .map(|place| (place.stock.on_hand, place.stock.unit_cost_zar)),
         );
         sku_average_cost_text(value, quantity)
     } else {
