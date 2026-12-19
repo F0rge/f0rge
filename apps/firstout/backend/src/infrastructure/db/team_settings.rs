@@ -57,7 +57,8 @@ pub fn by_team(conn: &mut PgConnection, team_id: Uuid) -> QueryResult<Option<Tea
     Ok(found.map(TeamSettings::from))
 }
 
-/// The other columns have their defaults in the database.
+/// The other columns have their defaults in the database. The rate comes back as Python has it
+/// at this point, `0.15`, not with the column's four decimals.
 pub fn insert_default(
     conn: &mut PgConnection,
     team_id: Uuid,
@@ -75,7 +76,10 @@ pub fn insert_default(
         ))
         .returning(SettingsRow::as_returning())
         .get_result(conn)
-        .map(TeamSettings::from)
+        .map(|row| TeamSettings {
+            vat_rate: DEFAULT_VAT_RATE,
+            ..row.into()
+        })
 }
 
 /// The columns whose values differ between two `TeamSettings`.
