@@ -12,6 +12,7 @@ pub mod clerk;
 pub mod concurrency;
 pub mod curated_archive;
 pub mod customers;
+pub mod fulfilment;
 pub mod invoices;
 pub mod kits;
 pub mod laybys;
