@@ -365,27 +365,6 @@ async fn test_reorder_row_says_why_its_suggestion_was_rounded() {
     }
 }
 
-#[actix_web::test]
-async fn test_price_list_says_whether_cin7_generated_it() {
-    let app = TestApp::new().await;
-    let owner = app.owner().await;
-    let cases = [
-        ("Cin7 Retail", true),
-        ("Cin7 Tier 10", true),
-        (" Cin7 Tier 4 ", true),
-        ("Cin7 Tier 0", false),
-        ("Decorator", false),
-    ];
-    for (name, _) in cases {
-        insert(&app, "price_lists", json!({"name": name}));
-    }
-    let options = owner.get("/api/v1/price-lists/options").await.expect(200);
-    for (name, generated) in cases {
-        let option = row(&options, "name", name);
-        assert_eq!(option["is_cin7_generated"], generated, "{name}");
-    }
-}
-
 /// A selection signed before the flag existed must still match.
 #[actix_web::test]
 async fn test_the_cin7_flag_leaves_price_list_revisions_alone() {

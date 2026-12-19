@@ -62,6 +62,8 @@ text_columns! {
     crate::domain::books_periods::BooksPeriodStatus,
     crate::domain::catalogue_lists::MaterialFamily,
     crate::domain::cost_audit::UnitCostAuditSource,
+    crate::domain::customers::CustomerType,
+    crate::domain::customers::PriceClassification,
     crate::domain::journals::JournalDocumentType,
     crate::domain::journals::JournalStatus,
     crate::domain::locations::LocationType,

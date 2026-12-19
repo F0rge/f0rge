@@ -527,8 +527,8 @@ async fn test_a_read_only_workspace_loads_only_the_page() {
     assert_eq!(found["bulk_available"], false);
 }
 
-/// Python also checks that the summary reads one digest per list, never its prices
-/// (`PriceListCRUD.workspace_price_digests`).
+/// Python also checks what `workspace_price_digests` returns: here its type says so, and
+/// `parties::a_price_digest_is_the_hash_of_the_whole_list` its value.
 #[actix_web::test]
 async fn test_price_list_rows_count_prices_and_notice_price_changes() {
     const ODD_REF: &str = "A \"quoted\" 🛋\\é\u{7f}";
