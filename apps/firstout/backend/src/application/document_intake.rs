@@ -29,10 +29,7 @@ use crate::{
         },
     },
     infrastructure::{
-        db::{
-            Tx, document_intake as rows, proformas as proforma_rows, purchase_orders as orders,
-            skus as sku_rows,
-        },
+        db::{Tx, document_intake as rows, purchase_orders as orders, skus as sku_rows},
         pdf::intake,
     },
 };
@@ -211,7 +208,7 @@ pub fn extract(tx: &mut Tx<'_>, file: Upload) -> Result<ProformaReview> {
     let (chosen, candidates) = match_supplier(&extracted.supplier, &vendors);
     let duplicate = match chosen.supplier_id {
         Some(id) if !extracted.document_number.trim().is_empty() => {
-            proforma_rows::exists(tx, id, &extracted.document_number)?
+            proformas::exists_for_supplier(tx, id, &extracted.document_number)?
         }
         _ => false,
     };
@@ -256,7 +253,7 @@ pub fn confirm(
     }
     let currency = normalize_currency(Some(&data.currency));
     let supplier_id = resolve_supplier(tx, data, &currency)?;
-    if proforma_rows::exists(tx, supplier_id, &data.document_number)? {
+    if proformas::exists_for_supplier(tx, supplier_id, &data.document_number)? {
         return Err(proformas::duplicate());
     }
     let invoice_number = data.document_number.trim();

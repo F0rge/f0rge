@@ -111,13 +111,18 @@ pub fn options(
         .map(|rows: Vec<OptionRow>| rows.into_iter().map(ProformaOption::from).collect())
 }
 
-pub fn exists(conn: &mut PgConnection, supplier: Uuid, invoice: &str) -> QueryResult<bool> {
-    diesel::select(diesel::dsl::exists(
-        p::table
-            .filter(p::supplier_id.eq(supplier))
-            .filter(lower(p::invoice_number).eq(invoice.trim().to_lowercase())),
-    ))
-    .get_result(conn)
+/// At most two matches: the Python lookup refuses multiple case variants of one number.
+pub fn matching_invoice_numbers(
+    conn: &mut PgConnection,
+    supplier: Uuid,
+    invoice: &str,
+) -> QueryResult<Vec<Uuid>> {
+    p::table
+        .filter(p::supplier_id.eq(supplier))
+        .filter(lower(p::invoice_number).eq(invoice.trim().to_lowercase()))
+        .select(p::id)
+        .limit(2)
+        .load(conn)
 }
 
 pub fn insert(

@@ -60,6 +60,16 @@ pub fn create(tx: &mut Tx<'_>, new: NewProforma<'_>, data: &[u8]) -> Result<Prof
     )
 }
 
+pub(super) fn exists_for_supplier(tx: &mut Tx<'_>, supplier: Uuid, invoice: &str) -> Result<bool> {
+    match proformas::matching_invoice_numbers(tx, supplier, invoice)?.as_slice() {
+        [] => Ok(false),
+        [_] => Ok(true),
+        _ => Err(Error::internal(
+            "Multiple proformas match the supplier's invoice number",
+        )),
+    }
+}
+
 pub(super) fn duplicate() -> Error {
     Error::conflict("A proforma with this invoice number already exists for this supplier")
 }

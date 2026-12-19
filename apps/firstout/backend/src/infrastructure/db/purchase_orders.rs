@@ -102,15 +102,29 @@ pub fn lines(conn: &mut PgConnection, id: Uuid) -> QueryResult<Vec<OrderLine>> {
 }
 
 pub fn landing_bills(conn: &mut PgConnection, id: Uuid) -> QueryResult<Vec<LandingBillResponse>> {
-    let rows = b::table
+    let mut rows = b::table
         .filter(b::po_id.eq(id))
-        .order((b::created_at, b::id))
-        .select((b::kind, b::invoice_number, b::amount, b::currency))
-        .load::<(String, String, Decimal, String)>(conn)?;
+        .select((
+            b::kind,
+            b::invoice_number,
+            b::amount,
+            b::currency,
+            b::created_at,
+        ))
+        .load::<(String, String, Decimal, String, Timestamp)>(conn)?;
+    // Landing writes these three kinds in order, even when their timestamps tie.
+    rows.sort_by_key(|(kind, _, _, _, stamp)| {
+        let position = match kind.as_str() {
+            "factory" => 0,
+            "freight" => 1,
+            _ => 2,
+        };
+        (*stamp, position)
+    });
     Ok(rows
         .into_iter()
         .map(
-            |(kind, invoice_number, amount, currency)| LandingBillResponse {
+            |(kind, invoice_number, amount, currency, _)| LandingBillResponse {
                 kind,
                 invoice_number,
                 amount,
