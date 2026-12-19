@@ -71,6 +71,7 @@ pub mod stock_reservations;
 pub mod stocktakes;
 pub mod stored_files;
 pub mod storefront_fulfillment;
+pub mod storefront_paid_order;
 pub mod suppliers;
 pub mod suspect_price;
 pub mod tax_invoices;
