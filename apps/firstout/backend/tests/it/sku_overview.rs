@@ -428,3 +428,26 @@ async fn test_workspace_filters_and_sorts_new_fields() {
     // Free text finds the main material by name.
     assert_eq!(ids(json!({"q": "WS Linen"})).await, [first]);
 }
+
+/// Not in the Python tests; seen on the Python app. Rows that were there before and the last one
+/// sent are answered as they were typed, the others as stored.
+#[actix_web::test]
+async fn supplier_prices_answer_as_typed_or_as_stored() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = format!(
+        "{}/supplier-prices",
+        sku_path(&sku("TYPED").create(&owner).await)
+    );
+    let first = create_supplier(&owner, "First").await;
+    let second = create_supplier(&owner, "Second").await;
+    let price = |supplier: &str| json!({"supplier_id": supplier, "latest_price": "12.5"});
+    let rows = json!({"rows": [price(&first), price(&second)]});
+    let new = owner.put(&path, rows.clone()).await.expect(200);
+    let shown = |rows: &Value| [0, 1].map(|row| rows[row]["latest_price"].clone());
+    assert_eq!(shown(&new), [json!("12.5000"), json!("12.5")]);
+    let again = owner.put(&path, rows).await.expect(200);
+    assert_eq!(shown(&again), [json!("12.5"), json!("12.5")]);
+    let stored = owner.get(&path).await.expect(200);
+    assert_eq!(shown(&stored), [json!("12.5000"), json!("12.5000")]);
+}

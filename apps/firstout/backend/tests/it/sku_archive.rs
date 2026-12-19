@@ -1,6 +1,7 @@
 //! SKU lifecycle through the shared signed workspace against real PostgreSQL.
 
 use actix_web::http::Method;
+use firstout_backend::application::sku_archive;
 use futures_util::future::join;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -11,8 +12,9 @@ use crate::support::{
     factories::{
         concurrency::RowLock,
         customers::customer,
+        purchasing::create_supplier,
         record_workspace::{execute, prepare, query},
-        rows::{column, insert, insert_all},
+        rows::{column, insert, insert_all, owner_id},
         skus::{id, opening_sku, priced_sku, sku, sku_path},
         values::dec,
     },
@@ -450,4 +452,120 @@ async fn test_invalid_graph_repair_allows_only_removing_existing_dependencies() 
     assert_eq!(still_blocked["blocked_count"], 1);
     let cleared = owner.put(&path, json!({"lines": []})).await;
     cleared.expect(200);
+}
+
+/// Exercises the archive use cases before the record workspace routes are available.
+#[actix_web::test]
+async fn test_archive_impact_reports_stock_and_open_documents() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let place = app.location_id(&owner, "Kramerville").await;
+    let record = sku("IMPACT").opening(&place, "2.5").create(&owner).await;
+    let sku_id: Uuid = id(&record).parse().unwrap();
+    let kit = sku("IMPACT-KIT").create(&owner).await;
+    owner
+        .put(&bom_path(&kit), recipe(&[(&record, json!(1))]))
+        .await
+        .expect(200);
+    let impact = |archive| app.tx(|tx| sku_archive::impact(tx, sku_id, archive));
+    let blocked = impact(true);
+    assert!(blocked.reason.unwrap().contains("used by active kits"));
+    assert_eq!(
+        blocked.dependencies[0].label,
+        "IMPACT-KIT · Item IMPACT-KIT"
+    );
+    let empty = json!({"lines": []});
+    owner.put(&bom_path(&kit), empty).await.expect(200);
+
+    let by = owner_id(&app);
+    let customer = customer("Impact customer").create_id(&owner).await;
+    let supplier = create_supplier(&owner, "Impact supplier").await;
+    let totals = json!({
+        "customer_id": customer, "created_by_user_id": by, "vat_rate": "0.15",
+        "subtotal_ex_vat": 0, "vat_amount": 0, "total_inc_vat": 0,
+    });
+    let with_totals = |extra: Value| {
+        let mut row = totals.clone();
+        row.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        row
+    };
+    let quote = insert(
+        &app,
+        "quotes",
+        with_totals(json!({"quote_number": "Q", "status": "sent"})),
+    );
+    let line = json!({"quote_id": quote, "sku_id": sku_id, "qty": 1, "unit_ex_vat": 1, "description": "Quote line"});
+    // Two lines on the same document contribute one warning.
+    let quote_line = insert(&app, "quote_lines", line.clone());
+    insert(&app, "quote_lines", line);
+    for (number, is_archive) in [("SO", false), ("SO-CIN7", true)] {
+        let order = insert(
+            &app,
+            "sales_orders",
+            with_totals(json!({
+                "so_number": number, "status": "open", "location_id": place, "amount_paid": 0,
+                "hold_stock": false, "awaiting_stock": false, "is_archive": is_archive,
+            })),
+        );
+        insert(
+            &app,
+            "sales_order_lines",
+            json!({"sales_order_id": order, "sku_id": sku_id, "qty": 1, "unit_ex_vat": 1, "description": "Order line", "held_qty": 0}),
+        );
+    }
+    let order = json!({"po_number": "PO", "status": "landed", "supplier_id": supplier});
+    let order = insert(&app, "purchase_orders", order);
+    insert(
+        &app,
+        "po_lines",
+        json!({"po_id": order, "sku_id": record["id"], "qty": 1}),
+    );
+    // A kit being picked counts for the kit's own SKU.
+    let pick = json!({"number": "P", "source_type": "till", "status": "staged", "kit_sku_id": sku_id, "kit_qty": 1});
+    let pick = insert(&app, "picks", pick);
+    insert(
+        &app,
+        "pick_lines",
+        json!({"pick_id": pick, "sku_id": kit["id"], "qty_needed": 1}),
+    );
+    insert(
+        &app,
+        "sku_stock",
+        json!({"sku_id": record["id"], "on_order": 4}),
+    );
+
+    let open = impact(true);
+    assert_eq!((open.reason, open.dependencies), (None, vec![]));
+    let rest = "existing quantities can still be completed or cancelled; new quantities require restoring the SKU.";
+    assert_eq!(
+        open.warnings,
+        [
+            "Recorded stock: 2.5 at Kramerville. This stays in Stock and reports; archiving does not write it off.".to_owned(),
+            "Recorded on-order quantity: 4. Existing receipts remain possible.".to_owned(),
+            format!("1 open quotes: {rest}"),
+            format!("1 open sales orders: {rest}"),
+            format!("1 open purchase orders: {rest}"),
+            format!("1 open picks: {rest}"),
+        ]
+    );
+    assert_eq!(impact(true).fingerprint, open.fingerprint);
+    app.sql(
+        "UPDATE quote_lines SET qty = 2 WHERE id = $1::uuid",
+        &[&quote_line],
+    );
+    assert_ne!(impact(true).fingerprint, open.fingerprint);
+
+    let actor: Uuid = by.parse().unwrap();
+    app.tx(|tx| sku_archive::set_archived(tx, sku_id, true, actor));
+    let archived = owner.get(&sku_path(&record)).await.expect(200);
+    assert_eq!(archived["is_archived"], true);
+    assert_eq!(archived["archived_by_id"], by.as_str());
+    assert!(impact(false).warnings.is_empty());
+    app.tx(|tx| sku_archive::set_archived(tx, sku_id, false, actor));
+    let restored = owner.get(&sku_path(&record)).await.expect(200);
+    assert_eq!(restored["is_archived"], false);
+    assert_eq!(restored["archived_at"], Value::Null);
+    assert_eq!(restored["archived_by_id"], Value::Null);
 }

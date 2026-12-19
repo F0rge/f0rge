@@ -44,6 +44,8 @@ pub mod repeating_invoices;
 pub mod roles;
 pub mod sales_staff;
 pub mod settings;
+pub mod skus;
+pub mod stock_adjustments;
 pub mod stocktakes;
 pub mod suppliers;
 pub mod tax_invoices;
@@ -78,6 +80,8 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(roles::configure)
         .configure(sales_staff::configure)
         .configure(settings::configure)
+        .configure(skus::configure)
+        .configure(stock_adjustments::configure)
         .configure(stocktakes::configure)
         .configure(suppliers::configure)
         .configure(tax_invoices::configure)

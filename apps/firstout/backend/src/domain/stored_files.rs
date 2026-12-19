@@ -26,6 +26,11 @@ pub fn keys_digest(storage_keys: &[&str]) -> String {
     hex(&Sha256::digest(storage_keys.join("\n")))
 }
 
+/// Identifies a file by its bytes.
+pub fn content_digest(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
 /// Where the small copy of a photo lives, relative to the business's folder.
 pub fn copy_path(storage_key: &str, size: ImageSize) -> String {
     format!(
