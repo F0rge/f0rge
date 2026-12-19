@@ -62,6 +62,20 @@ pub(super) fn find(tx: &mut Tx<'_>, id: Uuid) -> Result<Sku> {
     skus::by_id(tx, team_id, id)?.found("SKU not found")
 }
 
+/// Assigns the committed supplier of an existing PO to its newly created SKU. An archived
+/// supplier remains valid on that order. The caller must pass the SKU read under `lock`.
+pub(super) fn retain_purchase_order_supplier(
+    tx: &mut Tx<'_>,
+    before: &Sku,
+    supplier_id: Uuid,
+) -> Result<()> {
+    let mut changed = before.clone();
+    changed.preferred_supplier_id = Some(supplier_id);
+    let now = tx.now();
+    skus::save(tx, before, &changed, now)?;
+    Ok(())
+}
+
 // Reading.
 
 /// SKUs as the catalogue answers with them, in the order given. Nine queries however many.

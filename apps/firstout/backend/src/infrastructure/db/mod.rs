@@ -29,6 +29,8 @@ pub mod payment_terms;
 pub mod payments;
 pub mod portal;
 pub mod price_lists;
+pub mod proformas;
+pub mod purchase_orders;
 pub mod roles;
 pub mod sales_staff;
 pub mod sku_archive;

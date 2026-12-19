@@ -6,7 +6,7 @@ use actix_web::{
     web,
 };
 use serde_json::json;
-use utoipa::openapi::{InfoBuilder, OpenApi, OpenApiBuilder, RefOr, Schema};
+use utoipa::openapi::{ComponentsBuilder, InfoBuilder, OpenApi, OpenApiBuilder, RefOr, Schema};
 use utoipa_actix_web::service_config::ServiceConfig;
 
 pub mod extract;
@@ -17,6 +17,7 @@ pub mod reply;
 pub mod session;
 pub mod stored_files;
 
+use crate::domain::purchase_orders::PurchaseOrderStatus;
 use input::REQUEST_MODEL;
 
 // Routes. One line per module, sorted.
@@ -38,6 +39,8 @@ pub mod journals;
 pub mod locations;
 pub mod payments;
 pub mod price_lists;
+pub mod proformas;
+pub mod purchase_orders;
 pub mod roles;
 pub mod sales_staff;
 pub mod settings;
@@ -71,6 +74,8 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(locations::configure)
         .configure(payments::configure)
         .configure(price_lists::configure)
+        .configure(proformas::configure)
+        .configure(purchase_orders::configure)
         .configure(roles::configure)
         .configure(sales_staff::configure)
         .configure(settings::configure)
@@ -92,6 +97,12 @@ pub fn openapi_base() -> OpenApi {
                 .version("0.1.0")
                 .build(),
         )
+        // IntoParams references this query enum without registering it as a component.
+        .components(Some(
+            ComponentsBuilder::new()
+                .schema_from::<PurchaseOrderStatus>()
+                .build(),
+        ))
         .build()
 }
 
@@ -120,8 +131,8 @@ pub fn finish_document(mut document: OpenApi) -> OpenApi {
     let schemas = document
         .components
         .iter_mut()
-        .flat_map(|components| components.schemas.values_mut());
-    for schema in schemas {
+        .flat_map(|components| components.schemas.iter_mut());
+    for (name, schema) in schemas {
         let RefOr::T(Schema::Object(model)) = schema else {
             continue;
         };
@@ -131,7 +142,7 @@ pub fn finish_document(mut document: OpenApi) -> OpenApi {
             .is_some_and(|marks| marks.contains_key(REQUEST_MODEL));
         if is_request {
             model.extensions = None;
-        } else {
+        } else if !name.starts_with("Body_") {
             model.required = model.properties.keys().cloned().collect();
         }
     }
