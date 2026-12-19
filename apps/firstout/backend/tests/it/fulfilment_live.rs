@@ -175,15 +175,20 @@ async fn delivery_transition_rolls_back_if_its_storefront_event_cannot_be_saved(
             r#"{"fulfillment":{"type":"delivery"}}"#,
         ],
     );
+    let mut delivery_input = json!({
+        "source_type": "sales_order", "sales_order_id": order["id"], "location_id": location,
+        "carton_count": -1,
+    });
+    owner
+        .post("/api/v1/deliveries", delivery_input.clone())
+        .await
+        .expect(422);
+    delivery_input["carton_count"] = json!(2_147_483_648_i64);
     let delivery = owner
-        .post(
-            "/api/v1/deliveries",
-            json!({
-                "source_type": "sales_order", "sales_order_id": order["id"], "location_id": location
-            }),
-        )
+        .post("/api/v1/deliveries", delivery_input)
         .await
         .expect(201);
+    assert!(delivery["carton_count"].is_null());
     let endpoint = format!("/api/v1/deliveries/{}", id_of(&delivery));
     fixture.sql(
         "ALTER TABLE ops_commerce_fulfillment_events ADD CONSTRAINT fixture_refuses_event CHECK (false)",
