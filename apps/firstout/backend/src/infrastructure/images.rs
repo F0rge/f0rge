@@ -2,10 +2,11 @@
 
 use std::{
     borrow::Cow,
-    io::{self, Cursor, Write},
+    io::{self, Cursor, Read, Write},
     sync::Arc,
 };
 
+use flate2::{Crc, read::ZlibDecoder};
 use image::{
     DynamicImage, ExtendedColorType, ImageDecoder, ImageError, ImageFormat, ImageReader, Limits,
     RgbImage,
@@ -133,6 +134,7 @@ impl ImageJob for AdmittedImage {
                     Ok(ImageFormat::Tiff) => "tiff",
                     Ok(ImageFormat::Bmp) => "bmp",
                     Ok(ImageFormat::Pnm) => "pnm",
+                    _ if super::images_tiff::looks_like_tiff(image) => "tiff",
                     _ => "unknown",
                 }
             };
@@ -161,7 +163,19 @@ fn decode_image(
     let pixels = if bytes.len() >= 12 && check_file_type(bytes) != FileTypeResult::No {
         read_heif(bytes, budget)?
     } else {
-        read_standard_image(bytes, budget)?
+        match read_standard_image(bytes, budget) {
+            Err(error @ (ImageError::Decoding(_) | ImageError::IoError(_)))
+                if bytes.starts_with(b"\x89PNG\r\n\x1a\n") =>
+            {
+                let repaired = repaired_png(bytes, budget)?.ok_or(error)?;
+                let budget = DecodeBudget {
+                    bytes: budget.remaining(repaired.capacity() as u64)?,
+                    ..budget
+                };
+                read_standard_image(&repaired, budget)?
+            }
+            read => read?,
+        }
     };
     let mut photo = DynamicImage::ImageRgb8(pixels);
     if photo.width() > longest_edge || photo.height() > longest_edge {
@@ -215,23 +229,9 @@ impl Write for JpegBuffer {
     }
 }
 
-/// The legacy Storefront fixture is a malformed black 1×1 RGB PNG. Pillow reads its
-/// sole scanline despite the extra inflated byte and invalid chunk framing. Normalize
-/// precisely that payload so all other PNGs still go through the strict decoder.
-fn canonical_png(bytes: &[u8]) -> &[u8] {
-    const LEGACY: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\
-\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\x00\x01\
-\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82";
-    const VALID: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\
-\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc```\x00\x00\x00\x04\x00\x01\
-\xf6\x178U\x00\x00\x00\x00IEND\xaeB`\x82";
-    if bytes == LEGACY { VALID } else { bytes }
-}
-
 fn read_standard_image(bytes: &[u8], mut budget: DecodeBudget) -> Result<RgbImage, ImageError> {
     use super::images_tiff;
 
-    let bytes = canonical_png(bytes);
     let tiff = images_tiff::looks_like_tiff(bytes);
     if tiff && let Some(tag) = images_tiff::palette_tag(bytes)? {
         return images_tiff::read_palette(bytes, tag, budget);
@@ -322,6 +322,62 @@ fn read_standard_image(bytes: &[u8], mut budget: DecodeBudget) -> Result<RgbImag
     let mut photo = DynamicImage::from_decoder(decoder)?;
     photo.apply_orientation(orientation);
     Ok(photo.into_rgb8())
+}
+
+/// A damaged PNG as Pillow reads it, for the strict decoder: the chunks before the image data as
+/// they are, then the data in one sound chunk.
+///
+/// Pillow checks the CRC of every chunk but the image data's, where it relies on the checksum
+/// inside, and stops at the end of the picture whatever follows. The decoder has the opposite
+/// habit, so that checksum is checked here. It still refuses a damaged header and data that is
+/// too short. `None` when there is no image data or it is corrupt.
+fn repaired_png(bytes: &[u8], budget: DecodeBudget) -> Result<Option<Vec<u8>>, ImageError> {
+    const FRAME: usize = 12; // Length, kind and CRC.
+    let chunk = |at: usize| {
+        let length = bytes.get(at..at + 4)?.try_into().ok()?;
+        let kind = bytes.get(at + 4..at + 8)?;
+        Some((u32::from_be_bytes(length) as usize, kind))
+    };
+    let mut at = 8;
+    while let Some((length, kind)) = chunk(at)
+        && kind != b"IDAT"
+    {
+        at += FRAME + length;
+    }
+    let Some(before) = bytes.get(..at) else {
+        return Ok(None);
+    };
+    let size = bytes.len() + 2 * FRAME;
+    budget.remaining(size as u64)?;
+    let mut repaired = Vec::new();
+    repaired
+        .try_reserve_exact(size)
+        .map_err(|_| limit_memory())?;
+    repaired.extend_from_slice(before);
+    repaired.extend_from_slice(b"\0\0\0\0IDAT");
+    while let Some((length, kind)) = chunk(at)
+        && kind == b"IDAT"
+    {
+        let data = &bytes[at + 8..];
+        repaired.extend_from_slice(&data[..length.min(data.len())]);
+        at += FRAME + length;
+    }
+    let (header, data) = repaired.split_at_mut(before.len() + 8);
+    // Uploads are far below 4 GiB.
+    header[before.len()..][..4].copy_from_slice(&(data.len() as u32).to_be_bytes());
+    // Unpacks to nowhere. A picture never needs more than the budget.
+    let mut unpacked = ZlibDecoder::new(&*data).take(budget.bytes);
+    match io::copy(&mut unpacked, &mut io::sink()) {
+        // Cut off in the checksum or before: the decoder counts the rows.
+        Err(cause) if cause.kind() != io::ErrorKind::UnexpectedEof => return Ok(None),
+        _ => {}
+    }
+    let mut crc = Crc::new();
+    crc.update(b"IDAT");
+    crc.update(data);
+    repaired.extend_from_slice(&crc.sum().to_be_bytes());
+    repaired.extend_from_slice(b"\0\0\0\0IEND\xaeB`\x82");
+    Ok(Some(repaired))
 }
 
 /// The image crate skips comments in the header of plain PNM. Pillow also accepts them in
@@ -703,6 +759,87 @@ mod tests {
         let image = image::load_from_memory(&output).unwrap();
         assert_eq!((image.width(), image.height()), (640, 640));
     }
+
+    /// What Pillow 12.3 does with the same damage, tried on Pillow: it checks the CRC of every
+    /// chunk but the image data's, and what follows a complete picture may be broken.
+    #[test]
+    fn a_damaged_png_is_read_when_its_picture_is_whole() {
+        let good = {
+            let pixels = image::RgbImage::from_fn(9, 7, |x, y| {
+                image::Rgb([200, (x * 20) as u8, (y * 30) as u8])
+            });
+            let mut out = Cursor::new(Vec::new());
+            let pixels = DynamicImage::ImageRgb8(pixels);
+            pixels.write_to(&mut out, ImageFormat::Png).unwrap();
+            out.into_inner()
+        };
+        let data = good.windows(4).position(|kind| kind == b"IDAT").unwrap();
+        let length = u32::from_be_bytes(good[data - 4..data].try_into().unwrap());
+        let crc = data + 4 + length as usize;
+        assert_eq!(&good[crc + 8..crc + 12], b"IEND");
+        let changed = |at: usize, bytes: &[u8]| {
+            let mut png = good.clone();
+            png[at..at + bytes.len()].copy_from_slice(bytes);
+            png
+        };
+        let whole = resize_image(&good, 160).unwrap();
+        for (damage, png) in [
+            ("image data CRC", changed(crc, b"\0\0\0\0")),
+            ("no end chunk", good[..crc + 4].to_vec()),
+            ("cut inside the CRC", good[..crc + 2].to_vec()),
+            (
+                "data length two too long",
+                changed(data - 4, &(length + 2).to_be_bytes()),
+            ),
+            (
+                "data length past the end",
+                changed(data - 4, &1_000_000_u32.to_be_bytes()),
+            ),
+        ] {
+            assert_eq!(resize_image(&png, 160).unwrap(), whole, "{damage}");
+        }
+        for (damage, png) in [
+            ("header CRC", changed(29, b"\0\0\0\0")),
+            (
+                "half the image data",
+                good[..data + 4 + length as usize / 2].to_vec(),
+            ),
+            (
+                "data that fails its checksum as well",
+                changed(crc - 4, &[1; 8]),
+            ),
+            ("corrupt image data", changed(data + 6, &[0xFF; 8])),
+        ] {
+            assert!(resize_image(&png, 160).is_err(), "{damage}");
+        }
+        let tight = DecodeBudget {
+            bytes: 2 * good.len() as u64,
+            ..DEFAULT_BUDGET
+        };
+        assert!(
+            repaired_png(&changed(crc, b"\0\0\0\0"), tight)
+                .unwrap()
+                .is_some()
+        );
+        let tighter = DecodeBudget {
+            bytes: good.len() as u64 / 2,
+            ..DEFAULT_BUDGET
+        };
+        assert!(matches!(
+            repaired_png(&good, tighter),
+            Err(ImageError::Limits(_))
+        ));
+    }
+
+    /// The generic sniffer knows classic TIFF only.
+    #[test]
+    fn a_broken_big_tiff_is_named_in_the_diagnostic() {
+        let job = JpegImageProcessor::default().try_start().unwrap();
+        for bytes in [b"II+\0\x08\0\0\0broken", b"II*\0\x08\0\0\0broken"] {
+            assert_eq!(job.resize(bytes, 160).unwrap_err().format, "tiff");
+        }
+    }
+
     #[test]
     fn comment_heavy_plain_pnm_respects_owned_allocation() {
         let pnm = format!(
