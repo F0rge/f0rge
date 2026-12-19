@@ -49,4 +49,5 @@ async fn test_low_stock_attention_order_links_to_reorder() {
     let home = home(&owner).await;
     let low = row(&home["needs_attention"], "kind", "low_stock");
     assert_eq!(low["href"], "/reorder");
+    assert_eq!(low["status"], "2.0000 on hand");
 }

@@ -896,36 +896,54 @@ pub fn performance_categories(rows: Vec<CategoryAmount>) -> Vec<HomePerformanceC
     groups
 }
 
-/// Allocate to the cent, breaking equal remainders in original line order.
+/// Allocate a non-negative amount to the cent, breaking equal remainders in original line order.
 fn split_cents(total: Decimal, weights: &[Decimal]) -> Vec<Decimal> {
-    if weights.is_empty() {
-        return Vec::new();
-    }
     let whole: Decimal = weights.iter().sum();
-    let total_cents = (cents(total) * Decimal::ONE_HUNDRED).trunc();
-    let raw: Vec<_> = weights
+    let units: Vec<u128> = weights
         .iter()
-        .map(|weight| {
-            if whole > Decimal::ZERO {
-                total_cents * weight / whole
-            } else {
-                total_cents / Decimal::from(weights.len())
-            }
+        .map(|weight| match whole > Decimal::ZERO {
+            true => quantize(*weight, whole.scale(), HALF_EVEN)
+                .mantissa()
+                .unsigned_abs(),
+            false => 1,
         })
         .collect();
-    let mut parts: Vec<_> = raw.iter().map(Decimal::floor).collect();
-    let mut by_remainder: Vec<_> = (0..raw.len()).collect();
-    by_remainder.sort_by_key(|&index| Reverse(raw[index] - parts[index]));
-    let remaining = (total_cents - parts.iter().sum::<Decimal>())
-        .to_usize()
-        .unwrap_or_default();
-    for index in by_remainder.into_iter().take(remaining) {
-        parts[index] += Decimal::ONE;
+    let by: u128 = units.iter().sum();
+    let total = cents(total).mantissa().unsigned_abs();
+    let mut parts: Vec<_> = units.iter().map(|unit| total * unit / by).collect();
+    let remainders: Vec<_> = units
+        .iter()
+        .zip(&parts)
+        .map(|(unit, part)| remainder_rank(*part, total * unit % by, by))
+        .collect();
+    let mut by_remainder: Vec<_> = (0..parts.len()).collect();
+    by_remainder.sort_by_key(|&index| Reverse(remainders[index]));
+    let left = total - parts.iter().sum::<u128>();
+    for index in by_remainder.into_iter().take(left as usize) {
+        parts[index] += 1;
     }
     parts
         .into_iter()
-        .map(|part| cents(part / Decimal::ONE_HUNDRED))
+        .map(|part| Decimal::from_i128_with_scale(part as i128, 2))
         .collect()
+}
+
+/// The fraction `rest / by` of Python's quotient, in units of 10^-36. Python keeps 28 digits of
+/// the whole quotient, so of two equal thirds the one beside the shorter `part` ranks higher.
+/// `Decimal` keeps 28 or 29 and would give the odd cent to another line.
+fn remainder_rank(part: u128, mut rest: u128, by: u128) -> u128 {
+    let mut significant = part.checked_ilog10().map_or(0, |log| log + 1);
+    let (mut digits, mut places) = (0, 0);
+    while significant < 28 && places < 36 {
+        digits = digits * 10 + rest * 10 / by;
+        rest = rest * 10 % by;
+        places += 1;
+        if significant > 0 || digits > 0 {
+            significant += 1;
+        }
+    }
+    let up = rest * 2 > by || (rest * 2 == by && digits % 2 == 1);
+    (digits + u128::from(up)) * 10u128.pow(36 - places)
 }
 
 pub struct Product {
@@ -1517,5 +1535,20 @@ mod tests {
         );
         assert_eq!(split("1.00", &["0", "0"]), [dec("0.50"), dec("0.50")]);
         assert!(split("5.00", &[]).is_empty());
+    }
+
+    /// Answers of the Python `split_cents`: equal thirds and elevenths beside whole numbers of
+    /// one, two and three digits, which only a quotient of exactly 28 digits ranks this way.
+    #[test]
+    fn equal_remainders_go_where_python_sends_the_odd_cent() {
+        for (amount, weights, expected) in [
+            ("0.51", &[100, 25, 28][..], &[33, 9, 9][..]),
+            ("9.33", &[6, 2, 24, 1], &[170, 57, 678, 28]),
+            ("0.09", &[15, 25, 3, 23], &[2, 3, 1, 3]),
+        ] {
+            let weights: Vec<_> = weights.iter().copied().map(Decimal::from).collect();
+            let expected: Vec<_> = expected.iter().map(|&part| Decimal::new(part, 2)).collect();
+            assert_eq!(split_cents(amount.parse().unwrap(), &weights), expected);
+        }
     }
 }
