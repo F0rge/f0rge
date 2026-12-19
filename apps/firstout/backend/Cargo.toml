@@ -25,16 +25,17 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 subtle = "2"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "signal"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 utoipa = { version = "6", features = ["actix_extras", "chrono", "decimal", "preserve_order", "uuid"] }
 utoipa-actix-web = "0.2"
 uuid = { version = "1", features = ["v4", "serde"] }
 
-# The target directory is shared by many checkouts, so keep artifacts small.
+# The target directory is shared by many checkouts, so keep artifacts small. Incremental
+# state for Diesel's types is about 3 GB per build variant of this crate.
 [profile.dev]
 debug = 0
+incremental = false
 
 # bcrypt in an unoptimised build takes seconds per hash.
 [profile.dev.package.bcrypt]
