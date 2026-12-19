@@ -370,6 +370,9 @@ async def reports(owner_client: AsyncClient, async_db: AsyncSession) -> dict[str
     }
     await seed(async_db)
     await seed_reports(async_db, 48, list(members.values()))
+    # Requests share this session: without this, rows read before a garbage collection keep the
+    # values written above (1) and rows read after it come from the database (1.00).
+    async_db.expire_all()
     return members
 
 
