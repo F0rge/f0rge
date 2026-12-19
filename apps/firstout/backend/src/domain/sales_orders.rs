@@ -9,6 +9,7 @@ use uuid::Uuid;
 use super::{
     error::{Error, Result},
     sale_line_pricing::{LineAmounts, line_amounts},
+    storefront_paid_order::StorefrontPaidOrder,
     tax_invoices::NewInvoiceLine,
 };
 use std::collections::{BTreeSet, HashMap};
@@ -246,30 +247,6 @@ pub struct CommerceOrder {
     pub cancelled_at: Option<Timestamp>,
 }
 
-#[derive(serde::Deserialize)]
-struct PaidSnapshot {
-    lines: Vec<PaidLine>,
-    totals: PaidTotals,
-}
-
-#[derive(serde::Deserialize)]
-struct PaidLine {
-    external_line_id: String,
-    source_sku_id: Uuid,
-    quantity: i32,
-    unit_ex_minor_zar: i64,
-    ex_minor_zar: i64,
-    vat_minor_zar: i64,
-    total_minor_zar: i64,
-}
-
-#[derive(serde::Deserialize)]
-struct PaidTotals {
-    delivery_ex_minor_zar: i64,
-    delivery_tax_minor_zar: i64,
-    delivery_total_minor_zar: i64,
-}
-
 #[derive(Debug)]
 pub struct TaxSnapshot {
     lines: Vec<LineAmounts>,
@@ -280,7 +257,7 @@ pub fn storefront_snapshot(
     lines: &[SalesOrderLine],
     payload: serde_json::Value,
 ) -> Result<TaxSnapshot> {
-    let paid: PaidSnapshot = serde_json::from_value(payload).map_err(Error::internal)?;
+    let paid = StorefrontPaidOrder::from_payload(payload).map_err(Error::internal)?;
     let by_identity: HashMap<_, _> = paid
         .lines
         .into_iter()
@@ -323,8 +300,8 @@ pub fn storefront_snapshot(
     Ok(TaxSnapshot { lines, delivery })
 }
 
-fn minor(amount: i64) -> Decimal {
-    Decimal::new(amount, 2)
+fn minor(amount: u64) -> Decimal {
+    Decimal::from_i128_with_scale(i128::from(amount), 2)
 }
 
 pub fn invoice_lines(
@@ -406,7 +383,7 @@ mod tests {
     use super::*;
     use crate::domain::error::Kind;
 
-    fn order_line(sku_id: Uuid, label: &str, qty: i32, unit_minor: i64) -> SalesOrderLine {
+    fn order_line(sku_id: Uuid, label: &str, qty: i32, unit_minor: u64) -> SalesOrderLine {
         let now = Timestamp::new(
             NaiveDate::from_ymd_opt(2026, 12, 19)
                 .unwrap()
@@ -438,15 +415,28 @@ mod tests {
         let mto = Uuid::new_v4();
         let stocked = Uuid::new_v4();
         let payload = json!({
+            "company_id": Uuid::nil(), "channel": "storefront",
+            "external_order_id": "synthetic-order", "external_payment_id": "synthetic-payment",
+            "correlation_id": "synthetic-correlation", "currency_code": "ZAR",
+            "customer": {"external_id":"synthetic-customer","name":"Synthetic buyer","email":"a@example.com","phone":"+27110000001"},
+            "fulfillment": {"type":"delivery","reference":"synthetic-delivery","recipient":"Synthetic buyer",
+                "address":{"address_1":"Fixture Street","city":"Johannesburg","province":"Gauteng",
+                    "postal_code":"2000","country_code":"ZA"},
+                "fee_ex_minor_zar":10000,"fee_vat_minor_zar":1500,"fee_total_minor_zar":11500},
+            "payment": {"provider":"synthetic","reference":"synthetic-capture",
+                "captured_at":"2026-10-13T10:00:00Z","amount_minor_zar":326500,"currency_code":"ZAR"},
             "lines": [
                 {"external_line_id": "line-mto", "source_sku_id": mto, "quantity": 2,
-                 "unit_ex_minor_zar": 86956, "ex_minor_zar": 173913,
+                 "sku":"MTO","title":"Synthetic table",
+                 "unit_ex_minor_zar": 86956, "unit_ex_remainder_minor_zar": 1, "ex_minor_zar": 173913,
                  "vat_minor_zar": 26087, "total_minor_zar": 200000},
                 {"external_line_id": "line-stocked", "source_sku_id": stocked, "quantity": 1,
+                 "sku":"STOCKED","title":"Synthetic chair",
                  "unit_ex_minor_zar": 100000, "ex_minor_zar": 100000,
                  "vat_minor_zar": 15000, "total_minor_zar": 115000},
             ],
-            "totals": {"delivery_ex_minor_zar": 10000, "delivery_tax_minor_zar": 1500,
+            "totals": {"subtotal_ex_minor_zar":273913, "tax_minor_zar":42587, "total_minor_zar":326500,
+                       "delivery_ex_minor_zar": 10000, "delivery_tax_minor_zar": 1500,
                        "delivery_total_minor_zar": 11500}
         });
         let mut lines = [
