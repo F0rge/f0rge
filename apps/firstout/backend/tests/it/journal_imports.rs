@@ -261,6 +261,31 @@ async fn test_second_commit_same_month_returns_409() {
 }
 
 #[actix_web::test]
+async fn preview_amounts_keep_the_sign_of_zero_and_round_once() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    // Just above half a cent, further right than a 28 place number reaches.
+    let above_half = format!("1.005{}1", "0".repeat(30));
+    let csv = format!(
+        "Date,Narration,Account,Debit,Credit\n\
+         2026-09-01,Pay,5000,{above_half},(0.00)\n\
+         2026-09-01,Pay,1100,-0.004,1.01\n"
+    );
+    let preview = upload(&owner, "preview", &csv).await.expect(200);
+    let amounts: Vec<_> = list(&preview["lines"])
+        .iter()
+        .map(|line| json!([line["debit_zar"], line["credit_zar"]]))
+        .collect();
+    assert_eq!(
+        json!(amounts),
+        json!([["1.01", "-0.00"], ["-0.00", "1.01"]]),
+        "{preview}"
+    );
+    assert_eq!(preview["errors"], json!([]));
+    assert_eq!(preview["balanced"], true);
+}
+
+#[actix_web::test]
 async fn test_preview_unbalanced_returns_200_with_errors() {
     let app = TestApp::new().await;
     let owner = app.owner().await;

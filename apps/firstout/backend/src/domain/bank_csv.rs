@@ -76,9 +76,19 @@ pub fn parse_date(value: &str) -> Result<NaiveDate> {
 }
 
 /// An amount as people and banks write it: `1 000,50`, `1,000.50`, `R 12`, `-5`, `(5.00)`.
-/// `None` when the separators make no sense.
+/// Rounded to cents, halves to even. `None` when the separators make no sense or the amount is
+/// too large for a `Decimal`.
 pub fn parse_amount(value: &str) -> Option<Decimal> {
-    amount_literal(value)?.parse().ok()
+    let literal = amount_literal(value)?;
+    let mut amount = cents(&literal.parse().ok()?, RoundingMode::HalfEven)?;
+    // Python keeps the sign of a zero, and the journal preview shows it.
+    amount.set_sign_negative(literal.starts_with('-'));
+    Some(amount)
+}
+
+/// Rounds every digit once: a `Decimal` would first round what is past its 28 places.
+fn cents(amount: &BigDecimal, rounding: RoundingMode) -> Option<Decimal> {
+    Decimal::from_str_exact(&amount.with_scale_round(2, rounding).to_plain_string()).ok()
 }
 
 fn amount_literal(value: &str) -> Option<String> {
@@ -290,19 +300,10 @@ pub fn parse_bank_csv(content: &[u8]) -> Result<Vec<BankCsvLine>> {
                 "Row {number}: amount must be non-zero"
             )));
         }
-        // The replay key and numeric(14,2) storage both use half-up cents.
-        // If narrowing would lose digits, round once from the original value.
-        // An amount out of range stays out of the column's range: as in Python, the
-        // rows after it are read first and then saving the statement fails.
-        let amount_zar = Decimal::from_str_exact(&amount_zar.to_plain_string())
-            .or_else(|_| {
-                Decimal::from_str_exact(
-                    &amount_zar
-                        .with_scale_round(2, RoundingMode::HalfUp)
-                        .to_plain_string(),
-                )
-            })
-            .unwrap_or(Decimal::MAX);
+        // The replay key and the numeric(14,2) column both round halves up. An amount too
+        // large stays too large for the column: as in Python, the rows after it are read
+        // first and then saving the statement fails.
+        let amount_zar = cents(&amount_zar, RoundingMode::HalfUp).unwrap_or(Decimal::MAX);
         lines.push(BankCsvLine {
             transaction_date,
             description: description.to_owned(),
