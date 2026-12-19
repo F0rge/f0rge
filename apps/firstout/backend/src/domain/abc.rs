@@ -1,11 +1,10 @@
 //! SKU and category contribution to invoiced sales.
-use crate::domain::{
-    error::{Error, Result},
-    money::{HALF_EVEN, divide, quantize},
-};
+use crate::domain::error::{Error, Result};
+use bigdecimal::{BigDecimal, RoundingMode, ToPrimitive};
 use chrono::{Months, NaiveDate};
 use rust_decimal::Decimal;
 use serde::Serialize;
+use std::num::NonZeroU64;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -91,29 +90,49 @@ struct Rank {
     class: &'static str,
 }
 
-fn ranks(values: impl IntoIterator<Item = Decimal>) -> Vec<(Rank, Decimal)> {
-    let values: Vec<_> = values.into_iter().collect();
-    let total: Decimal = values.iter().copied().sum();
-    let mut cumulative = Decimal::ZERO;
+// Python's decimal context rounds both division and each cumulative addition
+// to 28 significant digits. Leading fractional zeroes do not spend that budget.
+const ABC_PRECISION: NonZeroU64 = NonZeroU64::MIN.saturating_add(27);
+
+fn in_context(value: BigDecimal) -> BigDecimal {
+    value.with_precision_round(ABC_PRECISION, RoundingMode::HalfEven)
+}
+
+fn percentage(value: &BigDecimal) -> Decimal {
+    let cents = (value * BigDecimal::from(10_000)).with_scale_round(0, RoundingMode::HalfEven);
+    Decimal::new(cents.to_i64().unwrap_or_default(), 2)
+}
+
+fn ranks(values: impl IntoIterator<Item = Decimal>) -> Vec<(Rank, BigDecimal)> {
+    let values: Vec<_> = values
+        .into_iter()
+        .map(|value| BigDecimal::new(value.mantissa().into(), i64::from(value.scale())))
+        .collect();
+    let total = values
+        .iter()
+        .fold(BigDecimal::from(0), |sum, value| in_context(sum + value));
+    let mut cumulative = BigDecimal::from(0);
+    let a = BigDecimal::new(80.into(), 2);
+    let b = BigDecimal::new(95.into(), 2);
     values
         .into_iter()
         .map(|value| {
-            let share = divide(value, total).unwrap_or_default();
-            cumulative += share;
-            let class = if cumulative <= Decimal::new(80, 2) {
+            let share = in_context(value / &total);
+            cumulative = in_context(&cumulative + &share);
+            let class = if cumulative <= a {
                 "A"
-            } else if cumulative <= Decimal::new(95, 2) {
+            } else if cumulative <= b {
                 "B"
             } else {
                 "C"
             };
             (
                 Rank {
-                    share_pct: quantize(share * Decimal::from(100), 2, HALF_EVEN),
-                    cumulative_pct: quantize(cumulative * Decimal::from(100), 2, HALF_EVEN),
+                    share_pct: percentage(&share),
+                    cumulative_pct: percentage(&cumulative),
                     class,
                 },
-                cumulative,
+                cumulative.clone(),
             )
         })
         .collect()
@@ -159,6 +178,8 @@ pub fn build_abc_report(
         )
         .collect();
 
+    let half = BigDecimal::new(50.into(), 2);
+    let eighty = BigDecimal::new(80.into(), 2);
     let mut sku_count_for_50pct = 0;
     let mut sku_count_for_80pct = 0;
     let ranks = ranks(rows.iter().map(|row| row.value_zar));
@@ -170,11 +191,11 @@ pub fn build_abc_report(
         .zip(rows)
         .enumerate()
         .map(|(index, ((rank, cumulative), row))| {
-            let hits_50pct_band = sku_count_for_50pct == 0 && cumulative >= Decimal::new(50, 2);
+            let hits_50pct_band = sku_count_for_50pct == 0 && cumulative >= half;
             if hits_50pct_band {
                 sku_count_for_50pct = index as i64 + 1;
             }
-            if sku_count_for_80pct == 0 && cumulative >= Decimal::new(80, 2) {
+            if sku_count_for_80pct == 0 && cumulative >= eighty {
                 sku_count_for_80pct = index as i64 + 1;
             }
             SkuCriticalityLine {

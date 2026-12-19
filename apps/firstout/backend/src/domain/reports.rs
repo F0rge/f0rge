@@ -507,3 +507,36 @@ pub fn project_aged_stock(rows: Vec<StockRow>, now: Timestamp) -> AgedStockRepor
         buckets,
     }
 }
+
+/// The decimal digit class used by the legacy query pattern.
+pub fn is_decimal_digit(value: char) -> bool {
+    use unicode_general_category::{GeneralCategory, get_general_category};
+    get_general_category(value) == GeneralCategory::DecimalNumber
+}
+
+/// Python parses decimal digits in the year and ASCII digits in the month.
+pub fn normalize_commission_month(month: &str) -> super::error::Result<String> {
+    let (year, number) = month
+        .split_once('-')
+        .ok_or_else(|| super::error::Error::validation("month must be YYYY-MM"))?;
+    let mut normalized = String::new();
+    for digit in year.chars() {
+        if !is_decimal_digit(digit) {
+            return Err(super::error::Error::validation("month must be YYYY-MM"));
+        }
+        let code = u32::from(digit);
+        let mut start = code;
+        while start
+            .checked_sub(1)
+            .and_then(char::from_u32)
+            .is_some_and(is_decimal_digit)
+        {
+            start -= 1;
+        }
+        let value = (code - start) % 10;
+        normalized.push(char::from(b'0' + value as u8));
+    }
+    normalized.push('-');
+    normalized.push_str(number);
+    Ok(normalized)
+}

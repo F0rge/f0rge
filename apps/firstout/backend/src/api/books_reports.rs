@@ -22,6 +22,7 @@ use crate::{
 #[get("/api/v1/reports/ledger")]
 async fn books_ledger(staff: Staff, query: Query<RangeQuery>) -> Reply {
     ok(staff
+        .snapshot()
         .run(Require::STAFF, query, |tx, query| {
             books_reports::ledger(tx, query.from, query.to)
         })
@@ -32,6 +33,7 @@ async fn books_ledger(staff: Staff, query: Query<RangeQuery>) -> Reply {
 #[get("/api/v1/accounts/{account_id}/ledger")]
 async fn account_ledger(staff: Staff, id: Path<Uuid>, query: Query<RangeQuery>) -> Reply {
     ok(staff
+        .snapshot()
         .run(Require::STAFF, (id, query), |tx, (id, query)| {
             books_reports::account_ledger(tx, id, query.from, query.to)
         })

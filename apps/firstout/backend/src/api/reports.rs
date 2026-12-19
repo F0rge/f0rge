@@ -12,7 +12,7 @@ use super::{
     session::Staff,
 };
 use crate::{
-    application::{reports, sales_staff},
+    application::reports,
     domain::{
         abc::SkuCriticalityReport,
         lead_times::{SkuLeadTimesReport, SupplierLeadTimesReport},
@@ -77,7 +77,8 @@ input! {
 fn commission_month(value: String) -> Result<String, Fault> {
     pattern(value, r"^\d{4}-\d{2}$", |value| {
         let portion = |text: &str, count| {
-            text.len() == count && text.bytes().all(|byte| byte.is_ascii_digit())
+            text.chars().count() == count
+                && text.chars().all(crate::domain::reports::is_decimal_digit)
         };
         value
             .split_once('-')
@@ -104,7 +105,7 @@ pub(super) fn download(
 async fn commission_report(staff: Staff, query: Query<CommissionQuery>) -> Reply {
     ok(staff
         .run(Require::COMMISSION_VIEW, query, |tx, query| {
-            sales_staff::commission_report(tx, &query.month)
+            reports::commission(tx, query.month)
         })
         .await?)
 }
@@ -363,6 +364,7 @@ async fn trial_balance_csv(staff: Staff, query: Query<AsOfQuery>) -> Reply {
 #[get("/api/v1/reports/journals")]
 async fn journal_report(staff: Staff, query: Query<JournalReportQuery>) -> Reply {
     ok(staff
+        .snapshot()
         .run(Require::STAFF, query, |tx, query| {
             reports::journal_report(tx, query.from, query.to, query.source)
         })
@@ -373,6 +375,7 @@ async fn journal_report(staff: Staff, query: Query<JournalReportQuery>) -> Reply
 #[get("/api/v1/reports/journals/csv")]
 async fn journal_report_csv(staff: Staff, query: Query<JournalReportQuery>) -> Reply {
     let report = staff
+        .snapshot()
         .run(Require::STAFF, query, |tx, query| {
             reports::journal_report(tx, query.from, query.to, query.source)
         })
