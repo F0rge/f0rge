@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, path::Path};
 
-use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use rust_decimal::prelude::ToPrimitive;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -10,7 +10,7 @@ use super::{Tx, team_settings};
 use crate::{
     config::Config,
     domain::{
-        error::{Error, Found, Issue, Result},
+        error::{Error, Found, Result},
         identity::{constant_time_eq, hex},
         ops_commerce::{OpsProductResponse, OpsProductsResponse, ProductOptions},
         vat::ex_to_inc,
@@ -173,7 +173,6 @@ pub fn product_photo(tx: &mut Tx<'_>, company: Uuid, sku: Uuid, slot: i64) -> Re
     let key = rows
         .first()
         .and_then(|product| product.photo(slot))
-        .filter(|key| !key.is_empty())
         .found("SKU photo not found")?;
     tx.ports()
         .storage
@@ -185,7 +184,6 @@ pub struct StockRequest {
     pub sku: Uuid,
     pub waiting: i64,
     pub oldest: DateTime<Utc>,
-    pub input: serde_json::Value,
 }
 
 pub fn distinct_skus(ids: impl IntoIterator<Item = Uuid>) -> bool {
@@ -198,40 +196,23 @@ pub fn replace_stock_requests(
     request: &MachineRequest,
     items: &[StockRequest],
 ) -> Result<usize> {
-    let now = state.ports().clock.now();
-    let mut issues = Vec::new();
-    let mut report = Vec::with_capacity(items.len());
-    for (index, item) in items.iter().enumerate() {
-        if item.oldest.timestamp() < 1_577_836_800 || item.oldest > now + TimeDelta::hours(1) {
-            let message = "oldest_at must be between 2020 and now";
-            issues.push(Issue {
-                kind: "value_error".into(),
-                loc: vec![
-                    json!("body"),
-                    json!("items"),
-                    json!(index),
-                    json!("oldest_at"),
-                ],
-                msg: format!("Value error, {message}"),
-                input: item.input.clone(),
-                ctx: Some(json!({"error": {}})),
-            });
-        }
-        let seconds = if item.oldest.timestamp_subsec_micros() == 0 {
-            SecondsFormat::Secs
-        } else {
-            SecondsFormat::Micros
-        };
-        report.push(json!({
-            "sku_id": item.sku,
-            "waiting": item.waiting,
-            "oldest_at": item.oldest.to_rfc3339_opts(seconds, false),
-        }));
-    }
-    if !issues.is_empty() {
-        return Err(Error::Invalid(issues));
-    }
+    let report: Vec<_> = items
+        .iter()
+        .map(|item| {
+            let seconds = if item.oldest.timestamp_subsec_micros() == 0 {
+                SecondsFormat::Secs
+            } else {
+                SecondsFormat::Micros
+            };
+            json!({
+                "sku_id": item.sku,
+                "waiting": item.waiting,
+                "oldest_at": item.oldest.to_rfc3339_opts(seconds, false),
+            })
+        })
+        .collect();
     machine(state, request, |tx, company| {
+        let now = tx.now().and_utc();
         db::replace_stock_requests(
             tx,
             Uuid::new_v4(),

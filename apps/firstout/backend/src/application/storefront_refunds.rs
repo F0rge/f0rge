@@ -102,9 +102,10 @@ pub fn request(
 ) -> Result<StorefrontRefundResponse> {
     let (handoff, staff) = staff_handoff(tx, id, true)?;
     let key = request.idempotency_key.to_string();
+    let selected_lines: Allocation = request.selected_lines.iter().cloned().collect();
     if let Some(duplicate) = db::by_idempotency(tx, id, &key)? {
         let saved = duplicate.response;
-        if saved.selected_lines != request.selected_lines
+        if saved.selected_lines != selected_lines
             || saved.cancel_order != request.cancel_order
             || (request.selected_lines.is_empty()
                 && Some(saved.amount_minor) != request.amount_minor)
@@ -205,7 +206,7 @@ pub fn request(
             provider_amount_minor: None,
             currency_code: handoff.currency_code,
             allocation,
-            selected_lines: request.selected_lines,
+            selected_lines,
             cancel_order: request.cancel_order,
             status: RefundStatus::Requested,
             provider_outcome: None,

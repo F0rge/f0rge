@@ -175,7 +175,7 @@ fn record_paid(
         created_by_user_id: None,
         fulfillment_promise: optional_snapshot(&payload["fulfillment_promise"]),
         is_archive: false,
-        prices_include_vat: false,
+        prices_include_vat: true,
         cin7_source_payload: None,
         vat_rate: team_settings::current_vat_rate(tx)?,
     };

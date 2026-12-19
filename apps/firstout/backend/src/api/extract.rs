@@ -9,6 +9,7 @@ use std::marker::PhantomData;
 use actix_web::{
     FromRequest, HttpMessage, HttpRequest, dev::Payload, http::header::CONTENT_TYPE, web::Bytes,
 };
+use chrono::{DateTime, Utc};
 use futures_util::{StreamExt, future::LocalBoxFuture};
 use serde_json::{Map, Value, json};
 
@@ -31,6 +32,21 @@ pub fn validate<I: Input>(input: I) -> Result<I::Out> {
     let mut reader = Reader::default();
     let value = input.read(&mut reader);
     reader.finish(value)
+}
+
+/// An input read at a known time, for the rules that compare a date with now.
+pub struct At<I> {
+    pub now: DateTime<Utc>,
+    pub input: I,
+}
+
+impl<I: Input> Input for At<I> {
+    type Out = I::Out;
+
+    fn read(self, reader: &mut Reader) -> Option<I::Out> {
+        reader.now = self.now;
+        self.input.read(reader)
+    }
 }
 
 macro_rules! tuple_input {

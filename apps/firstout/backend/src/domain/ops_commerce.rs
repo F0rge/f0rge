@@ -1,7 +1,6 @@
-use std::collections::BTreeMap;
-
 use rust_decimal::Decimal;
 use serde::Serialize;
+use serde_json::{Map, Value};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -54,7 +53,8 @@ pub struct PublishedProduct {
     pub observed_at: UtcTimestamp,
     pub product_group_id: Option<Uuid>,
     pub product_title: Option<String>,
-    pub options: BTreeMap<String, String>,
+    /// In the stored order, which names the shop's variants.
+    pub options: Map<String, Value>,
     pub acknowledged_commitment_ids: Vec<String>,
     pub made_to_order_offer: Option<OpsMadeToOrderOfferResponse>,
     pub photo_key: Option<String>,
@@ -72,8 +72,9 @@ pub struct PublishedProduct {
 }
 
 impl PublishedProduct {
+    /// The key of a slot. A blank key is no photo.
     pub fn photo(&self, slot: i64) -> Option<&str> {
-        match (self.gallery_keys.is_empty(), slot) {
+        let key = match (self.gallery_keys.is_empty(), slot) {
             (true, 1) => self.photo_key.as_deref(),
             (false, 1..=3) => self
                 .gallery_keys
@@ -81,9 +82,10 @@ impl PublishedProduct {
                 .map(String::as_str),
             (false, 4) => self.setting_key.as_deref(),
             (false, 5) => self.detail_key.as_deref(),
-            (false, 6) if self.detail_key.is_some() => self.second_detail_key.as_deref(),
+            (false, 6) if self.photo(5).is_some() => self.second_detail_key.as_deref(),
             _ => None,
-        }
+        };
+        key.filter(|key| !key.is_empty())
     }
 }
 
@@ -98,7 +100,8 @@ pub struct OpsProductResponse {
     pub observed_at: UtcTimestamp,
     pub product_group_id: Option<Uuid>,
     pub product_title: Option<String>,
-    pub options: BTreeMap<String, String>,
+    #[schema(value_type = BTreeMap<String, String>)]
+    pub options: Map<String, Value>,
     pub acknowledged_commitment_ids: Vec<String>,
     pub made_to_order_offer: Option<OpsMadeToOrderOfferResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]

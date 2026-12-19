@@ -735,3 +735,28 @@ async fn verified_post_invoice_refund_requires_completed_return_evidence_and_upd
     );
     assert_eq!(paid.chairs(), 1.0);
 }
+
+/// Python walks the lines as they were asked for, so the first bad one names the refusal.
+#[actix_web::test]
+async fn selected_lines_are_checked_in_the_order_of_the_request() {
+    let paid = Paid::made_to_order().await;
+    let too_many = json!({"external_line_id": "line-1", "quantity": 2});
+    let unknown = json!({"external_line_id": "a-missing", "quantity": 1});
+    for (lines, refusal) in [
+        (
+            json!([too_many, unknown]),
+            "Selected Storefront line exceeds its remaining balance",
+        ),
+        (
+            json!([unknown, too_many]),
+            "Selected Storefront line does not belong to this order",
+        ),
+    ] {
+        let refused = paid
+            .ask(&paid.owner, json!({"selected_lines": lines}))
+            .await;
+        assert_eq!(refused.status(), 400, "{}", refused.text());
+        assert_eq!(refused.detail(), refusal);
+    }
+    assert_eq!(count_rows(&paid.app, "ops_commerce_refunds"), 0);
+}

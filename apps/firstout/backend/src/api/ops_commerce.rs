@@ -1,15 +1,16 @@
 use actix_web::{HttpRequest, HttpResponse, get, post, put};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 use serde_json::Value;
-use utoipa::ToSchema;
+use utoipa::{ToSchema, openapi::schema};
 use utoipa_actix_web::service_config::ServiceConfig;
 use uuid::Uuid;
 
 use super::{
-    extract::{Json, Path, Query},
+    extract::{At, Json, Path, Query},
     input::{DateInput, Fault, FromInput, Reader, SchemaRef, ge, le, max_length, min_length},
     reply::{Reply, created, ok},
-    session::{Public, header},
+    session::{Public, app_state, header},
     storefront_orders::{
         StorefrontOrderPromise, StorefrontOrderStatusRequest, StorefrontPaidOrder,
     },
@@ -89,11 +90,11 @@ input! {
     }
 }
 
+/// Home turns it into a shop day, so a date it cannot convert must not be stored.
 #[derive(Debug)]
-pub struct StockRequestTime {
-    parsed: DateInput,
-    original: Value,
-}
+pub struct StockRequestTime(DateTime<Utc>);
+
+const YEAR_2020: i64 = 1_577_836_800;
 
 impl FromInput for StockRequestTime {
     type Inner = Self;
@@ -107,12 +108,15 @@ impl FromInput for StockRequestTime {
         reader: &mut Reader,
         rule: &dyn Fn(Self) -> Result<Self, Fault>,
     ) -> Option<Self> {
-        let parsed = DateInput::read(value, reader, &Ok)?;
-        let time = Self {
-            parsed,
-            original: value.clone(),
+        let at = DateInput::read(value, reader, &Ok)?.to_utc();
+        // The shop's clock may run a little ahead.
+        let latest = reader.now + TimeDelta::hours(1);
+        let plausible = if at.timestamp() < YEAR_2020 || at > latest {
+            Err(Fault::value_error("oldest_at must be between 2020 and now"))
+        } else {
+            rule(Self(at))
         };
-        rule(time).map_err(|fault| reader.refuse(value, fault)).ok()
+        plausible.map_err(|fault| reader.refuse(value, fault)).ok()
     }
 }
 
@@ -151,7 +155,15 @@ pub struct StorefrontStockRequestsResponse {
 pub struct StorefrontCheckoutSafetyResponse {
     checkout_allowed: bool,
     reason: Option<String>,
+    #[schema(schema_with = always_true)]
     paid_recovery_retained: bool,
+}
+
+fn always_true() -> schema::Object {
+    schema::ObjectBuilder::new()
+        .schema_type(schema::Type::Boolean)
+        .enum_values(Some([true]))
+        .build()
 }
 
 input! {
@@ -307,6 +319,10 @@ async fn replace_stock_requests(
     body: Json<StorefrontStockRequestsUpdate>,
 ) -> Reply {
     let caller = machine_request(&request);
+    let body = At {
+        now: app_state(&request)?.ports().clock.now(),
+        input: body,
+    };
     let products = public
         .run(body, move |state, body| {
             let items: Vec<_> = body
@@ -315,8 +331,7 @@ async fn replace_stock_requests(
                 .map(|item| ops_commerce::StockRequest {
                     sku: item.source_sku_id,
                     waiting: item.waiting,
-                    oldest: item.oldest_at.parsed.to_utc(),
-                    input: item.oldest_at.original,
+                    oldest: item.oldest_at.0,
                 })
                 .collect();
             ops_commerce::replace_stock_requests(state, &caller, &items)

@@ -124,7 +124,7 @@ pub fn allocate_refund_cents(
 /// Price the selected units at their remaining line value, giving each leftover cent to one unit.
 pub fn allocate_selected_line_refund(
     payload: &Value,
-    selected: &Allocation,
+    selected: &[(String, i64)],
     previous: &Allocation,
     previously_selected: &Allocation,
 ) -> Result<(i64, Allocation)> {

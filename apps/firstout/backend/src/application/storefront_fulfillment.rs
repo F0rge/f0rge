@@ -35,7 +35,10 @@ pub fn update_collection_status(
         CollectionStatus::Collected => FulfillmentStatus::Collected,
     };
     transition(tx, &order, next, FulfillmentType::Collection)?;
-    handoffs::by_id(tx, id, false)?.ok_or_else(|| Error::not_found("Storefront order not found"))
+    // Python commits here, so a failed read of the response does not undo the status.
+    tx.checkpoint()?;
+    handoffs::by_id(tx, id, false)?
+        .ok_or_else(|| Error::internal("The updated storefront order cannot be read"))
 }
 
 pub enum CollectionStatus {

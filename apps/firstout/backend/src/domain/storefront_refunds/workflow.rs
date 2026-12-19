@@ -91,7 +91,8 @@ impl ProviderOutcome {
 pub struct RefundRequest {
     pub idempotency_key: Uuid,
     pub amount_minor: Option<i64>,
-    pub selected_lines: Allocation,
+    /// In the order of the request, which decides the line a refusal names.
+    pub selected_lines: Vec<(String, i64)>,
     pub cancel_order: bool,
 }
 
