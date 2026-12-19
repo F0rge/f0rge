@@ -20,9 +20,13 @@ use input::REQUEST_MODEL;
 
 // Routes. One line per module, sorted.
 pub mod auth;
+pub mod catalogue_lists;
+pub mod cost_audit;
 pub mod health;
+pub mod inventory;
 pub mod locations;
 pub mod roles;
+pub mod stocktakes;
 pub mod users;
 
 /// Every route. A path with a fixed segment must be registered before one with a parameter
@@ -30,9 +34,13 @@ pub mod users;
 pub fn configure(cfg: &mut ServiceConfig<'_>) {
     // One line per module, sorted.
     cfg.configure(auth::configure)
+        .configure(catalogue_lists::configure)
+        .configure(cost_audit::configure)
         .configure(health::configure)
+        .configure(inventory::configure)
         .configure(locations::configure)
         .configure(roles::configure)
+        .configure(stocktakes::configure)
         .configure(users::configure);
 }
 
