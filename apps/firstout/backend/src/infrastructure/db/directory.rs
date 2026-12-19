@@ -295,29 +295,41 @@ pub fn count_holders(
     query.get_result(conn)
 }
 
-/// Saves the fields staff administration may change on a person.
-pub fn save_user(conn: &mut PgConnection, user: &User, now: Timestamp) -> QueryResult<()> {
+/// Writes the fields staff administration changed on a person, and no other: `before` may
+/// be older than the row.
+pub fn save_user(
+    conn: &mut PgConnection,
+    before: &User,
+    user: &User,
+    now: Timestamp,
+) -> QueryResult<()> {
     diesel::update(users::table.find(user.id))
         .set((
-            users::display_name.eq(&user.display_name),
-            users::role.eq(&user.role),
-            users::default_location_id.eq(user.default_location_id),
+            (before.display_name != user.display_name)
+                .then(|| users::display_name.eq(&user.display_name)),
+            (before.role != user.role).then(|| users::role.eq(&user.role)),
+            (before.default_location_id != user.default_location_id)
+                .then(|| users::default_location_id.eq(user.default_location_id)),
             users::updated_at.eq(now),
         ))
         .execute(conn)?;
     Ok(())
 }
 
+/// Writes the changed fields only, like `save_user`.
 pub fn save_membership(
     conn: &mut PgConnection,
+    before: &Membership,
     member: &Membership,
     now: Timestamp,
 ) -> QueryResult<()> {
     diesel::update(memberships::table.find(member.id))
         .set((
-            memberships::role.eq(&member.role),
-            memberships::is_disabled.eq(member.is_disabled),
-            memberships::default_location_id.eq(member.default_location_id),
+            (before.role != member.role).then(|| memberships::role.eq(&member.role)),
+            (before.is_disabled != member.is_disabled)
+                .then(|| memberships::is_disabled.eq(member.is_disabled)),
+            (before.default_location_id != member.default_location_id)
+                .then(|| memberships::default_location_id.eq(member.default_location_id)),
             memberships::updated_at.eq(now),
         ))
         .execute(conn)?;

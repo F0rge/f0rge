@@ -65,7 +65,11 @@ async fn with_server<T: Send + 'static>(
         };
         let (status, body) = answer(&request);
         log.lock().unwrap().push(request);
-        HttpResponse::build(StatusCode::from_u16(status).unwrap()).json(body)
+        let mut response = HttpResponse::build(StatusCode::from_u16(status).unwrap());
+        if let Some(target) = body["redirect_to"].as_str() {
+            response.insert_header(("location", target));
+        }
+        response.json(body)
     };
     let server = HttpServer::new(move || {
         App::new()
@@ -263,19 +267,56 @@ async fn test_invite_uses_server_authority_without_coarse_admin_impersonation() 
     );
 }
 
+/// httpx follows no redirect, so neither the request nor its key goes anywhere else.
+#[actix_web::test]
+async fn clerk_redirects_are_refused() {
+    let answer: Answer = |sent| match sent.path.as_str() {
+        "/elsewhere" => (200, json!({})),
+        _ => (307, json!({"redirect_to": "/elsewhere"})),
+    };
+    let (refused, sent) = with_clerk(answer, |clerk| clerk.revoke_session("sess_1")).await;
+    assert_eq!(refused.unwrap_err().kind(), Some(Kind::ExternalService));
+    assert_eq!(sent.len(), 1, "{sent:?}");
+}
+
+fn enforced_config() -> Config {
+    Config {
+        tenant_isolation_mode: TenantIsolation::Enforced,
+        clerk_enabled: true,
+        clerk_issuer: clerk::ISSUER.into(),
+        clerk_authorized_parties: vec!["http://test".into()],
+        ..Config::default()
+    }
+}
+
+/// The key set is public, and urllib, which PyJWT uses, follows redirects.
+#[actix_web::test]
+async fn the_key_set_may_be_behind_a_redirect() {
+    let answer: Answer = |sent| match sent.path.as_str() {
+        "/moved.json" => (200, clerk::jwks()),
+        _ => (302, json!({"redirect_to": "/moved.json"})),
+    };
+    let (session, _) = with_server(answer, |base| {
+        let source = KeySource::Jwks(format!("{base}/jwks.json"));
+        let sessions = ClerkSessions::new(&enforced_config(), source);
+        sessions.verify(
+            &Token::new("user_remote").sign(),
+            SessionNeeds::ActiveSession,
+        )
+    })
+    .await;
+    assert_eq!(session.unwrap().user_id, "user_remote");
+}
+
 /// Not in Python: PyJWT did this there.
 #[actix_web::test]
 async fn session_keys_are_downloaded_once_and_again_for_an_unknown_key() {
     let answer: Answer = |_| (200, clerk::jwks());
     let (outcome, sent) = with_server(answer, |base| {
-        let config = Config {
-            tenant_isolation_mode: TenantIsolation::Enforced,
-            clerk_enabled: true,
-            clerk_issuer: clerk::ISSUER.into(),
-            clerk_authorized_parties: vec!["http://test".into()],
-            ..Config::default()
-        };
-        let sessions = ClerkSessions::new(&config, KeySource::Jwks(format!("{base}/jwks.json")));
+        let sessions = ClerkSessions::new(
+            &enforced_config(),
+            KeySource::Jwks(format!("{base}/jwks.json")),
+        );
         let token = Token::new("user_remote");
         let verify = |token: &str| sessions.verify(token, SessionNeeds::ActiveSession);
         let known = [verify(&token.sign()), verify(&token.sign())];

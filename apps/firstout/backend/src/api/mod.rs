@@ -2,7 +2,7 @@
 
 use actix_web::{
     HttpRequest, HttpResponse,
-    http::header::{ALLOW, LOCATION},
+    http::header::{ALLOW, HOST, LOCATION},
     web,
 };
 use serde_json::json;
@@ -104,8 +104,11 @@ pub async fn no_route(req: HttpRequest) -> HttpResponse {
             .query()
             .map(|query| format!("?{query}"))
             .unwrap_or_default();
-        let connection = req.connection_info();
-        let (scheme, host) = (connection.scheme(), connection.host());
+        // Not `connection_info()`: it lets `Forwarded` and `X-Forwarded-Host` choose the target.
+        let server = req.app_config();
+        let scheme = if server.secure() { "https" } else { "http" };
+        let host = req.headers().get(HOST).and_then(|host| host.to_str().ok());
+        let host = host.unwrap_or_else(|| server.host());
         return HttpResponse::TemporaryRedirect()
             .insert_header((LOCATION, format!("{scheme}://{host}{stripped}{query}")))
             .finish();

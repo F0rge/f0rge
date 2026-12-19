@@ -133,13 +133,19 @@ pub fn replace_permissions(
     insert_permissions(conn, role_id, keys)
 }
 
-/// Saves everything on the role row itself.
-pub fn save(conn: &mut PgConnection, role: &Role, now: Timestamp) -> QueryResult<()> {
+/// Writes the fields on the role row that differ from `before`, not its permissions.
+pub fn save(
+    conn: &mut PgConnection,
+    before: &Role,
+    role: &Role,
+    now: Timestamp,
+) -> QueryResult<()> {
     diesel::update(roles::table.find(role.id))
         .set((
-            roles::name.eq(&role.name),
-            roles::is_system.eq(role.is_system),
-            roles::is_owner_preset.eq(role.is_owner_preset),
+            (before.name != role.name).then(|| roles::name.eq(&role.name)),
+            (before.is_system != role.is_system).then(|| roles::is_system.eq(role.is_system)),
+            (before.is_owner_preset != role.is_owner_preset)
+                .then(|| roles::is_owner_preset.eq(role.is_owner_preset)),
             roles::updated_at.eq(now),
         ))
         .execute(conn)?;

@@ -49,7 +49,7 @@ pub fn update(tx: &mut Tx<'_>, id: Uuid, change: &LocationChange) -> Result<Loca
         return Ok(location);
     }
     let now = tx.now();
-    tx.unit_of_work(|tx| Ok(locations::save(tx, &location, now)?))
+    tx.unit_of_work(|tx| Ok(locations::save(tx, &before, &location, now)?))
         .on_integrity(name_taken)
 }
 
