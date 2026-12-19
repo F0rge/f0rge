@@ -1,0 +1,72 @@
+Packing Sheet — PO-0001
+Firstout & Co
+Ref: REF-1
+Barcode: BAR-1
+Name: Arc sofa (3-seat) \ left
+Finish: Oat Bouclé
+Qty: 1
+Ref: REF-2
+Barcode: BAR-2
+Name: Plain stool
+Qty: 2
+Cartons: 2 × 3 = 6
+Ref: REF-3
+Barcode: BAR-3
+Name: Item – 3 × “x”
+Finish: Finish é
+Qty: 3
+Ref: REF-4
+Barcode: BAR-4
+Name: Item – 4 × “x”
+Finish: Finish é
+Qty: 4
+Ref: REF-5
+Barcode: BAR-5
+Name: Item – 5 × “x”
+Finish: Finish é
+Qty: 5
+Ref: REF-6
+Barcode: BAR-6
+Name: Item – 6 × “x”
+Finish: Finish é
+Qty: 6
+Ref: REF-7
+Barcode: BAR-7
+Name: Item – 7 × “x”
+Finish: Finish é
+Qty: 7
+Ref: REF-8
+Barcode: BAR-8
+Name: Item – 8 × “x”
+Finish: Finish é
+Qty: 8
+Ref: REF-9
+Barcode: BAR-9
+Name: Item – 9 × “x”
+Finish: Finish é
+Qty: 9
+Ref: REF-10
+Barcode: BAR-10
+Name: Item – 10 × “x”
+Finish: Finish é
+Qty: 10
+Ref: REF-11
+Barcode: BAR-11
+Name: Item – 11 × “x”
+Finish: Finish é
+Qty: 11
+Ref: REF-12
+Barcode: BAR-12
+Name: Item – 12 × “x”
+Finish: Finish é
+Qty: 12
+Ref: REF-13
+Barcode: BAR-13
+Name: Item – 13 × “x”
+Finish: Finish é
+Qty: 13
+Ref: REF-14
+Barcode: BAR-14
+Name: Item – 14 × “x”
+Finish: Finish é
+Qty: 14

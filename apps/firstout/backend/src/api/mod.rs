@@ -11,8 +11,10 @@ use utoipa_actix_web::service_config::ServiceConfig;
 
 pub mod extract;
 pub mod input;
+pub mod party_archive;
 pub mod reply;
 pub mod session;
+pub mod stored_files;
 
 use input::REQUEST_MODEL;
 

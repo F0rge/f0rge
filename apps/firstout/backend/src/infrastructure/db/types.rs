@@ -57,6 +57,8 @@ text_columns! {
     crate::domain::accounts::AccountType,
     crate::domain::accounts::TaxTreatment,
     crate::domain::locations::LocationType,
+    crate::domain::numbering::DocumentType,
+    crate::domain::settlement::SettlementStatus,
 }
 
 column_type!(Timestamp, diesel::sql_types::Timestamp);

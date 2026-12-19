@@ -1,0 +1,77 @@
+//! Stock per SKU and location. Bins hold the same quantity split up; the unit cost is the
+//! weighted average of the location.
+
+use rust_decimal::Decimal;
+use uuid::Uuid;
+
+use super::time::Timestamp;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LocationStock {
+    pub id: Uuid,
+    pub sku_id: Uuid,
+    pub location_id: Uuid,
+    pub on_hand: Decimal,
+    pub unit_cost_zar: Option<Decimal>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+/// A stock row with the parts of its location that readers need.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StockAtLocation {
+    pub stock: LocationStock,
+    pub location_name: String,
+    pub location_is_archived: bool,
+}
+
+/// One row of the stock list per location.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StockLevel {
+    pub sku_id: Uuid,
+    pub location_id: Uuid,
+    pub location_name: String,
+    pub on_hand: Decimal,
+    pub unit_cost_zar: Option<Decimal>,
+}
+
+/// Units ordered from suppliers and not yet received.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkuStock {
+    pub id: Uuid,
+    pub sku_id: Uuid,
+    pub on_order: Decimal,
+}
+
+/// The average unit cost over locations that hold stock at a known cost. Takes quantity and
+/// unit cost per location.
+pub fn sku_level_unit_cost(
+    location_stocks: impl IntoIterator<Item = (Decimal, Option<Decimal>)>,
+) -> Option<Decimal> {
+    let (mut quantity, mut value) = (Decimal::ZERO, Decimal::ZERO);
+    for (on_hand, unit_cost) in location_stocks {
+        if let Some(unit_cost) = unit_cost.filter(|_| on_hand > Decimal::ZERO) {
+            quantity += on_hand;
+            value += on_hand * unit_cost;
+        }
+    }
+    (!quantity.is_zero()).then(|| value / quantity)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_average_skips_empty_and_unpriced_locations() {
+        let d = |value: &str| value.parse::<Decimal>().unwrap();
+        let rows = [
+            (d("2.0000"), Some(d("10.0000"))),
+            (d("6.0000"), Some(d("20.0000"))),
+            (d("5.0000"), None),
+            (d("0"), Some(d("99"))),
+        ];
+        assert_eq!(sku_level_unit_cost(rows), Some(d("17.5")));
+        assert_eq!(sku_level_unit_cost([(d("5"), None)]), None);
+    }
+}
