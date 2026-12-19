@@ -1,15 +1,13 @@
 //! Answers with stored photos and documents. Call these after `run` has returned: the database
 //! connection is back in the pool while storage answers.
 
-use std::{pin::Pin, time::Duration};
+use std::time::Duration;
 
 use actix_web::{
-    HttpMessage, HttpRequest, HttpResponse,
-    error::PayloadError,
-    http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, ETAG, IF_NONE_MATCH, VARY},
+    HttpRequest, HttpResponse,
+    http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, ETAG, IF_NONE_MATCH, VARY},
     web,
 };
-use futures_util::{Stream, StreamExt, future::ready};
 use serde_json::json;
 use tokio::sync::OwnedSemaphorePermit;
 use uuid::Uuid;
@@ -26,7 +24,7 @@ use crate::{
     },
     domain::{
         error::{Error, Found, Result},
-        stored_files::{ImageSize, MAX_PHOTO_INPUT_BYTES, keys_digest, media_type_for_storage_key},
+        stored_files::{ImageSize, keys_digest, media_type_for_storage_key},
         text::strip,
     },
 };
@@ -54,33 +52,7 @@ pub(super) async fn photo_form<T: 'static>(
         .images
         .try_start()
         .ok_or_else(photos_busy)?;
-    // Preserve the file allowance and account separately for multipart boundaries and headers.
-    let wire_limit = if req.content_type() == "multipart/form-data" {
-        MAX_PHOTO_INPUT_BYTES + 64 * 1024
-    } else {
-        8 * 1024
-    };
-    if req
-        .headers()
-        .get(CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok()?.parse::<usize>().ok())
-        .is_some_and(|length| length > wire_limit)
-    {
-        return Err(Error::validation("The request body is too large"));
-    }
-    let stream = payload.into_inner().scan(0, move |seen, chunk| {
-        let part = chunk.and_then(|chunk| {
-            *seen += chunk.len();
-            if *seen <= wire_limit {
-                Ok(chunk)
-            } else {
-                Err(PayloadError::Overflow)
-            }
-        });
-        ready(Some(part))
-    });
-    let payload: Pin<Box<dyn Stream<Item = Result<web::Bytes, PayloadError>>>> = Box::pin(stream);
-    let form = tokio::time::timeout(UPLOAD_TIME, Form::collect_photo(req, payload.into()))
+    let form = tokio::time::timeout(UPLOAD_TIME, Form::collect_photo(req, payload.into_inner()))
         .await
         .map_err(|_| Error::validation("Photo upload timed out"))??;
     Ok((decoder, form))
