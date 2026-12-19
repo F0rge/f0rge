@@ -1,0 +1,450 @@
+//! Personal MCP tokens: who may have one, what it opens, and when it stops working.
+
+use actix_web::{App, HttpRequest, HttpResponse, HttpServer, http::StatusCode, web};
+use chrono::{DateTime, TimeDelta, Utc};
+use firstout_backend::{
+    application::ports::IdentityProvider,
+    config::Config,
+    domain::error::{Error, Kind},
+    infrastructure::clerk::ClerkApi,
+};
+use futures_util::future::join;
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+use uuid::Uuid;
+
+use crate::support::{
+    Response, TestApp,
+    factories::{
+        concurrency::RowLock,
+        mcp::{self, MODERN, Mcp, TOKENS, TwoBusinesses, issue},
+        values::text,
+    },
+};
+
+async fn fixture() -> (TestApp, TwoBusinesses) {
+    let app = TestApp::with_config(mcp::settings).await;
+    let businesses = TwoBusinesses::new(&app);
+    (app, businesses)
+}
+
+fn revoke_permissions(app: &TestApp, team_id: &str) {
+    app.sql(
+        "DELETE FROM role_permissions WHERE team_id = $1::uuid",
+        &[team_id],
+    );
+}
+
+#[actix_web::test]
+async fn test_token_lifecycle_secret_isolation_mcp_audit_and_current_permissions() {
+    let (app, businesses) = fixture().await;
+    let original = businesses.staff(&app, 0, 0);
+    let (other_staff, another_business) =
+        (businesses.staff(&app, 1, 0), businesses.staff(&app, 0, 1));
+    assert_eq!(app.anonymous().get(TOKENS).await.status(), 401);
+    assert_eq!(issue(&original, "  ", 30).await.status(), 422);
+    assert_eq!(issue(&original, "Desk", 8).await.status(), 422);
+    let created = issue(&original, "  Work laptop  ", 30).await;
+    let personal = created.expect(201);
+    assert_eq!(created.header("Cache-Control"), Some("no-store"));
+    let issued = &personal["token"];
+    let secret = text(&personal["secret"]);
+    assert_eq!(issued["name"], "Work laptop");
+    assert_eq!(issued["status"], "active");
+    assert_eq!(issued["suffix"], secret[secret.len() - 4..]);
+    assert_eq!(issued["last_used_at"], Value::Null);
+    let expires: DateTime<Utc> = text(&issued["expires_at"]).parse().unwrap();
+    assert!(expires - Utc::now() > TimeDelta::days(29));
+    let path = format!("{TOKENS}/{}", text(&issued["id"]));
+    let rotate = format!("{path}/rotate");
+
+    let digest = app.value(
+        "SELECT to_jsonb(digest) AS value FROM mcp_tokens WHERE id = $1::uuid",
+        &[text(&issued["id"])],
+    );
+    let digest = text(&digest);
+    assert!(digest.len() == 64 && !digest.contains(secret));
+
+    for wrong_scope in [&other_staff, &another_business] {
+        let seen = wrong_scope.get(TOKENS).await.expect(200);
+        assert_eq!(
+            (&seen["tokens"], &seen["activity"]),
+            (&json!([]), &json!([]))
+        );
+        assert_eq!(wrong_scope.delete(&path).await.status(), 404);
+        let refused = wrong_scope.post(&rotate, json!({"version": 1})).await;
+        assert_eq!(refused.status(), 404);
+    }
+    let as_session = app.anonymous().with_bearer(secret).get(TOKENS).await;
+    assert!([401, 403].contains(&as_session.status()));
+    let mcp = Mcp::new(app.anonymous(), secret);
+    let ping = |caller: Mcp| async move { caller.send("ping", json!({})).await.status() };
+    let session = Mcp::new(app.anonymous(), &businesses.session(0, 0));
+    assert_eq!(ping(session).await, 401);
+    let foreign_page = mcp.clone().with_header("Origin", "https://example.org");
+    assert_eq!(ping(foreign_page).await, 403);
+    let foreign_host = mcp.clone().with_header("Host", "example.org");
+    assert_eq!(ping(foreign_host).await, 421);
+
+    let hello = mcp
+        .rpc(
+            "initialize",
+            json!({
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "fixture", "version": "1"},
+            }),
+        )
+        .await;
+    assert_eq!(hello["serverInfo"]["name"], "Firstout");
+    let discovery = mcp.clone().modern().rpc("server/discover", json!({})).await;
+    let versions = discovery["supportedVersions"].as_array().unwrap();
+    assert!(versions.contains(&json!(MODERN)), "{discovery}");
+    let tools = mcp.rpc("tools/list", json!({})).await;
+    let mut names: Vec<&str> = tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| text(&tool["name"]))
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["catalogue_search", "find_actions", "run_read", "run_write"]
+    );
+
+    let search = |costs: bool| json!({"query": "Catalogue Fixture", "include_unit_cost": costs});
+    let found = mcp.call("catalogue_search", search(true)).await;
+    assert_eq!(found["total"], 1);
+    assert_eq!(found["items"][0]["name"], "Catalogue Fixture 0");
+    revoke_permissions(&app, &businesses.teams[0].id);
+    let denied = mcp.tool("catalogue_search", search(true)).await;
+    assert_eq!(denied["isError"], true);
+    mcp.call("catalogue_search", search(false)).await;
+
+    let listed = original.get(TOKENS).await;
+    assert!(!listed.text().contains(secret) && !listed.text().contains(digest));
+    let listed = listed.expect(200);
+    assert_ne!(listed["tokens"][0]["last_used_at"], Value::Null);
+    assert_eq!(listed["endpoint"], mcp::ENDPOINT);
+    let activity: Vec<_> = listed["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| (text(&event["source"]), text(&event["result"])))
+        .collect();
+    assert_eq!(
+        activity,
+        [
+            ("mcp", "success"),
+            ("mcp", "denied"),
+            ("mcp", "success"),
+            ("firstout", "success"),
+        ]
+    );
+
+    let replacement = original.post(&rotate, json!({"version": 1})).await;
+    let rotated = replacement.expect(200);
+    assert_eq!(replacement.header("Cache-Control"), Some("no-store"));
+    assert_eq!(rotated["token"]["version"], 2);
+    assert_eq!(rotated["token"]["expires_at"], issued["expires_at"]);
+    assert_eq!(rotated["token"]["last_used_at"], Value::Null);
+    let replaced = Mcp::new(app.anonymous(), text(&rotated["secret"]));
+    assert_eq!(mcp.send("tools/list", json!({})).await.status(), 401);
+    assert_eq!(replaced.send("tools/list", json!({})).await.status(), 200);
+    assert_eq!(original.delete(&path).await.status(), 204);
+    assert_eq!(original.delete(&path).await.status(), 204);
+    assert_eq!(replaced.send("tools/list", json!({})).await.status(), 401);
+    let listed = original.get(TOKENS).await.expect(200);
+    assert_eq!(listed["tokens"][0]["status"], "revoked");
+    assert_eq!(listed["activity"][0]["action"], "revoked");
+    assert_eq!(listed["activity"][1]["action"], "rotated");
+}
+
+/// Both answers, once both requests have waited for the held row.
+async fn overlapping(
+    mut held: RowLock,
+    first: impl Future<Output = Response>,
+    second: impl Future<Output = Response>,
+) -> (Response, Response) {
+    let release = async {
+        held.wait_for_waiting(2).await;
+        held.release();
+    };
+    join(join(first, second), release).await.0
+}
+
+#[actix_web::test]
+async fn test_duplicate_and_stale_rotations_have_one_winner() {
+    let (app, businesses) = fixture().await;
+    let staff = businesses.staff(&app, 0, 0);
+    // Both requests arrive before either may go on, so one of them must look again.
+    let member = "SELECT id FROM memberships WHERE user_id = $1::uuid";
+    let held = RowLock::hold(&app, member, &businesses.people[0].id);
+    let creates = overlapping(
+        held,
+        issue(&staff, "Work laptop", 30),
+        issue(&staff, "WORK LAPTOP", 30),
+    )
+    .await;
+    let (winner, loser) = match creates.0.status() {
+        201 => creates,
+        _ => (creates.1, creates.0),
+    };
+    let issued = winner.expect(201)["token"].clone();
+    assert_eq!(loser.status(), 409);
+
+    let path = format!("{TOKENS}/{}/rotate", text(&issued["id"]));
+    let body = json!({"version": issued["version"]});
+    let token = "SELECT id FROM mcp_tokens WHERE id = $1::uuid";
+    let held = RowLock::hold(&app, token, text(&issued["id"]));
+    let rotations = overlapping(
+        held,
+        staff.post(&path, body.clone()),
+        staff.post(&path, body),
+    )
+    .await;
+    let (winner, loser) = match rotations.0.status() {
+        200 => rotations,
+        _ => (rotations.1, rotations.0),
+    };
+    let current = winner.expect(200);
+    assert_eq!(loser.status(), 409);
+    let mcp = Mcp::new(app.anonymous(), text(&current["secret"]));
+    assert_eq!(mcp.send("tools/list", json!({})).await.status(), 200);
+}
+
+#[actix_web::test]
+async fn test_disabled_or_expired_credential_is_rejected() {
+    let (app, businesses) = fixture().await;
+    let staff = businesses.staff(&app, 0, 0);
+    let expired = issue(&staff, "Expires soon", 7).await.expect(201);
+    let current = issue(&staff, "Keep", 90).await.expect(201);
+    app.sql(
+        "UPDATE mcp_tokens SET expires_at = now() - interval '5 seconds' WHERE id = $1::uuid",
+        &[text(&expired["token"]["id"])],
+    );
+    let lists_tools = |secret: &Value| {
+        let mcp = Mcp::new(app.anonymous(), text(secret));
+        async move { mcp.send("tools/list", json!({})).await.status() }
+    };
+    assert_eq!(lists_tools(&expired["secret"]).await, 401);
+    let listed = staff.get(TOKENS).await.expect(200);
+    let mut statuses: Vec<&str> = listed["tokens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|token| text(&token["status"]))
+        .collect();
+    statuses.sort_unstable();
+    assert_eq!(statuses, ["active", "expired"]);
+
+    let disabled = app.sql(
+        "UPDATE memberships SET is_disabled = true WHERE user_id = $1::uuid AND team_id = $2::uuid",
+        &[&businesses.people[0].id, &businesses.teams[0].id],
+    );
+    assert_eq!(disabled, 1);
+    assert_eq!(lists_tools(&current["secret"]).await, 401);
+    assert_eq!(staff.get(TOKENS).await.status(), 401);
+}
+
+/// Clerk's answers come from the fake here: yes, no, or no answer. Which answers of Clerk's
+/// API mean "no" is the next test.
+#[actix_web::test]
+async fn test_clerk_removal_blocks_legacy_home_token_without_changing_local_grant() {
+    let (app, businesses) = fixture().await;
+    let staff = businesses.staff(&app, 0, 0);
+    let issued = issue(&staff, "Work laptop", 30).await.expect(201);
+    let mcp = Mcp::new(app.anonymous(), text(&issued["secret"]));
+    let lists_tools = || async { mcp.send("tools/list", json!({})).await.status() };
+    let clerk = &app.fakes().clerk;
+    assert_eq!(lists_tools().await, 200);
+    assert_eq!(
+        clerk.calls_to("staff_access_active").first().unwrap(),
+        "staff_access_active user_0 org_mcp-0"
+    );
+
+    clerk.records().staff_access_active = false;
+    assert_eq!(lists_tools().await, 401);
+    let member = app.rows(
+        "SELECT is_legacy_home, is_disabled FROM memberships
+         WHERE user_id = $1::uuid AND team_id = $2::uuid",
+        &[&businesses.people[0].id, &businesses.teams[0].id],
+    );
+    assert_eq!(
+        member,
+        [json!({"is_legacy_home": true, "is_disabled": false})]
+    );
+
+    clerk.records().staff_access_active = true;
+    assert_eq!(lists_tools().await, 200);
+    clerk.fail_next(
+        "staff_access_active",
+        Error::external("Clerk request failed; retry safely"),
+    );
+    assert_eq!(lists_tools().await, 503);
+}
+
+/// What the Python test's `ClerkBoundary` answers.
+#[derive(Default)]
+struct Boundary {
+    unavailable: bool,
+    restriction: Option<&'static str>,
+    member: bool,
+}
+
+impl Boundary {
+    fn respond(&self, target: &str) -> (u16, Value) {
+        if self.unavailable {
+            return (503, Value::Null);
+        }
+        if target == "/v1/users/user_0" {
+            let mut profile = json!({"id": "user_0", "banned": false, "locked": false});
+            if let Some(restriction) = self.restriction {
+                profile[restriction] = json!(true);
+            }
+            return (200, profile);
+        }
+        let (path, query) = target.split_once('?').unwrap();
+        assert_eq!(path, "/v1/organizations/org_0/memberships");
+        assert!(query.split('&').any(|pair| pair == "user_id=user_0"));
+        let members = match self.member {
+            true => json!([{"public_user_data": {"user_id": "user_0"}}]),
+            false => json!([]),
+        };
+        (200, json!({"data": members}))
+    }
+}
+
+/// The part of the Python test above that Clerk's adapter decides.
+#[actix_web::test]
+async fn clerk_removals_and_restrictions_end_staff_access() {
+    let boundary = Arc::new(Mutex::new(Boundary {
+        member: true,
+        ..Boundary::default()
+    }));
+    let data = web::Data::from(boundary.clone());
+    let server = HttpServer::new(move || {
+        App::new().app_data(data.clone()).default_service(web::to(
+            |request: HttpRequest, boundary: web::Data<Mutex<Boundary>>| async move {
+                let authorised = request
+                    .headers()
+                    .get("authorization")
+                    .is_some_and(|value| value == "Bearer fixture-mcp-clerk-key");
+                if !authorised {
+                    return HttpResponse::Unauthorized().finish();
+                }
+                let (status, body) = boundary.lock().unwrap().respond(&request.uri().to_string());
+                HttpResponse::build(StatusCode::from_u16(status).unwrap()).json(body)
+            },
+        ))
+    })
+    .workers(1)
+    .disable_signals()
+    .bind(("127.0.0.1", 0))
+    .unwrap();
+    let base = format!("http://{}/v1", server.addrs()[0]);
+    let running = server.run();
+    let handle = running.handle();
+    actix_web::rt::spawn(running);
+
+    let checked = web::block(move || {
+        let mut config = Config::default();
+        mcp::settings(&mut config);
+        let clerk = ClerkApi::with_base(&config, &base);
+        let active = || clerk.staff_access_active("user_0", "org_0");
+        assert!(active().unwrap());
+        boundary.lock().unwrap().member = false;
+        assert!(!active().unwrap());
+        boundary.lock().unwrap().member = true;
+        for restriction in ["banned", "locked", "deprovisioned"] {
+            boundary.lock().unwrap().restriction = Some(restriction);
+            assert!(!active().unwrap(), "{restriction}");
+        }
+        boundary.lock().unwrap().restriction = None;
+        assert!(active().unwrap());
+        boundary.lock().unwrap().unavailable = true;
+        assert_eq!(active().unwrap_err().kind(), Some(Kind::ExternalService));
+    })
+    .await;
+    handle.stop(false).await;
+    checked.unwrap();
+}
+
+#[actix_web::test]
+async fn test_token_issuance_requires_clerk_server_key() {
+    let (app, businesses) = fixture().await;
+    let keyless = app
+        .reconfigured(|config| config.clerk_secret_key.clear())
+        .await
+        .with_bearer(&businesses.session(0, 0));
+    let refused = issue(&keyless, "Work laptop", 30).await.expect(503);
+    assert_eq!(refused.get("secret"), None);
+}
+
+#[actix_web::test]
+async fn test_discovery_paging_and_runners_follow_current_membership() {
+    let (app, businesses) = fixture().await;
+    let staff = businesses.staff(&app, 0, 0);
+    let team = &businesses.teams[0];
+    let issued = issue(&staff, "Work laptop", 30).await.expect(201);
+    let mcp = Mcp::new(app.anonymous(), text(&issued["secret"]));
+
+    let domains = mcp.call("find_actions", json!({})).await["domains"].clone();
+    // No Till: this role holds no permission for it. The order is alphabetical.
+    assert_eq!(
+        domains,
+        json!([
+            "Admin",
+            "Books",
+            "Catalogue",
+            "Home",
+            "Sales",
+            "Stock",
+            "Warehouse"
+        ])
+    );
+    let names = |page: &Value| -> Vec<String> {
+        let actions = page["actions"].as_array().unwrap().iter();
+        actions
+            .map(|action| text(&action["name"]).to_owned())
+            .collect()
+    };
+    let first = mcp.call("find_actions", json!({"tab": "Warehouse"})).await;
+    assert_eq!((names(&first).len(), &first["next_offset"]), (3, &json!(3)));
+    let second = mcp
+        .call("find_actions", json!({"tab": "Warehouse", "offset": 3}))
+        .await;
+    let second = names(&second);
+    assert!(names(&first).iter().all(|name| !second.contains(name)));
+
+    let name = "quotes_create_draft";
+    let discovered = |mcp: Mcp| async move {
+        let query = json!({"query": "draft quote", "tab": "Sales"});
+        let page = mcp.call("find_actions", query).await;
+        let actions = page["actions"].as_array().unwrap();
+        actions.iter().any(|action| action["name"] == name)
+    };
+    assert!(!discovered(mcp.clone()).await);
+    let request =
+        json!({"action": name, "request_id": Uuid::new_v4().to_string(), "arguments": {}});
+    mcp.write_refused(&request, "").await;
+    mcp::grant(&app, &team.id, &team.reader_role, "sales.quotes");
+    assert!(discovered(mcp.clone()).await);
+    mcp.read_refused(name, json!({}), "runner").await;
+    mcp.write_refused(&request, "Invalid arguments").await;
+
+    let paused = mcp.on(app
+        .reconfigured(|config| config.mcp_writes_enabled = false)
+        .await);
+    assert!(!discovered(paused.clone()).await);
+    paused.write_refused(&request, "paused").await;
+    paused
+        .read("catalogue_search", json!({"query": "Fixture"}))
+        .await;
+    revoke_permissions(&app, &team.id);
+    mcp.write_refused(&request, "unavailable").await;
+    let history = staff.get(TOKENS).await.expect(200)["activity"].clone();
+    assert_eq!(history[0]["action_name"], name);
+    assert_eq!(history[0]["result"], "denied");
+}
