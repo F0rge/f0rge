@@ -121,7 +121,7 @@ fn document_parts(file: &Upload) -> Result<Vec<Value>> {
         }
         if !usable {
             let name = if file.filename.is_empty() {
-                "proforma"
+                "document.pdf"
             } else {
                 &file.filename
             };
