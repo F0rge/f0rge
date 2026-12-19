@@ -8,7 +8,7 @@ use super::{
     ledger::{id_of, post_empty},
     purchasing::{LANDING_FILES, MINIMAL_PDF},
 };
-use crate::support::{Client, Response};
+use crate::support::{Client, Response, TestApp};
 
 pub const ORDERS: &str = "/api/v1/purchase-orders";
 
@@ -78,4 +78,50 @@ pub async fn file_proforma(client: &Client, form: &[(&str, &str)]) -> Response {
     let file = [("file", "invoice.pdf", "application/pdf", MINIMAL_PDF)];
     let request = client.request(Method::POST, "/api/v1/proformas");
     request.multipart(form, &file).send().await
+}
+
+/// Stage a marker in the writer's transaction. Only its response reads can still see the
+/// marked row. The unrestricted test connection can verify effects after a failed reload.
+pub fn hide_after_commit(
+    app: &TestApp,
+    read_table: &str,
+    write_table: &str,
+    id: &str,
+    matching: &str,
+) {
+    app.sql(
+        "CREATE TABLE fixture_writes (id uuid PRIMARY KEY, writer xid8 NOT NULL)",
+        &[],
+    );
+    app.sql("GRANT SELECT ON fixture_writes TO PUBLIC", &[]);
+    app.sql(
+        &format!(
+            "CREATE FUNCTION fixture_mark_write() RETURNS trigger LANGUAGE plpgsql
+             SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+             BEGIN
+                 IF {matching} THEN
+                     INSERT INTO public.fixture_writes VALUES (NEW.{id}, pg_current_xact_id())
+                         ON CONFLICT (id) DO UPDATE SET writer = excluded.writer;
+                 END IF;
+                 RETURN NEW;
+             END;
+             $$"
+        ),
+        &[],
+    );
+    app.sql(
+        &format!(
+            "CREATE TRIGGER fixture_mark_write AFTER INSERT OR UPDATE ON {write_table}
+                  FOR EACH ROW EXECUTE FUNCTION fixture_mark_write()"
+        ),
+        &[],
+    );
+    app.sql(
+        &format!(
+            "CREATE POLICY fixture_hide_after_commit ON {read_table} AS RESTRICTIVE FOR SELECT
+             USING (NOT EXISTS (SELECT 1 FROM fixture_writes m WHERE m.id = {read_table}.id
+               AND m.writer IS DISTINCT FROM pg_current_xact_id_if_assigned()))"
+        ),
+        &[],
+    );
 }

@@ -11,8 +11,8 @@ use crate::support::{
         locations::location,
         parties::create_party,
         purchase_orders::{
-            land_order, landing_form, order_line, order_path, raise_order, receive_order,
-            ship_order,
+            hide_after_commit, land_order, landing_form, order_line, order_path, raise_order,
+            receive_order, ship_order,
         },
         purchasing::create_supplier,
         skus::sku,
@@ -427,18 +427,6 @@ async fn test_landing_validates_first_cost_before_flushing_out_of_range_fx() {
     );
 }
 
-/// Only the transaction that changed the matching row can read it. The restricted HTTP
-/// role loses visibility after commit, while the admin connection can verify durability.
-fn hide_after_commit(app: &TestApp, table: &str, matching: &str) {
-    app.sql(
-        &format!(
-            "CREATE POLICY fixture_hide_after_commit ON {table} AS RESTRICTIVE FOR SELECT
-         USING (NOT COALESCE(({matching}), false) OR xmin = pg_current_xact_id_if_assigned()::text::xid)"
-        ),
-        &[],
-    );
-}
-
 #[actix_web::test]
 async fn test_po_create_distinguishes_deferred_write_failure_from_response_read_failure() {
     let app = TestApp::new().await;
@@ -467,7 +455,13 @@ async fn test_po_create_distinguishes_deferred_write_failure_from_response_read_
     }
 
     app.sql("ALTER TABLE po_lines DROP CONSTRAINT fixture_deferred", &[]);
-    hide_after_commit(&app, "purchase_orders", "notes = 'hidden after commit'");
+    hide_after_commit(
+        &app,
+        "purchase_orders",
+        "purchase_orders",
+        "id",
+        "NEW.notes = 'hidden after commit'",
+    );
     let failed = owner.post("/api/v1/purchase-orders", body).await;
     assert_eq!(failed.status(), 404, "{}", failed.text());
     assert_eq!(failed.detail(), "Purchase order not found");
@@ -527,13 +521,29 @@ async fn test_po_mutations_stay_committed_if_the_response_cannot_reload() {
             _ => "pending_approval",
         };
         if step == "edit" {
-            hide_after_commit(&app, "purchase_orders", "notes = 'changed before reload'");
+            hide_after_commit(
+                &app,
+                "purchase_orders",
+                "purchase_orders",
+                "id",
+                "NEW.notes = 'changed before reload'",
+            );
         } else if step == "assign" {
-            app.sql("CREATE POLICY fixture_hide_after_assignment ON purchase_orders AS RESTRICTIVE FOR SELECT
-                USING (NOT EXISTS (SELECT 1 FROM po_lines l WHERE l.po_id = purchase_orders.id
-                    AND l.sku_id IS NOT NULL AND l.xmin IS DISTINCT FROM pg_current_xact_id_if_assigned()::text::xid))", &[]);
+            hide_after_commit(
+                &app,
+                "purchase_orders",
+                "po_lines",
+                "po_id",
+                "NEW.sku_id IS NOT NULL",
+            );
         } else {
-            hide_after_commit(&app, "purchase_orders", &format!("status = '{status}'"));
+            hide_after_commit(
+                &app,
+                "purchase_orders",
+                "purchase_orders",
+                "id",
+                &format!("NEW.status = '{status}'"),
+            );
         }
         let response = match step {
             "edit" => owner.patch(&path, json!({"notes": "changed before reload",
@@ -562,10 +572,10 @@ async fn test_po_mutations_stay_committed_if_the_response_cannot_reload() {
             "edit" => {
                 assert_eq!(stored[0]["notes"], "changed before reload");
                 let lines = app.rows(
-                    "SELECT qty, factory_unit_amount FROM po_lines WHERE po_id = $1::uuid",
+                    "SELECT qty, factory_unit_amount::text AS factory_unit_amount FROM po_lines WHERE po_id = $1::uuid",
                     &[id],
                 );
-                assert_eq!(decimal(&lines[0]["qty"]), dec("3"));
+                assert_eq!(lines[0]["qty"].as_f64(), Some(3.0));
                 assert_eq!(decimal(&lines[0]["factory_unit_amount"]), dec("11"));
             }
             "on-water" => assert_eq!(
@@ -573,7 +583,7 @@ async fn test_po_mutations_stay_committed_if_the_response_cannot_reload() {
                 Some(2.0)
             ),
             "land" | "receive" => {
-                let audit = app.rows("SELECT new_cost_zar FROM unit_cost_audit WHERE po_id = $1::uuid AND source::text = $2", &[id, step]);
+                let audit = app.rows("SELECT new_cost_zar::text AS new_cost_zar FROM unit_cost_audit WHERE po_id = $1::uuid AND source::text = $2", &[id, step]);
                 assert_eq!(audit.len(), 1);
                 assert_eq!(decimal(&audit[0]["new_cost_zar"]), dec("13"));
                 assert_eq!(
@@ -602,7 +612,7 @@ async fn test_po_mutations_stay_committed_if_the_response_cannot_reload() {
                     &[linked],
                 );
                 assert_eq!(sku[0]["preferred_supplier_id"], supplier);
-                let price = app.rows("SELECT latest_price, supplier_sku FROM sku_supplier_prices WHERE sku_id = $1::uuid", &[linked]);
+                let price = app.rows("SELECT latest_price::text AS latest_price, supplier_sku FROM sku_supplier_prices WHERE sku_id = $1::uuid", &[linked]);
                 assert_eq!(price[0]["supplier_sku"], "UNLINKED");
                 assert_eq!(decimal(&price[0]["latest_price"]), dec("10"));
             }

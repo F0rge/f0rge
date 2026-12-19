@@ -400,3 +400,29 @@ async fn test_reorder_validates_every_line_before_creating_supplier_drafts() {
     let drafts = app.rows("SELECT supplier_id, status FROM purchase_orders", &[]);
     assert_eq!(drafts, [json!({"supplier_id": first, "status": "open"})]);
 }
+
+#[actix_web::test]
+async fn test_reorder_stops_after_a_durable_draft_whose_reload_fails() {
+    use crate::support::factories::purchase_orders::hide_after_commit;
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let first = create_supplier(&owner, "First reload supplier").await;
+    let second = create_supplier(&owner, "Second reload supplier").await;
+    let a = low_sku(&app, &owner, "RO-RELOAD-A", 2, Some(10), Some(&first)).await;
+    let b = low_sku(&app, &owner, "RO-RELOAD-B", 2, Some(10), Some(&second)).await;
+    hide_after_commit(
+        &app,
+        "purchase_orders",
+        "purchase_orders",
+        "id",
+        &format!("NEW.supplier_id = '{first}'::uuid"),
+    );
+    let (a, b) = (id_of(&a), id_of(&b));
+    let prices = json!({a: {"supplier_id": first, "amount": "10"},
+                        b: {"supplier_id": second, "amount": "12"}});
+    let failed = draft_orders(&owner, &[a, b], prices).await;
+    assert_eq!(failed.status(), 404, "{}", failed.text());
+    assert_eq!(failed.detail(), "Purchase order not found");
+    let drafts = app.rows("SELECT supplier_id, status FROM purchase_orders", &[]);
+    assert_eq!(drafts, [json!({"supplier_id": first, "status": "open"})]);
+}
