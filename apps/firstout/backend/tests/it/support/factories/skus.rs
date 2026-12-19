@@ -22,6 +22,13 @@ impl NewSku {
         self
     }
 
+    /// Starts with stock at a location, at R100.00 each.
+    pub fn opening(self, location_id: &str, quantity: impl Into<Value>) -> Self {
+        self.with("opening_location_id", location_id)
+            .with("opening_qty", quantity)
+            .with("opening_unit_cost_zar", "100.00")
+    }
+
     pub async fn create(self, client: &Client) -> Value {
         client.post("/api/v1/skus", self.0).await.expect(201)
     }
