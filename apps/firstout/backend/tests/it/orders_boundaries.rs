@@ -424,8 +424,31 @@ async fn remainder_invoice_validates_the_entire_persisted_paid_payload() {
         .as_array_mut()
         .unwrap()
         .insert(0, payload["lines"][0].clone());
+    let mut same_identity = payload.clone();
+    let mut free_duplicate = payload["lines"][0].clone();
+    for field in [
+        "unit_ex_minor_zar",
+        "unit_ex_remainder_minor_zar",
+        "ex_minor_zar",
+        "vat_minor_zar",
+        "total_minor_zar",
+    ] {
+        free_duplicate[field] = json!(0);
+    }
+    same_identity["lines"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, free_duplicate);
+    let mut invalid_promise = payload.clone();
+    invalid_promise["fulfillment_promise"]["estimated_by"] = json!("2026-11-12");
 
-    for invalid in [wrong_capture, missing_cent, duplicate] {
+    for invalid in [
+        wrong_capture,
+        missing_cent,
+        duplicate,
+        same_identity,
+        invalid_promise,
+    ] {
         app.sql(
             "UPDATE ops_commerce_orders SET payload=$2::jsonb WHERE sales_order_id=$1::uuid",
             &[id, &invalid.to_string()],
@@ -465,7 +488,14 @@ async fn remainder_invoice_validates_the_entire_persisted_paid_payload() {
     assert_eq!(invoice["lines"][1]["description"], "Storefront delivery");
     assert_eq!(decimal(&invoice["lines"][1]["inc_vat"]), dec("115.00"));
     assert_eq!(balance(&owner, "1200").await, receivables);
-    assert_eq!(on_hand(&owner, &sku, &location).await, 0.0);
+    assert_eq!(
+        decimal(&app.value(
+            "SELECT to_jsonb(on_hand) AS value FROM location_stock
+             WHERE sku_id = $1::uuid AND location_id = $2::uuid",
+            &[&sku, &location],
+        )),
+        dec("0")
+    );
     assert_eq!(
         owner
             .post(&format!("{path}/invoice"), Value::Null)
