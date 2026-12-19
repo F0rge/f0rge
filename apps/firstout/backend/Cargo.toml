@@ -28,7 +28,7 @@ printpdf = { version = "0.13.4", default-features = false, features = ["jpeg", "
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 rust_decimal = { version = "1", features = ["db-diesel2-postgres"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 sha2 = "0.10"
 subtle = "2"
 thiserror = "2"

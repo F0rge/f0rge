@@ -1,8 +1,12 @@
 //! Text produced by the legacy CPython business rules.
 
-use std::fmt::Write;
+use std::fmt::{self, Write};
 
-use serde_json::Value;
+use serde::{
+    Deserialize, Deserializer,
+    de::{Error as _, MapAccess, Visitor},
+};
+use serde_json::{Number, value::RawValue};
 
 use super::canonical_json::number_text;
 
@@ -35,40 +39,80 @@ pub fn casefold(text: &str) -> String {
 
 /// Python's `str` of a value loaded from a legacy document column. Strings are returned
 /// verbatim at the top level and quoted only inside lists and dictionaries.
-pub(crate) fn json_column_text(value: Value) -> String {
-    if let Value::String(text) = value {
-        return text;
+pub(crate) fn json_column_text(value: &RawValue) -> Result<String, serde_json::Error> {
+    if value.get().starts_with('"') {
+        return serde_json::from_str(value.get());
     }
     let mut text = String::new();
-    write_repr(&mut text, &value);
-    text
+    write_repr(&mut text, value, 0)?;
+    Ok(text)
 }
 
-fn write_repr(out: &mut String, value: &Value) {
-    match value {
-        Value::Null => out.push_str("None"),
-        Value::Bool(flag) => out.push_str(if *flag { "True" } else { "False" }),
-        Value::Number(number) => out.push_str(&number_text(number)),
-        Value::String(text) => write_quoted(out, text),
-        Value::Array(values) => {
+// Read the members as raw tokens. This preserves PostgreSQL's JSONB key order and
+// keeps integers outside the machine range out of the serde_json f64 fallback.
+struct Object<'a>(Vec<(String, &'a RawValue)>);
+
+impl<'de> Deserialize<'de> for Object<'de> {
+    fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        struct Members;
+        impl<'de> Visitor<'de> for Members {
+            type Value = Object<'de>;
+
+            fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+                out.write_str("a JSON object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+                let mut fields = Vec::new();
+                while let Some(entry) = map.next_entry()? {
+                    fields.push(entry);
+                }
+                Ok(Object(fields))
+            }
+        }
+        decoder.deserialize_map(Members)
+    }
+}
+
+fn write_repr(out: &mut String, value: &RawValue, depth: u16) -> Result<(), serde_json::Error> {
+    if depth > 256 {
+        return Err(serde_json::Error::custom("archive JSON nesting limit exceeded"));
+    }
+    let raw = value.get();
+    match raw.as_bytes().first() {
+        Some(b'n') => out.push_str("None"),
+        Some(b't') => out.push_str("True"),
+        Some(b'f') => out.push_str("False"),
+        Some(b'"') => write_quoted(out, &serde_json::from_str::<String>(raw)?),
+        Some(b'[') => {
             out.push('[');
-            for (index, item) in values.iter().enumerate() {
+            for (index, item) in serde_json::from_str::<Vec<&RawValue>>(raw)?.into_iter().enumerate() {
                 separate(out, index);
-                write_repr(out, item);
+                write_repr(out, item, depth + 1)?;
             }
             out.push(']');
         }
-        Value::Object(fields) => {
+        Some(b'{') => {
             out.push('{');
-            for (index, (key, item)) in fields.iter().enumerate() {
+            for (index, (key, item)) in serde_json::from_str::<Object<'_>>(raw)?.0.into_iter().enumerate() {
                 separate(out, index);
-                write_quoted(out, key);
+                write_quoted(out, &key);
                 out.push_str(": ");
-                write_repr(out, item);
+                write_repr(out, item, depth + 1)?;
             }
             out.push('}');
         }
+        _ if raw.contains(['.', 'e', 'E']) => {
+            let float: f64 = raw.parse().map_err(serde_json::Error::custom)?;
+            match Number::from_f64(float) {
+                Some(number) => out.push_str(&number_text(&number)),
+                None if float.is_sign_negative() => out.push_str("-inf"),
+                None => out.push_str("inf"),
+            }
+        }
+        _ => out.push_str(if raw == "-0" { "0" } else { raw }),
     }
+    Ok(())
 }
 
 fn separate(out: &mut String, index: usize) {
@@ -133,10 +177,12 @@ mod tests {
     #[test]
     fn json_column_text_matches_python_container_repr() {
         let value = json!({"'": [null, "Café 'd'", "\u{a0}\n", true, 1e-5, "🪑"]});
+        let value = RawValue::from_string(value.to_string()).unwrap();
         assert_eq!(
-            json_column_text(value),
+            json_column_text(&value).unwrap(),
             r#"{"'": [None, "Café 'd'", '\xa0\n', True, 1e-05, '🪑']}"#
         );
-        assert_eq!(json_column_text(json!("Café\n")), "Café\n");
+        let top_level = RawValue::from_string(json!("Café\n").to_string()).unwrap();
+        assert_eq!(json_column_text(&top_level).unwrap(), "Café\n");
     }
 }
