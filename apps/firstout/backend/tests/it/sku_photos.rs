@@ -799,6 +799,9 @@ async fn test_logo_decode_error_logs_only_the_codec_category() {
             Ok(())
         }
     }
+    // With one subscriber in the process, `tracing` asks the thread that reaches a log line first
+    // whether anyone listens, and keeps the answer. Another test's thread would say no.
+    let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry());
     let app = TestApp::new().await;
     let owner = app.owner().await;
     let trace = Capture(Arc::default());
@@ -976,20 +979,27 @@ async fn test_photo_writes_recheck_authority_after_the_team_lock() {
     use crate::support::factories::concurrency::RowLock;
 
     // What an owner's colleague can lose while their photo is being decoded.
-    const ME: &str = "user_id = (SELECT id FROM users WHERE email = 'photographer@example.com')";
-    let disable =
-        format!("UPDATE memberships SET is_disabled = true WHERE team_id = $1::uuid AND {ME}");
-    let demote = format!("UPDATE memberships SET role = 'till' WHERE team_id = $1::uuid AND {ME}");
+    const DISABLE: &str = "UPDATE memberships SET is_disabled = true WHERE team_id = $1::uuid
+         AND user_id = (SELECT id FROM users WHERE email = 'photographer@example.com')";
+    // A membership from before organisations takes its role from the person.
+    const DEMOTE: &str = "UPDATE users SET role = 'till'
+         WHERE email = 'photographer@example.com' AND team_id = $1::uuid";
     let other_tab = "UPDATE users SET staff_tab_session_id = 'other', staff_tab_digest = 'other'
                      WHERE email = 'photographer@example.com' AND $1::uuid IS NOT NULL";
-    let revoke = "DELETE FROM role_permissions WHERE team_id = $1::uuid
-                  AND key IN ('catalogue.mutate', 'settings.mutate')";
+    const REVOKE: &str = "DELETE FROM role_permissions WHERE key = '{key}'
+         AND role_id = (SELECT id FROM roles WHERE slug = 'owner' AND team_id = $1::uuid)";
     let image = jpeg(20, 20, GREY);
     for logo in [false, true] {
+        let key = if logo {
+            "settings.mutate"
+        } else {
+            "catalogue.mutate"
+        };
+        let revoke = REVOKE.replace("{key}", key);
         for (change, status) in [
-            (&disable[..], 401),
-            (&demote[..], 403),
-            (revoke, 403),
+            (DISABLE, 401),
+            (DEMOTE, 403),
+            (&revoke, 403),
             (other_tab, 428),
         ] {
             let app = TestApp::new().await;
@@ -1066,6 +1076,7 @@ async fn test_slow_photo_body_leaves_the_only_database_connection_free() {
     let request = || {
         TestRequest::post()
             .uri(&url)
+            .insert_header(("host", "test"))
             .insert_header(("content-type", "multipart/form-data; boundary=b"))
     };
 
