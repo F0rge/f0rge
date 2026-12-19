@@ -282,19 +282,22 @@ fn stage(
         .lines
         .iter()
         .zip(priced.lines)
-        .map(|(line, price)| NewInvoiceLine {
-            description: line.description.clone(),
-            qty: line.qty,
-            unit_ex_vat: price.unit_ex_vat,
-            discount_percent: Some(price.discount_percent),
-            ex_vat: price.ex_vat,
-            inc_vat: price.inc_vat,
-            vat_amount: price.vat_amount,
-            sku_id: line.sku_id,
-            price_warning: price.price_warning,
-            till_no_stock_required: false,
+        .map(|(line, price)| {
+            Ok(NewInvoiceLine {
+                description: line.description.clone(),
+                // Python finds out when it writes the line, and fails the same way.
+                qty: i32::try_from(line.qty).map_err(Error::internal)?,
+                unit_ex_vat: price.unit_ex_vat,
+                discount_percent: Some(price.discount_percent),
+                ex_vat: price.ex_vat,
+                inc_vat: price.inc_vat,
+                vat_amount: price.vat_amount,
+                sku_id: line.sku_id,
+                price_warning: price.price_warning,
+                till_no_stock_required: false,
+            })
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let (issue_date, rate) = (request.issue_date, priced.vat_rate);
     let new = NewInvoice {
         due_date: request.due_date,

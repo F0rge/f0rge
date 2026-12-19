@@ -20,6 +20,7 @@ use super::{
     printed_document::{DocumentData, DocumentLine, DocumentParty, DocumentStatus},
     settlement::{SettlementStatus, invoice_balance, invoice_settlement_status, is_fully_credited},
     skus::Sku,
+    text::strip,
     time::{Timestamp, UtcTimestamp},
     vat::ex_to_inc,
 };
@@ -311,7 +312,7 @@ impl InvoiceRequest {
 #[derive(Debug, Clone)]
 pub struct RequestedLine {
     pub description: String,
-    pub qty: i32,
+    pub qty: i64,
     /// A typed unit: needed without a SKU, and a price override with one.
     pub unit_ex_vat: Option<Decimal>,
     pub sku_id: Option<Uuid>,
@@ -335,7 +336,7 @@ pub struct InvoiceChange {
 
 /// Typed text without surrounding blanks, or nothing.
 pub fn tidy_note(note: Option<&str>) -> Option<String> {
-    let note = note?.trim();
+    let note = strip(note?);
     (!note.is_empty()).then(|| note.to_owned())
 }
 

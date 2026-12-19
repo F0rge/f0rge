@@ -27,6 +27,7 @@ use crate::{
             constant_time_eq, hex, tenant_slug_from_host,
         },
         permissions::Require,
+        text::is_space,
     },
     state::AppState,
 };
@@ -364,9 +365,8 @@ pub fn header(req: &HttpRequest, name: &str) -> Option<String> {
 pub fn bearer_token(req: &HttpRequest) -> Option<String> {
     let value = header(req, AUTHORIZATION.as_str())?;
     let (scheme, token) = value.split_once(' ')?;
-    let valid = scheme.eq_ignore_ascii_case("bearer")
-        && !token.is_empty()
-        && !token.contains(char::is_whitespace);
+    let valid =
+        scheme.eq_ignore_ascii_case("bearer") && !token.is_empty() && !token.contains(is_space);
     valid.then(|| token.to_owned())
 }
 

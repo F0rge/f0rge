@@ -4,7 +4,7 @@
 //! The `input!` macro writes the implementation for a request struct. It is optional: see
 //! `Plain` for an ordinary serde struct with a `validate` function.
 
-use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, Utc};
 use rust_decimal::Decimal;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -21,6 +21,8 @@ use crate::domain::{
     text::strip as python_strip,
     text_enum::TextEnum,
 };
+
+mod scalars;
 
 /// Why one value was refused. The reader adds the location and the value itself.
 #[derive(Debug, Clone)]
@@ -39,7 +41,7 @@ impl Fault {
         }
     }
 
-    fn with(mut self, context: Value) -> Self {
+    pub(super) fn with(mut self, context: Value) -> Self {
         self.context = Some(context);
         self
     }
@@ -131,6 +133,11 @@ impl Reader {
                 });
             }
         }
+    }
+
+    /// How many faults there are. A model with a new one is not checked any further.
+    pub fn count(&self) -> usize {
+        self.issues.len()
     }
 
     /// Takes over another reader's faults after `adjust` has had a look at each.
@@ -286,6 +293,19 @@ impl<T: FromInput> FromInput for Vec<T> {
 
 /// A type read by one function from one JSON value.
 macro_rules! leaf {
+    ($($(#[$meta:meta])* $name:ty, $schema:expr => $parse:expr;)+) => {
+        number! {$(
+            $(#[$meta])*
+            $name, $schema => |value| {
+                let parse: fn(&Value) -> Result<$name, Fault> = $parse;
+                parse(value).map(|parsed| (parsed, None))
+            };
+        )+}
+    };
+}
+
+/// The same for a number that the Rust type may be too small for.
+macro_rules! number {
     ($($(#[$meta:meta])* $name:ty, $schema:expr => $parse:expr;)+) => {$(
         $(#[$meta])*
         impl FromInput for $name {
@@ -300,8 +320,8 @@ macro_rules! leaf {
                 reader: &mut Reader,
                 rule: &dyn Fn(Self) -> Result<Self, Fault>,
             ) -> Option<Self> {
-                let parse: fn(&Value) -> Result<Self, Fault> = $parse;
-                let parsed = parse(value).and_then(rule);
+                let parse: fn(&Value) -> Result<scalars::Fitted<Self>, Fault> = $parse;
+                let parsed = parse(value).and_then(|number| scalars::fit(number, rule));
                 reader.take(value, parsed)
             }
         }
@@ -354,20 +374,10 @@ fn quantity_schema() -> SchemaRef {
 leaf! {
     String, simple(Type::String, None) => |value| text(value).map(str::to_owned);
     bool, simple(Type::Boolean, None) => boolean;
-    i32, simple(Type::Integer, None) => |value| integer(value).and_then(|number| i32::try_from(number).map_err(|_| too_large()));
-    i64, simple(Type::Integer, None) => integer;
-    StrictInt, simple(Type::Integer, None) => |value| {
-        value.as_i64().map(StrictInt).ok_or_else(|| Fault::new("int_type", "Input should be a valid integer"))
-    };
     f64, simple(Type::Number, None) => float;
-    Decimal, decimal_schema() => decimal;
-    /// Columns are numeric(14, 4), and Python checks it on every quantity that comes in.
-    Quantity, quantity_schema() => |value| decimal(value)
-        .and_then(digits(QUANTITY_DIGITS, QUANTITY_PLACES))
-        .map(Quantity);
-    Uuid, simple(Type::String, Some("uuid")) => uuid;
-    NaiveDate, simple(Type::String, Some("date")) => date;
-    DateInput, simple(Type::String, Some("date-time")) => date_time;
+    Uuid, simple(Type::String, Some("uuid")) => scalars::uuid;
+    NaiveDate, simple(Type::String, Some("date")) => scalars::date;
+    DateInput, simple(Type::String, Some("date-time")) => scalars::date_time;
     Email, simple(Type::String, Some("email")) => |value| {
         normalize_email(python_strip(text(value)?)).map(Email).map_err(|reason| {
             Fault::new("value_error", format!("value is not a valid email address: {reason}"))
@@ -380,6 +390,21 @@ leaf! {
     };
     /// `Any`
     Value, openapi::ObjectBuilder::new().schema_type(openapi::schema::SchemaType::AnyValue).into() => |value| Ok(value.clone());
+}
+
+number! {
+    i32, simple(Type::Integer, None) => |value| scalars::whole(value, i32::MIN, i32::MAX);
+    i64, simple(Type::Integer, None) => |value| scalars::whole(value, i64::MIN, i64::MAX);
+    StrictInt, simple(Type::Integer, None) => |value| {
+        scalars::strict_whole(value).map(|(number, misfit)| (StrictInt(number), misfit))
+    };
+    Decimal, decimal_schema() => scalars::decimal;
+    /// Columns are numeric(14, 4), and Python checks it on every quantity that comes in.
+    Quantity, quantity_schema() => |value| {
+        let (number, misfit) = scalars::decimal(value)?;
+        let number = digits(QUANTITY_DIGITS, QUANTITY_PLACES)(number)?;
+        Ok((Quantity(number), misfit))
+    };
 }
 
 fn text_enum_schema<T: TextEnum>() -> SchemaRef {
@@ -457,6 +482,14 @@ impl DateInput {
             Self::Aware(value) => value.to_utc(),
         }
     }
+
+    /// The time as written, without the offset.
+    pub fn local(self) -> NaiveDateTime {
+        match self {
+            Self::Naive(value) => value,
+            Self::Aware(value) => value.naive_local(),
+        }
+    }
 }
 
 fn text(value: &Value) -> Result<&str, Fault> {
@@ -466,19 +499,22 @@ fn text(value: &Value) -> Result<&str, Fault> {
 }
 
 fn boolean(value: &Value) -> Result<bool, Fault> {
+    let wrong_type = || Fault::new("bool_type", "Input should be a valid boolean");
     let parsed = match value {
         Value::Bool(flag) => Some(*flag),
         Value::Number(number) => match number.as_f64() {
             Some(0.0) => Some(false),
             Some(1.0) => Some(true),
-            _ => None,
+            // Other whole numbers are unreadable; Python does not try a fraction or a huge one.
+            Some(float) if float.fract() == 0.0 && float.abs() < i64::MAX as f64 => None,
+            _ => return Err(wrong_type()),
         },
         Value::String(text) => match text.to_ascii_lowercase().as_str() {
             "1" | "true" | "t" | "yes" | "y" | "on" => Some(true),
             "0" | "false" | "f" | "no" | "n" | "off" => Some(false),
             _ => None,
         },
-        _ => return Err(Fault::new("bool_type", "Input should be a valid boolean")),
+        _ => return Err(wrong_type()),
     };
     parsed.ok_or_else(|| {
         Fault::new(
@@ -488,62 +524,11 @@ fn boolean(value: &Value) -> Result<bool, Fault> {
     })
 }
 
-fn too_large() -> Fault {
-    Fault::new(
-        "int_parsing_size",
-        "Unable to parse input string as an integer, exceeded maximum size",
-    )
-}
-
-fn integer(value: &Value) -> Result<i64, Fault> {
-    match value {
-        Value::Bool(flag) => Ok(i64::from(*flag)),
-        Value::Number(number) => {
-            if let Some(whole) = number.as_i64() {
-                return Ok(whole);
-            }
-            let float = number.as_f64().unwrap_or(f64::INFINITY);
-            if float.fract() != 0.0 {
-                return Err(Fault::new(
-                    "int_from_float",
-                    "Input should be a valid integer, got a number with a fractional part",
-                ));
-            }
-            number
-                .to_string()
-                .trim_end_matches(".0")
-                .parse()
-                .map_err(|_| too_large())
-        }
-        Value::String(text) => {
-            let digits = text.trim().replace('_', "");
-            let whole = match digits.split_once('.') {
-                Some((whole, zeros))
-                    if !zeros.is_empty() && zeros.bytes().all(|byte| byte == b'0') =>
-                {
-                    whole
-                }
-                _ => &digits,
-            };
-            whole.parse::<i64>().map_err(|cause| match cause.kind() {
-                std::num::IntErrorKind::PosOverflow | std::num::IntErrorKind::NegOverflow => {
-                    too_large()
-                }
-                _ => Fault::new(
-                    "int_parsing",
-                    "Input should be a valid integer, unable to parse string as an integer",
-                ),
-            })
-        }
-        _ => Err(Fault::new("int_type", "Input should be a valid integer")),
-    }
-}
-
 fn float(value: &Value) -> Result<f64, Fault> {
     let parsed = match value {
         Value::Bool(flag) => Some(f64::from(u8::from(*flag))),
         Value::Number(number) => number.as_f64(),
-        Value::String(text) => text.trim().parse().ok(),
+        Value::String(text) => scalars::float(text),
         _ => return Err(Fault::new("float_type", "Input should be a valid number")),
     };
     parsed.ok_or_else(|| {
@@ -552,189 +537,6 @@ fn float(value: &Value) -> Result<f64, Fault> {
             "Input should be a valid number, unable to parse string as a number",
         )
     })
-}
-
-fn decimal(value: &Value) -> Result<Decimal, Fault> {
-    let text = match value {
-        Value::Number(number) => number.to_string(),
-        Value::String(text) => text.trim().to_owned(),
-        _ => {
-            return Err(Fault::new(
-                "decimal_type",
-                "Decimal input should be an integer, float, string or Decimal object",
-            ));
-        }
-    };
-    let unsigned = text.trim_start_matches(['+', '-']).to_ascii_lowercase();
-    if ["nan", "snan", "inf", "infinity"].contains(&unsigned.as_str()) {
-        return Err(Fault::new(
-            "finite_number",
-            "Input should be a finite number",
-        ));
-    }
-    // ponytail: rust_decimal keeps 28 digits, Python has no limit. Columns hold at most 18.
-    let parsed = if unsigned.contains('e') {
-        Decimal::from_scientific(&text)
-    } else {
-        Decimal::from_str_exact(&text)
-    };
-    parsed.map_err(|_| Fault::new("decimal_parsing", "Input should be a valid decimal"))
-}
-
-fn uuid(value: &Value) -> Result<Uuid, Fault> {
-    let Some(text) = value.as_str() else {
-        return Err(Fault::new(
-            "uuid_type",
-            "UUID input should be a string, bytes or UUID object",
-        ));
-    };
-    Uuid::parse_str(text).map_err(|cause| {
-        // The library Pydantic uses, but this version counts characters from zero.
-        let text = cause.to_string();
-        let reason = match text.rsplit_once(" at ") {
-            Some((what, index)) => match index.parse::<usize>() {
-                Ok(index) => format!("{what} at {}", index + 1),
-                Err(_) => text,
-            },
-            None => text,
-        };
-        Fault::new(
-            "uuid_parsing",
-            format!("Input should be a valid UUID, {reason}"),
-        )
-        .with(json!({"error": reason}))
-    })
-}
-
-fn part(text: &str, range: std::ops::Range<usize>, name: &str) -> Result<u32, String> {
-    let digits = text.get(range).ok_or("input is too short")?;
-    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(format!("invalid character in {name}"));
-    }
-    digits
-        .parse()
-        .map_err(|_| format!("invalid character in {name}"))
-}
-
-/// `YYYY-MM-DD`, with the reason in Pydantic's words.
-fn parse_date(text: &str) -> Result<NaiveDate, String> {
-    if text.len() < 10 {
-        return Err("input is too short".into());
-    }
-    let year = part(text, 0..4, "year")?;
-    let separator = |index: usize| text.as_bytes().get(index) == Some(&b'-');
-    if !separator(4) || !separator(7) {
-        return Err("invalid date separator, expected `-`".into());
-    }
-    let (month, day) = (part(text, 5..7, "month")?, part(text, 8..10, "day")?);
-    if !(1..=12).contains(&month) {
-        return Err("month value is outside expected range of 1-12".into());
-    }
-    i32::try_from(year)
-        .ok()
-        .and_then(|year| NaiveDate::from_ymd_opt(year, month, day))
-        .ok_or_else(|| "day value is outside expected range".into())
-}
-
-fn parse_date_time(text: &str) -> Result<DateInput, String> {
-    let day = parse_date(text)?;
-    let Some(rest) = text.get(10..).filter(|rest| !rest.is_empty()) else {
-        return Ok(DateInput::Naive(day.and_time(NaiveTime::MIN)));
-    };
-    let Some(clock) = rest.strip_prefix(['T', 't', ' ', '_']) else {
-        return Err("invalid datetime separator, expected `T`, `t`, `_` or space".into());
-    };
-    let split = clock.find(['Z', 'z', '+', '-']).unwrap_or(clock.len());
-    let (clock, zone) = clock.split_at(split);
-    let time = ["%H:%M:%S%.f", "%H:%M"]
-        .iter()
-        .find_map(|format| NaiveTime::parse_from_str(clock, format).ok())
-        .ok_or("invalid character in hour")?;
-    let naive = day.and_time(time);
-    let offset = match zone {
-        "" => return Ok(DateInput::Naive(naive)),
-        "Z" | "z" => FixedOffset::east_opt(0),
-        zone => parse_offset(zone),
-    };
-    offset
-        .and_then(|offset| offset.from_local_datetime(&naive).single())
-        .map(DateInput::Aware)
-        .ok_or_else(|| "invalid timezone offset".into())
-}
-
-/// `+02:00`, `+0200` or `+02`.
-fn parse_offset(zone: &str) -> Option<FixedOffset> {
-    let (sign, digits) = zone.split_at_checked(1)?;
-    let digits = digits.replace(':', "");
-    let hours: i32 = digits.get(0..2)?.parse().ok()?;
-    let minutes: i32 = digits.get(2..4).map_or(Some(0), |text| text.parse().ok())?;
-    let seconds = hours * 3600 + minutes * 60;
-    FixedOffset::east_opt(if sign == "-" { -seconds } else { seconds })
-}
-
-/// Unix seconds, or milliseconds when the number is too large for seconds.
-fn from_unix(number: f64) -> Option<DateTime<Utc>> {
-    let seconds = if number.abs() > 2e10 {
-        number / 1000.0
-    } else {
-        number
-    };
-    // A number out of range saturates, and then gives `None`.
-    let micros = (seconds * 1e6).round() as i64;
-    DateTime::from_timestamp_micros(micros)
-}
-
-fn date_time(value: &Value) -> Result<DateInput, Fault> {
-    let fault = |reason: &str| {
-        Fault::new(
-            "datetime_from_date_parsing",
-            format!("Input should be a valid datetime or date, {reason}"),
-        )
-        .with(json!({"error": reason}))
-    };
-    match value {
-        Value::Number(number) => number
-            .as_f64()
-            .and_then(from_unix)
-            .map(|instant| DateInput::Aware(instant.fixed_offset()))
-            .ok_or_else(|| fault("dates after 9999 are not supported as unix timestamps")),
-        Value::String(text) => parse_date_time(text.trim()).map_err(|reason| fault(&reason)),
-        _ => Err(Fault::new(
-            "datetime_type",
-            "Input should be a valid datetime",
-        )),
-    }
-}
-
-fn date(value: &Value) -> Result<NaiveDate, Fault> {
-    let fault = |reason: &str| {
-        Fault::new(
-            "date_from_datetime_parsing",
-            format!("Input should be a valid date or datetime, {reason}"),
-        )
-        .with(json!({"error": reason}))
-    };
-    let instant = match value {
-        Value::Number(number) => number
-            .as_f64()
-            .and_then(from_unix)
-            .map(|instant| instant.naive_utc())
-            .ok_or_else(|| fault("dates after 9999 are not supported as unix timestamps"))?,
-        Value::String(text) => {
-            match parse_date_time(text.trim()).map_err(|reason| fault(&reason))? {
-                DateInput::Naive(value) => value,
-                DateInput::Aware(value) => value.naive_local(),
-            }
-        }
-        _ => return Err(Fault::new("date_type", "Input should be a valid date")),
-    };
-    if instant.time() != NaiveTime::MIN {
-        return Err(Fault::new(
-            "date_from_datetime_inexact",
-            "Datetimes provided to dates should have zero time - e.g. be exact dates",
-        ));
-    }
-    Ok(instant.date())
 }
 
 // Field rules, named after Pydantic's `Field` arguments. Each returns a function that
@@ -1187,6 +989,7 @@ macro_rules! input {
                 rule: &dyn Fn(Self) -> Result<Self, $crate::api::input::Fault>,
             ) -> Option<Self> {
                 let _fields = reader.object(value)?;
+                let before = reader.count();
                 $(
                     let default: Option<$type> = None;
                     $(let default = default.or_else(|| Some($default));)?
@@ -1195,6 +998,10 @@ macro_rules! input {
                     });
                 )*
                 $crate::input!(@options reader, _fields, [$(stringify!($field)),*], $($options)*);
+                // Pydantic runs a model's own check only when every field was accepted.
+                if reader.count() > before {
+                    return None;
+                }
                 let model = Self { $($field: $field?),* };
                 $crate::input!(@check reader, value, model, $($options)*);
                 match rule(model) {
@@ -1346,11 +1153,16 @@ mod tests {
             i: i64 = 5, [ge(1), le(9)];
             i2: i64 = 5, [gt(1), lt(9)];
             si: StrictInt = StrictInt(5);
+            n: i64 = 5;
+            w: i32 = 5, [ge(-3), le(999)];
+            sw: StrictInt = StrictInt(5), [ge(-3), le(999)];
             b: bool = true;
             f: f64 = 1.0;
             d: Decimal = Decimal::ONE, [digits(5, 2), le(999), gt(0)];
             d1: Decimal = Decimal::ONE, [digits(5, 1)];
             d0: Decimal = Decimal::ONE;
+            dg: Decimal = Decimal::ONE, [gt(0)];
+            q: Quantity = Quantity(Decimal::ONE);
             u: Option<Uuid> = None;
             dt: Option<DateInput> = None;
             da: Option<NaiveDate> = None;
@@ -1382,6 +1194,44 @@ mod tests {
         }
     }
 
+    /// Whether the field holds what Pydantic made of the same value. `None`: not a scalar.
+    fn holds(model: &Model, field: &str, expected: &Value) -> Option<bool> {
+        let text = expected.as_str().unwrap_or_default();
+        let decimal = |got: Decimal| {
+            // Python keeps the exponent of "1E+2" and any number of places.
+            let want = Decimal::from_scientific(text)
+                .or_else(|_| text.parse())
+                .unwrap_or_default();
+            got.normalize() == want.normalize()
+                && (want.is_zero() || got.is_sign_negative() == want.is_sign_negative())
+                && (text.contains('E') || got.scale() == want.scale())
+        };
+        Some(match field {
+            "i" => json!(model.i) == *expected,
+            "n" => json!(model.n) == *expected,
+            "w" => json!(model.w) == *expected,
+            "si" => json!(model.si.0) == *expected,
+            "sw" => json!(model.sw.0) == *expected,
+            "b" => json!(model.b) == *expected,
+            "f" => Some(model.f) == expected.as_f64(),
+            "d" => decimal(model.d),
+            "d0" => decimal(model.d0),
+            "dg" => decimal(model.dg),
+            "q" => decimal(model.q.0),
+            "u" => model.u == text.parse().ok(),
+            "da" => model.da == text.parse().ok(),
+            "dt" => match model.dt {
+                Some(DateInput::Naive(got)) => Ok(got) == text.parse(),
+                Some(DateInput::Aware(got)) => {
+                    let want = DateTime::parse_from_rfc3339(text).unwrap();
+                    got == want && got.offset() == want.offset()
+                }
+                None => expected.is_null(),
+            },
+            _ => return None,
+        })
+    }
+
     /// Every case was recorded from Pydantic 2.13 and FastAPI (the Python lock file's versions).
     #[test]
     fn refuses_what_pydantic_refuses_in_the_same_words() {
@@ -1392,7 +1242,15 @@ mod tests {
         for case in &golden {
             let body = json!({case["field"].as_str().unwrap(): case["value"]});
             let got = match read::<Model>(&body) {
-                Ok(_) => Value::Null,
+                Ok(model) => {
+                    let field = case["field"].as_str().unwrap();
+                    if let Some(expected) = case.get("ok")
+                        && holds(&model, field, expected) == Some(false)
+                    {
+                        wrong.push(format!("{body}\n  got  {model:?}\n  want {expected}"));
+                    }
+                    Value::Null
+                }
                 Err(Error::Invalid(issues)) => serde_json::to_value(issues).unwrap(),
                 Err(other) => panic!("{other}"),
             };
@@ -1459,6 +1317,53 @@ mod tests {
         assert_eq!(
             issues::<Change>(&json!({"name": ""}))[0]["type"],
             "string_too_short"
+        );
+    }
+
+    /// Recorded from Pydantic: the check runs only when every field was accepted.
+    #[test]
+    fn an_undeclared_field_is_reported_without_the_model_check() {
+        fn never(_: &Inner) -> Result<(), Fault> {
+            Err(Fault::value_error("inner bad"))
+        }
+        fn nothing(_: &Outer) -> Result<(), Fault> {
+            Err(Fault::value_error("outer bad"))
+        }
+        input! {
+            #[derive(Debug)]
+            #[allow(dead_code)]
+            struct Inner {
+                a: i64 = 1;
+            }
+            strict check never
+        }
+        input! {
+            #[derive(Debug)]
+            #[allow(dead_code)]
+            struct Outer {
+                inner: Vec<Inner> = vec![];
+            }
+            strict check nothing
+        }
+        let faults = |body: Value| -> Vec<Value> {
+            let found = issues::<Outer>(&body);
+            let found = found.as_array().unwrap().iter();
+            found
+                .map(|issue| json!([issue["type"], issue["loc"]]))
+                .collect()
+        };
+        assert_eq!(faults(json!({})), [json!(["value_error", ["body"]])]);
+        assert_eq!(
+            faults(json!({"x": 1})),
+            [json!(["extra_forbidden", ["body", "x"]])]
+        );
+        assert_eq!(
+            faults(json!({"inner": [{"x": 1}, {}], "y": 2})),
+            [
+                json!(["extra_forbidden", ["body", "inner", 0, "x"]]),
+                json!(["value_error", ["body", "inner", 1]]),
+                json!(["extra_forbidden", ["body", "y"]]),
+            ]
         );
     }
 

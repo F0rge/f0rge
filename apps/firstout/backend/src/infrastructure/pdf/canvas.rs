@@ -9,6 +9,8 @@ use printpdf::{
     WindingOrder, XObjectTransform,
 };
 
+use crate::domain::text::words;
+
 /// One millimetre in points.
 pub const MM: f32 = 72.0 / 25.4;
 /// Width and height in points.
@@ -274,7 +276,7 @@ pub fn split_lines(text: &str, font: Font, size: f32, width: f32) -> Vec<String>
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
         let mut line = String::new();
-        for word in paragraph.split_whitespace() {
+        for word in words(paragraph) {
             let longer = if line.is_empty() {
                 word.to_owned()
             } else {

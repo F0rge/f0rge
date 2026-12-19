@@ -29,9 +29,10 @@ pub fn quantity_rule_message(
     name: &str,
     sell_multiple: i32,
     min_sell_qty: i32,
-    quantity: i32,
+    quantity: impl Into<i64>,
 ) -> Option<String> {
-    let (multiple, minimum) = (sell_multiple.max(1), min_sell_qty.max(1));
+    let (multiple, minimum) = (sell_multiple.max(1).into(), min_sell_qty.max(1).into());
+    let quantity: i64 = quantity.into();
     if quantity % multiple == 0 && quantity >= minimum {
         return None;
     }
@@ -56,10 +57,11 @@ pub struct LineAmounts {
 /// No discount given is a line from before discounts were kept: its unit is already net.
 pub fn line_amounts(
     unit_ex_vat: Decimal,
-    quantity: i32,
+    quantity: impl Into<i64>,
     discount_percent: Option<Decimal>,
     vat_rate: Decimal,
 ) -> LineAmounts {
+    let quantity: i64 = quantity.into();
     let share = Decimal::ONE_HUNDRED - discount_percent.unwrap_or_default();
     let ex_vat = cents(unit_ex_vat * Decimal::from(quantity) * share / Decimal::ONE_HUNDRED);
     let inc_vat = ex_to_inc(ex_vat, vat_rate);
@@ -126,7 +128,8 @@ pub struct SavedLine {
 pub struct SaleLineRequest<'a> {
     /// `None`: a free-text books line, charged at `unit_ex_vat`.
     pub sku: Option<&'a Sku>,
-    pub quantity: i32,
+    /// As asked for: more than a document's integer column holds can still be priced.
+    pub quantity: i64,
     pub discount_percent: Decimal,
     /// A price override for a SKU; the unit of a free-text line.
     pub unit_ex_vat: Option<Decimal>,
@@ -139,10 +142,10 @@ pub struct SaleLineRequest<'a> {
 }
 
 impl<'a> SaleLineRequest<'a> {
-    pub fn of(sku: &'a Sku, quantity: i32) -> Self {
+    pub fn of(sku: &'a Sku, quantity: impl Into<i64>) -> Self {
         Self {
             sku: Some(sku),
-            quantity,
+            quantity: quantity.into(),
             discount_percent: Decimal::ZERO,
             unit_ex_vat: None,
             saved: None,
@@ -150,10 +153,10 @@ impl<'a> SaleLineRequest<'a> {
         }
     }
 
-    pub fn free_text(quantity: i32, unit_ex_vat: Decimal) -> Self {
+    pub fn free_text(quantity: impl Into<i64>, unit_ex_vat: Decimal) -> Self {
         Self {
             sku: None,
-            quantity,
+            quantity: quantity.into(),
             discount_percent: Decimal::ZERO,
             unit_ex_vat: Some(unit_ex_vat),
             saved: None,
@@ -167,7 +170,7 @@ impl<'a> SaleLineRequest<'a> {
 pub struct SaleLinePrice {
     /// `None` for a free-text line.
     pub sku_id: Option<Uuid>,
-    pub qty: i32,
+    pub qty: i64,
     pub discount_percent: Decimal,
     /// What the line charges before its discount: the resolved price, a kept saved price or
     /// an override.
@@ -231,7 +234,7 @@ pub fn price_line(
 ) -> SaleLinePrice {
     // Saved values stay authorised only while the quantity does not grow.
     let saved = request.saved.as_ref();
-    let keep = saved.filter(|saved| request.quantity <= saved.quantity);
+    let keep = saved.filter(|saved| request.quantity <= i64::from(saved.quantity));
     let mut blocked_by = None;
     let resolved_unit_ex_vat = catalogue.as_ref().map(|price| price.unit_ex_vat);
     let mut charged = catalogue.unwrap_or_else(|| CataloguePrice {
@@ -288,7 +291,7 @@ pub fn price_line(
     let kept_quantity = request.saved_quantity.or(saved.map(|saved| saved.quantity));
     let quantity_rule = request
         .sku
-        .filter(|_| kept_quantity != Some(request.quantity))
+        .filter(|_| kept_quantity.map(i64::from) != Some(request.quantity))
         .and_then(|sku| {
             quantity_rule_message(
                 &sku.name,
@@ -354,7 +357,7 @@ pub fn require_authorised(
             _ => {}
         }
     }
-    let broken: Vec<(&Sku, i32, &String)> = pairs()
+    let broken: Vec<(&Sku, i64, &String)> = pairs()
         .filter(|(_, line)| line.blocked_by == Some(QUANTITY_RULE))
         .filter_map(|(request, line)| Some((request.sku?, line.qty, line.quantity_rule.as_ref()?)))
         .collect();

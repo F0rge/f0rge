@@ -45,7 +45,7 @@ input! {
     #[derive(Debug)]
     pub struct InvoiceLineCreate {
         pub description: String, [min_length(1)];
-        pub qty: i32, [gt(0)];
+        pub qty: i64, [gt(0)];
         pub unit_ex_vat: Option<Decimal> = None, [gt(0)];
         pub sku_id: Option<Uuid> = None;
         /// Percent off the line, priced like the till; needs till.discount.

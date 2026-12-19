@@ -16,6 +16,7 @@ use super::{
     quantity::Quantity,
     settlement::{BookedBill, SettlementStatus, bill_settlement_status},
     stored_files::media_type_for_storage_key,
+    text::strip,
     time::{Timestamp, UtcTimestamp},
 };
 use crate::text_enum;
@@ -198,7 +199,7 @@ impl Bill {
         &self,
         attachments: &[BillAttachment],
     ) -> Option<BillAttachmentResponse> {
-        let key = self.pdf_storage_key.as_deref()?.trim();
+        let key = strip(self.pdf_storage_key.as_deref()?);
         if key.is_empty() || attachments.iter().any(|item| item.storage_key == key) {
             return None;
         }
@@ -234,7 +235,7 @@ pub struct BillLine {
 #[derive(Debug, Clone)]
 pub struct NewBillLine {
     pub description: String,
-    pub qty: i32,
+    pub qty: i64,
     pub unit_amount: Decimal,
     pub account_code: String,
     pub vat: BillLineVat,
@@ -446,7 +447,7 @@ pub fn attachment_name(filename: &str) -> String {
     let name = if filename.is_empty() {
         "attachment"
     } else {
-        filename.trim()
+        strip(filename)
     };
     let extra = name.chars().count().saturating_sub(255);
     let kept: String = name.chars().skip(extra).collect();
@@ -737,7 +738,7 @@ impl LinkedOrder {
     /// The order's own supplier may bill it, and whoever sent one of its landing invoices:
     /// the shipping line or the clearing agent.
     pub fn require_bill(&self, supplier_id: Uuid, supplier_ref: &str) -> Result<()> {
-        let plain = |text: &str| text.trim().to_lowercase();
+        let plain = |text: &str| strip(text).to_lowercase();
         let is_landing = || {
             let wanted = plain(supplier_ref);
             self.landing_references

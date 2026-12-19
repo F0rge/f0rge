@@ -1,0 +1,273 @@
+//! Requests as Pydantic reads them, over HTTP. No Python test covers these; every answer here
+//! was also asked of the Python app through the bridge. The long list of single values is
+//! `fixtures/pydantic_golden.json`.
+
+use actix_web::http::Method;
+use serde_json::{Value, json};
+
+use crate::support::{
+    Client, Response, TestApp,
+    factories::{
+        customers::create_customer,
+        invoices::create_invoice,
+        ledger::{id_of, list},
+        purchasing::create_supplier,
+        skus::{sku, sku_path},
+    },
+};
+
+const INVOICES: &str = "/api/v1/invoices";
+const NOBODY: &str = "00000000-0000-4000-8000-000000000001";
+
+/// The type, place and text of the only fault.
+fn only_fault(response: &Response, told: &str) -> (Value, Value, String) {
+    let body = response.expect(422);
+    let faults = list(&body["detail"]);
+    assert_eq!(faults.len(), 1, "{told}: {body}");
+    let message = faults[0]["msg"].as_str().unwrap().to_owned();
+    (faults[0]["type"].clone(), faults[0]["loc"].clone(), message)
+}
+
+#[actix_web::test]
+async fn a_malformed_time_is_refused_and_every_accepted_form_is_read() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = sku_path(&sku("TIMES").create(&owner).await);
+    let ask = async |at: &str| {
+        let body = json!({"made_to_order_expires_at": at});
+        owner.patch(&path, body).await
+    };
+    let extra = "unexpected extra characters at the end of the input";
+    for (at, reason) in [
+        ("2026-09-28T18:00:00+02:99", extra),
+        ("2026-09-28T18:00:00+01:60", extra),
+        ("2026-09-28T18:00:00+02", extra),
+        ("2026-09-28T18:00:00+02:00trailing", extra),
+        ("2026-09-28T18:00:00 +02:00", extra),
+        ("2026-09-28T18:00:60Z", extra),
+        ("2026-09-28T8:00:00Z", extra),
+        ("2026-09-28T24:00:00Z", extra),
+        (" 2026-09-28T18:00:00Z", "invalid character in year"),
+        (
+            "2026-02-30T18:00:00Z",
+            "day value is outside expected range",
+        ),
+        ("tomorrow", "input is too short"),
+    ] {
+        let (kind, place, message) = only_fault(&ask(at).await, at);
+        assert_eq!(kind, "datetime_from_date_parsing", "{at}");
+        assert_eq!(place, json!(["body", "made_to_order_expires_at"]));
+        let told = format!("Input should be a valid datetime or date, {reason}");
+        assert_eq!(message, told, "{at}");
+    }
+    // Read, and refused only because an offer needs its other fields too.
+    for at in [
+        "2026-09-28T18:00:00+02:00",
+        "2026-09-28T18:00:00-0230",
+        "2026-09-28T18:00:00\u{2212}02:00",
+        "2026-09-28T18:00:00,5Z",
+        "2026-09-28 18:00",
+        "2026-09-28",
+        "1790000000",
+        "1790000000.5",
+    ] {
+        let answer = ask(at).await.expect(400);
+        let told = answer["detail"].as_str().unwrap();
+        assert!(told.contains("must be set together"), "{at}: {answer}");
+    }
+}
+
+#[actix_web::test]
+async fn a_malformed_id_is_told_in_pydantics_words() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    for (id, reason) in [
+        ("x", "invalid character: found `x` at 1"),
+        (
+            "12",
+            "invalid length: expected length 32 for simple format, found 2",
+        ),
+        (
+            "123456781234123412341234567890123",
+            "invalid length: expected length 32 for simple format, found 33",
+        ),
+        (
+            "12345678-1234-1234-1234-12345678901",
+            "invalid group length in group 4: expected 12, found 11",
+        ),
+        (
+            "1234567-1234-1234-1234-123456789012",
+            "invalid group length in group 0: expected 8, found 7",
+        ),
+        (
+            "12345678-1234-1234-123456789012",
+            "invalid group count: expected 5, found 4",
+        ),
+        (
+            "12345678-1234-1234-1234-12345678901g",
+            "invalid character: found `g` at 36",
+        ),
+        (
+            "{12345678123412341234123456789012}",
+            "invalid group count: expected 5, found 1",
+        ),
+        (
+            "URN:UUID:12345678-1234-1234-1234-123456789012",
+            "invalid character: found `U` at 1",
+        ),
+    ] {
+        let in_path = format!("/api/v1/skus/{}", id.replace(['{', '}'], ""));
+        let in_query = owner.request(Method::GET, "/api/v1/skus");
+        let in_query = in_query.query(&[("preferred_supplier_id", id)]).send();
+        let body = json!({"customer_id": id, "issue_date": "2026-07-01", "lines": [line(1)]});
+        let mut answers = vec![
+            (in_query.await, json!(["query", "preferred_supplier_id"])),
+            (
+                owner.post(INVOICES, body).await,
+                json!(["body", "customer_id"]),
+            ),
+        ];
+        if !id.starts_with('{') {
+            answers.push((owner.get(&in_path).await, json!(["path", "sku_id"])));
+        }
+        for (answer, expected_place) in answers {
+            let (kind, place, message) = only_fault(&answer, id);
+            assert_eq!((kind, place), (json!("uuid_parsing"), expected_place));
+            let told = format!("Input should be a valid UUID, {reason}");
+            assert_eq!(message, told, "{id}");
+        }
+    }
+    for id in [
+        NOBODY.to_owned(),
+        NOBODY.replace('-', ""),
+        format!("{{{NOBODY}}}"),
+        format!("urn:uuid:{NOBODY}"),
+    ] {
+        let found = owner.request(Method::GET, "/api/v1/skus");
+        let found = found.query(&[("preferred_supplier_id", &id)]).send().await;
+        assert_eq!(list(&found.expect(200)).len(), 0, "{id}");
+    }
+}
+
+fn line(qty: impl Into<Value>) -> Value {
+    json!({"description": "Delivery", "qty": qty.into(), "unit_ex_vat": "10.00"})
+}
+
+async fn preview(client: &Client, customer_id: &str, qty: impl Into<Value>) -> Response {
+    let body = json!({"customer_id": customer_id, "lines": [line(qty)]});
+    client.post(&format!("{INVOICES}/preview"), body).await
+}
+
+#[actix_web::test]
+async fn whole_numbers_are_read_as_pydantic_reads_them() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let customer = create_customer(&owner, "Numbers").await;
+    for refused in ["_1", "1_", "1__0", "1e1", "1.5", "+-1", "0x1", ""] {
+        let asked = owner.request(Method::GET, "/api/v1/skus");
+        let in_query = asked.query(&[("limit", refused)]).send().await;
+        for (answer, expected_place) in [
+            (in_query, json!(["query", "limit"])),
+            (
+                preview(&owner, &customer, refused).await,
+                json!(["body", "lines", 0, "qty"]),
+            ),
+        ] {
+            let (kind, place, _) = only_fault(&answer, refused);
+            assert_eq!((kind, place), (json!("int_parsing"), expected_place));
+        }
+    }
+    for (qty, read) in [
+        (json!("1_0"), 10),
+        (json!(" +07 "), 7),
+        (json!("2.0"), 2),
+        (json!(3.0), 3),
+        (json!(true), 1),
+    ] {
+        let priced = preview(&owner, &customer, qty.clone()).await.expect(200);
+        assert_eq!(priced["lines"][0]["qty"], read, "{qty}");
+    }
+    // Past the Rust type, the field's own bound still answers.
+    for limit in ["5000000000", "99999999999999999999"] {
+        let asked = owner.request(Method::GET, "/api/v1/skus");
+        let (kind, _, message) = only_fault(&asked.query(&[("limit", limit)]).send().await, limit);
+        assert_eq!(kind, "less_than_equal");
+        assert_eq!(message, "Input should be less than or equal to 100");
+    }
+    let terms = json!({"payment_terms_days": 5_000_000_000_i64});
+    let (kind, _, message) = only_fault(&owner.patch("/api/v1/settings", terms).await, "terms");
+    assert_eq!(kind, "less_than_equal");
+    assert_eq!(message, "Input should be less than or equal to 365");
+}
+
+#[actix_web::test]
+async fn a_quantity_above_32_bits_goes_as_far_as_in_python() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let customer = create_customer(&owner, "Wholesaler").await;
+    let supplier = create_supplier(&owner, "Screws").await;
+    let many = 3_000_000_000_i64;
+
+    let priced = preview(&owner, &customer, many).await.expect(200);
+    assert_eq!(priced["lines"][0]["qty"], many);
+    assert_eq!(priced["subtotal_ex_vat"], "30000000000.00");
+    let unknown = preview(&owner, NOBODY, many).await;
+    assert_eq!(unknown.expect(404)["detail"], "Customer not found");
+
+    let bill = json!({
+        "supplier_id": supplier, "supplier_ref": "SCREWS-1", "issue_date": "2026-07-01", "currency": "ZAR",
+        "lines": [{"description": "Screws", "qty": many, "unit_amount": "0.10"}],
+    });
+    let bill = owner.post("/api/v1/bills", bill).await.expect(201);
+    assert_eq!(bill["lines"][0]["qty"].as_f64(), Some(3e9));
+
+    // An invoice line keeps its quantity in a 32-bit column: both apps fail when they write it.
+    let body = json!({"customer_id": customer, "issue_date": "2026-07-01", "lines": [line(many)]});
+    assert_eq!(owner.post(INVOICES, body).await.status(), 500);
+    assert_eq!(owner.get(INVOICES).await.expect(200)["total"], 0);
+}
+
+/// `str.strip()` also takes the four separators U+001C to U+001F; `StringConstraints` does not.
+#[actix_web::test]
+async fn typed_text_loses_every_blank_that_python_strips() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let customer = create_customer(&owner, "Blanks").await;
+    let supplier = create_supplier(&owner, "Blank supplies").await;
+
+    let invoice = create_invoice(&owner, &customer, "2026-07-01", "100.00", "Chair").await;
+    let path = format!("{INVOICES}/{}", id_of(&invoice));
+    for (note, kept) in [
+        ("\u{1f}", Value::Null),
+        ("\u{1c} Call first\u{1f}\n", json!("Call first")),
+    ] {
+        let body = json!({"note_internal": note});
+        let saved = owner.patch(&path, body).await.expect(200);
+        assert_eq!(saved["note_internal"], kept);
+    }
+
+    let chair = sku("\u{1e}BLANKS");
+    let chair = chair
+        .with("our_barcode", "\u{1d}")
+        .with("colour_name", "\u{1f}Plain\u{1c}");
+    let chair = chair.create(&owner).await;
+    assert_eq!(chair["our_barcode"], "csv:BLANKS");
+    assert_eq!(chair["colour_name"], "Plain");
+    let asked = owner.request(Method::GET, "/api/v1/skus");
+    let found = asked.query(&[("q", "\u{1f}blanks\u{1c}")]).send().await;
+    assert_eq!(list(&found.expect(200)).len(), 1);
+
+    let bill = |reference: &str| {
+        json!({
+            "supplier_id": supplier, "supplier_ref": reference, "issue_date": "2026-07-01", "currency": "ZAR",
+            "notes": "\u{1f}", "lines": [{"description": "Cloth", "qty": 1, "unit_amount": "10.00"}],
+        })
+    };
+    let first = owner.post("/api/v1/bills", bill("REF-1")).await.expect(201);
+    assert_eq!(first["notes"], Value::Null);
+    let again = owner.post("/api/v1/bills", bill("\u{1f}REF-1\u{1c}")).await;
+    assert_eq!(
+        again.expect(409)["detail"],
+        "This supplier invoice number is already on a bill."
+    );
+}

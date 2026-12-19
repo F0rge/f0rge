@@ -40,6 +40,7 @@ use crate::{
             SkuUnitCostPage,
         },
         stored_files::ImageSize,
+        text::strip,
         time::UtcTimestamp,
     },
     input, text_enum,
@@ -86,7 +87,7 @@ impl<const LOWER: bool> FromInput for Cleaned<LOWER> {
         reader: &mut Reader,
         rule: &dyn Fn(String) -> Result<String, Fault>,
     ) -> Option<Self> {
-        let Some(text) = value.as_str().map(str::trim) else {
+        let Some(text) = value.as_str().map(strip) else {
             return Option::<String>::read(value, reader, rule).map(Self);
         };
         let text = if LOWER {
@@ -136,8 +137,8 @@ input! {
 }
 
 fn not_blank(text: Option<String>) -> Option<String> {
-    let text = text?.trim().to_owned();
-    (!text.is_empty()).then_some(text)
+    let text = strip(text.as_deref()?);
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 impl SkuListQuery {
