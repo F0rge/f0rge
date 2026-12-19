@@ -3,7 +3,7 @@ import { ApiError } from "./api";
 import { setStaffTokenGetter } from "./staff-fetch";
 import {
   createOrganisation, getSignupIdentity, inviteOrganisationMember,
-  organisationDestination, organisationInvitesFull, revokeOrganisationInvitation,
+  organisationDestination, revokeOrganisationInvitation,
   suggestedOrganisationSlug, validOrganisationSlug,
 } from "./organisations";
 
@@ -29,15 +29,6 @@ describe("organisation addresses", () => {
   it("suggests a portable short name without altering an explicit choice", () => {
     expect(suggestedOrganisationSlug("  São Paulo Furniture & Co. ")).toBe("sao-paulo-furniture-co");
     expect(suggestedOrganisationSlug("x".repeat(100))).toHaveLength(63);
-  });
-});
-
-describe("staff invitations", () => {
-  it("reserves the fifth place for a pending invitation", () => {
-    const pending = { id: "invite_1", email: "staff@example.com", role: "buyer", status: "pending" };
-    expect(organisationInvitesFull({ member_count: 4, max_members: 5 }, [pending])).toBe(true);
-    expect(organisationInvitesFull({ member_count: 4, max_members: 5 }, [{ ...pending, status: "revoked" }])).toBe(false);
-    expect(organisationInvitesFull({ member_count: 5, max_members: 5 }, [])).toBe(true);
   });
 });
 

@@ -9,7 +9,7 @@ export function skuCartonCount(sku: Sku | undefined): number {
   return typeof count === "number" && count >= 1 ? count : 1;
 }
 
-export function expectedCartonsForPo(
+function expectedCartonsForPo(
   po: PurchaseOrder,
 ): { cartons: number; sellableQty: number } {
   let cartons = 0;

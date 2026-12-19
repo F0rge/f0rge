@@ -53,7 +53,7 @@ import { commissionBase, rememberColleague, zar } from "@/lib/sales-staff";
 import styles from "./cart-editor.module.css";
 
 /** The till's sale builder. Quotes and invoices reuse it; the till adds stock, scanning and payment. */
-export type CartMode = "till" | "quote" | "invoice";
+type CartMode = "till" | "quote" | "invoice";
 
 export type CartLine = {
   key: string;

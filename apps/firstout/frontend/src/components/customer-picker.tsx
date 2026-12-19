@@ -5,7 +5,7 @@ import { ComboBox } from "@carbon/react";
 import type { SaleCustomer } from "@/lib/api";
 import { CUSTOMER_SEARCH_PLACEHOLDER, customerMatchesQuery } from "@/lib/customer-search";
 
-export function customerItemLabel(item: SaleCustomer | null): string {
+function customerItemLabel(item: SaleCustomer | null): string {
   return item ? item.name : "";
 }
 

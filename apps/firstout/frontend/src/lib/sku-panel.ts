@@ -18,8 +18,8 @@ export interface SkuPanelContext {
   key?: string;
 }
 
-export const SKU_PARAM = "sku";
-export const SKU_VIEW_PARAM = "skuView";
+const SKU_PARAM = "sku";
+const SKU_VIEW_PARAM = "skuView";
 const ID_PATTERN = /^[0-9a-fA-F-]{32,36}$/;
 
 interface SearchValues {

@@ -29,7 +29,7 @@ export function navAccess(rule: NavRule, user: PermissionHolder): NavAccess | nu
   return null;
 }
 
-export interface NavPage extends NavRule {
+interface NavPage extends NavRule {
   href: string;
   label: string;
   /** The phone-only Warehouse console: hidden by CSS on wide screens. */
@@ -142,7 +142,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   },
 ];
 
-export interface VisibleNavPage extends NavPage {
+interface VisibleNavPage extends NavPage {
   access: NavAccess;
 }
 export interface VisibleNavGroup extends Omit<NavGroup, "pages"> {

@@ -8,8 +8,7 @@ type Schema = components["schemas"];
 type Sku = Schema["SkuResponse"];
 type Overview = Schema["SkuOverviewResponse"];
 
-export const SKU_SECTION_IDS = ["overview", "stock", "pricing", "supply", "shop", "kit", "activity"] as const;
-export type SkuSectionId = (typeof SKU_SECTION_IDS)[number];
+export type SkuSectionId = "overview" | "stock" | "pricing" | "supply" | "shop" | "kit" | "activity";
 export const SKU_SECTION_NAMES: Record<SkuSectionId, string> = {
   overview: "Overview",
   stock: "Stock",

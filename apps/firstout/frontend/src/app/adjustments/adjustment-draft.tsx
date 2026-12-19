@@ -43,7 +43,7 @@ type AdjustmentDraftProps = {
   initialSkuId?: string | null;
 };
 
-export function skuItemToString(item: SkuOption | null): string {
+function skuItemToString(item: SkuOption | null): string {
   if (!item) {
     return "";
   }

@@ -1,4 +1,4 @@
-import type { components } from "./generated/api-schema";
+import type { components, paths } from "./generated/api-schema";
 import { localIsoDate } from "./dates";
 import { staffFetch } from "./staff-fetch";
 import { downloadApiFile } from "./download";
@@ -8,9 +8,6 @@ import {
   normalizePickSettings,
   normalizePreview,
   type CreatePickPayload,
-  type PickDefaultAllocations,
-  type PickDocument,
-  type PickPreview,
   type UpdatePickPayload,
 } from "./picks";
 
@@ -19,21 +16,11 @@ type Schema = components["schemas"];
 /** A server `str` field whose values the UI relies on; the backend types it as plain str. */
 type WithLiteral<T, K extends keyof T, V extends T[K]> = Omit<T, K> & { [P in K]: V };
 
-export type PresetRole = "owner" | "buyer" | "warehouse" | "till" | "books";
-/** Role slug — five presets plus custom slugs from GET /roles. */
-export type UserRole = string;
-
-export type Team = Schema["TeamBrief"];
-
 export type AuthUser = Schema["MeResponse"];
 
 export type User = Schema["UserResponse"];
 
 export type Role = Schema["RoleResponse"];
-
-export type RoleCreatePayload = Schema["RoleCreate"];
-
-export type RoleUpdatePayload = Schema["RoleUpdate"];
 
 export type UpdateUserPayload = Schema["UserUpdate"];
 
@@ -72,28 +59,16 @@ export type ListParams = {
   needs_skus?: boolean;
 };
 
-function buildListQuery(params?: ListParams): string {
-  const search = new URLSearchParams();
-  search.set("limit", String(params?.limit ?? 50));
-  search.set("offset", String(params?.offset ?? 0));
-  const q = params?.q?.trim();
-  if (q) {
-    search.set("q", q);
-  }
-  const status = params?.status?.trim();
-  if (status) {
-    search.set("status", status);
-  }
-  if (params?.invoice_id) {
-    search.set("invoice_id", params.invoice_id);
-  }
-  if (params?.bill_id) {
-    search.set("bill_id", params.bill_id);
-  }
-  if (params?.needs_skus) {
-    search.set("needs_skus", "true");
-  }
-  return search.toString();
+function listQuery({ limit, offset, q, status, invoice_id, bill_id, needs_skus }: ListParams = {}) {
+  return {
+    limit: limit ?? 50,
+    offset: offset ?? 0,
+    q: q?.trim(),
+    status: status?.trim(),
+    invoice_id,
+    bill_id,
+    needs_skus: needs_skus || undefined,
+  };
 }
 
 const TIMEOUT_STATUSES = new Set([408, 499, 504]);
@@ -103,11 +78,11 @@ export function callName(method: string, path: string): string {
   return `${method.toUpperCase()} ${route}`;
 }
 
-export function isTimeoutStatus(status: number): boolean {
+function isTimeoutStatus(status: number): boolean {
   return TIMEOUT_STATUSES.has(status);
 }
 
-export function isTimeoutError(error: unknown): boolean {
+function isTimeoutError(error: unknown): boolean {
   if (!error || typeof error !== "object") {
     return false;
   }
@@ -201,7 +176,8 @@ export async function parseErrorMessage(response: Response): Promise<string> {
 
 export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
-  if (options.body && !headers.has("Content-Type")) {
+  // The browser sets an upload's own content type, with its boundary.
+  if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   const call = callName(options.method ?? "GET", path);
@@ -233,69 +209,115 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
   return response.json() as Promise<T>;
 }
 
-export function logout(): Promise<void> {
-  return apiFetch<void>("/auth/logout", { method: "POST" });
+type Method = "get" | "post" | "put" | "patch" | "delete";
+/** Every `METHOD /path` in the OpenAPI document, without the `/api/v1` prefix. */
+type Route = {
+  [P in keyof paths]: {
+    [M in Method]: paths[P][M] extends { responses: unknown }
+      ? P extends `/api/v1${infer Path}` ? `${Uppercase<M>} ${Path}` : never
+      : never;
+  }[Method];
+}[keyof paths];
+type Operation<R extends Route> = R extends `${infer M} ${infer Path}`
+  ? paths[`/api/v1${Path}` & keyof paths][Lowercase<M> & Method]
+  : never;
+type JsonType = "application/json";
+type FormType = "multipart/form-data";
+type BodylessRoute = { [R in Route]: Operation<R> extends { requestBody: unknown } ? never : R }[Route];
+type RouteTaking<Media extends string> = {
+  [R in Route]: Operation<R> extends { requestBody?: infer B }
+    ? [NonNullable<B>] extends [never] ? never : NonNullable<B> extends { content: Record<Media, unknown> } ? R : never
+    : never;
+}[Route];
+type Payload<R extends Route> = Operation<R> extends { requestBody?: infer B }
+  ? NonNullable<B> extends { content: { "application/json": infer T } } ? T : never
+  : never;
+/** The backend types a purchase order's status as plain str; the UI relies on the known values. */
+type Narrow<T> = T extends Schema["PurchaseOrderResponse"] ? PurchaseOrder : T;
+type Result<R extends Route> = Operation<R> extends { responses: infer S }
+  ? { [K in keyof S]: K extends 200 | 201
+      ? S[K] extends { content: { "application/json": infer T } } ? Narrow<T> : never
+      : K extends 204 ? void : never }[keyof S]
+  : never;
+type Query<R extends Route> = Operation<R> extends { parameters: { query?: infer Q } } ? Partial<Q> : never;
+/** One string per `{placeholder}` in the path. */
+type Ids<Path extends string> = Path extends `${string}{${string}}${infer Rest}` ? [id: string, ...Ids<Rest>] : [];
+type CallInit<R extends Route> = { query?: Query<R>; signal?: AbortSignal };
+
+/** Undefined, null and blank values are left out; an array repeats its key. */
+function queryString(query: object = {}): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (item !== undefined && item !== null && item !== "") search.append(key, String(item));
+    }
+  }
+  return search.size ? `?${search}` : "";
 }
 
-export function getMe(): Promise<AuthUser> {
-  return apiFetch<AuthUser>("/auth/me");
+function fillRoute(route: string, args: unknown[]): { method: string; path: string; body: unknown } {
+  const [method, template] = route.split(" ");
+  let next = 0;
+  const path = template.replace(/\{\w+\}/g, () => String(args[next++]));
+  return { method, path, body: args[next] };
 }
 
-export function listUsers(): Promise<User[]> {
-  return apiFetch<User[]>("/users");
+/**
+ * A request without a body, as a function of the path's ids. Arguments past the ids are
+ * ignored, because React Query and event handlers pass their own when given the function itself.
+ */
+function call<R extends BodylessRoute>(route: R, { query, signal }: CallInit<R> = {}) {
+  return (...ids: Ids<R>): Promise<Result<R>> => {
+    const { method, path } = fillRoute(route, ids);
+    return apiFetch(path + queryString(query), { method, signal });
+  };
 }
 
-export function updateUser(id: string, payload: UpdateUserPayload): Promise<User> {
-  return apiFetch<User>(`/users/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
+/** A request with a JSON body, as a function of the path's ids and then the payload. */
+function send<R extends RouteTaking<JsonType>>(route: R, { query, signal }: CallInit<R> = {}) {
+  return (...args: [...Ids<R>, payload: Payload<R>]): Promise<Result<R>> => {
+    const { method, path, body } = fillRoute(route, args);
+    return apiFetch(path + queryString(query), { method, body: JSON.stringify(body), signal });
+  };
 }
 
-export function listRoles(): Promise<Role[]> {
-  return apiFetch<Role[]>("/roles");
+/** A multipart upload, as a function of the path's ids and then the form. */
+function upload<R extends RouteTaking<FormType>>(route: R) {
+  return (...args: [...Ids<R>, form: FormData]): Promise<Result<R>> => {
+    const { method, path, body } = fillRoute(route, args);
+    return apiFetch(path, { method, body: body as FormData });
+  };
 }
 
-export function createRole(payload: RoleCreatePayload): Promise<Role> {
-  return apiFetch<Role>("/roles", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+/** Fields left undefined are not sent. */
+function formOf(fields: Record<string, string | Blob | undefined>): FormData {
+  const form = new FormData();
+  for (const [name, value] of Object.entries(fields)) {
+    if (value !== undefined) form.append(name, value);
+  }
+  return form;
 }
 
-export function updateRole(id: string, payload: RoleUpdatePayload): Promise<Role> {
-  return apiFetch<Role>(`/roles/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
+/** Saves a document's PDF under its own number, or opens it in a new tab. */
+function downloadPdf(route: Extract<BodylessRoute, `GET ${string}}/pdf` | `GET ${string}}/file`>, mode?: "open") {
+  return (id: string, documentNumber: string): Promise<void> =>
+    downloadApiFile(`/api/v1${fillRoute(route, [id]).path}`, `${documentNumber}.pdf`, mode);
 }
 
-export function deleteRole(id: string): Promise<void> {
-  return apiFetch<void>(`/roles/${id}`, { method: "DELETE" });
-}
+export const logout = call("POST /auth/logout");
+export const getMe = call("GET /auth/me");
+export const updateUser = send("PATCH /users/{user_id}");
+export const listRoles = call("GET /roles");
+export const createRole = send("POST /roles");
+export const updateRole = send("PATCH /roles/{role_id}");
 
-export function updateProfile(payload: UpdateProfilePayload): Promise<AuthUser> {
-  return apiFetch<AuthUser>("/profile", {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
-}
-
-export const USER_ROLES: { value: PresetRole; label: string }[] = [
-  { value: "owner", label: "Owner" },
-  { value: "buyer", label: "Buyer" },
-  { value: "warehouse", label: "Warehouse" },
-  { value: "till", label: "Till" },
-  { value: "books", label: "Books" },
-];
+export const updateProfile = (payload: UpdateProfilePayload) =>
+  apiFetch<AuthUser>("/profile", { method: "PATCH", body: JSON.stringify(payload) });
 
 export {
-  displayPrice,
-  exVatToIncVat,
   formatFxGainLoss,
   formatPriceAmount,
   formatZarAmount,
-  incVatToExVat,
   parsePriceInput,
   roundHalfUp,
   vatPercentLabel,
@@ -315,25 +337,19 @@ export {
   canMutateQuotes,
   canMutateReturns,
   canMutateSettings,
-  canManageUsers,
   canRaisePo,
   canReceive,
   canReceiveTransfer,
   canTransfer,
   canUseTill,
   canViewCostAudit,
-  hasPermission,
 } from "./permissions";
 
 export type {
   CreatePickPayload,
-  PickAllocation,
   PickDefaultAllocations,
   PickDocument,
-  PickLine,
   PickPreview,
-  PickPreviewLine,
-  PickStatus,
   UpdatePickPayload,
 } from "./picks";
 
@@ -343,25 +359,9 @@ export type Location = Schema["LocationResponse"];
 
 export type CreateLocationPayload = Schema["LocationCreate"];
 
-export type UpdateLocationPayload = Schema["LocationUpdate"];
-
-export function listLocations(): Promise<Location[]> {
-  return apiFetch<Location[]>("/locations");
-}
-
-export function createLocation(payload: CreateLocationPayload): Promise<Location> {
-  return apiFetch<Location>("/locations", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function updateLocation(id: string, payload: UpdateLocationPayload): Promise<Location> {
-  return apiFetch<Location>(`/locations/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
-}
+export const listLocations = call("GET /locations");
+export const createLocation = send("POST /locations");
+export const updateLocation = send("PATCH /locations/{location_id}");
 
 export const LOCATION_TYPES: { value: LocationType; label: string }[] = [
   { value: "warehouse", label: "Warehouse" },
@@ -374,77 +374,10 @@ export function isActiveLocation(loc: Location): boolean {
 
 export type LocationBin = Schema["LocationBinResponse"];
 
-export type CreateLocationBinPayload = Schema["BinCreate"];
-
-export type LocationBinGridPayload = Schema["BinGridCreate"];
-
-export type UpdateLocationBinPayload = Schema["BinUpdate"];
-
-export type InventoryBinOnHand = Schema["BinOnHandResponse"];
-
-export function listLocationBins(locationId: string): Promise<LocationBin[]> {
-  return apiFetch<LocationBin[]>(`/locations/${locationId}/bins`);
-}
-
-export function createLocationBin(
-  locationId: string,
-  payload: CreateLocationBinPayload,
-): Promise<LocationBin> {
-  return apiFetch<LocationBin>(`/locations/${locationId}/bins`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function generateLocationBinGrid(
-  locationId: string,
-  payload: LocationBinGridPayload,
-): Promise<LocationBin[]> {
-  return apiFetch<LocationBin[]>(`/locations/${locationId}/bins/grid`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function updateLocationBin(
-  locationId: string,
-  binId: string,
-  payload: UpdateLocationBinPayload,
-): Promise<LocationBin> {
-  return apiFetch<LocationBin>(`/locations/${locationId}/bins/${binId}`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
-}
-
-async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
-  const call = callName("POST", path);
-  let response: Response;
-  try {
-    response = await staffFetch(`/api/v1${path}`, {
-      method: "POST",
-      credentials: "include",
-      body: formData,
-    });
-  } catch (error) {
-    throw new ApiError(0, formatTransportError(call, error));
-  }
-
-  if (!response.ok) {
-    const payload = await readErrorPayload(response);
-    throw new ApiError(
-      response.status,
-      formatHttpError(call, response.status, response.statusText, payload.message),
-      payload.detail,
-    );
-  }
-
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  return response.json() as Promise<T>;
-}
+export const listLocationBins = call("GET /locations/{location_id}/bins");
+export const createLocationBin = send("POST /locations/{location_id}/bins");
+export const generateLocationBinGrid = send("POST /locations/{location_id}/bins/grid");
+export const updateLocationBin = send("PATCH /locations/{location_id}/bins/{bin_id}");
 
 export type SupplierOption = Schema["SupplierOption"];
 
@@ -452,36 +385,13 @@ export type Supplier = Schema["SupplierResponse"];
 
 export type CreateSupplierPayload = Schema["SupplierCreate"];
 
-export type ArchiveCounts = Schema["PartyArchiveCounts"];
+export const listSupplierOptions = (archived: boolean | "all" = false) =>
+  call("GET /suppliers/options", { query: { archived: `${archived}` } })();
 
-export function listSupplierOptions(archived: boolean | "all" = false): Promise<SupplierOption[]> {
-  return apiFetch<SupplierOption[]>(`/suppliers/options?archived=${archived}`);
-}
+export const setSupplierArchived = (id: string, isArchived: boolean) =>
+  send("PATCH /suppliers/{supplier_id}/archive")(id, { is_archived: isArchived });
 
-export function listSuppliers(filters?: { archived?: boolean }): Promise<Supplier[]> {
-  const query = typeof filters?.archived === "boolean" ? `?archived=${filters.archived}` : "";
-  return apiFetch<Supplier[]>(`/suppliers${query}`);
-}
-
-export function getSupplierArchiveCounts(): Promise<ArchiveCounts> {
-  return apiFetch<ArchiveCounts>("/suppliers/archive-counts");
-}
-
-export function setSupplierArchived(id: string, isArchived: boolean): Promise<Supplier> {
-  return apiFetch<Supplier>(`/suppliers/${id}/archive`, {
-    method: "PATCH",
-    body: JSON.stringify({ is_archived: isArchived }),
-  });
-}
-
-export function createSupplier(payload: CreateSupplierPayload): Promise<Supplier> {
-  return apiFetch<Supplier>("/suppliers", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export type PriceListItem = Schema["PriceListItemResponse"];
+export const createSupplier = send("POST /suppliers");
 
 export type PriceListOption = Schema["PriceListOption"];
 
@@ -493,57 +403,17 @@ export type CreatePriceListPayload = Schema["PriceListCreate"];
 
 export type UpdatePriceListPayload = Schema["PriceListUpdate"];
 
-export type UpsertPriceListItemPayload = Schema["PriceListItemUpsert"];
+export const getPriceList = call("GET /price-lists/{price_list_id}");
+export const listPriceListOptions = call("GET /price-lists/options");
 
-export function getPriceList(id: string): Promise<PriceList> {
-  return apiFetch<PriceList>(`/price-lists/${id}`);
-}
+export const createPriceList = (payload: CreatePriceListPayload) =>
+  send("POST /price-lists")({ ...payload, name: payload.name.trim() });
 
-export function listPriceListOptions(): Promise<PriceListOption[]> {
-  return apiFetch<PriceListOption[]>("/price-lists/options");
-}
+export const updatePriceList = (id: string, payload: UpdatePriceListPayload) =>
+  send("PATCH /price-lists/{price_list_id}")(id, { ...payload, name: payload.name.trim() });
 
-export function listPriceLists(): Promise<PriceList[]> {
-  return apiFetch<PriceList[]>("/price-lists");
-}
-
-export function createPriceList(payload: CreatePriceListPayload): Promise<PriceList> {
-  return apiFetch<PriceList>("/price-lists", {
-    method: "POST",
-    body: JSON.stringify({ ...payload, name: payload.name.trim() }),
-  });
-}
-
-export function updatePriceList(id: string, payload: UpdatePriceListPayload): Promise<PriceList> {
-  return apiFetch<PriceList>(`/price-lists/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify({ ...payload, name: payload.name.trim() }),
-  });
-}
-
-export function deletePriceList(id: string): Promise<void> {
-  return apiFetch<void>(`/price-lists/${id}`, {
-    method: "DELETE",
-  });
-}
-
-export function upsertPriceListItem(
-  priceListId: string,
-  payload: UpsertPriceListItemPayload,
-): Promise<PriceList> {
-  return apiFetch<PriceList>(`/price-lists/${priceListId}/items`, {
-    method: "PUT",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function deletePriceListItem(priceListId: string, skuId: string): Promise<PriceList> {
-  return apiFetch<PriceList>(`/price-lists/${priceListId}/items/${skuId}`, {
-    method: "DELETE",
-  });
-}
-
-export type ProformaOption = Schema["ProformaOption"];
+export const upsertPriceListItem = send("PUT /price-lists/{price_list_id}/items");
+export const deletePriceListItem = call("DELETE /price-lists/{price_list_id}/items/{sku_id}");
 
 export type Proforma = Schema["ProformaResponse"];
 
@@ -555,43 +425,21 @@ export type CreateProformaPayload = {
   file: File;
 };
 
-export function listProformaOptions(supplierId: string): Promise<ProformaOption[]> {
-  return apiFetch<ProformaOption[]>(`/proformas/options?supplier_id=${encodeURIComponent(supplierId)}`);
-}
+export const listProformaOptions = (supplierId: string) =>
+  call("GET /proformas/options", { query: { supplier_id: supplierId } })();
 
-export function listProformas(): Promise<Proforma[]> {
-  return apiFetch<Proforma[]>("/proformas");
-}
+export const createProforma = ({ supplier_id, invoice_number, invoice_date, currency, file }: CreateProformaPayload) =>
+  upload("POST /proformas")(
+    formOf({ supplier_id, invoice_number, invoice_date, currency: currency || undefined, file }),
+  );
 
-export function createProforma(payload: CreateProformaPayload): Promise<Proforma> {
-  const formData = new FormData();
-  formData.append("supplier_id", payload.supplier_id);
-  formData.append("invoice_number", payload.invoice_number);
-  formData.append("invoice_date", payload.invoice_date);
-  if (payload.currency) {
-    formData.append("currency", payload.currency);
-  }
-  formData.append("file", payload.file);
-  return apiUpload<Proforma>("/proformas", formData);
-}
-
-export async function downloadProformaPdf(id: string, invoiceNumber: string): Promise<void> {
-  await downloadApiFile(`/api/v1/proformas/${id}/file`, `${invoiceNumber}.pdf`);
-}
-
-export type IntakeFlag = Schema["ReviewFlag"];
-
-export type IntakeSupplierMatch = Schema["SupplierMatchOut"];
-
-export type IntakeSkuMatch = Schema["SkuMatchOut"];
+export const downloadProformaPdf = downloadPdf("GET /proformas/{proforma_id}/file");
 
 export type IntakeCharge = Schema["ChargeOut"];
 
-export type IntakeReviewedLine = Schema["ReviewedLine"];
-
 export type ProformaReview = Schema["ProformaReview"];
 
-export type ProformaConfirmLine = {
+type ProformaConfirmLine = {
   supplier_code?: string | null;
   description: string;
   qty: number;
@@ -622,47 +470,13 @@ export type ProformaConfirmPayload = {
   submit_for_approval?: boolean;
 };
 
-export type ProformaConfirmResult = Schema["ProformaConfirmResponse"];
+export const extractProforma = (file: File) => upload("POST /document-intake/proformas/extract")(formOf({ file }));
 
-export function extractProforma(file: File): Promise<ProformaReview> {
-  const formData = new FormData();
-  formData.append("file", file);
-  return apiUpload<ProformaReview>("/document-intake/proformas/extract", formData);
-}
+export const confirmProforma = (file: File, payload: ProformaConfirmPayload) =>
+  upload("POST /document-intake/proformas/confirm")(formOf({ file, payload: JSON.stringify(payload) }));
 
-export function confirmProforma(
-  file: File,
-  payload: ProformaConfirmPayload,
-): Promise<ProformaConfirmResult> {
-  const formData = new FormData();
-  formData.append("file", file);
-  formData.append("payload", JSON.stringify(payload));
-  return apiUpload<ProformaConfirmResult>("/document-intake/proformas/confirm", formData);
-}
-
-export type SkuSuggestion = Schema["SkuSuggestion"];
-
-export function suggestIntakeSku(payload: {
-  description: string;
-  supplier_code?: string | null;
-  unit_price?: string | null;
-  currency?: string | null;
-  vat_rate?: string | null;
-  hint?: string | null;
-  supplier_id?: string | null;
-}): Promise<SkuSuggestion> {
-  return apiFetch<SkuSuggestion>("/document-intake/sku-suggestions", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function createIntakeSku(payload: Schema["IntakeSkuCreate"]): Promise<{ sku: Sku; supplier_price_id: string }> {
-  return apiFetch("/document-intake/skus", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
+export const suggestIntakeSku = send("POST /document-intake/sku-suggestions");
+export const createIntakeSku = send("POST /document-intake/skus");
 
 export type SkuLabel = Schema["SkuLabel"];
 export type SkuOption = Schema["SkuOption"];
@@ -694,122 +508,48 @@ export type SkuListParams = {
   preferred_supplier_id?: string;
 };
 
-export type SkuListPage = Schema["SkuListPage"];
-
-export type SkuUnitCost = Schema["SkuUnitCostItem"];
-
-function skuListQuery(options?: SkuListParams): string {
-  const params = new URLSearchParams();
-  if (options?.lifecycle) params.set("lifecycle", options.lifecycle);
-  if (options?.limit !== undefined) {
-    params.set("limit", String(options.limit));
-  }
-  if (options?.offset) {
-    params.set("offset", String(options.offset));
-  }
-  const q = options?.q?.trim();
-  if (q) {
-    params.set("q", q);
-  }
-  const category = options?.category?.trim();
-  if (category) {
-    params.set("category", category);
-  }
-  if (options?.preferred_supplier_id) {
-    params.set("preferred_supplier_id", options.preferred_supplier_id);
-  }
-  const qs = params.toString();
-  return qs ? `?${qs}` : "";
+function skuListQuery({ lifecycle, limit, offset, q, category, preferred_supplier_id }: SkuListParams = {}) {
+  return {
+    lifecycle,
+    limit,
+    offset: offset || undefined,
+    q: q?.trim(),
+    category: category?.trim(),
+    preferred_supplier_id,
+  };
 }
 
-export function listSkuLabels(options?: Pick<SkuListParams, "q" | "limit">): Promise<SkuLabel[]> {
-  return apiFetch<SkuLabel[]>(`/skus/labels${skuListQuery(options)}`);
-}
+export const listSkuLabels = (options?: Pick<SkuListParams, "q" | "limit">) =>
+  call("GET /skus/labels", { query: skuListQuery(options) })();
 
-export function listSkuOptions(lifecycle: "active" | "all" = "active"): Promise<SkuOption[]> {
-  return apiFetch<SkuOption[]>(`/skus/options?lifecycle=${lifecycle}`);
-}
+export const listSkuOptions = (lifecycle: "active" | "all" = "active") =>
+  call("GET /skus/options", { query: { lifecycle } })();
 
 export async function getSkuByBarcode(barcode: string): Promise<SkuOption | null> {
   const options = await apiFetch<SkuOption[]>(`/skus/options?lifecycle=all&our_barcode=${encodeURIComponent(barcode)}`);
   return options[0] ?? null;
 }
 
-export function listSkus(
-  options?: Pick<SkuListParams, "category" | "q" | "preferred_supplier_id" | "lifecycle">,
-): Promise<Sku[]> {
-  return apiFetch<Sku[]>(`/skus${skuListQuery(options)}`);
-}
+export const listSkuUnitCosts = (options?: SkuListParams) =>
+  call("GET /skus/unit-costs", { query: skuListQuery(options) })();
 
-export function listSkusPage(options: SkuListParams & { limit: number }): Promise<SkuListPage> {
-  return apiFetch<SkuListPage>(`/skus${skuListQuery(options)}`);
-}
+export const getSku = call("GET /skus/{sku_id}");
 
-export function listSkuUnitCosts(options?: SkuListParams): Promise<Page<SkuUnitCost>> {
-  return apiFetch<Page<SkuUnitCost>>(`/skus/unit-costs${skuListQuery(options)}`);
-}
-
-export function getSku(id: string): Promise<Sku> {
-  return apiFetch<Sku>(`/skus/${id}`);
-}
-
-export function createSku(payload: CreateSkuPayload): Promise<Sku> {
-  const body: CreateSkuPayload = { ...payload };
-  const barcode = body.our_barcode?.trim();
-  if (barcode) {
-    body.our_barcode = barcode;
-  } else {
-    delete body.our_barcode;
-  }
-  const category = body.category?.trim();
-  if (category) {
-    body.category = category;
-  } else {
-    delete body.category;
-  }
-  const openingDate = body.opening_date?.trim();
-  if (openingDate) {
-    body.opening_date = openingDate;
-  } else {
-    delete body.opening_date;
-  }
-  if (body.carton_count === undefined || body.carton_count < 1) {
-    delete body.carton_count;
-  }
-  return apiFetch<Sku>("/skus", {
-    method: "POST",
-    body: JSON.stringify(body),
+export const createSku = (payload: CreateSkuPayload) =>
+  send("POST /skus")({
+    ...payload,
+    our_barcode: payload.our_barcode?.trim() || undefined,
+    category: payload.category?.trim() || undefined,
+    opening_date: payload.opening_date?.trim() || undefined,
+    carton_count: (payload.carton_count ?? 0) < 1 ? undefined : payload.carton_count,
   });
-}
 
-export function uploadSkuPhoto(id: string, photo: File): Promise<Sku> {
-  const formData = new FormData();
-  formData.append("photo", photo);
-  return apiUpload<Sku>(`/skus/${id}/photo`, formData);
-}
+export const uploadSkuPhoto = (id: string, photo: File) => upload("POST /skus/{sku_id}/photo")(id, formOf({ photo }));
 
-export function updateSku(id: string, payload: UpdateSkuPricePayload): Promise<Sku> {
-  return apiFetch<Sku>(`/skus/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
-}
+export const updateSku = send("PATCH /skus/{sku_id}");
 
-export function previewSkuPrice(
-  id: string,
-  payload: SkuPricePreviewRequest,
-  signal?: AbortSignal,
-): Promise<SkuPricePreviewResponse> {
-  return apiFetch<SkuPricePreviewResponse>(`/skus/${id}/price-preview`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-    signal,
-  });
-}
-
-export function deleteSku(id: string): Promise<void> {
-  return apiFetch<void>(`/skus/${id}`, { method: "DELETE" });
-}
+export const previewSkuPrice = (id: string, payload: SkuPricePreviewRequest, signal?: AbortSignal) =>
+  send("POST /skus/{sku_id}/price-preview", { signal })(id, payload);
 
 export type SkuPhoto = Pick<Sku, "id"> &
   Partial<Pick<Sku, "photo_version" | "photo_storage_key" | "gallery_photo_count">> & { has_photo?: boolean };
@@ -829,61 +569,30 @@ export function skuPhotoUrl(sku: SkuPhoto, size: "thumb" | "card", slot?: number
 export type CuratedCatalogueResult = Schema["CuratedCatalogueResult"];
 export type CuratedCatalogueScope = "catalogue" | "sku" | "photos";
 
-export function uploadCuratedCatalogue(
+export const uploadCuratedCatalogue = (
   archive: File,
   dryRun: boolean,
   scope: CuratedCatalogueScope = "catalogue",
-): Promise<CuratedCatalogueResult> {
-  const form = new FormData();
-  form.append("archive", archive);
-  form.append("dry_run", String(dryRun));
-  if (scope !== "catalogue") form.append("scope", scope);
-  return apiUpload<CuratedCatalogueResult>("/skus/curated-catalogue", form);
-}
-
-export type SkuBomLine = Schema["SkuBomLineResponse"];
+) =>
+  upload("POST /skus/curated-catalogue")(
+    formOf({ archive, dry_run: String(dryRun), scope: scope === "catalogue" ? undefined : scope }),
+  );
 
 export type SkuBomLineWrite = Schema["SkuBomLineWrite"];
 
-export type ReplaceSkuBomPayload = Schema["SkuBomReplace"];
-
-export function listSkuBom(skuId: string): Promise<SkuBomLine[]> {
-  return apiFetch<SkuBomLine[]>(`/skus/${skuId}/bom`);
-}
-
-export function replaceSkuBom(skuId: string, payload: ReplaceSkuBomPayload): Promise<SkuBomLine[]> {
-  return apiFetch<SkuBomLine[]>(`/skus/${skuId}/bom`, {
-    method: "PUT",
-    body: JSON.stringify(payload),
-  });
-}
-
-export type CatalogueImportFileKind = "inventory" | "soh";
+export const listSkuBom = call("GET /skus/{sku_id}/bom");
+export const replaceSkuBom = send("PUT /skus/{sku_id}/bom");
 
 export type CatalogueImportError = Schema["CatalogueImportRowError"];
-
-export type CatalogueImportInventoryPreview = Schema["CatalogueImportFilePreview"];
-
-export type CatalogueImportSohPreview = Schema["CatalogueImportSohPreview"];
 
 export type CatalogueImportPreview = Schema["CatalogueImportPreviewResponse"];
 
 export type CatalogueImportCommit = Schema["CatalogueImportCommitResponse"];
 
-export function previewCatalogueImport(formData: FormData): Promise<CatalogueImportPreview> {
-  return apiUpload<CatalogueImportPreview>("/imports/preview", formData);
-}
-
-export function commitCatalogueImport(formData: FormData): Promise<CatalogueImportCommit> {
-  return apiUpload<CatalogueImportCommit>("/imports/commit", formData);
-}
-
+export const previewCatalogueImport = upload("POST /imports/preview");
+export const commitCatalogueImport = upload("POST /imports/commit");
 
 export type PurchaseOrderStatus = Schema["PurchaseOrderStatus"];
-
-export type PoLine = Schema["PoLineResponse"];
-
-export type LandingBill = Schema["LandingBillResponse"];
 
 export type PurchaseOrderListItem = WithLiteral<
   Schema["PurchaseOrderListItem"],
@@ -896,15 +605,7 @@ export type PurchaseOrder = WithLiteral<Schema["PurchaseOrderResponse"], "status
 /** An `inbound-orders` workspace row: a PO on water or landed, or received. */
 export type WorkspaceInboundOrderRow = WithLiteral<Schema["WorkspaceInboundOrderRow"], "status", PurchaseOrderStatus>;
 
-export type CreatePoLinePayload = Schema["PoLineCreate"];
-
 export type CreatePurchaseOrderPayload = Schema["PurchaseOrderCreate"];
-
-export type PurchaseOrderLineWrite = Schema["PoLineWrite"];
-
-export type PurchaseOrderLinesUpdate = Schema["PurchaseOrderLinesUpdate"];
-
-export type PoLineSkuCreate = Schema["PoLineSkuCreate"];
 
 export type InventoryLevel = Schema["InventoryLevel"];
 
@@ -921,8 +622,6 @@ export const PO_STATUS_LABELS: Record<PurchaseOrderStatus, string> = {
 
 export type TillTender = Schema["TillSaleCreate"]["tender"];
 
-export type TillSaleLinePayload = Schema["TillSaleLineCreate"];
-
 export type HeldSaleCreate = Schema["HeldSaleCreate"];
 
 /** The signed-in user's open till basket for one showroom. */
@@ -934,39 +633,28 @@ export type TillBlockingReservation = Schema["BlockingReservation"];
 /** Stock reserved by holders other than the caller's own basket. */
 export type TillReservation = Schema["TillReservation"];
 
-export function listTillReservations(locationId: string, signal?: AbortSignal): Promise<TillReservation[]> {
-  return apiFetch(`/till/reservations?location_id=${encodeURIComponent(locationId)}`, { signal });
-}
+export const listTillReservations = (locationId: string, signal?: AbortSignal) =>
+  call("GET /till/reservations", { query: { location_id: locationId }, signal })();
 
 /** Whole-basket replace; a stale version is rejected with basket_version_conflict. */
 export type TillBasketUpdate = Schema["TillBasketUpdate"];
 
-export function getTillBasket(locationId: string): Promise<TillBasket> {
-  return apiFetch(`/till/basket?location_id=${encodeURIComponent(locationId)}`);
-}
+export const getTillBasket = (locationId: string) =>
+  call("GET /till/basket", { query: { location_id: locationId } })();
 
-export function updateTillBasket(id: string, payload: TillBasketUpdate): Promise<TillBasket> {
-  return apiFetch(`/till/basket/${id}`, { method: "PUT", body: JSON.stringify(payload) });
-}
+export const updateTillBasket = send("PUT /till/basket/{basket_id}");
 
 export type HeldSale = Schema["HeldSale"];
 
 export type HeldSaleResume = Schema["HeldSaleResume"];
 
-export function listHeldSales(locationId: string, signal?: AbortSignal): Promise<HeldSale[]> {
-  return apiFetch(`/till/held-sales?location_id=${encodeURIComponent(locationId)}`, { signal });
-}
+export const listHeldSales = (locationId: string, signal?: AbortSignal) =>
+  call("GET /till/held-sales", { query: { location_id: locationId }, signal })();
 
-export function holdTillSale(payload: HeldSaleCreate): Promise<HeldSale> {
-  return apiFetch("/till/held-sales", { method: "POST", body: JSON.stringify(payload) });
-}
+export const holdTillSale = send("POST /till/held-sales");
 
-export function updateHeldSaleNote(id: string, locationId: string, version: number, note: string | null): Promise<HeldSale> {
-  return apiFetch(`/till/held-sales/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify({ location_id: locationId, version, note }),
-  });
-}
+export const updateHeldSaleNote = (id: string, locationId: string, version: number, note: string | null) =>
+  send("PATCH /till/held-sales/{held_id}")(id, { location_id: locationId, version, note });
 
 export function resumeTillHeldSale(id: string, payload: HeldSaleResume): Promise<{
   resumed_id: string;
@@ -979,14 +667,8 @@ export function resumeTillHeldSale(id: string, payload: HeldSaleResume): Promise
   });
 }
 
-export function deleteTillHeldSales(locationId: string, ids: string[], all: boolean): Promise<{
-  deleted_count: number;
-}> {
-  return apiFetch("/till/held-sales/delete", {
-    method: "POST",
-    body: JSON.stringify({ location_id: locationId, ids, all }),
-  });
-}
+export const deleteTillHeldSales = (locationId: string, ids: string[], all: boolean) =>
+  send("POST /till/held-sales/delete")({ location_id: locationId, ids, all });
 
 export type TillPriceRequest = Schema["TillPriceRequest"];
 
@@ -999,132 +681,53 @@ export type TillSalePayload = Schema["TillSaleCreate"];
 
 export type TillSaleResult = Schema["TillSaleResponse"];
 
-export function previewTillPrices(payload: TillPriceRequest, signal: AbortSignal): Promise<SalePricePreview> {
-  return apiFetch<SalePricePreview>("/till/price-preview", {
-    method: "POST",
-    body: JSON.stringify(payload),
-    signal,
-  });
-}
+export const previewTillPrices = (payload: TillPriceRequest, signal: AbortSignal) =>
+  send("POST /till/price-preview", { signal })(payload);
 
-export function createTillSale(payload: TillSalePayload): Promise<TillSaleResult> {
-  return apiFetch<TillSaleResult>("/till/sales", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
+export const createTillSale = send("POST /till/sales");
 
-export function listPurchaseOrders(params?: ListParams): Promise<Page<PurchaseOrderListItem>> {
-  return apiFetch<Page<PurchaseOrderListItem>>(`/purchase-orders?${buildListQuery(params)}`);
-}
+export const listPurchaseOrders = (params?: ListParams) =>
+  apiFetch<Page<PurchaseOrderListItem>>(`/purchase-orders${queryString(listQuery(params))}`);
 
-export function createPurchaseOrder(payload: CreatePurchaseOrderPayload): Promise<PurchaseOrder> {
-  return apiFetch<PurchaseOrder>("/purchase-orders", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
+export const createPurchaseOrder = send("POST /purchase-orders");
+export const updatePurchaseOrderLines = send("PATCH /purchase-orders/{po_id}");
+export const createPurchaseOrderLineSku = send("POST /purchase-orders/{po_id}/lines/{line_id}/sku");
+export const getPurchaseOrder = call("GET /purchase-orders/{po_id}");
 
-export function updatePurchaseOrderLines(
-  id: string,
-  payload: PurchaseOrderLinesUpdate,
-): Promise<PurchaseOrder> {
-  return apiFetch<PurchaseOrder>(`/purchase-orders/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
-}
+export const downloadPackingSheet = (id: string, poNumber: string): Promise<void> =>
+  downloadApiFile(`/api/v1/purchase-orders/${id}/packing-sheet`, `${poNumber}-packing-sheet.pdf`);
 
-export function createPurchaseOrderLineSku(
-  poId: string,
-  lineId: string,
-  payload: PoLineSkuCreate,
-): Promise<PurchaseOrder> {
-  return apiFetch<PurchaseOrder>(`/purchase-orders/${poId}/lines/${lineId}/sku`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
+export const downloadPurchaseOrder = downloadPdf("GET /purchase-orders/{po_id}/pdf");
+export const markOnWater = call("POST /purchase-orders/{po_id}/on-water");
+export const landPurchaseOrder = upload("POST /purchase-orders/{po_id}/land");
+export const approvePurchaseOrder = call("POST /purchase-orders/{po_id}/approve");
+export const rejectPurchaseOrder = call("POST /purchase-orders/{po_id}/reject");
 
-export function getPurchaseOrder(id: string): Promise<PurchaseOrder> {
-  return apiFetch<PurchaseOrder>(`/purchase-orders/${id}`);
-}
-
-export async function downloadPackingSheet(id: string, poNumber: string): Promise<void> {
-  await downloadApiFile(`/api/v1/purchase-orders/${id}/packing-sheet`, `${poNumber}-packing-sheet.pdf`);
-}
-
-export async function downloadPurchaseOrder(id: string, poNumber: string): Promise<void> {
-  await downloadApiFile(`/api/v1/purchase-orders/${id}/pdf`, `${poNumber}.pdf`);
-}
-
-export function markOnWater(id: string): Promise<PurchaseOrder> {
-  return apiFetch<PurchaseOrder>(`/purchase-orders/${id}/on-water`, {
-    method: "POST",
-  });
-}
-
-export function landPurchaseOrder(id: string, formData: FormData): Promise<PurchaseOrder> {
-  return apiUpload<PurchaseOrder>(`/purchase-orders/${id}/land`, formData);
-}
-
-export function approvePurchaseOrder(id: string): Promise<PurchaseOrder> {
-  return apiFetch<PurchaseOrder>(`/purchase-orders/${id}/approve`, {
-    method: "POST",
-  });
-}
-
-export function rejectPurchaseOrder(id: string): Promise<PurchaseOrder> {
-  return apiFetch<PurchaseOrder>(`/purchase-orders/${id}/reject`, {
-    method: "POST",
-  });
-}
-
-export function receivePurchaseOrder(payload: {
+export const receivePurchaseOrder = (payload: {
   purchase_order_id: string;
   location_id: string;
   bin_id?: string;
-}): Promise<void> {
-  const body: {
-    purchase_order_id: string;
-    location_id: string;
-    bin_id?: string;
-  } = {
-    purchase_order_id: payload.purchase_order_id,
-    location_id: payload.location_id,
-  };
-  const binId = payload.bin_id?.trim();
-  if (binId) {
-    body.bin_id = binId;
-  }
-  return apiFetch<void>("/receive", {
+}) =>
+  apiFetch<void>("/receive", {
     method: "POST",
-    body: JSON.stringify(body),
+    body: JSON.stringify({
+      purchase_order_id: payload.purchase_order_id,
+      location_id: payload.location_id,
+      bin_id: payload.bin_id?.trim() || undefined,
+    }),
   });
-}
 
-export function listInventoryLevels(skuId?: string): Promise<InventoryLevel[]> {
-  return apiFetch<InventoryLevel[]>(skuId ? `/inventory/levels?sku_id=${encodeURIComponent(skuId)}` : "/inventory/levels");
-}
-
-export function listInventory(): Promise<InventorySku[]> {
-  return apiFetch<InventorySku[]>("/inventory");
-}
+export const listInventoryLevels = (skuId?: string) =>
+  call("GET /inventory/levels", { query: { sku_id: skuId } })();
 
 export type TransferStatus = Schema["TransferStatus"];
-
-export type TransferLine = Schema["TransferLineResponse"];
 
 export type Transfer = Schema["TransferResponse"];
 
 /** A `transfers` workspace row: open while draft or in transit. */
 export type WorkspaceTransferRow = Schema["WorkspaceTransferRow"];
 
-export type TransferLinePayload = Schema["TransferLineCreate"];
-
 export type CreateTransferPayload = Schema["TransferCreate"];
-
-export type TransferReceivePayload = Schema["TransferReceive"];
 
 export const TRANSFER_STATUS_LABELS: Record<TransferStatus, string> = {
   draft: "Draft",
@@ -1133,147 +736,71 @@ export const TRANSFER_STATUS_LABELS: Record<TransferStatus, string> = {
   cancelled: "Cancelled",
 };
 
-export function listTransfers(options?: {
-  status?: TransferStatus;
-  to_location_id?: string;
-}): Promise<Transfer[]> {
-  const params = new URLSearchParams();
-  if (options?.status) {
-    params.set("status", options.status);
-  }
-  const toLocationId = options?.to_location_id?.trim();
-  if (toLocationId) {
-    params.set("to_location_id", toLocationId);
-  }
-  const qs = params.toString();
-  return apiFetch<Transfer[]>(`/transfers${qs ? `?${qs}` : ""}`);
-}
+export const listTransfers = (options?: { status?: TransferStatus; to_location_id?: string }) =>
+  call("GET /transfers", {
+    query: { status: options?.status, to_location_id: options?.to_location_id?.trim() },
+  })();
 
-export function getTransfer(id: string): Promise<Transfer> {
-  return apiFetch<Transfer>(`/transfers/${id}`);
-}
-
-export function createTransfer(payload: CreateTransferPayload): Promise<Transfer> {
-  const notes = payload.notes?.trim();
-  const body: CreateTransferPayload = {
+export const createTransfer = (payload: CreateTransferPayload) =>
+  send("POST /transfers")({
     from_location_id: payload.from_location_id,
     to_location_id: payload.to_location_id,
-    lines: payload.lines.map((line) => {
-      const next: TransferLinePayload = { sku_id: line.sku_id, qty: line.qty };
-      const fromBin = line.from_bin_id?.trim();
-      if (fromBin) {
-        next.from_bin_id = fromBin;
-      }
-      const toBin = line.to_bin_id?.trim();
-      if (toBin) {
-        next.to_bin_id = toBin;
-      }
-      return next;
-    }),
-  };
-  if (notes) {
-    body.notes = notes;
-  }
-  return apiFetch<Transfer>("/transfers", {
-    method: "POST",
-    body: JSON.stringify(body),
+    lines: payload.lines.map((line) => ({
+      sku_id: line.sku_id,
+      qty: line.qty,
+      from_bin_id: line.from_bin_id?.trim() || undefined,
+      to_bin_id: line.to_bin_id?.trim() || undefined,
+    })),
+    notes: payload.notes?.trim() || undefined,
   });
-}
 
-export function dispatchTransfer(id: string): Promise<Transfer> {
-  return apiFetch<Transfer>(`/transfers/${id}/dispatch`, { method: "POST" });
-}
-
-export function receiveTransfer(id: string, payload: TransferReceivePayload): Promise<Transfer> {
-  return apiFetch<Transfer>(`/transfers/${id}/receive`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function cancelTransfer(id: string): Promise<Transfer> {
-  return apiFetch<Transfer>(`/transfers/${id}/cancel`, { method: "POST" });
-}
-
-export async function downloadTransferPdf(id: string, transferNumber: string): Promise<void> {
-  await downloadApiFile(`/api/v1/transfers/${id}/pdf`, `${transferNumber}.pdf`);
-}
+export const dispatchTransfer = call("POST /transfers/{transfer_id}/dispatch");
+export const receiveTransfer = send("POST /transfers/{transfer_id}/receive");
+export const cancelTransfer = call("POST /transfers/{transfer_id}/cancel");
+export const downloadTransferPdf = downloadPdf("GET /transfers/{transfer_id}/pdf");
 
 /** A `picks` workspace row: the raw pick response (not normalised); `is_closed` drives Open / Closed. */
 export type WorkspacePickRow = Schema["WorkspacePickRow"];
 
-export function listPicks(sourceType?: string, filters: { openOnly?: boolean; excludeStatus?: readonly Schema["PickStatus"][] } = {}): Promise<PickDocument[]> {
-  const query = new URLSearchParams();
-  if (sourceType) query.set("source_type", sourceType);
-  if (filters.openOnly) query.set("open_only", "true");
-  for (const status of filters.excludeStatus ?? []) query.append("exclude_status", status);
-  return apiFetch<unknown>(`/picks${query.size ? `?${query}` : ""}`).then(normalizePickList);
-}
+export const listPicks = (
+  sourceType?: string,
+  filters: { openOnly?: boolean; excludeStatus?: readonly Schema["PickStatus"][] } = {},
+) =>
+  call("GET /picks", {
+    query: {
+      source_type: sourceType as Schema["PickSourceType"],
+      open_only: filters.openOnly || undefined,
+      exclude_status: [...(filters.excludeStatus ?? [])],
+    },
+  })().then(normalizePickList);
 
-export function getPick(id: string): Promise<PickDocument> {
-  return apiFetch<unknown>(`/picks/${id}`).then(normalizePick);
-}
+export const getPick = (id: string) => call("GET /picks/{pick_id}")(id).then(normalizePick);
 
-export function getPickDefaultAllocations(id: string): Promise<PickDefaultAllocations> {
-  return apiFetch<PickDefaultAllocations>(`/picks/${id}/default-allocations`);
-}
+export const getPickDefaultAllocations = call("GET /picks/{pick_id}/default-allocations");
 
-export function previewPick(payload: { sku_id: string; qty: number }): Promise<PickPreview> {
-  return apiFetch<unknown>("/picks/preview", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  }).then(normalizePreview);
-}
+export const previewPick = (payload: { sku_id: string; qty: number }) =>
+  send("POST /picks/preview")(payload).then(normalizePreview);
 
-export function createPick(payload: CreatePickPayload): Promise<PickDocument> {
-  return apiFetch<unknown>("/picks", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  }).then(normalizePick);
-}
+export const createPick = (payload: CreatePickPayload) => send("POST /picks")(payload).then(normalizePick);
 
-export function updatePick(id: string, payload: UpdatePickPayload): Promise<PickDocument> {
-  return apiFetch<unknown>(`/picks/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  }).then(normalizePick);
-}
+export const updatePick = (id: string, payload: UpdatePickPayload) =>
+  send("PATCH /picks/{pick_id}")(id, payload).then(normalizePick);
 
-export function confirmPick(id: string, confirmSplit?: boolean): Promise<PickDocument> {
-  const body: { confirm_split?: boolean } = {};
-  if (confirmSplit) {
-    body.confirm_split = true;
-  }
-  return apiFetch<unknown>(`/picks/${id}/confirm`, {
-    method: "POST",
-    body: JSON.stringify(body),
-  }).then(normalizePick);
-}
+export const confirmPick = (id: string, confirmSplit?: boolean) =>
+  send("POST /picks/{pick_id}/confirm")(id, { confirm_split: confirmSplit || undefined }).then(normalizePick);
 
-export function completePick(
+export const completePick = (
   id: string,
   payload: { staging_location_id?: string; collect_from_showroom?: boolean } = {},
-): Promise<PickDocument> {
-  const body: { staging_location_id?: string; collect_from_showroom?: boolean } = {};
-  if (payload.staging_location_id) {
-    body.staging_location_id = payload.staging_location_id;
-  }
-  if (payload.collect_from_showroom) {
-    body.collect_from_showroom = true;
-  }
-  return apiFetch<unknown>(`/picks/${id}/complete`, {
-    method: "POST",
-    body: JSON.stringify(body),
+) =>
+  send("POST /picks/{pick_id}/complete")(id, {
+    staging_location_id: payload.staging_location_id || undefined,
+    collect_from_showroom: payload.collect_from_showroom || undefined,
   }).then(normalizePick);
-}
 
-export function cancelPick(id: string): Promise<PickDocument> {
-  return apiFetch<unknown>(`/picks/${id}/cancel`, { method: "POST" }).then(normalizePick);
-}
+export const cancelPick = (id: string) => call("POST /picks/{pick_id}/cancel")(id).then(normalizePick);
 
-export async function downloadPickPdf(id: string, _pickNumber: string): Promise<void> {
-  await downloadApiFile(`/api/v1/picks/${id}/pdf`, `${_pickNumber}.pdf`, "open");
-}
+export const downloadPickPdf = downloadPdf("GET /picks/{pick_id}/pdf", "open");
 
 export type StocktakeStatus = Schema["StocktakeStatus"];
 
@@ -1289,60 +816,17 @@ export const STOCKTAKE_STATUS_LABELS: Record<StocktakeStatus, string> = {
   cancelled: "Cancelled",
 };
 
-export function listStocktakes(options?: { status?: StocktakeStatus; limit?: number }): Promise<StocktakeSummary[]> {
-  const params = new URLSearchParams({ include_lines: "false" });
-  if (options?.status) params.set("status", options.status);
-  if (options?.limit !== undefined) params.set("limit", String(options.limit));
-  return apiFetch<StocktakeSummary[]>(`/stocktakes?${params}`);
-}
+export const listStocktakes = (options?: { status?: StocktakeStatus; limit?: number }) =>
+  call("GET /stocktakes", { query: { include_lines: false, status: options?.status, limit: options?.limit } })();
 
-export function startStocktake(payload: {
-  location_id: string;
-  category?: string;
-}): Promise<Stocktake> {
-  const category = payload.category?.trim();
-  const body: { location_id: string; category?: string } = { location_id: payload.location_id };
-  if (category) {
-    body.category = category;
-  }
-  return apiFetch<Stocktake>("/stocktakes", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
-}
+export const startStocktake = (payload: { location_id: string; category?: string }) =>
+  send("POST /stocktakes")({ location_id: payload.location_id, category: payload.category?.trim() || undefined });
 
-export function getStocktake(id: string): Promise<Stocktake> {
-  return apiFetch<Stocktake>(`/stocktakes/${id}`);
-}
-
-export function patchStocktakeLine(
-  stocktakeId: string,
-  lineId: string,
-  payload: Schema["StocktakeLineCountUpdate"],
-): Promise<StocktakeLine> {
-  return apiFetch<StocktakeLine>(`/stocktakes/${stocktakeId}/lines/${lineId}`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function lookupStocktakeBarcode(
-  stocktakeId: string,
-  payload: { barcode: string },
-): Promise<StocktakeLine> {
-  return apiFetch<StocktakeLine>(`/stocktakes/${stocktakeId}/lookup`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function completeStocktake(id: string): Promise<Stocktake> {
-  return apiFetch<Stocktake>(`/stocktakes/${id}/complete`, { method: "POST" });
-}
-
-export function cancelStocktake(id: string): Promise<Stocktake> {
-  return apiFetch<Stocktake>(`/stocktakes/${id}/cancel`, { method: "POST" });
-}
+export const getStocktake = call("GET /stocktakes/{stocktake_id}");
+export const patchStocktakeLine = send("PATCH /stocktakes/{stocktake_id}/lines/{line_id}");
+export const lookupStocktakeBarcode = send("POST /stocktakes/{stocktake_id}/lookup");
+export const completeStocktake = call("POST /stocktakes/{stocktake_id}/complete");
+export const cancelStocktake = call("POST /stocktakes/{stocktake_id}/cancel");
 
 export type AdjustmentReason = Schema["StockAdjustmentReason"];
 
@@ -1380,77 +864,37 @@ export type CreateAdjustmentPayload = Schema["StockAdjustmentCreate"];
 
 export type CreateAdjustmentLinePayload = Schema["StockAdjustmentLineCreate"];
 
-export function listAdjustments(): Promise<AdjustmentSummary[]> {
-  return apiFetch<AdjustmentSummary[]>("/adjustments?include_lines=false");
-}
+export const listAdjustments = () => call("GET /adjustments", { query: { include_lines: false } })();
 
-export function createAdjustment(payload: CreateAdjustmentPayload): Promise<Adjustment> {
-  const notes = payload.notes?.trim();
-  const body: CreateAdjustmentPayload = {
+export const createAdjustment = (payload: CreateAdjustmentPayload) =>
+  send("POST /adjustments")({
     location_id: payload.location_id,
     reason: payload.reason,
-  };
-  if (notes) {
-    body.notes = notes;
-  }
-  return apiFetch<Adjustment>("/adjustments", {
-    method: "POST",
-    body: JSON.stringify(body),
+    notes: payload.notes?.trim() || undefined,
   });
-}
 
-export function getAdjustment(id: string): Promise<Adjustment> {
-  return apiFetch<Adjustment>(`/adjustments/${id}`);
-}
+export const getAdjustment = call("GET /adjustments/{adjustment_id}");
 
-export function addAdjustmentLine(
-  adjustmentId: string,
-  payload: CreateAdjustmentLinePayload,
-): Promise<AdjustmentLine> {
-  const cost = payload.unit_cost_zar == null ? "" : String(payload.unit_cost_zar).trim();
-  const body: CreateAdjustmentLinePayload = {
+export const addAdjustmentLine = (adjustmentId: string, payload: CreateAdjustmentLinePayload) =>
+  send("POST /adjustments/{adjustment_id}/lines")(adjustmentId, {
     sku_id: payload.sku_id,
     qty_delta: payload.qty_delta,
-  };
-  if (cost) {
-    body.unit_cost_zar = cost;
-  }
-  return apiFetch<AdjustmentLine>(`/adjustments/${adjustmentId}/lines`, {
-    method: "POST",
-    body: JSON.stringify(body),
+    unit_cost_zar: String(payload.unit_cost_zar ?? "").trim() || undefined,
   });
-}
 
-export function patchAdjustmentLine(
+export const patchAdjustmentLine = (
   adjustmentId: string,
   lineId: string,
   payload: { qty_delta?: number; unit_cost_zar?: string },
-): Promise<AdjustmentLine> {
-  const body: { qty_delta?: number; unit_cost_zar?: string } = {};
-  if (payload.qty_delta !== undefined) {
-    body.qty_delta = payload.qty_delta;
-  }
-  const cost = payload.unit_cost_zar?.trim();
-  if (cost) {
-    body.unit_cost_zar = cost;
-  }
-  return apiFetch<AdjustmentLine>(`/adjustments/${adjustmentId}/lines/${lineId}`, {
-    method: "PATCH",
-    body: JSON.stringify(body),
+) =>
+  send("PATCH /adjustments/{adjustment_id}/lines/{line_id}")(adjustmentId, lineId, {
+    qty_delta: payload.qty_delta,
+    unit_cost_zar: payload.unit_cost_zar?.trim() || undefined,
   });
-}
 
-export function deleteAdjustmentLine(adjustmentId: string, lineId: string): Promise<void> {
-  return apiFetch<void>(`/adjustments/${adjustmentId}/lines/${lineId}`, { method: "DELETE" });
-}
-
-export function completeAdjustment(id: string): Promise<Adjustment> {
-  return apiFetch<Adjustment>(`/adjustments/${id}/complete`, { method: "POST" });
-}
-
-export function cancelAdjustment(id: string): Promise<Adjustment> {
-  return apiFetch<Adjustment>(`/adjustments/${id}/cancel`, { method: "POST" });
-}
+export const deleteAdjustmentLine = call("DELETE /adjustments/{adjustment_id}/lines/{line_id}");
+export const completeAdjustment = call("POST /adjustments/{adjustment_id}/complete");
+export const cancelAdjustment = call("POST /adjustments/{adjustment_id}/cancel");
 
 export type AccountType = Schema["AccountType"];
 
@@ -1461,8 +905,6 @@ export type AccountOption = Schema["AccountOption"];
 export type Account = Schema["AccountResponse"];
 
 export type CreateAccountPayload = Schema["AccountCreate"];
-
-export type UpdateAccountPayload = Schema["AccountUpdate"];
 
 export const ACCOUNT_TYPES: { value: AccountType; label: string }[] = [
   { value: "asset", label: "Asset" },
@@ -1485,73 +927,37 @@ export function taxTreatmentLabel(value: TaxTreatment): string {
   return TAX_TREATMENTS.find((entry) => entry.value === value)?.label ?? value;
 }
 
-export function listAccountOptions(): Promise<AccountOption[]> {
-  return apiFetch<AccountOption[]>("/accounts/options");
-}
-
-export function listAccounts(): Promise<Account[]> {
-  return apiFetch<Account[]>("/accounts");
-}
-
-export function createAccount(payload: CreateAccountPayload): Promise<Account> {
-  return apiFetch<Account>("/accounts", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function updateAccount(id: string, payload: UpdateAccountPayload): Promise<Account> {
-  return apiFetch<Account>(`/accounts/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
-}
+export const listAccountOptions = call("GET /accounts/options");
+export const createAccount = send("POST /accounts");
+export const updateAccount = send("PATCH /accounts/{account_id}");
 
 export type CategoryMap = Schema["CategoryAccountMapResponse"];
 
 export type UpsertCategoryMapPayload = Schema["CategoryAccountMapUpsert"];
 
-export function listCategoryMaps(): Promise<CategoryMap[]> {
-  return apiFetch<CategoryMap[]>("/category-maps");
-}
-
-export function upsertCategoryMap(payload: UpsertCategoryMapPayload): Promise<CategoryMap> {
-  return apiFetch<CategoryMap>("/category-maps", {
-    method: "PUT",
-    body: JSON.stringify(payload),
-  });
-}
+export const listCategoryMaps = call("GET /category-maps");
+export const upsertCategoryMap = send("PUT /category-maps");
 
 export type InvoiceLine = Schema["InvoiceLineResponse"];
 
 export type InvoiceListItem = Schema["InvoiceListItem"];
 
 /** Where an invoice was made; Cin7 history is "imported". */
-export type InvoiceSource = "till" | "manual" | "imported";
+export type InvoiceSource = Schema["InvoiceResponse"]["source"];
 
 export type Invoice = Schema["InvoiceResponse"];
 
 export type CreateInvoiceLinePayload = Schema["InvoiceLineCreate"];
 
-export type CreateInvoicePayload = Schema["ManualInvoiceCreate"];
-
 export type InvoiceSummary = Schema["InvoiceSummary"];
 
-export function getInvoiceSummary(): Promise<InvoiceSummary> {
-  return apiFetch<InvoiceSummary>("/invoices/summary");
-}
+export const getInvoiceSummary = call("GET /invoices/summary");
 
 /** The invoice cart priced as creating it would: one preview line per request line, in order. */
-export function previewInvoicePrices(
+export const previewInvoicePrices = (
   payload: { customer_id: string; lines: CreateInvoiceLinePayload[] },
   signal: AbortSignal,
-): Promise<SalePricePreview> {
-  return apiFetch<SalePricePreview>("/invoices/preview", {
-    method: "POST",
-    body: JSON.stringify(payload),
-    signal,
-  });
-}
+) => send("POST /invoices/preview", { signal })(payload);
 
 /** The invoices list for one customer, archived invoices included. */
 export function customerInvoicesHref(customerName: string): string {
@@ -1559,166 +965,78 @@ export function customerInvoicesHref(customerName: string): string {
   return `/invoices?lifecycle=all&filters=${encodeURIComponent(JSON.stringify(filters))}`;
 }
 
-export function invoiceAction(id: string, action: "archive" | "restore"): Promise<Invoice> {
-  return apiFetch<Invoice>(`/invoices/${id}/${action}`, { method: "POST" });
-}
+export const invoiceAction = (id: string, action: "archive" | "restore") =>
+  call(`POST /invoices/{invoice_id}/${action}`)(id);
 
-export function listInvoices(params?: ListParams): Promise<Page<InvoiceListItem>> {
-  return apiFetch<Page<InvoiceListItem>>(`/invoices?${buildListQuery(params)}`);
-}
+export const listInvoices = (params?: ListParams) => call("GET /invoices", { query: listQuery(params) })();
 
-export function createInvoice(payload: CreateInvoicePayload): Promise<Invoice> {
-  return apiFetch<Invoice>("/invoices", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function getInvoice(id: string): Promise<Invoice> {
-  return apiFetch<Invoice>(`/invoices/${id}`);
-}
+export const createInvoice = send("POST /invoices");
+export const getInvoice = call("GET /invoices/{invoice_id}");
 
 /** Longest printed or internal note the API accepts. */
 export const INVOICE_NOTE_MAX = 2000;
 
 /** Only the internal note changes after issue; blank clears it. */
-export function updateInvoiceNote(id: string, noteInternal: string): Promise<Invoice> {
-  return apiFetch<Invoice>(`/invoices/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify({ note_internal: noteInternal }),
-  });
-}
+export const updateInvoiceNote = (id: string, noteInternal: string) =>
+  send("PATCH /invoices/{invoice_id}")(id, { note_internal: noteInternal });
 
 /** Credit the sale to a colleague (commission); null removes the colleague. */
-export function updateInvoiceSalesStaff(id: string, salesStaffId: string | null): Promise<Invoice> {
-  return apiFetch<Invoice>(`/invoices/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify({ sales_staff_id: salesStaffId }),
-  });
-}
+export const updateInvoiceSalesStaff = (id: string, salesStaffId: string | null) =>
+  send("PATCH /invoices/{invoice_id}")(id, { sales_staff_id: salesStaffId });
 
 export type SalesStaff = Schema["SalesStaffResponse"];
 
 export type SalesStaffOption = Pick<SalesStaff, "id" | "name" | "short_name">;
 
-export type SalesStaffPayload = Schema["SalesStaffCreate"];
-
-export function listSalesStaff(status: "active" | "inactive" | "all" = "all"): Promise<SalesStaff[]> {
-  return apiFetch<SalesStaff[]>(`/sales-staff?status=${status}`);
-}
+export const listSalesStaff = (status: "active" | "inactive" | "all" = "all") =>
+  call("GET /sales-staff", { query: { status } })();
 
 /** Active colleagues' names for the till and invoices (no rates). */
-export function listSalesStaffOptions(): Promise<SalesStaffOption[]> {
-  return apiFetch<SalesStaffOption[]>("/sales-staff/options");
-}
-
-export function createSalesStaff(payload: SalesStaffPayload): Promise<SalesStaff> {
-  return apiFetch<SalesStaff>("/sales-staff", { method: "POST", body: JSON.stringify(payload) });
-}
-
-export function updateSalesStaff(id: string, payload: Schema["SalesStaffUpdate"]): Promise<SalesStaff> {
-  return apiFetch<SalesStaff>(`/sales-staff/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
-}
+export const listSalesStaffOptions = call("GET /sales-staff/options");
+export const createSalesStaff = send("POST /sales-staff");
+export const updateSalesStaff = send("PATCH /sales-staff/{staff_id}");
 
 /** Only for a colleague no invoice or quote names (409 otherwise). */
-export function deleteSalesStaff(id: string): Promise<void> {
-  return apiFetch<void>(`/sales-staff/${id}`, { method: "DELETE" });
-}
-
-export type CommissionDocument = Schema["CommissionDocument"];
+export const deleteSalesStaff = call("DELETE /sales-staff/{staff_id}");
 
 export type CommissionRow = Schema["CommissionRow"];
 
 export type CommissionReport = Schema["CommissionReport"];
 
 /** month: YYYY-MM. */
-export function getCommissionReport(month: string): Promise<CommissionReport> {
-  return apiFetch<CommissionReport>(`/reports/commission?month=${encodeURIComponent(month)}`);
-}
-
-
-export type RepeatingInvoiceLine = Schema["RepeatingInvoiceLineResponse"];
+export const getCommissionReport = (month: string) => call("GET /reports/commission", { query: { month } })();
 
 export type RepeatingInvoice = Schema["RepeatingInvoiceResponse"];
 
 export type CreateRepeatingInvoicePayload = Schema["RepeatingInvoiceCreate"];
 
-export type RepeatingInvoiceRun = Schema["RepeatingInvoiceRunResponse"];
+export const createRepeatingInvoice = send("POST /repeating-invoices");
+export const updateRepeatingInvoice = send("PATCH /repeating-invoices/{schedule_id}");
+export const deleteRepeatingInvoice = call("DELETE /repeating-invoices/{schedule_id}");
 
-export function listRepeatingInvoices(): Promise<RepeatingInvoice[]> {
-  return apiFetch<RepeatingInvoice[]>("/repeating-invoices");
-}
+export const runRepeatingInvoice = (id: string, expectedNextDate: string) =>
+  send("POST /repeating-invoices/{schedule_id}/run")(id, { expected_next_date: expectedNextDate });
 
-export function createRepeatingInvoice(
-  payload: CreateRepeatingInvoicePayload,
-): Promise<RepeatingInvoice> {
-  return apiFetch<RepeatingInvoice>("/repeating-invoices", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function updateRepeatingInvoice(id: string, payload: Schema["RepeatingInvoiceUpdate"]): Promise<RepeatingInvoice> {
-  return apiFetch<RepeatingInvoice>(`/repeating-invoices/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function deleteRepeatingInvoice(id: string): Promise<void> {
-  return apiFetch<void>(`/repeating-invoices/${id}`, { method: "DELETE" });
-}
-
-export function runRepeatingInvoice(id: string, expectedNextDate: string): Promise<RepeatingInvoiceRun> {
-  return apiFetch<RepeatingInvoiceRun>(`/repeating-invoices/${id}/run`, {
-    method: "POST",
-    body: JSON.stringify({ expected_next_date: expectedNextDate }),
-  });
-}
-
-export async function downloadInvoicePdf(id: string, invoiceNumber: string): Promise<void> {
-  await downloadApiFile(`/api/v1/invoices/${id}/pdf`, `${invoiceNumber}.pdf`);
-}
+export const downloadInvoicePdf = downloadPdf("GET /invoices/{invoice_id}/pdf");
 
 export type CreditNote = Schema["CreditNoteResponse"];
 
-export type CreateCreditNotePayload = Schema["CreditNoteCreate"];
+export const listCreditNotes = (params?: ListParams & { invoiceIds?: string[] }) =>
+  call("GET /credit-notes", {
+    query: {
+      ...listQuery(params),
+      invoice_id: [params?.invoice_id, ...(params?.invoiceIds ?? [])].filter((id) => id !== undefined),
+    },
+  })();
 
-export function listCreditNotes(params?: ListParams & { invoiceIds?: string[] }): Promise<Page<CreditNote>> {
-  const search = new URLSearchParams(buildListQuery(params));
-  for (const id of params?.invoiceIds ?? []) search.append("invoice_id", id);
-  return apiFetch<Page<CreditNote>>(`/credit-notes?${search}`);
-}
+export const createCreditNote = send("POST /credit-notes");
+export const downloadCreditNotePdf = downloadPdf("GET /credit-notes/{credit_note_id}/pdf");
+export const downloadLaybyPdf = downloadPdf("GET /laybys/{layby_id}/pdf");
 
-export function createCreditNote(payload: CreateCreditNotePayload): Promise<CreditNote> {
-  return apiFetch<CreditNote>("/credit-notes", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function downloadCreditNotePdf(id: string, creditNoteNumber: string): Promise<void> {
-  await downloadApiFile(`/api/v1/credit-notes/${id}/pdf`, `${creditNoteNumber}.pdf`);
-}
-
-export async function downloadLaybyPdf(id: string, laybyNumber: string): Promise<void> {
-  await downloadApiFile(`/api/v1/laybys/${id}/pdf`, `${laybyNumber}.pdf`);
-}
-
-export type BillLine = Schema["BillLineResponse"];
-
-export type BillApprovalStatus = "draft" | "awaiting_approval" | "approved";
+export type BillApprovalStatus = Schema["BillResponse"]["approval_status"];
 
 /** Approval first, then settlement. Imported Cin7 bills are "unknown". */
-export type BillStatus =
-  | "draft"
-  | "awaiting_approval"
-  | "unpaid"
-  | "partially_paid"
-  | "overdue"
-  | "paid"
-  | "void"
-  | "unknown";
+export type BillStatus = Schema["BillResponse"]["status"];
 
 export type BillAttachment = Schema["BillAttachmentResponse"];
 
@@ -1728,127 +1046,51 @@ export type Bill = Schema["BillResponse"];
 
 export type BillSummary = Schema["BillSummary"];
 
-export type CreateBillLinePayload = Schema["BillLineCreate"];
-
-export type CreateBillPayload = Schema["BillCreate"];
-
-export function createBill(payload: CreateBillPayload): Promise<Bill> {
-  return apiFetch<Bill>("/bills", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function getBill(id: string): Promise<Bill> {
-  return apiFetch<Bill>(`/bills/${id}`);
-}
-
-export function getBillSummary(): Promise<BillSummary> {
-  return apiFetch<BillSummary>("/bills/summary");
-}
+export const createBill = send("POST /bills");
+export const getBill = call("GET /bills/{bill_id}");
+export const getBillSummary = call("GET /bills/summary");
 
 /** Any bill can change its due date and notes; the rest only before approval. */
-export type UpdateBillPayload = Schema["BillUpdate"];
-
-export function updateBill(id: string, payload: UpdateBillPayload): Promise<Bill> {
-  return apiFetch<Bill>(`/bills/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
-}
+export const updateBill = send("PATCH /bills/{bill_id}");
 
 /** Accounts a bill line may be posted to: 1300 Inventory and the team's expense and asset accounts. */
-export function listBillAccounts(): Promise<AccountOption[]> {
-  return apiFetch<AccountOption[]>("/bills/accounts");
-}
+export const listBillAccounts = call("GET /bills/accounts");
 
 /** Deletes a bill that was never approved. */
-export function discardDraftBill(id: string): Promise<void> {
-  return apiFetch<void>(`/bills/${id}`, { method: "DELETE" });
-}
+export const discardDraftBill = call("DELETE /bills/{bill_id}");
 
-export function billAction(
-  id: string,
-  action: "submit" | "approve" | "archive" | "restore" | "void",
-): Promise<Bill> {
-  return apiFetch<Bill>(`/bills/${id}/${action}`, { method: "POST" });
-}
+export const billAction = (id: string, action: "submit" | "approve" | "archive" | "restore" | "void") =>
+  call(`POST /bills/{bill_id}/${action}`)(id);
 
-export function uploadBillAttachment(id: string, file: File): Promise<Bill> {
-  const formData = new FormData();
-  formData.append("file", file);
-  return apiUpload<Bill>(`/bills/${id}/attachments`, formData);
-}
+export const uploadBillAttachment = (id: string, file: File) =>
+  upload("POST /bills/{bill_id}/attachments")(id, formOf({ file }));
 
-export async function downloadBillAttachment(
-  billId: string,
-  attachment: BillAttachment,
-): Promise<void> {
-  await downloadApiFile(
-    `/api/v1/bills/${billId}/attachments/${attachment.id}`,
-    attachment.filename,
-  );
-}
+export const downloadBillAttachment = (billId: string, attachment: BillAttachment): Promise<void> =>
+  downloadApiFile(`/api/v1/bills/${billId}/attachments/${attachment.id}`, attachment.filename);
 
-export function deleteBillAttachment(billId: string, attachmentId: string): Promise<Bill> {
-  return apiFetch<Bill>(`/bills/${billId}/attachments/${attachmentId}`, { method: "DELETE" });
-}
+export const deleteBillAttachment = call("DELETE /bills/{bill_id}/attachments/{attachment_id}");
 
-export type PaymentDirection = "in" | "out";
+export type PaymentDirection = Schema["PaymentResponse"]["direction"];
 
 export type PaymentMethod = "eft" | "card" | "cash" | "other";
 
 export type Payment = Schema["PaymentResponse"];
 
-type PaymentMethodPayload = {
-  tender?: PaymentMethod;
-  reference?: string;
-};
-
-export type CreatePaymentInPayload = PaymentMethodPayload & {
-  direction: "in";
-  invoice_id: string;
-  amount: string;
-  currency: "ZAR";
-  paid_on: string;
-};
-
-export type CreatePaymentOutPayload = PaymentMethodPayload & {
-  direction: "out";
-  bill_id: string;
-  amount: string;
-  currency: string;
-  fx_to_zar?: string;
-  paid_on: string;
-};
-
 export type PaymentOpenDocument = Schema["PaymentOpenDocument"];
 
 export type PaymentSummary = Schema["PaymentSummary"];
 
-export function listOpenPaymentDocuments(
-  direction: PaymentDirection,
-): Promise<PaymentOpenDocument[]> {
-  return apiFetch<PaymentOpenDocument[]>(`/payments/open-documents?direction=${direction}`);
-}
+export const listOpenPaymentDocuments = (direction: PaymentDirection) =>
+  call("GET /payments/open-documents", { query: { direction } })();
 
-export function getPaymentSummary(): Promise<PaymentSummary> {
-  return apiFetch<PaymentSummary>("/payments/summary");
-}
+export const getPaymentSummary = call("GET /payments/summary");
 
-export function voidPayment(id: string, reason: string): Promise<Payment> {
-  return apiFetch<Payment>(`/payments/${id}/void`, {
-    method: "POST",
-    body: JSON.stringify({ reason }),
-  });
-}
-
-export type CreatePaymentPayload = Schema["PaymentCreate"];
+export const voidPayment = (id: string, reason: string) => send("POST /payments/{payment_id}/void")(id, { reason });
 
 export type PaymentAllocation = Schema["PaymentAllocationResponse"];
 
 export async function listPayments(params?: ListParams): Promise<Page<Payment>> {
-  const page = await apiFetch<Page<Payment>>(`/payments?${buildListQuery(params)}`);
+  const page = await call("GET /payments", { query: listQuery(params) })();
   if (!params?.invoice_id && !params?.bill_id) return page;
   // Document pages show the portion of a receipt applied to that document.
   const items = page.items.map((payment) => {
@@ -1868,56 +1110,22 @@ export async function listPayments(params?: ListParams): Promise<Page<Payment>> 
   return { ...page, items };
 }
 
-export function applyMoneyOnAccount(id: string, payload: Schema["PaymentOnAccountApply"]): Promise<Payment> {
-  return apiFetch<Payment>(`/payments/${id}/apply-on-account`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function undoMoneyOnAccountApplication(id: string, allocationId: string): Promise<Payment> {
-  return apiFetch<Payment>(`/payments/${id}/allocations/${allocationId}/reverse`, { method: "POST" });
-}
+export const applyMoneyOnAccount = send("POST /payments/{payment_id}/apply-on-account");
+export const undoMoneyOnAccountApplication = call("POST /payments/{payment_id}/allocations/{allocation_id}/reverse");
 
 export type BooksDocumentType = Schema["BooksDocumentType"];
 
-export type BooksEventAction = Schema["BooksEventAction"];
-
 export type BooksEvent = Schema["BooksEventResponse"];
 
-export function listBooksEvents(
-  documentType: BooksDocumentType,
-  documentId: string,
-): Promise<BooksEvent[]> {
-  const params = new URLSearchParams({
-    document_type: documentType,
-    document_id: documentId,
-  });
-  return apiFetch<BooksEvent[]>(`/books-events?${params.toString()}`);
-}
+export const listBooksEvents = (documentType: BooksDocumentType, documentId: string) =>
+  call("GET /books-events", { query: { document_type: documentType, document_id: documentId } })();
 
-export function createPayment(payload: CreatePaymentPayload): Promise<Payment> {
-  return apiFetch<Payment>("/payments", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function downloadPaymentPdf(id: string, paymentNumber: string): Promise<void> {
-  await downloadApiFile(`/api/v1/payments/${id}/pdf`, `${paymentNumber}.pdf`);
-}
+export const createPayment = send("POST /payments");
+export const downloadPaymentPdf = downloadPdf("GET /payments/{payment_id}/pdf");
 
 export type JournalStatus = Schema["JournalStatus"];
 
-export type JournalDocumentType =
-  | "invoice"
-  | "credit_note"
-  | "bill"
-  | "payment"
-  | "stock_adjustment"
-  | "manual";
-
-export type JournalLine = Schema["JournalLineResponse"];
+export type JournalDocumentType = Schema["JournalDocumentType"];
 
 export type Journal = Schema["JournalResponse"];
 
@@ -1927,76 +1135,39 @@ export type CreateJournalPayload = Schema["JournalCreate"];
 
 export type JournalListItem = Schema["JournalListItem"];
 
-export function getJournal(id: string): Promise<Journal> {
-  return apiFetch<Journal>(`/journals/${id}`);
-}
+export const getJournal = call("GET /journals/{journal_id}");
 
 export function createJournal(payload: CreateJournalPayload): Promise<Journal> {
-  const memo = payload.memo?.trim();
-  const source = payload.source?.trim();
   const entryDate = payload.entry_date.trim();
   if (!entryDate) {
     throw new ApiError(400, "Entry date is required");
   }
-  const body: CreateJournalPayload = {
+  return send("POST /journals")({
     entry_date: entryDate,
-    source: source || "manual",
+    source: payload.source?.trim() || "manual",
     lines: payload.lines,
-  };
-  if (memo) {
-    body.memo = memo;
-  }
-  if (payload.status) {
-    body.status = payload.status;
-  }
-  return apiFetch<Journal>("/journals", {
-    method: "POST",
-    body: JSON.stringify(body),
+    memo: payload.memo?.trim() || undefined,
+    status: payload.status || undefined,
   });
 }
 
-export function postJournal(id: string): Promise<Journal> {
-  return apiFetch<Journal>(`/journals/${id}/post`, { method: "POST" });
-}
+export const postJournal = call("POST /journals/{journal_id}/post");
 
 /** Drafts only: replaces the date, narration and lines. */
-export function updateJournal(
-  id: string,
-  payload: Pick<CreateJournalPayload, "entry_date" | "memo" | "lines">,
-): Promise<Journal> {
-  return apiFetch<Journal>(`/journals/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
-}
+export const updateJournal = (id: string, payload: Pick<CreateJournalPayload, "entry_date" | "memo" | "lines">) =>
+  send("PATCH /journals/{journal_id}")(id, payload);
 
-export function deleteJournal(id: string): Promise<void> {
-  return apiFetch<void>(`/journals/${id}`, { method: "DELETE" });
-}
-
-export function voidJournal(id: string): Promise<Journal> {
-  return apiFetch<Journal>(`/journals/${id}/void`, { method: "POST" });
-}
-
-export type JournalImportRowError = Schema["JournalImportRowError"];
-
-export type JournalImportPreviewLine = Schema["JournalImportPreviewLine"];
+export const deleteJournal = call("DELETE /journals/{journal_id}");
+export const voidJournal = call("POST /journals/{journal_id}/void");
 
 export type JournalImportPreview = Schema["JournalImportPreviewResponse"];
 
-export function previewJournalImport(file: File): Promise<JournalImportPreview> {
-  const formData = new FormData();
-  formData.append("file", file);
-  return apiUpload<JournalImportPreview>("/journal-imports/preview", formData);
-}
+export const previewJournalImport = (file: File) => upload("POST /journal-imports/preview")(formOf({ file }));
 
 /** Posts one journal per date in the file, all or nothing. */
-export function commitJournalImport(file: File): Promise<Journal[]> {
-  const formData = new FormData();
-  formData.append("file", file);
-  return apiUpload<Journal[]>("/journal-imports/commit", formData);
-}
+export const commitJournalImport = (file: File) => upload("POST /journal-imports/commit")(formOf({ file }));
 
 export type BankDocumentSuggestion = Schema["BankDocumentSuggestion"];
-
-export type BankLineAllocation = Schema["BankLineAllocationResponse"];
 
 export type BankImportLine = Schema["BankImportLineResponse"];
 
@@ -2005,10 +1176,6 @@ export type BankMatchCandidates = Schema["BankMatchCandidates"];
 export type AutoMatchPreviewItem = Schema["AutoMatchPreviewItem"];
 
 export type BankRule = Schema["BankRuleResponse"];
-
-export type CreateBankRulePayload = Schema["BankRuleCreate"];
-
-export type UpdateBankRulePayload = Schema["BankRuleUpdate"];
 
 export type BankImport = Schema["BankImportResponse"];
 
@@ -2020,371 +1187,165 @@ export type BankUnmatchedCount = Schema["BankUnmatchedCount"];
 
 export type BankMatchTarget = { payment_id: string } | { journal_id: string };
 
-export type AgedBucket = Schema["AgedBucket"];
-
 export type AgedLine = Schema["AgedLine"];
 
 export type AgedReport = Schema["AgedReport"];
 
-export type ProfitLossLine = Schema["ProfitLossLine"];
-
-export type ProfitLossReport = Schema["ProfitLossReport"];
-
-export type BalanceSheetLine = Schema["BalanceSheetLine"];
-
-export type BalanceSheetReport = Schema["BalanceSheetReport"];
-
 export type Vat201Draft = Schema["Vat201Draft"];
 
-export function listBankImports(): Promise<BankImportSummary[]> {
-  return apiFetch<BankImportSummary[]>("/bank-imports");
-}
+export const listBankImports = call("GET /bank-imports");
+export const getBankImport = call("GET /bank-imports/{import_id}");
 
-export function getBankImport(id: string): Promise<BankImport> {
-  return apiFetch<BankImport>(`/bank-imports/${id}`);
-}
+export const getBankStatementBalance = (accountId: string, signal: AbortSignal) =>
+  call("GET /bank-imports/statement-balance", { query: { account_id: accountId }, signal })();
 
-export function getBankStatementBalance(
-  accountId: string, signal: AbortSignal,
-): Promise<BankStatementBalance | null> {
-  const params = new URLSearchParams({ account_id: accountId });
-  return apiFetch<BankStatementBalance | null>(`/bank-imports/statement-balance?${params}`, { signal });
-}
+export const updateBankStatementClosing = send("PATCH /bank-imports/{import_id}/statement-closing");
+export const deleteBankImport = call("DELETE /bank-imports/{import_id}");
 
-export function updateBankStatementClosing(id: string, closing: BankStatementClosing): Promise<void> {
-  return apiFetch<void>(`/bank-imports/${id}/statement-closing`, {
-    method: "PATCH",
-    body: JSON.stringify(closing),
-  });
-}
+export const setBankLineExclusion = (importId: string, lineId: string, excluded: boolean) =>
+  send("PATCH /bank-imports/{import_id}/lines/{line_id}/exclusion")(importId, lineId, { excluded });
 
-export function deleteBankImport(id: string): Promise<void> {
-  return apiFetch<void>(`/bank-imports/${id}`, { method: "DELETE" });
-}
+export const listUnmatchedCounts = call("GET /bank-imports/unmatched-counts");
 
-export function setBankLineExclusion(
-  importId: string, lineId: string, excluded: boolean,
-): Promise<void> {
-  return apiFetch<void>(`/bank-imports/${importId}/lines/${lineId}/exclusion`, {
-    method: "PATCH",
-    body: JSON.stringify({ excluded }),
-  });
-}
+export const listUnmatchedLines = (accountId?: string, signal?: AbortSignal) =>
+  call("GET /bank-imports/unmatched-lines", { query: { account_id: accountId?.trim() }, signal })();
 
-export function listUnmatchedCounts(): Promise<BankUnmatchedCount[]> {
-  return apiFetch<BankUnmatchedCount[]>("/bank-imports/unmatched-counts");
-}
+export const listBankMatchCandidates = (importId: string, lineId: string, signal: AbortSignal) =>
+  call("GET /bank-imports/{import_id}/lines/{line_id}/match-candidates", { signal })(importId, lineId);
 
-export function listUnmatchedLines(accountId?: string, signal?: AbortSignal): Promise<BankImportLine[]> {
-  const params = new URLSearchParams();
-  const id = accountId?.trim();
-  if (id) {
-    params.set("account_id", id);
-  }
-  const qs = params.toString();
-  return apiFetch<BankImportLine[]>(`/bank-imports/unmatched-lines${qs ? `?${qs}` : ""}`, { signal });
-}
-
-export function listBankMatchCandidates(
-  importId: string,
-  lineId: string,
-  signal: AbortSignal,
-): Promise<BankMatchCandidates> {
-  return apiFetch<BankMatchCandidates>(
-    `/bank-imports/${importId}/lines/${lineId}/match-candidates`,
-    { signal },
+export const uploadBankImport = (file: File, accountId?: string, closing?: BankStatementClosing) =>
+  upload("POST /bank-imports")(
+    formOf({
+      file,
+      account_id: accountId?.trim() || undefined,
+      closing_balance_zar: closing?.closing_balance_zar?.toString(),
+      closing_date: closing?.closing_date ?? undefined,
+    }),
   );
-}
 
-export function uploadBankImport(
-  file: File, accountId?: string, closing?: BankStatementClosing,
-): Promise<BankImport> {
-  const formData = new FormData();
-  formData.append("file", file);
-  const id = accountId?.trim();
-  if (id) {
-    formData.append("account_id", id);
-  }
-  if (closing?.closing_balance_zar != null) {
-    formData.append("closing_balance_zar", String(closing.closing_balance_zar));
-  }
-  if (closing?.closing_date != null) formData.append("closing_date", closing.closing_date);
-  return apiUpload<BankImport>("/bank-imports", formData);
-}
-
-export function matchBankLine(
-  importId: string,
-  lineId: string,
-  target: BankMatchTarget,
-): Promise<BankImportLine> {
-  const hasPayment = "payment_id" in target;
-  const hasJournal = "journal_id" in target;
-  if (hasPayment === hasJournal) {
+export function matchBankLine(importId: string, lineId: string, target: BankMatchTarget): Promise<BankImportLine> {
+  if ("payment_id" in target === "journal_id" in target) {
     throw new ApiError(400, "Provide exactly one of payment_id or journal_id");
   }
-  return apiFetch<BankImportLine>(`/bank-imports/${importId}/lines/${lineId}/match`, {
-    method: "POST",
-    body: JSON.stringify(target),
-  });
+  return send("POST /bank-imports/{import_id}/lines/{line_id}/match")(importId, lineId, target);
 }
 
-export function matchBankDocument(
+export const matchBankDocument = (
   importId: string,
   lineId: string,
   target: ({ invoice_id: string } | { bill_id: string }) & {
     difference_account_id?: string;
     foreign_amount?: string;
   },
-): Promise<BankImportLine> {
-  return apiFetch<BankImportLine>(`/bank-imports/${importId}/lines/${lineId}/match-document`, {
-    method: "POST",
-    body: JSON.stringify(target),
-  });
-}
+) => send("POST /bank-imports/{import_id}/lines/{line_id}/match-document")(importId, lineId, target);
 
-export function splitBankLine(
+export const splitBankLine = (
   importId: string,
   lineId: string,
   allocations: Array<{ invoice_id?: string; bill_id?: string; amount: string }>,
-): Promise<BankImportLine> {
-  return apiFetch<BankImportLine>(`/bank-imports/${importId}/lines/${lineId}/split`, {
-    method: "POST",
-    body: JSON.stringify({ allocations }),
-  });
-}
+) => send("POST /bank-imports/{import_id}/lines/{line_id}/split")(importId, lineId, { allocations });
 
-export function previewAutoMatch(accountId?: string): Promise<{ matches: AutoMatchPreviewItem[] }> {
-  const params = new URLSearchParams();
-  if (accountId) {
-    params.set("account_id", accountId);
-  }
-  const qs = params.toString();
-  return apiFetch(`/bank-imports/auto-match/preview${qs ? `?${qs}` : ""}`, { method: "POST" });
-}
+export const previewAutoMatch = (accountId?: string) =>
+  call("POST /bank-imports/auto-match/preview", { query: { account_id: accountId } })();
 
-export function confirmAutoMatch(matches: AutoMatchPreviewItem[]): Promise<Schema["AutoMatchConfirmResult"]> {
-  const payload: Schema["AutoMatchConfirmRequest"] = {
+export const confirmAutoMatch = (matches: AutoMatchPreviewItem[]) =>
+  send("POST /bank-imports/auto-match/confirm")({
     line_ids: matches.map((item) => item.line_id),
     expected_targets: Object.fromEntries(matches.map(({ line_id, kind, document_id }) =>
       [line_id, { kind, document_id }],
     )),
-  };
-  return apiFetch("/bank-imports/auto-match/confirm", {
-    method: "POST",
-    body: JSON.stringify(payload),
   });
-}
 
-export function listBankRules(bankAccountId?: string): Promise<BankRule[]> {
-  const params = new URLSearchParams();
-  const id = bankAccountId?.trim();
-  if (id) {
-    params.set("bank_account_id", id);
-  }
-  const qs = params.toString();
-  return apiFetch<BankRule[]>(`/bank-rules${qs ? `?${qs}` : ""}`);
-}
+export const listBankRules = (bankAccountId?: string) =>
+  call("GET /bank-rules", { query: { bank_account_id: bankAccountId?.trim() } })();
 
-export function createBankRule(payload: CreateBankRulePayload): Promise<BankRule> {
-  return apiFetch<BankRule>("/bank-rules", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
+export const createBankRule = send("POST /bank-rules");
+export const deleteBankRule = call("DELETE /bank-rules/{rule_id}");
 
-export function updateBankRule(id: string, payload: UpdateBankRulePayload): Promise<BankRule> {
-  return apiFetch<BankRule>(`/bank-rules/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
-}
+export const applyRule = (importId: string, lineId: string, ruleId: string) =>
+  send("POST /bank-imports/{import_id}/lines/{line_id}/apply-rule")(importId, lineId, { rule_id: ruleId });
 
-export function deleteBankRule(id: string): Promise<void> {
-  return apiFetch<void>(`/bank-rules/${id}`, { method: "DELETE" });
-}
+export const recodeLine = (importId: string, lineId: string, accountId: string) =>
+  send("POST /bank-imports/{import_id}/lines/{line_id}/recode")(importId, lineId, { account_id: accountId });
 
-export function applyRule(
-  importId: string,
-  lineId: string,
-  ruleId: string,
-): Promise<BankImportLine> {
-  return apiFetch<BankImportLine>(`/bank-imports/${importId}/lines/${lineId}/apply-rule`, {
-    method: "POST",
-    body: JSON.stringify({ rule_id: ruleId }),
-  });
-}
+export const createBankLineJournal = send("POST /bank-imports/{import_id}/lines/{line_id}/journal");
+export const unmatchBankLine = call("POST /bank-imports/{import_id}/lines/{line_id}/unmatch");
 
-export function recodeLine(
-  importId: string,
-  lineId: string,
-  accountId: string,
-): Promise<BankImportLine> {
-  return apiFetch<BankImportLine>(`/bank-imports/${importId}/lines/${lineId}/recode`, {
-    method: "POST",
-    body: JSON.stringify({ account_id: accountId }),
-  });
-}
+/** Blank report dates fall back to today and, for a range, the first of this month. */
+const orToday = (value: string) => value.trim() || localIsoDate();
+const reportRange = (fromDate: string, toDate: string) => ({
+  from: fromDate.trim() || `${localIsoDate().slice(0, 7)}-01`,
+  to: orToday(toDate),
+});
 
-export function createBankLineJournal(
-  importId: string,
-  lineId: string,
-  body: { account_id: string; memo: string },
-): Promise<BankImportLine> {
-  return apiFetch<BankImportLine>(`/bank-imports/${importId}/lines/${lineId}/journal`, {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
-}
+type CsvReport = Extract<BodylessRoute, `GET /reports/${string}/csv`> extends `GET /reports/${infer Name}/csv` ? Name : never;
 
-export function unmatchBankLine(importId: string, lineId: string): Promise<BankImportLine> {
-  return apiFetch<BankImportLine>(`/bank-imports/${importId}/lines/${lineId}/unmatch`, { method: "POST" });
-}
+/** Saves a report that has no dates, named with today's. */
+const downloadTodayCsv = (report: CsvReport) => (): Promise<void> =>
+  downloadApiFile(`/api/v1/reports/${report}/csv`, `${report}-${localIsoDate()}.csv`);
 
-function reportMonthStartIso(): string {
-  return `${localIsoDate().slice(0, 7)}-01`;
-}
-
-function requireIsoDate(value: string, fallback: string): string {
-  return value.trim() || fallback;
-}
-
-export function getAgedAr(asOf: string): Promise<AgedReport> {
-  const date = requireIsoDate(asOf, localIsoDate());
-  return apiFetch<AgedReport>(`/reports/aged-ar?as_of=${encodeURIComponent(date)}`);
-}
-
-export function getAgedAp(asOf: string): Promise<AgedReport> {
-  const date = requireIsoDate(asOf, localIsoDate());
-  return apiFetch<AgedReport>(`/reports/aged-ap?as_of=${encodeURIComponent(date)}`);
-}
-
-export function getProfitLoss(fromDate: string, toDate: string): Promise<ProfitLossReport> {
-  const from = requireIsoDate(fromDate, reportMonthStartIso());
-  const to = requireIsoDate(toDate, localIsoDate());
-  return apiFetch<ProfitLossReport>(
-    `/reports/profit-loss?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+const downloadRangeCsv = (report: CsvReport, fromDate: string, toDate: string, source?: string): Promise<void> => {
+  const range = reportRange(fromDate, toDate);
+  return downloadApiFile(
+    `/api/v1/reports/${report}/csv${queryString({ ...range, source })}`,
+    `${report}-${range.from}-to-${range.to}.csv`,
   );
-}
+};
 
-export function getBalanceSheet(asOf: string): Promise<BalanceSheetReport> {
-  const date = requireIsoDate(asOf, localIsoDate());
-  return apiFetch<BalanceSheetReport>(
-    `/reports/balance-sheet?as_of=${encodeURIComponent(date)}`,
-  );
-}
+export const getAgedAr = (asOf: string) => call("GET /reports/aged-ar", { query: { as_of: orToday(asOf) } })();
 
-export function getVat201Draft(fromDate: string, toDate: string): Promise<Vat201Draft> {
-  const from = requireIsoDate(fromDate, reportMonthStartIso());
-  const to = requireIsoDate(toDate, localIsoDate());
-  return apiFetch<Vat201Draft>(
-    `/reports/vat201?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-  );
-}
+export const getAgedAp = (asOf: string) => call("GET /reports/aged-ap", { query: { as_of: orToday(asOf) } })();
 
-export async function downloadVat201Csv(fromDate: string, toDate: string): Promise<void> {
-  const from = requireIsoDate(fromDate, reportMonthStartIso());
-  const to = requireIsoDate(toDate, localIsoDate());
-  await downloadApiFile(
-    `/api/v1/reports/vat201/csv?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-    `vat201-draft-${from}-to-${to}.csv`,
-  );
-}
-
-export async function downloadVat201Pdf(fromDate: string, toDate: string): Promise<void> {
-  const from = requireIsoDate(fromDate, reportMonthStartIso());
-  const to = requireIsoDate(toDate, localIsoDate());
-  await downloadApiFile(
-    `/api/v1/reports/vat201/pdf?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-    `vat201-draft-${from}-to-${to}.pdf`,
-  );
-}
-
-export type Vat201PeriodStatus = Schema["Vat201PeriodStatus"];
+export const getBalanceSheet = (asOf: string) =>
+  call("GET /reports/balance-sheet", { query: { as_of: orToday(asOf) } })();
 
 export type Vat201Period = Schema["Vat201PeriodResponse"];
 
-export type Vat201PeriodDetail = Schema["Vat201PeriodDetailResponse"];
-
 export type CreateVat201PeriodPayload = Schema["Vat201PeriodCreate"];
 
-export function listVat201Periods(): Promise<Vat201Period[]> {
-  return apiFetch<Vat201Period[]>("/vat201/periods");
-}
+export const listVat201Periods = call("GET /vat201/periods");
 
-export function createVat201Period(
-  payload: CreateVat201PeriodPayload,
-): Promise<Vat201PeriodDetail> {
+export const createVat201Period = (payload: CreateVat201PeriodPayload) =>
+  send("POST /vat201/periods")(requirePeriod(payload));
+
+export const getVat201Period = call("GET /vat201/periods/{period_id}");
+
+export const lockVat201Period = (id: string, options?: { lock_books?: boolean }) =>
+  send("POST /vat201/periods/{period_id}/lock")(id, { lock_books: options?.lock_books || undefined });
+
+export const reopenVat201Period = (id: string, reason: string) =>
+  send("POST /vat201/periods/{period_id}/reopen")(id, { reason: requireReason(reason) });
+
+function requirePeriod(payload: { period_from: string; period_to: string }) {
   const period_from = payload.period_from.trim();
   const period_to = payload.period_to.trim();
   if (!period_from || !period_to) {
     throw new ApiError(400, "period_from and period_to are required");
   }
-  return apiFetch<Vat201PeriodDetail>("/vat201/periods", {
-    method: "POST",
-    body: JSON.stringify({ period_from, period_to }),
-  });
+  return { period_from, period_to };
 }
 
-export function getVat201Period(id: string): Promise<Vat201PeriodDetail> {
-  return apiFetch<Vat201PeriodDetail>(`/vat201/periods/${id}`);
-}
-
-export function lockVat201Period(
-  id: string,
-  options?: { lock_books?: boolean },
-): Promise<Vat201PeriodDetail> {
-  const body: { lock_books?: boolean } = {};
-  if (options?.lock_books) {
-    body.lock_books = true;
-  }
-  return apiFetch<Vat201PeriodDetail>(`/vat201/periods/${id}/lock`, {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
-}
-
-export function reopenVat201Period(id: string, reason: string): Promise<Vat201PeriodDetail> {
+function requireReason(reason: string): string {
   const trimmed = reason.trim();
   if (!trimmed) {
     throw new ApiError(400, "reason is required");
   }
-  return apiFetch<Vat201PeriodDetail>(`/vat201/periods/${id}/reopen`, {
-    method: "POST",
-    body: JSON.stringify({ reason: trimmed }),
-  });
+  return trimmed;
 }
 
-async function downloadVat201PeriodFile(id: string, kind: "csv" | "pdf"): Promise<void> {
-  await downloadApiFile(`/api/v1/vat201/periods/${id}/${kind}`, `vat201-period-${id}.${kind}`);
-}
+const downloadVat201PeriodFile = (kind: "csv" | "pdf") => (id: string): Promise<void> =>
+  downloadApiFile(`/api/v1/vat201/periods/${id}/${kind}`, `vat201-period-${id}.${kind}`);
 
-export function downloadVat201PeriodCsv(id: string): Promise<void> {
-  return downloadVat201PeriodFile(id, "csv");
-}
-
-export function downloadVat201PeriodPdf(id: string): Promise<void> {
-  return downloadVat201PeriodFile(id, "pdf");
-}
+export const downloadVat201PeriodCsv = downloadVat201PeriodFile("csv");
+export const downloadVat201PeriodPdf = downloadVat201PeriodFile("pdf");
 
 export type StockValuationLine = Schema["StockValuationLine"];
 
-export type StockValuationReport = Schema["StockValuationReport"];
-
 export type AgedStockLine = Schema["AgedStockLine"];
-
-export type AgedStockBucket = Schema["AgedStockBucket"];
 
 export type AgedStockReport = Schema["AgedStockReport"];
 
 export type SalesBySkuLine = Schema["SalesBySkuLine"];
-
-export type SalesBySkuReport = Schema["SalesBySkuReport"];
-
-export type SalesVatReport = Schema["SalesVatReport"];
-
-export type TrialBalanceLine = Schema["TrialBalanceLine"];
-
-export type TrialBalanceReport = Schema["TrialBalanceReport"];
 
 export type JournalReportLine = Schema["JournalReportLine"];
 
@@ -2392,282 +1353,105 @@ export type JournalReportEntry = Schema["JournalReportEntry"];
 
 export type JournalReport = Schema["JournalReport"];
 
-export type CashSummaryAccount = Schema["CashSummaryAccount"];
+export const getStockValuation = call("GET /reports/stock-valuation");
+export const getAgedStock = call("GET /reports/aged-stock");
 
-export type CashSummaryReport = Schema["CashSummaryReport"];
+export const getSalesBySku = (fromDate: string, toDate: string) =>
+  call("GET /reports/sales-by-sku", { query: reportRange(fromDate, toDate) })();
 
-export function getStockValuation(): Promise<StockValuationReport> {
-  return apiFetch<StockValuationReport>("/reports/stock-valuation");
-}
-
-export function getAgedStock(): Promise<AgedStockReport> {
-  return apiFetch<AgedStockReport>("/reports/aged-stock");
-}
-
-export function getSalesBySku(fromDate: string, toDate: string): Promise<SalesBySkuReport> {
-  const from = requireIsoDate(fromDate, reportMonthStartIso());
-  const to = requireIsoDate(toDate, localIsoDate());
-  return apiFetch<SalesBySkuReport>(
-    `/reports/sales-by-sku?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-  );
-}
-
-export function getSalesVat(fromDate: string, toDate: string): Promise<SalesVatReport> {
-  const from = requireIsoDate(fromDate, reportMonthStartIso());
-  const to = requireIsoDate(toDate, localIsoDate());
-  return apiFetch<SalesVatReport>(
-    `/reports/sales-vat?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-  );
-}
+export const getSalesVat = (fromDate: string, toDate: string) =>
+  call("GET /reports/sales-vat", { query: reportRange(fromDate, toDate) })();
 
 export type AbcClass = "A" | "B" | "C";
 
 export type SkuCriticalityLine = WithLiteral<Schema["SkuCriticalityLine"], "abc_class", AbcClass>;
 
-export type SkuCriticalityCategoryLine = WithLiteral<Schema["SkuCriticalityCategoryLine"], "abc_class", AbcClass>;
+type SkuCriticalityCategoryLine = WithLiteral<Schema["SkuCriticalityCategoryLine"], "abc_class", AbcClass>;
 
 export type SkuCriticalityReport = Omit<Schema["SkuCriticalityReport"], "lines" | "categories"> & {
   lines: SkuCriticalityLine[];
   categories: SkuCriticalityCategoryLine[];
 };
 
-export function getSkuCriticality(fromDate: string, toDate: string): Promise<SkuCriticalityReport> {
-  const from = requireIsoDate(fromDate, reportMonthStartIso());
-  const to = requireIsoDate(toDate, localIsoDate());
-  return apiFetch<SkuCriticalityReport>(
-    `/reports/sku-criticality?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-  );
-}
+export const getSkuCriticality = (fromDate: string, toDate: string) =>
+  apiFetch<SkuCriticalityReport>(`/reports/sku-criticality${queryString(reportRange(fromDate, toDate))}`);
 
 export type SupplierLeadTimeRow = Schema["SupplierLeadTimeLine"];
 
 export type SkuLeadTimeRow = Schema["SkuLeadTimeLine"];
 
-export type SupplierLeadTimesReport = {
-  rows: SupplierLeadTimeRow[];
-};
+export const getSupplierLeadTimes = async () => ({ rows: (await call("GET /reports/supplier-lead-times")()).lines });
 
-export type SkuLeadTimesReport = {
-  rows: SkuLeadTimeRow[];
-};
+export const getSkuLeadTimes = async (skuId?: string) => ({
+  rows: (await call("GET /reports/sku-lead-times", { query: { sku_id: skuId } })()).lines,
+});
 
-export async function getSupplierLeadTimes(): Promise<SupplierLeadTimesReport> {
-  const payload = await apiFetch<Schema["SupplierLeadTimesReport"]>("/reports/supplier-lead-times");
-  return { rows: payload.lines };
-}
+export const downloadStockValuationCsv = downloadTodayCsv("stock-valuation");
+export const downloadAgedStockCsv = downloadTodayCsv("aged-stock");
 
-export async function getSkuLeadTimes(skuId?: string): Promise<SkuLeadTimesReport> {
-  const payload = await apiFetch<Schema["SkuLeadTimesReport"]>(skuId ? `/reports/sku-lead-times?sku_id=${encodeURIComponent(skuId)}` : "/reports/sku-lead-times");
-  return { rows: payload.lines };
-}
+export const downloadSalesBySkuCsv = (from: string, to: string) => downloadRangeCsv("sales-by-sku", from, to);
 
-export async function downloadStockValuationCsv(): Promise<void> {
-  await downloadApiFile("/api/v1/reports/stock-valuation/csv", `stock-valuation-${localIsoDate()}.csv`);
-}
+export const downloadSkuCriticalityCsv = (from: string, to: string) => downloadRangeCsv("sku-criticality", from, to);
 
-export async function downloadAgedStockCsv(): Promise<void> {
-  await downloadApiFile("/api/v1/reports/aged-stock/csv", `aged-stock-${localIsoDate()}.csv`);
-}
+export const downloadSalesVatCsv = (from: string, to: string) => downloadRangeCsv("sales-vat", from, to);
 
-export async function downloadSalesBySkuCsv(fromDate: string, toDate: string): Promise<void> {
-  const from = requireIsoDate(fromDate, reportMonthStartIso());
-  const to = requireIsoDate(toDate, localIsoDate());
-  await downloadApiFile(
-    `/api/v1/reports/sales-by-sku/csv?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-    `sales-by-sku-${from}-to-${to}.csv`,
-  );
-}
+export const downloadSupplierLeadTimesCsv = downloadTodayCsv("supplier-lead-times");
+export const downloadSkuLeadTimesCsv = downloadTodayCsv("sku-lead-times");
 
-export async function downloadSkuCriticalityCsv(fromDate: string, toDate: string): Promise<void> {
-  const from = requireIsoDate(fromDate, reportMonthStartIso());
-  const to = requireIsoDate(toDate, localIsoDate());
-  await downloadApiFile(
-    `/api/v1/reports/sku-criticality/csv?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-    `sku-criticality-${from}-to-${to}.csv`,
-  );
-}
+export const getTrialBalance = (asOf: string) =>
+  call("GET /reports/trial-balance", { query: { as_of: orToday(asOf) } })();
 
-export async function downloadSalesVatCsv(fromDate: string, toDate: string): Promise<void> {
-  const from = requireIsoDate(fromDate, reportMonthStartIso());
-  const to = requireIsoDate(toDate, localIsoDate());
-  await downloadApiFile(
-    `/api/v1/reports/sales-vat/csv?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-    `sales-vat-${from}-to-${to}.csv`,
-  );
-}
+export const getJournalsReport = (fromDate: string, toDate: string, source?: string) =>
+  call("GET /reports/journals", { query: { ...reportRange(fromDate, toDate), source: source?.trim() } })();
 
-export async function downloadSupplierLeadTimesCsv(): Promise<void> {
-  await downloadApiFile("/api/v1/reports/supplier-lead-times/csv", `supplier-lead-times-${localIsoDate()}.csv`);
-}
-
-export async function downloadSkuLeadTimesCsv(): Promise<void> {
-  await downloadApiFile("/api/v1/reports/sku-lead-times/csv", `sku-lead-times-${localIsoDate()}.csv`);
-}
-
-function journalsReportQuery(fromDate: string, toDate: string, source?: string): string {
-  const from = requireIsoDate(fromDate, reportMonthStartIso());
-  const to = requireIsoDate(toDate, localIsoDate());
-  const params = new URLSearchParams({ from, to });
-  const trimmed = source?.trim();
-  if (trimmed) {
-    params.set("source", trimmed);
-  }
-  return params.toString();
-}
-
-export function getTrialBalance(asOf: string): Promise<TrialBalanceReport> {
-  const date = requireIsoDate(asOf, localIsoDate());
-  return apiFetch<TrialBalanceReport>(
-    `/reports/trial-balance?as_of=${encodeURIComponent(date)}`,
-  );
-}
-
-export function getJournalsReport(
-  fromDate: string,
-  toDate: string,
-  source?: string,
-): Promise<JournalReport> {
-  return apiFetch<JournalReport>(`/reports/journals?${journalsReportQuery(fromDate, toDate, source)}`);
-}
-
-export function getCashSummary(fromDate: string, toDate: string): Promise<CashSummaryReport> {
-  const from = requireIsoDate(fromDate, reportMonthStartIso());
-  const to = requireIsoDate(toDate, localIsoDate());
-  return apiFetch<CashSummaryReport>(
-    `/reports/cash-summary?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-  );
-}
-
-export async function downloadTrialBalanceCsv(asOf: string): Promise<void> {
-  const date = requireIsoDate(asOf, localIsoDate());
-  await downloadApiFile(
-    `/api/v1/reports/trial-balance/csv?as_of=${encodeURIComponent(date)}`,
+export const downloadTrialBalanceCsv = (asOf: string): Promise<void> => {
+  const date = orToday(asOf);
+  return downloadApiFile(
+    `/api/v1/reports/trial-balance/csv${queryString({ as_of: date })}`,
     `trial-balance-${date}.csv`,
   );
-}
+};
 
-export async function downloadJournalsCsv(
-  fromDate: string,
-  toDate: string,
-  source?: string,
-): Promise<void> {
-  const from = requireIsoDate(fromDate, reportMonthStartIso());
-  const to = requireIsoDate(toDate, localIsoDate());
-  await downloadApiFile(
-    `/api/v1/reports/journals/csv?${journalsReportQuery(fromDate, toDate, source)}`,
-    `journals-${from}-to-${to}.csv`,
-  );
-}
+export const downloadJournalsCsv = (from: string, to: string, source?: string) =>
+  downloadRangeCsv("journals", from, to, source?.trim());
 
-export async function downloadCashSummaryCsv(fromDate: string, toDate: string): Promise<void> {
-  const from = requireIsoDate(fromDate, reportMonthStartIso());
-  const to = requireIsoDate(toDate, localIsoDate());
-  await downloadApiFile(
-    `/api/v1/reports/cash-summary/csv?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-    `cash-summary-${from}-to-${to}.csv`,
-  );
-}
-
-export type SkuSearchHit = Schema["SkuSearchHit"];
-
-export type PurchaseOrderSearchHit = Schema["PurchaseOrderSearchHit"];
-
-export type InvoiceSearchHit = Schema["InvoiceSearchHit"];
+export const downloadCashSummaryCsv = (from: string, to: string) => downloadRangeCsv("cash-summary", from, to);
 
 export type SearchResponse = Schema["SearchResponse"];
 
 export type DocumentSequence = Schema["DocumentSequenceResponse"];
 
-export type DocumentSequenceUpdate = Schema["DocumentSequenceUpdateItem"];
-
 export type AppSettings = Schema["SettingsResponse"];
 
 export type UnitCostAuditEntry = Schema["UnitCostAuditResponse"];
 
-function withPickSettings(raw: AppSettings): AppSettings {
-  const pick = normalizePickSettings(raw);
-  return {
-    ...raw,
-    always_prefer_warehouse: pick.always_prefer_warehouse,
-    pick_priority: pick.pick_priority,
-  };
-}
+const withPickSettings = (raw: AppSettings): AppSettings => ({ ...raw, ...normalizePickSettings(raw) });
 
 export type HomePerformance = Schema["HomePerformanceResponse"];
 
-export function getHomePerformance(days: 7 | 30, locationId: string, signal?: AbortSignal): Promise<HomePerformance> {
-  const params = new URLSearchParams({ days: String(days) });
-  if (locationId) params.set("location_id", locationId);
-  return apiFetch<HomePerformance>(`/home/performance?${params}`, { signal });
-}
+export const getHomePerformance = (days: 7 | 30, locationId: string, signal?: AbortSignal) =>
+  call("GET /home/performance", { query: { days: `${days}`, location_id: locationId }, signal })();
 
 export function searchAll(q: string, signal?: AbortSignal): Promise<SearchResponse> {
   return apiFetch<SearchResponse>(`/search?q=${encodeURIComponent(q)}`, { signal });
 }
 
-export function getSettings(): Promise<AppSettings> {
-  return apiFetch<AppSettings>("/settings").then(withPickSettings);
-}
+export const getSettings = () => call("GET /settings")().then(withPickSettings);
 
+export const updateSettings = (payload: Schema["SettingsUpdate"]) =>
+  send("PATCH /settings")(payload).then(withPickSettings);
 
-export function updateSettings(payload: Partial<import("./label-settings").LabelSettings> & {
-  financial_year_start_month?: number;
-  vat_rate?: string;
-  home_currency?: string;
-  always_prefer_warehouse?: boolean;
-  pick_priority?: string[];
-  legal_name?: string;
-  trading_name?: string | null;
-  address?: string;
-  vat_number?: string;
-  cipc_number?: string | null;
-  bank_name?: string | null;
-  bank_account?: string | null;
-  bank_branch_code?: string | null;
-  has_logo?: boolean;
-  max_till_discount_percent?: string | null;
-  po_approval_threshold_zar?: string | null;
-  payment_terms_days?: number;
-  default_receive_location_id?: string | null;
-  default_till_location_id?: string | null;
-  till_hold_hours?: number;
-  document_sequences?: DocumentSequenceUpdate[];
-}): Promise<AppSettings> {
-  return apiFetch<AppSettings>("/settings", {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  }).then(withPickSettings);
-}
-
-export function uploadCompanyLogo(file: File): Promise<AppSettings> {
-  const formData = new FormData();
-  formData.append("logo", file);
-  return apiUpload<AppSettings>("/settings/logo", formData).then(withPickSettings);
-}
+export const uploadCompanyLogo = (file: File) =>
+  upload("POST /settings/logo")(formOf({ logo: file })).then(withPickSettings);
 
 export function settingsLogoUrl(): string {
   return "/api/v1/settings/logo";
 }
 
-export type {
-  DocumentKind,
-  DocumentSectionKey,
-  DocumentTemplate,
-  DocumentTemplateResponse,
-} from "./document-template";
+export const getDocumentTemplate = call("GET /settings/document-template");
 
-export function getDocumentTemplate(): Promise<import("./document-template").DocumentTemplateResponse> {
-  return apiFetch("/settings/document-template");
-}
-
-export function saveDocumentTemplate(
-  template: import("./document-template").DocumentTemplate,
-): Promise<import("./document-template").DocumentTemplateResponse> {
-  return apiFetch("/settings/document-template", {
-    method: "PUT",
-    body: JSON.stringify(template),
-  });
-}
+export const saveDocumentTemplate = (template: import("./document-template").DocumentTemplate) =>
+  send("PUT /settings/document-template")(template);
 
 /** The draft template printed as a real PDF; sample data unless a document id is given. */
 export async function previewDocumentTemplate(
@@ -2695,80 +1479,35 @@ export async function previewDocumentTemplate(
   return response.blob();
 }
 
-export type BooksPeriodStatus = Schema["BooksPeriodStatus"];
-
 export type BooksPeriod = Schema["BooksPeriodResponse"];
 
 export type BooksPeriodDetail = Schema["BooksPeriodDetailResponse"];
 
 export type CreateBooksPeriodPayload = Schema["BooksPeriodCreate"];
 
-export function listBooksPeriods(): Promise<BooksPeriod[]> {
-  return apiFetch<BooksPeriod[]>("/books-periods");
-}
+export const listBooksPeriods = call("GET /books-periods");
+export const getBooksPeriod = call("GET /books-periods/{period_id}");
 
-export function getBooksPeriod(id: string): Promise<BooksPeriodDetail> {
-  return apiFetch<BooksPeriodDetail>(`/books-periods/${id}`);
-}
+export const createBooksPeriod = (payload: CreateBooksPeriodPayload) =>
+  send("POST /books-periods")(requirePeriod(payload));
 
-export function createBooksPeriod(payload: CreateBooksPeriodPayload): Promise<BooksPeriod> {
-  const period_from = payload.period_from.trim();
-  const period_to = payload.period_to.trim();
-  if (!period_from || !period_to) {
-    throw new ApiError(400, "period_from and period_to are required");
-  }
-  return apiFetch<BooksPeriod>("/books-periods", {
-    method: "POST",
-    body: JSON.stringify({ period_from, period_to }),
-  });
-}
+export const lockBooksPeriod = call("POST /books-periods/{period_id}/lock");
 
-export function lockBooksPeriod(id: string): Promise<BooksPeriod> {
-  return apiFetch<BooksPeriod>(`/books-periods/${id}/lock`, { method: "POST" });
-}
-
-export function reopenBooksPeriod(id: string, reason: string): Promise<BooksPeriod> {
-  const trimmed = reason.trim();
-  if (!trimmed) {
-    throw new ApiError(400, "reason is required");
-  }
-  return apiFetch<BooksPeriod>(`/books-periods/${id}/reopen`, {
-    method: "POST",
-    body: JSON.stringify({ reason: trimmed }),
-  });
-}
+export const reopenBooksPeriod = (id: string, reason: string) =>
+  send("POST /books-periods/{period_id}/reopen")(id, { reason: requireReason(reason) });
 
 export type AuditEvent = Schema["AuditEventItem"];
 
-export function listCostAudit(
-  skuId: string,
-  locationId?: string,
-): Promise<UnitCostAuditEntry[]> {
-  const query = locationId ? `?location_id=${encodeURIComponent(locationId)}` : "";
-  return apiFetch<UnitCostAuditEntry[]>(`/skus/${skuId}/cost-audit${query}`);
-}
+export const listCostAudit = (skuId: string, locationId?: string) =>
+  call("GET /skus/{sku_id}/cost-audit", { query: { location_id: locationId } })(skuId);
 
-export function correctUnitCost(
-  skuId: string,
-  payload: { location_id: string; unit_cost_zar: string },
-): Promise<UnitCostAuditEntry> {
-  return apiFetch<UnitCostAuditEntry>(`/skus/${skuId}/unit-cost`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
-}
+export const correctUnitCost = send("PATCH /skus/{sku_id}/unit-cost");
 
 export type StockReturnReason = Schema["StockReturnReason"];
 
 export type StockReturnDisposition = Schema["StockReturnDisposition"];
 
 export type StockReturnStatus = Schema["StockReturnStatus"];
-
-export type StockReturnLine = Schema["StockReturnLineResponse"];
-
-export type StockReturn = Schema["StockReturnResponse"];
-
-export type CreateStockReturnLinePayload = Schema["StockReturnLineCreate"];
 
 export type CreateStockReturnPayload = Schema["StockReturnCreate"];
 
@@ -2793,65 +1532,34 @@ export const RETURN_DISPOSITION_LABELS: Record<StockReturnDisposition, string> =
 
 export type StockReturnListItem = Schema["StockReturnListItem"];
 
-export function getReturn(id: string): Promise<StockReturn> {
-  return apiFetch<StockReturn>(`/returns/${id}`);
-}
-
-export function createReturn(payload: CreateStockReturnPayload): Promise<StockReturn> {
-  const notes = payload.notes?.trim();
-  const body: CreateStockReturnPayload = {
+export const createReturn = (payload: CreateStockReturnPayload) =>
+  send("POST /returns")({
     invoice_id: payload.invoice_id,
     location_id: payload.location_id,
     reason: payload.reason,
     disposition: payload.disposition,
     lines: payload.lines,
-  };
-  if (notes) {
-    body.notes = notes;
-  }
-  return apiFetch<StockReturn>("/returns", {
-    method: "POST",
-    body: JSON.stringify(body),
+    notes: payload.notes?.trim() || undefined,
   });
-}
 
-export function completeReturn(id: string): Promise<StockReturn> {
-  return apiFetch<StockReturn>(`/returns/${id}/complete`, { method: "POST" });
-}
+export const completeReturn = call("POST /returns/{return_id}/complete");
+export const cancelReturn = call("POST /returns/{return_id}/cancel");
 
-export function cancelReturn(id: string): Promise<StockReturn> {
-  return apiFetch<StockReturn>(`/returns/${id}/cancel`, { method: "POST" });
-}
-
-export type LaybyStatus = Schema["LaybyStatus"];
-
-export type LaybyTender = "cash" | "card";
-
-export type LaybyLine = Schema["LaybyLineResponse"];
-
-export type LaybyPayment = Schema["LaybyPaymentResponse"];
+export type LaybyTender = Schema["LaybyCreate"]["tender"];
 
 export type LaybyListItem = Schema["LaybyListItem"];
 
 export type Layby = Schema["LaybyResponse"];
 
-export type CreateLaybyLinePayload = Schema["LaybyLineCreate"];
-
 export type CreateLaybyPayload = Schema["LaybyCreate"];
 
-export type AddLaybyPaymentPayload = Schema["LaybyPaymentCreate"];
+export const listLaybys = (params?: ListParams) =>
+  apiFetch<Page<LaybyListItem>>(`/laybys${queryString(listQuery(params))}`);
 
-export function listLaybys(params?: ListParams): Promise<Page<LaybyListItem>> {
-  return apiFetch<Page<LaybyListItem>>(`/laybys?${buildListQuery(params)}`);
-}
+export const getLayby = call("GET /laybys/{layby_id}");
 
-export function getLayby(id: string): Promise<Layby> {
-  return apiFetch<Layby>(`/laybys/${id}`);
-}
-
-export function createLayby(payload: CreateLaybyPayload): Promise<Layby> {
-  const notes = payload.notes?.trim();
-  const body: CreateLaybyPayload = {
+export const createLayby = (payload: CreateLaybyPayload) =>
+  send("POST /laybys")({
     customer_id: payload.customer_id,
     location_id: payload.location_id,
     due_date: payload.due_date,
@@ -2859,48 +1567,19 @@ export function createLayby(payload: CreateLaybyPayload): Promise<Layby> {
     deposit_amount: payload.deposit_amount,
     tender: payload.tender,
     lines: payload.lines,
-  };
-  if (notes) {
-    body.notes = notes;
-  }
-  return apiFetch<Layby>("/laybys", {
-    method: "POST",
-    body: JSON.stringify(body),
+    notes: payload.notes?.trim() || undefined,
   });
-}
 
 /** The layby cart priced exactly as creating it would. */
-export function previewLaybyPrices(
-  payload: Schema["LaybyPreviewRequest"],
-  signal?: AbortSignal,
-): Promise<SalePricePreview> {
-  return apiFetch<SalePricePreview>("/laybys/preview", {
-    method: "POST",
-    body: JSON.stringify(payload),
-    signal,
-  });
-}
+export const previewLaybyPrices = (payload: Schema["LaybyPreviewRequest"], signal?: AbortSignal) =>
+  send("POST /laybys/preview", { signal })(payload);
 
-export function addLaybyPayment(id: string, payload: AddLaybyPaymentPayload): Promise<Layby> {
-  return apiFetch<Layby>(`/laybys/${id}/payments`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
+export const addLaybyPayment = send("POST /laybys/{layby_id}/payments");
+export const completeLayby = call("POST /laybys/{layby_id}/complete");
+export const cancelLayby = call("POST /laybys/{layby_id}/cancel");
 
-export function completeLayby(id: string): Promise<Layby> {
-  return apiFetch<Layby>(`/laybys/${id}/complete`, { method: "POST" });
-}
-
-export function cancelLayby(id: string): Promise<Layby> {
-  return apiFetch<Layby>(`/laybys/${id}/cancel`, { method: "POST" });
-}
-
-export type QuoteStatus = Schema["QuoteStatus"];
 /** What staff see: open quotes past their date read as expired. */
 export type QuoteState = "open" | "expired" | "converted" | "accepted" | "cancelled";
-
-export type QuoteLine = Schema["QuoteLineResponse"];
 
 export type QuoteListItem = WithLiteral<Schema["QuoteListItem"], "state", QuoteState>;
 
@@ -2910,29 +1589,19 @@ export type QuoteLinePayload = Schema["QuoteLineCreate"];
 
 export type CreateQuotePayload = Schema["QuoteCreate"];
 
-export type AcceptQuotePayload = Schema["QuoteAccept"];
-
 export type SalesOrderStatus = Schema["SalesOrderStatus"];
 
 export type SalesOrderLine = Schema["SalesOrderLineResponse"];
-
-export type SalesOrderPayment = Schema["SalesOrderPaymentResponse"];
 
 export type SalesOrderListItem = Schema["SalesOrderListItem"];
 
 export type SalesOrder = Schema["SalesOrderResponse"];
 
-export function listQuotes(params?: ListParams): Promise<Page<QuoteListItem>> {
-  return apiFetch<Page<QuoteListItem>>(`/quotes?${buildListQuery(params)}`);
-}
+export const listQuotes = (params?: ListParams) =>
+  apiFetch<Page<QuoteListItem>>(`/quotes${queryString(listQuery(params))}`);
 
-export function getQuote(id: string): Promise<Quote> {
-  return apiFetch<Quote>(`/quotes/${id}`);
-}
-
-export function createQuote(payload: CreateQuotePayload): Promise<Quote> {
-  return apiFetch<Quote>("/quotes", { method: "POST", body: JSON.stringify(payload) });
-}
+export const getQuote = call("GET /quotes/{quote_id}");
+export const createQuote = send("POST /quotes");
 
 /** A fresh open quote with the same customer, lines, notes and colleague, at today's dates. */
 export async function duplicateQuote(id: string): Promise<Quote> {
@@ -2951,134 +1620,53 @@ export async function duplicateQuote(id: string): Promise<Quote> {
 }
 
 /** Replaces the whole quote; omitted notes, validity or colleague are cleared. */
-export function replaceQuote(id: string, payload: CreateQuotePayload): Promise<Quote> {
-  return apiFetch<Quote>(`/quotes/${id}`, { method: "PUT", body: JSON.stringify(payload) });
-}
+export const replaceQuote = send("PUT /quotes/{quote_id}");
 
 /** Only quotes that were never converted. */
-export function deleteQuote(id: string): Promise<void> {
-  return apiFetch<void>(`/quotes/${id}`, { method: "DELETE" });
-}
+export const deleteQuote = call("DELETE /quotes/{quote_id}");
 
 /** The quote cart priced exactly as saving it would; an edited quote keeps its saved prices. */
-export function previewQuotePrices(
+export const previewQuotePrices = (
   payload: { customer_id: string; lines: QuoteLinePayload[]; quote_id?: string },
   signal: AbortSignal,
-): Promise<SalePricePreview> {
-  return apiFetch<SalePricePreview>("/quotes/preview", {
-    method: "POST",
-    body: JSON.stringify(payload),
-    signal,
-  });
-}
+) => send("POST /quotes/preview", { signal })(payload);
 
-export async function downloadQuotePdf(id: string, quoteNumber: string): Promise<void> {
-  await downloadApiFile(`/api/v1/quotes/${id}/pdf`, `${quoteNumber}.pdf`);
-}
+export const downloadQuotePdf = downloadPdf("GET /quotes/{quote_id}/pdf");
 
 /** Opens the saved quote's PDF in a new tab. */
-export async function previewQuotePdf(id: string, quoteNumber: string): Promise<void> {
-  await downloadApiFile(`/api/v1/quotes/${id}/pdf`, `${quoteNumber}.pdf`, "open");
-}
-
-export function markQuoteSent(id: string): Promise<Quote> {
-  return apiFetch<Quote>(`/quotes/${id}/mark-sent`, { method: "POST" });
-}
+export const previewQuotePdf = downloadPdf("GET /quotes/{quote_id}/pdf", "open");
+export const markQuoteSent = call("POST /quotes/{quote_id}/mark-sent");
 
 /** Creates the sales order (copying the quote's lines) and returns it. */
-export function acceptQuote(id: string, payload: AcceptQuotePayload): Promise<SalesOrder> {
-  return apiFetch<SalesOrder>(`/quotes/${id}/accept`, { method: "POST", body: JSON.stringify(payload) });
-}
+export const acceptQuote = send("POST /quotes/{quote_id}/accept");
+export const cancelQuote = call("POST /quotes/{quote_id}/cancel");
 
-export function cancelQuote(id: string): Promise<Quote> {
-  return apiFetch<Quote>(`/quotes/${id}/cancel`, { method: "POST" });
-}
+export const listSalesOrders = (params?: ListParams) =>
+  apiFetch<Page<SalesOrderListItem>>(`/orders${queryString(listQuery(params))}`);
 
-export function listSalesOrders(params?: ListParams): Promise<Page<SalesOrderListItem>> {
-  return apiFetch<Page<SalesOrderListItem>>(`/orders?${buildListQuery(params)}`);
-}
+export const getSalesOrder = call("GET /orders/{sales_order_id}");
+export const confirmSalesOrder = send("POST /orders/{sales_order_id}/confirm");
 
-export function getSalesOrder(id: string): Promise<SalesOrder> {
-  return apiFetch<SalesOrder>(`/orders/${id}`);
-}
+export const addSalesOrderPayment = (id: string, payload: { amount: string; tender: "cash" | "eft" }) =>
+  send("POST /orders/{sales_order_id}/payments")(id, payload);
 
-export function confirmSalesOrder(
-  id: string,
-  payload: AcceptQuotePayload,
-): Promise<SalesOrder> {
-  return apiFetch<SalesOrder>(`/orders/${id}/confirm`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function addSalesOrderPayment(
-  id: string,
-  payload: { amount: string; tender: "cash" | "eft" },
-): Promise<SalesOrder> {
-  return apiFetch<SalesOrder>(`/orders/${id}/payments`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function remainderInvoiceSalesOrder(id: string): Promise<SalesOrder> {
-  return apiFetch<SalesOrder>(`/orders/${id}/invoice`, { method: "POST" });
-}
-
-export function cancelSalesOrder(id: string): Promise<SalesOrder> {
-  return apiFetch<SalesOrder>(`/orders/${id}/cancel`, { method: "POST" });
-}
-
-export type StorefrontFulfillmentType = "delivery" | "collection";
-export type StorefrontFulfillmentStatus =
-  | "confirmed"
-  | "ready_for_delivery"
-  | "out_for_delivery"
-  | "delivered"
-  | "ready_for_collection"
-  | "collected"
-  | "cancelled";
+export const remainderInvoiceSalesOrder = call("POST /orders/{sales_order_id}/invoice");
+export const cancelSalesOrder = call("POST /orders/{sales_order_id}/cancel");
 
 export type StorefrontHandoff = Schema["StorefrontHandoffResponse"];
 
-export function listStorefrontHandoffs(): Promise<{ items: StorefrontHandoff[] }> {
-  return apiFetch<{ items: StorefrontHandoff[] }>("/storefront/orders");
-}
+export const listStorefrontHandoffs = call("GET /storefront/orders");
+export const retryStorefrontHandoff = call("POST /storefront/orders/{handoff_id}/retry");
 
-export function retryStorefrontHandoff(id: string): Promise<StorefrontHandoff> {
-  return apiFetch<StorefrontHandoff>(`/storefront/orders/${id}/retry`, { method: "POST" });
-}
-
-export function updateStorefrontCollectionStatus(
-  id: string,
-  status: "ready_for_collection" | "collected",
-): Promise<StorefrontHandoff> {
-  return apiFetch<StorefrontHandoff>(`/storefront/orders/${id}/collection-status`, {
-    method: "PATCH",
-    body: JSON.stringify({ status }),
-  });
-}
+export const updateStorefrontCollectionStatus = (id: string, status: "ready_for_collection" | "collected") =>
+  send("PATCH /storefront/orders/{handoff_id}/collection-status")(id, { status });
 
 export type StorefrontRefund = Schema["StorefrontRefundResponse"];
 
 export type StorefrontRefundStatus = Schema["StorefrontRefundStatusResponse"];
 
-export type StorefrontRefundRequest = Schema["StorefrontRefundRequest"];
-
-export function getStorefrontRefundStatus(handoffId: string): Promise<StorefrontRefundStatus> {
-  return apiFetch<StorefrontRefundStatus>(`/storefront/orders/${handoffId}/refunds`);
-}
-
-export function requestStorefrontRefund(
-  handoffId: string,
-  payload: StorefrontRefundRequest,
-): Promise<StorefrontRefund> {
-  return apiFetch<StorefrontRefund>(`/storefront/orders/${handoffId}/refunds`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
+export const getStorefrontRefundStatus = call("GET /storefront/orders/{handoff_id}/refunds");
+export const requestStorefrontRefund = send("POST /storefront/orders/{handoff_id}/refunds");
 
 export type PortalMe = Schema["PortalMeResponse"];
 
@@ -3102,9 +1690,7 @@ export type PortalInvitation = {
 };
 export type CreatedPortalInvitation = PortalInvitation & { invitation_url: string };
 
-export function portalLogout(): Promise<void> {
-  return apiFetch("/portal/logout", { method: "POST" });
-}
+export const portalLogout = call("POST /portal/logout");
 export function listPortalOrganisations(): Promise<PortalAccess[]> {
   return apiFetch("/portal/organisations");
 }
@@ -3127,26 +1713,19 @@ export function placePortalOrder(accessId: string, payload: {
 }): Promise<SalesOrder> {
   return apiFetch("/portal/orders", { method: "POST", headers: portalAccessHeaders(accessId), body: JSON.stringify(payload) });
 }
-export function listPortalOrders(accessId: string): Promise<SalesOrder[]> {
-  return apiFetch("/portal/orders", { headers: portalAccessHeaders(accessId) });
-}
 export function createPortalInvitation(customerId: string, email: string): Promise<CreatedPortalInvitation> {
   return apiFetch(`/customers/${customerId}/portal-invitations`, { method: "POST", body: JSON.stringify({ email }) });
 }
 export function listPortalInvitations(customerId: string): Promise<PortalInvitation[]> {
   return apiFetch(`/customers/${customerId}/portal-invitations`);
 }
-export function revokePortalInvitation(customerId: string, invitationId: string): Promise<void> {
-  return apiFetch(`/customers/${customerId}/portal-invitations/${invitationId}`, { method: "DELETE" });
-}
+export const revokePortalInvitation = call("DELETE /customers/{customer_id}/portal-invitations/{invitation_id}");
 export function listCustomerPortalAccess(customerId: string): Promise<CustomerPortalAccess[]> {
   return apiFetch(`/customers/${customerId}/portal-access`);
 }
-export function revokeCustomerPortalAccess(customerId: string, accessId: string): Promise<void> {
-  return apiFetch(`/customers/${customerId}/portal-access/${accessId}`, { method: "DELETE" });
-}
+export const revokeCustomerPortalAccess = call("DELETE /customers/{customer_id}/portal-access/{access_id}");
 
-export type CustomerType = Schema["CustomerCrmResponse"]["customer_type"];
+type CustomerType = Schema["CustomerCrmResponse"]["customer_type"];
 
 export type PriceClassification = NonNullable<Schema["CustomerCrmCreate"]["price_classification"]>;
 
@@ -3160,14 +1739,6 @@ export const PRICE_CLASSIFICATIONS: PriceClassification[] = [
 export type CustomerOption = Schema["CustomerOption"];
 
 export type CustomerCrm = Schema["CustomerCrmResponse"];
-
-export type CustomerListFilters = {
-  archived?: boolean;
-  overdue?: boolean;
-  active_layby?: boolean;
-  on_hold?: boolean;
-  q?: string;
-};
 
 export type CustomerDuplicateMatch = Schema["CustomerDuplicateMatch"];
 
@@ -3203,150 +1774,52 @@ export type UpdateCustomerPayload = {
   price_list_id?: string | null;
 };
 
-export const CUSTOMER_TYPE_LABELS: Record<CustomerType, string> = {
-  retail: "Retail",
-  trade: "Trade",
-};
+export const listCustomerOptions = (archived: boolean | "all" = false) =>
+  call("GET /customers/options", { query: { archived: `${archived}` } })();
 
-export function listCustomerOptions(archived: boolean | "all" = false): Promise<CustomerOption[]> {
-  return apiFetch<CustomerOption[]>(`/customers/options?archived=${archived}`);
-}
+export const setCustomerArchived = (id: string, isArchived: boolean) =>
+  send("PATCH /customers/{customer_id}/archive")(id, { is_archived: isArchived });
 
-export function listCustomers(filters?: CustomerListFilters): Promise<CustomerCrm[]> {
-  const params = new URLSearchParams();
-  if (typeof filters?.archived === "boolean") {
-    params.set("archived", String(filters.archived));
-  }
-  if (filters?.overdue) {
-    params.set("overdue", "true");
-  }
-  if (filters?.active_layby) {
-    params.set("active_layby", "true");
-  }
-  if (filters?.on_hold) {
-    params.set("on_hold", "true");
-  }
-  const q = filters?.q?.trim();
-  if (q) {
-    params.set("q", q);
-  }
-  const qs = params.toString();
-  return apiFetch<CustomerCrm[]>(qs ? `/customers?${qs}` : "/customers");
-}
+export const findCustomerDuplicates = (query: { name?: string; email?: string; phone?: string }) =>
+  call("GET /customers/duplicates", {
+    query: { name: query.name?.trim(), email: query.email?.trim(), phone: query.phone?.trim() },
+  })();
 
-export function getCustomerArchiveCounts(): Promise<ArchiveCounts> {
-  return apiFetch<ArchiveCounts>("/customers/archive-counts");
-}
-
-export function setCustomerArchived(id: string, isArchived: boolean): Promise<CustomerCrm> {
-  return apiFetch<CustomerCrm>(`/customers/${id}/archive`, {
-    method: "PATCH",
-    body: JSON.stringify({ is_archived: isArchived }),
-  });
-}
-
-export function findCustomerDuplicates(query: {
-  name?: string;
-  email?: string;
-  phone?: string;
-}): Promise<CustomerDuplicateMatch[]> {
-  const params = new URLSearchParams();
-  const name = query.name?.trim();
-  const email = query.email?.trim();
-  const phone = query.phone?.trim();
-  if (name) {
-    params.set("name", name);
-  }
-  if (email) {
-    params.set("email", email);
-  }
-  if (phone) {
-    params.set("phone", phone);
-  }
-  const qs = params.toString();
-  return apiFetch<CustomerDuplicateMatch[]>(`/customers/duplicates${qs ? `?${qs}` : ""}`);
-}
-
-export function getCustomer(id: string): Promise<CustomerCrm> {
-  return apiFetch<CustomerCrm>(`/customers/${id}`);
-}
+export const getCustomer = call("GET /customers/{customer_id}");
 
 /** POST /customers ignores the credit fields (CustomerCrmCreate has none); only PATCH applies them. */
-function buildCustomerPayload(
-  payload: UpdateCustomerPayload,
-  method: "POST" | "PATCH",
-): Schema["CustomerCrmUpdate"] {
-  const body: Schema["CustomerCrmUpdate"] = {};
-  if ("name" in payload && payload.name !== undefined) {
-    body.name = payload.name.trim();
-  }
-  for (const field of [
-    "email",
-    "phone",
-    "vat_number",
-    "billing_address",
-    "credit_limit",
-    "on_hold_reason",
-  ] as const) {
-    const value = payload[field];
-    if (value !== undefined) {
-      const trimmed = value?.trim();
-      if (trimmed || method === "PATCH") {
-        body[field] = trimmed || null;
-      }
-    }
-  }
-  if (payload.customer_type) {
-    body.customer_type = payload.customer_type;
-  }
-  if (payload.price_classification) {
-    body.price_classification = payload.price_classification;
-  }
-  const tier = payload.price_tier?.trim();
-  if (tier) {
-    body.price_tier = tier;
-  }
-  if (payload.on_hold !== undefined) {
-    body.on_hold = payload.on_hold;
-  }
-  if ("payment_terms_days" in payload && payload.payment_terms_days !== undefined) {
-    body.payment_terms_days = payload.payment_terms_days;
-  }
-  if ("price_list_id" in payload && payload.price_list_id !== undefined) {
-    const listId = payload.price_list_id?.trim?.() ?? payload.price_list_id;
-    body.price_list_id = listId ? listId : null;
-  }
-  return body;
+function buildCustomerPayload(payload: UpdateCustomerPayload, method: "POST" | "PATCH") {
+  /** A blank field is cleared by PATCH and left out by POST; an absent one is always left out. */
+  const text = (value: string | null | undefined) =>
+    value === undefined ? undefined : value?.trim() || (method === "PATCH" ? null : undefined);
+  return {
+    name: payload.name?.trim(),
+    email: text(payload.email),
+    phone: text(payload.phone),
+    vat_number: text(payload.vat_number),
+    billing_address: text(payload.billing_address),
+    credit_limit: text(payload.credit_limit),
+    on_hold_reason: text(payload.on_hold_reason),
+    customer_type: payload.customer_type || undefined,
+    price_classification: payload.price_classification || undefined,
+    price_tier: payload.price_tier?.trim() || undefined,
+    on_hold: payload.on_hold,
+    payment_terms_days: payload.payment_terms_days,
+    price_list_id: payload.price_list_id === undefined ? undefined : payload.price_list_id?.trim() || null,
+  };
 }
 
-export function createCustomer(payload: CreateCustomerPayload): Promise<CustomerCrm> {
-  return apiFetch<CustomerCrm>("/customers", {
-    method: "POST",
-    body: JSON.stringify(buildCustomerPayload(payload, "POST")),
-  });
-}
+export const createCustomer = (payload: CreateCustomerPayload) =>
+  send("POST /customers")({ ...buildCustomerPayload(payload, "POST"), name: payload.name.trim() });
 
-export function updateCustomer(
-  id: string,
-  payload: UpdateCustomerPayload,
-): Promise<CustomerCrm> {
-  return apiFetch<CustomerCrm>(`/customers/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(buildCustomerPayload(payload, "PATCH")),
-  });
-}
+export const updateCustomer = (id: string, payload: UpdateCustomerPayload) =>
+  send("PATCH /customers/{customer_id}")(id, buildCustomerPayload(payload, "PATCH"));
 
-export function repriceCustomerDrafts(
-  id: string,
-): Promise<{ quotes: number; sales_orders: number }> {
-  return apiFetch(`/customers/${id}/reprice-drafts`, { method: "POST" });
-}
+export const repriceCustomerDrafts = call("POST /customers/{customer_id}/reprice-drafts");
 
 export type DeliveryStatus = Schema["DeliveryStatus"];
 
 export type DeliverySourceType = Schema["DeliverySourceType"];
-
-export type DeliveryLine = Schema["DeliveryLineResponse"];
 
 export type DeliveryListItem = Schema["DeliveryListItem"];
 
@@ -3367,86 +1840,41 @@ export const DELIVERY_STATUS_LABELS: Record<DeliveryStatus, string> = {
   cancelled: "Cancelled",
 };
 
-export function listDeliveries(params?: ListParams & { line_sku_id?: string; line_description?: string }): Promise<Page<DeliveryListItem>> {
-  const search = new URLSearchParams(buildListQuery(params));
-  if (params?.line_sku_id) search.set("line_sku_id", params.line_sku_id);
-  if (params?.line_description) search.set("line_description", params.line_description);
-  return apiFetch<Page<DeliveryListItem>>(`/deliveries?${search}`);
-}
+export const listDeliveries = (params?: ListParams & { line_sku_id?: string; line_description?: string }) =>
+  apiFetch<Page<DeliveryListItem>>(`/deliveries${queryString({
+    ...listQuery(params),
+    line_sku_id: params?.line_sku_id,
+    line_description: params?.line_description,
+  })}`);
 
-export function getDelivery(id: string): Promise<Delivery> {
-  return apiFetch<Delivery>(`/deliveries/${id}`);
-}
+export const getDelivery = call("GET /deliveries/{delivery_id}");
 
-export function createDelivery(payload: CreateDeliveryPayload): Promise<Delivery> {
-  const notes = payload.notes?.trim();
-  const body: CreateDeliveryPayload = {
+export const createDelivery = (payload: CreateDeliveryPayload) =>
+  send("POST /deliveries")({
     source_type: payload.source_type,
     location_id: payload.location_id,
-  };
-  if (payload.source_type === "invoice" && payload.invoice_id) {
-    body.invoice_id = payload.invoice_id;
-  }
-  if (payload.source_type === "layby" && payload.layby_id) {
-    body.layby_id = payload.layby_id;
-  }
-  if (payload.source_type === "sales_order" && payload.sales_order_id) {
-    body.sales_order_id = payload.sales_order_id;
-  }
-  if (notes) {
-    body.notes = notes;
-  }
-  return apiFetch<Delivery>("/deliveries", {
-    method: "POST",
-    body: JSON.stringify(body),
+    invoice_id: (payload.source_type === "invoice" && payload.invoice_id) || undefined,
+    layby_id: (payload.source_type === "layby" && payload.layby_id) || undefined,
+    sales_order_id: (payload.source_type === "sales_order" && payload.sales_order_id) || undefined,
+    notes: payload.notes?.trim() || undefined,
   });
-}
 
-export function packDelivery(id: string, cartonCount?: number): Promise<Delivery> {
-  return apiFetch<Delivery>(`/deliveries/${id}/pack`, {
-    method: "POST",
-    body: JSON.stringify(cartonCount == null ? {} : { carton_count: cartonCount }),
+export const packDelivery = (id: string, cartonCount?: number) =>
+  send("POST /deliveries/{delivery_id}/pack")(id, { carton_count: cartonCount ?? undefined });
+
+export const loadDelivery = call("POST /deliveries/{delivery_id}/load");
+
+export const updateDeliveryTracking = (id: string, payload: { tracking_number?: string; carrier?: string }) =>
+  send("PATCH /deliveries/{delivery_id}/tracking")(id, payload);
+
+export const completeDelivery = (id: string, payload?: CompleteDeliveryPayload) =>
+  send("POST /deliveries/{delivery_id}/complete")(id, {
+    delivery_date: payload?.delivery_date?.trim() || undefined,
+    tracking_number: payload?.tracking_number || undefined,
+    carrier: payload?.carrier || undefined,
   });
-}
 
-export function loadDelivery(id: string): Promise<Delivery> {
-  return apiFetch<Delivery>(`/deliveries/${id}/load`, { method: "POST" });
-}
-
-export function updateDeliveryTracking(
-  id: string,
-  payload: { tracking_number?: string; carrier?: string },
-): Promise<Delivery> {
-  return apiFetch<Delivery>(`/deliveries/${id}/tracking`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function completeDelivery(
-  id: string,
-  payload?: CompleteDeliveryPayload,
-): Promise<Delivery> {
-  const deliveryDate = payload?.delivery_date?.trim();
-  const body: CompleteDeliveryPayload = {};
-  if (deliveryDate) {
-    body.delivery_date = deliveryDate;
-  }
-  if (payload?.tracking_number) {
-    body.tracking_number = payload.tracking_number;
-  }
-  if (payload?.carrier) {
-    body.carrier = payload.carrier;
-  }
-  return apiFetch<Delivery>(`/deliveries/${id}/complete`, {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
-}
-
-export function cancelDelivery(id: string): Promise<Delivery> {
-  return apiFetch<Delivery>(`/deliveries/${id}/cancel`, { method: "POST" });
-}
+export const cancelDelivery = call("POST /deliveries/{delivery_id}/cancel");
 
 export function isInvoiceFullyPaid(invoice: InvoiceListItem): boolean {
   return invoice.payment_status === "paid";
@@ -3459,19 +1887,16 @@ export type CreateReorderDraftPoResponse = Omit<Schema["ReorderDraftPoResponse"]
   purchase_orders: PurchaseOrderListItem[];
 };
 
-export function listReorder(): Promise<ReorderRow[]> {
-  return apiFetch<ReorderRow[]>("/reorder");
-}
+export const listReorder = call("GET /reorder");
 
-export function createReorderDraftPo(
+export const createReorderDraftPo = (
   skuIds: string[],
   factoryUnitAmounts: Record<string, ReorderFactoryUnitAmount>,
-): Promise<CreateReorderDraftPoResponse> {
-  return apiFetch<CreateReorderDraftPoResponse>("/reorder/draft-po", {
+) =>
+  apiFetch<CreateReorderDraftPoResponse>("/reorder/draft-po", {
     method: "POST",
     body: JSON.stringify({ sku_ids: skuIds, factory_unit_amounts: factoryUnitAmounts }),
   });
-}
 
 // --- Imported records (Cin7): party detail, supplier prices, history, stock by bin ---
 
@@ -3497,39 +1922,17 @@ export type PurchaseHistoryRow = Schema["PurchaseHistoryRow"];
 
 export type StockByBinRow = Schema["StockByBinRow"];
 
-type RecordFilters = Record<string, string | undefined>;
+export const listSupplierPrices = (params?: ListParams, filters?: { supplier_id?: string; sku_id?: string }) =>
+  call("GET /supplier-prices", { query: { ...listQuery(params), ...filters } })();
 
-function recordsQuery(params?: ListParams, filters?: RecordFilters): string {
-  const search = new URLSearchParams(buildListQuery(params));
-  for (const [key, value] of Object.entries(filters ?? {})) {
-    if (value) {
-      search.set(key, value);
-    }
-  }
-  return search.toString();
-}
-
-export function listSupplierPrices(
-  params?: ListParams,
-  filters?: { supplier_id?: string; sku_id?: string },
-): Promise<Page<SupplierPriceRow>> {
-  return apiFetch<Page<SupplierPriceRow>>(`/supplier-prices?${recordsQuery(params, filters)}`);
-}
-
-export function listSalesHistory(
+export const listSalesHistory = (
   params?: ListParams,
   filters?: { customer_id?: string; sku_id?: string; from?: string; to?: string },
-): Promise<Page<SalesHistoryRow>> {
-  return apiFetch<Page<SalesHistoryRow>>(`/history/sales?${recordsQuery(params, filters)}`);
-}
+) => call("GET /history/sales", { query: { ...listQuery(params), ...filters } })();
 
-export function listPurchaseHistory(
+export const listPurchaseHistory = (
   params?: ListParams,
   filters?: { supplier_id?: string; from?: string; to?: string },
-): Promise<Page<PurchaseHistoryRow>> {
-  return apiFetch<Page<PurchaseHistoryRow>>(`/history/purchases?${recordsQuery(params, filters)}`);
-}
+) => call("GET /history/purchases", { query: { ...listQuery(params), ...filters } })();
 
-export function getSupplier(id: string): Promise<Supplier> {
-  return apiFetch<Supplier>(`/suppliers/${id}`);
-}
+export const getSupplier = call("GET /suppliers/{supplier_id}");

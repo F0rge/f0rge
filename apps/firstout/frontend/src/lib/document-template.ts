@@ -3,7 +3,7 @@
 export type DocumentKind = "invoice" | "quote" | "credit_note" | "receipt";
 export type DocumentSectionKey = "parties" | "lines" | "totals" | "notes" | "payments" | "bank" | "terms";
 
-export type DocumentWording = { title: string; number_label: string; terms: string };
+type DocumentWording = { title: string; number_label: string; terms: string };
 
 export type DocumentTemplate = {
   logo_position: "left" | "centre" | "right";
@@ -18,12 +18,6 @@ export type DocumentTemplate = {
   footer: string;
   show_trading_name: boolean;
   paid_stamp: boolean;
-};
-
-export type DocumentTemplateResponse = {
-  template: DocumentTemplate;
-  defaults: DocumentTemplate;
-  is_default: boolean;
 };
 
 export const DOCUMENT_KINDS: { value: DocumentKind; label: string }[] = [

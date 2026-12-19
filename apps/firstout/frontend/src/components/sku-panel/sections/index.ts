@@ -20,5 +20,5 @@ export const SKU_SECTIONS: readonly { id: SkuSectionId; Component: ComponentType
   { id: "activity", Component: ActivitySection },
 ];
 
-export { SkuSectionFrame, SkuSectionStateContext, useSkuSection, Facts } from "./section";
-export type { SkuCardEditing, SkuSectionLayout, SkuSectionMode, SkuSectionProps, SkuSectionState } from "./section";
+export { SkuSectionStateContext } from "./section";
+export type { SkuCardEditing, SkuSectionLayout, SkuSectionProps, SkuSectionState } from "./section";

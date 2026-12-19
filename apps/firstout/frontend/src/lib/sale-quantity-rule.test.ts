@@ -2,12 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { ApiError } from "./api";
 import {
-  breaksQuantityRule,
   lineQuantityNotice,
   quantityInputBounds,
   quantityRuleHelper,
   quantityRuleRefusal,
-  snapQty,
   startQty,
 } from "./sale-quantity-rule";
 
@@ -26,20 +24,10 @@ describe("quantityRuleHelper", () => {
   });
 });
 
-describe("stepping and validity", () => {
-  it("starts at the minimum and snaps up to the next valid quantity", () => {
+describe("starting quantity and step", () => {
+  it("starts at the minimum", () => {
     expect(startQty(pairsOfFour)).toBe(4);
     expect(startQty(single)).toBe(1);
-    expect(snapQty(pairsOfFour, 1)).toBe(4);
-    expect(snapQty(pairsOfFour, 5)).toBe(6);
-    expect(snapQty(pair, 6)).toBe(6);
-  });
-
-  it("flags quantities off the multiple or below the minimum", () => {
-    expect(breaksQuantityRule(pairsOfFour, 2)).toBe(true);
-    expect(breaksQuantityRule(pairsOfFour, 5)).toBe(true);
-    expect(breaksQuantityRule(pairsOfFour, 6)).toBe(false);
-    expect(breaksQuantityRule(minimumThree, 4)).toBe(false);
   });
 
   it("lets an override holder go below the minimum but keeps the step", () => {

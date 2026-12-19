@@ -87,11 +87,3 @@ export function organisationDestination(
   const host = subdomainsEnabled ? `${slug}.app.firstout.co.za` : "app.firstout.co.za";
   return `https://${host}${path}`;
 }
-
-export function organisationInvitesFull(
-  organisation: Pick<CurrentOrganisation, "member_count" | "max_members">,
-  invitations: OrganisationInvitation[],
-): boolean {
-  return organisation.member_count + invitations.filter((item) => item.status === "pending").length
-    >= organisation.max_members;
-}
