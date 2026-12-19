@@ -6,6 +6,7 @@ use rust_decimal::Decimal;
 use super::{
     csv_reader::{decode, find_column, is_blank, rows},
     error::{Error, Result},
+    text::{is_space, strip},
 };
 
 const DATE_HEADERS: [&str; 4] = ["date", "transaction date", "posting date", "value date"];
@@ -31,7 +32,7 @@ pub struct BankCsvLine {
 
 /// `2026-12-31`, `31/12/2026`, `31-12-2026` or `2026/12/31`; a leading zero may be missing.
 pub fn parse_date(value: &str) -> Result<NaiveDate> {
-    let text = value.trim();
+    let text = strip(value);
     ['-', '/']
         .into_iter()
         .find_map(|separator| {
@@ -63,18 +64,26 @@ pub fn parse_date(value: &str) -> Result<NaiveDate> {
 /// An amount as people and banks write it: `1 000,50`, `1,000.50`, `R 12`, `-5`, `(5.00)`.
 /// `None` when the separators make no sense.
 pub fn parse_amount(value: &str) -> Option<Decimal> {
-    let text = value.trim().replace(['\u{a0}', '\u{202f}'], " ");
+    let text = strip(value).replace(['\u{a0}', '\u{202f}'], " ");
     let in_brackets = text
         .strip_prefix('(')
         .and_then(|inner| inner.strip_suffix(')'));
     let (negative, text) = match in_brackets {
-        Some(inner) => (true, inner.trim()),
+        Some(inner) => (true, strip(inner)),
         None => match text.strip_prefix('-') {
-            Some(rest) => (true, rest.trim_start()),
-            None => (false, text.strip_prefix('+').unwrap_or(&text).trim_start()),
+            Some(rest) => (true, rest.trim_start_matches(is_space)),
+            None => (
+                false,
+                text.strip_prefix('+')
+                    .unwrap_or(&text)
+                    .trim_start_matches(is_space),
+            ),
         },
     };
-    let text = text.strip_prefix('R').unwrap_or(text).trim_start();
+    let text = text
+        .strip_prefix('R')
+        .unwrap_or(text)
+        .trim_start_matches(is_space);
     let amount: Decimal = plain_number(text)?.parse().ok()?;
     Some(if negative { -amount } else { amount })
 }
@@ -198,7 +207,7 @@ pub fn parse_bank_csv(content: &[u8]) -> Result<Vec<BankCsvLine>> {
         let mut row = row.as_slice();
         while let [rest @ .., cell] = row
             && row.len() > headers.len()
-            && cell.trim().is_empty()
+            && strip(cell).is_empty()
         {
             row = rest;
         }
@@ -216,17 +225,17 @@ pub fn parse_bank_csv(content: &[u8]) -> Result<Vec<BankCsvLine>> {
         let cell = |column: usize| row.get(column).map(String::as_str).unwrap_or_default();
 
         let transaction_date = parse_date(cell(date))?;
-        let description = cell(description).trim();
+        let description = strip(cell(description));
         if description.is_empty() {
             return Err(Error::validation(format!(
                 "Row {number}: description is required"
             )));
         }
         let reference = reference
-            .map(|column| cell(column).trim())
+            .map(|column| strip(cell(column)))
             .filter(|text| !text.is_empty());
         let side = |column: Option<usize>| match column.map(cell) {
-            Some(text) if !text.trim().is_empty() => row_amount(text, number),
+            Some(text) if !strip(text).is_empty() => row_amount(text, number),
             _ => Ok(Decimal::ZERO),
         };
         let amount_zar = match amount {

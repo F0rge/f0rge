@@ -127,7 +127,7 @@ fn invitation_json(invitation: &Invitation) -> Value {
     })
 }
 
-#[utoipa::path(tag = "tenant-signup", responses((status = 200, body = Value)))]
+#[utoipa::path(tag = "tenant-signup", responses((status = 200, body = Value)), extensions(("x-firstout-no-validation" = json!(true))))]
 #[get("/api/v1/tenant-signup/status")]
 async fn status(public: Public) -> Reply {
     let status = public

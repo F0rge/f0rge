@@ -14,6 +14,7 @@ use crate::{
         skus::{Lifecycle, SkuFilter},
         stock_movements::{Place, Reason},
         stocktakes::{Stocktake, StocktakeLine, StocktakeStatus},
+        text::strip,
     },
     infrastructure::db::{
         OnIntegrity, Tx, location_stock, locations, skus,
@@ -64,7 +65,7 @@ pub fn start(tx: &mut Tx<'_>, location_id: Uuid, category: Option<&str>) -> Resu
     {
         return Err(Error::conflict("Cannot stocktake archived location"));
     }
-    let category = category.map(str::trim).filter(|name| !name.is_empty());
+    let category = category.map(strip).filter(|name| !name.is_empty());
     let filter = SkuFilter {
         category: category.map(str::to_owned),
         lifecycle: Lifecycle::All,

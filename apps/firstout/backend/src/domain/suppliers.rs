@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 use super::{
     error::{Error, Result},
+    text::strip,
     time::Timestamp,
 };
 
@@ -49,7 +50,7 @@ pub struct SupplierSummary {
 }
 
 pub fn normalize_currency(value: Option<&str>) -> String {
-    let currency = value.unwrap_or_default().trim().to_uppercase();
+    let currency = strip(value.unwrap_or_default()).to_uppercase();
     if currency.is_empty() {
         DEFAULT_CURRENCY.into()
     } else {
@@ -69,7 +70,7 @@ pub fn normalize_vat_number(value: Option<&str>) -> Option<String> {
 
 /// The trimmed text, or nothing when blank.
 pub fn normalize_address(value: Option<&str>) -> Option<String> {
-    let address = value?.trim();
+    let address = strip(value?);
     (!address.is_empty()).then(|| address.to_owned())
 }
 

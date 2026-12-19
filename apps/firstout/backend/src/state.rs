@@ -13,6 +13,8 @@ use crate::{
         clock::SystemClock,
         db::{Db, Isolation, Tx},
         documents::OpenRouter,
+        images::JpegImageProcessor,
+        pdf::document::PdfDocumentPrinter,
         storage,
     },
 };
@@ -40,6 +42,8 @@ impl AppState {
             sessions: Arc::new(ClerkSessions::new(&config, KeySource::of_issuer(&config))),
             identity: Arc::new(ClerkApi::new(&config)),
             storage: storage::from_config(&config),
+            images: Arc::new(JpegImageProcessor),
+            printer: Arc::new(PdfDocumentPrinter),
             documents: Arc::new(OpenRouter::new(&config)),
         };
         let db = Db::new(&config.libpq_url(), MAX_CONNECTIONS, None);

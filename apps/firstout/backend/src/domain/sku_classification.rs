@@ -1,5 +1,6 @@
 //! Names a SKU takes from the managed lists, and the messages when one is missing.
 
+use super::text::strip;
 /// `skus.fabric` is a derived label; documents hide this placeholder.
 pub const FABRIC_PLACEHOLDER: &str = "-";
 pub const DUPLICATE_FINISH_MESSAGE: &str =
@@ -18,7 +19,7 @@ pub fn finish_label(colour_name: Option<&str>, material_name: Option<&str>) -> O
     let parts: Vec<&str> = [colour_name, material_name]
         .into_iter()
         .flatten()
-        .map(str::trim)
+        .map(strip)
         .filter(|part| !part.is_empty())
         .collect();
     (!parts.is_empty()).then(|| parts.join(" "))

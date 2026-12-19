@@ -8,12 +8,15 @@ use diesel::{
     QueryableByName, RunQueryDsl,
     connection::SimpleConnection,
     sql_query,
-    sql_types::{Nullable, Text},
+    sql_types::{Nullable, Text, Uuid as SqlUuid},
 };
 use firstout_backend::{
     application::locations,
-    domain::error::{Error, Result},
-    infrastructure::db::{Tx, isolation::verify_stage},
+    domain::{
+        error::{Error, Result},
+        locations::LocationType,
+    },
+    infrastructure::db::{Isolation, Tx, isolation::verify_stage, locations as location_rows},
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -170,6 +173,90 @@ async fn a_swallowed_database_error_is_never_reported_as_saved() {
 }
 
 #[actix_web::test]
+async fn checkpoint_refuses_a_swallowed_database_error() {
+    let app = TestApp::new().await;
+    let state = app.state_with_pool(1);
+    let result = state.tx(Some(app.team_id()), |tx| {
+        tx.batch_execute("UPDATE locations SET name = name || ' lost'")?;
+        assert!(tx.batch_execute("SELECT 1/0").is_err());
+        tx.checkpoint()
+    });
+    assert!(matches!(result, Err(Error::Internal(_))), "{result:?}");
+    assert!(
+        app.rows("SELECT name FROM locations WHERE name LIKE '% lost'", &[])
+            .is_empty()
+    );
+    state
+        .tx(None, |tx| {
+            assert_eq!(tenant_setting(tx)?, None);
+            assert!(locations::list(tx)?.is_empty());
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[actix_web::test]
+async fn checkpoint_keeps_only_the_committed_segment_and_restores_request_settings() {
+    let app = TestApp::new().await;
+    let state = app.state_with_pool(1);
+    let team = app.team_id();
+    let other = app.add_team("checkpoint-other");
+    let foreign_location = state
+        .tx(Some(other), |tx| {
+            let now = tx.now();
+            Ok(location_rows::insert(tx, "Other business", LocationType::Warehouse, now)?.id)
+        })
+        .unwrap();
+
+    let result = state.tx_with(Isolation::RepeatableRead, Some(team), |tx| {
+        tx.batch_execute("UPDATE locations SET name = name || ' saved'")?;
+        tx.savepoint(|tx| {
+            tx.batch_execute("UPDATE locations SET name = name || ' undone'")?;
+            tx.checkpoint()?;
+            Err::<(), _>(Error::conflict("undo the savepoint"))
+        }).unwrap_err();
+        tx.batch_execute("SET LOCAL firstout.invitation_approval_writer = '1'")?;
+        tx.checkpoint()?;
+        assert_eq!(tenant_setting(tx)?, Some(team.to_string()));
+        assert_eq!(local_setting(tx, "transaction_isolation")?.as_deref(), Some("repeatable read"));
+        assert_eq!(local_setting(tx, "firstout.kit_snapshot_writer")?.as_deref(), Some("1"));
+        assert_eq!(local_setting(tx, "firstout.invitation_approval_writer")?, None);
+        let visible = locations::list(tx)?;
+        assert_eq!(visible.len(), 2);
+        assert!(visible.iter().all(|location| location.name.ends_with(" saved")));
+
+        tx.batch_execute("UPDATE locations SET name = name || ' lost'")?;
+        // The new transaction defers this foreign key again. The checkpoint must fail
+        // before any further work is allowed and leave the first segment durable.
+        sql_query("INSERT INTO location_bins (id, location_id, code, is_default, is_archived, created_at, updated_at)
+                   VALUES (gen_random_uuid(), $1, 'Z', false, false, now(), now())")
+            .bind::<SqlUuid, _>(foreign_location)
+            .execute(&mut **tx)?;
+        let refused = tx.checkpoint().unwrap_err();
+        assert!(refused.to_string().contains("violates foreign key constraint"), "{refused}");
+        assert!(tx.batch_execute("SELECT 1").is_err());
+        Err::<(), _>(refused)
+    });
+    assert!(matches!(result, Err(Error::Internal(_))), "{result:?}");
+    state
+        .tx(None, |tx| {
+            assert_eq!(tenant_setting(tx)?, None);
+            assert!(locations::list(tx)?.is_empty());
+            Ok(())
+        })
+        .unwrap();
+    let names = app.rows("SELECT name FROM locations ORDER BY name", &[]);
+    assert_eq!(
+        names,
+        [
+            json!({"name": "Bedfordview saved"}),
+            json!({"name": "Kramerville saved"}),
+            json!({"name": "Other business"})
+        ]
+    );
+}
+
+#[actix_web::test]
 async fn no_header_but_host_chooses_the_redirect_target() {
     let app = TestApp::new().await;
     for (name, value) in [
@@ -191,12 +278,17 @@ async fn no_header_but_host_chooses_the_redirect_target() {
 
 /// The business the database sees on this connection.
 fn tenant_setting(tx: &mut Tx<'_>) -> Result<Option<String>> {
+    local_setting(tx, "app.tenant_id")
+}
+
+fn local_setting(tx: &mut Tx<'_>, name: &str) -> Result<Option<String>> {
     #[derive(QueryableByName)]
     struct Setting {
         #[diesel(sql_type = Nullable<Text>)]
         value: Option<String>,
     }
-    let setting: Setting = sql_query("SELECT current_setting('app.tenant_id', true) AS value")
+    let setting: Setting = sql_query("SELECT current_setting($1, true) AS value")
+        .bind::<Text, _>(name)
         .get_result(&mut **tx)?;
     Ok(setting.value.filter(|value| !value.is_empty()))
 }

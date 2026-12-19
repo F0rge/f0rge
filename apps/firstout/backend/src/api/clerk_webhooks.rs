@@ -23,7 +23,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
 
 const MAX_EVENT: usize = 1_000_000;
 
-#[utoipa::path(tag = "webhooks", responses((status = 200, body = Value)))]
+#[utoipa::path(tag = "webhooks", responses((status = 200, body = Value)), extensions(("x-firstout-no-validation" = json!(true))))]
 #[post("/api/v1/webhooks/clerk")]
 async fn clerk_webhook(public: Public, req: HttpRequest, mut payload: Payload) -> Reply {
     let mut body = BytesMut::new();
