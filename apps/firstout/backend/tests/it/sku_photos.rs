@@ -459,3 +459,41 @@ async fn heic_photos_are_stored_upright_as_jpegs() {
         assert_eq!(is_red, ends, "{name}");
     }
 }
+
+#[actix_web::test]
+async fn test_monochrome_and_legacy_photos_are_stored_as_jpegs() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let files: [(&str, &[u8]); 5] = [
+        ("bmp", include_bytes!("fixtures/legacy_photos/grey.bmp")),
+        ("tiff", include_bytes!("fixtures/legacy_photos/grey.tiff")),
+        (
+            "bigtiff",
+            include_bytes!("fixtures/legacy_photos/grey.bigtiff"),
+        ),
+        ("heif", include_bytes!("fixtures/legacy_photos/grey.heif")),
+        ("avif", include_bytes!("fixtures/legacy_photos/grey.avif")),
+    ];
+    for (name, bytes) in files {
+        let record = sku(&format!("PHOTO-{name}")).create(&owner).await;
+        let path = sku_path(&record);
+        let photo_path = format!("{path}/photo");
+        owner
+            .request(Method::POST, &photo_path)
+            .multipart(&[], &[("photo", name, "application/octet-stream", bytes)])
+            .send()
+            .await
+            .expect(200);
+        let photo = owner.get(&photo_path).await;
+        assert_eq!(photo.status(), 200, "{name}");
+        assert_eq!(photo.bytes().get(..2), Some(&[0xFF, 0xD8][..]), "{name}");
+        assert_eq!(dimensions(photo.bytes()), (32, 24), "{name}");
+        let rgb = image::load_from_memory(photo.bytes()).unwrap().into_rgb8();
+        let [red, green, blue] = rgb.get_pixel(8, 8).0;
+        assert_eq!([red, red], [green, blue], "{name}");
+        assert!(
+            red.abs_diff(127) <= 1,
+            "{name}: expected mid-grey, got {red}"
+        );
+    }
+}
