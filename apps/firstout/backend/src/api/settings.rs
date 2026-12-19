@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::{
     extract::{Form, FormFields, Json},
     input::{Fault, Patch, StrictInt, ge, le, max_length, min_length, pattern},
+    quotes::BinaryPdf,
     reply::{Reply, ok, pdf},
     session::Staff,
     stored_files::{StoredImage, stored_image},
@@ -504,7 +505,7 @@ async fn update_document_template(staff: Staff, body: Json<DocumentTemplateInput
     ok(DocumentTemplateResponse::from(saved))
 }
 
-#[utoipa::path(tag = "settings", responses((status = 200, body = Vec<u8>, content_type = "application/pdf")))]
+#[utoipa::path(tag = "settings", responses((status = 200, body = inline(BinaryPdf), content_type = "application/pdf")))]
 #[post("/api/v1/settings/document-template/preview")]
 async fn preview_document_template(staff: Staff, body: Json<DocumentTemplatePreview>) -> Reply {
     let file = staff

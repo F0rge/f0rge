@@ -576,8 +576,9 @@ pub fn get(tx: &mut Tx<'_>, id: Uuid) -> Result<LaybyResponse> {
 pub fn build_pdf(tx: &mut Tx<'_>, id: Uuid) -> Result<(Vec<u8>, String)> {
     let layby = get(tx, id)?;
     let seller = settings::seller_details(tx)?;
-    Ok((
-        pdf::build(&layby, &seller),
-        format!("{}.pdf", layby.layby_number),
-    ))
+    let bytes = pdf::build(&layby, &seller);
+    if bytes.is_empty() {
+        return Err(Error::internal("could not encode layby PDF"));
+    }
+    Ok((bytes, format!("{}.pdf", layby.layby_number)))
 }

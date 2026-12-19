@@ -7,6 +7,7 @@ use uuid::Uuid;
 use super::{
     extract::{Json, PageQuery, Path, Query},
     input::{gt, min_length},
+    quotes::BinaryPdf,
     reply::{Reply, created, ok, pdf},
     session::Staff,
 };
@@ -138,7 +139,7 @@ async fn get_layby(staff: Staff, id: Path<Uuid>) -> Reply {
     ok(staff.run(Require::STAFF, id, laybys::get).await?)
 }
 
-#[utoipa::path(tag = "laybys", responses((status = 200, body = Vec<u8>, content_type = "application/pdf")))]
+#[utoipa::path(tag = "laybys", responses((status = 200, body = inline(BinaryPdf), content_type = "application/pdf")))]
 #[get("/api/v1/laybys/{layby_id}/pdf")]
 async fn get_layby_pdf(staff: Staff, id: Path<Uuid>) -> Reply {
     let (bytes, _) = staff.run(Require::STAFF, id, laybys::build_pdf).await?;

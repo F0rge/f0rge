@@ -253,7 +253,7 @@ async fn cancel_quote(staff: Staff, id: Path<Uuid>) -> Reply {
         .await?)
 }
 
-#[utoipa::path(tag = "quotes", responses((status = 200, body = Vec<u8>, content_type = "application/pdf")))]
+#[utoipa::path(tag = "quotes", responses((status = 200, body = inline(BinaryPdf), content_type = "application/pdf")))]
 #[get("/api/v1/quotes/{quote_id}/pdf")]
 async fn get_quote_pdf(staff: Staff, id: Path<Uuid>) -> Reply {
     pdf(staff.run(Require::STAFF, id, quotes::pdf).await?)
@@ -303,3 +303,8 @@ async fn accept_quote(staff: Staff, id: Path<Uuid>, body: Json<QuoteAccept>) -> 
         })
         .await?)
 }
+
+/// PDF bytes on the wire, represented as a binary string in OpenAPI.
+#[derive(utoipa::ToSchema)]
+#[schema(value_type = String, format = Binary)]
+pub(super) struct BinaryPdf;
