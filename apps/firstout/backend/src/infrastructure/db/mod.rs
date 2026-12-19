@@ -16,6 +16,7 @@ pub mod document_sequences;
 pub mod draft_documents;
 pub mod location_stock;
 pub mod locations;
+pub mod operator_commands;
 pub mod payment_terms;
 pub mod portal;
 pub mod price_lists;

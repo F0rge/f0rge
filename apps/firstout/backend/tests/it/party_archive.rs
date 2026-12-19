@@ -312,7 +312,7 @@ async fn test_paid_storefront_handoff_retains_archived_customer() {
     let party = party(&owner, "customers", email).await;
     let id = text(&party["id"]);
     archive_party(&owner, "customers", id, true).await;
-    let shop = storefront::commerce(&app).await;
+    let shop = storefront::shop(&app, false).await;
     let imported = shop
         .post("/api/v1/ops-commerce/v1/orders", order)
         .await
