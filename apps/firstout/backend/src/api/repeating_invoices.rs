@@ -113,18 +113,21 @@ async fn list_repeating_invoices(staff: Staff) -> Reply {
 async fn create_repeating_invoice(staff: Staff, body: Json<RepeatingInvoiceCreate>) -> Reply {
     created(
         staff
-            .run(Require::BOOKS_MUTATE, body, |tx, body| {
-                repeating_invoices::create(
-                    tx,
-                    RepeatingInvoiceDraft {
-                        customer_id: body.customer_id,
-                        name: body.name,
-                        day_of_month: body.day_of_month,
-                        next_date: body.next_date,
-                        end_date: body.end_date,
-                        lines: body.lines.into_iter().map(Into::into).collect(),
-                    },
-                )
+            .run_steps(Require::BOOKS_MUTATE, body, |steps, body| {
+                let id = steps.tx(|tx| {
+                    repeating_invoices::create(
+                        tx,
+                        RepeatingInvoiceDraft {
+                            customer_id: body.customer_id,
+                            name: body.name,
+                            day_of_month: body.day_of_month,
+                            next_date: body.next_date,
+                            end_date: body.end_date,
+                            lines: body.lines.into_iter().map(Into::into).collect(),
+                        },
+                    )
+                })?;
+                steps.tx(|tx| repeating_invoices::get(tx, id))
             })
             .await?,
     )
@@ -146,10 +149,13 @@ async fn update_repeating_invoice(
     body: Json<RepeatingInvoiceUpdate>,
 ) -> Reply {
     ok(staff
-        .run(
+        .run_steps(
             Require::BOOKS_MUTATE,
             (schedule_id, body),
-            |tx, (id, body)| repeating_invoices::update(tx, id, body.into()),
+            |steps, (id, body)| {
+                steps.tx(|tx| repeating_invoices::stage_update(tx, id, body.into()))?;
+                steps.tx(|tx| repeating_invoices::get(tx, id))
+            },
         )
         .await?)
 }

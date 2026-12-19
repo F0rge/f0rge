@@ -33,11 +33,10 @@ pub fn get(tx: &mut Tx<'_>, id: Uuid) -> Result<RepeatingInvoiceResponse> {
     list_by_ids(tx, &[id])?.pop().found(NOT_FOUND)
 }
 
-pub fn create(tx: &mut Tx<'_>, new: RepeatingInvoiceDraft) -> Result<RepeatingInvoiceResponse> {
+pub fn create(tx: &mut Tx<'_>, new: RepeatingInvoiceDraft) -> Result<Uuid> {
     require_active_customer(tx, new.customer_id)?;
     let (user, now) = (tx.user_id()?, tx.now());
-    let id = schedules::insert(tx, &new, user, *now)?;
-    get(tx, id)
+    Ok(schedules::insert(tx, &new, user, *now)?)
 }
 
 /// Apply a partial schedule edit, also used by workspace record actions.
@@ -46,13 +45,17 @@ pub fn update(
     id: Uuid,
     change: RepeatingInvoiceChange,
 ) -> Result<RepeatingInvoiceResponse> {
+    stage_update(tx, id, change)?;
+    get(tx, id)
+}
+
+pub fn stage_update(tx: &mut Tx<'_>, id: Uuid, change: RepeatingInvoiceChange) -> Result<()> {
     let before = schedules::lock(tx, id)?.found(NOT_FOUND)?;
     if let Some(customer) = change.customer_id.filter(|id| *id != before.customer_id) {
         require_active_customer(tx, customer)?;
     }
     let now = tx.now();
-    schedules::update(tx, &before, &change, *now)?;
-    get(tx, id)
+    Ok(schedules::update(tx, &before, &change, *now)?)
 }
 
 pub fn delete(tx: &mut Tx<'_>, id: Uuid) -> Result<()> {

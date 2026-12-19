@@ -17,13 +17,13 @@ use utoipa_actix_web::service_config::ServiceConfig;
 use uuid::Uuid;
 
 use super::{
-    extract::{Form, FormFields, Json, Path, Query},
+    extract::{Form, FormFields, Input, Json, Path, Query},
     input::{Fault, FromInput, Reader, SchemaRef, digits, gt, max_length, min_length},
     reply::{Reply, created, no_content, ok},
     session::Staff,
 };
 use crate::{
-    application::{bank_imports, bank_match},
+    application::{Tx, bank_imports, bank_match},
     domain::{
         bank_imports::{
             AutoMatchConfirmResult, AutoMatchKind, AutoMatchPreview, AutoMatchSelection,
@@ -293,7 +293,7 @@ async fn list_bank_imports(staff: Staff) -> Reply {
 async fn upload_bank_import(staff: Staff, form: Form<BankImportForm>) -> Reply {
     created(
         staff
-            .run(Require::BOOKS_MUTATE, form, |tx, (form, mut uploads)| {
+            .run_steps(Require::BOOKS_MUTATE, form, |steps, (form, mut uploads)| {
                 let file = uploads
                     .take("file")
                     .ok_or_else(|| Error::internal("Missing validated bank CSV"))?;
@@ -302,16 +302,19 @@ async fn upload_bank_import(staff: Staff, form: Form<BankImportForm>) -> Reply {
                 } else {
                     &file.filename
                 };
-                bank_imports::create_from_csv(
-                    tx,
-                    filename,
-                    &file.data,
-                    form.account_id,
-                    Closing {
-                        closing_balance_zar: form.closing_balance_zar,
-                        closing_date: form.closing_date,
-                    },
-                )
+                let saved = steps.tx(|tx| {
+                    bank_imports::stage_import(
+                        tx,
+                        filename,
+                        &file.data,
+                        form.account_id,
+                        Closing {
+                            closing_balance_zar: form.closing_balance_zar,
+                            closing_date: form.closing_date,
+                        },
+                    )
+                })?;
+                steps.tx(|tx| bank_imports::imported_response(tx, saved))
             })
             .await?,
     )
@@ -435,6 +438,24 @@ async fn set_bank_line_exclusion(
     no_content()
 }
 
+async fn write_line<I: Input>(
+    staff: Staff,
+    path: Path<(Uuid, Uuid)>,
+    input: I,
+    write: impl FnOnce(&mut Tx<'_>, Uuid, Uuid, I::Out) -> Result<()> + Send + 'static,
+) -> Reply {
+    ok(staff
+        .run_steps(
+            Require::BOOKS_MUTATE,
+            (path, input),
+            |steps, ((import, line), body)| {
+                steps.tx(|tx| write(tx, import, line, body))?;
+                steps.tx(|tx| bank_imports::line_response(tx, import, line))
+            },
+        )
+        .await?)
+}
+
 #[utoipa::path(tag = "bank-imports", responses((status = 200, body = BankImportLineResponse)))]
 #[post("/api/v1/bank-imports/{import_id}/lines/{line_id}/match")]
 async fn match_bank_line(
@@ -442,20 +463,15 @@ async fn match_bank_line(
     path: Path<(Uuid, Uuid)>,
     body: Json<BankImportMatchRequest>,
 ) -> Reply {
-    ok(staff
-        .run(
-            Require::BOOKS_MUTATE,
-            (path, body),
-            |tx, ((import, line), body)| {
-                let target = body
-                    .payment_id
-                    .map(MatchTarget::Payment)
-                    .or_else(|| body.journal_id.map(MatchTarget::Journal))
-                    .ok_or_else(|| Error::internal("Missing validated bank match target"))?;
-                bank_match::match_line(tx, import, line, target)
-            },
-        )
-        .await?)
+    write_line(staff, path, body, |tx, import, line, body| {
+        let target = body
+            .payment_id
+            .map(MatchTarget::Payment)
+            .or_else(|| body.journal_id.map(MatchTarget::Journal))
+            .ok_or_else(|| Error::internal("Missing validated bank match target"))?;
+        bank_match::stage_match_line(tx, import, line, target)
+    })
+    .await
 }
 
 #[utoipa::path(tag = "bank-imports", responses((status = 200, body = BankMatchCandidates)))]
@@ -475,24 +491,19 @@ async fn match_bank_line_document(
     path: Path<(Uuid, Uuid)>,
     body: Json<BankMatchDocumentRequest>,
 ) -> Reply {
-    ok(staff
-        .run(
-            Require::BOOKS_MUTATE,
-            (path, body),
-            |tx, ((import, line), body)| {
-                bank_match::match_document(
-                    tx,
-                    import,
-                    line,
-                    DocumentMatch {
-                        target: target(body.invoice_id, body.bill_id)?,
-                        difference_account_id: body.difference_account_id,
-                        foreign_amount: body.foreign_amount,
-                    },
-                )
+    write_line(staff, path, body, |tx, import, line, body| {
+        bank_match::match_document(
+            tx,
+            import,
+            line,
+            DocumentMatch {
+                target: target(body.invoice_id, body.bill_id)?,
+                difference_account_id: body.difference_account_id,
+                foreign_amount: body.foreign_amount,
             },
         )
-        .await?)
+    })
+    .await
 }
 
 #[utoipa::path(tag = "bank-imports", responses((status = 200, body = BankImportLineResponse)))]
@@ -502,25 +513,20 @@ async fn split_bank_line(
     path: Path<(Uuid, Uuid)>,
     body: Json<BankSplitRequest>,
 ) -> Reply {
-    ok(staff
-        .run(
-            Require::BOOKS_MUTATE,
-            (path, body),
-            |tx, ((import, line), body)| {
-                let parts = body
-                    .allocations
-                    .into_iter()
-                    .map(|part| {
-                        Ok(SplitAllocation {
-                            target: target(part.invoice_id, part.bill_id)?,
-                            amount: part.amount,
-                        })
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                bank_match::split_line(tx, import, line, &parts)
-            },
-        )
-        .await?)
+    write_line(staff, path, body, |tx, import, line, body| {
+        let parts = body
+            .allocations
+            .into_iter()
+            .map(|part| {
+                Ok(SplitAllocation {
+                    target: target(part.invoice_id, part.bill_id)?,
+                    amount: part.amount,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        bank_match::split_line(tx, import, line, &parts)
+    })
+    .await
 }
 
 #[utoipa::path(tag = "bank-imports", responses((status = 200, body = BankImportLineResponse)))]
@@ -530,13 +536,10 @@ async fn apply_bank_rule(
     path: Path<(Uuid, Uuid)>,
     body: Json<BankApplyRuleRequest>,
 ) -> Reply {
-    ok(staff
-        .run(
-            Require::BOOKS_MUTATE,
-            (path, body),
-            |tx, ((import, line), body)| bank_imports::apply_rule(tx, import, line, body.rule_id),
-        )
-        .await?)
+    write_line(staff, path, body, |tx, import, line, body| {
+        bank_imports::apply_rule(tx, import, line, body.rule_id)
+    })
+    .await
 }
 
 #[utoipa::path(tag = "bank-imports", responses((status = 200, body = BankImportLineResponse)))]
@@ -546,21 +549,10 @@ async fn create_bank_line_journal(
     path: Path<(Uuid, Uuid)>,
     body: Json<BankLineJournalRequest>,
 ) -> Reply {
-    ok(staff
-        .run(
-            Require::BOOKS_MUTATE,
-            (path, body),
-            |tx, ((import, line), body)| {
-                bank_imports::create_journal(
-                    tx,
-                    import,
-                    line,
-                    body.account_id,
-                    body.memo.as_deref(),
-                )
-            },
-        )
-        .await?)
+    write_line(staff, path, body, |tx, import, line, body| {
+        bank_imports::create_journal(tx, import, line, body.account_id, body.memo.as_deref())
+    })
+    .await
 }
 
 #[utoipa::path(tag = "bank-imports", responses((status = 200, body = BankImportLineResponse)))]
@@ -570,21 +562,17 @@ async fn recode_bank_line(
     path: Path<(Uuid, Uuid)>,
     body: Json<BankRecodeRequest>,
 ) -> Reply {
-    ok(staff
-        .run(
-            Require::BOOKS_MUTATE,
-            (path, body),
-            |tx, ((import, line), body)| bank_imports::recode(tx, import, line, body.account_id),
-        )
-        .await?)
+    write_line(staff, path, body, |tx, import, line, body| {
+        bank_imports::recode(tx, import, line, body.account_id)
+    })
+    .await
 }
 
 #[utoipa::path(tag = "bank-imports", responses((status = 200, body = BankImportLineResponse)))]
 #[post("/api/v1/bank-imports/{import_id}/lines/{line_id}/unmatch")]
 async fn unmatch_bank_line(staff: Staff, path: Path<(Uuid, Uuid)>) -> Reply {
-    ok(staff
-        .run(Require::BOOKS_MUTATE, path, |tx, (import, line)| {
-            bank_imports::unmatch(tx, import, line)
-        })
-        .await?)
+    write_line(staff, path, (), |tx, import, line, ()| {
+        bank_imports::unmatch(tx, import, line)
+    })
+    .await
 }

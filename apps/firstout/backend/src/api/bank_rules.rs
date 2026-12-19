@@ -63,13 +63,16 @@ async fn list_bank_rules(staff: Staff, query: Query<BankRuleQuery>) -> Reply {
 async fn create_bank_rule(staff: Staff, body: Json<BankRuleCreate>) -> Reply {
     created(
         staff
-            .run(Require::BOOKS_MUTATE, body, |tx, body| {
-                bank_rules::create(
-                    tx,
-                    body.bank_account_id,
-                    &body.pattern,
-                    body.target_account_id,
-                )
+            .run_steps(Require::BOOKS_MUTATE, body, |steps, body| {
+                let id = steps.tx(|tx| {
+                    bank_rules::create(
+                        tx,
+                        body.bank_account_id,
+                        &body.pattern,
+                        body.target_account_id,
+                    )
+                })?;
+                steps.tx(|tx| bank_rules::get(tx, id))
             })
             .await?,
     )
@@ -79,17 +82,24 @@ async fn create_bank_rule(staff: Staff, body: Json<BankRuleCreate>) -> Reply {
 #[patch("/api/v1/bank-rules/{rule_id}")]
 async fn update_bank_rule(staff: Staff, rule_id: Path<Uuid>, body: Json<BankRuleUpdate>) -> Reply {
     ok(staff
-        .run(Require::BOOKS_MUTATE, (rule_id, body), |tx, (id, body)| {
-            bank_rules::update(
-                tx,
-                id,
-                BankRuleChange {
-                    pattern: body.pattern,
-                    target_account_id: body.target_account_id,
-                    is_active: body.is_active,
-                },
-            )
-        })
+        .run_steps(
+            Require::BOOKS_MUTATE,
+            (rule_id, body),
+            |steps, (id, body)| {
+                steps.tx(|tx| {
+                    bank_rules::update(
+                        tx,
+                        id,
+                        BankRuleChange {
+                            pattern: body.pattern,
+                            target_account_id: body.target_account_id,
+                            is_active: body.is_active,
+                        },
+                    )
+                })?;
+                steps.tx(|tx| bank_rules::get(tx, id))
+            },
+        )
         .await?)
 }
 

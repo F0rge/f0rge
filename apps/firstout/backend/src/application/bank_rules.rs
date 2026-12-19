@@ -14,12 +14,7 @@ pub fn list(tx: &mut Tx<'_>, account: Option<Uuid>) -> Result<Vec<BankRuleRespon
     Ok(rules::list(tx, account, false)?)
 }
 
-pub fn create(
-    tx: &mut Tx<'_>,
-    bank: Uuid,
-    pattern: &str,
-    target: Uuid,
-) -> Result<BankRuleResponse> {
+pub fn create(tx: &mut Tx<'_>, bank: Uuid, pattern: &str, target: Uuid) -> Result<Uuid> {
     let pattern = normalize_pattern(pattern)?;
     let team = tx.team_id()?;
     let account = accounts::by_id(tx, team, bank)?.found("Account not found")?;
@@ -35,8 +30,8 @@ pub fn create(
         .on_integrity(pattern_conflict)
 }
 
-pub fn update(tx: &mut Tx<'_>, id: Uuid, mut change: BankRuleChange) -> Result<BankRuleResponse> {
-    let before = rules::by_id(tx, id)?.found("Bank rule not found")?;
+pub fn update(tx: &mut Tx<'_>, id: Uuid, mut change: BankRuleChange) -> Result<()> {
+    let before = get(tx, id)?;
     if let Some(pattern) = &change.pattern {
         let pattern = normalize_pattern(pattern)?;
         require_unique(tx, before.bank_account_id, pattern, Some(id))?;
@@ -50,8 +45,12 @@ pub fn update(tx: &mut Tx<'_>, id: Uuid, mut change: BankRuleChange) -> Result<B
         .on_integrity(pattern_conflict)
 }
 
+pub fn get(tx: &mut Tx<'_>, id: Uuid) -> Result<BankRuleResponse> {
+    rules::by_id(tx, id)?.found("Bank rule not found")
+}
+
 pub fn delete(tx: &mut Tx<'_>, id: Uuid) -> Result<()> {
-    rules::by_id(tx, id)?.found("Bank rule not found")?;
+    get(tx, id)?;
     Ok(rules::delete(tx, id)?)
 }
 

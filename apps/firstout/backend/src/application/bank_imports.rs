@@ -166,7 +166,7 @@ pub fn set_exclusion(tx: &mut Tx<'_>, import: Uuid, id: Uuid, excluded: bool) ->
     Ok(())
 }
 
-/// Import a statement, preserving counted duplicates under the selected account's lock.
+/// Import a statement within a caller's transaction, for playground seeding.
 pub fn create_from_csv(
     tx: &mut Tx<'_>,
     filename: &str,
@@ -174,6 +174,24 @@ pub fn create_from_csv(
     account_id: Option<Uuid>,
     closing: BankStatementClosing,
 ) -> Result<BankImportResponse> {
+    let saved = stage_import(tx, filename, content, account_id, closing)?;
+    imported_response(tx, saved)
+}
+
+pub struct ImportedStatement {
+    id: Uuid,
+    skipped_duplicates: usize,
+}
+
+/// Save the statement under the selected account's lock. The HTTP response is
+/// loaded after this transaction commits.
+pub fn stage_import(
+    tx: &mut Tx<'_>,
+    filename: &str,
+    content: &[u8],
+    account_id: Option<Uuid>,
+    closing: BankStatementClosing,
+) -> Result<ImportedStatement> {
     let mut lines = parse_bank_csv(content)?;
     let account = resolve_bank(tx, account_id, true)?;
     let dates: BTreeSet<_> = lines.iter().map(|line| line.transaction_date).collect();
@@ -207,8 +225,15 @@ pub fn create_from_csv(
         closing: closing.validate()?,
     };
     statements::insert(tx, &import, &lines)?;
-    let mut response = get(tx, import.id)?;
-    response.skipped_duplicate_count = before - lines.len();
+    Ok(ImportedStatement {
+        id: import.id,
+        skipped_duplicates: before - lines.len(),
+    })
+}
+
+pub fn imported_response(tx: &mut Tx<'_>, saved: ImportedStatement) -> Result<BankImportResponse> {
+    let mut response = get(tx, saved.id)?;
+    response.skipped_duplicate_count = saved.skipped_duplicates;
     Ok(response)
 }
 
@@ -235,12 +260,7 @@ pub fn unmatched_counts(tx: &mut Tx<'_>) -> Result<Vec<BankUnmatchedCount>> {
         .collect())
 }
 
-pub fn apply_rule(
-    tx: &mut Tx<'_>,
-    import: Uuid,
-    id: Uuid,
-    rule: Uuid,
-) -> Result<BankImportLineResponse> {
+pub fn apply_rule(tx: &mut Tx<'_>, import: Uuid, id: Uuid, rule: Uuid) -> Result<()> {
     let import = require_import(tx, import)?;
     let line = lock_unmatched(tx, import.id, id)?;
     let rule = rules::by_id(tx, rule)?.found("Bank rule not found")?;
@@ -260,8 +280,7 @@ pub fn apply_rule(
         rule.target_account_id,
         &line.description,
         RULE_JOURNAL,
-    )?;
-    response(tx, &import, id)
+    )
 }
 
 pub fn create_journal(
@@ -270,7 +289,7 @@ pub fn create_journal(
     id: Uuid,
     target: Uuid,
     memo: Option<&str>,
-) -> Result<BankImportLineResponse> {
+) -> Result<()> {
     let import = require_import(tx, import)?;
     let line = lock_unmatched(tx, import.id, id)?;
     account(tx, target)?.require_bank_coding()?;
@@ -278,8 +297,7 @@ pub fn create_journal(
         .map(str::trim)
         .filter(|memo| !memo.is_empty())
         .unwrap_or(&line.description);
-    post_line_journal(tx, import.account_id, &line, target, memo, LINE_JOURNAL)?;
-    response(tx, &import, id)
+    post_line_journal(tx, import.account_id, &line, target, memo, LINE_JOURNAL)
 }
 
 fn post_line_journal(
@@ -327,12 +345,7 @@ fn post_line_journal(
     Ok(statements::link_journal(tx, line.id, journal, now)?)
 }
 
-pub fn recode(
-    tx: &mut Tx<'_>,
-    import: Uuid,
-    id: Uuid,
-    target: Uuid,
-) -> Result<BankImportLineResponse> {
+pub fn recode(tx: &mut Tx<'_>, import: Uuid, id: Uuid, target: Uuid) -> Result<()> {
     let import = require_import(tx, import)?;
     let line = statements::line(tx, import.id, id)?.found(LINE_NOT_FOUND)?;
     if line.matched_payment_id.is_some() {
@@ -402,11 +415,10 @@ pub fn recode(
         BooksEventAction::Updated,
         &note,
     )?;
-    record_import(tx, import.id, &note)?;
-    response(tx, &import, id)
+    record_import(tx, import.id, &note)
 }
 
-pub fn unmatch(tx: &mut Tx<'_>, import: Uuid, id: Uuid) -> Result<BankImportLineResponse> {
+pub fn unmatch(tx: &mut Tx<'_>, import: Uuid, id: Uuid) -> Result<()> {
     let import = require_import(tx, import)?;
     let line = statements::lock_line(tx, Some(import.id), id)?.found(LINE_NOT_FOUND)?;
     if !line.is_matched() {
@@ -468,8 +480,7 @@ pub fn unmatch(tx: &mut Tx<'_>, import: Uuid, id: Uuid) -> Result<BankImportLine
         .chars()
         .take(512)
         .collect();
-    record_import(tx, import.id, &note)?;
-    response(tx, &import, id)
+    record_import(tx, import.id, &note)
 }
 
 fn record_import(tx: &mut Tx<'_>, id: Uuid, note: &str) -> Result<()> {
@@ -532,15 +543,10 @@ pub(super) fn lock_unmatched(tx: &mut Tx<'_>, import: Uuid, id: Uuid) -> Result<
     Ok(line)
 }
 
-pub(super) fn response(
-    tx: &mut Tx<'_>,
-    import: &BankImport,
-    id: Uuid,
-) -> Result<BankImportLineResponse> {
-    let line = statements::line(tx, import.id, id)?.found(LINE_NOT_FOUND)?;
-    responses(tx, vec![(line, import.account_id)])?
-        .pop()
-        .found(LINE_NOT_FOUND)
+/// Reload the line and its suggestions after the route has committed the change.
+pub fn line_response(tx: &mut Tx<'_>, import: Uuid, id: Uuid) -> Result<BankImportLineResponse> {
+    let line = statements::line_for_matching(tx, import, id)?.found(LINE_NOT_FOUND)?;
+    responses(tx, vec![line])?.pop().found(LINE_NOT_FOUND)
 }
 
 fn responses(tx: &mut Tx<'_>, lines: Vec<(BankLine, Uuid)>) -> Result<Vec<BankImportLineResponse>> {

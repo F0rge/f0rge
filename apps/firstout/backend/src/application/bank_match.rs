@@ -6,7 +6,7 @@ use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use super::{
-    bank_imports::{account, lock_unmatched, require_import, response},
+    bank_imports::{account, line_response, lock_unmatched, require_import},
     payments,
 };
 use crate::{
@@ -195,13 +195,24 @@ pub fn match_candidates(tx: &mut Tx<'_>, import: Uuid, id: Uuid) -> Result<BankM
     })
 }
 
-/// Link a statement line to an already-posted payment or the eligible side of a journal.
+/// Link and read a statement line in the caller's transaction, for playground seeding.
 pub fn match_line(
     tx: &mut Tx<'_>,
     import: Uuid,
     id: Uuid,
     target: MatchTarget,
 ) -> Result<BankImportLineResponse> {
+    stage_match_line(tx, import, id, target)?;
+    line_response(tx, import, id)
+}
+
+/// Link a statement line to an already-posted payment or the eligible side of a journal.
+pub fn stage_match_line(
+    tx: &mut Tx<'_>,
+    import: Uuid,
+    id: Uuid,
+    target: MatchTarget,
+) -> Result<()> {
     let import = require_import(tx, import)?;
     let line = lock_unmatched(tx, import.id, id)?;
     let bank = import.account_id;
@@ -225,7 +236,7 @@ pub fn match_line(
             }
         }
     }
-    response(tx, &import, line.id)
+    Ok(())
 }
 
 fn match_payment(tx: &mut Tx<'_>, line: &BankLine, bank: Uuid, id: Uuid) -> Result<()> {
@@ -260,12 +271,7 @@ fn match_payment(tx: &mut Tx<'_>, line: &BankLine, bank: Uuid, id: Uuid) -> Resu
     Ok(payment_rows::save(tx, &payment, &matched, now)?)
 }
 
-pub fn match_document(
-    tx: &mut Tx<'_>,
-    import: Uuid,
-    id: Uuid,
-    data: DocumentMatch,
-) -> Result<BankImportLineResponse> {
+pub fn match_document(tx: &mut Tx<'_>, import: Uuid, id: Uuid, data: DocumentMatch) -> Result<()> {
     let import = require_import(tx, import)?;
     let line = lock_unmatched(tx, import.id, id)?;
     let bank_abs = cents(line.amount_zar.abs());
@@ -292,7 +298,7 @@ pub fn match_document(
     if let Some((difference, _)) = difference.filter(|(_, amount)| *amount != bank_abs) {
         post_difference(tx, payment, import.account_id, bank_abs, &difference)?;
     }
-    response(tx, &import, line.id)
+    Ok(())
 }
 
 fn outstanding_zar(tx: &mut Tx<'_>, target: BankDocumentTarget) -> Result<Decimal> {
@@ -360,7 +366,7 @@ pub fn split_line(
     import: Uuid,
     id: Uuid,
     allocations: &[SplitAllocation],
-) -> Result<BankImportLineResponse> {
+) -> Result<()> {
     let import = require_import(tx, import)?;
     let line = lock_unmatched(tx, import.id, id)?;
     let bank_abs = cents(line.amount_zar.abs());
@@ -440,7 +446,7 @@ pub fn split_line(
         planned.push(payment);
     }
     stage_reconciliation(tx, &line, &import, planned)?;
-    response(tx, &import, line.id)
+    Ok(())
 }
 
 type PlannedPayment = (NewPayment, String);

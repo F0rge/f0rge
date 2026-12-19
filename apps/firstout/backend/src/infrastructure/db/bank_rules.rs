@@ -87,10 +87,11 @@ pub fn insert(
     pattern: &str,
     target: Uuid,
     now: Timestamp,
-) -> QueryResult<BankRuleResponse> {
+) -> QueryResult<Uuid> {
+    let id = Uuid::new_v4();
     diesel::insert_into(r::table)
         .values((
-            r::id.eq(Uuid::new_v4()),
+            r::id.eq(id),
             r::bank_account_id.eq(bank),
             r::pattern.eq(pattern),
             r::target_account_id.eq(target),
@@ -98,9 +99,8 @@ pub fn insert(
             r::created_at.eq(*now),
             r::updated_at.eq(*now),
         ))
-        .returning(RuleRow::as_returning())
-        .get_result(conn)
-        .map(Into::into)
+        .execute(conn)?;
+    Ok(id)
 }
 
 pub fn update(
@@ -108,14 +108,14 @@ pub fn update(
     before: BankRuleResponse,
     change: BankRuleChange,
     now: Timestamp,
-) -> QueryResult<BankRuleResponse> {
+) -> QueryResult<()> {
     let pattern = change.pattern.filter(|value| *value != before.pattern);
     let account = change
         .target_account_id
         .filter(|value| *value != before.target_account_id);
     let active = change.is_active.filter(|value| *value != before.is_active);
     if pattern.is_none() && account.is_none() && active.is_none() {
-        return Ok(before);
+        return Ok(());
     }
     diesel::update(r::table.find(before.id))
         .set((
@@ -124,9 +124,8 @@ pub fn update(
             active.map(|v| r::is_active.eq(v)),
             r::updated_at.eq(*now),
         ))
-        .returning(RuleRow::as_returning())
-        .get_result(conn)
-        .map(Into::into)
+        .execute(conn)?;
+    Ok(())
 }
 
 pub fn delete(conn: &mut PgConnection, id: Uuid) -> QueryResult<()> {
