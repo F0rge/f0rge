@@ -25,6 +25,7 @@ use crate::{
         quantity::Quantity,
         sale_kit_stock::{StagingTransfer, staging_coverage},
         sales_orders::SalesOrderStatus,
+        sku_bom::{BomLine, whole_component_qty},
         tax_invoices::KitComponentWithdrawal,
         transfers::{TransferDraft, TransferLineDraft, TransferStatus},
     },
@@ -124,18 +125,27 @@ fn document_needs(
     tx: &mut Tx<'_>,
     rows: impl IntoIterator<Item = (Uuid, i32)>,
 ) -> Result<(Uuid, i32, ComponentNeeds)> {
-    let mut kits = BTreeMap::<_, i32>::new();
+    let mut kits = BTreeMap::<Uuid, (i32, Vec<BomLine>)>::new();
     for (sku, qty) in rows {
-        if !super::sku_bom::list(tx, sku)?.is_empty() {
-            *kits.entry(sku).or_default() += qty;
+        let recipe = super::sku_bom::list(tx, sku)?;
+        if !recipe.is_empty() {
+            let (total, observed) = kits.entry(sku).or_default();
+            *total += qty;
+            *observed = recipe;
         }
     }
-    let (kit, qty) = match kits.len() {
+    let (kit, (qty, recipe)) = match kits.len() {
         0 => return Err(Error::validation("Document has no kit lines")),
         1 => kits.into_iter().next().expect("one kit"),
         _ => return Err(Error::validation("Pick supports one kit SKU")),
     };
-    Ok((kit, qty, sale_kit_stock::requirements(tx, kit, qty)?))
+    // Expand the rows that established this was a kit. A later SELECT could
+    // see a concurrent recipe edit and leave a persisted pick with no lines.
+    let needs = recipe
+        .into_iter()
+        .map(|line| Ok((line.component_sku_id, whole_component_qty(line.qty.0, qty)?)))
+        .collect::<Result<_>>()?;
+    Ok((kit, qty, needs))
 }
 
 pub fn preview(tx: &mut Tx<'_>, sku: Uuid, qty: i32) -> Result<PickPreviewResponse> {
