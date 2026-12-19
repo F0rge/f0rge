@@ -6,7 +6,7 @@ import { addableMaterials, groupMaterials } from "@/lib/catalogue-list-view";
 import { MATERIAL_FAMILY_LABELS, type Material } from "@/lib/catalogue-lists";
 import styles from "./catalogue-lists.module.css";
 
-export type MaterialValue = { mainId: string; otherIds: string[] };
+type MaterialValue = { mainId: string; otherIds: string[] };
 
 export type MaterialPickerProps = {
   /** Prefix for ids: `${idPrefix}-main-material`, `${idPrefix}-add-material`. */

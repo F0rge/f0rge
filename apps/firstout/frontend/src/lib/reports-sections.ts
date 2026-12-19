@@ -1,4 +1,4 @@
-export const REPORT_SECTIONS = ["sales", "stock"] as const;
+const REPORT_SECTIONS = ["sales", "stock"] as const;
 export type ReportSection = (typeof REPORT_SECTIONS)[number];
 
 /** The six report tabs, in today's order, each in one sidebar section, with the date control it reads (none for stock). */
@@ -18,7 +18,7 @@ const SECTION_COPY: Record<ReportSection, { label: string; title: string; descri
   stock: { label: "Stock", title: "Stock reports", description: "What the stock is worth, how long it has sat, and how long suppliers take to deliver." },
 };
 
-export function reportSection(value: string | null | undefined): ReportSection | null {
+function reportSection(value: string | null | undefined): ReportSection | null {
   return REPORT_SECTIONS.find((section) => section === value) ?? null;
 }
 

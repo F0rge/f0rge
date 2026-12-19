@@ -20,7 +20,7 @@ type Context = { type: string };
 
 const PREFIX = "transactions";
 const amount = (n: string) => (Number(n) ? money(n) : "");
-export const sourceLabel = (r: TransactionRow) =>
+const sourceLabel = (r: TransactionRow) =>
   r.source === "void"
     ? "Reversal"
     : r.source === "import:simplepay"
@@ -139,8 +139,8 @@ function transactionsTable(bank: boolean) {
     ],
   });
 }
-export const TransactionsTable = transactionsTable(false);
-export const BankTransactionsTable = transactionsTable(true);
+const TransactionsTable = transactionsTable(false);
+const BankTransactionsTable = transactionsTable(true);
 
 /** The rows the table shows for this URL, in its order: what Copy as CSV copies. */
 export function matchingTransactions(

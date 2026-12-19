@@ -4,7 +4,7 @@ import { Select, SelectItem, TextInput } from "@carbon/react";
 
 import type { Payment, PaymentMethod } from "@/lib/api";
 
-export const PAYMENT_METHOD_LABELS: Record<PaymentMethod | "deposit", string> = {
+const PAYMENT_METHOD_LABELS: Record<PaymentMethod | "deposit", string> = {
   eft: "EFT",
   card: "Card",
   cash: "Cash",

@@ -63,9 +63,6 @@ export function updateMaterial(id: string, payload: MaterialUpdate): Promise<Mat
 export function getSkuOverview(id: string, signal?: AbortSignal): Promise<SkuOverview> {
   return apiFetch<SkuOverview>(`/skus/${id}/overview`, { signal });
 }
-export function listSkuSupplierPrices(id: string): Promise<SkuSupplierPrice[]> {
-  return apiFetch<SkuSupplierPrice[]>(`/skus/${id}/supplier-prices`);
-}
 export function replaceSkuSupplierPrices(id: string, payload: SkuSupplierPricesReplace): Promise<SkuSupplierPrice[]> {
   return apiFetch<SkuSupplierPrice[]>(`/skus/${id}/supplier-prices`, json("PUT", payload));
 }

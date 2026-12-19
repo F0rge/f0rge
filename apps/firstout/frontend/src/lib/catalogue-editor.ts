@@ -172,14 +172,14 @@ export type SupplyForm = {
 };
 
 /** `<input type="datetime-local">` value in the browser's zone. */
-export function localDateTimeInput(value: string | null | undefined): string {
+function localDateTimeInput(value: string | null | undefined): string {
   if (!value) return "";
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return "";
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
-export function supplierRowForm(row: SkuSupplierPrice): SupplierRowForm {
+function supplierRowForm(row: SkuSupplierPrice): SupplierRowForm {
   return {
     key: row.id,
     saved: true,

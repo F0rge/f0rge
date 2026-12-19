@@ -5,7 +5,7 @@ export const CUSTOMER_SEARCH_PLACEHOLDER = "Search by name, email or cell";
 
 const NON_DIGIT = /\D+/g;
 
-export function nationalPhoneDigits(raw: string | null | undefined): string {
+function nationalPhoneDigits(raw: string | null | undefined): string {
   if (!raw || !raw.trim()) {
     return "";
   }
@@ -24,7 +24,7 @@ export function nationalPhoneDigits(raw: string | null | undefined): string {
   return digits;
 }
 
-export function phoneSearchNeedles(raw: string): string[] {
+function phoneSearchNeedles(raw: string): string[] {
   const digits = raw.replace(NON_DIGIT, "");
   if (digits.length < 3) {
     return [];

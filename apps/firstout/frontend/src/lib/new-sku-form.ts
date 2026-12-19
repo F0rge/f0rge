@@ -142,7 +142,7 @@ function fileExtension(name: string): string | null {
   return base.slice(dot + 1).toLowerCase();
 }
 
-export function skuPhotoError(file: { name: string; type: string; size?: number }): string | null {
+function skuPhotoError(file: { name: string; type: string; size?: number }): string | null {
   if (file.size === 0) {
     return `"${file.name}" is empty. Choose an image file.`;
   }

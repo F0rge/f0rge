@@ -9,7 +9,7 @@ import styles from "../sku-panel.module.css";
 /** "panel": collapsible groups in the docked panel. "full": the facts column and cards of the full view. */
 export type SkuSectionLayout = "panel" | "full";
 /** A full-view card is "edit" while its fields are inputs; everything else reads. */
-export type SkuSectionMode = "read" | "edit";
+type SkuSectionMode = "read" | "edit";
 
 /** What an editing card needs from the panel: report changes, finish, and the discard question. */
 export interface SkuCardEditing {

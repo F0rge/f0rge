@@ -46,8 +46,7 @@
   .tabLabel { white-space: normal; line-height: 1.2; min-height: 1.8em; }
 }
 
-.filter, .hint { display: inline-flex; align-items: center; gap: .25rem; min-height: 1.5rem; font-size: .75rem; color: var(--cds-text-secondary); }
-.filter { color: var(--cds-text-primary); font-weight: 600; }
+.filter { display: inline-flex; align-items: center; gap: .25rem; min-height: 1.5rem; font-size: .75rem; color: var(--cds-text-primary); font-weight: 600; }
 .clear { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
 .clear:hover { background: var(--cds-layer-hover-01); }
 .clear:focus-visible { outline: 2px solid var(--cds-focus); }

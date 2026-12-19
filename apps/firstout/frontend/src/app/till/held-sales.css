@@ -98,7 +98,7 @@
 .held-detail-products strong, .held-detail-products div span {
   display: block;
 }
-.held-detail-products div span, .held-detail-note {
+.held-detail-products div span {
   color: var(--cds-text-secondary);
   font-size: .75rem;
   margin-top: .25rem;
