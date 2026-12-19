@@ -615,6 +615,31 @@ async fn test_archive_fingerprint_preserves_large_legacy_json_integers() {
     }
 }
 
+#[actix_web::test]
+async fn test_archive_fingerprint_matches_python_for_deep_legacy_json() {
+    let app = TestApp::new().await;
+    app.admin()
+        .batch_execute(include_str!("fixtures/sku_archive_snapshot.sql"))
+        .unwrap();
+    let team = "00000000-0000-0000-0000-000000000101".parse().unwrap();
+    let sku = "00000000-0000-0000-0000-000000000110".parse().unwrap();
+    let promise = format!(
+        "{{\"legacy\":{}18446744073709551616{}}}",
+        "[".repeat(300),
+        "]".repeat(300)
+    );
+    app.sql("UPDATE sales_order_lines SET fulfillment_promise = $1::jsonb WHERE id = '00000000-0000-0000-0000-000000000131'", &[&promise]);
+    let impact = app
+        .state()
+        .tx(Some(team), |tx| sku_archive::impact(tx, sku, true))
+        .unwrap();
+    assert_eq!(impact.warnings.len(), 12);
+    assert_eq!(
+        impact.fingerprint,
+        "ae08928de077360387952eb0634c6e1bdc5f32e7178f0df802f202f47d459c12"
+    );
+}
+
 /// Exercises the archive use cases before the record workspace routes are available.
 #[actix_web::test]
 async fn test_archive_impact_reports_stock_and_open_documents() {
