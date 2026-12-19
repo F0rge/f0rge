@@ -3,4 +3,4 @@
 dir = "db/migrations"
 
 [print_schema]
-file = "src/infrastructure/db/schema.rs"
+file = "schema/src/lib.rs"

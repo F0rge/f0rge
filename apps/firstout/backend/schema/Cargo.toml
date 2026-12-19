@@ -1,0 +1,9 @@
+[package]
+name = "firstout-schema"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+diesel = { version = "~2.3", default-features = false, features = ["postgres", "r2d2", "chrono", "uuid", "serde_json", "numeric", "64-column-tables"] }

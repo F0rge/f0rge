@@ -845,6 +845,7 @@ dependencies = [
  "chrono-tz",
  "diesel",
  "diesel_migrations",
+ "firstout-schema",
  "futures-util",
  "hmac",
  "jsonwebtoken",
@@ -860,6 +861,13 @@ dependencies = [
  "utoipa",
  "utoipa-actix-web",
  "uuid",
+]
+
+[[package]]
+name = "firstout-schema"
+version = "0.1.0"
+dependencies = [
+ "diesel",
 ]
 
 [[package]]
