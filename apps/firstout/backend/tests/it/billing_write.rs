@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::support::{
     Client, OWNER_EMAIL, TestApp,
-    factories::{customers::create_customer, invoices::invoice_body},
+    factories::{customers::create_customer, invoices::invoice_body, rows::insert},
     pdf,
 };
 
@@ -37,23 +37,49 @@ async fn invoice_and_credit_pdfs_keep_staff_list_names_private() {
     let owner = app.owner().await;
     let customer = create_customer(&owner, "Document privacy fixture").await;
     // A missing full stop on a staff-only note may resemble a complete public fallback.
-    for (warning, public) in [
+    for (reference, warning, public) in [
         (
+            Some("A 1"),
             "No price in Rates for tier. Confidential for A 1. Wholesale price is missing for A 1; using Retail price",
             Some("Wholesale price is missing for A 1; using Retail price"),
         ),
         (
+            None,
             "No price in Rates for tier. Wholesale price is missing for Internal for A-1; using Retail price",
             None,
         ),
         (
+            Some("A-1; using Retail price"),
+            "No price in Rates for Internal for A-1. Wholesale price is missing for Internal for A-1; using Retail price",
+            None,
+        ),
+        (
+            Some("B.5. Decorator price is missing for B"),
+            "No price in Confidential for B.5. Decorator price is missing for B. Wholesale price is missing for B.5. Decorator price is missing for B; using Retail price",
+            Some(
+                "Wholesale price is missing for B.5. Decorator price is missing for B; using Retail price",
+            ),
+        ),
+        (
+            Some("A. Decorator price is missing for B"),
             "No price in Confidential for A. Decorator price is missing for B. Wholesale price is missing for A. Decorator price is missing for B; using Retail price",
             Some(
                 "Wholesale price is missing for A. Decorator price is missing for B; using Retail price",
             ),
         ),
     ] {
-        let body = invoice_body(&customer, "2026-10-15", "100.00", "Assembly");
+        let mut body = invoice_body(&customer, "2026-10-15", "100.00", "Assembly");
+        if let Some(reference) = reference {
+            let sku_id = insert(
+                &app,
+                "skus",
+                json!({
+                    "our_ref": reference, "our_barcode": format!("B-{reference}"),
+                    "name": "Assembly", "design": reference, "fabric": "Oak", "retail_ex_vat": "100.00"
+                }),
+            );
+            body["lines"][0] = json!({"sku_id": sku_id, "qty": 1, "description": "Assembly"});
+        }
         let invoice = owner.post("/api/v1/invoices", body).await.expect(201);
         let id = invoice["id"].as_str().unwrap();
         assert_eq!(
@@ -94,7 +120,9 @@ async fn invoice_and_credit_pdfs_keep_staff_list_names_private() {
                 assert!(words.contains(expected), "{words}");
             } else {
                 assert!(!words.contains("price is missing"), "{words}");
-                assert!(!words.contains("Retail price"), "{words}");
+                if reference.is_none() {
+                    assert!(!words.contains("Retail price"), "{words}");
+                }
             }
         }
         assert_eq!(
