@@ -130,13 +130,9 @@ pub struct Vat201Draft {
     pub vendor_name: String,
     #[serde(default = "default_vat_number")]
     pub vendor_vat_number: String,
-    #[serde(default)]
     pub standard_rated_supplies_ex_vat: Decimal,
-    #[serde(default)]
     pub output_tax: Decimal,
-    #[serde(default)]
     pub input_tax: Decimal,
-    #[serde(default)]
     pub net_vat_payable: Decimal,
     pub invoice_count: i64,
     pub credit_note_count: i64,
@@ -507,7 +503,7 @@ pub fn build_vat201_csv(draft: &Vat201Draft) -> String {
 
 pub struct VatSale {
     pub document: VatDocument,
-    pub created_at: Timestamp,
+    pub claimed: bool,
 }
 
 impl VatDocument {
@@ -539,210 +535,16 @@ pub struct VatPosting {
     pub document_type: JournalDocumentType,
     pub bank_only: bool,
     pub is_input: bool,
-    pub is_reversal: bool,
-    pub posted_at: Timestamp,
+    pub claimed: bool,
     pub voided_by_id: Option<Uuid>,
-    pub void_number: Option<String>,
-    pub void_memo: Option<String>,
-    pub voided_at: Option<Timestamp>,
-}
-
-struct FilingSource {
-    source: LateVatSource,
-    locked_at: Option<Timestamp>,
-    has_sales: bool,
-    has_purchases: bool,
-    has_all_postings: bool,
-}
-
-pub struct FilingMembership {
-    sources: Vec<FilingSource>,
-    pub sales_ids: HashSet<Uuid>,
-    pub purchase_ids: HashSet<Uuid>,
-}
-
-fn read_ids(value: &serde_json::Value) -> impl Iterator<Item = Uuid> + '_ {
-    value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|id| id.as_str()?.parse().ok())
-}
-
-impl FilingMembership {
-    pub fn from_periods(periods: &[VatPeriod]) -> Self {
-        let mut sources = Vec::new();
-        let mut sales_ids = HashSet::new();
-        let mut purchase_ids = HashSet::new();
-        for period in periods {
-            let p = &period.response;
-            if p.status != Vat201PeriodStatus::Locked {
-                continue;
-            }
-            let snapshot = period.snapshot.as_ref().unwrap_or(&serde_json::Value::Null);
-            let sales = snapshot.get("document_ids");
-            let control = &snapshot["control"];
-            let purchases = control.get("purchases");
-            let all_postings = control.get("purchase_ids");
-            if let Some(sales) = sales {
-                sales_ids.extend(read_ids(sales));
-            }
-            if let Some(all_postings) = all_postings {
-                purchase_ids.extend(read_ids(all_postings));
-            } else if let Some(purchases) = purchases.and_then(serde_json::Value::as_array) {
-                purchase_ids.extend(
-                    purchases
-                        .iter()
-                        .filter_map(|entry| entry["id"].as_str()?.parse::<Uuid>().ok()),
-                );
-            }
-            let target_id = periods
-                .iter()
-                .rev()
-                .map(|period| &period.response)
-                .find(|later| {
-                    later.status != Vat201PeriodStatus::Locked && later.period_from > p.period_to
-                })
-                .map(|later| later.id);
-            sources.push(FilingSource {
-                source: LateVatSource {
-                    source_id: p.id,
-                    source_from: p.period_from,
-                    source_to: p.period_to,
-                    target_id,
-                },
-                locked_at: p.locked_at,
-                has_sales: sales.is_some(),
-                has_purchases: purchases.is_some(),
-                has_all_postings: all_postings.is_some(),
-            });
-        }
-        Self {
-            sources,
-            sales_ids,
-            purchase_ids,
-        }
-    }
-
-    fn relevant_sources(&self, target: Option<Uuid>) -> impl Iterator<Item = &FilingSource> {
-        self.sources
-            .iter()
-            .filter(move |source| target.is_none() || source.source.target_id == target)
-    }
-
-    pub fn source_range(&self, target: Option<Uuid>) -> Option<(NaiveDate, NaiveDate)> {
-        let from = self
-            .relevant_sources(target)
-            .map(|s| s.source.source_from)
-            .min()?;
-        let to = self
-            .relevant_sources(target)
-            .map(|s| s.source.source_to)
-            .max()?;
-        Some((from, to))
-    }
-
-    fn sources_for(
-        &self,
-        date: NaiveDate,
-        target: Option<Uuid>,
-    ) -> impl Iterator<Item = &FilingSource> {
-        self.relevant_sources(target)
-            .filter(move |s| s.source.source_from <= date && date <= s.source.source_to)
-    }
-
-    pub fn pending_sales(&self, rows: Vec<VatSale>, target: Option<Uuid>) -> Vec<LateVatDocument> {
-        let mut result = Vec::new();
-        for row in rows {
-            let d = row.document;
-            if self.sales_ids.contains(&d.id) {
-                continue;
-            }
-            for s in self.sources_for(d.date, target) {
-                if s.has_sales || s.locked_at.is_some_and(|locked| row.created_at > locked) {
-                    result.push(LateVatDocument {
-                        id: d.id,
-                        number: d.number.clone(),
-                        credit: d.credit,
-                        party: d.party.clone(),
-                        date: d.date,
-                        amount_ex: d.amount_ex,
-                        vat: d.vat,
-                        supply_field: d.supply_field.clone(),
-                        tax_field: d.tax_field.clone(),
-                        source_id: s.source.source_id,
-                        source_from: s.source.source_from,
-                        source_to: s.source.source_to,
-                        target_id: s.source.target_id,
-                    });
-                }
-            }
-        }
-        result
-    }
-
-    pub fn pending_purchases(
-        &self,
-        postings: Vec<VatPosting>,
-        target: Option<Uuid>,
-    ) -> Vec<LateVatPurchase> {
-        let mut result = Vec::new();
-        for p in postings {
-            if !p.is_input || p.is_reversal {
-                continue;
-            }
-            let claimed = self.purchase_ids.contains(&p.entry.id);
-            for s in self.sources_for(p.entry.date, target) {
-                let late =
-                    s.has_purchases || s.locked_at.is_some_and(|locked| p.posted_at > locked);
-                let late_void = s.has_all_postings
-                    || p.voided_at
-                        .zip(s.locked_at)
-                        .is_some_and(|(voided, locked)| voided > locked);
-                let paired_before_lock = s.has_purchases && p.voided_by_id.is_some() && !late_void;
-                let purchase = |id, number, memo, amount| LateVatPurchase {
-                    id,
-                    number,
-                    memo,
-                    amount,
-                    date: p.entry.date,
-                    source_id: s.source.source_id,
-                    source_from: s.source.source_from,
-                    source_to: s.source.source_to,
-                    target_id: s.source.target_id,
-                };
-                if !claimed && late && !paired_before_lock {
-                    result.push(purchase(
-                        p.entry.id,
-                        p.entry.number.clone(),
-                        p.entry.memo.clone(),
-                        p.entry.amount,
-                    ));
-                }
-                if let Some(reverse_id) =
-                    p.voided_by_id.filter(|id| !self.purchase_ids.contains(id))
-                    && (late_void || (s.has_purchases && claimed))
-                {
-                    result.push(purchase(
-                        reverse_id,
-                        p.void_number.clone(),
-                        p.void_memo.clone(),
-                        -p.entry.amount,
-                    ));
-                }
-            }
-        }
-        result
-    }
 }
 
 pub fn reconcile(
     opening: Decimal,
     output: Decimal,
     entries: Vec<VatPosting>,
-    claimed: Option<&HashSet<Uuid>>,
     late_purchases: Vec<LateVatPurchase>,
-) -> (Decimal, VatControl) {
+) -> Result<(Decimal, VatControl)> {
     let by_id: HashMap<_, _> = entries
         .iter()
         .map(|posting| (posting.entry.id, posting))
@@ -765,7 +567,6 @@ pub fn reconcile(
         }
     }
 
-    let is_claimed = |id: Uuid| claimed.is_some_and(|ids| ids.contains(&id));
     let mut purchases = Vec::new();
     let mut purchase_ids = Vec::new();
     let mut other = Vec::new();
@@ -778,18 +579,21 @@ pub fn reconcile(
         closing -= entry.amount;
         let original = pairs.get(&entry.id).copied().unwrap_or(posting);
         if original.is_input {
-            if is_claimed(entry.id) {
+            if posting.claimed {
                 carried_out += entry.amount;
                 continue;
             }
             purchase_ids.push(entry.id);
-            // Paired original and reversal cancel within this worksheet, or both
-            // remain absent from input when the reversal uses another posting date.
-            if original
-                .voided_by_id
-                .is_some_and(|second| !is_claimed(original.entry.id) && !is_claimed(second))
+            // The legacy worksheet expects a linked mirror in the same range.
+            if let Some(second) = original.voided_by_id
+                && !original.claimed
             {
-                continue;
+                let mirror = by_id.get(&second).ok_or_else(|| {
+                    Error::internal("A VAT reversal is outside its original posting range")
+                })?;
+                if !mirror.claimed {
+                    continue;
+                }
             }
             purchases.push(entry.clone());
         } else if original.voided_by_id.is_some() {
@@ -818,7 +622,7 @@ pub fn reconcile(
     let input_tax = purchases.iter().fold(late_input, |sum, p| sum + p.amount);
     purchase_ids.extend(late_purchases.iter().map(|p| p.id));
     let other_total = other.iter().fold(ZERO_VAT, |sum, p| sum + p.amount);
-    (
+    Ok((
         input_tax,
         VatControl {
             opening,
@@ -834,12 +638,40 @@ pub fn reconcile(
             other_total,
             restricted: false,
         },
-    )
+    ))
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum LateVatItem {
     Sale(LateVatDocument),
     Purchase(LateVatPurchase),
+}
+
+impl utoipa::PartialSchema for LateVatItem {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::Schema> {
+        use utoipa::openapi::{Ref, schema::AnyOfBuilder};
+
+        AnyOfBuilder::new()
+            .item(Ref::from_schema_name(LateVatDocument::name()))
+            .item(Ref::from_schema_name(LateVatPurchase::name()))
+            .into()
+    }
+}
+
+impl ToSchema for LateVatItem {
+    fn schemas(schemas: &mut Vec<(String, utoipa::openapi::RefOr<utoipa::openapi::Schema>)>) {
+        use utoipa::PartialSchema;
+
+        schemas.push((
+            LateVatDocument::name().into_owned(),
+            LateVatDocument::schema(),
+        ));
+        schemas.push((
+            LateVatPurchase::name().into_owned(),
+            LateVatPurchase::schema(),
+        ));
+        LateVatDocument::schemas(schemas);
+        LateVatPurchase::schemas(schemas);
+    }
 }

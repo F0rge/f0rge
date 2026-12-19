@@ -2,7 +2,7 @@
 
 use super::{
     A4, Canvas, Colour, Font, MM,
-    flow::{self, Align, Cell, Edge, Flow, Frame, Rule, Style, Table},
+    flow::{self, Align, Cell, Edge, Flow, Frame, Paragraph, Rule, Span, Style, Table},
 };
 use crate::domain::{
     error::{Error, Result},
@@ -14,14 +14,14 @@ use crate::domain::{
 pub fn build_vat201_pdf(draft: &Vat201Draft) -> Result<Vec<u8>> {
     let mut canvas = Canvas::new(A4);
     let margin = f64::from(20.0 * MM);
+    let bottom = 72.0; // ReportLab leaves the bottom margin at one inch.
     let frame = Frame {
         left: margin,
-        bottom: margin,
+        bottom,
         width: f64::from(A4.0) - 2.0 * margin,
-        height: f64::from(A4.1) - 2.0 * margin,
+        height: f64::from(A4.1) - margin - bottom,
     };
     let body = Style::new(Font::Helvetica, 10.0, 12.0);
-    let small = Style::new(Font::Helvetica, 8.0, 10.0);
     let bold = Style::new(Font::HelveticaBold, 10.0, 12.0);
     let title = Style::new(Font::HelveticaBold, 18.0, 22.0);
     let mut story = vec![
@@ -54,10 +54,25 @@ pub fn build_vat201_pdf(draft: &Vat201Draft) -> Result<Vec<u8>> {
         worksheet_rows(draft)
             .into_iter()
             .map(|[number, label, amount, note]| {
-                let mut description = vec![Flow::text(&label, body)];
-                if !note.is_empty() {
-                    description.push(Flow::text(&note, small));
-                }
+                let description = if note.is_empty() {
+                    Flow::text(&label, body)
+                } else {
+                    Flow::Paragraph(Paragraph::new(
+                        [
+                            Span {
+                                text: format!("{label}\n"),
+                                size: body.size,
+                                colour: body.colour,
+                            },
+                            Span {
+                                text: note,
+                                size: 8.0,
+                                colour: body.colour,
+                            },
+                        ],
+                        body,
+                    ))
+                };
                 vec![
                     Flow::text(&number, body).into(),
                     description.into(),
@@ -73,7 +88,6 @@ pub fn build_vat201_pdf(draft: &Vat201Draft) -> Result<Vec<u8>> {
     table.pad_sides = (4.0, 4.0);
     table.has_header = true;
     table.hang = true;
-    table.split_in_row = true;
     table.rules.push(Rule {
         edge: Edge::Below(0),
         weight: 0.5,
@@ -98,9 +112,7 @@ mod tests {
     use super::build_vat201_pdf;
     use crate::domain::{
         csv_reader,
-        vat201::{
-            AS_FILED, VAT201_WORKSHEET_GUIDANCE, Vat201Draft, build_vat201_csv, legacy_fields,
-        },
+        vat201::{AS_FILED, Vat201Draft, build_vat201_csv, legacy_fields},
     };
 
     const WORKSHEET_ROWS: [[&str; 4]; 5] = [
@@ -135,7 +147,10 @@ mod tests {
             .unwrap();
         assert_eq!(rows[start..start + WORKSHEET_ROWS.len()], WORKSHEET_ROWS);
         assert_eq!(rows[0], ["VAT201 worksheet"]);
-        assert!(rows.iter().any(|row| row == &[VAT201_WORKSHEET_GUIDANCE]));
+        assert!(
+            rows.iter().any(|row| row
+                == &["Reconcile these totals before completing your return in SARS eFiling."])
+        );
         assert!(rows.iter().any(|row| row == &[AS_FILED]));
         assert!(!rows.iter().any(|row| row == &[draft.disclaimer.as_str()]));
     }
@@ -166,7 +181,10 @@ mod tests {
         );
         assert!(lines.contains(&AS_FILED));
         assert_eq!(lines[0], "VAT201 worksheet");
-        assert!(lines.contains(&VAT201_WORKSHEET_GUIDANCE));
+        assert!(
+            lines
+                .contains(&"Reconcile these totals before completing your return in SARS eFiling.")
+        );
         assert!(!lines.contains(&draft.disclaimer.as_str()));
     }
 }

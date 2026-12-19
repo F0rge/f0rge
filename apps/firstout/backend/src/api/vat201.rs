@@ -6,7 +6,7 @@ use utoipa_actix_web::service_config::ServiceConfig;
 use uuid::Uuid;
 
 use super::{
-    extract::{Json, Path, Query},
+    extract::{Json, OptionalJson, Path, Query},
     input::{max_length, min_length},
     reply::{Reply, created, ok},
     reports::{RangeQuery, download},
@@ -112,9 +112,9 @@ async fn get_period(staff: Staff, id: Path<Uuid>) -> Reply {
     ok(staff.run(Require::STAFF, id, vat201::get).await?)
 }
 
-#[utoipa::path(tag = "vat201", request_body = Option<Vat201PeriodLock>, responses((status = 200, body = Vat201PeriodDetailResponse)))]
+#[utoipa::path(tag = "vat201", request_body = ref("#/components/schemas/Vat201PeriodLock"), responses((status = 200, body = Vat201PeriodDetailResponse)))]
 #[post("/api/v1/vat201/periods/{period_id}/lock")]
-async fn lock_period(staff: Staff, id: Path<Uuid>, body: Option<Json<Vat201PeriodLock>>) -> Reply {
+async fn lock_period(staff: Staff, id: Path<Uuid>, body: OptionalJson<Vat201PeriodLock>) -> Reply {
     ok(staff
         .run(Require::BOOKS_MUTATE, (id, body), |tx, (id, body)| {
             vat201::lock(tx, id, body.is_some_and(|body| body.lock_books))
@@ -174,4 +174,30 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .service(reopen_period)
         .service(period_csv)
         .service(period_pdf);
+}
+
+/// Utoipa's JSON extractor annotation cannot express a directly referenced,
+/// optional body or propagate the model's validation rules from input!.
+pub(super) fn document_request_constraints(document: &mut utoipa::openapi::OpenApi) {
+    use serde_json::json;
+    use utoipa::openapi::{RefOr, Schema};
+
+    let Some(components) = &mut document.components else {
+        return;
+    };
+    for (model, property) in [
+        ("Vat201PeriodLock", "lock_books"),
+        ("Vat201PeriodReopen", "reason"),
+    ] {
+        if let Some(RefOr::T(Schema::Object(schema))) = components.schemas.get_mut(model)
+            && let Some(RefOr::T(Schema::Object(field))) = schema.properties.get_mut(property)
+        {
+            if model == "Vat201PeriodLock" {
+                field.default = Some(json!(false));
+            } else {
+                field.min_length = Some(1);
+                field.max_length = Some(512);
+            }
+        }
+    }
 }

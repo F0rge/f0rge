@@ -111,6 +111,7 @@ pub fn openapi_base() -> OpenApi {
         .components(Some(
             ComponentsBuilder::new()
                 .schema_from::<PurchaseOrderStatus>()
+                .schema_from::<vat201::Vat201PeriodLock>()
                 .build(),
         ))
         .build()
@@ -120,6 +121,7 @@ pub fn openapi_base() -> OpenApi {
 /// model is required, because the server always sends it; request models keep their optional
 /// fields. And an operation ID is the function name, the path and the method.
 pub fn finish_document(mut document: OpenApi) -> OpenApi {
+    vat201::document_request_constraints(&mut document);
     for (path, item) in &mut document.paths.paths {
         let operations = [
             ("get", &mut item.get),

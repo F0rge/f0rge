@@ -4,13 +4,14 @@ use chrono::NaiveDate;
 use uuid::Uuid;
 
 use crate::{
-    application::{books_periods, ledger::journal_scope},
+    application::{books_periods, permissions::current_member_has_any},
     domain::{
         abc::check_range,
         books_periods::{BooksPeriodStatus, overlaps as books_overlap},
         books_reports::VatSources,
         error::{Error, Found, Result},
         journals::JournalScope,
+        permissions::STOCK_COST_VIEW,
         reports::round_money,
         team_settings::{DEFAULT_LEGAL_NAME, DEFAULT_VAT_NUMBER},
         vat201::*,
@@ -34,7 +35,7 @@ pub fn list(tx: &mut Tx<'_>) -> Result<Vec<Vat201PeriodResponse>> {
     let today = tx.today();
     Ok(vat201::periods(tx, team)?
         .into_iter()
-        .map(|period| period.response.exposed(today))
+        .map(|period| period.exposed(today))
         .collect())
 }
 
@@ -154,18 +155,8 @@ pub fn draft_for_viewer(tx: &mut Tx<'_>, from: NaiveDate, to: NaiveDate) -> Resu
 fn draft(tx: &mut Tx<'_>, from: NaiveDate, to: NaiveDate) -> Result<Vat201Draft> {
     check_range(from, to)?;
     let team = tx.team_id()?;
-    let periods = vat201::periods(tx, team)?;
-    let membership = FilingMembership::from_periods(&periods);
-    let target = periods
-        .iter()
-        .find(|p| {
-            p.response.period_from == from
-                && p.response.period_to == to
-                && p.response.status != Vat201PeriodStatus::Locked
-        })
-        .map(|p| p.response.id);
-    let (mut documents, late_items, sales_timing) =
-        worksheet_sales(tx, from, to, target, &membership)?;
+    let target = vat201::open_return(tx, team, from, to)?;
+    let (mut documents, late_items, sales_timing) = worksheet_sales(tx, from, to, target)?;
     documents.extend(late_items.iter().map(VatDocument::from));
     let standard_rated_supplies_ex_vat = documents
         .iter()
@@ -173,19 +164,12 @@ fn draft(tx: &mut Tx<'_>, from: NaiveDate, to: NaiveDate) -> Result<Vat201Draft>
         .fold(ZERO_VAT, |sum, d| sum + d.amount_ex);
     let output_tax = round_money(documents.iter().map(|d| d.vat).sum());
     let opening = vat201::opening(tx, team, from)?;
-    let postings = vat201::postings(tx, team, from, to)?;
-    let late = if let Some(target) = target {
-        pending_purchases(tx, &membership, Some(target))?
-    } else {
-        Vec::new()
+    let postings = vat201::postings(tx, team, from, to, target.is_some())?;
+    let late = match target {
+        Some(id) => vat201::pending_purchases(tx, team, Some(id))?,
+        None => Vec::new(),
     };
-    let (input_tax, mut control) = reconcile(
-        opening,
-        output_tax,
-        postings,
-        target.map(|_| &membership.purchase_ids),
-        late,
-    );
+    let (input_tax, mut control) = reconcile(opening, output_tax, postings, late)?;
     control.timing += sales_timing;
     control.sales_difference -= sales_timing;
     let (vendor_name, vendor_vat_number) = team_settings::by_team(tx, team)?.map_or_else(
@@ -221,7 +205,6 @@ fn worksheet_sales(
     from: NaiveDate,
     to: NaiveDate,
     target: Option<Uuid>,
-    membership: &FilingMembership,
 ) -> Result<(
     Vec<VatDocument>,
     Vec<LateVatDocument>,
@@ -230,15 +213,15 @@ fn worksheet_sales(
     let team = tx.team_id()?;
     let mut current = Vec::new();
     let mut timing = ZERO_VAT;
-    for row in vat201::sales(tx, team, from, to)? {
-        if target.is_some() && membership.sales_ids.contains(&row.document.id) {
+    for row in vat201::sales(tx, team, from, to, target.is_some())? {
+        if row.claimed {
             timing += row.document.vat;
         } else {
             current.push(row.document);
         }
     }
     let late = if let Some(target) = target {
-        pending_sales(tx, membership, Some(target))?
+        vat201::pending_sales(tx, team, Some(target))?
     } else {
         Vec::new()
     };
@@ -249,37 +232,18 @@ fn worksheet_sales(
     Ok((current, late, round_money(timing)))
 }
 
-fn pending_sales(
-    tx: &mut Tx<'_>,
-    membership: &FilingMembership,
-    target: Option<Uuid>,
-) -> Result<Vec<LateVatDocument>> {
-    let Some((from, to)) = membership.source_range(target) else {
-        return Ok(Vec::new());
-    };
-    let team = tx.team_id()?;
-    Ok(membership.pending_sales(vat201::sales(tx, team, from, to)?, target))
-}
-
-fn pending_purchases(
-    tx: &mut Tx<'_>,
-    membership: &FilingMembership,
-    target: Option<Uuid>,
-) -> Result<Vec<LateVatPurchase>> {
-    let Some((from, to)) = membership.source_range(target) else {
-        return Ok(Vec::new());
-    };
-    let team = tx.team_id()?;
-    Ok(membership.pending_purchases(vat201::postings(tx, team, from, to)?, target))
-}
-
 fn hidden_entries(tx: &mut Tx<'_>, ids: Vec<Uuid>) -> Result<std::collections::HashSet<Uuid>> {
-    let scope = journal_scope(tx);
-    if ids.is_empty() || matches!(scope, JournalScope::All) {
+    if ids.is_empty() {
+        return Ok(Default::default());
+    }
+    // A filing can commit after an administrator revoked the request's original
+    // cost grant. Apply the viewer's live permission to all returned details.
+    let viewer = tx.user_id()?;
+    if current_member_has_any(tx, viewer, &[STOCK_COST_VIEW])? {
         return Ok(Default::default());
     }
     let team = tx.team_id()?;
-    let visible = vat201::visible_journals(tx, team, &ids, scope)?;
+    let visible = vat201::visible_journals(tx, team, &ids, JournalScope::WithoutStockCost)?;
     Ok(ids.into_iter().filter(|id| !visible.contains(id)).collect())
 }
 
@@ -309,9 +273,8 @@ fn visible_worksheet(tx: &mut Tx<'_>, mut draft: Vat201Draft) -> Result<Vat201Dr
 
 pub fn late_items(tx: &mut Tx<'_>) -> Result<Vec<LateVatItem>> {
     let team = tx.team_id()?;
-    let membership = FilingMembership::from_periods(&vat201::periods(tx, team)?);
-    let sales = pending_sales(tx, &membership, None)?;
-    let purchases = pending_purchases(tx, &membership, None)?;
+    let sales = vat201::pending_sales(tx, team, None)?;
+    let purchases = vat201::pending_purchases(tx, team, None)?;
     let hidden = hidden_entries(tx, purchases.iter().map(|entry| entry.id).collect())?;
     Ok(sales
         .into_iter()
@@ -330,10 +293,8 @@ pub fn vat_sources(tx: &mut Tx<'_>, id: Uuid) -> Result<VatSources> {
     let period = load_period(tx, id)?;
     let p = &period.response;
     let events = vat201::history(tx, team, id)?;
-    let membership = FilingMembership::from_periods(&vat201::periods(tx, team)?);
     let target = (p.status != Vat201PeriodStatus::Locked).then_some(id);
-    let (mut documents, mut late, _) =
-        worksheet_sales(tx, p.period_from, p.period_to, target, &membership)?;
+    let (mut documents, mut late, _) = worksheet_sales(tx, p.period_from, p.period_to, target)?;
     if p.status == Vat201PeriodStatus::Locked && period.snapshot.is_some() {
         let saved = from_snapshot(period.snapshot)?;
         if let Some(ids) = saved.document_ids {

@@ -6,9 +6,7 @@ use chrono::NaiveDate;
 use diesel::{
     PgConnection,
     prelude::*,
-    sql_types::{
-        Bool, Date, Nullable, Numeric, Text, Timestamp as SqlTimestamp, Uuid as SqlUuid, VarChar,
-    },
+    sql_types::{Bool, Date, Nullable, Numeric, Text, Uuid as SqlUuid, VarChar},
 };
 use rust_decimal::Decimal;
 use serde_json::Value;
@@ -25,8 +23,8 @@ use crate::domain::{
     text_enum::TextEnum,
     time::Timestamp,
     vat201::{
-        Vat201PeriodEventAction, Vat201PeriodResponse, Vat201PeriodStatus, VatDocument, VatPeriod,
-        VatPosting, VatSale, ZERO_VAT,
+        LateVatDocument, LateVatPurchase, Vat201PeriodEventAction, Vat201PeriodResponse,
+        Vat201PeriodStatus, VatControlEntry, VatDocument, VatPeriod, VatPosting, VatSale, ZERO_VAT,
     },
 };
 
@@ -38,7 +36,6 @@ struct PeriodRow {
     period_from: NaiveDate,
     period_to: NaiveDate,
     status: String,
-    snapshot_json: Option<Value>,
     locked_at: Option<Timestamp>,
     locked_by_user_id: Option<Uuid>,
     reopen_reason: Option<String>,
@@ -55,23 +52,31 @@ fn enum_text<T: TextEnum>(text: &str) -> QueryResult<T> {
     })
 }
 
-impl TryFrom<PeriodRow> for VatPeriod {
+impl TryFrom<PeriodRow> for Vat201PeriodResponse {
     type Error = diesel::result::Error;
 
     fn try_from(row: PeriodRow) -> QueryResult<Self> {
         Ok(Self {
-            response: Vat201PeriodResponse {
-                id: row.id,
-                period_from: row.period_from,
-                period_to: row.period_to,
-                status: enum_text(&row.status)?,
-                locked_at: row.locked_at,
-                locked_by_user_id: row.locked_by_user_id,
-                reopen_reason: row.reopen_reason,
-                created_at: row.created_at,
-                updated_at: row.updated_at,
-            },
-            snapshot: row.snapshot_json,
+            id: row.id,
+            period_from: row.period_from,
+            period_to: row.period_to,
+            status: enum_text(&row.status)?,
+            locked_at: row.locked_at,
+            locked_by_user_id: row.locked_by_user_id,
+            reopen_reason: row.reopen_reason,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        })
+    }
+}
+
+impl TryFrom<(PeriodRow, Option<Value>)> for VatPeriod {
+    type Error = diesel::result::Error;
+
+    fn try_from((row, snapshot): (PeriodRow, Option<Value>)) -> QueryResult<Self> {
+        Ok(Self {
+            response: row.try_into()?,
+            snapshot,
         })
     }
 }
@@ -86,14 +91,14 @@ pub fn serialize_changes(conn: &mut PgConnection, team: Uuid) -> QueryResult<()>
     Ok(())
 }
 
-pub fn periods(conn: &mut PgConnection, team: Uuid) -> QueryResult<Vec<VatPeriod>> {
+pub fn periods(conn: &mut PgConnection, team: Uuid) -> QueryResult<Vec<Vat201PeriodResponse>> {
     periods::table
         .filter(periods::team_id.eq(team))
         .order((periods::period_from.desc(), periods::id.desc()))
         .select(PeriodRow::as_select())
         .load(conn)?
         .into_iter()
-        .map(VatPeriod::try_from)
+        .map(Vat201PeriodResponse::try_from)
         .collect()
 }
 
@@ -101,8 +106,8 @@ pub fn by_id(conn: &mut PgConnection, team: Uuid, id: Uuid) -> QueryResult<Optio
     periods::table
         .filter(periods::team_id.eq(team))
         .find(id)
-        .select(PeriodRow::as_select())
-        .first(conn)
+        .select((PeriodRow::as_select(), periods::snapshot_json))
+        .first::<(PeriodRow, Option<Value>)>(conn)
         .optional()?
         .map(VatPeriod::try_from)
         .transpose()
@@ -150,7 +155,7 @@ pub fn lock(
     locked_at: Timestamp,
     updated_at: Timestamp,
 ) -> QueryResult<VatPeriod> {
-    let row = diesel::update(periods::table.find(id))
+    let row: (PeriodRow, Option<Value>) = diesel::update(periods::table.find(id))
         .set((
             periods::status.eq(Vat201PeriodStatus::Locked.as_str()),
             periods::snapshot_json.eq(snapshot),
@@ -158,7 +163,7 @@ pub fn lock(
             periods::locked_by_user_id.eq(actor),
             periods::updated_at.eq(updated_at),
         ))
-        .returning(PeriodRow::as_returning())
+        .returning((PeriodRow::as_returning(), periods::snapshot_json))
         .get_result(conn)?;
     VatPeriod::try_from(row)
 }
@@ -236,6 +241,66 @@ pub fn history(conn: &mut PgConnection, team: Uuid, id: Uuid) -> QueryResult<Vec
         .collect()
 }
 
+/// Only an exact open return can carry late reports into its worksheet.
+pub fn open_return(
+    conn: &mut PgConnection,
+    team: Uuid,
+    start: NaiveDate,
+    end: NaiveDate,
+) -> QueryResult<Option<Uuid>> {
+    periods::table
+        .filter(periods::team_id.eq(team))
+        .filter(periods::period_from.eq(start))
+        .filter(periods::period_to.eq(end))
+        .filter(periods::status.ne(Vat201PeriodStatus::Locked.as_str()))
+        .select(periods::id)
+        .first(conn)
+        .optional()
+}
+
+// Resolve carry destinations and membership inside PostgreSQL. Large snapshots
+// stay on the server, and a pending query only returns unfiled eligible rows.
+const LOCKED_SOURCES: &str = "
+    SELECT s.* FROM (
+        SELECT p.id AS source_id, p.period_from, p.period_to, p.locked_at,
+               p.snapshot_json->'document_ids' IS NOT NULL AS has_sales,
+               p.snapshot_json->'control'->'purchases' IS NOT NULL AS has_purchases,
+               p.snapshot_json->'control'->'purchase_ids' IS NOT NULL AS has_all_postings,
+               (SELECT later.id FROM vat201_periods later
+                WHERE later.team_id = $1 AND later.status <> 'locked'
+                  AND later.period_from > p.period_to
+                ORDER BY later.period_from LIMIT 1) AS target_id
+        FROM vat201_periods p WHERE p.team_id = $1 AND p.status = 'locked'
+    ) s WHERE $2::uuid IS NULL OR s.target_id = $2";
+
+const SALE_CLAIMS: &str = "
+    SELECT DISTINCT claim.id::uuid AS id FROM vat201_periods p
+    CROSS JOIN LATERAL jsonb_array_elements_text(nullif(p.snapshot_json->'document_ids', 'null')) claim(id)
+    WHERE p.team_id = $1 AND p.status = 'locked'";
+
+const PURCHASE_CLAIMS: &str = "
+    SELECT DISTINCT claim.id::uuid AS id FROM vat201_periods p
+    CROSS JOIN LATERAL jsonb_array_elements_text(
+        coalesce(nullif(p.snapshot_json->'control'->'purchase_ids', 'null'),
+                 jsonb_path_query_array(p.snapshot_json->'control'->'purchases', '$[*].id'))
+    ) claim(id)
+    WHERE p.team_id = $1 AND p.status = 'locked'";
+
+const SALES_IN_RANGES: &str = "
+    SELECT i.id, i.invoice_number AS number, false AS credit, c.name AS party, i.issue_date AS date,
+           i.subtotal_ex_vat AS amount_ex, i.vat_amount AS vat, i.vat_rate, i.created_at,
+           s.source_id
+    FROM ranges s JOIN tax_invoices i ON i.issue_date BETWEEN s.period_from AND s.period_to
+    JOIN customers c ON c.id = i.customer_id AND c.team_id = i.team_id
+    WHERE i.team_id = $1 AND NOT i.is_archive
+    UNION ALL
+    SELECT n.id, n.credit_note_number, true, c.name, n.issue_date,
+           -n.subtotal_ex_vat, -n.vat_amount, n.vat_rate, n.created_at, s.source_id
+    FROM ranges s JOIN credit_notes n ON n.issue_date BETWEEN s.period_from AND s.period_to
+    JOIN tax_invoices i ON i.id = n.invoice_id AND i.team_id = n.team_id
+    JOIN customers c ON c.id = i.customer_id AND c.team_id = i.team_id
+    WHERE n.team_id = $1";
+
 #[derive(QueryableByName)]
 struct SalesRow {
     #[diesel(sql_type = SqlUuid)]
@@ -254,8 +319,31 @@ struct SalesRow {
     vat: Decimal,
     #[diesel(sql_type = Numeric)]
     vat_rate: Decimal,
-    #[diesel(sql_type = SqlTimestamp)]
-    created_at: Timestamp,
+}
+
+impl From<SalesRow> for VatDocument {
+    fn from(row: SalesRow) -> Self {
+        Self {
+            id: row.id,
+            number: row.number,
+            credit: row.credit,
+            party: row.party,
+            date: row.date,
+            amount_ex: row.amount_ex,
+            vat: row.vat,
+            supply_field: None,
+            tax_field: None,
+        }
+        .classify(row.vat_rate)
+    }
+}
+
+#[derive(QueryableByName)]
+struct CurrentSale {
+    #[diesel(embed)]
+    document: SalesRow,
+    #[diesel(sql_type = Bool)]
+    claimed: bool,
 }
 
 pub fn sales(
@@ -263,36 +351,83 @@ pub fn sales(
     team: Uuid,
     start: NaiveDate,
     end: NaiveDate,
+    honour_claims: bool,
 ) -> QueryResult<Vec<VatSale>> {
-    let rows = diesel::sql_query(
-        "SELECT i.id, i.invoice_number AS number, false AS credit, c.name AS party, i.issue_date AS date,
-                i.subtotal_ex_vat AS amount_ex, i.vat_amount AS vat, i.vat_rate, i.created_at
-         FROM tax_invoices i JOIN customers c ON c.id = i.customer_id AND c.team_id = i.team_id
-         WHERE i.team_id = $1 AND NOT i.is_archive AND i.issue_date BETWEEN $2 AND $3
-         UNION ALL
-         SELECT n.id, n.credit_note_number, true, c.name, n.issue_date,
-                -n.subtotal_ex_vat, -n.vat_amount, n.vat_rate, n.created_at
-         FROM credit_notes n JOIN tax_invoices i ON i.id = n.invoice_id AND i.team_id = n.team_id
-         JOIN customers c ON c.id = i.customer_id AND c.team_id = i.team_id
-         WHERE n.team_id = $1 AND n.issue_date BETWEEN $2 AND $3
-         ORDER BY date, number, id",
-    ).bind::<SqlUuid,_>(team).bind::<Date,_>(start).bind::<Date,_>(end).load::<SalesRow>(conn)?;
-    Ok(rows
+    let query = format!(
+        "WITH ranges AS (SELECT $2::date AS period_from, $3::date AS period_to, NULL::uuid AS source_id),
+              documents AS ({SALES_IN_RANGES}), claimed AS ({SALE_CLAIMS})
+         SELECT d.*, $4 AND EXISTS (SELECT 1 FROM claimed c WHERE c.id = d.id) AS claimed
+         FROM documents d ORDER BY d.date, d.number, d.id"
+    );
+    Ok(diesel::sql_query(query)
+        .bind::<SqlUuid, _>(team)
+        .bind::<Date, _>(start)
+        .bind::<Date, _>(end)
+        .bind::<Bool, _>(honour_claims)
+        .load::<CurrentSale>(conn)?
         .into_iter()
         .map(|row| VatSale {
-            document: VatDocument {
-                id: row.id,
-                number: row.number,
-                credit: row.credit,
-                party: row.party,
-                date: row.date,
-                amount_ex: row.amount_ex,
-                vat: row.vat,
-                supply_field: None,
-                tax_field: None,
+            document: row.document.into(),
+            claimed: row.claimed,
+        })
+        .collect())
+}
+
+#[derive(QueryableByName)]
+struct SourceRow {
+    #[diesel(sql_type = SqlUuid)]
+    source_id: Uuid,
+    #[diesel(sql_type = Date)]
+    source_from: NaiveDate,
+    #[diesel(sql_type = Date)]
+    source_to: NaiveDate,
+    #[diesel(sql_type = Nullable<SqlUuid>)]
+    target_id: Option<Uuid>,
+}
+
+#[derive(QueryableByName)]
+struct PendingSale {
+    #[diesel(embed)]
+    document: SalesRow,
+    #[diesel(embed)]
+    source: SourceRow,
+}
+
+pub fn pending_sales(
+    conn: &mut PgConnection,
+    team: Uuid,
+    target: Option<Uuid>,
+) -> QueryResult<Vec<LateVatDocument>> {
+    let query = format!(
+        "WITH ranges AS ({LOCKED_SOURCES}), documents AS ({SALES_IN_RANGES}), claimed AS ({SALE_CLAIMS})
+         SELECT d.*, s.period_from AS source_from, s.period_to AS source_to, s.target_id
+         FROM documents d JOIN ranges s USING (source_id)
+         WHERE (s.has_sales OR d.created_at > s.locked_at)
+           AND NOT EXISTS (SELECT 1 FROM claimed c WHERE c.id = d.id)
+         ORDER BY d.date, d.number, d.id"
+    );
+    Ok(diesel::sql_query(query)
+        .bind::<SqlUuid, _>(team)
+        .bind::<Nullable<SqlUuid>, _>(target)
+        .load::<PendingSale>(conn)?
+        .into_iter()
+        .map(|row| {
+            let d = VatDocument::from(row.document);
+            LateVatDocument {
+                id: d.id,
+                number: d.number,
+                credit: d.credit,
+                party: d.party,
+                date: d.date,
+                amount_ex: d.amount_ex,
+                vat: d.vat,
+                supply_field: d.supply_field,
+                tax_field: d.tax_field,
+                source_id: row.source.source_id,
+                source_from: row.source.source_from,
+                source_to: row.source.source_to,
+                target_id: row.source.target_id,
             }
-            .classify(row.vat_rate),
-            created_at: row.created_at,
         })
         .collect())
 }
@@ -319,8 +454,26 @@ pub fn opening(conn: &mut PgConnection, team: Uuid, from: NaiveDate) -> QueryRes
         .unwrap_or(ZERO_VAT))
 }
 
+const ENTRY_HEADER: &str = "
+    j.id, j.journal_number AS number, j.memo, j.entry_date AS date,
+    j.created_at, j.document_type, j.document_id, j.voided_by_id";
+
+const ENTRY_AMOUNTS: &str = "
+    sum(l.debit_zar) FILTER (WHERE a.code = '2200') AS debit,
+    sum(l.credit_zar) FILTER (WHERE a.code = '2200') AS credit,
+    bool_or(l.debit_zar > 0 AND a.type IN ('expense','asset')
+            AND NOT a.is_bank AND a.code <> '2200') AS purchase";
+
+const POSTED_LINES: &str = "
+    JOIN journal_lines l ON l.entry_id = j.id AND l.team_id = j.team_id
+    JOIN accounts a ON a.id = l.account_id AND a.team_id = j.team_id";
+
+const IS_INPUT: &str = "
+    e.debit > 0 AND e.credit = 0 AND (e.document_type = 'bill'
+        OR (e.document_type = 'manual' AND e.purchase))";
+
 #[derive(QueryableByName)]
-struct EntryRow {
+struct ControlRow {
     #[diesel(sql_type = SqlUuid)]
     id: Uuid,
     #[diesel(sql_type = Nullable<Text>)]
@@ -331,6 +484,24 @@ struct EntryRow {
     date: NaiveDate,
     #[diesel(sql_type = Numeric)]
     amount: Decimal,
+}
+
+impl From<ControlRow> for VatControlEntry {
+    fn from(row: ControlRow) -> Self {
+        Self {
+            id: row.id,
+            number: row.number,
+            memo: row.memo,
+            date: row.date,
+            amount: row.amount,
+        }
+    }
+}
+
+#[derive(QueryableByName)]
+struct EntryRow {
+    #[diesel(embed)]
+    entry: ControlRow,
     #[diesel(sql_type = VarChar)]
     document_type: JournalDocumentType,
     #[diesel(sql_type = Nullable<Bool>)]
@@ -338,17 +509,9 @@ struct EntryRow {
     #[diesel(sql_type = Bool)]
     is_input: bool,
     #[diesel(sql_type = Bool)]
-    is_reversal: bool,
-    #[diesel(sql_type = SqlTimestamp)]
-    posted_at: Timestamp,
+    claimed: bool,
     #[diesel(sql_type = Nullable<SqlUuid>)]
     voided_by_id: Option<Uuid>,
-    #[diesel(sql_type = Nullable<Text>)]
-    void_number: Option<String>,
-    #[diesel(sql_type = Nullable<Text>)]
-    void_memo: Option<String>,
-    #[diesel(sql_type = Nullable<SqlTimestamp>)]
-    voided_at: Option<Timestamp>,
 }
 
 pub fn postings(
@@ -356,44 +519,116 @@ pub fn postings(
     team: Uuid,
     from: NaiveDate,
     to: NaiveDate,
+    honour_claims: bool,
 ) -> QueryResult<Vec<VatPosting>> {
-    Ok(diesel::sql_query(
-        "WITH entries AS (
-            SELECT j.id, j.journal_number AS number, j.memo, j.entry_date AS date, j.created_at,
-                   j.document_type, j.document_id, j.voided_by_id,
-                   sum(l.debit_zar) FILTER (WHERE a.code = '2200') AS debit,
-                   sum(l.credit_zar) FILTER (WHERE a.code = '2200') AS credit,
+    let query = format!(
+        "WITH claimed AS ({PURCHASE_CLAIMS}), entries AS (
+            SELECT {ENTRY_HEADER}, {ENTRY_AMOUNTS},
                    bool_and(a.is_bank AND a.code NOT IN ('1130','1140','1150'))
-                       FILTER (WHERE a.code <> '2200') AS bank_only,
-                   bool_or(l.debit_zar > 0 AND a.type IN ('expense','asset') AND NOT a.is_bank AND a.code <> '2200') AS purchase
-            FROM journal_entries j JOIN journal_lines l ON l.entry_id = j.id AND l.team_id = j.team_id
-            JOIN accounts a ON a.id = l.account_id AND a.team_id = j.team_id
+                       FILTER (WHERE a.code <> '2200') AS bank_only
+            FROM journal_entries j {POSTED_LINES}
             WHERE j.team_id = $1 AND j.status <> 'draft' AND j.entry_date BETWEEN $2 AND $3
             GROUP BY j.id HAVING bool_or(a.code = '2200')
         )
-        SELECT e.id, e.number, e.memo, e.date, e.debit - e.credit AS amount, e.document_type, e.bank_only,
-               e.debit > 0 AND e.credit = 0 AND (e.document_type = 'bill' OR (e.document_type = 'manual' AND e.purchase)) AS is_input,
-               EXISTS (SELECT 1 FROM journal_entries orig WHERE orig.team_id = $1 AND orig.voided_by_id = e.id) AS is_reversal,
-               coalesce((SELECT max(ev.created_at) FROM books_events ev
-                   WHERE ev.team_id = $1 AND ev.document_id = e.document_id
-                   AND ev.document_type = CASE WHEN e.document_type = 'bill' THEN 'bill' ELSE 'journal' END
-                   AND (ev.action = 'posted' OR (e.document_type = 'bill' AND ev.action = 'created'))
-               ), e.created_at) AS posted_at,
-               e.voided_by_id, r.journal_number AS void_number, r.memo AS void_memo,
-               coalesce((SELECT max(ev.created_at) FROM books_events ev
-                   WHERE ev.team_id = $1 AND ev.document_id = e.document_id
-                   AND ev.document_type = CASE WHEN e.document_type = 'bill' THEN 'bill' ELSE 'journal' END
-                   AND ev.action = 'voided'
-               ), r.created_at) AS voided_at
-        FROM entries e LEFT JOIN journal_entries r ON r.id = e.voided_by_id AND r.team_id = $1
-        ORDER BY e.date, e.created_at, e.id",
-    ).bind::<SqlUuid,_>(team).bind::<Date,_>(from).bind::<Date,_>(to)
-    .load::<EntryRow>(conn)?.into_iter().map(|row| VatPosting {
-        entry: crate::domain::vat201::VatControlEntry { id: row.id, number: row.number, memo: row.memo, date: row.date, amount: row.amount },
-        document_type: row.document_type, bank_only: row.bank_only.unwrap_or(false), is_input: row.is_input,
-        is_reversal: row.is_reversal, posted_at: row.posted_at, voided_by_id: row.voided_by_id,
-        void_number: row.void_number, void_memo: row.void_memo, voided_at: row.voided_at,
-    }).collect())
+        SELECT e.id, e.number, e.memo, e.date, e.debit - e.credit AS amount, e.document_type,
+               e.bank_only, {IS_INPUT} AS is_input, e.voided_by_id,
+               $4 AND EXISTS (SELECT 1 FROM claimed c WHERE c.id = e.id) AS claimed
+        FROM entries e ORDER BY e.date, e.created_at, e.id"
+    );
+    Ok(diesel::sql_query(query)
+        .bind::<SqlUuid, _>(team)
+        .bind::<Date, _>(from)
+        .bind::<Date, _>(to)
+        .bind::<Bool, _>(honour_claims)
+        .load::<EntryRow>(conn)?
+        .into_iter()
+        .map(|row| VatPosting {
+            entry: row.entry.into(),
+            document_type: row.document_type,
+            bank_only: row.bank_only.unwrap_or(false),
+            is_input: row.is_input,
+            claimed: row.claimed,
+            voided_by_id: row.voided_by_id,
+        })
+        .collect())
+}
+
+#[derive(QueryableByName)]
+struct PendingPosting {
+    #[diesel(embed)]
+    entry: ControlRow,
+    #[diesel(embed)]
+    source: SourceRow,
+}
+
+pub fn pending_purchases(
+    conn: &mut PgConnection,
+    team: Uuid,
+    target: Option<Uuid>,
+) -> QueryResult<Vec<LateVatPurchase>> {
+    let query = format!(
+        "WITH sources AS ({LOCKED_SOURCES}), claimed AS ({PURCHASE_CLAIMS}), entries AS (
+            SELECT {ENTRY_HEADER}, {ENTRY_AMOUNTS},
+                   s.source_id, s.period_from AS source_from, s.period_to AS source_to,
+                   s.target_id, s.locked_at, s.has_purchases, s.has_all_postings,
+                   c.id IS NOT NULL AS claimed, vc.id IS NOT NULL AS void_claimed
+            FROM sources s JOIN journal_entries j ON j.entry_date BETWEEN s.period_from AND s.period_to
+            {POSTED_LINES}
+            LEFT JOIN claimed c ON c.id = j.id
+            LEFT JOIN claimed vc ON vc.id = j.voided_by_id
+            WHERE j.team_id = $1 AND j.status <> 'draft' AND j.document_type IN ('bill','manual')
+              AND NOT EXISTS (SELECT 1 FROM journal_entries original
+                              WHERE original.team_id = $1 AND original.voided_by_id = j.id)
+              AND (c.id IS NULL OR (j.voided_by_id IS NOT NULL AND vc.id IS NULL))
+            GROUP BY j.id, s.source_id, s.period_from, s.period_to, s.target_id,
+                     s.locked_at, s.has_purchases, s.has_all_postings, c.id, vc.id
+            HAVING bool_or(a.code = '2200')
+        ), candidates AS (
+            SELECT e.*, r.journal_number AS void_number, r.memo AS void_memo,
+                   CASE WHEN e.has_purchases THEN true ELSE coalesce((
+                       SELECT max(ev.created_at) FROM books_events ev
+                       WHERE ev.team_id = $1 AND ev.document_id = e.document_id
+                         AND ev.document_type = CASE WHEN e.document_type = 'bill' THEN 'bill' ELSE 'journal' END
+                         AND (ev.action = 'posted' OR (e.document_type = 'bill' AND ev.action = 'created'))
+                   ), e.created_at) > e.locked_at END AS late,
+                   CASE WHEN e.has_all_postings THEN true ELSE coalesce((
+                       SELECT max(ev.created_at) FROM books_events ev
+                       WHERE ev.team_id = $1 AND ev.document_id = e.document_id
+                         AND ev.document_type = CASE WHEN e.document_type = 'bill' THEN 'bill' ELSE 'journal' END
+                         AND ev.action = 'voided'
+                   ), r.created_at) > e.locked_at END AS late_void
+            FROM entries e
+            LEFT JOIN journal_entries r ON r.id = e.voided_by_id AND r.team_id = $1
+            WHERE {IS_INPUT}
+        )
+        SELECT id, number, memo, date, debit - credit AS amount, source_id, source_from, source_to,
+               target_id, created_at, id AS original_id, false AS reversal
+        FROM candidates WHERE NOT claimed AND late
+          AND NOT (has_purchases AND voided_by_id IS NOT NULL AND NOT coalesce(late_void, false))
+        UNION ALL
+        SELECT voided_by_id, void_number, void_memo, date, credit - debit, source_id, source_from,
+               source_to, target_id, created_at, id, true
+        FROM candidates WHERE voided_by_id IS NOT NULL AND NOT void_claimed
+          AND (late_void OR (has_purchases AND claimed))
+        ORDER BY date, created_at, original_id, reversal"
+    );
+    Ok(diesel::sql_query(query)
+        .bind::<SqlUuid, _>(team)
+        .bind::<Nullable<SqlUuid>, _>(target)
+        .load::<PendingPosting>(conn)?
+        .into_iter()
+        .map(|row| LateVatPurchase {
+            id: row.entry.id,
+            number: row.entry.number,
+            memo: row.entry.memo,
+            date: row.entry.date,
+            amount: row.entry.amount,
+            source_id: row.source.source_id,
+            source_from: row.source.source_from,
+            source_to: row.source.source_to,
+            target_id: row.source.target_id,
+        })
+        .collect())
 }
 
 pub fn visible_journals(
