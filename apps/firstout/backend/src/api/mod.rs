@@ -21,6 +21,7 @@ use input::REQUEST_MODEL;
 
 // Routes. One line per module, sorted.
 pub mod accounts;
+pub mod audit;
 pub mod auth;
 pub mod books_events;
 pub mod books_periods;
@@ -35,8 +36,10 @@ pub mod journal_import;
 pub mod journals;
 pub mod locations;
 pub mod price_lists;
+pub mod records;
 pub mod roles;
 pub mod sales_staff;
+pub mod search;
 pub mod settings;
 pub mod skus;
 pub mod stock_adjustments;
@@ -50,6 +53,7 @@ pub mod users;
 pub fn configure(cfg: &mut ServiceConfig<'_>) {
     // One line per module, sorted.
     cfg.configure(accounts::configure)
+        .configure(audit::configure)
         .configure(auth::configure)
         .configure(books_events::configure)
         .configure(books_periods::configure)
@@ -64,8 +68,10 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(journals::configure)
         .configure(locations::configure)
         .configure(price_lists::configure)
+        .configure(records::configure)
         .configure(roles::configure)
         .configure(sales_staff::configure)
+        .configure(search::configure)
         .configure(settings::configure)
         .configure(skus::configure)
         .configure(stock_adjustments::configure)

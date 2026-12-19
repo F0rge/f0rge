@@ -78,3 +78,92 @@ async fn test_till_user_does_not_see_cost_rows() {
             .all(|row| row["source"] == "cost")
     );
 }
+
+#[actix_web::test]
+async fn audit_scopes_both_mcp_tables_and_pages_the_union() {
+    use crate::support::{OWNER_EMAIL, factories::rows::business_with_owner};
+    use uuid::Uuid;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let till = app.sign_in("till@example.com").await;
+    let owner_id = app.person(OWNER_EMAIL).to_string();
+    let till_id = app.person("till@example.com").to_string();
+    let (other_team, _) = business_with_owner(&app, "audit-other");
+    let other_id = app.person("audit-other-owner@example.com").to_string();
+    let document = Uuid::new_v4().to_string();
+
+    let issue_token = |team: &str, user: &str, name: &str| {
+        let id = Uuid::new_v4().to_string();
+        app.sql(
+            "INSERT INTO mcp_tokens (id, team_id, user_id, name, suffix, version, expires_at)
+             VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'test', 1, '2027-01-01T00:00:00Z')",
+            &[&id, team, user, name],
+        );
+        id
+    };
+    let team_id = app.team_id().to_string();
+    let till_token = issue_token(&team_id, &till_id, "Fixture till");
+    let owner_token = issue_token(&team_id, &owner_id, "Fixture owner");
+    let foreign_token = issue_token(&other_team, &other_id, "Foreign audit fixture");
+
+    app.sql(
+        "INSERT INTO books_events (id, document_type, document_id, action, actor_user_id, note, created_at)
+         VALUES (gen_random_uuid(), 'bank_import', $1::uuid, 'updated', $2::uuid, 'Updated batch', '2026-09-01 10:00:00')",
+        &[&document, &owner_id],
+    );
+    app.sql(
+        "INSERT INTO mcp_token_activity (id, user_id, token_id, token_name, action, source, result, occurred_at)
+         VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'Fixture till', 'token_created', 'firstout', 'success', '2026-09-01 11:00:00Z')",
+        &[&till_id, &till_token],
+    );
+    app.sql(
+        "INSERT INTO mcp_token_activity (id, team_id, user_id, token_id, token_name, action, source, result, occurred_at)
+         VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, 'Foreign audit fixture', 'token_created', 'firstout', 'success', '2026-09-01 13:00:00Z')",
+        &[&other_team, &other_id, &foreign_token],
+    );
+
+    let operation = Uuid::new_v4().to_string();
+    app.sql(
+        "INSERT INTO mcp_operations (id, user_id, token_id, token_version, request_id, action_name, arguments, result, completed_at)
+         VALUES ($1::uuid, $2::uuid, $4::uuid, 1, gen_random_uuid(), 'journals_create_draft', '{}',
+                 jsonb_build_object('id', $3::text, 'number', 'J-AUDIT'), '2026-09-01 12:00:00Z')",
+        &[&operation, &owner_id, &document, &owner_token],
+    );
+    app.sql(
+        "INSERT INTO mcp_action_activity (id, user_id, token_id, token_name, action, action_name, operation_id, source, result, occurred_at)
+         VALUES (gen_random_uuid(), $1::uuid, $3::uuid, 'Fixture owner', 'write_requested',
+                 'journals_create_draft', $2::uuid, 'mcp', 'success', '2026-09-01 12:00:00Z')",
+        &[&owner_id, &operation, &owner_token],
+    );
+
+    let manager = owner
+        .get(&format!("{EVENTS}?source=mcp&limit=1"))
+        .await
+        .expect(200);
+    assert_eq!(manager["total"], 2);
+    let newest = &manager["items"][0];
+    assert_eq!(newest["source"], "mcp");
+    assert_eq!(newest["origin"], "mcp");
+    assert_eq!(newest["at"], "2026-09-01T12:00:00Z");
+    assert_eq!(
+        newest["summary"],
+        "Fixture owner · write completed · journals create draft · J-AUDIT · success"
+    );
+    assert_eq!(newest["href"], format!("/ledger?record={document}"));
+    assert_eq!(newest["operation_id"], operation);
+    let non_manager = till.get(&format!("{EVENTS}?source=mcp")).await.expect(200);
+    assert_eq!(non_manager["total"], 1);
+    assert_eq!(non_manager["items"][0]["origin"], "firstout");
+    assert_eq!(
+        non_manager["items"][0]["operation_id"],
+        serde_json::Value::Null
+    );
+    let found = owner
+        .get(&format!("{EVENTS}?q={document}"))
+        .await
+        .expect(200);
+    assert_eq!(found["total"], 2);
+    assert_eq!(found["items"][1]["href"], "/bank-reconciliation");
+    assert_eq!(found["items"][1]["summary"], "Updated batch");
+}

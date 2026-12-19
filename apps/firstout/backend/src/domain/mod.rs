@@ -3,6 +3,7 @@
 // One line per module, sorted.
 pub mod accounts;
 pub mod archive_documents;
+pub mod audit;
 pub mod bank_csv;
 pub mod books_events;
 pub mod books_periods;
@@ -41,10 +42,12 @@ pub mod price_lists;
 pub mod pricing;
 pub mod printed_document;
 pub mod quantity;
+pub mod records;
 pub mod release;
 pub mod roles;
 pub mod sale_line_pricing;
 pub mod sales_staff;
+pub mod search;
 pub mod seller;
 pub mod settlement;
 pub mod shop_categories;

@@ -2,6 +2,7 @@
 
 // One line per module, sorted.
 pub mod accounts;
+pub mod audit;
 pub mod auth;
 pub mod books_events;
 pub mod books_periods;
@@ -28,10 +29,12 @@ pub mod ports;
 pub mod price_lists;
 pub mod pricing;
 pub mod record_tokens;
+pub mod records;
 pub mod release;
 pub mod roles;
 pub mod sale_line_pricing;
 pub mod sales_staff;
+pub mod search;
 pub mod settings;
 pub mod sku_archive;
 pub mod sku_bom;
