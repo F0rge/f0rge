@@ -490,7 +490,7 @@ async fn remainder_invoice_validates_the_entire_persisted_paid_payload() {
     assert_eq!(balance(&owner, "1200").await, receivables);
     assert_eq!(
         decimal(&app.value(
-            "SELECT to_jsonb(on_hand) AS value FROM location_stock
+            "SELECT to_jsonb(on_hand::text) AS value FROM location_stock
              WHERE sku_id = $1::uuid AND location_id = $2::uuid",
             &[&sku, &location],
         )),
