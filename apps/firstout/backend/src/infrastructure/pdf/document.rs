@@ -84,7 +84,7 @@ pub fn build(
         draw_footer(canvas, &footer, layout.regular);
     })
     .map_err(|cause: TooHigh| Error::internal(cause))?;
-    Ok(canvas.save())
+    canvas.try_save()
 }
 
 /// At most three lines. A word wider than a line runs out of it, as in ReportLab's `simpleSplit`.
@@ -696,7 +696,16 @@ mod tests {
             Ok(path) => std::fs::read_to_string(path).unwrap(),
             Err(_) => include_str!("fixtures/documents.json").to_owned(),
         };
-        let cases: Vec<Value> = serde_json::from_str(&recorded).unwrap();
+        assert_document_recording(&recorded);
+    }
+
+    #[test]
+    fn customer_document_glyphs_and_positions_match_reportlab() {
+        assert_document_recording(include_str!("fixtures/documents-unicode.json"));
+    }
+
+    fn assert_document_recording(recorded: &str) {
+        let cases: Vec<Value> = serde_json::from_str(recorded).unwrap();
         let (mut wrong, mut compared) = (Vec::new(), 0);
         for case in &cases {
             let name = text(&case["name"]);
@@ -707,7 +716,25 @@ mod tests {
                 assert!(pdf.is_err(), "{name}: Python fails");
                 continue;
             }
-            let mine = drawn(&pdf.unwrap());
+            let pdf = pdf.unwrap();
+            if name.ends_with(" unicode") {
+                let parsed = lopdf::Document::load_mem(&pdf).unwrap();
+                let text = parsed.extract_text(&[1]).unwrap();
+                for glyph in ['Ω', 'α', '✓'] {
+                    assert!(text.contains(glyph), "{name} lost {glyph}: {text}");
+                }
+                let fonts = parsed.get_page_fonts(parsed.get_pages()[&1]).unwrap();
+                for font in fonts.values() {
+                    let name = font.get(b"BaseFont").unwrap().as_name().unwrap();
+                    if matches!(name, b"Symbol" | b"ZapfDingbats") {
+                        assert!(
+                            font.get(b"Encoding").is_err(),
+                            "uses the native font encoding"
+                        );
+                    }
+                }
+            }
+            let mine = drawn(&pdf);
             compared += compare(&name, &mine, &case["pages"], &mut wrong);
         }
         assert!(compared > 0);
