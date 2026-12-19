@@ -12,6 +12,7 @@ use crate::{
         catalogue_lists::{Material, SkuCategory, fold_name},
         error::Result,
         shop_categories::default_section,
+        text::strip,
     },
     infrastructure::db::{Tx, catalogue_lists},
 };
@@ -28,7 +29,7 @@ pub fn category_by_name(
     let team_id = tx.team_id()?;
     // ponytail: reads one level's active names; fine for a managed list of tens of rows.
     let mut level = catalogue_lists::active_level(tx, team_id, parent_id)?;
-    let (exact, key) = (name.trim().to_lowercase(), fold_name(name));
+    let (exact, key) = (strip(name).to_lowercase(), fold_name(name));
     let found = level
         .iter()
         .position(|row| row.name.to_lowercase() == exact)
@@ -63,7 +64,7 @@ fn distinct(ids: impl IntoIterator<Item = Option<Uuid>>) -> Vec<Uuid> {
 /// shop section of its name. Keyed by lower-case name.
 pub fn seed_categories(tx: &mut Tx<'_>, names: &[&str]) -> Result<HashMap<String, SkuCategory>> {
     let mut found = HashMap::new();
-    for name in names.iter().map(|name| name.trim()) {
+    for name in names.iter().map(|name| strip(name)) {
         let key = name.to_lowercase();
         if name.is_empty() || found.contains_key(&key) {
             continue;
@@ -102,7 +103,7 @@ pub fn relink_sku_categories(tx: &mut Tx<'_>) -> Result<(usize, usize)> {
     let top_level = || categories.iter().filter(|row| row.parent_id.is_none());
     let (mut fixed, mut unmatched) = (0, Vec::new());
     for link in &links {
-        let text = link.category.as_deref().unwrap_or_default().trim();
+        let text = strip(link.category.as_deref().unwrap_or_default());
         let mut found = link
             .named
             .and_then(|id| top_level().find(|row| row.id == id));

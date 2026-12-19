@@ -5,6 +5,7 @@ use serde_json::Value;
 use super::{
     email::normalize_email,
     error::{Error, Result},
+    text::strip,
 };
 
 /// The person's primary address, when Clerk has verified it and the account is usable.
@@ -35,9 +36,9 @@ pub fn verified_primary_email(user: &Value) -> Result<String> {
 
 /// First and last name, else the username, else nothing.
 pub fn display_name(user: &Value) -> String {
-    let part = |name: &str| user[name].as_str().unwrap_or_default().trim().to_owned();
+    let part = |name: &str| strip(user[name].as_str().unwrap_or_default()).to_owned();
     let name = format!("{} {}", part("first_name"), part("last_name"));
-    match name.trim() {
+    match strip(&name) {
         "" => user["username"].as_str().unwrap_or_default().to_owned(),
         name => name.to_owned(),
     }

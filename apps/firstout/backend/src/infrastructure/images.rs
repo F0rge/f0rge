@@ -9,10 +9,20 @@ use image::{
     imageops::FilterType,
 };
 
+use crate::{application::ports::ImageProcessor, domain::error::Error};
+
 pub const DEFAULT_LONGEST_EDGE: u32 = 2048;
 const QUALITY: u8 = 85;
 /// Pillow's limit against files that unpack to far more than their size.
 const MAX_PIXELS: u64 = 178_956_970;
+
+pub struct JpegImageProcessor;
+
+impl ImageProcessor for JpegImageProcessor {
+    fn prepare_upload(&self, image: &[u8]) -> crate::domain::error::Result<Vec<u8>> {
+        resize_image(image, DEFAULT_LONGEST_EDGE).map_err(Error::internal)
+    }
+}
 
 /// The photo upright as a JPEG, no side longer than `longest_edge`. Never enlarges. Reads
 /// JPEG, PNG, WebP and GIF; an error means the bytes are not a readable image.

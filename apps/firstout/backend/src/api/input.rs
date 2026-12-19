@@ -15,6 +15,7 @@ use crate::domain::{
     email::normalize_email,
     error::{Error, Issue, Result},
     quantity::Quantity,
+    text::strip as python_strip,
     text_enum::TextEnum,
 };
 
@@ -327,7 +328,7 @@ leaf! {
     NaiveDate, simple(Type::String, Some("date")) => date;
     DateInput, simple(Type::String, Some("date-time")) => date_time;
     Email, simple(Type::String, Some("email")) => |value| {
-        normalize_email(text(value)?).map(Email).map_err(|reason| {
+        normalize_email(python_strip(text(value)?)).map(Email).map_err(|reason| {
             Fault::new("value_error", format!("value is not a valid email address: {reason}"))
                 .with(json!({"reason": reason}))
         })
