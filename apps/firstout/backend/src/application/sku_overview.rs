@@ -9,7 +9,7 @@ use super::{inventory, sku_supplier_prices, skus, stock_availability::company_av
 use crate::{
     domain::{
         error::Result,
-        location_stock::sku_level_unit_cost,
+        location_stock::{priced_stock_total, sku_average_cost_text},
         permissions::STOCK_COST_VIEW,
         quantity::Quantity,
         sku_overview::{SkuNextArrival, SkuOverviewResponse, SkuOverviewStock},
@@ -65,9 +65,14 @@ fn stock(tx: &mut Tx<'_>, sku: &Sku) -> Result<SkuOverviewStock> {
     let available = available.get(&sku.id).copied().unwrap_or_default();
     let on_order = sku_stock_figures::on_order(tx, team_id, Some(&ids))?;
     let arriving = sku_stock_figures::arriving_orders(tx, team_id, sku.id)?;
-    let costs = places
-        .iter()
-        .map(|place| (place.stock.on_hand, place.stock.unit_cost_zar));
+    let unit_cost_zar = if shows_cost {
+        let (quantity, value) = priced_stock_total(
+            places.iter().map(|place| (place.stock.on_hand, place.stock.unit_cost_zar)),
+        );
+        sku_average_cost_text(value, quantity)
+    } else {
+        None
+    };
     Ok(SkuOverviewStock {
         on_hand: Quantity(places.iter().map(|place| place.stock.on_hand).sum()),
         held: Quantity(held_documents.iter().map(|document| document.qty.0).sum()),
@@ -78,7 +83,7 @@ fn stock(tx: &mut Tx<'_>, sku: &Sku) -> Result<SkuOverviewStock> {
             .into_iter()
             .next()
             .map(|order| SkuNextArrival::new(order, sku.lead_time_days)),
-        unit_cost_zar: sku_level_unit_cost(costs).filter(|_| shows_cost),
+        unit_cost_zar,
         locations: places
             .into_iter()
             .map(|place| {
