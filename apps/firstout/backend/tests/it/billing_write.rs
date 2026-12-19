@@ -1,0 +1,220 @@
+//! Billing's HTTP transaction boundaries with the real database and a storage port.
+
+use std::sync::Arc;
+
+use actix_web::http::Method;
+use diesel::{
+    Connection, PgConnection, RunQueryDsl, connection::SimpleConnection, sql_query,
+    sql_types::Uuid as SqlUuid,
+};
+use firstout_backend::{
+    app::InProcess,
+    application::ports::Storage,
+    domain::error::{Error, Result},
+    infrastructure::db::Db,
+    state::AppState,
+};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::support::{
+    Client, OWNER_EMAIL, TestApp,
+    factories::{customers::create_customer, invoices::invoice_body},
+};
+
+async fn paid_invoice_body(app: &TestApp, owner: &Client) -> Value {
+    app.fakes().clock.freeze("2026-10-15T08:00:00Z");
+    let customer = create_customer(owner, "Billing Boundary Fixture").await;
+    let mut body = invoice_body(&customer, "2026-10-15", "100.00", "Assembly");
+    body["payment"] = json!({"tender": "eft", "paid_on": "2026-10-15"});
+    body
+}
+
+#[actix_web::test]
+async fn a_failed_invoice_response_keeps_the_invoice_payment_and_postings() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let body = paid_invoice_body(&app, &owner).await;
+    // At payment insert the invoice and its lines have been staged. The subsequent
+    // posting can proceed, but reloading the invoice's lines will fail.
+    app.admin()
+        .batch_execute(
+            "CREATE FUNCTION test_fail_invoice_reload() RETURNS trigger LANGUAGE plpgsql
+         SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+         BEGIN REVOKE SELECT ON public.invoice_lines FROM fo_test_app; RETURN NEW; END $$;
+         CREATE TRIGGER test_fail_invoice_reload AFTER INSERT ON payments
+         FOR EACH ROW EXECUTE FUNCTION test_fail_invoice_reload()",
+        )
+        .unwrap();
+    assert_eq!(owner.post("/api/v1/invoices", body).await.status(), 500);
+    app.sql("GRANT SELECT ON invoice_lines TO fo_test_app", &[]);
+
+    let invoices = owner.get("/api/v1/invoices").await.expect(200);
+    let invoice = &invoices["items"][0];
+    assert_eq!(invoices["total"], 1);
+    assert_eq!(invoice["payment_status"], "paid");
+    let payments = owner.get("/api/v1/payments").await.expect(200);
+    assert_eq!(payments["total"], 1);
+    assert_eq!(payments["items"][0]["invoice_id"], invoice["id"]);
+    assert_eq!(payments["items"][0]["amount"], "115.00");
+    assert_eq!(
+        app.value("SELECT to_jsonb(count(*)) AS value FROM journal_entries WHERE document_type IN ('invoice', 'payment')", &[]),
+        2
+    );
+}
+
+#[actix_web::test]
+async fn the_invoice_and_initial_payment_roll_back_on_a_deferred_write_failure() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let body = paid_invoice_body(&app, &owner).await;
+    app.admin()
+        .batch_execute(
+            "CREATE FUNCTION test_refuse_initial_payment() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'synthetic deferred payment failure'; END $$;
+         CREATE CONSTRAINT TRIGGER test_refuse_initial_payment AFTER INSERT ON payments
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_refuse_initial_payment()",
+        )
+        .unwrap();
+
+    assert_eq!(owner.post("/api/v1/invoices", body).await.status(), 500);
+    assert_eq!(owner.get("/api/v1/invoices").await.expect(200)["total"], 0);
+    assert_eq!(owner.get("/api/v1/payments").await.expect(200)["total"], 0);
+    assert_eq!(
+        app.value("SELECT to_jsonb(count(*)) AS value FROM journal_entries WHERE document_type IN ('invoice', 'payment')", &[]),
+        0
+    );
+}
+
+#[actix_web::test]
+async fn a_failed_bill_response_keeps_the_posted_bill() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let body = bill_body(&owner).await;
+    // The attachment list is part of the detail response, even for a newly issued bill.
+    app.sql("REVOKE SELECT ON bill_attachments FROM fo_test_app", &[]);
+    assert_eq!(owner.post("/api/v1/bills", body).await.status(), 500);
+    app.sql("GRANT SELECT ON bill_attachments TO fo_test_app", &[]);
+
+    let bills = owner.get("/api/v1/bills").await.expect(200);
+    assert_eq!(bills["total"], 1);
+    assert_eq!(bills["items"][0]["approval_status"], "approved");
+    assert_eq!(
+        app.value(
+            "SELECT to_jsonb(count(*)) AS value FROM journal_entries WHERE document_type = 'bill'",
+            &[]
+        ),
+        1
+    );
+}
+
+#[actix_web::test]
+async fn removing_an_attachment_commits_then_deletes_object_then_reads_bill() {
+    for refuse_delete in [false, true] {
+        let app = TestApp::new().await;
+        let owner = app.owner().await;
+        let bill = owner
+            .post("/api/v1/bills", bill_body(&owner).await)
+            .await
+            .expect(201);
+        let id = bill["id"].as_str().unwrap();
+        let path = format!("/api/v1/bills/{id}/attachments");
+        let attached = owner
+            .request(Method::POST, &path)
+            .multipart(
+                &[],
+                &[("file", "bill.pdf", "application/pdf", b"%PDF-1.4 synthetic")],
+            )
+            .send()
+            .await
+            .expect(200);
+        let attachment = attached["attachments"][0]["id"].as_str().unwrap();
+
+        let mut ports = app.state().ports().clone();
+        ports.storage = Arc::new(DeleteBoundary {
+            original: ports.storage,
+            admin_url: app.admin_url(),
+            bill: id.parse().unwrap(),
+            attachment: attachment.parse().unwrap(),
+            refuse_delete,
+        });
+        let state = AppState::new(
+            app.state().config().clone(),
+            ports,
+            Db::new(&app.app_url(), 3, None),
+        );
+        let client = Client::new(InProcess::new(state).await)
+            .with_bearer(&app.token_for(OWNER_EMAIL).sign());
+        let result = client.delete(&format!("{path}/{attachment}")).await;
+        if refuse_delete {
+            assert_eq!(result.status(), 500);
+            assert_eq!(
+                owner.get(&format!("/api/v1/bills/{id}")).await.expect(200)["attachments"],
+                json!([])
+            );
+        } else {
+            let bill = result.expect(200);
+            assert_eq!(bill["attachments"], json!([]));
+            assert_eq!(bill["notes"], "Edited during object deletion");
+        }
+    }
+}
+
+async fn bill_body(owner: &Client) -> Value {
+    let supplier = owner
+        .post("/api/v1/suppliers", json!({"name": "Boundary Supplier"}))
+        .await
+        .expect(201);
+    json!({"supplier_id": supplier["id"], "supplier_ref": "BOUNDARY-1", "issue_date": "2026-10-15",
+           "currency": "ZAR", "lines": [{"description": "Assembly", "qty": 1, "unit_amount": "100.00"}]})
+}
+
+struct DeleteBoundary {
+    original: Arc<dyn Storage>,
+    admin_url: String,
+    bill: Uuid,
+    attachment: Uuid,
+    refuse_delete: bool,
+}
+
+impl Storage for DeleteBoundary {
+    fn save(&self, tenant: Uuid, path: &str, data: &[u8]) -> Result<String> {
+        self.original.save(tenant, path, data)
+    }
+
+    fn read(&self, tenant: Uuid, reference: &str) -> Result<Option<Vec<u8>>> {
+        self.original.read(tenant, reference)
+    }
+
+    fn overwrite(&self, tenant: Uuid, reference: &str, data: &[u8]) -> Result<()> {
+        self.original.overwrite(tenant, reference, data)
+    }
+
+    fn delete(&self, tenant: Uuid, reference: &str) -> Result<()> {
+        let mut conn = PgConnection::establish(&self.admin_url).unwrap();
+        let changed = sql_query(
+            "UPDATE bills SET notes = 'Edited during object deletion' WHERE id = $1
+             AND NOT EXISTS (SELECT id FROM bill_attachments WHERE id = $2)",
+        )
+        .bind::<SqlUuid, _>(self.bill)
+        .bind::<SqlUuid, _>(self.attachment)
+        .execute(&mut conn)
+        .unwrap();
+        assert_eq!(
+            changed, 1,
+            "the attachment row must be gone before the object is deleted"
+        );
+        if self.refuse_delete {
+            return Err(Error::internal("synthetic object deletion failure"));
+        }
+        self.original.delete(tenant, reference)
+    }
+
+    fn reference(&self, tenant: Uuid, path: &str) -> Result<String> {
+        self.original.reference(tenant, path)
+    }
+
+    fn presigned_url(&self, tenant: Uuid, reference: &str, seconds: u32) -> Result<Option<String>> {
+        self.original.presigned_url(tenant, reference, seconds)
+    }
+}

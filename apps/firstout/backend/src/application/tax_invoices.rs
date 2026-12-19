@@ -133,6 +133,11 @@ pub fn set_archived(
     archived: bool,
     user_id: Uuid,
 ) -> Result<InvoiceResponse> {
+    stage_set_archived(tx, id, archived, user_id)?;
+    get(tx, id, Some(user_id))
+}
+
+pub fn stage_set_archived(tx: &mut Tx<'_>, id: Uuid, archived: bool, user_id: Uuid) -> Result<()> {
     let before = lock(tx, id)?;
     if before.archived_at.is_some() == archived {
         return Err(Error::validation(if archived {
@@ -148,17 +153,12 @@ pub fn set_archived(
         ..before.clone()
     };
     tax_invoices::save(tx, &before, &invoice, now)?;
-    get(tx, id, Some(user_id))
+    Ok(())
 }
 
 /// What staff may still change: the internal note and the colleague who made the sale. A
 /// change of colleague moves commission, so the history names both.
-pub fn update(
-    tx: &mut Tx<'_>,
-    id: Uuid,
-    change: InvoiceChange,
-    user_id: Uuid,
-) -> Result<InvoiceResponse> {
+pub fn update(tx: &mut Tx<'_>, id: Uuid, change: InvoiceChange, user_id: Uuid) -> Result<()> {
     let before = lock(tx, id)?;
     let mut invoice = before.clone();
     if let Some(note) = change.note_internal {
@@ -184,7 +184,7 @@ pub fn update(
     }
     let now = tx.now();
     tax_invoices::save(tx, &before, &invoice, now)?;
-    get(tx, id, Some(user_id))
+    Ok(())
 }
 
 fn staff_name(tx: &mut Tx<'_>, id: Option<Uuid>) -> Result<String> {
@@ -221,15 +221,15 @@ fn active_customer(tx: &mut Tx<'_>, id: Uuid) -> Result<Customer> {
 
 /// A back-office invoice: it names a colleague as a till sale does, and is on account unless
 /// it is already paid.
-pub fn create_manual(
+pub fn stage_create_manual(
     tx: &mut Tx<'_>,
     request: &InvoiceRequest,
     paid: Option<PaidAlready>,
     user_id: Uuid,
-) -> Result<InvoiceResponse> {
+) -> Result<Uuid> {
     sales_staff::check_sale_colleague(tx, request.sales_staff_id)?;
     let on_account = paid.is_none();
-    create(tx, request, Some(user_id), on_account, paid)
+    stage_with_payment(tx, request, Some(user_id), on_account, paid)
 }
 
 /// Prices, issues and, when it is already paid, settles an invoice. `user_id` is `None` for
@@ -241,6 +241,17 @@ pub fn create(
     on_account: bool,
     paid: Option<PaidAlready>,
 ) -> Result<InvoiceResponse> {
+    let id = stage_with_payment(tx, request, user_id, on_account, paid)?;
+    get(tx, id, user_id)
+}
+
+fn stage_with_payment(
+    tx: &mut Tx<'_>,
+    request: &InvoiceRequest,
+    user_id: Option<Uuid>,
+    on_account: bool,
+    paid: Option<PaidAlready>,
+) -> Result<Uuid> {
     let invoice = stage(tx, request, user_id, on_account)?;
     if let Some(paid) = paid {
         let payment = NewPayment {
@@ -250,7 +261,7 @@ pub fn create(
         };
         payments::stage_in(tx, &payment, user_id, CODE_BANK)?;
     }
-    get(tx, invoice.id, user_id)
+    Ok(invoice.id)
 }
 
 /// Issues an unpaid invoice as a part of the caller's work, such as a repeating invoice.

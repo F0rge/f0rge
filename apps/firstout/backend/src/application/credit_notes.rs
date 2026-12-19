@@ -40,17 +40,13 @@ pub fn get(tx: &mut Tx<'_>, id: Uuid) -> Result<CreditNoteResponse> {
 }
 
 /// Credits a whole invoice. An invoice is credited once.
-pub fn create(
-    tx: &mut Tx<'_>,
-    invoice_id: Uuid,
-    reason: Option<String>,
-) -> Result<CreditNoteResponse> {
+pub fn stage_create(tx: &mut Tx<'_>, invoice_id: Uuid, reason: Option<String>) -> Result<Uuid> {
     let invoice = tax_invoices::lock(tx, invoice_id)?;
     require_uncredited(tx, invoice_id)?;
     let lines = invoices::lines(tx, invoice_id)?;
     let credited = CreditedAmounts::in_full(&invoice, &lines);
     let note = issue(tx, &invoice, reason, &credited)?;
-    get(tx, note.id)
+    Ok(note.id)
 }
 
 /// A return checks this too, also under the invoice's lock.

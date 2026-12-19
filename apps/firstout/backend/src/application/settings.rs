@@ -15,7 +15,9 @@ use crate::{
         text::strip,
         text_enum::TextEnum,
     },
-    infrastructure::db::{Tx, document_sequences, draft_documents, locations, team_settings as rows},
+    infrastructure::db::{
+        Tx, document_sequences, draft_documents, locations, team_settings as rows,
+    },
 };
 
 /// The settings and the document counters.
