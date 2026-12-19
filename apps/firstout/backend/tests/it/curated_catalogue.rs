@@ -296,9 +296,9 @@ async fn test_supplemental_apply_conflicts_if_a_primary_photo_arrives_during_sta
     let setting = photo(112);
     let package = extra_photos(&[(&sku_id, code, &[("setting", &setting)])]);
 
-    let mut team = RowLock::hold_as_written(
+    let mut team = RowLock::hold_key(
         &app,
-        "SELECT id FROM teams WHERE id = $1::uuid FOR KEY SHARE",
+        "SELECT id FROM teams WHERE id = $1::uuid",
         &app.team_id().to_string(),
     );
     let (client, id) = (owner.clone(), sku_id.clone());

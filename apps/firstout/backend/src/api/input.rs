@@ -994,6 +994,7 @@ macro_rules! input {
             }
 
             fn schemas(schemas: &mut Vec<(String, $crate::api::input::SchemaRef)>) {
+                let _ = &schemas; // Unused by a form with files only.
                 $(<$type as $crate::api::input::FromInput>::collect_schemas(schemas);)*
             }
         }

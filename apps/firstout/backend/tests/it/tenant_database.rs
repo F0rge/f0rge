@@ -6,24 +6,34 @@ use diesel::{
     sql_query,
     sql_types::{BigInt, Nullable, Text, Uuid as SqlUuid},
 };
-use firstout_backend::application::ports::Storage;
 use firstout_backend::{
+    app::InProcess,
+    application::{
+        operator_commands::{activate_isolation, deactivate_isolation, set_isolation},
+        ports::Storage,
+        startup,
+    },
+    config::{Config, TenantIsolation},
     domain::{
         accounts::{AccountType, NewAccount},
         error::{Error, Result},
+        identity::hex,
         locations::LocationType,
         permissions::ROLE_PRESETS,
         users::NewStaff,
     },
     infrastructure::{
         db::{Tx, accounts, directory, isolation, locations},
+        passwords::hash_password,
         storage::LocalStorage,
     },
 };
+use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
+use sha2::Sha256;
 use uuid::Uuid;
 
-use crate::support::{APP_ROLE, TestApp};
+use crate::support::{APP_ROLE, Client, TestApp, clerk::Token, state_on};
 
 #[derive(QueryableByName)]
 struct Count {
@@ -443,6 +453,157 @@ async fn test_default_location_cross_tenant_foreign_key() {
             "{table}"
         );
     }
+}
+
+/// Single-home preparation never authenticates; enforced Clerk preserves staff.
+#[actix_web::test]
+async fn test_prod_shaped_boot_staff_proxy_and_cutover_rollback() {
+    let app = TestApp::unseeded(|_| {}).await;
+    let single_home = Config {
+        tenant_isolation_mode: TenantIsolation::SingleHome,
+        frontend_proxy_secret: String::new(),
+        clerk_enabled: false,
+        cookie_secure: true,
+        jwt_secret: "test-jwt-secret-for-tests-only-32b".into(),
+        ..app.state().config().clone()
+    };
+    let enforced = Config {
+        tenant_isolation_mode: TenantIsolation::Enforced,
+        frontend_proxy_secret: "synthetic-proxy-secret".into(),
+        ..single_home.clone()
+    };
+    deactivate_isolation(&mut app.admin(), &single_home).unwrap();
+    let active = "SELECT to_jsonb(count(*)) AS value FROM pg_class
+        WHERE relnamespace = 'public'::regnamespace AND (relrowsecurity OR relforcerowsecurity)";
+    assert_eq!(app.value(active, &[]), 0);
+
+    let digest = hash_password("synthetic-compat-password").unwrap();
+    let email = "compat@example.com";
+    let user = app.create_staff(email, "owner");
+    app.sql(
+        "UPDATE users SET password_hash = $1 WHERE id = $2::uuid",
+        &[&digest, &user.to_string()],
+    );
+    let session = app
+        .token_for(email)
+        .claim("azp", "https://app.firstout.co.za");
+    let legacy = Token::new(&user.to_string())
+        .claim("ver", 0)
+        .sign_with_secret();
+
+    let state = state_on(single_home.clone(), &app.admin_url());
+    startup::run(&state).unwrap();
+    let client = Client::new(InProcess::new(state).await).with_header("host", "api.firstout.co.za");
+    let login = client
+        .post(
+            "/api/v1/auth/login",
+            json!({"email": email, "password": "synthetic-compat-password"}),
+        )
+        .await;
+    assert_eq!(login.status(), 400);
+    assert_eq!(login.header("set-cookie"), None);
+    let with_cookie = client.with_cookie("firstout_session", &legacy);
+    with_cookie.get("/api/v1/auth/me").await.expect(401);
+
+    // The owner's connection is no proof that the server's role is safe.
+    let unsafe_runtime =
+        activate_isolation(&mut app.admin(), &mut app.admin(), &enforced).unwrap_err();
+    assert!(unsafe_runtime.to_string().contains("non-owner"));
+    let mode = activate_isolation(&mut app.admin(), &mut app.app_connection(), &single_home);
+    assert!(mode.unwrap_err().to_string().contains("enforced mode"));
+    assert_eq!(app.value(active, &[]), 0);
+    // The whole command, as the program runs it.
+    let for_command = Config {
+        database_url: app.app_url(),
+        ..enforced.clone()
+    };
+    set_isolation(true, &app.admin_url(), &for_command).unwrap();
+    isolation::verify_runtime_role(&mut app.app_connection(), true).unwrap();
+
+    let with_clerk = Config {
+        clerk_enabled: true,
+        ..enforced
+    };
+    let state = state_on(with_clerk, &app.app_url());
+    startup::run(&state).unwrap();
+    let client = Client::new(InProcess::new(state).await).with_header("host", "api.firstout.co.za");
+    let host = "firstout.co.za";
+    let proxied = client.with_header("x-firstout-frontend-host", host);
+    let signed_in = proxied.clone().with_bearer(&session.sign());
+    signed_in.get("/api/v1/auth/me").await.expect(400);
+    let signed = |client: &Client, signature: &str| {
+        client
+            .clone()
+            .with_header("x-firstout-proxy-signature", signature)
+    };
+    let forged = signed(&signed_in, "forged");
+    forged.get("/api/v1/auth/me").await.expect(400);
+    let mut mac = Hmac::<Sha256>::new_from_slice(b"synthetic-proxy-secret").unwrap();
+    mac.update(host.as_bytes());
+    let signature = hex(&mac.finalize().into_bytes());
+    let genuine = signed(&signed_in, &signature);
+    let me = genuine.get("/api/v1/auth/me").await.expect(200);
+    let permissions = me["permissions"].as_array().unwrap();
+    assert!(permissions.contains(&json!("users.manage")));
+    let cookie_only = signed(&proxied, &signature).with_cookie("firstout_session", &legacy);
+    cookie_only.get("/api/v1/auth/me").await.expect(401);
+
+    let refused = isolation::verify_stage(&mut app.admin(), &single_home).unwrap_err();
+    assert!(refused.to_string().contains("RLS is already active"));
+    set_isolation(false, &app.admin_url(), &single_home).unwrap();
+    isolation::verify_stage(&mut app.admin(), &single_home).unwrap();
+    assert_eq!(app.value(active, &[]), 0);
+    let preserved = app.rows(
+        "SELECT password_hash, token_version, role, is_disabled FROM users WHERE id = $1::uuid",
+        &[&user.to_string()],
+    );
+    assert_eq!(
+        json!(preserved),
+        json!([{"password_hash": digest, "token_version": 0, "role": "owner", "is_disabled": false}])
+    );
+}
+
+#[actix_web::test]
+async fn test_rollback_refuses_additional_tenants_without_disabling_rls() {
+    let app = TestApp::unseeded(|_| {}).await;
+    app.add_team("proof-a");
+    let protected = "SELECT to_jsonb(count(*)) AS value FROM pg_class
+        WHERE relnamespace = 'public'::regnamespace AND relrowsecurity AND relforcerowsecurity";
+    let before = app.value(protected, &[]);
+    let of_later_migrations = format!(
+        "{protected} AND relname IN ('tenant_invitations', 'mcp_tokens', 'mcp_token_activity', 'mcp_operations', 'mcp_action_activity')"
+    );
+    assert_eq!(app.value(&of_later_migrations, &[]), 5);
+    let single_home = Config::default();
+    let refused = set_isolation(false, &app.admin_url(), &single_home).unwrap_err();
+    assert!(refused.to_string().contains("additional tenants"));
+    assert_eq!(app.value(protected, &[]), before);
+    let mode = set_isolation(false, &app.admin_url(), app.state().config()).unwrap_err();
+    assert!(mode.to_string().contains("single_home mode"));
+}
+
+#[actix_web::test]
+async fn test_activation_requires_every_dml_grant() {
+    let app = TestApp::unseeded(|_| {}).await;
+    let activate = || {
+        activate_isolation(
+            &mut app.admin(),
+            &mut app.app_connection(),
+            app.state().config(),
+        )
+    };
+    app.sql(&format!("REVOKE DELETE ON accounts FROM {APP_ROLE}"), &[]);
+    assert!(activate().unwrap_err().to_string().contains("DML grants"));
+    app.sql(&format!("GRANT DELETE ON accounts TO {APP_ROLE}"), &[]);
+    activate().unwrap();
+    // Two databases of one server differ, whatever the addresses say.
+    let other = TestApp::unseeded(|_| {}).await;
+    let elsewhere = activate_isolation(
+        &mut app.admin(),
+        &mut other.app_connection(),
+        app.state().config(),
+    );
+    assert!(elsewhere.unwrap_err().to_string().contains("same database"));
 }
 
 #[actix_web::test]
