@@ -134,7 +134,9 @@ async fn portal_place_order(portal: Portal, body: Json<PortalOrderCreate>) -> Re
                         notes: line.notes,
                     })
                     .collect();
-                customer_portal::place_order(tx, &lines, body.notes)
+                let order = customer_portal::stage_order(tx, &lines, body.notes)?;
+                tx.checkpoint()?;
+                customer_portal::read_placed_order(tx, order)
             })
             .await?,
     )

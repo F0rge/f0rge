@@ -51,6 +51,15 @@ pub fn document_picks(
     id: Uuid,
     lines: &HashMap<Uuid, (Uuid, i32)>,
 ) -> Result<HashMap<Uuid, DocumentKitPick>> {
+    document_picks_for_totals(tx, source, id, lines)
+}
+
+pub(super) fn document_picks_for_totals<Q: Copy + Into<i64>>(
+    tx: &mut Tx<'_>,
+    source: DocumentPickSource,
+    id: Uuid,
+    lines: &HashMap<Uuid, (Uuid, Q)>,
+) -> Result<HashMap<Uuid, DocumentKitPick>> {
     if lines.is_empty() {
         return Ok(HashMap::new());
     }
@@ -68,12 +77,19 @@ pub fn document_picks(
                 "More than one active pick covers the same kit",
             ));
         }
-        if pick.invoice_id.is_some() || pick.kit_sku_id != Some(sku) || pick.kit_qty != Some(qty) {
-            return Err(Error::conflict(format!(
-                "Pick {} does not match the outstanding kit quantity",
-                pick.number
-            )));
-        }
+        let kit_qty = pick
+            .kit_qty
+            .filter(|picked| {
+                pick.invoice_id.is_none()
+                    && pick.kit_sku_id == Some(sku)
+                    && i64::from(*picked) == qty.into()
+            })
+            .ok_or_else(|| {
+                Error::conflict(format!(
+                    "Pick {} does not match the outstanding kit quantity",
+                    pick.number
+                ))
+            })?;
         let withdrawals = plan_pick_withdrawals(tx, &pick)?;
         plans.insert(
             key,
@@ -82,7 +98,7 @@ pub fn document_picks(
                 pick_number: pick.number,
                 location_id: withdrawals[0].location_id,
                 withdrawals,
-                kit_qty: qty,
+                kit_qty,
             },
         );
     }

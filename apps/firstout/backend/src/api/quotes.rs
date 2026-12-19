@@ -126,7 +126,7 @@ async fn create_quote(staff: Staff, body: Json<QuoteCreate>) -> Reply {
         staff
             .run(Require::QUOTES, body, |tx, body| {
                 let user_id = tx.user_id()?;
-                quotes::create(
+                let id = quotes::stage_create(
                     tx,
                     QuoteDraft {
                         customer_id: body.customer_id,
@@ -137,7 +137,9 @@ async fn create_quote(staff: Staff, body: Json<QuoteCreate>) -> Reply {
                         sales_staff_id: body.sales_staff_id,
                     },
                     user_id,
-                )
+                )?;
+                tx.checkpoint()?;
+                quotes::get(tx, id, Some(user_id))
             })
             .await?,
     )
@@ -172,7 +174,7 @@ async fn update_quote(staff: Staff, id: Path<Uuid>, body: Json<QuoteUpdate>) -> 
     ok(staff
         .run(Require::QUOTES, (id, body), |tx, (id, body)| {
             let user_id = tx.user_id()?;
-            quotes::update(
+            quotes::stage_update(
                 tx,
                 id,
                 QuoteChange {
@@ -186,7 +188,9 @@ async fn update_quote(staff: Staff, id: Path<Uuid>, body: Json<QuoteUpdate>) -> 
                     sales_staff_id: body.sales_staff_id.into_option(),
                 },
                 user_id,
-            )
+            )?;
+            tx.checkpoint()?;
+            quotes::get(tx, id, Some(user_id))
         })
         .await?)
 }
@@ -197,7 +201,7 @@ async fn replace_quote(staff: Staff, id: Path<Uuid>, body: Json<QuoteReplace>) -
     ok(staff
         .run(Require::QUOTES, (id, body), |tx, (id, body)| {
             let user_id = tx.user_id()?;
-            quotes::update(
+            quotes::stage_update(
                 tx,
                 id,
                 QuoteChange {
@@ -209,7 +213,9 @@ async fn replace_quote(staff: Staff, id: Path<Uuid>, body: Json<QuoteReplace>) -
                     sales_staff_id: Some(body.sales_staff_id),
                 },
                 user_id,
-            )
+            )?;
+            tx.checkpoint()?;
+            quotes::get(tx, id, Some(user_id))
         })
         .await?)
 }
@@ -227,7 +233,9 @@ async fn mark_quote_sent(staff: Staff, id: Path<Uuid>) -> Reply {
     ok(staff
         .run(Require::QUOTES, id, |tx, id| {
             let user_id = tx.user_id()?;
-            quotes::mark_sent(tx, id, user_id)
+            quotes::stage_mark_sent(tx, id)?;
+            tx.checkpoint()?;
+            quotes::get(tx, id, Some(user_id))
         })
         .await?)
 }
@@ -238,7 +246,9 @@ async fn cancel_quote(staff: Staff, id: Path<Uuid>) -> Reply {
     ok(staff
         .run(Require::QUOTES, id, |tx, id| {
             let user_id = tx.user_id()?;
-            quotes::cancel(tx, id, user_id)
+            quotes::stage_cancel(tx, id)?;
+            tx.checkpoint()?;
+            quotes::get(tx, id, Some(user_id))
         })
         .await?)
 }
@@ -275,7 +285,7 @@ async fn accept_quote(staff: Staff, id: Path<Uuid>, body: Json<QuoteAccept>) -> 
     ok(staff
         .run(Require::QUOTES, (id, body), |tx, (id, body)| {
             let user = tx.user_id()?;
-            sales_orders::accept_quote(
+            let order_id = sales_orders::stage_accept_quote(
                 tx,
                 id,
                 ConfirmOrder {
@@ -287,7 +297,9 @@ async fn accept_quote(staff: Staff, id: Path<Uuid>, body: Json<QuoteAccept>) -> 
                     }),
                 },
                 user,
-            )
+            )?;
+            tx.checkpoint()?;
+            sales_orders::get(tx, order_id, Some(user))
         })
         .await?)
 }

@@ -275,7 +275,7 @@ pub fn set_status(
     status: QuoteStatus,
     now: Timestamp,
 ) -> QueryResult<()> {
-    diesel::update(quotes::table.find(id).filter(quotes::status.ne(status)))
+    diesel::update(quotes::table.find(id))
         .set((quotes::status.eq(status), quotes::updated_at.eq(now)))
         .execute(conn)?;
     Ok(())

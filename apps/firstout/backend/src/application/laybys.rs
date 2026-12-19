@@ -88,6 +88,11 @@ fn price(
 }
 
 pub fn create(tx: &mut Tx<'_>, draft: LaybyDraft, user: Uuid) -> Result<LaybyResponse> {
+    let id = stage_create(tx, draft, user)?;
+    get(tx, id)
+}
+
+pub fn stage_create(tx: &mut Tx<'_>, draft: LaybyDraft, user: Uuid) -> Result<Uuid> {
     let customer = quotes::customer(tx, draft.customer_id)?;
     assert_customer_active(customer.is_archived)?;
     let team = tx.team_id()?;
@@ -165,7 +170,7 @@ pub fn create(tx: &mut Tx<'_>, draft: LaybyDraft, user: Uuid) -> Result<LaybyRes
     let mut paid = layby.clone();
     paid.record_payment(draft.deposit_amount);
     db::save(tx, &layby, &paid, now)?;
-    get(tx, id)
+    Ok(id)
 }
 
 pub fn add_payment(
@@ -174,6 +179,16 @@ pub fn add_payment(
     amount: Decimal,
     tender: LaybyTender,
 ) -> Result<LaybyResponse> {
+    stage_add_payment(tx, id, amount, tender)?;
+    get(tx, id)
+}
+
+pub fn stage_add_payment(
+    tx: &mut Tx<'_>,
+    id: Uuid,
+    amount: Decimal,
+    tender: LaybyTender,
+) -> Result<()> {
     let before = find(tx, id, true)?;
     if !before.is_active() {
         return Err(Error::conflict("Layby is not active"));
@@ -187,7 +202,7 @@ pub fn add_payment(
     next.record_payment(total);
     let now = tx.now();
     db::save(tx, &before, &next, now)?;
-    get(tx, id)
+    Ok(())
 }
 
 fn post_deposit(
@@ -225,6 +240,11 @@ fn post_deposit(
 }
 
 pub fn complete(tx: &mut Tx<'_>, id: Uuid, user: Uuid) -> Result<LaybyResponse> {
+    stage_complete(tx, id, user)?;
+    get(tx, id)
+}
+
+pub fn stage_complete(tx: &mut Tx<'_>, id: Uuid, user: Uuid) -> Result<()> {
     let layby = find(tx, id, true)?;
     if layby.status != LaybyStatus::Ready {
         return Err(Error::conflict("Layby is not ready to complete"));
@@ -233,10 +253,14 @@ pub fn complete(tx: &mut Tx<'_>, id: Uuid, user: Uuid) -> Result<LaybyResponse> 
     let mut kit_lines = HashMap::new();
     if !layby.hold_stock {
         for line in &lines {
-            kit_lines.entry(line.sku_id).or_insert((line.sku_id, 0)).1 += line.qty;
+            kit_lines
+                .entry(line.sku_id)
+                .or_insert((line.sku_id, 0_i64))
+                .1 += i64::from(line.qty);
         }
     }
-    let picked = sale_kit_stock::document_picks(tx, DocumentPickSource::Layby, id, &kit_lines)?;
+    let picked =
+        sale_kit_stock::document_picks_for_totals(tx, DocumentPickSource::Layby, id, &kit_lines)?;
     if kit_lines.keys().any(|id| !picked.contains_key(id)) {
         stocktakes::assert_location_unlocked(tx, layby.location_id)?;
     }
@@ -340,10 +364,15 @@ pub fn complete(tx: &mut Tx<'_>, id: Uuid, user: Uuid) -> Result<LaybyResponse> 
     };
     let now = tx.now();
     db::save(tx, &layby, &next, now)?;
-    get(tx, id)
+    Ok(())
 }
 
 pub fn cancel(tx: &mut Tx<'_>, id: Uuid, user: Uuid) -> Result<LaybyResponse> {
+    stage_cancel(tx, id, user)?;
+    get(tx, id)
+}
+
+pub fn stage_cancel(tx: &mut Tx<'_>, id: Uuid, user: Uuid) -> Result<()> {
     let before = find(tx, id, true)?;
     if !before.is_active() {
         return Err(Error::conflict("Layby cannot be cancelled"));
@@ -389,7 +418,7 @@ pub fn cancel(tx: &mut Tx<'_>, id: Uuid, user: Uuid) -> Result<LaybyResponse> {
     };
     let now = tx.now();
     db::save(tx, &before, &next, now)?;
-    get(tx, id)
+    Ok(())
 }
 
 fn held_cost(tx: &mut Tx<'_>, layby: &Layby, line: &LaybyLine) -> Result<StockCost> {

@@ -53,6 +53,17 @@ pub fn create_draft(
     notes: Option<String>,
     user_id: Option<Uuid>,
 ) -> Result<SalesOrderResponse> {
+    let id = stage_create_draft(tx, customer_id, inputs, notes, user_id)?;
+    get(tx, id, user_id)
+}
+
+pub fn stage_create_draft(
+    tx: &mut Tx<'_>,
+    customer_id: Uuid,
+    inputs: &[OrderLineInput],
+    notes: Option<String>,
+    user_id: Option<Uuid>,
+) -> Result<Uuid> {
     let customer = quotes::customer(tx, customer_id)?;
     assert_customer_active(customer.is_archived)?;
     let ids: Vec<_> = inputs.iter().map(|line| line.sku_id).collect();
@@ -95,7 +106,7 @@ pub fn create_draft(
         })
         .collect();
     let id = stage(tx, order, lines)?;
-    get(tx, id, user_id)
+    Ok(id)
 }
 
 fn new_order(now: Timestamp, customer_id: Uuid, price: &SalePricePreview) -> SalesOrder {
@@ -163,6 +174,16 @@ pub fn accept_quote(
     data: ConfirmOrder,
     user: Uuid,
 ) -> Result<SalesOrderResponse> {
+    let order_id = stage_accept_quote(tx, id, data, user)?;
+    get(tx, order_id, Some(user))
+}
+
+pub fn stage_accept_quote(
+    tx: &mut Tx<'_>,
+    id: Uuid,
+    data: ConfirmOrder,
+    user: Uuid,
+) -> Result<Uuid> {
     let quote = quotes::find(tx, id)?;
     quotes::require_draft_or_sent(&quote, "accepted")?;
     if db::by_quote(tx, id)? {
@@ -214,7 +235,8 @@ pub fn accept_quote(
     let order_id = stage(tx, order, lines)?;
     quote_rows::set_status(tx, id, QuoteStatus::Accepted, now)?;
     let order = find(tx, order_id, false)?;
-    apply_confirmation(tx, order, data, user)
+    apply_confirmation(tx, order, data, user)?;
+    Ok(order_id)
 }
 
 pub fn confirm(
@@ -223,6 +245,11 @@ pub fn confirm(
     data: ConfirmOrder,
     user: Uuid,
 ) -> Result<SalesOrderResponse> {
+    stage_confirm(tx, id, data, user)?;
+    get(tx, id, Some(user))
+}
+
+pub fn stage_confirm(tx: &mut Tx<'_>, id: Uuid, data: ConfirmOrder, user: Uuid) -> Result<()> {
     let order = find(tx, id, true)?;
     assert_operational_document(order.is_archive)?;
     if order.status != SalesOrderStatus::Draft {
@@ -236,7 +263,7 @@ fn apply_confirmation(
     before: SalesOrder,
     data: ConfirmOrder,
     user: Uuid,
-) -> Result<SalesOrderResponse> {
+) -> Result<()> {
     let mut order = before.clone();
     order.status = SalesOrderStatus::Open;
     order.location_id = data.location_id;
@@ -249,7 +276,7 @@ fn apply_confirmation(
     }
     let now = tx.now();
     db::save(tx, &before, &order, now)?;
-    get(tx, order.id, Some(user))
+    Ok(())
 }
 
 /// Holds eligible lines while the caller owns the order transaction. Storefront can exclude
@@ -334,6 +361,11 @@ pub fn add_payment(
     data: DepositPayment,
     user: Uuid,
 ) -> Result<SalesOrderResponse> {
+    stage_add_payment(tx, id, data)?;
+    get(tx, id, Some(user))
+}
+
+pub fn stage_add_payment(tx: &mut Tx<'_>, id: Uuid, data: DepositPayment) -> Result<()> {
     let before = require_open(tx, id)?;
     if before.amount_paid + data.amount > before.total_inc_vat {
         return Err(Error::validation("Payment would exceed sales order total"));
@@ -342,7 +374,7 @@ pub fn add_payment(
     add_deposit(tx, &mut order, data)?;
     let now = tx.now();
     db::save(tx, &before, &order, now)?;
-    get(tx, id, Some(user))
+    Ok(())
 }
 
 fn add_deposit(tx: &mut Tx<'_>, order: &mut SalesOrder, data: DepositPayment) -> Result<()> {
@@ -379,6 +411,11 @@ fn add_deposit(tx: &mut Tx<'_>, order: &mut SalesOrder, data: DepositPayment) ->
 }
 
 pub fn cancel(tx: &mut Tx<'_>, id: Uuid, user: Uuid) -> Result<SalesOrderResponse> {
+    stage_cancel(tx, id, user)?;
+    get(tx, id, Some(user))
+}
+
+pub fn stage_cancel(tx: &mut Tx<'_>, id: Uuid, user: Uuid) -> Result<()> {
     let before = find(tx, id, true)?;
     assert_operational_document(before.is_archive)?;
     if db::handoffs::status_for_order(tx, id)?.is_some() {
@@ -410,7 +447,7 @@ pub fn cancel(tx: &mut Tx<'_>, id: Uuid, user: Uuid) -> Result<SalesOrderRespons
         )?;
     }
     record_cancelled(tx, before)?;
-    get(tx, id, Some(user))
+    Ok(())
 }
 
 /// Releases stock after verified refund. The caller owns the order lock.
@@ -716,6 +753,11 @@ fn response(tx: &mut Tx<'_>, order: SalesOrder, user: Option<Uuid>) -> Result<Sa
 }
 
 pub fn invoice(tx: &mut Tx<'_>, id: Uuid, user: Uuid) -> Result<SalesOrderResponse> {
+    stage_invoice(tx, id, user)?;
+    get(tx, id, Some(user))
+}
+
+pub fn stage_invoice(tx: &mut Tx<'_>, id: Uuid, user: Uuid) -> Result<()> {
     if let Some(status) = db::handoffs::status_for_order(tx, id)?
         && status != "imported"
     {
@@ -724,7 +766,8 @@ pub fn invoice(tx: &mut Tx<'_>, id: Uuid, user: Uuid) -> Result<SalesOrderRespon
             status.replace('_', " ")
         )));
     }
-    create_remainder_invoice(tx, id, user, UnitCostAuditSource::SalesOrder, |_, _| Ok(()))
+    stage_remainder_invoice(tx, id, user, UnitCostAuditSource::SalesOrder, |_, _| Ok(()))?;
+    Ok(())
 }
 
 /// Issues within the caller's open transaction. The storefront stages its handoff through
@@ -736,6 +779,19 @@ pub fn create_remainder_invoice(
     stock_source: UnitCostAuditSource,
     before_commit: impl FnOnce(&mut Tx<'_>, Uuid) -> Result<()>,
 ) -> Result<SalesOrderResponse> {
+    stage_remainder_invoice(tx, id, user, stock_source, before_commit)?;
+    get(tx, id, Some(user))
+}
+
+/// Writes the invoice and callback together in the caller's transaction. The caller
+/// commits before reading the HTTP response. Returns the new invoice's ID.
+pub fn stage_remainder_invoice(
+    tx: &mut Tx<'_>,
+    id: Uuid,
+    user: Uuid,
+    stock_source: UnitCostAuditSource,
+    before_commit: impl FnOnce(&mut Tx<'_>, Uuid) -> Result<()>,
+) -> Result<Uuid> {
     let before = require_open(tx, id)?;
     if before.invoice_id.is_some() {
         return Err(Error::conflict("Sales order already invoiced"));
@@ -873,7 +929,7 @@ pub fn create_remainder_invoice(
     let now = tx.now();
     db::save(tx, &before, &order, now)?;
     before_commit(tx, invoice.id)?;
-    get(tx, id, Some(user))
+    Ok(invoice.id)
 }
 
 pub(super) fn record_line_cost(tx: &mut Tx<'_>, id: Uuid, sold: StockCost) -> Result<Decimal> {

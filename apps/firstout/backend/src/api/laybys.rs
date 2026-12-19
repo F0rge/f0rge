@@ -91,7 +91,7 @@ async fn create_layby(staff: Staff, body: Json<LaybyCreate>) -> Reply {
         staff
             .run(Require::LAYBYS, body, |tx, body| {
                 let user = tx.user_id()?;
-                laybys::create(
+                let id = laybys::stage_create(
                     tx,
                     LaybyDraft {
                         customer_id: body.customer_id,
@@ -108,7 +108,9 @@ async fn create_layby(staff: Staff, body: Json<LaybyCreate>) -> Reply {
                         notes: body.notes,
                     },
                     user,
-                )
+                )?;
+                tx.checkpoint()?;
+                laybys::get(tx, id)
             })
             .await?,
     )
@@ -149,7 +151,9 @@ async fn add_layby_payment(staff: Staff, id: Path<Uuid>, body: Json<LaybyPayment
     created(
         staff
             .run(Require::LAYBYS, (id, body), |tx, (id, body)| {
-                laybys::add_payment(tx, id, body.amount, body.tender)
+                laybys::stage_add_payment(tx, id, body.amount, body.tender)?;
+                tx.checkpoint()?;
+                laybys::get(tx, id)
             })
             .await?,
     )
@@ -161,7 +165,9 @@ async fn complete_layby(staff: Staff, id: Path<Uuid>) -> Reply {
     ok(staff
         .run(Require::LAYBYS, id, |tx, id| {
             let user = tx.user_id()?;
-            laybys::complete(tx, id, user)
+            laybys::stage_complete(tx, id, user)?;
+            tx.checkpoint()?;
+            laybys::get(tx, id)
         })
         .await?)
 }
@@ -172,7 +178,9 @@ async fn cancel_layby(staff: Staff, id: Path<Uuid>) -> Reply {
     ok(staff
         .run(Require::LAYBYS, id, |tx, id| {
             let user = tx.user_id()?;
-            laybys::cancel(tx, id, user)
+            laybys::stage_cancel(tx, id, user)?;
+            tx.checkpoint()?;
+            laybys::get(tx, id)
         })
         .await?)
 }

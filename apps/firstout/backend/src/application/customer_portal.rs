@@ -71,11 +71,24 @@ pub fn place_order(
     lines: &[OrderLineInput],
     notes: Option<String>,
 ) -> Result<SalesOrderResponse> {
+    let id = stage_order(tx, lines, notes)?;
+    read_placed_order(tx, id)
+}
+
+pub fn stage_order(
+    tx: &mut Tx<'_>,
+    lines: &[OrderLineInput],
+    notes: Option<String>,
+) -> Result<uuid::Uuid> {
     let (customer, _) = customer(tx)?;
     if customer.on_hold {
         return Err(Error::conflict("Customer is on hold"));
     }
-    Ok(sales_orders::create_draft(tx, customer.id, lines, notes, None)?.for_customer())
+    sales_orders::stage_create_draft(tx, customer.id, lines, notes, None)
+}
+
+pub fn read_placed_order(tx: &mut Tx<'_>, id: uuid::Uuid) -> Result<SalesOrderResponse> {
+    Ok(sales_orders::get(tx, id, None)?.for_customer())
 }
 
 pub fn list_orders(tx: &mut Tx<'_>) -> Result<Vec<SalesOrderResponse>> {

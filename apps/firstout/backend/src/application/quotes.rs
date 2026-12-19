@@ -35,9 +35,13 @@ use crate::{
 };
 
 pub fn create(tx: &mut Tx<'_>, draft: QuoteDraft, user_id: Uuid) -> Result<QuoteResponse> {
-    let (quote, lines) = prepare_draft(tx, draft, user_id)?;
-    let id = stage_draft(tx, quote, lines)?;
+    let id = stage_create(tx, draft, user_id)?;
     get(tx, id, Some(user_id))
+}
+
+pub fn stage_create(tx: &mut Tx<'_>, draft: QuoteDraft, user_id: Uuid) -> Result<Uuid> {
+    let (quote, lines) = prepare_draft(tx, draft, user_id)?;
+    stage_draft(tx, quote, lines)
 }
 
 /// Prices a draft before any document number is allocated. Used by the MCP draft tool.
@@ -95,6 +99,11 @@ pub fn update(
     change: QuoteChange,
     user_id: Uuid,
 ) -> Result<QuoteResponse> {
+    stage_update(tx, id, change, user_id)?;
+    get(tx, id, Some(user_id))
+}
+
+pub fn stage_update(tx: &mut Tx<'_>, id: Uuid, change: QuoteChange, user_id: Uuid) -> Result<()> {
     skus::lock(tx, &[])?;
     let before = find(tx, id)?;
     let mut quote = before.clone();
@@ -151,7 +160,7 @@ pub fn update(
     }
     let now = tx.now();
     db::save(tx, &before, &quote, now)?;
-    get(tx, id, Some(user_id))
+    Ok(())
 }
 
 pub fn preview(
@@ -256,19 +265,31 @@ fn build_lines(
 }
 
 pub fn mark_sent(tx: &mut Tx<'_>, id: Uuid, user_id: Uuid) -> Result<QuoteResponse> {
-    let quote = find(tx, id)?;
-    require_draft_or_sent(&quote, "marked sent")?;
-    let now = tx.now();
-    db::set_status(tx, id, QuoteStatus::Sent, now)?;
+    stage_mark_sent(tx, id)?;
     get(tx, id, Some(user_id))
 }
 
+pub fn stage_mark_sent(tx: &mut Tx<'_>, id: Uuid) -> Result<()> {
+    let quote = find(tx, id)?;
+    require_draft_or_sent(&quote, "marked sent")?;
+    // SQLAlchemy assigns the same value to an already-sent quote without writing it.
+    if quote.status == QuoteStatus::Draft {
+        let now = tx.now();
+        db::set_status(tx, id, QuoteStatus::Sent, now)?;
+    }
+    Ok(())
+}
+
 pub fn cancel(tx: &mut Tx<'_>, id: Uuid, user_id: Uuid) -> Result<QuoteResponse> {
+    stage_cancel(tx, id)?;
+    get(tx, id, Some(user_id))
+}
+
+pub fn stage_cancel(tx: &mut Tx<'_>, id: Uuid) -> Result<()> {
     let quote = find(tx, id)?;
     require_draft_or_sent(&quote, "cancelled")?;
     let now = tx.now();
-    db::set_status(tx, id, QuoteStatus::Cancelled, now)?;
-    get(tx, id, Some(user_id))
+    Ok(db::set_status(tx, id, QuoteStatus::Cancelled, now)?)
 }
 
 pub fn delete(tx: &mut Tx<'_>, id: Uuid) -> Result<()> {

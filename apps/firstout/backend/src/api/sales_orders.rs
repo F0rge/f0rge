@@ -94,7 +94,7 @@ async fn confirm_sales_order(staff: Staff, id: Path<Uuid>, body: Json<SalesOrder
     ok(staff
         .run(Require::ORDERS, (id, body), |tx, (id, body)| {
             let user = tx.user_id()?;
-            sales_orders::confirm(
+            sales_orders::stage_confirm(
                 tx,
                 id,
                 ConfirmOrder {
@@ -103,7 +103,9 @@ async fn confirm_sales_order(staff: Staff, id: Path<Uuid>, body: Json<SalesOrder
                     deposit: body.deposit.map(Into::into),
                 },
                 user,
-            )
+            )?;
+            tx.checkpoint()?;
+            sales_orders::get(tx, id, Some(user))
         })
         .await?)
 }
@@ -119,7 +121,9 @@ async fn add_sales_order_payment(
         staff
             .run(Require::ORDERS, (id, body), |tx, (id, body)| {
                 let user = tx.user_id()?;
-                sales_orders::add_payment(tx, id, body.into(), user)
+                sales_orders::stage_add_payment(tx, id, body.into())?;
+                tx.checkpoint()?;
+                sales_orders::get(tx, id, Some(user))
             })
             .await?,
     )
@@ -131,7 +135,9 @@ async fn remainder_invoice(staff: Staff, id: Path<Uuid>) -> Reply {
     ok(staff
         .run(Require::ORDERS, id, |tx, id| {
             let user = tx.user_id()?;
-            sales_orders::invoice(tx, id, user)
+            sales_orders::stage_invoice(tx, id, user)?;
+            tx.checkpoint()?;
+            sales_orders::get(tx, id, Some(user))
         })
         .await?)
 }
@@ -142,7 +148,9 @@ async fn cancel_sales_order(staff: Staff, id: Path<Uuid>) -> Reply {
     ok(staff
         .run(Require::ORDERS, id, |tx, id| {
             let user = tx.user_id()?;
-            sales_orders::cancel(tx, id, user)
+            sales_orders::stage_cancel(tx, id, user)?;
+            tx.checkpoint()?;
+            sales_orders::get(tx, id, Some(user))
         })
         .await?)
 }
