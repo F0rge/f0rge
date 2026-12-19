@@ -742,6 +742,101 @@ async fn test_bank_multipart_file_and_metadata_use_parameter_order_and_last_part
 }
 
 #[actix_web::test]
+async fn statement_subtraction_replays_without_rounding_the_operands_first() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    // Both differences are just below half a cent. Rounding the second
+    // operand to 28 decimal places first would turn both into ties.
+    let fresh = upload(
+        &owner,
+        "Date,Description,Debit,Credit\n\
+         2026-09-02,Deposit,-1.005,-0.00000000000000000000000000051\n\
+         2026-09-02,Withdrawal,-0.00000000000000000000000000051,-1.005\n",
+    )
+    .await;
+    assert_eq!(fresh["lines"][0]["amount_zar"], "1.00");
+    assert_eq!(fresh["lines"][1]["amount_zar"], "-1.00");
+    let repeat = post_statement(
+        &owner,
+        "rounded.csv",
+        &[],
+        "Date,Description,Amount\n\
+         2026-09-02,Deposit,1.00499999999999999999999999999\n\
+         2026-09-02,Withdrawal,-1.00499999999999999999999999999\n",
+    )
+    .await;
+    assert_eq!(repeat.status(), 400, "{}", repeat.text());
+    assert_eq!(repeat.detail(), "This statement is already imported.");
+}
+
+#[actix_web::test]
+async fn statement_subtraction_replays_against_stored_cents_in_both_directions() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let rounded = "Date,Description,Amount\n2026-09-02,Deposit,1.01\n2026-09-02,Withdrawal,-1.01\n";
+    let sides = "Date,Description,Debit,Credit\n\
+        2026-09-02,Deposit,-1.005,-0.0000000000000000000000000001\n\
+        2026-09-02,Withdrawal,-0.0000000000000000000000000001,-1.005\n";
+    let first = upload(&owner, rounded).await;
+    let replay = post_statement(&owner, "same.csv", &[], sides).await;
+    assert_eq!(replay.status(), 400, "{}", replay.text());
+    assert_eq!(replay.detail(), "This statement is already imported.");
+    let overlap = upload(&owner, &format!("{sides}2026-09-03,Fresh,,4.50\n")).await;
+    assert_eq!(overlap["skipped_duplicate_count"], 2);
+    assert_eq!(overlap["line_count"], 1);
+    assert_eq!(overlap["lines"][0]["description"], "Fresh");
+    let original = owner.get(&import_path(&first)).await.expect(200);
+    assert_eq!(original["lines"], first["lines"]);
+
+    let fresh = upload(&owner, &sides.replace("09-02", "09-04")).await;
+    assert_eq!(fresh["lines"][0]["amount_zar"], "1.01");
+    assert_eq!(fresh["lines"][1]["amount_zar"], "-1.01");
+    let reverse = post_statement(
+        &owner,
+        "reverse.csv",
+        &[],
+        &rounded.replace("09-02", "09-04"),
+    )
+    .await;
+    assert_eq!(reverse.status(), 400, "{}", reverse.text());
+    assert_eq!(reverse.detail(), "This statement is already imported.");
+    // A single signed amount goes straight to cents, without subtraction rounding.
+    let direct = upload(
+        &owner,
+        "Date,Description,Amount\n2026-09-02,Deposit,1.0049999999999999999999999999\n",
+    )
+    .await;
+    assert_eq!(direct["lines"][0]["amount_zar"], "1.00");
+    assert_eq!(list(&owner.get(BANK_IMPORTS).await.expect(200)).len(), 4);
+    assert_eq!(owner.get(PAYMENTS).await.expect(200)["items"], json!([]));
+}
+
+#[actix_web::test]
+async fn statement_reads_every_row_before_refusing_an_oversized_amount() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let oversized = format!(
+        "Date,Description,Debit,Credit\n2026-09-02,Too much,,8{}\n",
+        "0".repeat(28)
+    );
+    // The fault a person can correct wins over the amount no column can hold.
+    for (row, detail) in [
+        ("someday,Deposit,,1.00", "Unrecognised date format: someday"),
+        (
+            "2026-09-02,Deposit,1.00,1.00",
+            "Row 3: both debit and credit are set",
+        ),
+    ] {
+        let refused = post_statement(&owner, "big.csv", &[], &format!("{oversized}{row}\n")).await;
+        assert_eq!(refused.status(), 400, "{}", refused.text());
+        assert_eq!(refused.detail(), detail);
+    }
+    let refused = post_statement(&owner, "big.csv", &[], &oversized).await;
+    assert_eq!(refused.status(), 500, "{}", refused.text());
+    assert_eq!(owner.get(BANK_IMPORTS).await.expect(200), json!([]));
+}
+
+#[actix_web::test]
 async fn test_replay_strips_python_whitespace_before_deduplication() {
     let app = TestApp::new().await;
     let owner = app.owner().await;

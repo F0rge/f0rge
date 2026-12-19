@@ -1,5 +1,8 @@
 //! Bank statements exported as CSV by South African banks.
 
+use std::num::NonZeroU64;
+
+use bigdecimal::{BigDecimal, RoundingMode, Zero};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 
@@ -75,6 +78,10 @@ pub fn parse_date(value: &str) -> Result<NaiveDate> {
 /// An amount as people and banks write it: `1 000,50`, `1,000.50`, `R 12`, `-5`, `(5.00)`.
 /// `None` when the separators make no sense.
 pub fn parse_amount(value: &str) -> Option<Decimal> {
+    amount_literal(value)?.parse().ok()
+}
+
+fn amount_literal(value: &str) -> Option<String> {
     let text = strip(value).replace(['\u{a0}', '\u{202f}'], " ");
     let in_brackets = text
         .strip_prefix('(')
@@ -95,8 +102,11 @@ pub fn parse_amount(value: &str) -> Option<Decimal> {
         .strip_prefix('R')
         .unwrap_or(text)
         .trim_start_matches(is_space);
-    let amount: Decimal = plain_number(text)?.parse().ok()?;
-    Some(if negative { -amount } else { amount })
+    let mut amount = plain_number(text)?;
+    if negative {
+        amount.insert(0, '-');
+    }
+    Some(amount)
 }
 
 /// The digits with a decimal point, when the text is a number with a point or else one with a
@@ -134,10 +144,24 @@ fn is_grouped(text: &str, separator: char) -> bool {
         && rest.all(|group| is_digits(group) && group.len() == 3)
 }
 
-fn row_amount(value: &str, row: usize) -> Result<Decimal> {
-    parse_amount(value).ok_or_else(|| {
-        Error::validation(format!("Row {row}: invalid amount {}", python_repr(value)))
-    })
+fn row_amount(value: &str, row: usize) -> Result<BigDecimal> {
+    amount_literal(value)
+        .and_then(|literal| literal.parse().ok())
+        .ok_or_else(|| {
+            Error::validation(format!("Row {row}: invalid amount {}", python_repr(value)))
+        })
+}
+
+// Python constructs the operands exactly. Only the subtraction rounds to the
+// 28-significant-digit context. A signed Amount column bypasses this step.
+fn statement_net(credit: BigDecimal, debit: BigDecimal) -> BigDecimal {
+    const PRECISION: NonZeroU64 = NonZeroU64::new(28).unwrap();
+    let net = credit - debit;
+    if net.digits() > PRECISION.get() {
+        net.with_precision_round(PRECISION, RoundingMode::HalfEven)
+    } else {
+        net
+    }
 }
 
 /// Text in quotes as Python's `repr` shows it.
@@ -247,18 +271,18 @@ pub fn parse_bank_csv(content: &[u8]) -> Result<Vec<BankCsvLine>> {
             .filter(|text| !text.is_empty());
         let side = |column: Option<usize>| match column.map(cell) {
             Some(text) if !strip(text).is_empty() => row_amount(text, number),
-            _ => Ok(Decimal::ZERO),
+            _ => Ok(BigDecimal::zero()),
         };
         let amount_zar = match amount {
             Some(column) => row_amount(cell(column), number)?,
             None => {
                 let (debit, credit) = (side(debit)?, side(credit)?);
-                if debit > Decimal::ZERO && credit > Decimal::ZERO {
+                if debit > BigDecimal::zero() && credit > BigDecimal::zero() {
                     return Err(Error::validation(format!(
                         "Row {number}: both debit and credit are set"
                     )));
                 }
-                credit - debit
+                statement_net(credit, debit)
             }
         };
         if amount_zar.is_zero() {
@@ -266,6 +290,19 @@ pub fn parse_bank_csv(content: &[u8]) -> Result<Vec<BankCsvLine>> {
                 "Row {number}: amount must be non-zero"
             )));
         }
+        // The replay key and numeric(14,2) storage both use half-up cents.
+        // If narrowing would lose digits, round once from the original value.
+        // An amount out of range stays out of the column's range: as in Python, the
+        // rows after it are read first and then saving the statement fails.
+        let amount_zar = Decimal::from_str_exact(&amount_zar.to_plain_string())
+            .or_else(|_| {
+                Decimal::from_str_exact(
+                    &amount_zar
+                        .with_scale_round(2, RoundingMode::HalfUp)
+                        .to_plain_string(),
+                )
+            })
+            .unwrap_or(Decimal::MAX);
         lines.push(BankCsvLine {
             transaction_date,
             description: description.to_owned(),
@@ -304,7 +341,8 @@ mod tests {
             ("1 000.50", "1000.50"),
             ("1,000", "1000"),
         ] {
-            let expected: Decimal = amount.parse().unwrap();
+            let expected: BigDecimal = amount.parse().unwrap();
+            assert_eq!(parse_amount(text), amount.parse().ok(), "{text:?}");
             assert_eq!(row_amount(text, 2).unwrap(), expected, "{text:?}");
         }
     }

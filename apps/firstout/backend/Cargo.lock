@@ -1077,6 +1077,7 @@ dependencies = [
  "actix-web",
  "base64 0.22.1",
  "bcrypt",
+ "bigdecimal",
  "blake2",
  "chrono",
  "chrono-tz",
