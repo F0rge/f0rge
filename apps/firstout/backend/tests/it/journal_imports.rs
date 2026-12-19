@@ -27,6 +27,52 @@ const MULTI_DATE: &str = "Date,Narration,Account,Debit,Credit\n\
     2026-10-31,Oct salaries,1100,,200.00\n";
 
 #[actix_web::test]
+async fn urlencoded_form_limits_and_unsupported_media_match_fastapi() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let post = |kind, body: String| {
+        owner
+            .request(Method::POST, "/api/v1/journal-imports/preview")
+            .bytes(kind, body)
+            .send()
+    };
+    let issue =
+        json!({"type":"missing", "loc":["body","file"], "msg":"Field required", "input":null});
+    for kind in [
+        "text/plain",
+        "application/octet-stream",
+        "application/json",
+        "",
+    ] {
+        let reply = post(kind, "file=ignored".into()).await;
+        assert_eq!(reply.expect(422), json!({"detail":[issue]}));
+    }
+    let urlencoded = "application/x-www-form-urlencoded";
+    let reply = post(urlencoded, "file=first&file=last".into()).await;
+    assert_eq!(
+        reply.expect(422),
+        json!({"detail":[{
+            "type":"value_error", "loc":["body","file"],
+            "msg":"Value error, Expected UploadFile, received: <class 'str'>", "input":"last", "ctx":{"error":{}}
+        }]})
+    );
+    let reply = post(urlencoded, "note=x&".repeat(1000)).await;
+    assert_eq!(reply.expect(422), json!({"detail":[issue]}));
+    let reply = post(urlencoded, "note=x&".repeat(1001)).await;
+    assert_eq!(
+        reply.expect(400),
+        json!({"detail":"Too many fields. Maximum number of fields is 1000."})
+    );
+    let reply = post(urlencoded, format!("k={}", "x".repeat(1024 * 1024 - 1))).await;
+    assert_eq!(reply.expect(422), json!({"detail":[issue]}));
+    let reply = post(urlencoded, format!("k={}", "x".repeat(1024 * 1024))).await;
+    assert_eq!(
+        reply.expect(400),
+        json!({"detail":"Field exceeded maximum size of 1024KB."})
+    );
+}
+
+#[actix_web::test]
 async fn multipart_journal_preview_keeps_the_wire_order_of_mixed_fields() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
