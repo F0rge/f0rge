@@ -13,7 +13,7 @@ use crate::{
         catalogue_imports::{
             CatalogueImportCommitResponse, CatalogueImportPreviewResponse, ImportUpload,
         },
-        error::{Error, Result},
+        error::Result,
         permissions::Require,
     },
     input,
@@ -35,6 +35,7 @@ input! {
 impl FormFields for CatalogueImportForm {
     const REQUIRED_FILES: &'static [&'static str] = &["inventory"];
     const OPTIONAL_FILES: &'static [&'static str] = &["soh"];
+    const ISSUE_ORDER: &'static [&'static str] = &["inventory", "soh", "inventory_map", "soh_map"];
 }
 
 fn upload_schema() -> utoipa::openapi::RefOr<utoipa::openapi::Schema> {
@@ -94,21 +95,7 @@ named_upload!(
 );
 
 fn upload(form: Form<CatalogueImportForm>) -> Result<ImportUpload> {
-    let (form, mut files) = validate(form).map_err(|mut error| {
-        // FastAPI reports multipart faults in the endpoint's parameter order.
-        if let Error::Invalid(issues) = &mut error {
-            let parameters = ["inventory", "soh", "inventory_map", "soh_map"];
-            issues.sort_by_key(|issue| {
-                issue
-                    .loc
-                    .get(1)
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(|field| parameters.iter().position(|name| *name == field))
-                    .unwrap_or(parameters.len())
-            });
-        }
-        error
-    })?;
+    let (form, mut files) = validate(form)?;
     Ok(ImportUpload {
         inventory: files
             .take("inventory")
