@@ -8,16 +8,15 @@ use crate::support::{
     factories::{
         accounts::balance,
         customers::retail_customer,
-        purchasing::receive,
-        skus::set_retail_price,
+        skus::opening_sku,
         stock::on_hand,
         values::{dec, decimal},
     },
 };
 
-struct HeldOrder {
-    order: Value,
-    sku_id: String,
+pub(crate) struct HeldOrder {
+    pub(crate) order: Value,
+    pub(crate) sku_id: String,
     location_id: String,
 }
 
@@ -34,12 +33,16 @@ impl HeldOrder {
     }
 }
 
-/// Two received at Kramerville, one of them held by an accepted quote with an EFT deposit.
-async fn open_held_order(app: &TestApp, owner: &Client, our_ref: &str, deposit: &str) -> HeldOrder {
-    let item = receive(app, owner, our_ref, 2, "Kramerville").await;
-    let sku_id = item["id"].as_str().unwrap().to_owned();
-    set_retail_price(owner, &sku_id, "1000.00").await;
+/// Stock a warehouse with the sale fixture, then hold a unit on an accepted quote.
+pub(crate) async fn open_held_order(
+    app: &TestApp,
+    owner: &Client,
+    our_ref: &str,
+    deposit: Option<&str>,
+) -> HeldOrder {
     let location_id = app.location_id(owner, "Kramerville").await;
+    let item = opening_sku(owner, our_ref, &location_id, 2, "100.00", Some("1000.00")).await;
+    let sku_id = item["id"].as_str().unwrap().to_owned();
     let customer_id = retail_customer(owner, &format!("SO {our_ref}")).await;
     let quote = owner
         .post(
@@ -54,7 +57,7 @@ async fn open_held_order(app: &TestApp, owner: &Client, our_ref: &str, deposit: 
             json!({
                 "location_id": location_id,
                 "hold_stock": true,
-                "deposit": {"amount": deposit, "tender": "eft"},
+                "deposit": deposit.map(|amount| json!({"amount": amount, "tender": "eft"})),
             }),
         )
         .await
@@ -70,7 +73,7 @@ async fn open_held_order(app: &TestApp, owner: &Client, our_ref: &str, deposit: 
 async fn test_accept_eft_drops_warehouse_on_hand() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let held = open_held_order(&app, &owner, "SO-HOLD", "575.00").await;
+    let held = open_held_order(&app, &owner, "SO-HOLD", Some("575.00")).await;
     assert_eq!(held.on_hand(&owner).await, 1.0);
     assert_eq!(decimal(&held.order["amount_paid"]), dec("575.00"));
     assert_eq!(decimal(&held.order["balance"]), dec("575.00"));
@@ -82,7 +85,7 @@ async fn test_cancel_restocks_and_refunds_deposits() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
     let deposits_before = balance(&owner, "2300").await;
-    let held = open_held_order(&app, &owner, "SO-CANCEL", "575.00").await;
+    let held = open_held_order(&app, &owner, "SO-CANCEL", Some("575.00")).await;
     let cancelled = owner
         .post(&held.path("cancel"), Value::Null)
         .await
@@ -98,7 +101,7 @@ async fn test_remainder_invoice_half_ar_held_stock_unchanged() {
     let owner = app.owner().await;
     let deposits_before = balance(&owner, "2300").await;
     let ar_before = balance(&owner, "1200").await;
-    let held = open_held_order(&app, &owner, "SO-REMAINDER", "575.00").await;
+    let held = open_held_order(&app, &owner, "SO-REMAINDER", Some("575.00")).await;
     let on_hand_held = held.on_hand(&owner).await;
     let body = owner
         .post(&held.path("invoice"), Value::Null)

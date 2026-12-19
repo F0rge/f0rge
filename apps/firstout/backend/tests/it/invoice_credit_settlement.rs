@@ -6,13 +6,13 @@ use actix_web::http::Method;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
+use crate::sales_orders::open_held_order;
 use crate::support::{
     Client, Response, TestApp,
     factories::{
         customers::create_customer,
         invoices::{free_line, issue_invoice},
         kits::dining_set,
-        orders::open_held_order,
         values::{dec, decimal, text},
     },
     row,
@@ -531,7 +531,8 @@ async fn test_voiding_a_payment_on_a_part_credited_invoice_reopens_the_remainder
 async fn test_quote_and_sales_order_carry_their_links() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let (order, sku_id) = open_held_order(&app, &owner, "SO-LINKS", None).await;
+    let held = open_held_order(&app, &owner, "SO-LINKS", None).await;
+    let (order, sku_id) = (held.order, held.sku_id);
     let quote_id = text(&order["quote_id"]);
     assert_eq!(order.get("invoice_number"), Some(&Value::Null));
     assert_eq!(order.get("storefront_handoff_status"), Some(&Value::Null));

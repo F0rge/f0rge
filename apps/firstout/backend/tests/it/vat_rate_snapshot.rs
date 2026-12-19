@@ -13,8 +13,7 @@ use crate::support::{
         customers::create_customer,
         invoices::create_invoice,
         ledger::{id_of, post_empty},
-        purchasing::receive,
-        skus::set_retail_price,
+        skus::opening_sku,
         stock::stocked_at_bedford,
         values::{dec, decimal},
         vat201::set_vat_rate,
@@ -79,8 +78,16 @@ async fn test_reprint_and_credit_note_keep_the_invoice_rate() {
 async fn test_quote_to_order_to_invoice_keeps_the_quote_rate() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let item = receive(&app, &owner, "VAT-SNAP-QT", 1, "Kramerville").await;
-    set_retail_price(&owner, id_of(&item), "1000.00").await;
+    let location_id = app.location_id(&owner, "Kramerville").await;
+    let item = opening_sku(
+        &owner,
+        "VAT-SNAP-QT",
+        &location_id,
+        1,
+        "100.00",
+        Some("1000.00"),
+    )
+    .await;
     let customer = owner
         .post(
             "/api/v1/customers",
@@ -99,7 +106,6 @@ async fn test_quote_to_order_to_invoice_keeps_the_quote_rate() {
 
     change_rate(&owner, "0.16").await;
 
-    let location_id = app.location_id(&owner, "Kramerville").await;
     let order = owner
         .post(
             &format!("/api/v1/quotes/{}/accept", id_of(&quote)),

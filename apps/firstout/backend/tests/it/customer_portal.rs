@@ -7,8 +7,7 @@ use crate::support::{
     factories::{
         customers::customer,
         portal::{invitation_token, personal_client, verified_person},
-        purchasing::receive,
-        skus::set_retail_price,
+        skus::opening_sku,
         stock::on_hand,
     },
 };
@@ -18,10 +17,17 @@ async fn test_trade_portal_draft_order_staff_confirm_holds() {
     let app = TestApp::new().await;
     verified_person(&app, "user_trade_designer", "designer@studio.example");
     let owner = app.owner().await;
-    let sofa = receive(&app, &owner, "PORTAL-SOFA", 2, "Kramerville").await;
-    let sku_id = sofa["id"].as_str().unwrap();
-    set_retail_price(&owner, sku_id, "1000.00").await;
     let location_id = app.location_id(&owner, "Kramerville").await;
+    let sofa = opening_sku(
+        &owner,
+        "PORTAL-SOFA",
+        &location_id,
+        2,
+        "100.00",
+        Some("1000.00"),
+    )
+    .await;
+    let sku_id = sofa["id"].as_str().unwrap();
     let customer_id = customer("Trade Studio")
         .with("customer_type", "trade")
         .with("email", "studio@example.com")
