@@ -24,6 +24,9 @@ const AMOUNT_HEADERS: [&str; 3] = ["amount", "transaction amount", "signed amoun
 const DEBIT_HEADERS: [&str; 3] = ["debit", "debit amount", "money out"];
 const CREDIT_HEADERS: [&str; 3] = ["credit", "credit amount", "money in"];
 
+/// The decimals a PostgreSQL `numeric` can have.
+const POSTGRES_DECIMALS: i64 = 16_383;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BankCsvLine {
     pub transaction_date: NaiveDate,
@@ -76,19 +79,20 @@ pub fn parse_date(value: &str) -> Result<NaiveDate> {
 }
 
 /// An amount as people and banks write it: `1 000,50`, `1,000.50`, `R 12`, `-5`, `(5.00)`.
-/// Rounded to cents, halves to even. `None` when the separators make no sense or the amount is
-/// too large for a `Decimal`.
+/// Rounded to cents, halves to even. `None` when the separators make no sense.
 pub fn parse_amount(value: &str) -> Option<Decimal> {
     let literal = amount_literal(value)?;
-    let mut amount = cents(&literal.parse().ok()?, RoundingMode::HalfEven)?;
+    let mut amount = cents(&literal.parse().ok()?, RoundingMode::HalfEven);
     // Python keeps the sign of a zero, and the journal preview shows it.
     amount.set_sign_negative(literal.starts_with('-'));
     Some(amount)
 }
 
-/// Rounds every digit once: a `Decimal` would first round what is past its 28 places.
-fn cents(amount: &BigDecimal, rounding: RoundingMode) -> Option<Decimal> {
-    Decimal::from_str_exact(&amount.with_scale_round(2, rounding).to_plain_string()).ok()
+/// Rounds every digit once: a `Decimal` would first round what is past its 28 places. The
+/// largest `Decimal` stands for an amount past it, which no column holds.
+fn cents(amount: &BigDecimal, rounding: RoundingMode) -> Decimal {
+    Decimal::from_str_exact(&amount.with_scale_round(2, rounding).to_plain_string())
+        .unwrap_or(Decimal::MAX)
 }
 
 fn amount_literal(value: &str) -> Option<String> {
@@ -300,10 +304,16 @@ pub fn parse_bank_csv(content: &[u8]) -> Result<Vec<BankCsvLine>> {
                 "Row {number}: amount must be non-zero"
             )));
         }
+        // Python fails to save such an amount: its database driver cannot send it.
+        if amount_zar.fractional_digit_count() > POSTGRES_DECIMALS {
+            return Err(Error::validation(format!(
+                "Row {number}: the amount has too many decimals"
+            )));
+        }
         // The replay key and the numeric(14,2) column both round halves up. An amount too
         // large stays too large for the column: as in Python, the rows after it are read
         // first and then saving the statement fails.
-        let amount_zar = cents(&amount_zar, RoundingMode::HalfUp).unwrap_or(Decimal::MAX);
+        let amount_zar = cents(&amount_zar, RoundingMode::HalfUp);
         lines.push(BankCsvLine {
             transaction_date,
             description: description.to_owned(),
@@ -385,9 +395,33 @@ mod tests {
             shown,
             [
                 r#"BankCsvLine { transaction_date: 2026-12-01, description: "Rent", reference: None, amount_zar: -1200.00 }"#,
-                r#"BankCsvLine { transaction_date: 2026-12-03, description: "Deposit", reference: Some("INV-1"), amount_zar: 50 }"#,
+                r#"BankCsvLine { transaction_date: 2026-12-03, description: "Deposit", reference: Some("INV-1"), amount_zar: 50.00 }"#,
             ]
         );
+    }
+
+    /// Python answers 500 from 16 384 decimals on, for a difference after rounding it to 28 digits.
+    #[test]
+    fn decimals_postgres_cannot_keep_are_refused() {
+        let parse = |csv: String| parse_bank_csv(csv.as_bytes()).map(|lines| lines[0].amount_zar);
+        let signed = |cell: &str| parse(format!("Date,Details,Amount\n2026-12-01,Fee,{cell}\n"));
+        let sides = |cell: &str| {
+            parse(format!(
+                "Date,Details,Debit,Credit\n2026-12-01,Fee,,{cell}\n"
+            ))
+        };
+        let one = |places: usize| format!("1.{}", "0".repeat(places));
+        assert_eq!(signed(&one(16_383)).unwrap(), Decimal::ONE);
+        assert_eq!(sides(&one(16_384)).unwrap(), Decimal::ONE);
+        for refused in [
+            signed(&one(16_384)),
+            sides(&format!("0.{}1", "0".repeat(16_383))),
+        ] {
+            assert_eq!(
+                refused.unwrap_err().to_string(),
+                "Row 2: the amount has too many decimals"
+            );
+        }
     }
 
     #[test]

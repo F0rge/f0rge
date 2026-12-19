@@ -837,6 +837,31 @@ async fn statement_reads_every_row_before_refusing_an_oversized_amount() {
 }
 
 #[actix_web::test]
+async fn statement_amounts_with_more_decimals_than_postgres_keeps_are_refused() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let one = |places: usize| format!("1.{}", "0".repeat(places));
+    let tiny = |places: usize| format!("0.{}1", "0".repeat(places - 1));
+    let signed = |cell: &str| format!("Date,Description,Amount\n2026-09-02,Fee,{cell}\n");
+    let sides = |cell: &str| format!("Date,Description,Debit,Credit\n2026-09-02,Fee,,{cell}\n");
+    // Python fails to save these and answers 500. Rust says what is wrong.
+    for csv in [
+        signed(&one(16_384)),
+        signed(&one(100_000)),
+        sides(&tiny(16_384)),
+    ] {
+        let refused = post_statement(&owner, "long.csv", &[], &csv).await;
+        assert!(refused.status() >= 400, "{}", refused.text());
+    }
+    assert_eq!(owner.get(BANK_IMPORTS).await.expect(200), json!([]));
+    let kept = upload(&owner, &signed(&one(16_383))).await;
+    assert_eq!(kept["lines"][0]["amount_zar"], "1.00");
+    // The difference of a debit and a credit is rounded to 28 digits before it is saved.
+    let kept = upload(&owner, &sides(&one(100_000)).replace("09-02", "09-03")).await;
+    assert_eq!(kept["lines"][0]["amount_zar"], "1.00");
+}
+
+#[actix_web::test]
 async fn test_replay_strips_python_whitespace_before_deduplication() {
     let app = TestApp::new().await;
     let owner = app.owner().await;

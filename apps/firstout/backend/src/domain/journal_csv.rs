@@ -61,13 +61,22 @@ pub struct JournalCsvGroup {
     pub credit_total: Decimal,
 }
 
+/// Adds cents up. Python starts from zero, so its total never is a negative zero.
+fn total(amounts: impl Iterator<Item = Decimal>) -> Decimal {
+    let mut total = quantize(amounts.sum(), 2, HALF_EVEN);
+    if total.is_zero() {
+        total.set_sign_positive(true);
+    }
+    total
+}
+
 impl JournalCsvGroup {
     fn new(entry_date: NaiveDate, lines: Vec<JournalCsvLine>) -> Self {
         Self {
             entry_date,
             narration: first_narration(&lines),
-            debit_total: quantize(lines.iter().map(|line| line.debit_zar).sum(), 2, HALF_EVEN),
-            credit_total: quantize(lines.iter().map(|line| line.credit_zar).sum(), 2, HALF_EVEN),
+            debit_total: total(lines.iter().map(|line| line.debit_zar)),
+            credit_total: total(lines.iter().map(|line| line.credit_zar)),
             lines,
         }
     }
@@ -154,17 +163,29 @@ pub fn parse_journal_csv(content: &[u8]) -> Result<JournalCsv> {
             lines.push(parse_row(number, row, &columns, &mut errors));
         }
     }
-    let (mut debit_total, mut credit_total) = (Decimal::ZERO, Decimal::ZERO);
+    // Python cannot round more than 28 digits to cents: it fails on such an amount or total.
+    let largest = Decimal::from_i128_with_scale(10_i128.pow(28) - 1, 2);
+    let mut room = [largest; 2];
     for line in &lines {
-        if is_one_sided(line.debit_zar, line.credit_zar) {
-            debit_total += line.debit_zar;
-            credit_total += line.credit_zar;
+        for (room, amount) in room.iter_mut().zip([line.debit_zar, line.credit_zar]) {
+            if amount.abs() > *room {
+                return Err(Error::validation(format!(
+                    "Row {}: the amount is too large",
+                    line.row
+                )));
+            }
+            *room -= amount.abs();
         }
     }
+    let counted = || {
+        lines
+            .iter()
+            .filter(|line| is_one_sided(line.debit_zar, line.credit_zar))
+    };
     let mut parsed = JournalCsv {
         groups: group_by_date(&lines),
-        debit_total: quantize(debit_total, 2, HALF_EVEN),
-        credit_total: quantize(credit_total, 2, HALF_EVEN),
+        debit_total: total(counted().map(|line| line.debit_zar)),
+        credit_total: total(counted().map(|line| line.credit_zar)),
         entry_date: lines.iter().find_map(|line| line.entry_date),
         // A row that spells out the default does not count as a name for the file.
         narration: lines
@@ -308,6 +329,32 @@ mod tests {
         assert_eq!(problems(&parsed), []);
         assert!(parsed.is_balanced());
         assert_eq!(parsed.groups[0].narration, DEFAULT_NARRATION);
+    }
+
+    #[test]
+    fn amounts_and_totals_past_28_digits_are_refused() {
+        let (most, half) = (
+            format!("{}.99", "9".repeat(26)),
+            format!("6{}", "0".repeat(25)),
+        );
+        let file = |rows: &str| parse_journal_csv(format!("{HEADER}{rows}").as_bytes());
+        let parsed = file(&format!(
+            "2026-09-01,,5000,{most},\n2026-09-01,,1100,,{most}\n"
+        ));
+        assert!(parsed.unwrap().is_balanced());
+        for (rows, row) in [
+            (format!("2026-09-01,,5000,1{},\n", "0".repeat(26)), 2),
+            (format!("2026-09-01,,5000,,-{}\n", "9".repeat(200)), 2),
+            (
+                format!("2026-09-01,,5000,{half},\n2026-09-01,,5000,{half},\n"),
+                3,
+            ),
+        ] {
+            assert_eq!(
+                file(&rows).unwrap_err().to_string(),
+                format!("Row {row}: the amount is too large")
+            );
+        }
     }
 
     #[test]

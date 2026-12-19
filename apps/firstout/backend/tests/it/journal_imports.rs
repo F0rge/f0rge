@@ -283,6 +283,41 @@ async fn preview_amounts_keep_the_sign_of_zero_and_round_once() {
     );
     assert_eq!(preview["errors"], json!([]));
     assert_eq!(preview["balanced"], true);
+
+    // A total starts at zero, so it never is a negative one.
+    let one_row = "Date,Narration,Account,Debit,Credit\n2026-09-01,Pay,5000,5,-0\n";
+    let preview = upload(&owner, "preview", one_row).await.expect(200);
+    assert_eq!(preview["lines"][0]["credit_zar"], "-0.00");
+    assert_eq!(preview["credit_total"], "0.00");
+    assert_eq!(preview["journals"][0]["credit_total"], "0.00");
+}
+
+#[actix_web::test]
+async fn journal_amounts_too_large_for_cents_are_refused() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let file = |amount: &str| {
+        format!(
+            "Date,Narration,Account,Debit,Credit\n\
+             2026-09-01,Pay,5000,{amount},\n2026-09-01,Pay,1100,,{amount}\n"
+        )
+    };
+    // Python can round 28 digits and no more: it answers 500 here, Rust says what is wrong.
+    for amount in [format!("1{}", "0".repeat(26)), "9".repeat(40)] {
+        for action in ["preview", "commit"] {
+            let refused = upload(&owner, action, &file(&amount)).await;
+            assert!(refused.status() >= 400, "{action}: {}", refused.text());
+        }
+    }
+    let largest = format!("{}.99", "9".repeat(26));
+    let preview = upload(&owner, "preview", &file(&largest)).await.expect(200);
+    assert_eq!(preview["debit_total"], largest);
+    assert_eq!(preview["balanced"], true);
+    let saved = app.value(
+        "SELECT to_jsonb(count(*)) AS value FROM journal_entries",
+        &[],
+    );
+    assert_eq!(saved, json!(0));
 }
 
 #[actix_web::test]
