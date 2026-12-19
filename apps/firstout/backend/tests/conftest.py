@@ -34,7 +34,6 @@ import app.models  # noqa: F401, E402
 from app.config import settings  # noqa: E402
 from app.database import Base, TenantSession, get_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.services.auth import JWT_COOKIE_NAME  # noqa: E402
 from app.services.chart_of_accounts import ChartOfAccountsSeedService
 from app.services.locations import LocationSeedService  # noqa: E402
 from app.services.role_user_seed import RoleUserSeedService  # noqa: E402
@@ -336,13 +335,6 @@ async def owner_client(async_client: AsyncClient) -> AsyncClient:
     resp = await authenticate_as(async_client, OWNER_EMAIL)
     assert resp.status_code == 200
     return async_client
-
-
-def assert_firstout_session_cookie(resp: httpx.Response) -> None:
-    set_cookie = resp.headers.get("set-cookie", "")
-    assert JWT_COOKIE_NAME in set_cookie
-    assert "HttpOnly" in set_cookie
-    assert "SameSite=lax" in set_cookie or "SameSite=Lax" in set_cookie
 
 
 @pytest_asyncio.fixture

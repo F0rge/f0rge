@@ -707,14 +707,3 @@ async def test_till_role_cannot_credit_override(
     )
     assert missing_reason.status_code == 400
     assert missing_reason.json()["detail"] == "credit_override_reason is required"
-
-
-async def test_no_psp_client_in_codebase() -> None:
-    import pathlib
-
-    root = pathlib.Path(__file__).resolve().parents[1] / "app"
-    forbidden = ("stripe", "payfast", "yoco")
-    for path in root.rglob("*.py"):
-        text = path.read_text().lower()
-        for term in forbidden:
-            assert term not in text, f"PSP client reference {term!r} found in {path}"

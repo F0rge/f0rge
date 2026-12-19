@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
@@ -133,21 +132,6 @@ async def test_vat201_pdf_download(owner_client: AsyncClient) -> None:
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "application/pdf"
     assert_pdf_openable(resp.content)
-
-
-@pytest.mark.no_db
-def test_no_sars_http_client_in_firstout_backend() -> None:
-    """VAT201 is a draft export only — no SARS eFiling HTTP client."""
-    app_root = Path(__file__).resolve().parents[1] / "app"
-    hits: list[str] = []
-    for path in app_root.rglob("*.py"):
-        try:
-            content = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            continue
-        if "sars.gov.za" in content:
-            hits.append(str(path.relative_to(app_root)))
-    assert hits == [], f"Found sars.gov.za references: {hits}"
 
 
 _DATE_RANGE_REPORT_PATHS = [

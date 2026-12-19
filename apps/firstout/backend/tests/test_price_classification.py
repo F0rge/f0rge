@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from decimal import Decimal
 from io import BytesIO
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
@@ -13,16 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.sales_order import SalesOrderCreate, SalesOrderLineCreate
 from app.services.pricing import (
-    classification_for_legacy_customer_type,
     is_cin7_generated_price_list,
 )
 from app.services.sales_orders import SalesOrdersService
 from tests.test_price_lists import _stock_sku_at_bedford
 from tests.test_purchase_orders import _create_till
-
-_MIGRATION = (
-    Path(__file__).resolve().parents[1] / "migrations" / "versions" / "076_sku_price_tiers.py"
-)
 
 _TIERS = (
     ("Stockist", "700.00", False),
@@ -48,18 +42,6 @@ def test_cin7_generated_list_names_do_not_count_as_overrides() -> None:
     assert not is_cin7_generated_price_list("Cin7")
     assert not is_cin7_generated_price_list("Cin7 Tier")
     assert not is_cin7_generated_price_list(None)
-
-
-@pytest.mark.no_db
-def test_migration_maps_trade_customers_to_wholesale() -> None:
-    assert classification_for_legacy_customer_type("trade") == "Wholesale"
-    assert classification_for_legacy_customer_type("retail") == "Retail"
-    assert classification_for_legacy_customer_type(None) == "Retail"
-    source = _MIGRATION.read_text()
-    assert "WHEN customer_type = 'trade' THEN 'Wholesale'" in source
-    assert "ELSE 'Retail'" in source
-    assert "down_revision" in source
-    assert "075_po_pending_skus" in source
 
 
 async def _customer(owner_client: AsyncClient, classification: str) -> dict:

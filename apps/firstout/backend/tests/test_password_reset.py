@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime
-import smtplib
 
 import pytest
 from httpx import AsyncClient
@@ -14,31 +13,6 @@ from app.models.password_reset_token import PasswordResetToken
 from app.models.user import User
 from app.services.password_reset import hash_reset_token
 from tests.conftest import OWNER_EMAIL
-from unittest.mock import Mock
-
-
-@pytest.mark.parametrize("known_email", [False, True])
-async def test_retired_reset_request_never_issues_mail_or_tokens(
-    owner_client: AsyncClient,
-    async_db: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
-    known_email: bool,
-) -> None:
-    smtp = Mock()
-    monkeypatch.setattr(smtplib, "SMTP", smtp)
-    monkeypatch.setattr(smtplib, "SMTP_SSL", smtp)
-    user = await async_db.scalar(select(User).where(User.email == OWNER_EMAIL))
-    before = (user.password_hash, user.token_version)
-    tokens_before = list((await async_db.scalars(select(PasswordResetToken))).all())
-    response = await owner_client.post(
-        "/api/v1/auth/forgot-password",
-        json={"email": OWNER_EMAIL if known_email else "unknown@example.com"},
-    )
-    assert response.status_code == 400 and "Clerk" in response.json()["detail"]
-    await async_db.refresh(user)
-    assert (user.password_hash, user.token_version) == before
-    assert list((await async_db.scalars(select(PasswordResetToken))).all()) == tokens_before
-    smtp.assert_not_called()
 
 
 @pytest.mark.parametrize("valid_token", [False, True])

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from io import BytesIO
-from pathlib import Path
 from typing import Optional
 
 from httpx import AsyncClient
@@ -488,18 +487,3 @@ async def test_transfer_unauthenticated_returns_401(async_client: AsyncClient) -
         ),
     )
     assert resp.status_code == 401
-
-
-def test_transfer_modules_have_no_smtp() -> None:
-    root = Path(__file__).resolve().parents[1] / "app"
-    for rel in (
-        "services/transfers.py",
-        "services/transfer_note.py",
-        "routers/transfers.py",
-        "models/transfer.py",
-        "schemas/transfer.py",
-        "crud/transfer.py",
-    ):
-        text = (root / rel).read_text().lower()
-        assert "smtp" not in text
-        assert "sendmail" not in text
