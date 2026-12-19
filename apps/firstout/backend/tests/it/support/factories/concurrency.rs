@@ -57,6 +57,30 @@ impl RowLock {
         panic!("{connections} requests should wait for the locked row");
     }
 
+    /// Holds rows with a weaker lock, as in `... FOR KEY SHARE`: name it in the query.
+    pub fn hold_as_written(app: &TestApp, query: &str, parameter: &str) -> Self {
+        let mut holder = app.admin();
+        holder.batch_execute("BEGIN").unwrap();
+        let locked = sql_query(query)
+            .bind::<Text, _>(parameter)
+            .execute(&mut holder)
+            .unwrap();
+        assert!(locked > 0, "nothing to lock: {query}");
+        Self {
+            holder,
+            observer: app.admin(),
+        }
+    }
+
+    /// Changes a row while holding the lock; the others see it after `release`.
+    pub fn change(&mut self, statement: &str, parameter: &str) {
+        let changed = sql_query(statement)
+            .bind::<Text, _>(parameter)
+            .execute(&mut self.holder)
+            .unwrap();
+        assert_eq!(changed, 1, "{statement}");
+    }
+
     pub fn release(mut self) {
         self.holder.batch_execute("COMMIT").unwrap();
     }

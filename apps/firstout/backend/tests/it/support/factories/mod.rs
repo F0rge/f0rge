@@ -12,6 +12,7 @@ pub mod customers;
 pub mod invoices;
 pub mod ledger;
 pub mod locations;
+pub mod photos;
 pub mod purchasing;
 pub mod roles;
 pub mod rows;
