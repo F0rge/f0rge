@@ -178,7 +178,7 @@ tests/test_curated_catalogue.py,test_archive_checks_bytes_and_rejects_paths,test
 tests/test_curated_catalogue.py,test_supplemental_photos_keep_studio_and_selection_and_use_distinct_ops_slots,tests/it/curated_catalogue.rs,,
 tests/test_curated_catalogue.py,test_supplemental_apply_conflicts_if_a_primary_photo_arrives_during_staging,tests/it/curated_catalogue.rs,,
 tests/test_curated_catalogue.py,test_apply_is_scoped_repeatable_and_adds_gallery_to_only_the_opt_in_feed,tests/it/curated_catalogue.rs,,
-tests/test_customer_portal.py,test_trade_portal_draft_order_staff_confirm_holds,tests/it/customer_portal.rs,,
+tests/test_customer_portal.py,test_trade_portal_draft_order_staff_confirm_holds,tests/it/customer_portal.rs,ported,
 tests/test_customer_portal_clerk.py,test_customer_enrollment_is_scoped_one_use_and_creates_no_staff,tests/it/customer_portal_clerk.rs,ported,
 tests/test_customer_portal_clerk.py,test_invite_requires_active_verified_recipient_and_current_approval,tests/it/customer_portal_clerk.rs,ported,5 cases
 tests/test_customer_portal_clerk.py,test_portal_selector_revocation_and_old_credentials_cannot_bypass_clerk,tests/it/customer_portal_clerk.rs,ported,
@@ -336,13 +336,13 @@ tests/test_journals.py,test_journals_with_stock_cost_need_cost_access_to_post_or
 tests/test_journals.py,test_reversal_of_a_voided_journal_cannot_be_voided,tests/it/journals.rs,ported,
 tests/test_journals.py,test_draft_journal_can_be_edited_then_posted,tests/it/journals.rs,ported,
 tests/test_journals.py,test_draft_journal_can_be_deleted,tests/it/journals.rs,ported,
-tests/test_laybys.py,test_create_hold_stock_decreases_on_hand_and_posts_deposit,tests/it/laybys.rs,,
-tests/test_laybys.py,test_payment_to_ready_then_complete,tests/it/laybys.rs,,
-tests/test_laybys.py,test_no_hold_stock_decrements_on_complete,tests/it/laybys.rs,,
-tests/test_laybys.py,test_cancel_held_layby_restores_stock_and_reverses_deposits,tests/it/laybys.rs,,
-tests/test_laybys.py,test_hold_blocked_during_stocktake,tests/it/laybys.rs,,
-tests/test_laybys.py,test_deposit_over_total_rejected_and_complete_while_open_conflicts,tests/it/laybys.rs,,
-tests/test_laybys.py,test_concurrent_layby_mutations_post_once,tests/it/laybys.rs,,3 cases
+tests/test_laybys.py,test_create_hold_stock_decreases_on_hand_and_posts_deposit,tests/it/laybys.rs,ported,
+tests/test_laybys.py,test_payment_to_ready_then_complete,tests/it/laybys.rs,ported,
+tests/test_laybys.py,test_no_hold_stock_decrements_on_complete,tests/it/laybys.rs,ported,
+tests/test_laybys.py,test_cancel_held_layby_restores_stock_and_reverses_deposits,tests/it/laybys.rs,ported,
+tests/test_laybys.py,test_hold_blocked_during_stocktake,tests/it/laybys.rs,ported,
+tests/test_laybys.py,test_deposit_over_total_rejected_and_complete_while_open_conflicts,tests/it/laybys.rs,ported,
+tests/test_laybys.py,test_concurrent_layby_mutations_post_once,tests/it/laybys.rs,ported,"3 cases; the test holds the layby row and queues both requests behind it, because here a request commits before it answers"
 tests/test_lead_times.py,test_create_on_water_land_receive_stores_four_timestamps,tests/it/lead_times.rs,,
 tests/test_lead_times.py,test_first_write_wins_second_receive_409,tests/it/lead_times.rs,,
 tests/test_lead_times.py,test_median_10_20_100_via_reports,tests/it/lead_times.rs,,
@@ -552,13 +552,13 @@ tests/test_po_supplier_document.py,test_supplier_pdf_paginates_long_notes_and_un
 tests/test_po_supplier_document.py,test_supplier_pdf_treats_dynamic_markup_as_literal_text,tests/it/po_supplier_document.rs,,
 tests/test_po_supplier_document.py,test_historical_blank_supplier_code_is_resolved_without_rewriting_line,tests/it/po_supplier_document.rs,,
 tests/test_po_supplier_document.py,test_supplier_pdf_and_lookup_respect_migrated_tenant_isolation,tests/it/po_supplier_document.rs,,
-tests/test_price_classification.py,test_cin7_generated_list_names_do_not_count_as_overrides,tests/it/price_classification.rs,,
-tests/test_price_classification.py,test_each_classification_prices_till_quote_invoice_and_order,tests/it/price_classification.rs,,
-tests/test_price_classification.py,test_retail_pdf_shows_inclusive_unit_and_same_vat_totals,tests/it/price_classification.rs,,
-tests/test_price_classification.py,test_wholesale_pdf_shows_exclusive_unit,tests/it/price_classification.rs,,
-tests/test_price_classification.py,test_missing_tier_falls_back_to_retail_with_a_warning,tests/it/price_classification.rs,,
-tests/test_price_classification.py,test_reprice_drafts_waits_for_confirm_and_leaves_invoices,tests/it/price_classification.rs,,
-tests/test_price_classification.py,test_cin7_tier_4_list_does_not_override_classification,tests/it/price_classification.rs,,
+tests/test_price_classification.py,test_cin7_generated_list_names_do_not_count_as_overrides,src/domain/pricing.rs,unit_pending,app.services.pricing.is_cin7_generated_price_list; written by i-parties with the code
+tests/test_price_classification.py,test_each_classification_prices_till_quote_invoice_and_order,tests/it/price_classification.rs,ported,SalesOrdersService.create_draft is reached through POST /portal/orders
+tests/test_price_classification.py,test_retail_pdf_shows_inclusive_unit_and_same_vat_totals,tests/it/price_classification.rs,ported,
+tests/test_price_classification.py,test_wholesale_pdf_shows_exclusive_unit,tests/it/price_classification.rs,ported,
+tests/test_price_classification.py,test_missing_tier_falls_back_to_retail_with_a_warning,tests/it/price_classification.rs,ported,
+tests/test_price_classification.py,test_reprice_drafts_waits_for_confirm_and_leaves_invoices,tests/it/price_classification.rs,ported,SalesOrdersService.create_draft is reached through POST /portal/orders
+tests/test_price_classification.py,test_cin7_tier_4_list_does_not_override_classification,tests/it/price_classification.rs,ported,
 tests/test_price_lists.py,test_customer_price_list_id_unknown_404_valid_get,tests/it/price_lists.rs,ported,
 tests/test_price_lists.py,test_books_invoice_resolves_price_list,tests/it/price_lists.rs,ported,
 tests/test_price_lists.py,test_delete_preserves_assigned_price_list_until_explicitly_unassigned,tests/it/price_lists.rs,ported,
@@ -571,14 +571,14 @@ tests/test_purchase_orders.py,test_land_rejects_mixed_foreign_currencies_and_all
 tests/test_purchase_orders.py,test_receive_before_land_returns_409,tests/it/purchase_orders.rs,,
 tests/test_purchase_orders.py,test_receive_into_archived_location_returns_409,tests/it/purchase_orders.rs,,
 tests/test_purchase_orders.py,test_receive_blends_unit_cost_at_location,tests/it/purchase_orders.rs,,
-tests/test_quote_conversion.py,test_replace_preview_and_delete_an_open_quote,tests/it/quote_conversion.rs,,
-tests/test_quote_conversion.py,test_till_sale_converts_the_quote_and_locks_it,tests/it/quote_conversion.rs,,
-tests/test_quote_conversion.py,test_basket_and_held_sale_keep_the_quote,tests/it/quote_conversion.rs,,
-tests/test_quote_conversion.py,test_workspace_deletes_open_quotes_and_keeps_converted,tests/it/quote_conversion.rs,,
-tests/test_quotes.py,test_named_customer_quote_and_pdf_says_quote,tests/it/quotes.rs,,
-tests/test_quotes.py,test_quote_requires_customer,tests/it/quotes.rs,,
-tests/test_quotes.py,test_only_owner_can_change_quote_unit_price,tests/it/quotes.rs,,
-tests/test_quotes.py,test_quote_line_discount_by_role,tests/it/quotes.rs,,
+tests/test_quote_conversion.py,test_replace_preview_and_delete_an_open_quote,tests/it/quote_conversion.rs,ported,
+tests/test_quote_conversion.py,test_till_sale_converts_the_quote_and_locks_it,tests/it/quote_conversion.rs,ported,
+tests/test_quote_conversion.py,test_basket_and_held_sale_keep_the_quote,tests/it/quote_conversion.rs,ported,
+tests/test_quote_conversion.py,test_workspace_deletes_open_quotes_and_keeps_converted,tests/it/quote_conversion.rs,ported,
+tests/test_quotes.py,test_named_customer_quote_and_pdf_says_quote,tests/it/quotes.rs,ported,
+tests/test_quotes.py,test_quote_requires_customer,tests/it/quotes.rs,ported,
+tests/test_quotes.py,test_only_owner_can_change_quote_unit_price,tests/it/quotes.rs,ported,
+tests/test_quotes.py,test_quote_line_discount_by_role,tests/it/quotes.rs,ported,
 tests/test_record_workspace.py,test_query_filters_complete_dataset_before_pagination,tests/it/record_workspace.rs,,
 tests/test_record_workspace.py,test_large_result_requires_refined_all_matching_selection,tests/it/record_workspace.rs,,
 tests/test_record_workspace.py,test_missing_signing_key_keeps_reads_available_and_rejects_bulk,tests/it/record_workspace.rs,,
@@ -690,46 +690,46 @@ tests/test_s10.py,test_land_inserts_cost_audit,tests/it/s10.rs,,
 tests/test_s10.py,test_settings_default_vat_is_15_percent,tests/it/s10.rs,,
 tests/test_s10.py,test_settings_receive_default_must_be_warehouse,tests/it/s10.rs,,
 tests/test_s10.py,test_invoice_pdf_contains_patched_legal_name,tests/it/s10.rs,,
-tests/test_sale_document_kit_stock.py,test_kit_sale_issues_component_stock_and_preserves_cost,tests/it/sale_document_kit_stock.rs,,4 cases
-tests/test_sale_document_kit_stock.py,test_cancelling_a_held_kit_restores_the_original_recipe,tests/it/sale_document_kit_stock.rs,,2 cases
-tests/test_sale_document_kit_stock.py,test_short_kit_issue_preserves_remaining_stock_and_deposit,tests/it/sale_document_kit_stock.rs,,2 cases
-tests/test_sale_document_kit_stock.py,test_sales_order_pick_stages_existing_kit_withdrawal,tests/it/sale_document_kit_stock.rs,,2 cases
-tests/test_sale_document_kit_stock.py,test_unheld_kit_uses_its_pick,tests/it/sale_document_kit_stock.rs,,4 cases
-tests/test_sale_document_kit_stock.py,test_sold_document_pick_can_only_stage_at_its_withdrawal_location,tests/it/sale_document_kit_stock.rs,,2 cases
-tests/test_sale_line_pricing.py,test_line_amounts_round_each_line_once,tests/it/sale_line_pricing.rs,,5 cases
-tests/test_sale_line_pricing.py,test_vat_comes_from_the_team_rate_or_the_stored_document_rate,tests/it/sale_line_pricing.rs,,
-tests/test_sale_line_pricing.py,test_price_list_beats_tier_beats_retail_and_cin7_lists_are_skipped,tests/it/sale_line_pricing.rs,,
-tests/test_sale_line_pricing.py,test_discount_authority,tests/it/sale_line_pricing.rs,,9 cases
-tests/test_sale_line_pricing.py,test_price_override_needs_its_own_permission,tests/it/sale_line_pricing.rs,,
-tests/test_sale_line_pricing.py,test_free_text_line_charges_its_unit,tests/it/sale_line_pricing.rs,,
-tests/test_sale_line_pricing.py,test_suspect_price_warning_follows_the_viewer,tests/it/sale_line_pricing.rs,,
-tests/test_sale_line_pricing.py,test_saved_override_is_kept_only_up_to_the_saved_quantity,tests/it/sale_line_pricing.rs,,
-tests/test_sale_line_pricing.py,test_no_staff_member_means_no_authority,tests/it/sale_line_pricing.rs,,
-tests/test_sale_line_pricing.py,test_draft_reprice_keeps_legacy_net_order_lines,tests/it/sale_line_pricing.rs,,
-tests/test_sale_line_pricing_http.py,test_till_uses_assigned_price_without_repricing_stock_and_rechecks_preview,tests/it/sale_line_pricing_http.rs,,
-tests/test_sale_line_pricing_http.py,test_existing_optional_list_still_falls_back_with_preview_warning,tests/it/sale_line_pricing_http.rs,,
-tests/test_sale_line_pricing_http.py,test_layby_prices_from_the_customers_price_list,tests/it/sale_line_pricing_http.rs,,
-tests/test_sale_line_pricing_http.py,test_custom_role_with_till_discount_discounts_a_quote_but_cannot_override,tests/it/sale_line_pricing_http.rs,,
-tests/test_sale_line_pricing_http.py,test_cost_warnings_never_follow_an_input_the_caller_may_not_set,tests/it/sale_line_pricing_http.rs,,
-tests/test_sale_line_pricing_http.py,test_invoice_preview_refuses_a_typed_unit_on_a_product_line,tests/it/sale_line_pricing_http.rs,,
-tests/test_sale_line_pricing_http.py,test_changing_a_quotes_customer_prices_its_lines_afresh,tests/it/sale_line_pricing_http.rs,,
-tests/test_sale_quantity_rule.py,test_quantity_rule_message,tests/it/sale_quantity_rule.rs,,10 cases
-tests/test_sale_quantity_rule.py,test_preview_reports_and_enforcing_refuses_with_the_offending_lines,tests/it/sale_quantity_rule.rs,,
-tests/test_sale_quantity_rule.py,test_price_override_may_break_the_rule_and_still_sees_it,tests/it/sale_quantity_rule.rs,,
-tests/test_sale_quantity_rule.py,test_a_permission_refusal_comes_before_the_quantity_rule,tests/it/sale_quantity_rule.rs,,
-tests/test_sale_quantity_rule.py,test_free_text_and_kit_lines,tests/it/sale_quantity_rule.rs,,
-tests/test_sale_quantity_rule.py,test_a_saved_quantity_is_kept_and_a_changed_one_is_checked,tests/it/sale_quantity_rule.rs,,
-tests/test_sale_quantity_rule.py,test_sales_order_and_trade_portal_refuse_an_off_rule_quantity,tests/it/sale_quantity_rule.rs,,
-tests/test_sale_quantity_rule.py,test_every_sale_document_refuses_an_off_rule_quantity_without_override,tests/it/sale_quantity_rule.rs,,
-tests/test_sale_quantity_rule.py,test_documents_saved_before_the_rule_tightened_can_still_be_finished,tests/it/sale_quantity_rule.rs,,
-tests/test_sale_quantity_rule.py,test_repeating_invoices_run_their_stored_free_text_lines,tests/it/sale_quantity_rule.rs,,
-tests/test_sale_quantity_rule.py,test_till_keeps_a_saved_quotes_quantity_after_the_rule_tightens,tests/it/sale_quantity_rule.rs,,
-tests/test_sale_quantity_rule.py,test_till_keeps_a_held_sales_quantity_after_the_rule_tightens,tests/it/sale_quantity_rule.rs,,
-tests/test_sale_quantity_rule.py,test_a_quote_keeps_its_quantities_only_for_its_own_customer_and_once,tests/it/sale_quantity_rule.rs,,
-tests/test_sale_quantity_rule.py,test_a_cancelled_or_foreign_quote_keeps_nothing,tests/it/sale_quantity_rule.rs,,
-tests/test_sales_orders.py,test_accept_eft_drops_warehouse_on_hand,tests/it/sales_orders.rs,,
-tests/test_sales_orders.py,test_cancel_restocks_and_refunds_deposits,tests/it/sales_orders.rs,,
-tests/test_sales_orders.py,test_remainder_invoice_half_ar_held_stock_unchanged,tests/it/sales_orders.rs,,
+tests/test_sale_document_kit_stock.py,test_kit_sale_issues_component_stock_and_preserves_cost,tests/it/sale_document_kit_stock.rs,ported,4 cases
+tests/test_sale_document_kit_stock.py,test_cancelling_a_held_kit_restores_the_original_recipe,tests/it/sale_document_kit_stock.rs,ported,2 cases
+tests/test_sale_document_kit_stock.py,test_short_kit_issue_preserves_remaining_stock_and_deposit,tests/it/sale_document_kit_stock.rs,ported,2 cases
+tests/test_sale_document_kit_stock.py,test_sales_order_pick_stages_existing_kit_withdrawal,tests/it/sale_document_kit_stock.rs,ported,2 cases
+tests/test_sale_document_kit_stock.py,test_unheld_kit_uses_its_pick,tests/it/sale_document_kit_stock.rs,ported,4 cases
+tests/test_sale_document_kit_stock.py,test_sold_document_pick_can_only_stage_at_its_withdrawal_location,tests/it/sale_document_kit_stock.rs,ported,2 cases
+tests/test_sale_line_pricing.py,test_line_amounts_round_each_line_once,src/domain/sale_line_pricing.rs,unit_pending,"app.services.sale_line_pricing.line_amounts, 5 cases; written by i-parties with the code"
+tests/test_sale_line_pricing.py,test_vat_comes_from_the_team_rate_or_the_stored_document_rate,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.for_customer(vat_rate=...) and .price; written by i-parties with the code
+tests/test_sale_line_pricing.py,test_price_list_beats_tier_beats_retail_and_cin7_lists_are_skipped,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price; written by i-parties with the code
+tests/test_sale_line_pricing.py,test_discount_authority,src/application/sale_line_pricing.rs,unit_pending,"app.services.sale_line_pricing.SaleLinePricing.price with a made-up PricingAuthority, 9 cases; written by i-parties with the code"
+tests/test_sale_line_pricing.py,test_price_override_needs_its_own_permission,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price with a made-up PricingAuthority; written by i-parties with the code
+tests/test_sale_line_pricing.py,test_free_text_line_charges_its_unit,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price; written by i-parties with the code
+tests/test_sale_line_pricing.py,test_suspect_price_warning_follows_the_viewer,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price with a made-up PricingAuthority; written by i-parties with the code
+tests/test_sale_line_pricing.py,test_saved_override_is_kept_only_up_to_the_saved_quantity,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price with a saved line; written by i-parties with the code
+tests/test_sale_line_pricing.py,test_no_staff_member_means_no_authority,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.PricingAuthority.of(None) and .system; written by i-parties with the code
+tests/test_sale_line_pricing.py,test_draft_reprice_keeps_legacy_net_order_lines,tests/it/sale_line_pricing.rs,ported,DraftRepriceService.reprice is reached through POST /customers/{id}/reprice-drafts
+tests/test_sale_line_pricing_http.py,test_till_uses_assigned_price_without_repricing_stock_and_rechecks_preview,tests/it/sale_line_pricing_http.rs,ported,
+tests/test_sale_line_pricing_http.py,test_existing_optional_list_still_falls_back_with_preview_warning,tests/it/sale_line_pricing_http.rs,ported,
+tests/test_sale_line_pricing_http.py,test_layby_prices_from_the_customers_price_list,tests/it/sale_line_pricing_http.rs,ported,
+tests/test_sale_line_pricing_http.py,test_custom_role_with_till_discount_discounts_a_quote_but_cannot_override,tests/it/sale_line_pricing_http.rs,ported,
+tests/test_sale_line_pricing_http.py,test_cost_warnings_never_follow_an_input_the_caller_may_not_set,tests/it/sale_line_pricing_http.rs,ported,
+tests/test_sale_line_pricing_http.py,test_invoice_preview_refuses_a_typed_unit_on_a_product_line,tests/it/sale_line_pricing_http.rs,ported,
+tests/test_sale_line_pricing_http.py,test_changing_a_quotes_customer_prices_its_lines_afresh,tests/it/sale_line_pricing_http.rs,ported,
+tests/test_sale_quantity_rule.py,test_quantity_rule_message,src/domain/sale_line_pricing.rs,unit_pending,"app.services.sale_line_pricing.quantity_rule_message, 10 cases; written by i-parties with the code"
+tests/test_sale_quantity_rule.py,test_preview_reports_and_enforcing_refuses_with_the_offending_lines,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price and SaleQuantityRuleError.payload; written by i-parties with the code
+tests/test_sale_quantity_rule.py,test_price_override_may_break_the_rule_and_still_sees_it,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price with PricingAuthority.system and .of(None); written by i-parties with the code
+tests/test_sale_quantity_rule.py,test_a_permission_refusal_comes_before_the_quantity_rule,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price with a made-up PricingAuthority; written by i-parties with the code
+tests/test_sale_quantity_rule.py,test_free_text_and_kit_lines,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price; written by i-parties with the code
+tests/test_sale_quantity_rule.py,test_a_saved_quantity_is_kept_and_a_changed_one_is_checked,src/application/sale_line_pricing.rs,unit_pending,app.services.sale_line_pricing.SaleLinePricing.price with a saved line and with saved_qty; written by i-parties with the code
+tests/test_sale_quantity_rule.py,test_sales_order_and_trade_portal_refuse_an_off_rule_quantity,tests/it/sale_quantity_rule.rs,ported,both service calls are reached through POST /portal/orders
+tests/test_sale_quantity_rule.py,test_every_sale_document_refuses_an_off_rule_quantity_without_override,tests/it/sale_quantity_rule.rs,ported,
+tests/test_sale_quantity_rule.py,test_documents_saved_before_the_rule_tightened_can_still_be_finished,tests/it/sale_quantity_rule.rs,ported,
+tests/test_sale_quantity_rule.py,test_repeating_invoices_run_their_stored_free_text_lines,tests/it/sale_quantity_rule.rs,ported,
+tests/test_sale_quantity_rule.py,test_till_keeps_a_saved_quotes_quantity_after_the_rule_tightens,tests/it/sale_quantity_rule.rs,ported,
+tests/test_sale_quantity_rule.py,test_till_keeps_a_held_sales_quantity_after_the_rule_tightens,tests/it/sale_quantity_rule.rs,ported,
+tests/test_sale_quantity_rule.py,test_a_quote_keeps_its_quantities_only_for_its_own_customer_and_once,tests/it/sale_quantity_rule.rs,ported,
+tests/test_sale_quantity_rule.py,test_a_cancelled_or_foreign_quote_keeps_nothing,tests/it/sale_quantity_rule.rs,ported,
+tests/test_sales_orders.py,test_accept_eft_drops_warehouse_on_hand,tests/it/sales_orders.rs,ported,
+tests/test_sales_orders.py,test_cancel_restocks_and_refunds_deposits,tests/it/sales_orders.rs,ported,
+tests/test_sales_orders.py,test_remainder_invoice_half_ar_held_stock_unchanged,tests/it/sales_orders.rs,ported,
 tests/test_sales_staff_commission.py,test_sales_staff_crud_and_permissions,tests/it/sales_staff_commission.rs,ported,
 tests/test_sales_staff_commission.py,test_till_requires_an_active_colleague_and_snapshots_commission_exclusion,tests/it/sales_staff_commission.rs,ported,
 tests/test_sales_staff_commission.py,test_commission_report_maths_credit_notes_and_unattributed,tests/it/sales_staff_commission.rs,ported,
@@ -902,11 +902,11 @@ tests/test_storefront_refunds.py,test_refund_command_feed_does_not_starve_new_wo
 tests/test_storefront_refunds.py,test_unresolved_preinvoice_refund_blocks_invoice_until_terminal_provider_outcome,tests/it/storefront_refunds.rs,,2 cases
 tests/test_storefront_refunds.py,test_parallel_refund_requests_reserve_capture_balance_once,tests/it/storefront_refunds.rs,,
 tests/test_suppliers.py,test_create_supplier_defaults_currency_to_usd,tests/it/suppliers.rs,ported,
-tests/test_suspect_price.py,test_placeholder_and_below_cost_thresholds,tests/it/suspect_price.rs,,
-tests/test_suspect_price.py,test_quote_warns_for_placeholder_below_cost_and_a_normal_price,tests/it/suspect_price.rs,,
-tests/test_suspect_price.py,test_manual_override_still_warns_and_quote_is_not_blocked,tests/it/suspect_price.rs,,
-tests/test_suspect_price.py,test_restricted_role_sees_the_warning_without_the_cost,tests/it/suspect_price.rs,,
-tests/test_suspect_price.py,test_till_sale_warns_and_still_completes,tests/it/suspect_price.rs,,
+tests/test_suspect_price.py,test_placeholder_and_below_cost_thresholds,src/domain/suspect_price.rs,unit_pending,app.services.suspect_price.suspect_unit_price_warning; written by i-parties with the code
+tests/test_suspect_price.py,test_quote_warns_for_placeholder_below_cost_and_a_normal_price,tests/it/suspect_price.rs,ported,
+tests/test_suspect_price.py,test_manual_override_still_warns_and_quote_is_not_blocked,tests/it/suspect_price.rs,ported,
+tests/test_suspect_price.py,test_restricted_role_sees_the_warning_without_the_cost,tests/it/suspect_price.rs,ported,
+tests/test_suspect_price.py,test_till_sale_warns_and_still_completes,tests/it/suspect_price.rs,ported,
 tests/test_tax_invoice_issue.py,test_issue_numbers_posts_and_records,,unit_pending,app.services.tax_invoice_issue.TaxInvoiceIssue.issue
 tests/test_tax_invoice_issue.py,test_issue_applies_deposits,,unit_pending,app.services.tax_invoice_issue.TaxInvoiceIssue.issue with Deposits (3 cases)
 tests/test_tax_invoice_issue.py,test_issue_refuses_a_locked_period,,unit_pending,app.services.tax_invoice_issue.TaxInvoiceIssue.issue inside unit_of_work

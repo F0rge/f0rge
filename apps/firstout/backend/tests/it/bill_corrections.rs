@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use crate::support::{
     Client, Response, TestApp,
     factories::{
+        accounts::balance,
         books::lock_period,
         parties::create_zar_supplier,
         values::{dec, decimal, text},
@@ -48,11 +49,6 @@ fn path_of(bill: &Value) -> String {
 async fn act(client: &Client, record: &Value, action: &str) -> Response {
     let path = format!("{}/{action}", path_of(record));
     client.post(&path, Value::Null).await
-}
-
-async fn balance(client: &Client, code: &str) -> Decimal {
-    let accounts = client.get("/api/v1/accounts").await.expect(200);
-    decimal(&row(&accounts, "code", code)["balance_zar"])
 }
 
 async fn ap(client: &Client) -> Decimal {
