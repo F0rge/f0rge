@@ -62,7 +62,9 @@ pub struct SupplierPriceRow {
     pub sku_name: String,
     pub supplier_sku: Option<String>,
     pub currency: String,
+    #[schema(pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
     pub latest_price: Option<Decimal>,
+    #[schema(pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
     pub fixed_price: Option<Decimal>,
 }
 
@@ -79,9 +81,13 @@ pub struct SalesHistoryRow {
     pub sku_id: Option<Uuid>,
     pub our_ref: Option<String>,
     pub description: String,
+    #[schema(pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
     pub qty: Decimal,
+    #[schema(pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
     pub ex_vat: Decimal,
+    #[schema(pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
     pub vat_amount: Decimal,
+    #[schema(pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
     pub inc_vat: Decimal,
 }
 
@@ -96,9 +102,12 @@ pub struct PurchaseHistoryRow {
     pub description: String,
     pub qty: Quantity,
     pub currency: String,
+    #[schema(pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
     pub unit_amount: Option<Decimal>,
+    #[schema(pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
     pub amount_foreign: Option<Decimal>,
     pub fx_rate_known: bool,
+    #[schema(pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
     pub bill_amount_zar: Option<Decimal>,
 }
 

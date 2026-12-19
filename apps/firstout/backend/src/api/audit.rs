@@ -3,6 +3,7 @@ use utoipa_actix_web::service_config::ServiceConfig;
 
 use super::{
     extract::{PageQuery, Query},
+    records::RecordListPageQuery,
     reply::{Reply, ok},
     session::Staff,
 };
@@ -29,7 +30,7 @@ input! {
 
 type AuditPage = Page<AuditEventItem>;
 
-#[utoipa::path(tag = "audit", params(AuditQuery, PageQuery), responses((status = 200, body = AuditPage)))]
+#[utoipa::path(tag = "audit", params(AuditQuery, RecordListPageQuery), responses((status = 200, body = AuditPage)))]
 #[get("/api/v1/audit/events")]
 async fn list_audit_events(
     staff: Staff,

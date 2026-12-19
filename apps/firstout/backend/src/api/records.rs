@@ -25,6 +25,29 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .service(list_supplier_prices);
 }
 
+/// Record lists share the pagination extractor and publish its scalar defaults.
+pub(super) struct RecordListPageQuery;
+
+impl utoipa::IntoParams for RecordListPageQuery {
+    fn into_params(
+        place: impl Fn() -> Option<utoipa::openapi::path::ParameterIn>,
+    ) -> Vec<utoipa::openapi::path::Parameter> {
+        use utoipa::openapi::{RefOr, Schema};
+
+        let mut params = <PageQuery as utoipa::IntoParams>::into_params(place);
+        for param in &mut params {
+            if let Some(RefOr::T(Schema::Object(schema))) = &mut param.schema {
+                schema.default = match param.name.as_str() {
+                    "limit" => Some(serde_json::json!(50)),
+                    "offset" => Some(serde_json::json!(0)),
+                    _ => None,
+                };
+            }
+        }
+        params
+    }
+}
+
 #[utoipa::path(tag = "records", responses((status = 200, body = Vec<AddressResponse>)))]
 #[get("/api/v1/customers/{customer_id}/addresses")]
 async fn list_customer_addresses(staff: Staff, customer_id: Path<Uuid>) -> Reply {
@@ -75,7 +98,7 @@ input! {
 
 type SupplierPricePage = Page<SupplierPriceRow>;
 
-#[utoipa::path(tag = "records", params(SupplierPriceQuery, PageQuery), responses((status = 200, body = SupplierPricePage)))]
+#[utoipa::path(tag = "records", params(SupplierPriceQuery, RecordListPageQuery), responses((status = 200, body = SupplierPricePage)))]
 #[get("/api/v1/supplier-prices")]
 async fn list_supplier_prices(
     staff: Staff,
@@ -101,7 +124,7 @@ input! {
 
 type SalesHistoryPage = Page<SalesHistoryRow>;
 
-#[utoipa::path(tag = "records", params(SalesHistoryQuery, PageQuery), responses((status = 200, body = SalesHistoryPage)))]
+#[utoipa::path(tag = "records", params(SalesHistoryQuery, RecordListPageQuery), responses((status = 200, body = SalesHistoryPage)))]
 #[get("/api/v1/history/sales")]
 async fn list_sales_history(
     staff: Staff,
@@ -135,7 +158,7 @@ input! {
 
 type PurchaseHistoryPage = Page<PurchaseHistoryRow>;
 
-#[utoipa::path(tag = "records", params(PurchaseHistoryQuery, PageQuery), responses((status = 200, body = PurchaseHistoryPage)))]
+#[utoipa::path(tag = "records", params(PurchaseHistoryQuery, RecordListPageQuery), responses((status = 200, body = PurchaseHistoryPage)))]
 #[get("/api/v1/history/purchases")]
 async fn list_purchase_history(
     staff: Staff,
@@ -166,7 +189,7 @@ input! {
 
 type StockByBinPage = Page<StockByBinRow>;
 
-#[utoipa::path(tag = "records", params(StockByBinQuery, PageQuery), responses((status = 200, body = StockByBinPage)))]
+#[utoipa::path(tag = "records", params(StockByBinQuery, RecordListPageQuery), responses((status = 200, body = StockByBinPage)))]
 #[get("/api/v1/stock/by-bin")]
 async fn list_stock_by_bin(
     staff: Staff,
