@@ -106,6 +106,29 @@ async fn test_trade_portal_draft_order_staff_confirm_holds() {
         on_hand(&owner, sku_id, &location_id).await,
         on_hand_before - 1.0
     );
+
+    let another = portal
+        .post(
+            "/api/v1/portal/orders",
+            json!({"lines": [{"sku_id": sku_id, "qty": 1}]}),
+        )
+        .await
+        .expect(201);
+    let path = format!("/api/v1/orders/{}", another["id"].as_str().unwrap());
+    let confirmed = owner
+        .post(
+            &format!("{path}/confirm"),
+            json!({"deposit": {"amount":"200", "tender":"eft"}}),
+        )
+        .await
+        .expect(200);
+    assert_eq!(confirmed["status"], "open");
+    assert_eq!(confirmed["amount_paid"], "200.00");
+    assert_eq!(confirmed["payments"], json!([]));
+    let saved = owner.get(&path).await.expect(200);
+    assert_eq!(saved["balance"], confirmed["balance"]);
+    assert_eq!(saved["payments"].as_array().unwrap().len(), 1);
+    assert_eq!(saved["payments"][0]["amount"], "200.00");
 }
 
 #[actix_web::test]

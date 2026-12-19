@@ -166,6 +166,191 @@ async fn deferred_acceptance_failure_rolls_back_the_quote_order_deposit_and_hold
 }
 
 #[actix_web::test]
+async fn order_payment_post_projects_the_prior_collection_and_updated_totals() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let sale = Sale::new(&app, &owner, "Kramerville", "1000.00").await;
+    let path = open_without_deposit(&owner, &sale).await;
+    let deposits = balance(&owner, "2300").await;
+
+    let mut previous = json!([]);
+    for (day, amount, paid, due) in [
+        ("2026-10-12T10:00:00Z", "300", "300", "850"),
+        ("2026-10-13T10:00:00Z", "400", "700", "450"),
+    ] {
+        app.fakes().clock.freeze(day);
+        let response = owner
+            .post(
+                &format!("{path}/payments"),
+                json!({"amount": amount, "tender": "eft"}),
+            )
+            .await
+            .expect(201);
+        assert_eq!(response["payments"], previous);
+        assert_eq!(response["status"], "open");
+        assert_eq!(decimal(&response["amount_paid"]), dec(paid));
+        assert_eq!(decimal(&response["balance"]), dec(due));
+        let current = owner.get(&path).await.expect(200);
+        assert_eq!(decimal(&current["amount_paid"]), dec(paid));
+        assert_eq!(decimal(&current["balance"]), dec(due));
+        let payments = current["payments"].as_array().unwrap();
+        let before = previous.as_array().unwrap();
+        assert_eq!(payments.len(), before.len() + 1);
+        assert_eq!(&payments[..before.len()], before);
+        let new = payments.last().unwrap();
+        assert_eq!(decimal(&new["amount"]), dec(amount));
+        assert_eq!(new["tender"], "eft");
+        assert_eq!(new["paid_on"], &day[..10]);
+        assert_payment_journal(&app, new);
+        assert_eq!(balance(&owner, "2300").await - deposits, -dec(paid));
+        previous = current["payments"].clone();
+    }
+}
+
+async fn open_without_deposit(owner: &Client, sale: &Sale) -> String {
+    let quote = sale.create_quote(owner).await;
+    let opened = owner
+        .post(
+            &format!("{quote}/accept"),
+            json!({"location_id": sale.location}),
+        )
+        .await
+        .expect(200);
+    format!("/api/v1/orders/{}", text(&opened["id"]))
+}
+
+fn assert_payment_journal(app: &TestApp, payment: &Value) {
+    assert_eq!(
+        app.value(
+            "SELECT to_jsonb(count(*)) AS value FROM journal_entries WHERE document_id = $1::uuid",
+            &[text(&payment["id"])],
+        ),
+        1,
+    );
+}
+
+#[actix_web::test]
+async fn final_layby_payment_post_keeps_the_prior_collection_and_updates_ready_totals() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let sale = Sale::new(&app, &owner, "Bedfordview", "1000.00").await;
+    let layby = sale.create_layby(&owner).await;
+    let path = format!("/api/v1/laybys/{}", text(&layby["id"]));
+    let previous = owner.get(&path).await.expect(200);
+    let deposits = balance(&owner, "2300").await;
+    app.fakes().clock.freeze("2026-10-15T10:00:00Z");
+    let response = owner
+        .post(
+            &format!("{path}/payments"),
+            json!({"amount":"650","tender":"card"}),
+        )
+        .await
+        .expect(201);
+    assert_eq!(response["status"], "ready");
+    assert_eq!(response["payments"], previous["payments"]);
+    assert_eq!(decimal(&response["amount_paid"]), dec("1150"));
+    assert_eq!(decimal(&response["balance"]), dec("0"));
+    let fresh = owner.get(&path).await.expect(200);
+    let payments = fresh["payments"].as_array().unwrap();
+    assert_eq!(payments.len(), 2);
+    assert!(payments.contains(&previous["payments"][0]));
+    let deposit = payments
+        .iter()
+        .find(|payment| payment["tender"] == "card")
+        .unwrap();
+    assert_eq!(decimal(&deposit["amount"]), dec("650"));
+    assert_payment_journal(&app, deposit);
+    assert_eq!(fresh["status"], "ready");
+    assert_eq!(fresh["amount_paid"], response["amount_paid"]);
+    assert_eq!(fresh["balance"], response["balance"]);
+    assert_eq!(balance(&owner, "2300").await - deposits, dec("-650"));
+    assert_eq!(sale.stock(&owner).await, 1.0);
+}
+
+#[actix_web::test]
+async fn order_payment_response_failure_keeps_the_posted_deposit() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let sale = Sale::new(&app, &owner, "Kramerville", "1000.00").await;
+    let path = open_without_deposit(&owner, &sale).await;
+    let deposits = balance(&owner, "2300").await;
+    install(
+        &app,
+        "
+        CREATE FUNCTION test_fail_sales_payment_reload() RETURNS trigger LANGUAGE plpgsql
+        SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+        BEGIN REVOKE SELECT ON public.sales_order_payments FROM fo_test_app; RETURN NEW; END $$;
+        CREATE TRIGGER test_fail_sales_payment_reload AFTER UPDATE OF amount_paid ON sales_orders
+        FOR EACH ROW EXECUTE FUNCTION test_fail_sales_payment_reload();
+    ",
+    );
+    assert_eq!(
+        owner
+            .post(
+                &format!("{path}/payments"),
+                json!({"amount":"300","tender":"cash"})
+            )
+            .await
+            .status(),
+        500,
+    );
+    app.sql("GRANT SELECT ON sales_order_payments TO fo_test_app", &[]);
+    let fresh = owner.get(&path).await.expect(200);
+    assert_eq!(fresh["status"], "open");
+    assert_eq!(decimal(&fresh["amount_paid"]), dec("300"));
+    assert_eq!(decimal(&fresh["balance"]), dec("850"));
+    assert_eq!(fresh["payments"].as_array().unwrap().len(), 1);
+    assert_eq!(decimal(&fresh["payments"][0]["amount"]), dec("300"));
+    assert_payment_journal(&app, &fresh["payments"][0]);
+    assert_eq!(balance(&owner, "2300").await - deposits, dec("-300"));
+}
+
+#[actix_web::test]
+async fn concurrent_order_payments_project_the_collection_seen_under_the_order_lock() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let sale = Sale::new(&app, &owner, "Kramerville", "1000.00").await;
+    let path = open_without_deposit(&owner, &sale).await;
+    let deposits = balance(&owner, "2300").await;
+    let mut lock = RowLock::hold(
+        &app,
+        "SELECT id FROM sales_orders WHERE id = $1::uuid",
+        path.rsplit('/').next().unwrap(),
+    );
+    let send = |amount: &'static str| {
+        let owner = owner.clone();
+        let path = format!("{path}/payments");
+        rt::spawn(async move {
+            owner
+                .post(&path, json!({"amount": amount, "tender":"eft"}))
+                .await
+        })
+    };
+    let first = send("300");
+    lock.wait_for_waiting(1).await;
+    let second = send("400");
+    lock.wait_for_waiting(2).await;
+    lock.release();
+    let first = first.await.unwrap().expect(201);
+    let second = second.await.unwrap().expect(201);
+    assert_eq!(first["payments"], json!([]));
+    assert_eq!(decimal(&first["amount_paid"]), dec("300"));
+    assert_eq!(decimal(&first["balance"]), dec("850"));
+    assert_eq!(second["payments"].as_array().unwrap().len(), 1);
+    assert_eq!(decimal(&second["payments"][0]["amount"]), dec("300"));
+    assert_eq!(decimal(&second["amount_paid"]), dec("700"));
+    assert_eq!(decimal(&second["balance"]), dec("450"));
+    let fresh = owner.get(&path).await.expect(200);
+    let payments = fresh["payments"].as_array().unwrap();
+    assert_eq!(payments.len(), 2);
+    assert!(payments.contains(&second["payments"][0]));
+    for payment in payments {
+        assert_payment_journal(&app, payment);
+    }
+    assert_eq!(balance(&owner, "2300").await - deposits, dec("-700"));
+}
+
+#[actix_web::test]
 async fn failed_layby_payment_reload_keeps_the_final_payment_and_ready_status() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
@@ -355,13 +540,15 @@ async fn remainder_invoice_validates_the_entire_persisted_paid_payload() {
     let id = text(&order["id"]);
     app.sql("UPDATE sales_orders SET subtotal_ex_vat=1839.13, vat_amount=275.87, total_inc_vat=2115.00 WHERE id=$1::uuid", &[id]);
     let path = format!("/api/v1/orders/{id}");
-    owner
+    let posted = owner
         .post(
             &format!("{path}/payments"),
             json!({"amount":"2115.00", "tender":"eft"}),
         )
         .await
         .expect(201);
+    assert_eq!(posted["payments"], json!([]));
+    assert_eq!(decimal(&posted["amount_paid"]), dec("2115"));
     let paid = owner.get(&path).await.expect(200);
     let deposit = text(&paid["payments"][0]["id"]);
 
