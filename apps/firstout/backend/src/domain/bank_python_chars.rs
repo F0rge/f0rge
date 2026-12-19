@@ -5,6 +5,93 @@
 //! Unicode data from the Unicode Consortium, https://www.unicode.org/license.txt.
 //! Regeneration is documented in `notes/fx-bank.md` in the migration workspace.
 
+#[path = "bank_python_case_data.rs"]
+mod case_data;
+
+type CaseRange = (u32, u32, u32, i32);
+
+/// The per-code-point equivalence used by CPython's Unicode `re.IGNORECASE`.
+pub(super) fn regex_case(ch: char) -> char {
+    map_case(ch, case_data::REGEX_RANGES)
+}
+
+pub(super) fn uppercase(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_uppercase();
+    }
+    let mut upper = String::with_capacity(text.len());
+    for ch in text.chars() {
+        push_case(
+            ch,
+            &mut upper,
+            case_data::UPPER_RANGES,
+            case_data::UPPER_EXPANSIONS,
+        );
+    }
+    upper
+}
+
+pub(super) fn lowercase(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let mut lower = String::with_capacity(text.len());
+    for (offset, ch) in text.char_indices() {
+        // Final Sigma depends on the nearest non-ignorable characters on each side.
+        if ch == 'Σ'
+            && cased_context(text[..offset].chars().rev())
+            && !cased_context(text[offset + ch.len_utf8()..].chars())
+        {
+            lower.push('ς');
+        } else {
+            push_case(
+                ch,
+                &mut lower,
+                case_data::LOWER_RANGES,
+                case_data::LOWER_EXPANSIONS,
+            );
+        }
+    }
+    lower
+}
+
+fn cased_context(chars: impl Iterator<Item = char>) -> bool {
+    for ch in chars {
+        let code = u32::from(ch);
+        let at = case_data::SIGMA_CONTEXT.partition_point(|&(_, end, _)| end < code);
+        match case_data::SIGMA_CONTEXT.get(at) {
+            Some(&(start, _, skip)) if code >= start => {
+                if !skip {
+                    return true;
+                }
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn push_case(ch: char, out: &mut String, ranges: &[CaseRange], expansions: &[(u32, &str)]) {
+    if let Ok(index) = expansions.binary_search_by_key(&u32::from(ch), |entry| entry.0) {
+        out.push_str(expansions[index].1);
+    } else {
+        out.push(map_case(ch, ranges));
+    }
+}
+
+fn map_case(ch: char, ranges: &[CaseRange]) -> char {
+    let code = u32::from(ch);
+    let at = ranges.partition_point(|&(_, end, _, _)| end < code);
+    let mapped = ranges.get(at).and_then(|&(start, _, step, delta)| {
+        let offset = code.checked_sub(start)?;
+        offset
+            .is_multiple_of(step)
+            .then(|| code.wrapping_add_signed(delta))
+            .and_then(char::from_u32)
+    });
+    mapped.unwrap_or(ch)
+}
+
 pub(super) fn is_alphanumeric(ch: char) -> bool {
     if ch.is_ascii() {
         return ch.is_ascii_alphanumeric();

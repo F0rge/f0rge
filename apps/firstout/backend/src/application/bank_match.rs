@@ -18,7 +18,7 @@ use crate::{
             BankImportLineResponse, BankLine, BankMatchCandidates, DocumentMatch, MatchTarget,
             SplitAllocation,
         },
-        bank_match::{payment_reference_tokens, unique_auto_match},
+        bank_match::{normalized_payment_number, payment_reference_tokens, unique_auto_match},
         error::{Error, Found, Result},
         journals::{JournalDocumentType, JournalScope},
         money::{HALF_EVEN, cents, divide, quantize},
@@ -76,7 +76,7 @@ impl Suggestions {
         {
             *found
                 .referenced
-                .entry(number.trim().to_uppercase())
+                .entry(normalized_payment_number(&number))
                 .or_default() += 1;
         }
         for payment in
@@ -121,7 +121,7 @@ impl Suggestions {
             if referenced == 1
                 && let Some(candidate) = candidates
                     .iter()
-                    .find(|p| tokens.contains(&p.payment_number.trim().to_uppercase()))
+                    .find(|p| tokens.contains(&normalized_payment_number(&p.payment_number)))
                 && movement::payment_posted(tx, team, account_id, candidate.id, line.amount_zar)?
             {
                 suggestion.payment = Some(candidate);

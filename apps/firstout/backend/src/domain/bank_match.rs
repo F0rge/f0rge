@@ -4,9 +4,10 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 
 use super::{
-    bank_python_chars::is_alphanumeric,
+    bank_python_chars::{is_alphanumeric, lowercase, regex_case, uppercase},
     money::cents,
     payments::{PaidDocumentKind, PaymentOpenDocument},
+    text::strip,
 };
 
 pub struct RankedMatch<'a> {
@@ -35,7 +36,12 @@ pub fn payment_reference_tokens<'a>(
         .into_iter()
         .flat_map(|text| text.split(|c| !word_or_hyphen(c)))
         .filter(|word| word.chars().count() >= 4)
-        .map(str::to_uppercase)
+        .map(uppercase)
+}
+
+/// The comparison key for a stored payment number after the legacy SQL lookup.
+pub fn normalized_payment_number(number: &str) -> String {
+    uppercase(strip(number))
 }
 
 fn has_document_number(haystack: &str, number: &str) -> bool {
@@ -58,34 +64,15 @@ fn has_document_number(haystack: &str, number: &str) -> bool {
                     .is_some_and(word_or_hyphen)
         });
     }
-    let number: Vec<_> = number.chars().map(reference_case).collect();
+    let number: Vec<_> = number.chars().map(regex_case).collect();
     haystack.char_indices().any(|(start, _)| {
         let mut tail = haystack[start..].chars();
         at_boundary(start)
-            && number.iter().all(|wanted| {
-                tail.next()
-                    .is_some_and(|got| reference_case(got) == *wanted)
-            })
+            && number
+                .iter()
+                .all(|wanted| tail.next().is_some_and(|got| regex_case(got) == *wanted))
             && !tail.next().is_some_and(word_or_hyphen)
     })
-}
-
-/// Match one code point at a time, as Python's case-insensitive literal search
-/// does. In particular dotted and dotless I match I, but sharp S is never two Ss.
-fn reference_case(character: char) -> char {
-    if matches!(character, 'İ' | 'ı') {
-        return 'i';
-    }
-    let mut upper = character.to_uppercase();
-    let single = match (upper.next(), upper.next()) {
-        (Some(single), None) => single,
-        _ => character,
-    };
-    let mut lower = single.to_lowercase();
-    match (lower.next(), lower.next()) {
-        (Some(single), None) => single,
-        _ => character,
-    }
 }
 
 pub fn rank_documents<'a>(
@@ -105,7 +92,7 @@ pub fn rank_documents<'a>(
     } else {
         PaidDocumentKind::Bill
     };
-    let haystack = format!("{description} {}", reference.unwrap_or_default()).to_lowercase();
+    let haystack = lowercase(&format!("{description} {}", reference.unwrap_or_default()));
     let mut ranked = Vec::new();
     for document in documents {
         let outstanding = cents(document.outstanding_zar);
@@ -123,14 +110,14 @@ pub fn rank_documents<'a>(
             (25, "less than the bank line")
         };
         let mut reasons = vec![amount_reason.to_owned()];
-        let number = document.number.trim();
+        let number = strip(&document.number);
         let number_hit = has_document_number(&haystack, number);
         if number_hit {
             confidence += 30;
             reasons.push(format!("{number} is in the description"));
         }
-        let name = document.contact_name.trim();
-        if name.chars().count() >= 4 && haystack.contains(&name.to_lowercase()) {
+        let name = strip(&document.contact_name);
+        if name.chars().count() >= 4 && haystack.contains(&lowercase(name)) {
             confidence += 20;
             reasons.push(format!("{name} is in the description"));
         }

@@ -877,3 +877,165 @@ async fn test_auto_confirm_rolls_back_at_deferred_allocation_check() {
         assert_unmatched(line);
     }
 }
+
+fn receipt_effects(app: &TestApp) -> Value {
+    app.value(
+        "SELECT jsonb_build_array(
+            (SELECT count(*) FROM payments),
+            (SELECT count(*) FROM journal_entries WHERE document_type = 'payment'),
+            (SELECT count(*) FROM books_events WHERE document_type = 'payment'),
+            (SELECT count(*) FROM bank_import_line_allocations)
+         ) AS value",
+        &[],
+    )
+}
+
+async fn stored_document_case(number: &str, phrase: &str, should_post: bool) {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let invoice = customer_invoice(&owner, "Stored reference customer", "100.00").await;
+    app.sql(
+        "UPDATE tax_invoices SET invoice_number = $2 WHERE id = $1::uuid",
+        &[id_of(&invoice), number],
+    );
+    let before = account_balances(&owner).await;
+    assert_eq!(receipt_effects(&app), json!([0, 0, 0, 0]));
+    let csv = format!("Date,Description,Amount\n2026-09-10,{phrase},115.00\n");
+    let statement = upload_for(&owner, "1120", &csv).await;
+    let line = &statement["lines"][0];
+    let suggestion = &line["document_suggestions"][0];
+    assert_eq!(suggestion["document_number"], number);
+    assert_eq!(suggestion["auto_match"], should_post);
+    let shown = preview(&owner).await;
+    let selection = json!({
+        "line_id": line["id"], "kind": "invoice", "document_id": invoice["id"]
+    });
+    let confirmed = owner
+        .post(CONFIRM, confirm_payload([&selection]))
+        .await
+        .expect(200);
+    let persisted = statement_of(&owner, &statement).await;
+    let persisted_line = &persisted["lines"][0];
+    if should_post {
+        assert_eq!(shown[0]["document_id"], invoice["id"]);
+        assert_eq!(confirmed["applied"][0]["document_id"], invoice["id"]);
+        assert_eq!(confirmed["skipped"], json!([]));
+        assert_eq!(receipt_effects(&app), json!([1, 1, 1, 1]));
+        assert_eq!(persisted_line["allocations"][0]["document_number"], number);
+        assert_eq!(invoice_detail(&owner, &invoice).await["balance"], "0.00");
+        assert_all_reconciled(&payments(&owner).await, 1);
+        assert_eq!(
+            payment_lines(&app, &persisted_line["matched_payment_id"]),
+            [["1120", "115.00", "0.00"], ["1200", "0.00", "115.00"]]
+        );
+        let after = account_balances(&owner).await;
+        assert_eq!(after["1120"], "115.00");
+        assert_eq!(after["1100"], before["1100"]);
+        assert_eq!(dec(&after["1200"]), Decimal::ZERO);
+    } else {
+        assert_eq!(shown, json!([]));
+        assert_eq!(confirmed["applied"], json!([]));
+        assert_eq!(
+            confirmed["skipped"],
+            json!([format!(
+                "{phrase}: The previewed target is no longer eligible."
+            )])
+        );
+        assert_unmatched(persisted_line);
+        assert_eq!(invoice_detail(&owner, &invoice).await["balance"], "115.00");
+        assert_eq!(receipt_effects(&app), json!([0, 0, 0, 0]));
+        assert_eq!(account_balances(&owner).await, before);
+    }
+}
+
+#[actix_web::test]
+async fn test_stored_document_regex_matches_legacy_ligatures() {
+    stored_document_case("INV-ﬅ9", "Receipt INV-ﬆ9", true).await;
+}
+
+#[actix_web::test]
+async fn test_stored_document_does_not_match_a_case_pair_added_after_unicode_14() {
+    stored_document_case("INV-ɤ42", "Receipt INV-Ɤ42", false).await;
+}
+
+#[actix_web::test]
+async fn test_stored_document_strips_python_whitespace() {
+    stored_document_case("\u{1c}INV-8675\u{1f}", "Receipt INV-8675", true).await;
+}
+
+#[actix_web::test]
+async fn test_stored_payment_reference_case_does_not_use_new_unicode_pair() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let old = customer_invoice(&owner, "Paid Unicode receipt", "100.00").await;
+    let paid = record_receipt(&owner, &old, "2026-09-01").await;
+    let open = customer_invoice(&owner, "Open Unicode receipt", "100.00").await;
+    app.sql(
+        "UPDATE payments SET payment_number = 'PAY-Ɤ42' WHERE id = $1::uuid",
+        &[id_of(&paid)],
+    );
+    let description = format!("Receipt PAY-ɤ42 {}", text(&open, "invoice_number"));
+    let csv = format!("Date,Description,Amount\n2026-09-10,{description},115.00\n");
+    let statement = upload(&owner, &csv).await;
+    let line = &statement["lines"][0];
+    assert_eq!(line["suggested_payment_id"], Value::Null);
+    assert_eq!(line["document_suggestions"][0]["auto_match"], true);
+    let shown = preview(&owner).await;
+    assert_eq!(shown[0]["kind"], "invoice");
+    assert_eq!(shown[0]["document_id"], open["id"]);
+
+    let before = account_balances(&owner).await;
+    let stale = json!({"line_id": line["id"], "kind": "payment", "document_id": paid["id"]});
+    let refused = owner
+        .post(CONFIRM, confirm_payload([&stale]))
+        .await
+        .expect(200);
+    assert_eq!(refused["applied"], json!([]));
+    assert_eq!(
+        refused["skipped"],
+        json!([format!(
+            "{description}: The match target changed. Refresh the preview."
+        )])
+    );
+    assert_unmatched(&statement_of(&owner, &statement).await["lines"][0]);
+    assert_eq!(payments(&owner).await["items"][0]["is_reconciled"], false);
+    assert_eq!(invoice_detail(&owner, &open).await["balance"], "115.00");
+    assert_eq!(receipt_effects(&app), json!([1, 1, 1, 0]));
+    assert_eq!(account_balances(&owner).await, before);
+}
+
+#[actix_web::test]
+async fn test_stored_payment_reference_expands_legacy_uppercase() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let invoice = customer_invoice(&owner, "Paid ligature receipt", "100.00").await;
+    let paid = record_receipt(&owner, &invoice, "2026-09-01").await;
+    app.sql(
+        "UPDATE payments SET payment_number = 'PAY-FFI42' WHERE id = $1::uuid",
+        &[id_of(&paid)],
+    );
+    let before = account_balances(&owner).await;
+    let statement = upload(
+        &owner,
+        "Date,Description,Amount\n2026-09-10,Receipt PAY-ﬃ42,115.00\n",
+    )
+    .await;
+    let line = &statement["lines"][0];
+    assert_eq!(line["suggested_payment_id"], paid["id"]);
+    assert_eq!(line["suggested_payment_exact"], true);
+    let shown = preview(&owner).await;
+    assert_eq!(shown[0]["kind"], "payment");
+    assert_eq!(shown[0]["document_id"], paid["id"]);
+    let confirmed = owner
+        .post(CONFIRM, confirm_payload(list(&shown)))
+        .await
+        .expect(200);
+    assert_eq!(confirmed["applied"][0]["document_id"], paid["id"]);
+    assert_eq!(
+        statement_of(&owner, &statement).await["lines"][0]["matched_payment_id"],
+        paid["id"]
+    );
+    assert_all_reconciled(&payments(&owner).await, 1);
+    assert_eq!(receipt_effects(&app), json!([1, 1, 1, 0]));
+    assert_eq!(account_balances(&owner).await, before);
+}
