@@ -1,5 +1,5 @@
-//! Reads and locks of `location_stock` and `sku_stock`. Changing a quantity or a cost goes
-//! through stock movements (lane i-stock).
+//! `location_stock` and `sku_stock`. Changing a quantity or a cost goes through
+//! `application::stock_movements`.
 
 use std::collections::HashMap;
 
@@ -286,4 +286,83 @@ pub fn list_on_order(conn: &mut PgConnection) -> QueryResult<Vec<SkuStock>> {
         .select(SkuStockRow::as_select())
         .load(conn)?;
     Ok(rows.into_iter().map(SkuStock::from).collect())
+}
+
+/// The first stock of a SKU at a location.
+pub fn insert(
+    conn: &mut PgConnection,
+    (sku_id, location_id): (Uuid, Uuid),
+    on_hand: Decimal,
+    unit_cost_zar: Option<Decimal>,
+    now: Timestamp,
+) -> QueryResult<()> {
+    diesel::insert_into(location_stock::table)
+        .values((
+            location_stock::id.eq(Uuid::new_v4()),
+            location_stock::sku_id.eq(sku_id),
+            location_stock::location_id.eq(location_id),
+            location_stock::on_hand.eq(on_hand),
+            location_stock::unit_cost_zar.eq(unit_cost_zar),
+            location_stock::created_at.eq(now),
+            location_stock::updated_at.eq(now),
+        ))
+        .execute(conn)
+        .map(|_| ())
+}
+
+/// Writes the quantity and the cost where they differ from `before`, or nothing. The caller
+/// holds the lock of `lock_for_movement` since it read `before`.
+pub fn save(
+    conn: &mut PgConnection,
+    before: &LocationStock,
+    on_hand: Decimal,
+    unit_cost_zar: Option<Decimal>,
+    now: Timestamp,
+) -> QueryResult<()> {
+    if (before.on_hand, before.unit_cost_zar) == (on_hand, unit_cost_zar) {
+        return Ok(());
+    }
+    diesel::update(location_stock::table.find(before.id))
+        .set((
+            (before.on_hand != on_hand).then(|| location_stock::on_hand.eq(on_hand)),
+            (before.unit_cost_zar != unit_cost_zar)
+                .then(|| location_stock::unit_cost_zar.eq(unit_cost_zar)),
+            location_stock::updated_at.eq(now),
+        ))
+        .execute(conn)
+        .map(|_| ())
+}
+
+/// The first units on order for a SKU.
+pub fn insert_on_order(
+    conn: &mut PgConnection,
+    sku_id: Uuid,
+    on_order: Decimal,
+    now: Timestamp,
+) -> QueryResult<()> {
+    diesel::insert_into(sku_stock::table)
+        .values((
+            sku_stock::id.eq(Uuid::new_v4()),
+            sku_stock::sku_id.eq(sku_id),
+            sku_stock::on_order.eq(on_order),
+            sku_stock::created_at.eq(now),
+            sku_stock::updated_at.eq(now),
+        ))
+        .execute(conn)
+        .map(|_| ())
+}
+
+pub fn save_on_order(
+    conn: &mut PgConnection,
+    id: Uuid,
+    on_order: Decimal,
+    now: Timestamp,
+) -> QueryResult<()> {
+    diesel::update(sku_stock::table.find(id))
+        .set((
+            sku_stock::on_order.eq(on_order),
+            sku_stock::updated_at.eq(now),
+        ))
+        .execute(conn)
+        .map(|_| ())
 }

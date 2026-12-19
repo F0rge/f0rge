@@ -56,6 +56,7 @@ macro_rules! text_columns {
 text_columns! {
     crate::domain::accounts::AccountType,
     crate::domain::accounts::TaxTreatment,
+    crate::domain::cost_audit::UnitCostAuditSource,
     crate::domain::locations::LocationType,
     crate::domain::numbering::DocumentType,
     crate::domain::settlement::SettlementStatus,

@@ -3,6 +3,8 @@
 // One line per module, sorted.
 pub mod accounts;
 pub mod auth;
+pub mod cost_audit;
+pub mod location_bins;
 pub mod locations;
 pub mod numbering;
 pub mod party_archive;
@@ -15,6 +17,7 @@ pub mod skus;
 pub mod staff_access;
 pub mod staff_tab;
 pub mod startup;
+pub mod stock_movements;
 pub mod stored_files;
 pub mod team_settings;
 pub mod users;
