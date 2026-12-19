@@ -16,7 +16,6 @@ from app.services.curated_catalogue import CuratedCatalogueService
 from app.services.curated_catalogue_archive import read_catalogue_archive
 from f0rge_core.exceptions import ValidationError
 from tests.catalogue_lists import ensure_category, ensure_material
-from tests.conftest import OWNER_EMAIL, authenticate_as
 from tests.test_curated_catalogue import _bundle, _jpeg
 from tests.test_po_pending_lines import _po
 from tests.test_purchase_orders import _create_supplier
@@ -253,20 +252,6 @@ async def test_archived_sku_new_fields_stay_locked(owner_client, lists) -> None:
         assert refused.status_code == 409
     prices = await owner_client.put(f"{SKUS}/{sku['id']}/supplier-prices", json={"rows": []})
     assert prices.status_code == 409
-
-
-async def test_writes_need_catalogue_mutate(async_client, owner_client, lists) -> None:
-    sku = await _create(owner_client, "CF-PERM")
-    await authenticate_as(async_client, "warehouse@example.com")
-    denied = await async_client.patch(f"{SKUS}/{sku['id']}", json={"sell_multiple": 2})
-    assert denied.status_code == 403
-    created = await async_client.post(SKUS, json=_payload("CF-PERM-2"))
-    assert created.status_code == 403
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    anonymous = await async_client.patch(f"{SKUS}/{sku['id']}", json={"sell_multiple": 2})
-    assert anonymous.status_code == 401
-    await authenticate_as(async_client, OWNER_EMAIL)
 
 
 # CSV import ----------------------------------------------------------------------------

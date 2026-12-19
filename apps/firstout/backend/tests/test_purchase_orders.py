@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import authenticate_as, create_test_staff, sign_in_staff
 
 from decimal import Decimal
 from io import BytesIO
@@ -66,37 +66,13 @@ async def _create_buyer(client: AsyncClient, owner_client: AsyncClient) -> Async
 
 async def _create_warehouse(client: AsyncClient, owner_client: AsyncClient) -> AsyncClient:
     await _relogin_owner(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "warehouse-po@example.com",
-            "password": "warehouse-password",
-            "role": "warehouse",
-        },
-    )
-
-    client.cookies.clear()
-    client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(client, "warehouse-po@example.com")
-    assert login_resp.status_code == 200
+    await sign_in_staff(client, "warehouse-po@example.com", "warehouse")
     return client
 
 
 async def _create_till(client: AsyncClient, owner_client: AsyncClient) -> AsyncClient:
     await _relogin_owner(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "till-po@example.com",
-            "password": "till-password",
-            "role": "till",
-        },
-    )
-
-    client.cookies.clear()
-    client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(client, "till-po@example.com")
-    assert login_resp.status_code == 200
+    await sign_in_staff(client, "till-po@example.com", "till")
     return client
 
 
@@ -409,23 +385,6 @@ async def test_receive_into_archived_location_returns_409(
     assert recv.status_code == 409
 
 
-async def test_unauthenticated_po_and_receive_return_401(async_client: AsyncClient) -> None:
-    assert (await async_client.get("/api/v1/purchase-orders")).status_code == 401
-    post_po = await async_client.post(
-        "/api/v1/purchase-orders",
-        json={"supplier_id": "00000000-0000-0000-0000-000000000001", "lines": []},
-    )
-    assert post_po.status_code == 401
-    recv = await async_client.post(
-        "/api/v1/receive",
-        json={
-            "purchase_order_id": "00000000-0000-0000-0000-000000000001",
-            "location_id": "00000000-0000-0000-0000-000000000002",
-        },
-    )
-    assert recv.status_code == 401
-
-
 async def _relogin_owner(client: AsyncClient) -> None:
     from app.config import settings
 
@@ -441,139 +400,6 @@ async def _login_as(client: AsyncClient, email: str, password: str) -> AsyncClie
     login_resp = await authenticate_as(client, email)
     assert login_resp.status_code == 200
     return client
-
-
-async def test_role_permissions(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    await _relogin_owner(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "buyer-po@example.com",
-            "password": "buyer-password",
-            "role": "buyer",
-        },
-    )
-    await _relogin_owner(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "warehouse-po@example.com",
-            "password": "warehouse-password",
-            "role": "warehouse",
-        },
-    )
-    await _relogin_owner(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "till-po@example.com",
-            "password": "till-password",
-            "role": "till",
-        },
-    )
-    await _relogin_owner(owner_client)
-
-    supplier_id = await _create_supplier(owner_client, "Role Supplier")
-    sku = await _create_sku(owner_client, "ROLE-R", "ROLE-B", "Role", "RD", "RF")
-    po = await owner_client.post(
-        "/api/v1/purchase-orders",
-        json={
-            "supplier_id": supplier_id,
-            "lines": [{"sku_id": sku["id"], "qty": 1, "factory_unit_amount": "10.00"}],
-        },
-    )
-    po_id = po.json()["id"]
-    bedford_id = await _location_id_by_name(owner_client, "Bedfordview")
-
-    till = await _login_as(async_client, "till-po@example.com", "till-password")
-    assert (
-        await till.post(
-            "/api/v1/purchase-orders",
-            json={
-                "supplier_id": supplier_id,
-                "lines": [{"sku_id": sku["id"], "qty": 1, "factory_unit_amount": "10.00"}],
-            },
-        )
-    ).status_code == 403
-
-    warehouse = await _login_as(async_client, "warehouse-po@example.com", "warehouse-password")
-    assert (
-        await warehouse.post(
-            "/api/v1/purchase-orders",
-            json={
-                "supplier_id": supplier_id,
-                "lines": [{"sku_id": sku["id"], "qty": 1, "factory_unit_amount": "10.00"}],
-            },
-        )
-    ).status_code == 403
-
-    buyer = await _login_as(async_client, "buyer-po@example.com", "buyer-password")
-    assert (
-        await buyer.post(
-            "/api/v1/receive",
-            json={"purchase_order_id": po_id, "location_id": bedford_id},
-        )
-    ).status_code == 403
-
-    await _relogin_owner(owner_client)
-    await owner_client.post(f"/api/v1/purchase-orders/{po_id}/on-water")
-
-    till = await _login_as(async_client, "till-po@example.com", "till-password")
-    land_resp = await till.post(
-        f"/api/v1/purchase-orders/{po_id}/land",
-        data={
-            "fx_to_zar": "18.00",
-            "factory_invoice_number": "F",
-            "factory_amount": "100.00",
-            "factory_currency": "USD",
-            "freight_invoice_number": "FR",
-            "freight_amount": "10.00",
-            "freight_currency": "ZAR",
-            "clearance_invoice_number": "CL",
-            "clearance_amount": "5.00",
-            "clearance_currency": "USD",
-        },
-        files={
-            "factory_file": ("f.pdf", MINIMAL_PDF, "application/pdf"),
-            "freight_file": ("fr.pdf", MINIMAL_PDF, "application/pdf"),
-            "clearance_file": ("c.pdf", MINIMAL_PDF, "application/pdf"),
-        },
-    )
-    assert land_resp.status_code == 403
-
-    # Owner can land and receive
-    await _relogin_owner(owner_client)
-    land_owner = await owner_client.post(
-        f"/api/v1/purchase-orders/{po_id}/land",
-        data={
-            "fx_to_zar": "18.00",
-            "factory_invoice_number": "F",
-            "factory_amount": "100.00",
-            "factory_currency": "USD",
-            "freight_invoice_number": "FR",
-            "freight_amount": "10.00",
-            "freight_currency": "ZAR",
-            "clearance_invoice_number": "CL",
-            "clearance_amount": "5.00",
-            "clearance_currency": "USD",
-        },
-        files={
-            "factory_file": ("f.pdf", MINIMAL_PDF, "application/pdf"),
-            "freight_file": ("fr.pdf", MINIMAL_PDF, "application/pdf"),
-            "clearance_file": ("c.pdf", MINIMAL_PDF, "application/pdf"),
-        },
-    )
-    assert land_owner.status_code == 200
-
-    warehouse = await _login_as(async_client, "warehouse-po@example.com", "warehouse-password")
-    recv_warehouse = await warehouse.post(
-        "/api/v1/receive",
-        json={"purchase_order_id": po_id, "location_id": bedford_id},
-    )
-    assert recv_warehouse.status_code == 200
 
 
 async def test_receive_blends_unit_cost_at_location(

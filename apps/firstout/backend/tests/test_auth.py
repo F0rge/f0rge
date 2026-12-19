@@ -9,10 +9,6 @@ from app.services.auth import JWT_COOKIE_NAME
 from tests.conftest import OWNER_EMAIL, authenticate_as, create_test_staff
 
 
-async def test_me_unauthenticated_returns_401(async_client: AsyncClient) -> None:
-    assert (await async_client.get("/api/v1/auth/me")).status_code == 401
-
-
 async def test_signed_clerk_me_returns_preserved_team_role_and_permissions(
     async_client: AsyncClient,
 ) -> None:

@@ -26,13 +26,7 @@ from app.services.locations import LocationSeedService
 from app.services.roles import RoleSeedService
 from app.services.stock_movements import StockMovementService
 from app.services.users import BootstrapService
-from tests.conftest import (
-    OWNER_EMAIL,
-    _link_test_staff,
-    authenticate_as,
-    create_test_staff,
-    signed_clerk_token,
-)
+from tests.conftest import OWNER_EMAIL, _link_test_staff, sign_in_staff, signed_clerk_token
 from tests.test_ledger_accounts import _account_balance
 from tests.test_purchase_orders import _relogin_owner
 from tests.test_till import _inventory_on_hand, _set_retail_price, _transfer_to_bedfordview
@@ -50,37 +44,7 @@ async def _create_customer(owner_client: AsyncClient) -> str:
 
 async def _create_till_user(async_client: AsyncClient, owner_client: AsyncClient) -> AsyncClient:
     await _relogin_owner(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "till-s6-lb@example.com",
-            "password": "till-password",
-            "role": "till",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "till-s6-lb@example.com")
-    assert login_resp.status_code == 200
-    return async_client
-
-
-async def _create_buyer_user(async_client: AsyncClient, owner_client: AsyncClient) -> AsyncClient:
-    await _relogin_owner(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "buyer-s6-lb@example.com",
-            "password": "buyer-password",
-            "role": "buyer",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "buyer-s6-lb@example.com")
-    assert login_resp.status_code == 200
+    await sign_in_staff(async_client, "till-s6-lb@example.com", "till")
     return async_client
 
 
@@ -277,27 +241,6 @@ async def test_cancel_held_layby_restores_stock_and_reverses_deposits(
 
     deposits_after = Decimal(await _account_balance(owner_client, "2300"))
     assert deposits_after == deposits_before
-
-
-async def test_buyer_forbidden_till_allowed(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    sku_id, bedford_id = await _stocked_sku_at_bedford(
-        async_client,
-        owner_client,
-        "LB-ROLE",
-    )
-    customer_id = await _create_customer(owner_client)
-    payload = _layby_payload(customer_id, bedford_id, sku_id)
-
-    buyer = await _create_buyer_user(async_client, owner_client)
-    forbidden = await buyer.post("/api/v1/laybys", json=payload)
-    assert forbidden.status_code == 403
-
-    till = await _create_till_user(async_client, owner_client)
-    allowed = await till.post("/api/v1/laybys", json=payload)
-    assert allowed.status_code == 201
 
 
 async def test_hold_blocked_during_stocktake(

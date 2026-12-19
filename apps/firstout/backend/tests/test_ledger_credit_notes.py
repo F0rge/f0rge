@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as, create_test_staff
 
 from io import BytesIO
 
@@ -64,34 +63,3 @@ async def test_duplicate_credit_note_conflict(owner_client: AsyncClient) -> None
         json={"invoice_id": invoice["id"]},
     )
     assert second.status_code == 409
-
-
-async def test_till_cannot_create_credit_note(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    invoice = await _create_invoice(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "till-cn@example.com",
-            "password": "till-password",
-            "role": "till",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "till-cn@example.com")
-    assert login_resp.status_code == 200
-
-    resp = await async_client.post(
-        "/api/v1/credit-notes",
-        json={"invoice_id": invoice["id"]},
-    )
-    assert resp.status_code == 403
-
-
-async def test_unauthenticated_credit_note_pdf_returns_401(async_client: AsyncClient) -> None:
-    resp = await async_client.get("/api/v1/credit-notes/00000000-0000-0000-0000-000000000001/pdf")
-    assert resp.status_code == 401

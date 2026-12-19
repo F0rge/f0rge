@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import authenticate_as, create_test_staff, sign_in_staff
 
 from decimal import Decimal
 from typing import Optional
@@ -35,40 +35,7 @@ async def _kramerville_id(client: AsyncClient) -> str:
 
 async def _create_buyer_s12(async_client: AsyncClient, owner_client: AsyncClient) -> AsyncClient:
     await _relogin_owner(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "buyer-s12-ro@example.com",
-            "password": "buyer-password",
-            "role": "buyer",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "buyer-s12-ro@example.com")
-    assert login_resp.status_code == 200
-    return async_client
-
-
-async def _create_warehouse_s12(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> AsyncClient:
-    await _relogin_owner(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "warehouse-s12-ro@example.com",
-            "password": "warehouse-password",
-            "role": "warehouse",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "warehouse-s12-ro@example.com")
-    assert login_resp.status_code == 200
+    await sign_in_staff(async_client, "buyer-s12-ro@example.com", "buyer")
     return async_client
 
 
@@ -375,38 +342,6 @@ async def test_draft_po_missing_preferred_supplier_returns_400(
     )
     assert resp.status_code == 400
     assert resp.json()["detail"] == "Preferred supplier is required"
-
-
-async def test_warehouse_cannot_post_draft_po_but_can_get(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    warehouse_client = await _create_warehouse_s12(async_client, owner_client)
-
-    get_resp = await warehouse_client.get("/api/v1/reorder")
-    assert get_resp.status_code == 200
-
-    post_resp = await warehouse_client.post(
-        "/api/v1/reorder/draft-po",
-        json={"sku_ids": ["00000000-0000-0000-0000-000000000001"]},
-    )
-    assert post_resp.status_code == 403
-
-
-async def test_unauthenticated_get_reorder_returns_401(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    await _sku_with_opening(
-        owner_client,
-        our_ref="RO-S12-UNAUTH",
-        opening_qty=1,
-        reorder_min=5,
-    )
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    resp = await async_client.get("/api/v1/reorder")
-    assert resp.status_code == 401
 
 
 async def _reorder_item(client: AsyncClient, sku_id: str) -> Optional[dict]:

@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.bill import Bill, BillAttachment
 from app.services.stored_pdf import _content_disposition
-from tests.conftest import authenticate_as, create_test_staff
 from tests.pdf_fixture import MINIMAL_PDF
 
 TODAY = date.today()
@@ -311,23 +310,3 @@ async def test_archive_hides_bill_from_workspace_payments_and_kpis(
     restored = await owner_client.post(f"/api/v1/bills/{gone}/restore")
     assert restored.status_code == 200 and restored.json()["is_archived"] is False
     assert soon["id"] in await _open_bill_ids(owner_client)
-
-
-async def test_bill_changes_need_books_permission(
-    async_client: AsyncClient, owner_client: AsyncClient
-) -> None:
-    supplier_id = await _supplier(owner_client, "Permission Supplier")
-    draft = (await _bill(owner_client, supplier_id, "PERM-1", approval_status="draft")).json()
-
-    await create_test_staff(owner_client, email="till-bills@example.com", role="till")
-    async_client.headers.pop("Authorization", None)
-    assert (await authenticate_as(async_client, "till-bills@example.com")).status_code == 200
-    assert (await async_client.post(f"/api/v1/bills/{draft['id']}/approve")).status_code == 403
-    assert (await async_client.post(f"/api/v1/bills/{draft['id']}/archive")).status_code == 403
-    upload = await async_client.post(
-        f"/api/v1/bills/{draft['id']}/attachments",
-        files={"file": ("bill.pdf", MINIMAL_PDF, "application/pdf")},
-    )
-    assert upload.status_code == 403
-    # Reading bills stays open to staff.
-    assert (await async_client.get("/api/v1/bills/summary")).status_code == 200

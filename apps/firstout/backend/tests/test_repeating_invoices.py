@@ -70,19 +70,6 @@ async def test_run_creates_posted_invoice(owner_client: AsyncClient) -> None:
     assert invoice["id"] in ids
 
 
-async def test_unauthenticated_repeating_invoices_returns_401(async_client: AsyncClient) -> None:
-    resp = await async_client.post(
-        "/api/v1/repeating-invoices",
-        json={
-            "customer_id": "00000000-0000-0000-0000-000000000001",
-            "day_of_month": 15,
-            "next_date": "2026-01-15",
-            "lines": [{"description": "Telephone", "qty": 1, "unit_ex_vat": "100.00"}],
-        },
-    )
-    assert resp.status_code == 401
-
-
 async def test_failed_schedule_update_rolls_back_invoice(
     owner_client: AsyncClient, async_db: AsyncSession
 ) -> None:

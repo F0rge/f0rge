@@ -11,7 +11,7 @@ from app.models.sku import Sku
 from app.schemas.sales_order import SalesOrderCreate
 from app.services.sales_orders import SalesOrdersService
 from f0rge_core.exceptions import ValidationError
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 from tests.test_fractional_inventory import fractional_sku, locations
 from tests.test_ops_commerce_orders import _paid_order_payload
 from tests.test_ops_commerce_orders import ops_headers as ops_headers
@@ -47,10 +47,7 @@ async def test_sellability_create_patch_read_and_permissions(owner_client):
     assert (
         await owner_client.patch(f"/api/v1/skus/{sku_id}", json={"is_sellable": None})
     ).status_code == 400
-    await create_test_staff(owner_client, email="sellable-warehouse@example.com", role="warehouse")
-    assert (
-        await authenticate_as(owner_client, "sellable-warehouse@example.com")
-    ).status_code == 200
+    await sign_in_staff(owner_client, "sellable-warehouse@example.com", "warehouse")
     assert (
         await owner_client.patch(f"/api/v1/skus/{sku_id}", json={"is_sellable": True})
     ).status_code == 403

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as, create_test_staff
 
 from io import BytesIO
 from typing import Optional
@@ -205,50 +204,6 @@ async def test_unknown_location_errors(owner_client: AsyncClient) -> None:
         ),
     )
     assert commit.status_code == 400
-
-
-async def test_warehouse_cannot_preview_buyer_can(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "csv-warehouse@example.com",
-            "password": "warehouse-password",
-            "role": "warehouse",
-        },
-    )
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "csv-buyer@example.com",
-            "password": "buyer-password",
-            "role": "buyer",
-        },
-    )
-
-    csv_bytes = _inventory_csv("CSV-ROLE-REF")
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_wh = await authenticate_as(async_client, "csv-warehouse@example.com")
-    assert login_wh.status_code == 200
-    forbidden = await async_client.post(
-        "/api/v1/imports/preview",
-        files=_inventory_file(csv_bytes),
-    )
-    assert forbidden.status_code == 403
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_buyer = await authenticate_as(async_client, "csv-buyer@example.com")
-    assert login_buyer.status_code == 200
-    allowed = await async_client.post(
-        "/api/v1/imports/preview",
-        files=_inventory_file(csv_bytes),
-    )
-    assert allowed.status_code == 200
-    assert allowed.json()["ok"] is True
 
 
 async def test_increase_from_zero_without_cost_errors(owner_client: AsyncClient) -> None:

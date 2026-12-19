@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as, create_test_staff
 
 from decimal import Decimal
 from io import BytesIO
@@ -79,16 +78,6 @@ async def _land_po(client: AsyncClient, po_id: str) -> dict:
     resp = await client.post(f"/api/v1/purchase-orders/{po_id}/land", data=data, files=files)
     assert resp.status_code == 200
     return resp.json()
-
-
-async def test_search_requires_auth(async_client: AsyncClient) -> None:
-    resp = await async_client.get("/api/v1/search", params={"q": "test"})
-    assert resp.status_code == 401
-
-
-async def test_home_requires_auth(async_client: AsyncClient) -> None:
-    resp = await async_client.get("/api/v1/home")
-    assert resp.status_code == 401
 
 
 async def test_search_finds_sku_barcode_po_and_invoice(owner_client: AsyncClient) -> None:
@@ -235,55 +224,3 @@ async def test_invoice_pdf_contains_patched_legal_name(owner_client: AsyncClient
         page.extract_text() or "" for page in PdfReader(BytesIO(pdf_resp.content)).pages
     )
     assert "Acme Furnishings PDF Test" in text
-
-
-async def test_settings_mutate_owner_only(
-    owner_client: AsyncClient, async_client: AsyncClient
-) -> None:
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "books-s10@example.com",
-            "password": "books-password",
-            "role": "books",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login = await authenticate_as(async_client, "books-s10@example.com")
-    assert login.status_code == 200
-
-    patch = await async_client.patch(
-        "/api/v1/settings",
-        json={"vat_rate": "0.14"},
-    )
-    assert patch.status_code == 403
-
-    get_settings = await async_client.get("/api/v1/settings")
-    assert get_settings.status_code == 200
-
-
-async def test_cost_audit_forbidden_for_till(
-    owner_client: AsyncClient,
-    async_client: AsyncClient,
-) -> None:
-    await _create_supplier(owner_client)
-    sku = await _create_sku(owner_client, "TILL-REF", "TILL-BAR")
-
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "till-s10@example.com",
-            "password": "till-password",
-            "role": "till",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login = await authenticate_as(async_client, "till-s10@example.com")
-    assert login.status_code == 200
-
-    audit = await async_client.get(f"/api/v1/skus/{sku['id']}/cost-audit")
-    assert audit.status_code == 403

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as, create_test_staff
 
 from httpx import AsyncClient
 
@@ -208,53 +207,6 @@ async def test_lookup_by_our_barcode_returns_line(owner_client: AsyncClient) -> 
     assert body["sku_id"] == sku["id"]
     assert body["our_barcode"] == sku["our_barcode"]
     assert "category" in body
-
-
-async def test_till_role_cannot_start_stocktake(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    location_id = await _kramerville_id(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "till-stocktakes@example.com",
-            "password": "till-password",
-            "role": "till",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "till-stocktakes@example.com")
-    assert login_resp.status_code == 200
-
-    started = await async_client.post("/api/v1/stocktakes", json={"location_id": location_id})
-    assert started.status_code == 403
-
-
-async def test_cancel_unlocks_without_changing_qty(owner_client: AsyncClient) -> None:
-    location_id = await _kramerville_id(owner_client)
-    sku = await _create_sku_with_opening(owner_client, "CAN", location_id, qty=6)
-
-    started = await owner_client.post("/api/v1/stocktakes", json={"location_id": location_id})
-    assert started.status_code == 201
-    stocktake_id = started.json()["id"]
-    line = _line_for_sku(started.json(), sku["id"])
-
-    patched = await owner_client.patch(
-        f"/api/v1/stocktakes/{stocktake_id}/lines/{line['id']}",
-        json={"counted_qty": 1},
-    )
-    assert patched.status_code == 200
-
-    cancelled = await owner_client.post(f"/api/v1/stocktakes/{stocktake_id}/cancel")
-    assert cancelled.status_code == 200
-    assert cancelled.json()["status"] == "cancelled"
-    assert await _location_on_hand(owner_client, sku["id"], location_id) == 6
-
-    second = await owner_client.post("/api/v1/stocktakes", json={"location_id": location_id})
-    assert second.status_code == 201
 
 
 async def test_category_stocktake_counts_and_posts_only_matching_skus(

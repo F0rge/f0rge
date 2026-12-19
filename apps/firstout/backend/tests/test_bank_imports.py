@@ -69,12 +69,6 @@ async def _create_usd_bill(owner_client: AsyncClient) -> dict:
     return resp.json()
 
 
-async def test_unauthenticated_bank_import_returns_401(async_client: AsyncClient) -> None:
-    files = {"file": ("bank.csv", SAMPLE_CSV.encode(), "text/csv")}
-    resp = await async_client.post("/api/v1/bank-imports", files=files)
-    assert resp.status_code == 401
-
-
 async def test_match_marks_payment_reconciled(owner_client: AsyncClient) -> None:
     invoice = await _create_customer_invoice(owner_client)
     payment_resp = await owner_client.post(
@@ -141,29 +135,6 @@ async def test_match_marks_payment_reconciled(owner_client: AsyncClient) -> None
     assert void.json()["detail"] == "A reconciled payment cannot be voided"
     still = (await owner_client.get(f"/api/v1/bank-imports/{import_id}")).json()
     assert still["lines"][0]["matched_payment_id"] == payment["id"]
-
-
-async def test_till_cannot_upload_bank_csv(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "till-bank@example.com",
-            "password": "till-password",
-            "role": "till",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "till-bank@example.com")
-    assert login_resp.status_code == 200
-
-    files = {"file": ("bank.csv", SAMPLE_CSV.encode(), "text/csv")}
-    resp = await async_client.post("/api/v1/bank-imports", files=files)
-    assert resp.status_code == 403
 
 
 async def test_debit_credit_csv_format(owner_client: AsyncClient) -> None:

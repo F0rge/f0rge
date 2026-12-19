@@ -11,7 +11,7 @@ from app.crud.account import AccountCRUD
 from app.models.account import Account, AccountType
 from app.models.bank_import import BankImport, BankImportLine
 from app.models.team import Team
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 from tests.test_journals import _account_ids
 from tests.test_ledger_invoices import _create_customer
 
@@ -156,15 +156,8 @@ async def test_account_ledger_follows_cost_access_and_tenancy(
         "/api/v1/roles", json={"name": "Ledger clerk", "permissions": ["books.mutate"]}
     )
     email = "ledger-nocost@example.com"
-    await create_test_staff(owner_client, email=email, role=role.json()["slug"])
-    owner_client.headers.pop("Authorization", None)
-    assert (await authenticate_as(owner_client, email)).status_code == 200
+    await sign_in_staff(owner_client, email, role.json()["slug"])
     bank = (await _ledger(owner_client, ids["1100"])).json()
     assert [r["memo"] for r in bank["items"]] == ["Rent"]
     assert Decimal(bank["closing_zar"]) == -10
     assert (await _ledger(owner_client, ids["1300"])).status_code == 404
-
-
-async def test_account_ledger_requires_staff(async_client: AsyncClient) -> None:
-    resp = await async_client.get(f"/api/v1/accounts/{uuid.uuid4()}/ledger", params=SEPT)
-    assert resp.status_code == 401

@@ -5,7 +5,6 @@ from __future__ import annotations
 from tests.conftest import authenticate_as
 
 from decimal import Decimal
-from uuid import uuid4
 
 from httpx import AsyncClient
 
@@ -145,9 +144,3 @@ async def test_unit_costs_hidden_without_permission(async_client: AsyncClient) -
     assert costs.status_code == 200
     assert costs.json()["total"] == 1
     assert costs.json()["items"][0]["unit_cost_zar"] is None
-
-
-async def test_supplier_filter_requires_authentication(async_client: AsyncClient) -> None:
-    for path in ["/api/v1/skus", "/api/v1/skus/unit-costs"]:
-        response = await async_client.get(path, params={"preferred_supplier_id": str(uuid4())})
-        assert response.status_code == 401

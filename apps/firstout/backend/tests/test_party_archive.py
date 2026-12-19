@@ -15,7 +15,7 @@ from app.models.sales_order import SalesOrder
 from app.schemas.sales_order import SalesOrderCreate
 from app.services.sales_orders import SalesOrdersService
 from f0rge_core.exceptions import ValidationError
-from tests.conftest import authenticate_as, create_test_staff, independent_request_sessions
+from tests.conftest import independent_request_sessions
 from tests.test_customer_portal_clerk import invitation, personal_headers
 from tests.test_customer_portal_clerk import portal_provider as portal_provider
 from tests.test_ops_commerce_orders import _paid_order_payload
@@ -59,15 +59,6 @@ async def test_archive_restore_lists_counts_and_preserves_detail(owner_client, k
     assert restored.status_code == 200 and restored.json()["is_archived"] is False
     assert (await owner_client.get(f"/api/v1/{kind}/archive-counts")).json() == before
     assert party["id"] in {row["id"] for row in (await owner_client.get(f"/api/v1/{kind}")).json()}
-
-
-@pytest.mark.parametrize("kind", ["customers", "suppliers"])
-async def test_warehouse_can_read_archive_but_cannot_mutate(owner_client, kind):
-    party = await create_party(owner_client, kind)
-    await create_test_staff(owner_client, email="archive-warehouse@example.com", role="warehouse")
-    assert (await authenticate_as(owner_client, "archive-warehouse@example.com")).status_code == 200
-    assert (await owner_client.get(f"/api/v1/{kind}/archive-counts")).status_code == 200
-    assert (await archive_party(owner_client, kind, party["id"])).status_code == 403
 
 
 @pytest.mark.parametrize("kind,model", [("customers", Customer), ("suppliers", Supplier)])

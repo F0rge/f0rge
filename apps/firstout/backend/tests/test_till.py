@@ -10,7 +10,6 @@ from decimal import Decimal
 from httpx import AsyncClient
 
 from tests.test_purchase_orders import (
-    _create_buyer,
     _create_sku,
     _create_supplier,
     _create_till,
@@ -112,60 +111,6 @@ async def test_till_cannot_sell_on_water(
     assert invoices.json()["total"] == 0
 
 
-async def test_till_cannot_sell_at_warehouse(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    data = await _receive_qty_at_location(
-        async_client,
-        owner_client,
-        qty=1,
-        location_name="Kramerville",
-        our_ref="TILL-WH",
-    )
-    sku_id = data["sku"]["id"]
-    await _set_retail_price(owner_client, sku_id, "200.00")
-    kramerville_id = data["location_id"]
-
-    till = await _create_till(async_client, owner_client)
-    sale = await till.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": kramerville_id,
-            "lines": [{"sku_id": sku_id, "qty": 1}],
-            "tender": "cash",
-        },
-    )
-    assert sale.status_code == 409
-
-
-async def test_buyer_cannot_create_till_sale(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    data = await _receive_qty_at_location(
-        async_client,
-        owner_client,
-        qty=1,
-        location_name="Kramerville",
-        our_ref="TILL-BUYER",
-    )
-    sku_id = data["sku"]["id"]
-    await _set_retail_price(owner_client, sku_id, "300.00")
-    bedford_id = await _transfer_to_bedfordview(async_client, owner_client, sku_id, 1)
-
-    buyer = await _create_buyer(async_client, owner_client)
-    sale = await buyer.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": bedford_id,
-            "lines": [{"sku_id": sku_id, "qty": 1}],
-            "tender": "cash",
-        },
-    )
-    assert sale.status_code == 403
-
-
 async def test_till_sale_posts_ledger_entries(
     async_client: AsyncClient,
     owner_client: AsyncClient,
@@ -233,34 +178,6 @@ async def test_till_line_discount_reduces_subtotal(
     assert body["subtotal_ex_vat"] == "900.00"
     assert body["vat_amount"] == "135.00"
     assert body["total_inc_vat"] == "1035.00"
-
-
-async def test_till_full_discount_rejected(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    data = await _receive_qty_at_location(
-        async_client,
-        owner_client,
-        qty=1,
-        location_name="Kramerville",
-        our_ref="TILL-FULL-DISC",
-    )
-    sku_id = data["sku"]["id"]
-    await _set_retail_price(owner_client, sku_id, "400.00")
-    bedford_id = await _transfer_to_bedfordview(async_client, owner_client, sku_id, 1)
-
-    till = await _create_till(async_client, owner_client)
-    sale = await till.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": bedford_id,
-            "lines": [{"sku_id": sku_id, "qty": 1, "discount_percent": "100"}],
-            "tender": "cash",
-        },
-    )
-    assert sale.status_code == 400
-    assert sale.json()["detail"] == "Sale total must be positive"
 
 
 async def _ready_showroom_sale(

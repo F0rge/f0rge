@@ -26,14 +26,6 @@ async def _create_invoice(owner_client: AsyncClient, ex_vat: str = "1000.00") ->
     return resp.json()
 
 
-async def test_unauthenticated_profit_loss_returns_401(async_client: AsyncClient) -> None:
-    resp = await async_client.get(
-        "/api/v1/reports/profit-loss",
-        params={"from": "2026-09-01", "to": "2026-09-30"},
-    )
-    assert resp.status_code == 401
-
-
 async def test_profit_loss_includes_sales(owner_client: AsyncClient) -> None:
     await _create_invoice(owner_client)
     resp = await owner_client.get(

@@ -17,7 +17,7 @@ from app.crud.sku import SKU_PHOTO_KEY_COLUMNS
 from app.models.sku import Sku
 from app.services import object_storage
 from app.services.skus import photo_version
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 
 REVALIDATE = "private, no-cache"
 
@@ -131,8 +131,7 @@ async def test_missing_photos_are_404_and_any_staff_member_may_look(owner_client
     assert (await owner_client.get(f"{url}?size=thumb&slot=7")).status_code == 422
 
     etag = (await owner_client.get(f"{url}?size=thumb")).headers["etag"]
-    await create_test_staff(owner_client, email="photo-till@example.com", role="till")
-    assert (await authenticate_as(owner_client, "photo-till@example.com")).status_code == 200
+    await sign_in_staff(owner_client, "photo-till@example.com", "till")
     assert (await owner_client.get(f"{url}?size=thumb")).status_code == 200
     owner_client.headers.pop("Authorization")
     assert (await owner_client.get(f"{url}?size=thumb")).status_code == 401

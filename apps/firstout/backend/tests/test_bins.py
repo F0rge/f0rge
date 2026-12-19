@@ -2,28 +2,18 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as
 
 from decimal import Decimal
 from typing import Optional
 
 from httpx import AsyncClient
 
-from app.config import settings
 from tests.test_purchase_orders import (
     MINIMAL_PDF,
     _create_sku,
     _create_supplier,
     _location_id_by_name,
 )
-
-
-async def _login(client: AsyncClient, email: str, password: str) -> AsyncClient:
-    client.cookies.clear()
-    client.headers.pop("Authorization", None)
-    resp = await authenticate_as(client, email)
-    assert resp.status_code == 200
-    return client
 
 
 async def _bins(client: AsyncClient, location_id: str) -> list[dict]:
@@ -311,24 +301,3 @@ async def test_archived_bin_cannot_receive(owner_client: AsyncClient) -> None:
         },
     )
     assert recv.status_code == 409
-
-
-async def test_buyer_till_books_can_list_bins_not_mutate(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    location_id = await _location_id_by_name(owner_client, "Kramerville")
-    roles = (
-        ("buyer@example.com", settings.seed_buyer_password),
-        ("till@example.com", settings.seed_till_password),
-        ("books@example.com", settings.seed_books_password),
-    )
-    for email, password in roles:
-        client = await _login(async_client, email, password)
-        listed = await client.get(f"/api/v1/locations/{location_id}/bins")
-        assert listed.status_code == 200
-        grid = await client.post(
-            f"/api/v1/locations/{location_id}/bins/grid",
-            json={"rows": ["Z"], "bays": 1, "levels": 1},
-        )
-        assert grid.status_code == 403

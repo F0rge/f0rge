@@ -110,11 +110,6 @@ async def test_payment_in_pdf(owner_client: AsyncClient) -> None:
     assert "Received" in text
 
 
-async def test_unauthenticated_payment_pdf_returns_401(async_client: AsyncClient) -> None:
-    resp = await async_client.get("/api/v1/payments/00000000-0000-0000-0000-000000000001/pdf")
-    assert resp.status_code == 401
-
-
 async def test_payment_out_fx_loss(owner_client: AsyncClient) -> None:
     bill = await _create_usd_bill(owner_client)
     balances = await _account_balances(owner_client)

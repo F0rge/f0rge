@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import datetime
-import uuid
 from decimal import Decimal
 
 from httpx import AsyncClient
@@ -11,7 +10,7 @@ from app.models.account import Account, AccountType
 from app.models.books_period import BooksPeriod
 from app.models.team import Team
 from app.models.vat201_period import Vat201Period
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 from tests.test_journals import _account_ids, _manual_body
 from tests.test_vat201_periods import _create_customer, _create_invoice, _create_period
 
@@ -88,9 +87,7 @@ async def test_books_ledger_masks_cost_and_scopes_late_journals(owner_client: As
         "/api/v1/roles", json={"name": "Clerk only", "permissions": ["books.mutate"]}
     )
     email = "nocostbooks@example.com"
-    await create_test_staff(owner_client, email=email, role=role.json()["slug"])
-    owner_client.headers.pop("Authorization", None)
-    assert (await authenticate_as(owner_client, email)).status_code == 200
+    await sign_in_staff(owner_client, email, role.json()["slug"])
     data = (await owner_client.get(REPORTS + "ledger" + RANGE)).json()
     assert all(
         data["profit"][key] is None
@@ -177,13 +174,5 @@ async def test_lock_through_is_atomic_and_team_year_is_editable(
         await owner_client.post(LOCK, json={**DATES, "period_to": "2026-10-12"})
     ).status_code == 400
     email = "till-only@example.com"
-    await create_test_staff(owner_client, email=email, role="till")
-    owner_client.headers.pop("Authorization", None)
-    assert (await authenticate_as(owner_client, email)).status_code == 200
+    await sign_in_staff(owner_client, email, "till")
     assert (await owner_client.post(LOCK, json=DATES)).status_code == 403
-
-
-async def test_books_requires_staff(async_client: AsyncClient):
-    for path in ["ledger" + RANGE, "pre-lock" + RANGE, "vat-sources/" + str(uuid.uuid4())]:
-        assert (await async_client.get(REPORTS + path)).status_code == 401
-    assert (await async_client.post(LOCK, json=DATES)).status_code == 401

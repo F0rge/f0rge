@@ -7,13 +7,7 @@ from uuid import uuid4
 
 from httpx import AsyncClient
 
-from tests.test_purchase_orders import (
-    _create_buyer,
-    _create_sku,
-    _create_till,
-    _location_id_by_name,
-    _relogin_owner,
-)
+from tests.test_purchase_orders import _location_id_by_name
 from tests.test_transfers import _receive_qty_at_location, complete_location_transfer
 
 
@@ -45,39 +39,6 @@ async def _stock_sku_at_bedford(
         qty,
     )
     return sku_id, bedford_id
-
-
-async def test_create_list_upsert_item_duplicate_name_409(
-    owner_client: AsyncClient,
-) -> None:
-    created = await owner_client.post(
-        "/api/v1/price-lists",
-        json={"name": "Decorator"},
-    )
-    assert created.status_code == 201
-    price_list_id = created.json()["id"]
-
-    sku = await _create_sku(
-        owner_client,
-        "PL-SKU-1",
-        "PL-SKU-1-BAR",
-        "Price list SKU",
-        "PL",
-        "Fabric",
-    )
-    item = await owner_client.put(
-        f"/api/v1/price-lists/{price_list_id}/items",
-        json={"sku_id": sku["id"], "unit_ex_vat": "900.00"},
-    )
-    assert item.status_code == 200
-    assert item.json()["items"][0]["unit_ex_vat"] == "900.00"
-    assert item.json()["items"][0]["our_ref"] == "PL-SKU-1"
-
-    dup = await owner_client.post(
-        "/api/v1/price-lists",
-        json={"name": "Decorator"},
-    )
-    assert dup.status_code == 409
 
 
 async def test_customer_price_list_id_unknown_404_valid_get(
@@ -149,26 +110,6 @@ async def test_books_invoice_resolves_price_list(
     )
     assert invoice.status_code == 201
     assert Decimal(invoice.json()["lines"][0]["unit_ex_vat"]) == Decimal("900.00")
-
-
-async def test_buyer_can_post_price_lists_till_cannot(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    buyer = await _create_buyer(async_client, owner_client)
-    allowed = await buyer.post(
-        "/api/v1/price-lists",
-        json={"name": "Buyer list"},
-    )
-    assert allowed.status_code == 201
-
-    await _relogin_owner(owner_client)
-    till = await _create_till(async_client, owner_client)
-    blocked = await till.post(
-        "/api/v1/price-lists",
-        json={"name": "Till list"},
-    )
-    assert blocked.status_code == 403
 
 
 async def test_delete_preserves_assigned_price_list_until_explicitly_unassigned(

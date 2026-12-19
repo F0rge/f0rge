@@ -8,23 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
-from tests.conftest import OWNER_EMAIL, authenticate_as, create_test_staff
+from tests.conftest import OWNER_EMAIL, create_test_staff
 from tests.test_purchase_orders import _location_id_by_name
-
-
-async def test_non_owner_cannot_list_users(owner_client: AsyncClient) -> None:
-    await create_test_staff(owner_client, email="buyer-list@example.com", role="buyer")
-    assert (await authenticate_as(owner_client, "buyer-list@example.com")).status_code == 200
-    assert (await owner_client.get("/api/v1/users")).status_code == 403
-
-
-async def test_non_owner_cannot_create_user(async_client: AsyncClient) -> None:
-    assert (await authenticate_as(async_client, "buyer@example.com")).status_code == 200
-    response = await async_client.post(
-        "/api/v1/users",
-        json={"email": "another@example.com", "password": "another-password", "role": "warehouse"},
-    )
-    assert response.status_code == 403
 
 
 async def test_disabled_home_owner_cannot_count_as_remaining_owner(

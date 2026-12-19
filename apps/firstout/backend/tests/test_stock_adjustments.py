@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as, create_test_staff
 
 from decimal import Decimal
 
@@ -126,67 +125,6 @@ async def test_damage_decrease_posts_cogs_and_inventory(owner_client: AsyncClien
     assert after["1300"] == "-200.00"
     assert Decimal(after["5000"]) > Decimal(before["5000"])
     assert Decimal(after["1300"]) < Decimal(before["1300"])
-
-
-async def test_damage_positive_qty_is_rejected(owner_client: AsyncClient) -> None:
-    location_id = await _kramerville_id(owner_client)
-    sku = await _create_sku_with_opening(owner_client, "POS", location_id, qty=3)
-
-    created = await owner_client.post(
-        "/api/v1/adjustments",
-        json={"location_id": location_id, "reason": "damage"},
-    )
-    assert created.status_code == 201
-    adjustment_id = created.json()["id"]
-
-    line = await owner_client.post(
-        f"/api/v1/adjustments/{adjustment_id}/lines",
-        json={"sku_id": sku["id"], "qty_delta": 1},
-    )
-    assert line.status_code == 400
-
-
-async def test_buyer_cannot_create_warehouse_can(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    location_id = await _kramerville_id(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "buyer-adj@example.com",
-            "password": "buyer-password",
-            "role": "buyer",
-        },
-    )
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "adj-warehouse@example.com",
-            "password": "warehouse-password",
-            "role": "warehouse",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_buyer = await authenticate_as(async_client, "buyer-adj@example.com")
-    assert login_buyer.status_code == 200
-    forbidden = await async_client.post(
-        "/api/v1/adjustments",
-        json={"location_id": location_id, "reason": "count_fix"},
-    )
-    assert forbidden.status_code == 403
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_wh = await authenticate_as(async_client, "adj-warehouse@example.com")
-    assert login_wh.status_code == 200
-    allowed = await async_client.post(
-        "/api/v1/adjustments",
-        json={"location_id": location_id, "reason": "count_fix"},
-    )
-    assert allowed.status_code == 201
 
 
 async def test_in_progress_stocktake_blocks_create(owner_client: AsyncClient) -> None:

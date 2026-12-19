@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.tax_invoice import InvoiceLine
 from tests.catalogue_lists import ensure_categories
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import authenticate_as, sign_in_staff
 from tests.test_picks import _kit, _on_hand_or_zero, _put_bom
 from tests.test_purchase_orders import (
     _location_id_by_name,
@@ -28,56 +28,8 @@ from tests.test_transfers import _receive_qty_at_location, complete_location_tra
 
 async def _login_till(client: AsyncClient, owner_client: AsyncClient) -> AsyncClient:
     await _relogin_owner(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "till-po@example.com",
-            "password": "till-password",
-            "role": "till",
-        },
-    )
-
-    client.cookies.clear()
-    client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(client, "till-po@example.com")
-    assert login_resp.status_code == 200
+    await sign_in_staff(client, "till-po@example.com", "till")
     return client
-
-
-async def _create_till_user(async_client: AsyncClient, owner_client: AsyncClient) -> AsyncClient:
-    await _relogin_owner(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "till-s5-rtn@example.com",
-            "password": "till-password",
-            "role": "till",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "till-s5-rtn@example.com")
-    assert login_resp.status_code == 200
-    return async_client
-
-
-async def _create_buyer_user(async_client: AsyncClient, owner_client: AsyncClient) -> AsyncClient:
-    await _relogin_owner(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "buyer-s5-rtn@example.com",
-            "password": "buyer-password",
-            "role": "buyer",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "buyer-s5-rtn@example.com")
-    assert login_resp.status_code == 200
-    return async_client
 
 
 async def _till_sale(
@@ -498,27 +450,6 @@ async def test_books_invoice_restock_rejected_write_off_allowed(
     completed = await owner_client.post(f"/api/v1/returns/{return_id}/complete")
     assert completed.status_code == 200
     assert completed.json()["credit_note_id"] is not None
-
-
-async def test_buyer_cannot_create_return_till_can(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    _, bedford_id, invoice_id, sale = await _till_sale(
-        async_client,
-        owner_client,
-        "RTN-ROLE",
-    )
-    invoice_line_id = sale["lines"][0]["id"]
-    payload = _return_payload(invoice_id, bedford_id, invoice_line_id, "write_off")
-
-    buyer = await _create_buyer_user(async_client, owner_client)
-    forbidden = await buyer.post("/api/v1/returns", json=payload)
-    assert forbidden.status_code == 403
-
-    till = await _create_till_user(async_client, owner_client)
-    allowed = await till.post("/api/v1/returns", json=payload)
-    assert allowed.status_code == 201
 
 
 async def test_restock_complete_blocked_during_stocktake(

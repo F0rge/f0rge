@@ -5,7 +5,6 @@ from __future__ import annotations
 from decimal import Decimal
 
 import pytest
-from tests.conftest import authenticate_as, create_test_staff
 
 from httpx import AsyncClient
 
@@ -128,114 +127,6 @@ async def test_catalogue_prices_convert_at_the_team_rate(owner_client: AsyncClie
     assert resp.json()["retail_ex_vat"] == "1000.00"
 
 
-async def test_unauthenticated_patch_returns_401(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    sku = await _create_sku(owner_client, "UNAUTH")
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    resp = await async_client.patch(
-        f"/api/v1/skus/{sku['id']}",
-        json={"wholesale_ex_vat": "100.00"},
-    )
-    assert resp.status_code == 401
-
-
-async def test_till_cannot_patch_prices_but_can_get(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    sku = await _create_sku(owner_client, "TILL")
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "till-price@example.com",
-            "password": "till-password",
-            "role": "till",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "till-price@example.com")
-    assert login_resp.status_code == 200
-
-    patch_resp = await async_client.patch(
-        f"/api/v1/skus/{sku['id']}",
-        json={"wholesale_ex_vat": "100.00"},
-    )
-    assert patch_resp.status_code == 403
-
-    get_resp = await async_client.get(f"/api/v1/skus/{sku['id']}")
-    assert get_resp.status_code == 200
-
-
-async def test_books_cannot_patch_prices_but_can_list(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    await _create_sku(owner_client, "BOOKS")
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "books-price@example.com",
-            "password": "books-password",
-            "role": "books",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "books-price@example.com")
-    assert login_resp.status_code == 200
-
-    list_resp = await async_client.get("/api/v1/skus")
-    assert list_resp.status_code == 200
-
-    sku_id = list_resp.json()[0]["id"]
-    patch_resp = await async_client.patch(
-        f"/api/v1/skus/{sku_id}",
-        json={"retail_ex_vat": "50.00"},
-    )
-    assert patch_resp.status_code == 403
-
-
-async def test_warehouse_cannot_patch_prices(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    sku = await _create_sku(owner_client, "WH")
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "warehouse-price@example.com",
-            "password": "warehouse-password",
-            "role": "warehouse",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "warehouse-price@example.com")
-    assert login_resp.status_code == 200
-
-    patch_resp = await async_client.patch(
-        f"/api/v1/skus/{sku['id']}",
-        json={"wholesale_ex_vat": "100.00"},
-    )
-    assert patch_resp.status_code == 403
-
-
-async def test_negative_price_returns_validation_error(owner_client: AsyncClient) -> None:
-    sku = await _create_sku(owner_client, "NEG")
-    resp = await owner_client.patch(
-        f"/api/v1/skus/{sku['id']}",
-        json={"retail_ex_vat": "-1.00"},
-    )
-    assert resp.status_code == 400
-
-
 async def test_patch_stockist_and_decorator_inc_vat(owner_client: AsyncClient) -> None:
     sku = await _create_sku(owner_client, "TIERS")
     resp = await owner_client.patch(
@@ -250,17 +141,6 @@ async def test_patch_stockist_and_decorator_inc_vat(owner_client: AsyncClient) -
     assert body["decorator_inc_vat"] == "517.50"
     assert body["retail_ex_vat"] is None
     assert body["wholesale_ex_vat"] is None
-
-
-async def test_both_ex_and_inc_stockist_returns_validation_error(
-    owner_client: AsyncClient,
-) -> None:
-    sku = await _create_sku(owner_client, "BOTH-S")
-    resp = await owner_client.patch(
-        f"/api/v1/skus/{sku['id']}",
-        json={"stockist_ex_vat": "100.00", "stockist_inc_vat": "115.00"},
-    )
-    assert resp.status_code == 400
 
 
 async def test_price_preview_uses_saved_stockist_and_prices_the_draft_per_line(

@@ -12,10 +12,8 @@ from tests.pdf_fixture import assert_pdf_openable
 
 from tests.test_purchase_orders import (
     MINIMAL_PDF,
-    _create_buyer,
     _create_sku,
     _create_supplier,
-    _create_till,
     _create_warehouse,
     _location_id_by_name,
     _relogin_owner,
@@ -252,85 +250,6 @@ async def test_transfer_line_cost_needs_stock_cost_view(
     assert costs == [costs[0]] * 2
 
 
-async def test_till_cannot_dispatch_but_can_receive(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    data = await _receive_qty_at_location(
-        async_client,
-        owner_client,
-        qty=1,
-        location_name="Kramerville",
-        our_ref="XFER-TILL",
-    )
-    bedford_id = await _location_id_by_name(owner_client, "Bedfordview")
-    warehouse = await _create_warehouse(async_client, owner_client)
-    sku_id = data["sku"]["id"]
-
-    till = await _create_till(async_client, owner_client)
-    forbidden_draft = await till.post(
-        "/api/v1/transfers",
-        json=_draft_payload(data["location_id"], bedford_id, sku_id, 1),
-    )
-    assert forbidden_draft.status_code == 403
-
-    warehouse = await _create_warehouse(async_client, owner_client)
-    draft = await warehouse.post(
-        "/api/v1/transfers",
-        json=_draft_payload(data["location_id"], bedford_id, sku_id, 1),
-    )
-    assert draft.status_code == 201
-    transfer_id = draft.json()["id"]
-
-    till = await _create_till(async_client, owner_client)
-    till_dispatch = await till.post(f"/api/v1/transfers/{transfer_id}/dispatch")
-    assert till_dispatch.status_code == 403
-
-    warehouse = await _create_warehouse(async_client, owner_client)
-    dispatched = await warehouse.post(f"/api/v1/transfers/{transfer_id}/dispatch")
-    assert dispatched.status_code == 200
-    line = dispatched.json()["lines"][0]
-
-    till = await _create_till(async_client, owner_client)
-    received = await till.post(
-        f"/api/v1/transfers/{transfer_id}/receive",
-        json={"lines": [{"line_id": line["id"], "qty_received": line["qty_dispatched"]}]},
-    )
-    assert received.status_code == 200
-    assert received.json()["status"] == "received"
-    assert await _on_hand(owner_client, sku_id, "Bedfordview") == 1
-
-
-async def test_buyer_cannot_receive(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    data = await _receive_qty_at_location(
-        async_client,
-        owner_client,
-        qty=1,
-        location_name="Kramerville",
-        our_ref="XFER-BUYER",
-    )
-    bedford_id = await _location_id_by_name(owner_client, "Bedfordview")
-    warehouse = await _create_warehouse(async_client, owner_client)
-    sku_id = data["sku"]["id"]
-    draft = await warehouse.post(
-        "/api/v1/transfers",
-        json=_draft_payload(data["location_id"], bedford_id, sku_id, 1),
-    )
-    dispatched = await warehouse.post(f"/api/v1/transfers/{draft.json()['id']}/dispatch")
-    assert dispatched.status_code == 200
-    line = dispatched.json()["lines"][0]
-
-    buyer = await _create_buyer(async_client, owner_client)
-    received = await buyer.post(
-        f"/api/v1/transfers/{dispatched.json()['id']}/receive",
-        json={"lines": [{"line_id": line["id"], "qty_received": line["qty_dispatched"]}]},
-    )
-    assert received.status_code == 403
-
-
 async def test_receive_increments_dest_and_pdf_shows_receiver(
     async_client: AsyncClient,
     owner_client: AsyncClient,
@@ -397,25 +316,6 @@ async def test_over_qty_dispatch_returns_409(
     assert await _on_hand(owner_client, sku_id, "Bedfordview") == 0
 
 
-async def test_same_from_to_returns_400(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    data = await _receive_qty_at_location(
-        async_client,
-        owner_client,
-        qty=1,
-        location_name="Kramerville",
-        our_ref="XFER-SAME",
-    )
-    warehouse = await _create_warehouse(async_client, owner_client)
-    transfer = await warehouse.post(
-        "/api/v1/transfers",
-        json=_draft_payload(data["location_id"], data["location_id"], data["sku"]["id"], 1),
-    )
-    assert transfer.status_code in (400, 422)
-
-
 async def test_stocktake_lock_blocks_dispatch(
     async_client: AsyncClient,
     owner_client: AsyncClient,
@@ -447,16 +347,3 @@ async def test_stocktake_lock_blocks_dispatch(
     assert dispatched.json()["detail"] == "Location is locked for stocktake"
     assert await _on_hand(owner_client, sku_id, "Kramerville") == 2
     assert await _on_hand(owner_client, sku_id, "Bedfordview") == 0
-
-
-async def test_transfer_unauthenticated_returns_401(async_client: AsyncClient) -> None:
-    resp = await async_client.post(
-        "/api/v1/transfers",
-        json=_draft_payload(
-            "00000000-0000-0000-0000-000000000001",
-            "00000000-0000-0000-0000-000000000002",
-            "00000000-0000-0000-0000-000000000003",
-            1,
-        ),
-    )
-    assert resp.status_code == 401

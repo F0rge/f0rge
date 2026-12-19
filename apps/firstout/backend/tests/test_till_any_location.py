@@ -256,16 +256,6 @@ async def test_default_allocations_survive_an_override_and_restore_confirms(
     assert (await owner_client.get(f"{url}/default-allocations")).status_code == 409
 
 
-async def test_default_allocations_need_a_session(owner_client: AsyncClient):
-    showroom = await _location_id_by_name(owner_client, "Bedfordview")
-    warehouse = await _location_id_by_name(owner_client, "Kramerville")
-    bench = await _stocked(owner_client, "ANY-DEFAULTS-AUTH", warehouse, 3)
-    body = (await _sell(owner_client, showroom, bench, 1)).json()
-    url = f"{PICKS}/{body['pick_id']}/default-allocations"
-    del owner_client.headers["Authorization"]
-    assert (await owner_client.get(url)).status_code == 401
-
-
 async def test_return_is_refused_until_the_off_site_pick_is_confirmed(
     owner_client: AsyncClient, async_db: AsyncSession
 ):

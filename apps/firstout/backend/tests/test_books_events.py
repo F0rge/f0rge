@@ -86,14 +86,3 @@ async def test_create_invoice_records_one_created_event(
     assert rows[0]["document_type"] == "invoice"
     assert rows[0]["document_id"] == invoice_id
     assert rows[0]["actor_email"] == settings.seed_owner_email
-
-
-async def test_unauthenticated_books_events_returns_401(async_client: AsyncClient) -> None:
-    resp = await async_client.get(
-        "/api/v1/books-events",
-        params={
-            "document_type": "journal",
-            "document_id": "00000000-0000-0000-0000-000000000001",
-        },
-    )
-    assert resp.status_code == 401

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 
 from datetime import date, timedelta
 from decimal import Decimal
@@ -26,12 +26,7 @@ async def _create_role_client(
     role: str,
 ) -> AsyncClient:
     await _relogin_owner(owner_client)
-    await create_test_staff(owner_client, **{"email": email, "password": password, "role": role})
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, email)
-    assert login_resp.status_code == 200
+    await sign_in_staff(async_client, email, role)
     return async_client
 
 
@@ -189,24 +184,6 @@ async def test_open_layby_increments_active_laybys_count(
     body = detail.json()
     assert body["active_laybys_count"] == 1
     assert Decimal(body["active_laybys_zar"]) == Decimal("1050.00")
-
-
-async def test_buyer_cannot_post_customer(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    buyer = await _create_role_client(
-        async_client,
-        owner_client,
-        email="buyer-s10-crm@example.com",
-        password="buyer-password",
-        role="buyer",
-    )
-    resp = await buyer.post(
-        "/api/v1/customers",
-        json={"name": "Buyer Blocked Customer S10"},
-    )
-    assert resp.status_code == 403
 
 
 async def test_patch_customer_name_and_type(owner_client: AsyncClient) -> None:

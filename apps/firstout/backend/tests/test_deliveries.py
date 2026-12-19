@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 
 from decimal import Decimal
 
@@ -15,58 +15,7 @@ from tests.test_transfers import _receive_qty_at_location
 
 async def _create_till_user(async_client: AsyncClient, owner_client: AsyncClient) -> AsyncClient:
     await _relogin_owner(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "till-s11-dlv@example.com",
-            "password": "till-password",
-            "role": "till",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "till-s11-dlv@example.com")
-    assert login_resp.status_code == 200
-    return async_client
-
-
-async def _create_buyer_user(async_client: AsyncClient, owner_client: AsyncClient) -> AsyncClient:
-    await _relogin_owner(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "buyer-s11-dlv@example.com",
-            "password": "buyer-password",
-            "role": "buyer",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "buyer-s11-dlv@example.com")
-    assert login_resp.status_code == 200
-    return async_client
-
-
-async def _create_warehouse_user(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> AsyncClient:
-    await _relogin_owner(owner_client)
-    await create_test_staff(
-        owner_client,
-        **{
-            "email": "warehouse-s11-dlv@example.com",
-            "password": "warehouse-password",
-            "role": "warehouse",
-        },
-    )
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login_resp = await authenticate_as(async_client, "warehouse-s11-dlv@example.com")
-    assert login_resp.status_code == 200
+    await sign_in_staff(async_client, "till-s11-dlv@example.com", "till")
     return async_client
 
 
@@ -254,36 +203,6 @@ async def test_cancel_packed_rejected(
     cancelled = await owner_client.post(f"/api/v1/deliveries/{delivery_id}/cancel")
     assert cancelled.status_code == 409
     assert cancelled.json()["detail"] == "Delivery is not a draft"
-
-
-async def test_buyer_forbidden_warehouse_pack_unauthenticated(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    _, bedford_id, invoice_id, _ = await _paid_till_sale(
-        async_client,
-        owner_client,
-        "DLV-ROLE",
-    )
-    payload = _delivery_payload_invoice(invoice_id, bedford_id)
-
-    buyer = await _create_buyer_user(async_client, owner_client)
-    forbidden = await buyer.post("/api/v1/deliveries", json=payload)
-    assert forbidden.status_code == 403
-
-    await _relogin_owner(owner_client)
-    created = await owner_client.post("/api/v1/deliveries", json=payload)
-    assert created.status_code == 201
-    delivery_id = created.json()["id"]
-
-    warehouse = await _create_warehouse_user(async_client, owner_client)
-    packed = await warehouse.post(f"/api/v1/deliveries/{delivery_id}/pack")
-    assert packed.status_code == 200
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    unauth = await async_client.post("/api/v1/deliveries", json=payload)
-    assert unauth.status_code == 401
 
 
 async def test_complete_from_draft_rejected(

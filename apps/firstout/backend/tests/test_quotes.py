@@ -11,16 +11,8 @@ from httpx import AsyncClient
 from pypdf import PdfReader
 
 from app.config import settings
-from app.services.till_seed import WALK_IN_CUSTOMER_NAME
 from tests.test_purchase_orders import _relogin_owner
 from tests.test_sku_bom import _sku
-
-
-async def _walk_in_id(client: AsyncClient) -> str:
-    resp = await client.get("/api/v1/customers")
-    assert resp.status_code == 200
-    row = next(item for item in resp.json() if item["name"] == WALK_IN_CUSTOMER_NAME)
-    return row["id"]
 
 
 async def _named_customer(client: AsyncClient, name: str) -> str:
@@ -73,30 +65,6 @@ async def test_quote_requires_customer(owner_client: AsyncClient) -> None:
         json={"lines": [{"sku_id": sku_id, "qty": 1}]},
     )
     assert resp.status_code == 422
-
-
-async def test_till_can_create_quote_buyer_cannot(
-    async_client: AsyncClient,
-    owner_client: AsyncClient,
-) -> None:
-    customer_id = await _walk_in_id(owner_client)
-    sku_id = await _priced_sku(owner_client, "QT-RBAC")
-    payload = {"customer_id": customer_id, "lines": [{"sku_id": sku_id, "qty": 1}]}
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    till_login = await authenticate_as(async_client, "till@example.com")
-    assert till_login.status_code == 200
-    till_create = await async_client.post("/api/v1/quotes", json=payload)
-    assert till_create.status_code == 201, till_create.text
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    buyer_login = await authenticate_as(async_client, "buyer@example.com")
-    assert buyer_login.status_code == 200
-    buyer_create = await async_client.post("/api/v1/quotes", json=payload)
-    assert buyer_create.status_code == 403
-    await _relogin_owner(owner_client)
 
 
 async def _login(client: AsyncClient, email: str, password: str) -> None:

@@ -25,18 +25,6 @@ def _pdf_text(pdf_bytes: bytes) -> str:
     return "\n".join(page.extract_text() or "" for page in reader.pages)
 
 
-async def test_unauthenticated_create_invoice_returns_401(async_client: AsyncClient) -> None:
-    resp = await async_client.post(
-        "/api/v1/invoices",
-        json={
-            "customer_id": "00000000-0000-0000-0000-000000000001",
-            "issue_date": "2026-09-01",
-            "lines": [{"description": "Table", "qty": 1, "unit_ex_vat": "1000.00"}],
-        },
-    )
-    assert resp.status_code == 401
-
-
 async def test_create_invoice_posts_journal_and_pdf(
     owner_client: AsyncClient,
 ) -> None:

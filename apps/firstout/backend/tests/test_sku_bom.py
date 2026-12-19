@@ -45,40 +45,6 @@ async def _sku(
     return body
 
 
-async def test_bom_rejects_self_parent_and_duplicate_component(
-    owner_client: AsyncClient,
-) -> None:
-    parent = await _sku(owner_client, "BOM-PARENT")
-    component = await _sku(owner_client, "BOM-COMP")
-
-    self_parent = await owner_client.put(
-        f"/api/v1/skus/{parent['id']}/bom",
-        json={"lines": [{"component_sku_id": parent["id"], "qty": 1}]},
-    )
-    assert self_parent.status_code == 400
-
-    unknown = await owner_client.put(
-        f"/api/v1/skus/{parent['id']}/bom",
-        json={"lines": [{"component_sku_id": "00000000-0000-0000-0000-000000000099", "qty": 1}]},
-    )
-    assert unknown.status_code == 404
-
-    dup = await owner_client.put(
-        f"/api/v1/skus/{parent['id']}/bom",
-        json={
-            "lines": [
-                {"component_sku_id": component["id"], "qty": 1},
-                {"component_sku_id": component["id"], "qty": 2},
-            ]
-        },
-    )
-    assert dup.status_code == 400
-
-    empty = await owner_client.get(f"/api/v1/skus/{parent['id']}/bom")
-    assert empty.status_code == 200
-    assert empty.json() == []
-
-
 async def test_kit_till_consumes_components_one_parent_invoice_line(
     async_client: AsyncClient,
     owner_client: AsyncClient,

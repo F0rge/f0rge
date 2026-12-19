@@ -185,6 +185,14 @@ async def create_test_staff(
     return _test_staff_record(user, team)
 
 
+async def sign_in_staff(client, email: str, role: str) -> None:
+    """Create a colleague in the test team and make ``client`` send their session."""
+    await create_test_staff(client, email=email, role=role)
+    client.cookies.clear()
+    client.headers.pop("Authorization", None)
+    assert (await authenticate_as(client, email)).status_code == 200
+
+
 def _test_staff_record(user, team) -> dict:
     return {
         "id": str(user.id),

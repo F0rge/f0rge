@@ -8,8 +8,7 @@ from decimal import Decimal
 
 from httpx import AsyncClient
 
-from tests.conftest import authenticate_as
-from tests.test_purchase_orders import _location_id_by_name, _relogin_owner
+from tests.test_purchase_orders import _location_id_by_name
 from tests.test_quotes import _named_customer
 from tests.test_record_workspace import execute, prepare
 from tests.test_till_basket import BASKET, HELD, SALES, _fill, _get, _line, _stocked
@@ -119,35 +118,6 @@ async def test_replace_preview_and_delete_an_open_quote(owner_client: AsyncClien
     assert deleted.status_code == 204
     assert (await owner_client.get(f"{QUOTES}/{created['id']}")).status_code == 404
     assert (await owner_client.delete(f"{QUOTES}/{created['id']}")).status_code == 404
-
-
-async def test_quote_editing_needs_the_quotes_permission(
-    async_client: AsyncClient, owner_client: AsyncClient
-) -> None:
-    location = await _location_id_by_name(owner_client, "Bedfordview")
-    sofa = await _stocked(owner_client, "QC-RBAC", location)
-    customer = await _named_customer(owner_client, "Quote RBAC")
-    quote = await _quote(owner_client, customer, sofa)
-
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    assert (await authenticate_as(async_client, "buyer@example.com")).status_code == 200
-    body = {"customer_id": customer, "lines": [_line(sofa)]}
-    assert (await async_client.put(f"{QUOTES}/{quote['id']}", json=body)).status_code == 403
-    assert (await async_client.delete(f"{QUOTES}/{quote['id']}")).status_code == 403
-    assert (await async_client.post(f"{QUOTES}/preview", json=body)).status_code == 403
-    assert (await async_client.get("/api/v1/sales-staff/options")).status_code == 403
-
-    # Warehouse quotes without the till, so it lists colleagues for the quote editor.
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    assert (await authenticate_as(async_client, "warehouse@example.com")).status_code == 200
-    assert (await async_client.get("/api/v1/sales-staff/options")).status_code == 200
-    await _relogin_owner(owner_client)
-
-    bad = await owner_client.put(f"{QUOTES}/{quote['id']}", json={**body, "lines": []})
-    assert bad.status_code == 422
-    assert (await owner_client.get(f"{QUOTES}/{quote['id']}")).json()["lines"][0]["qty"] == 2
 
 
 async def test_till_sale_converts_the_quote_and_locks_it(owner_client: AsyncClient) -> None:

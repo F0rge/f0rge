@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as, create_test_staff
+from tests.conftest import sign_in_staff
 
 from decimal import Decimal
 from datetime import date
@@ -101,13 +101,7 @@ async def _load(async_db: AsyncSession) -> None:
 
 async def _login_as(owner_client: AsyncClient, role: str) -> AsyncClient:
     email = f"{role}-records@example.com"
-    await create_test_staff(
-        owner_client, **{"email": email, "password": f"{role}-password", "role": role}
-    )
-    owner_client.cookies.clear()
-    owner_client.headers.pop("Authorization", None)
-    login = await authenticate_as(owner_client, email)
-    assert login.status_code == 200
+    await sign_in_staff(owner_client, email, role)
     return owner_client
 
 

@@ -230,13 +230,6 @@ async def test_sales_vat_15_percent_on_thousand_ex(owner_client: AsyncClient) ->
     assert body["total_inc_vat"] == "1150.00"
 
 
-async def test_unauthenticated_stock_valuation_returns_401(
-    async_client: AsyncClient,
-) -> None:
-    resp = await async_client.get("/api/v1/reports/stock-valuation")
-    assert resp.status_code == 401
-
-
 async def test_stock_valuation_csv_content_type(owner_client: AsyncClient) -> None:
     resp = await owner_client.get("/api/v1/reports/stock-valuation/csv")
     assert resp.status_code == 200

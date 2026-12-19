@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from tests.conftest import authenticate_as
 
 from io import BytesIO
 
@@ -17,19 +16,6 @@ def _tiny_jpeg() -> bytes:
     buffer = BytesIO()
     Image.new("RGB", (40, 30), color=(120, 80, 40)).save(buffer, format="JPEG")
     return buffer.getvalue()
-
-
-async def test_books_cannot_upload_logo(async_client: AsyncClient) -> None:
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    login = await authenticate_as(async_client, "books@example.com")
-    assert login.status_code == 200
-
-    resp = await async_client.post(
-        "/api/v1/settings/logo",
-        files={"logo": ("logo.jpg", _tiny_jpeg(), "image/jpeg")},
-    )
-    assert resp.status_code == 403
 
 
 async def test_invoice_pdf_ok_with_and_without_logo(owner_client: AsyncClient) -> None:

@@ -36,7 +36,7 @@ from app.services.record_workspace_tokens import issue_token, read_token
 from f0rge_db.crud import unit_of_work
 from f0rge_db.organisation import tenant_id_ctx
 from f0rge_core.exceptions import NotFoundError, ValidationError
-from tests.conftest import OWNER_EMAIL, authenticate_as, create_test_staff
+from tests.conftest import OWNER_EMAIL, authenticate_as, create_test_staff, sign_in_staff
 
 PREFIX = "/api/v1/record-workspaces"
 
@@ -340,8 +340,7 @@ async def test_bulk_role_delete_uses_current_manager_ceiling(owner_client):
         )
     ).json()
     email = "workspace-quote-manager@example.com"
-    await create_test_staff(owner_client, email=email, role=manager["slug"])
-    assert (await authenticate_as(owner_client, email)).status_code == 200
+    await sign_in_staff(owner_client, email, manager["slug"])
     prepared = await prepare(owner_client, "roles", ids=[target["id"]], action="delete")
     assert prepared["eligible_count"] == 1
     assert (await authenticate_as(owner_client, OWNER_EMAIL)).status_code == 200

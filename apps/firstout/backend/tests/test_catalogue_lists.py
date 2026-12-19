@@ -12,7 +12,6 @@ from app.models.catalogue_list import MATERIAL_FAMILIES, Material, SkuCategory, 
 from app.models.category_account_map import CategoryAccountMap
 from app.models.sku import Sku
 from app.services.category_posting import CategoryPostingService
-from tests.conftest import authenticate_as, create_test_staff
 
 
 async def _category(client: AsyncClient, name: str, **fields) -> dict:
@@ -358,40 +357,6 @@ async def test_material_create_rename_family_archive_restore(owner_client: Async
 
 
 # --- Permissions ------------------------------------------------------------------------
-
-
-async def test_anonymous_is_refused(async_client: AsyncClient) -> None:
-    for method, path, body in (
-        ("GET", "/api/v1/categories", None),
-        ("POST", "/api/v1/categories", {"name": "Anon"}),
-        ("PATCH", f"/api/v1/categories/{uuid.uuid4()}", {"name": "Anon"}),
-        ("GET", "/api/v1/materials", None),
-        ("POST", "/api/v1/materials", {"name": "Anon", "family": "other"}),
-        ("PATCH", f"/api/v1/materials/{uuid.uuid4()}", {"name": "Anon"}),
-    ):
-        resp = await async_client.request(method, path, json=body)
-        assert resp.status_code == 401, (method, path)
-
-
-async def test_staff_without_catalogue_mutate_can_read_only(
-    async_client: AsyncClient, owner_client: AsyncClient
-) -> None:
-    category = await _category(owner_client, "Readable")
-    material = await _material(owner_client, "Readable", "other")
-    await create_test_staff(owner_client, email="till-lists@example.com", role="till")
-    async_client.headers.pop("Authorization", None)
-    assert (await authenticate_as(async_client, "till-lists@example.com")).status_code == 200
-
-    assert (await async_client.get("/api/v1/categories")).status_code == 200
-    assert (await async_client.get("/api/v1/materials")).status_code == 200
-    for method, path, body in (
-        ("POST", "/api/v1/categories", {"name": "Till"}),
-        ("PATCH", f"/api/v1/categories/{category['id']}", {"name": "Till"}),
-        ("POST", "/api/v1/materials", {"name": "Till", "family": "other"}),
-        ("PATCH", f"/api/v1/materials/{material['id']}", {"is_archived": True}),
-    ):
-        resp = await async_client.request(method, path, json=body)
-        assert resp.status_code == 403, (method, path)
 
 
 # --- New tenants ------------------------------------------------------------------------

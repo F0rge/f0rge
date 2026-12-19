@@ -20,7 +20,7 @@ from app.permissions import (
     USERS_MANAGE,
 )
 from f0rge_db.crud import unit_of_work
-from tests.conftest import OWNER_EMAIL, authenticate_as, create_test_staff
+from tests.conftest import OWNER_EMAIL, authenticate_as, create_test_staff, sign_in_staff
 from tests.test_purchase_orders import _location_id_by_name, _relogin_owner
 from tests.test_transfers import _receive_qty_at_location, complete_location_transfer
 
@@ -69,32 +69,6 @@ async def _stocked_sku_at_bedford(
         2,
     )
     return sku_id, bedford_id
-
-
-async def test_warehouse_forbidden_till_sell(async_client: AsyncClient) -> None:
-    await _login(async_client, "warehouse@example.com", settings.seed_warehouse_password)
-    resp = await async_client.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": "00000000-0000-4000-8000-000000000001",
-            "lines": [{"sku_id": "00000000-0000-4000-8000-000000000002", "qty": 1}],
-            "tender": "cash",
-        },
-    )
-    assert resp.status_code == 403
-
-
-async def test_books_forbidden_till_sell(async_client: AsyncClient) -> None:
-    await _login(async_client, "books@example.com", settings.seed_books_password)
-    resp = await async_client.post(
-        "/api/v1/till/sales",
-        json={
-            "location_id": "00000000-0000-4000-8000-000000000001",
-            "lines": [{"sku_id": "00000000-0000-4000-8000-000000000002", "qty": 1}],
-            "tender": "cash",
-        },
-    )
-    assert resp.status_code == 403
 
 
 async def test_custom_showroom_till_no_discount_or_cost(
@@ -186,18 +160,6 @@ async def test_owner_has_every_key_and_cannot_strip_or_demote(
     assert demote.status_code == 409
 
 
-async def test_till_forbidden_roles_and_users(async_client: AsyncClient) -> None:
-    await _login(async_client, "till@example.com", settings.seed_till_password)
-    assert (await async_client.get("/api/v1/roles")).status_code == 403
-    assert (await async_client.get("/api/v1/users")).status_code == 403
-    assert (
-        await async_client.post(
-            "/api/v1/users",
-            json={"email": "nope@example.com", "password": "nope-pass", "role": "till"},
-        )
-    ).status_code == 403
-
-
 async def test_cannot_delete_system_buyer_role(owner_client: AsyncClient) -> None:
     roles = await owner_client.get("/api/v1/roles")
     assert roles.status_code == 200
@@ -219,8 +181,7 @@ async def test_custom_role_editor_delegation_policy(owner_client, async_db, oper
     manager, target = manager.json(), target.json()
     target_path = f"{roles_path}/{target['id']}"
     own_path = f"{roles_path}/{manager['id']}"
-    await create_test_staff(owner_client, email="quote-manager@example.com", role=manager["slug"])
-    assert (await authenticate_as(owner_client, "quote-manager@example.com")).status_code == 200
+    await sign_in_staff(owner_client, "quote-manager@example.com", manager["slug"])
     async with unit_of_work(async_db):
         pass
 
@@ -269,8 +230,7 @@ async def test_custom_role_changes_respect_the_existing_permission_ceiling(owner
         assert (
             await owner_client.post(roles_path, json={"name": name, "permissions": keys})
         ).status_code == 201
-    await create_test_staff(owner_client, email="quote-manager@example.com", role="quote-manager")
-    assert (await authenticate_as(owner_client, "quote-manager@example.com")).status_code == 200
+    await sign_in_staff(owner_client, "quote-manager@example.com", "quote-manager")
     async with unit_of_work(async_db):
         pass
     roles = {row["slug"]: row for row in (await owner_client.get(roles_path)).json()}

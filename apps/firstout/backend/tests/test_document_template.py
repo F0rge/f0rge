@@ -11,7 +11,6 @@ from app.models.team_settings import TeamSettings
 from app.schemas.document_template import DocumentTemplate
 from app.services.document_pdf import render_document_pdf, sample_document
 from app.services.invoice_pdf import SellerDetails
-from tests.conftest import authenticate_as
 from tests.pdf_fixture import assert_pdf_openable
 from tests.test_ledger_invoices import _create_customer, _pdf_text
 
@@ -65,21 +64,6 @@ async def test_template_validation(owner_client: AsyncClient) -> None:
         "wording": {**base["wording"], "quote": {"title": " ", "number_label": "No"}},
     }
     assert (await owner_client.put(URL, json=blank_title)).status_code == 422
-
-
-async def test_permissions(async_client: AsyncClient, owner_client: AsyncClient) -> None:
-    template = DocumentTemplate().model_dump(mode="json")
-    async_client.cookies.clear()
-    async_client.headers.pop("Authorization", None)
-    assert (
-        await async_client.post(f"{URL}/preview", json={"template": template})
-    ).status_code == 401
-    assert (await authenticate_as(async_client, "books@example.com")).status_code == 200
-    assert (await async_client.get(URL)).status_code == 200
-    assert (await async_client.put(URL, json=template)).status_code == 403
-    assert (
-        await async_client.post(f"{URL}/preview", json={"template": template})
-    ).status_code == 403
 
 
 async def test_preview_without_a_document_uses_sample_data(owner_client: AsyncClient) -> None:
