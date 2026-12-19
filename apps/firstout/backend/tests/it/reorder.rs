@@ -363,3 +363,40 @@ async fn test_reorder_on_order_matches_the_shared_on_order_figure() {
         assert_eq!(shared, dec(expected), "{on_list}");
     }
 }
+
+#[actix_web::test]
+async fn test_reorder_validates_every_line_before_creating_supplier_drafts() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let first = create_supplier(&owner, "First preflight supplier").await;
+    let second = create_supplier(&owner, "Second preflight supplier").await;
+    let valid = low_sku(&app, &owner, "RO-PREFLIGHT-GOOD", 5, Some(10), Some(&first)).await;
+    let stale = low_sku(
+        &app,
+        &owner,
+        "RO-PREFLIGHT-STALE",
+        5,
+        Some(10),
+        Some(&second),
+    )
+    .await;
+    let (a, b) = (id_of(&valid), id_of(&stale));
+    app.sql("UPDATE skus SET order_up_to = 5 WHERE id = $1::uuid", &[b]);
+    assert_eq!(listed(&owner, b).await["suggested_qty"].as_f64(), Some(0.0));
+
+    let prices = json!({a: {"supplier_id": first, "amount": "10"},
+                        b: {"supplier_id": second, "amount": "12"}});
+    let failed = draft_orders(&owner, &[a, b], prices.clone()).await;
+    assert_eq!(failed.status(), 500, "{}", failed.text());
+    assert!(app.rows("SELECT id FROM purchase_orders", &[]).is_empty());
+
+    app.sql("UPDATE skus SET order_up_to = 10 WHERE id = $1::uuid", &[b]);
+    app.sql(
+        "UPDATE suppliers SET is_archived = true WHERE id = $1::uuid",
+        &[&second],
+    );
+    let failed = draft_orders(&owner, &[a, b], prices).await;
+    assert_eq!(failed.status(), 400, "{}", failed.text());
+    let drafts = app.rows("SELECT supplier_id, status FROM purchase_orders", &[]);
+    assert_eq!(drafts, [json!({"supplier_id": first, "status": "open"})]);
+}

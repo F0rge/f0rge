@@ -389,3 +389,38 @@ async fn test_repeated_line_id_replaces_each_field_with_the_last_edit() {
     assert_eq!(saved["lines"], order["lines"]);
     assert_eq!(saved["needs_sku_count"], 1);
 }
+
+#[actix_web::test]
+async fn test_pending_line_ids_are_resolved_before_flushing_the_batch() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_supplier(&owner, "Pending validation order").await;
+    let order = raise_order(
+        &owner,
+        &supplier,
+        json!([loose_line("Original", 2, "10.00")]),
+    )
+    .await;
+
+    let changes = |with_insert: bool| {
+        let edit = json!({"id": order["lines"][0]["id"], "description": "Too precise",
+                          "qty": 2, "factory_unit_amount": "0.00001"});
+        let unknown = json!({"id": "ffffffff-ffff-ffff-ffff-ffffffffffff", "description": "Unknown",
+                             "qty": 1, "factory_unit_amount": "10"});
+        let mut lines = vec![edit];
+        if with_insert {
+            lines.push(loose_line("Flush here", 1, "10"));
+        }
+        lines.push(unknown);
+        json!({"notes": "Must roll back", "lines": lines})
+    };
+    let path = order_path(&order);
+    let response = owner.patch(&path, changes(false)).await;
+    assert_eq!(response.status(), 404, "{}", response.text());
+    assert_eq!(response.detail(), "Purchase order line not found");
+    let response = owner.patch(&path, changes(true)).await;
+    assert_eq!(response.status(), 500, "{}", response.text());
+    let stored = owner.get(&path).await.expect(200);
+    assert_eq!(stored["lines"], order["lines"]);
+    assert_eq!(stored["notes"], order["notes"]);
+}

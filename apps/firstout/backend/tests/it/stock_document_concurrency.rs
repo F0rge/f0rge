@@ -207,3 +207,76 @@ async fn test_concurrent_stock_document_transition_applies_once() {
         }
     }
 }
+
+#[actix_web::test]
+async fn test_distinct_po_receipts_take_the_python_stock_advisory_lock_before_the_counter() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let locations = owner.get("/api/v1/locations").await.expect(200);
+    let location_id = locations[0]["id"].as_str().unwrap();
+    let item = sku("PO-STOCK-LOCK")
+        .opening(location_id, 5)
+        .create(&owner)
+        .await;
+    let sku_id = item["id"].as_str().unwrap();
+    let rust_order = prepare(&app, &owner, "purchase-orders", sku_id, location_id).await;
+    let supplier = create(
+        &owner,
+        "suppliers",
+        json!({"name": "Python Receipt Supplier"}),
+    )
+    .await;
+    let python_id = create(
+        &owner,
+        "purchase-orders",
+        json!({"supplier_id": supplier,
+        "lines": [{"sku_id": sku_id, "qty": 2, "factory_unit_amount": "100"}]}),
+    )
+    .await;
+    app.sql(
+        "UPDATE purchase_orders SET status = 'landed' WHERE id = $1::uuid",
+        &[&python_id],
+    );
+    app.sql(
+        "UPDATE po_lines SET unit_cost_zar = 100 WHERE po_id = $1::uuid",
+        &[&python_id],
+    );
+
+    // Reproduce the legacy receipt's locks on the second PO and the shared stock key.
+    let mut python = RowLock::hold(
+        &app,
+        "SELECT id FROM purchase_orders WHERE id = $1::uuid",
+        &python_id,
+    );
+    python.change(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+        &format!("firstout:stock:{location_id}:{sku_id}"),
+    );
+    let receiving = spawn(&owner, Method::POST, &rust_order.action, rust_order.payload);
+    python.wait_for_waiting(1).await;
+
+    // Python can now flush its staged counter update without waiting on the Rust request.
+    // NOWAIT fails immediately if Rust took the counter row before waiting on the advisory lock.
+    python.change(
+        "SELECT sku_id FROM sku_stock WHERE sku_id = $1::uuid FOR UPDATE NOWAIT",
+        sku_id,
+    );
+    python.release();
+    let response = actix_web::rt::time::timeout(Duration::from_secs(10), receiving)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(response.status(), 200, "{}", response.text());
+    assert_eq!(response.json()["status"], "received");
+    assert_eq!(
+        inventory_row(&owner, sku_id).await["on_order"].as_f64(),
+        Some(2.0)
+    );
+    assert_eq!(
+        owner
+            .get(&format!("/api/v1/purchase-orders/{python_id}"))
+            .await
+            .expect(200)["status"],
+        "landed"
+    );
+}

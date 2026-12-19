@@ -452,3 +452,142 @@ async fn test_confirm_can_create_a_new_supplier() {
     assert_eq!(created["vat_number"], "4111111111");
     assert_eq!(created["address"], "1 Mill Street, Johannesburg");
 }
+
+#[actix_web::test]
+async fn test_object_content_is_refused_by_extract_and_hinted_suggestions() {
+    use firstout_backend::application::ports::ModelAnswer;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let contents = [
+        read_proforma(),
+        json!({"name": "Fixture cushion", "design": "Cushion", "fabric": "Linen"}),
+    ];
+    for (index, content) in contents.into_iter().enumerate() {
+        app.fakes().documents.answer_with(Ok(ModelAnswer::Body(
+            json!({"choices": [{"message": {"content": content}}]}),
+        )));
+        let refused = if index == 0 {
+            extract(&owner, "scan.pdf", "application/pdf", b"%PDF-1.4").await
+        } else {
+            owner
+                .post(
+                    "/api/v1/document-intake/sku-suggestions",
+                    json!({
+                        "description": "Fixture cushion", "hint": "Use linen"
+                    }),
+                )
+                .await
+        };
+        assert_eq!(refused.status(), 400, "{}", refused.text());
+        assert_eq!(
+            refused.detail(),
+            "Could not read this document. Try a clearer photo or a PDF with a text layer."
+        );
+    }
+    assert_eq!(app.fakes().documents.requests().len(), 2);
+    assert!(app.fakes().storage.calls().is_empty());
+    for table in ["proformas", "purchase_orders", "skus"] {
+        assert!(
+            app.rows(&format!("SELECT id FROM {table}"), &[]).is_empty(),
+            "{table}"
+        );
+    }
+}
+
+#[actix_web::test]
+async fn test_purchasing_forms_bind_the_last_raw_part_and_validate_in_signature_order() {
+    use crate::support::factories::purchasing::MINIMAL_PDF;
+    use actix_web::http::Method;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let confirm = "/api/v1/document-intake/proformas/confirm";
+    let missing = owner
+        .request(Method::POST, confirm)
+        .multipart(&[], &[])
+        .send()
+        .await;
+    let missing = missing.expect(422);
+    assert_eq!(missing["detail"][0]["loc"], json!(["body", "file"]));
+    assert_eq!(missing["detail"][1]["loc"], json!(["body", "payload"]));
+
+    let supplier = create_party(
+        &owner,
+        "suppliers",
+        json!({"name": "Multipart binding supplier"}),
+    )
+    .await;
+    let payload = json!({"supplier_id": supplier["id"], "document_number": "BOUND-FORM",
+        "document_date": "2026-01-03", "currency": "ZAR",
+        "lines": [{"description": "Fixture cushion", "unit_price": "12.00", "qty": 2}]})
+    .to_string();
+    let file = ("file", "invoice.pdf", "application/pdf", MINIMAL_PDF);
+    let response = owner
+        .request(Method::POST, confirm)
+        .multipart(
+            &[("payload", &payload)],
+            &[
+                file,
+                ("payload", "wrong.pdf", "application/pdf", MINIMAL_PDF),
+            ],
+        )
+        .send()
+        .await
+        .expect(422);
+    assert_eq!(response["detail"][0]["loc"], json!(["body", "payload"]));
+    assert_eq!(response["detail"][0]["type"], "string_type");
+    assert_eq!(response["detail"][0]["input"]["filename"], "wrong.pdf");
+
+    let response = owner
+        .request(Method::POST, "/api/v1/proformas")
+        .multipart(
+            &[
+                ("supplier_id", text(&supplier["id"])),
+                ("invoice_number", "BOUND-MANUAL"),
+                ("invoice_date", "2026-01-03"),
+            ],
+            &[
+                file,
+                ("currency", "wrong.pdf", "application/pdf", MINIMAL_PDF),
+            ],
+        )
+        .send()
+        .await
+        .expect(422);
+    assert_eq!(response["detail"][0]["loc"], json!(["body", "currency"]));
+    assert_eq!(response["detail"][0]["type"], "string_type");
+    assert_eq!(response["detail"][0]["input"]["filename"], "wrong.pdf");
+    assert!(app.fakes().storage.calls().is_empty());
+    assert!(app.rows("SELECT id FROM proformas", &[]).is_empty());
+    assert!(app.rows("SELECT id FROM purchase_orders", &[]).is_empty());
+
+    let id = uuid::Uuid::new_v4();
+    let land = owner
+        .request(Method::POST, &format!("/api/v1/purchase-orders/{id}/land"))
+        .multipart(&[], &[])
+        .send()
+        .await
+        .expect(422);
+    let names: Vec<_> = list(&land["detail"])
+        .iter()
+        .map(|issue| text(&issue["loc"][1]))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "fx_to_zar",
+            "factory_invoice_number",
+            "factory_amount",
+            "factory_file",
+            "freight_invoice_number",
+            "freight_amount",
+            "freight_currency",
+            "freight_file",
+            "clearance_invoice_number",
+            "clearance_amount",
+            "clearance_currency",
+            "clearance_file"
+        ]
+    );
+}

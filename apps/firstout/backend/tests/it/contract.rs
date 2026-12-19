@@ -243,3 +243,120 @@ fn an_enum_that_requests_name_is_a_legacy_schema() {
     sent.retain(|name, _| !known.contains(name));
     assert!(sent.is_empty(), "{sent:#?}");
 }
+
+#[test]
+fn purchasing_multipart_and_download_contract_matches_the_wire() {
+    use serde_json::json;
+    let (old, new) = (legacy(), rust());
+    for (route, optional) in [
+        ("/proformas", Some("currency")),
+        ("/purchase-orders/{po_id}/land", Some("factory_currency")),
+        ("/document-intake/proformas/extract", None),
+        ("/document-intake/proformas/confirm", None),
+    ] {
+        let path = format!("/api/v1{route}");
+        let body = |document: &Value| {
+            let request = &document["paths"][&path]["post"]["requestBody"];
+            assert_eq!(request["required"], true, "{route}");
+            let schema = request["content"]["multipart/form-data"]["schema"]["$ref"]
+                .as_str()
+                .unwrap();
+            document
+                .pointer(schema.strip_prefix('#').unwrap())
+                .unwrap()
+                .clone()
+        };
+        let (old, new) = (body(&old), body(&new));
+        let required = |body: &Value| -> BTreeSet<String> {
+            body["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(required(&new), required(&old), "{route}");
+        if let Some(optional) = optional {
+            assert!(!required(&new).contains(optional));
+            assert!(new["properties"].get(optional).is_some());
+        }
+        let properties = old["properties"].as_object().unwrap();
+        assert_eq!(
+            properties.keys().collect::<Vec<_>>(),
+            new["properties"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>(),
+            "{route}"
+        );
+        for (field, schema) in properties {
+            let actual = &new["properties"][field];
+            if schema["format"] == "binary" {
+                assert_eq!(actual["type"], "string", "{route} {field}");
+                assert_eq!(actual["format"], "binary", "{route} {field}");
+            }
+            if [
+                "fx_to_zar",
+                "factory_amount",
+                "freight_amount",
+                "clearance_amount",
+            ]
+            .contains(&field.as_str())
+            {
+                let types: BTreeSet<_> = actual["anyOf"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|variant| variant["type"].as_str())
+                    .collect();
+                assert_eq!(
+                    types,
+                    BTreeSet::from(["number", "string"]),
+                    "{route} {field}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        new["components"]["schemas"]["PurchaseOrderStatus"]["enum"],
+        old["components"]["schemas"]["PurchaseOrderStatus"]["enum"]
+    );
+    for (route, attach, kinds) in [
+        (
+            "/purchase-orders/{po_id}/pdf",
+            true,
+            &["application/pdf"][..],
+        ),
+        (
+            "/purchase-orders/{po_id}/packing-sheet",
+            false,
+            &["application/pdf"][..],
+        ),
+        (
+            "/proformas/{proforma_id}/file",
+            true,
+            &["application/pdf", "image/jpeg", "image/png"][..],
+        ),
+    ] {
+        let response = &new["paths"][format!("/api/v1{route}")]["get"]["responses"]["200"];
+        let content = response["content"].as_object().unwrap();
+        assert_eq!(
+            content.keys().map(String::as_str).collect::<Vec<_>>(),
+            kinds,
+            "{route}"
+        );
+        for (kind, body) in content {
+            assert_eq!(
+                body["schema"],
+                json!({"type": "string", "format": "binary"}),
+                "{route} {kind}"
+            );
+        }
+        assert_eq!(
+            response["headers"].get("Content-Disposition").is_some(),
+            attach,
+            "{route}"
+        );
+    }
+}
