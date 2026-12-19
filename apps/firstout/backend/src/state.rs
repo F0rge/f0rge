@@ -37,7 +37,7 @@ impl AppState {
     pub fn production(config: Config) -> Self {
         let ports = Ports {
             clock: Arc::new(SystemClock),
-            sessions: Arc::new(ClerkSessions::new(&config, KeySource::Jwks)),
+            sessions: Arc::new(ClerkSessions::new(&config, KeySource::of_issuer(&config))),
             identity: Arc::new(ClerkApi::new(&config)),
             storage: storage::from_config(&config),
             documents: Arc::new(OpenRouter::new(&config)),

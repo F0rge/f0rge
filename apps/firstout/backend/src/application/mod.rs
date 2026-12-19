@@ -12,3 +12,6 @@ pub mod staff_access;
 pub mod staff_tab;
 pub mod startup;
 pub mod users;
+
+/// The request transaction every use case takes. `api` knows it by this name only.
+pub use crate::infrastructure::db::{Isolation, Tx};

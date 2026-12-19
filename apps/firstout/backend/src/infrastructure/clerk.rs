@@ -29,8 +29,8 @@ use crate::{
 
 /// Where the issuer's public keys come from.
 pub enum KeySource {
-    /// `<issuer>/.well-known/jwks.json`, kept for five minutes.
-    Jwks,
+    /// The address of the key set, kept for five minutes.
+    Jwks(String),
     /// One known key, for tests.
     Fixed(Box<DecodingKey>),
 }
@@ -47,6 +47,16 @@ pub struct ClerkSessions {
     keys: Mutex<Option<(Instant, HashMap<String, DecodingKey>)>>,
 }
 
+impl KeySource {
+    /// Where a Clerk issuer publishes its keys.
+    pub fn of_issuer(config: &Config) -> Self {
+        Self::Jwks(format!(
+            "{}/.well-known/jwks.json",
+            config.clerk_issuer.trim_end_matches('/')
+        ))
+    }
+}
+
 impl ClerkSessions {
     pub fn new(config: &Config, source: KeySource) -> Self {
         Self {
@@ -61,44 +71,26 @@ impl ClerkSessions {
     }
 
     fn key(&self, token: &str) -> Option<DecodingKey> {
-        let key_id = match &self.source {
+        let address = match &self.source {
             KeySource::Fixed(key) => return Some((**key).clone()),
-            KeySource::Jwks => decode_header(token).ok()?.kid?,
+            KeySource::Jwks(address) => address,
         };
-        // Held while fetching, so concurrent requests share one download.
-        let mut keys = self.keys.lock().ok()?;
-        let fresh = keys
-            .as_ref()
-            .filter(|(loaded, _)| loaded.elapsed() < KEY_LIFETIME);
-        if let Some(key) = fresh.and_then(|(_, known)| known.get(&key_id)) {
-            return Some(key.clone());
+        let key_id = decode_header(token).ok()?.kid?;
+        if let Some(key) = self.known_key(&key_id) {
+            return Some(key);
         }
-        let known = self.download_keys()?;
+        // Not locked while downloading: a token with an unknown key must not make everyone
+        // else wait for Clerk.
+        let known = download_keys(address)?;
         let key = known.get(&key_id).cloned();
-        *keys = Some((Instant::now(), known));
+        *self.keys.lock().ok()? = Some((Instant::now(), known));
         key
     }
 
-    fn download_keys(&self) -> Option<HashMap<String, DecodingKey>> {
-        let url = format!(
-            "{}/.well-known/jwks.json",
-            self.issuer.trim_end_matches('/')
-        );
-        let response = HTTP.get(url).timeout(Duration::from_secs(5)).send().ok()?;
-        let set: JwkSet = response.error_for_status().ok()?.json().ok()?;
-        let signing = set.keys.iter().filter(|key| {
-            matches!(
-                key.common.public_key_use,
-                None | Some(PublicKeyUse::Signature)
-            )
-        });
-        Some(
-            signing
-                .filter_map(|key| {
-                    Some((key.common.key_id.clone()?, DecodingKey::from_jwk(key).ok()?))
-                })
-                .collect(),
-        )
+    fn known_key(&self, key_id: &str) -> Option<DecodingKey> {
+        let keys = self.keys.lock().ok()?;
+        let (loaded, known) = keys.as_ref()?;
+        (loaded.elapsed() < KEY_LIFETIME).then(|| known.get(key_id).cloned())?
     }
 
     /// The claims of a token with a valid RS256 signature. Their content is checked apart.
@@ -111,6 +103,26 @@ impl ClerkSessions {
             .ok()
             .map(|token| token.claims)
     }
+}
+
+fn download_keys(address: &str) -> Option<HashMap<String, DecodingKey>> {
+    let response = HTTP
+        .get(address)
+        .timeout(Duration::from_secs(5))
+        .send()
+        .ok()?;
+    let set: JwkSet = response.error_for_status().ok()?.json().ok()?;
+    let signing = set.keys.iter().filter(|key| {
+        matches!(
+            key.common.public_key_use,
+            None | Some(PublicKeyUse::Signature)
+        )
+    });
+    Some(
+        signing
+            .filter_map(|key| Some((key.common.key_id.clone()?, DecodingKey::from_jwk(key).ok()?)))
+            .collect(),
+    )
 }
 
 impl SessionVerifier for ClerkSessions {

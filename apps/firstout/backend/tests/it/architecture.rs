@@ -125,20 +125,7 @@ fn domain_is_pure() {
 
 #[test]
 fn api_never_touches_the_database_layer() {
-    // `session.rs` opens the request transaction, so it alone names `Tx` and `Isolation`.
-    let elsewhere =
-        |path: &str| path.starts_with("crate::infrastructure::db") || path.starts_with("diesel");
-    let broken: Vec<String> = sources("api")
-        .into_iter()
-        .filter(|(file, _)| !file.ends_with("api/session.rs"))
-        .flat_map(|(file, code)| {
-            paths(&code)
-                .into_iter()
-                .filter(|path| elsewhere(path))
-                .map(move |path| format!("{file}: {path}"))
-        })
-        .collect();
-    assert!(broken.is_empty(), "{}", broken.join("\n"));
+    forbid("api", &["crate::infrastructure", "diesel"]);
 }
 
 #[test]

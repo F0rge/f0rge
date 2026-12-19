@@ -321,7 +321,8 @@ leaf! {
     };
     f64, simple(Type::Number, None) => float;
     Decimal, simple(Type::String, Some("decimal")) => decimal;
-    Quantity, simple(Type::Number, None) => |value| decimal(value).map(Quantity);
+    /// Columns are numeric(14, 4), and Python checks it on every quantity that comes in.
+    Quantity, simple(Type::Number, None) => |value| decimal(value).and_then(digits(14, 4)).map(Quantity);
     Uuid, simple(Type::String, Some("uuid")) => uuid;
     NaiveDate, simple(Type::String, Some("date")) => date;
     DateInput, simple(Type::String, Some("date-time")) => date_time;
@@ -621,7 +622,7 @@ fn from_unix(number: f64) -> Option<DateTime<Utc>> {
     } else {
         number
     };
-    #[allow(clippy::cast_possible_truncation)] // Out-of-range values give `None` below.
+    // A number out of range saturates, and then gives `None`.
     let micros = (seconds * 1e6).round() as i64;
     DateTime::from_timestamp_micros(micros)
 }
@@ -1253,6 +1254,24 @@ mod tests {
             ["string_too_short", "greater_than_equal", "extra_forbidden"]
         );
         assert_eq!(issues::<Sub>(&json!({}))[0]["loc"], json!(["body", "x"]));
+    }
+
+    #[test]
+    fn quantities_hold_ten_whole_digits_and_four_places() {
+        input! {
+            #[derive(Debug)]
+            #[allow(dead_code)]
+            struct Line {
+                qty: Quantity;
+            }
+        }
+        assert!(read::<Line>(&json!({"qty": "9999999999.9999"})).is_ok());
+        for (value, kind) in [
+            (json!(1.00001), "decimal_max_places"),
+            (json!("12345678901"), "decimal_whole_digits"),
+        ] {
+            assert_eq!(issues::<Line>(&json!({"qty": value}))[0]["type"], kind);
+        }
     }
 
     #[test]

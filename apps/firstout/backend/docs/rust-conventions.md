@@ -1,0 +1,242 @@
+# Rust conventions for the Firstout backend
+
+For anyone porting or adding a domain. The Python in `app/` is the specification until the
+cutover deletes it. The worked example is **locations** (small) and **roles** (locks,
+delegation rules); open those files beside this page.
+
+## Layers
+
+| Layer | Holds | May use |
+|---|---|---|
+| `src/api/<domain>.rs` | Routes, request and response models | `application`, `domain` |
+| `src/application/<domain>.rs` | Use cases: plain functions taking `&mut Tx<'_>` | `domain`, `infrastructure::db`, ports |
+| `src/domain/<domain>.rs` | Types and rules. Pure, with unit tests | nothing else |
+| `src/infrastructure/db/<domain>.rs` | Row structs and queries taking `&mut PgConnection` | `domain` |
+| `src/infrastructure/*.rs` | Adapters for `application/ports.rs` | `domain`, ports |
+
+`tests/it/architecture.rs` fails on a forbidden import. Domain code gets the time, new IDs
+and settings as arguments.
+
+One request, from `src/api/locations.rs`:
+
+```rust
+#[utoipa::path(tag = "locations", responses((status = 201, body = LocationResponse)))]
+#[post("/api/v1/locations")]
+async fn create_location(staff: Staff, body: Json<LocationCreate>) -> Reply {
+    let location = staff
+        .run(Require::LOCATION_MUTATE, body, |tx, new| locations::create(tx, &new.name, new.r#type))
+        .await?;
+    created(LocationResponse::from(location))
+}
+```
+
+`run` does everything in one transaction on a blocking thread, in FastAPI's order: session,
+business, browser tab, permission, **then** input validation, then the closure. It commits
+on `Ok` and rolls back on `Err`.
+
+## Adding a domain
+
+1. `tests/it/<domain>.rs`: the Python tests, same names. Add `mod <domain>;` to `tests/it/main.rs`. Watch them fail.
+2. `src/domain/<domain>.rs`: types and rules. Add it to `domain/mod.rs`.
+3. `src/infrastructure/db/<domain>.rs`: queries. Add it to `db/mod.rs`. New text enums go into the `text_columns!` list in `db/types.rs`.
+4. `src/application/<domain>.rs`: use cases. Add it to `application/mod.rs`.
+5. `src/api/<domain>.rs` with `pub fn configure`. Add `pub mod` **and** `.configure(...)` to `api/mod.rs`.
+6. A startup step goes into the one list in `application/startup.rs`.
+7. Set the status of your rows in `tests/it/LEDGER.csv`.
+
+Lists hold one sorted entry per line so lanes merge cleanly. A path with a fixed segment
+(`/accounts/options`) must be registered before one with a parameter (`/accounts/{id}`).
+
+## Requests
+
+Name the handler function and path parameters as Python does: the operation ID and the
+422 locations come from them.
+
+```rust
+input! {
+    #[derive(Debug)]
+    pub struct UserUpdate {
+        pub display_name: Patch<String>;                                    // model_fields_set
+        pub role: Option<String> = None, [min_length(1), max_length(32)];   // Field(default=None, ...)
+        pub is_disabled: Option<bool> = None;
+    }
+    strict                    // extra="forbid"
+    // check my_function      // @model_validator(mode="after"): fn(&Self) -> Result<(), Fault>
+}
+```
+
+The macro (`src/api/input.rs`) generates the struct, the validation and the OpenAPI schema.
+Messages, types and locations match Pydantic; `tests/it/fixtures/pydantic_golden.json` proves it.
+
+- Without `= value` a field is required, also an `Option`, as in Pydantic.
+- `[rule, ...]` are functions from `api::input` (`ge gt le lt min_length max_length digits strip`) or your own `fn(T) -> Result<T, Fault>`. A Python `raise ValueError("x")` is `Err(Fault::value_error("x"))`. Put `digits` before bounds and `strip()` first. `Quantity` checks `numeric(14, 4)` itself.
+- Types: `String bool i32 i64 StrictInt f64 Decimal Quantity Uuid NaiveDate DateInput Email`, `Vec<T>`, `Option<T>`, other `input!` structs, `text_enum!` enums, `Map<String, Value>`, `Value`.
+- A Python name that is a Rust keyword: `r#type`.
+- The macro is optional. `Json<Plain<T>>` takes an ordinary `serde::Deserialize` struct with a `validate` function (trait `Validate`), but reports only serde's first error, at the body.
+
+Extractors are `Json<T>`, `Path<Uuid>` or `Path<(Uuid, Uuid)>`, `Query<T>`, `Form<T>`,
+`Option<Json<T>>`, `()`. Pass several as a tuple in the order path, query, body. `Form<T>`
+gives `(T, Uploads)`; list required files in `impl FormFields for T`.
+For `Depends(get_page_params)` use `Query<PageQuery>`, beside your own `Query<...>`.
+
+Who is calling:
+
+| Python dependency | Rust extractor |
+|---|---|
+| `require_x`, `get_current_user_id` | `Staff`, `.run(Require::X, ...)`, `Require::STAFF` |
+| `request_read_snapshot` | `staff.snapshot().run(...)` |
+| `get_portal_principal` | `Portal`, then `tx.portal()` |
+| `get_portal_session`, `get_signup_identity` | `Account`, `account.on_main_host()` for signup |
+| none, webhooks, machine tokens | `Public`; check the token inside `work` with `constant_time_eq` |
+| `mcp_actor(...)` | `app::InProcess::call_as(actor, request)` |
+
+## Responses
+
+- Response structs derive `Serialize, ToSchema` and have the Pydantic class name. Build them with `From<DomainType>`. A read model that is already the response (a report, a list row) is declared once in `domain` with both derives and returned as it is.
+- `ok(body)`, `created(body)`, `no_content()` from `api::reply`. For files build an `HttpResponse`.
+- A paged list is `domain::page::Page<T>`; its schema is named `Page_T_` like Pydantic's.
+- Do not annotate `required`: the document marks every response field required, as FastAPI does.
+
+| Value | JSON | Rust type |
+|---|---|---|
+| Money (`Decimal`) | string, keeps the column's scale: `"100.00"` | `Decimal` |
+| `Quantity`, `QuantityTotal` | number | `Quantity` |
+| `timestamp` column, `utcnow()` | `2026-01-01T10:00:00`, six fraction digits or none, no offset | `Timestamp` |
+| `timestamptz` column | the same with `Z` | `UtcTimestamp` |
+| date | `2026-01-01` | `NaiveDate` |
+| `None` | `null`, key present. Only omit a key where Python does (`exclude_none`, opt-in keys) | `Option<T>` |
+
+Never put a raw chrono datetime in a response: its fraction has 3, 6 or 9 digits.
+
+## Transactions
+
+`Tx` is the transaction plus who is acting. Pass `tx` where a repository wants
+`&mut PgConnection`; for a raw Diesel call write `&mut **tx`.
+
+| Call | Python |
+|---|---|
+| `tx.now()`, `tx.today()` | `datetime.utcnow()`, `shop_today()` |
+| `tx.may(KEY)` | `PermissionService.has_permission` for the caller, no query |
+| `tx.staff()?`, `tx.user_id()?`, `tx.team_id()?` | `staff_identity_ctx`, `current_tenant_id()` |
+| `tx.config()`, `tx.ports()` | `settings`, adapters |
+| `tx.savepoint(\|tx\| ...)` | `begin_nested()` |
+| `tx.unit_of_work(\|tx\| ...).on_integrity(\|\| Error::conflict("..."))` | `try: async with unit_of_work ... except IntegrityError` |
+| `tx.recover_integrity(work, \|tx, violation\| ...)` | the same, then a query that finds the reason |
+
+**The default is one transaction per request.** Where Python commits more than once and that
+is visible, use `staff.run_steps(require, input, |steps, input| ...)`: each `steps.tx(...)`
+commits on its own, and external calls can go between them. Several `unit_of_work` blocks in
+a row with nothing in between are one transaction here.
+
+127 tenant foreign keys are deferred: they fail at the commit, after your code returned.
+`unit_of_work` and `recover_integrity` check them early, so put `on_integrity` on those, not
+on a single insert, wherever Python catches `IntegrityError`.
+
+Ports are synchronous. Calling Clerk while holding a row lock is allowed where Python does it.
+
+## Errors
+
+`domain::error::Error`; `?` works on Diesel results.
+
+| Python | Rust | Status |
+|---|---|---|
+| `ValidationError("x")` | `Error::validation("x")` | 400 |
+| `UnauthorizedError`, `ForbiddenError` | `Error::unauthorized`, `Error::forbidden` | 401, 403 |
+| `NotFoundError`, `found(row, "x")` | `Error::not_found("x")`, `row.found("x")?` | 404 |
+| `ConflictError("x")` | `Error::conflict("x")` | 409 |
+| an error with `payload` | `Error::coded_conflict(code, message)` or `Error::conflict(json!({...}))` | 409 |
+| `field_errors([("rows.0.sku_id", "x")])` | `Error::fields([("rows.0.sku_id", "x".into())])` | 422 |
+| `ExternalServiceError`, `RateLimitedError`, unconfigured | `Error::external`, `Error::rate_limited`, `Error::unavailable` | 502, 429, 503 |
+| any other exception | any other error | 500, text only, cause logged |
+
+Permission names: `domain::permissions`, same constants as `app/permissions.py`. After
+`directory::lock_team`, check authority again with `application::permissions`, never with `tx.may`.
+
+## Queries
+
+- Diesel query builder, or `sql_query` with bound parameters. Never format values into SQL.
+- Row-level security limits every tenant table. **`users`, `memberships` and `teams` have no policy**: always filter by business. `portal_access` and `portal_invitations` use `organisation_id`.
+- `team_id` is filled in by the database from the active business, except on `users`, `memberships`, `team_settings`, `document_sequences` and `tenant_invitations`: insert it there.
+- Make IDs with `Uuid::new_v4()` and set `created_at` and `updated_at` from `tx.now()`. Column defaults often do not exist.
+- SQLAlchemy moves `updated_at` on every UPDATE but sends none when nothing changed. Compare before saving, as `application/locations.rs::update` does, and set `updated_at` in every update, bulk ones too.
+- Locks: `with_for_update()` is `.for_update()`, `read=True` is `.for_share()`, `key_share=True` is `.for_no_key_update()`.
+- Load children with one `eq_any(ids)` query, as `db/roles.rs::with_permissions` does. Guards count queries.
+- `customers.phone_national` is generated: never insert or update it.
+
+## Tests
+
+One binary, `tests/it`. Each test has its own database, cloned from a migrated and seeded
+template in about 0.1 s, and connects as a role that owns nothing, so isolation is real.
+
+```bash
+cd apps/firstout/backend        # .cargo/config.toml finds libpq only from here
+export CARGO_TARGET_DIR=... CARGO_BUILD_JOBS=4
+export FIRSTOUT_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55432/postgres
+export FIRSTOUT_TEST_LANE=<your lane>      # prefixes database names
+cargo test --test it locations::           # one file
+cargo test --test it test_rename_location  # one test
+cargo test --lib                           # unit tests
+FIRSTOUT_CONTRACT_REPORT=1 cargo test --test it contract -- --nocapture   # what is missing
+```
+
+Without `FIRSTOUT_TEST_DATABASE_URL` the harness starts a `postgres:18` container named
+`firstout-rs-test-pg` and keeps it.
+
+| Python (`tests/conftest.py`) | Rust |
+|---|---|
+| `async_client` | `let app = TestApp::new().await; app.anonymous()` |
+| `owner_client` | `app.owner().await` |
+| `authenticate_as(client, email)` | `app.sign_in(email).await`; unchecked: `app.client_for(email)` |
+| `create_test_staff(...)` | `app.create_staff(email, role)` returns the ID |
+| `sign_in_staff(client, email, role)` | `app.staff(email, role).await` returns a client |
+| `_login(client, "warehouse@example.com", ...)` | `app.sign_in("warehouse@example.com").await`. Also `till@`, `books@`, `buyer@` |
+| `signed_clerk_token(sub, org_id=, org_slug=, **claims)` | `Token::new(sub).organisation(id, slug).claim(name, value).sign()`; for a colleague `app.token_for(email)` |
+| `legacy_staff_token` | `Token::new(..).sign_with_secret()` |
+| `async_db` reads and set-up | `app.rows(sql, &[..])`, `app.value(..)`, `app.sql(..)`: superuser, every business. `$1` is text, so cast: `$1::uuid` |
+| calling a service directly | `app.tx(\|tx\| use_case(tx, ..))`, committed, as the home business |
+| `monkeypatch.setattr(settings, "x", v)` | `TestApp::with_config(\|c\| c.x = v).await`; half-way: `app.reconfigured(..)` |
+| `clerk_test_verification` | always on |
+| `patch_storage_dir`, storage mocks | `app.fakes().storage`: real files in a folder of its own, with `calls()` |
+| `dependency_overrides[get_clerk_api]` | `app.fakes().clerk`: `records()`, `calls()`, `fail_next(..)` |
+| document model mocks | `app.fakes().documents.answer(json_text)` |
+| patched `shop_today`, `utcnow` | `app.fakes().clock.freeze("2026-01-31T10:00:00Z")`, `.advance(..)` |
+| `mcp_actor(user, org, team)` | `app.anonymous().acting_as(app.mcp_actor(email))` |
+| `independent_request_sessions` | not needed: every request has its own transaction |
+| `second_postgres_url`, migrated database | `TestApp::unseeded(\|_\| {}).await` |
+| `tenant_database` (two businesses) | `app.add_team("slug")`, `app.state().tx(Some(team), ..)` |
+| query counting events | `app.take_statements()` before and after |
+| `_location_id_by_name` | `app.location_id(&client, "Kramerville").await` |
+| `_create_supplier`, `_create_sku`, `_receive_qty_at_location`, `complete_location_transfer` | `support/factories/`: `purchasing`, `skus`, `transfers` |
+
+Python's `owner_client` and `async_client` are one object whose identity changes. In Rust
+each client is a value: keep one per person and drop the re-login steps.
+
+Responses: `client.post(path, json!({..})).await.expect(201)` checks the status and returns
+the JSON. Forms, headers and raw bodies: `client.request(Method::POST, path).multipart(..).send().await`.
+
+**Factories** live in `tests/it/support/factories/<domain>.rs`. A function starts a builder
+with defaults and `create(&client)` posts it (`locations.rs`). Use SQL only when the route
+belongs to a later lane: `stock::put_on_hand` gives stock without a purchase order.
+
+Tests may be `unit` in the ledger when they call an internal function: put the path as
+`src/domain/time.rs::test_name`.
+
+### Where the harness differs from Python's
+
+- **The schema is production's**, not `create_all`. Production is right when they differ:
+  - `team_settings` and `unit_cost_audit` `created_at`/`updated_at` are `timestamptz`, so they print a `Z`. Python tests expect none.
+  - Triggers, deferred tenant foreign keys and some unique indexes exist only here. Set-up rows that Python accepted can be refused.
+  - Constraint names differ from the models (`accounts_pkey`, not `pk_accounts`).
+- The migrations insert the home business, 2 locations with FLOOR bins, 43 accounts, 7 category maps and 5 roles; Python's fixtures seed the same. They also insert 7 SKU categories and 18 materials, which Python's tests do not have: the template **deletes** them. `TestApp::unseeded` keeps them.
+- `app.sql` sees every business. Its inserts default to the home business.
+- Python runs a test in one transaction, so `now()` never moved. Here it does: order by something else when rows tie.
+- The test clock does not change token lifetimes.
+
+## Known traps
+
+- `rust_decimal` holds 28 digits and drops an exponent: Python's `1E+2` prints `100`. Division can differ from Python's in the last of 28 digits; round at the same place as the Python.
+- `Decimal::round_dp` rounds half to even, like `quantize` without a mode. `ROUND_HALF_UP` is `RoundingStrategy::MidpointAwayFromZero`.
+- `BTreeSet<String>` and Python's `sorted()` agree on order; PostgreSQL's `ORDER BY` on text uses the locale.
+- `Error` in `unit_of_work` undoes only that step. The request still commits if you swallow it.
+- Never call `reqwest` outside a port: the blocking client panics on an async thread.
+- `staff.run` closures are `'static`: move what you need into them.

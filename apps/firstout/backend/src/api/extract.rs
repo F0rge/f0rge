@@ -12,8 +12,11 @@ use actix_web::{
 use futures_util::{StreamExt, future::LocalBoxFuture};
 use serde_json::{Map, Value, json};
 
-use super::input::{Fault, FromInput, Reader};
-use crate::domain::error::{Error, Issue, Result};
+use super::input::{Fault, FromInput, Reader, ge, le};
+use crate::domain::{
+    error::{Error, Issue, Result},
+    page::PageParams,
+};
 
 /// The largest request body. Each upload route has its own, smaller limit.
 const MAX_BODY: usize = 64 * 1024 * 1024;
@@ -310,6 +313,29 @@ impl Uploads {
     }
 }
 
+crate::input! {
+    /// Python's `Depends(get_page_params)`.
+    #[derive(Debug)]
+    pub struct PageQuery {
+        pub limit: i64 = 50, [ge(1), le(100)];
+        pub offset: i64 = 0, [ge(0)];
+        pub q: Option<String> = None;
+    }
+}
+
+impl From<PageQuery> for PageParams {
+    fn from(query: PageQuery) -> Self {
+        Self {
+            limit: query.limit,
+            offset: query.offset,
+            q: query
+                .q
+                .map(|text| text.trim().to_owned())
+                .filter(|text| !text.is_empty()),
+        }
+    }
+}
+
 /// The text fields of a form as an `input!` struct; its files arrive beside it.
 pub trait FormFields: FromPairs {
     /// `UploadFile = File(...)` parameters.
@@ -429,7 +455,6 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::api::input::{ge, le};
 
     crate::input! {
         #[derive(Debug)]
@@ -499,5 +524,81 @@ mod tests {
             (&json!("json_invalid"), &json!(["body", 17]))
         );
         assert_eq!(parse_body(b"plain", false).unwrap(), json!("plain"));
+    }
+
+    #[actix_web::test]
+    async fn page_queries_have_fastapis_defaults_and_bounds() {
+        let read = |address: &'static str| async move {
+            let request = TestRequest::with_uri(address).to_http_request();
+            validate(Query::<PageQuery>::extract(&request).await.unwrap()).map(PageParams::from)
+        };
+        let default = PageParams {
+            limit: 50,
+            offset: 0,
+            q: None,
+        };
+        assert_eq!(read("/x?q=%20").await.unwrap(), default);
+        assert_eq!(
+            read("/x?q=%20sofa%20").await.unwrap().q.as_deref(),
+            Some("sofa")
+        );
+        assert!(read("/x?limit=101").await.is_err());
+    }
+
+    crate::input! {
+        #[derive(Debug)]
+        struct Landing {
+            invoice: String;
+            copies: i64 = 1;
+        }
+    }
+
+    impl FormFields for Landing {
+        const REQUIRED_FILES: &'static [&'static str] = &["scan"];
+    }
+
+    async fn form(parts: &str) -> Result<(Landing, Uploads)> {
+        let body = parts.replace('|', "\r\n");
+        let (request, mut payload) = TestRequest::post()
+            .insert_header((CONTENT_TYPE, "multipart/form-data; boundary=b"))
+            .set_payload(body)
+            .to_http_parts();
+        validate(
+            Form::<Landing>::from_request(&request, &mut payload)
+                .await
+                .unwrap(),
+        )
+    }
+
+    #[actix_web::test]
+    async fn forms_read_fields_and_files_and_report_both() {
+        let scan = "--b|Content-Disposition: form-data; name=\"scan\"; filename=\"a.pdf\"|Content-Type: application/pdf||%PDF|";
+        let invoice = "--b|Content-Disposition: form-data; name=\"invoice\"||INV-1|";
+        let (fields, mut uploads) = form(&format!("{invoice}{scan}--b--|")).await.unwrap();
+        assert_eq!((fields.invoice.as_str(), fields.copies), ("INV-1", 1));
+        let file = uploads.take("scan").unwrap();
+        assert_eq!(
+            (file.filename.as_str(), file.data.as_slice()),
+            ("a.pdf", b"%PDF".as_slice())
+        );
+        assert_eq!(file.content_type.as_deref(), Some("application/pdf"));
+
+        // FastAPI takes an empty field for an absent one, and text is not a file.
+        let empty = "--b|Content-Disposition: form-data; name=\"invoice\"|||";
+        let text = "--b|Content-Disposition: form-data; name=\"scan\"||str|";
+        let got = issues(form(&format!("{empty}{text}--b--|")).await);
+        assert_eq!(
+            (&got[0]["type"], &got[0]["loc"]),
+            (&json!("missing"), &json!(["body", "invoice"]))
+        );
+        assert_eq!(
+            got[1]["msg"],
+            "Value error, Expected UploadFile, received: <class 'str'>"
+        );
+        let got = issues(form(&format!("{invoice}--b--|")).await);
+        assert_eq!(
+            got,
+            json!([{"type": "missing", "loc": ["body", "scan"], "msg": "Field required", "input": null}])
+        );
     }
 }

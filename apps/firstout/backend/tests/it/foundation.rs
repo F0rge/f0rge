@@ -2,7 +2,15 @@
 //! the order of checks, and that the harness itself runs under tenant isolation.
 
 use actix_web::http::Method;
-use diesel::{RunQueryDsl, sql_query, sql_types::BigInt};
+use diesel::{
+    RunQueryDsl, sql_query,
+    sql_types::{BigInt, Numeric, Timestamptz},
+};
+use firstout_backend::domain::{
+    quantity::Quantity,
+    time::{Timestamp, UtcTimestamp},
+};
+use rust_decimal::Decimal;
 use serde_json::json;
 
 use crate::support::{TestApp, factories::locations::location};
@@ -201,4 +209,45 @@ async fn an_unexpected_error_shows_nothing_and_rolls_back() {
         (500, "Internal Server Error")
     );
     assert_eq!(owner.get(LOCATIONS).await.expect(200), before);
+}
+
+/// Money keeps the scale of its column, and instants keep microseconds.
+#[actix_web::test]
+async fn stored_values_print_as_python_prints_them() {
+    #[derive(diesel::QueryableByName)]
+    struct Stored {
+        #[diesel(sql_type = Numeric)]
+        price: Decimal,
+        #[diesel(sql_type = Numeric)]
+        nothing: Decimal,
+        #[diesel(sql_type = Numeric)]
+        stock: Quantity,
+        #[diesel(sql_type = diesel::sql_types::Timestamp)]
+        at: Timestamp,
+        #[diesel(sql_type = Timestamptz)]
+        zoned: UtcTimestamp,
+    }
+    let app = TestApp::new().await;
+    let stored: Stored = sql_query(
+        "SELECT 1250::numeric(14,2) AS price, 0::numeric(14,2) AS nothing, 2.5::numeric(14,4) AS stock,
+                timestamp '2026-01-02 03:04:05.12' AS at, timestamptz '2026-01-02 05:04:05+02' AS zoned",
+    )
+    .get_result(&mut app.app_connection())
+    .unwrap();
+    assert_eq!(
+        json!([
+            stored.price,
+            stored.nothing,
+            stored.stock,
+            stored.at,
+            stored.zoned
+        ]),
+        json!([
+            "1250.00",
+            "0.00",
+            2.5,
+            "2026-01-02T03:04:05.120000",
+            "2026-01-02T03:04:05Z"
+        ])
+    );
 }

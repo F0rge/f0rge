@@ -4,16 +4,19 @@ use std::sync::{Arc, Mutex};
 
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, http::StatusCode, web};
 use firstout_backend::{
-    application::ports::{IdentityProvider, NewOrganisation},
-    config::Config,
+    application::ports::{IdentityProvider, NewOrganisation, SessionVerifier},
+    config::{Config, TenantIsolation},
     domain::{
         clerk_profile::verified_primary_email,
         error::{Kind, Result},
+        identity::SessionNeeds,
     },
-    infrastructure::clerk::ClerkApi,
+    infrastructure::clerk::{ClerkApi, ClerkSessions, KeySource},
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+use crate::support::clerk::{self, Token};
 
 /// What the adapter sent.
 #[derive(Debug, Clone)]
@@ -27,11 +30,25 @@ struct Sent {
 
 type Answer = fn(&Sent) -> (u16, Value);
 
-/// Runs `work` against a server that answers with `answer`, and returns what was sent.
 async fn with_clerk<T: Send + 'static>(
     answer: Answer,
     work: impl FnOnce(&ClerkApi) -> Result<T> + Send + 'static,
 ) -> (Result<T>, Vec<Sent>) {
+    with_server(answer, move |base| {
+        let config = Config {
+            clerk_secret_key: "synthetic-server-key".into(),
+            ..Config::default()
+        };
+        work(&ClerkApi::with_base(&config, &format!("{base}/v1")))
+    })
+    .await
+}
+
+/// Runs `work` against a server that answers with `answer`, and returns what was sent.
+async fn with_server<T: Send + 'static>(
+    answer: Answer,
+    work: impl FnOnce(&str) -> T + Send + 'static,
+) -> (T, Vec<Sent>) {
     let sent = Arc::new(Mutex::new(Vec::new()));
     let log = web::Data::from(sent.clone());
     let respond = move |req: HttpRequest, body: web::Bytes, log: web::Data<Mutex<Vec<Sent>>>| async move {
@@ -58,19 +75,11 @@ async fn with_clerk<T: Send + 'static>(
     .workers(1)
     .bind(("127.0.0.1", 0))
     .unwrap();
-    let base = format!("http://{}/v1", server.addrs()[0]);
+    let base = format!("http://{}", server.addrs()[0]);
     let running = server.run();
     let handle = running.handle();
     actix_web::rt::spawn(running);
-    let result = web::block(move || {
-        let config = Config {
-            clerk_secret_key: "synthetic-server-key".into(),
-            ..Config::default()
-        };
-        work(&ClerkApi::with_base(&config, &base))
-    })
-    .await
-    .unwrap();
+    let result = web::block(move || work(&base)).await.unwrap();
     handle.stop(false).await;
     let sent = sent.lock().unwrap().clone();
     (result, sent)
@@ -252,4 +261,33 @@ async fn test_invite_uses_server_authority_without_coarse_admin_impersonation() 
         sent[1].body["public_metadata"],
         json!({"firstout_invitation_id": invitation})
     );
+}
+
+/// Not in Python: PyJWT did this there.
+#[actix_web::test]
+async fn session_keys_are_downloaded_once_and_again_for_an_unknown_key() {
+    let answer: Answer = |_| (200, clerk::jwks());
+    let (outcome, sent) = with_server(answer, |base| {
+        let config = Config {
+            tenant_isolation_mode: TenantIsolation::Enforced,
+            clerk_enabled: true,
+            clerk_issuer: clerk::ISSUER.into(),
+            clerk_authorized_parties: vec!["http://test".into()],
+            ..Config::default()
+        };
+        let sessions = ClerkSessions::new(&config, KeySource::Jwks(format!("{base}/jwks.json")));
+        let token = Token::new("user_remote");
+        let verify = |token: &str| sessions.verify(token, SessionNeeds::ActiveSession);
+        let known = [verify(&token.sign()), verify(&token.sign())];
+        (
+            known.map(|session| session.unwrap().user_id),
+            verify(&token.sign_as("another-key")).is_err(),
+        )
+    })
+    .await;
+    assert_eq!(
+        outcome,
+        (["user_remote".to_owned(), "user_remote".to_owned()], true)
+    );
+    assert_eq!(sent.len(), 2);
 }

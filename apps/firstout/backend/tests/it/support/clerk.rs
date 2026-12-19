@@ -40,6 +40,13 @@ kxXkd1XVfquv286C3VhTQ9xB
 "#;
 const MODULUS: &str = "mwXsLk7Af8WpcbrGPCLa7SYxKicpSbBxBeFDsFyXkcE6YYnU21YUJm0hP7Ul0opOfo63WtYhrfD-6dMUWRLlU-uNHL7Z7VhrWTQG--PZEVkdi6TVzEFf1k1-uOAlNiikdcCcuC4i1xb7Vu4QTbwmugH2dJnmfL1aUgxWJYB4HMogxYvht6daZmKLa8isyQ_lFPG_prCzZl7VCK8eFVfFZs1HyPe7Z76hMLHhTV_LHRJpVjmiLiDTg9zmqh04dyeyYUYk0Qsp7RuaLelOVf7tyWmmQPZIXsRcWE5UiabIqzLXb8FI1Vr75XZSzT8cAyDc_Sk5HjwQ9YD7r1eOAutBjQ";
 
+const KEY_ID: &str = "synthetic-key";
+
+/// What the issuer's `jwks.json` would hold.
+pub fn jwks() -> Value {
+    json!({"keys": [{"kty": "RSA", "kid": KEY_ID, "alg": "RS256", "use": "sig", "n": MODULUS, "e": "AQAB"}]})
+}
+
 pub fn key_source() -> KeySource {
     KeySource::Fixed(Box::new(
         DecodingKey::from_rsa_components(MODULUS, "AQAB").unwrap(),
@@ -80,8 +87,15 @@ impl Token {
     }
 
     pub fn sign(&self) -> String {
+        self.sign_as(KEY_ID)
+    }
+
+    /// Signed by the same key under another key ID.
+    pub fn sign_as(&self, key_id: &str) -> String {
         let key = EncodingKey::from_rsa_pem(PRIVATE_KEY.as_bytes()).unwrap();
-        encode(&Header::new(Algorithm::RS256), &self.0, &key).unwrap()
+        let mut header = Header::new(Algorithm::RS256);
+        header.kid = Some(key_id.to_owned());
+        encode(&header, &self.0, &key).unwrap()
     }
 
     /// The same claims under a shared secret: the retired local format, never accepted.

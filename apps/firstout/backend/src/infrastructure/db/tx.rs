@@ -219,8 +219,14 @@ impl Tx<'_> {
     /// undone. Needed whenever work continues after a failed statement.
     pub fn savepoint<T>(&mut self, work: impl FnOnce(&mut Tx<'_>) -> Result<T>) -> Result<T> {
         let (env, context) = (self.env, self.context.clone());
-        self.conn
-            .transaction(|conn| work(&mut Tx { conn, env, context }))
+        let (value, context) = self.conn.transaction(|conn| {
+            let mut inner = Tx { conn, env, context };
+            let value = work(&mut inner)?;
+            Ok::<_, Error>((value, inner.context))
+        })?;
+        // A business entered inside stays entered, as its setting does in PostgreSQL.
+        self.context = context;
+        Ok(value)
     }
 
     /// Python's `try: async with unit_of_work(db)`: a savepoint that also checks the

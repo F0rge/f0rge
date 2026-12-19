@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use super::extract::{Input, validate};
 use crate::{
-    application::{portal_identity, staff_access},
+    application::{Isolation, Tx, portal_identity, staff_access},
     config::Config,
     domain::{
         error::{Error, Result},
@@ -28,7 +28,6 @@ use crate::{
         },
         permissions::Require,
     },
-    infrastructure::db::{Isolation, Tx},
     state::AppState,
 };
 
