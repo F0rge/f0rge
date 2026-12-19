@@ -7,8 +7,6 @@
 :root {
   --firstout-info: #{colors.$blue-60};
   --firstout-info-soft: #{colors.$blue-10};
-  --firstout-attention: #{colors.$yellow-30};
-  --firstout-attention-soft: #{colors.$yellow-10};
   --firstout-pending: #{colors.$purple-60};
   --firstout-pending-soft: #{colors.$purple-10};
   --firstout-ready: #{colors.$green-60};
@@ -20,10 +18,6 @@
 .firstout-tone-info {
   --firstout-tone: var(--firstout-info);
   --firstout-tone-soft: var(--firstout-info-soft);
-}
-.firstout-tone-attention {
-  --firstout-tone: var(--firstout-attention);
-  --firstout-tone-soft: var(--firstout-attention-soft);
 }
 .firstout-tone-pending {
   --firstout-tone: var(--firstout-pending);
@@ -53,15 +47,6 @@
   flex-shrink: 0;
   background: var(--firstout-tone-soft, var(--firstout-info-soft));
   color: var(--firstout-tone, var(--firstout-info));
-}
-.firstout-tone-attention .firstout-content-icon {
-  color: #{colors.$yellow-60};
-}
-.firstout-page-intro {
-  display: flex;
-  flex-direction: column;
-  align-items: start;
-  gap: 1rem;
 }
 .firstout-breadcrumb {
   margin-block-end: 1.5rem;

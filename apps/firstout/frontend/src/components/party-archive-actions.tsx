@@ -1,49 +1,9 @@
 "use client";
 
-import {
-  Button, InlineNotification, Modal, Tab, TabList, TabPanel, TabPanels, Tabs,
-} from "@carbon/react";
+import { Button, InlineNotification, Modal } from "@carbon/react";
 import { Archive, Undo } from "@carbon/icons-react";
-import { useEffect, useState, type ReactNode } from "react";
-import type { ArchiveCounts } from "@/lib/api";
+import { useEffect, useState } from "react";
 import styles from "./party-archive-actions.module.css";
-
-export function PartyArchiveTabs({
-  kind, archived, counts, onChange, children,
-}: {
-  kind: "customers" | "suppliers";
-  archived: boolean;
-  counts: ArchiveCounts | null;
-  onChange: (archived: boolean) => void;
-  children: ReactNode;
-}) {
-  return (
-    <div className={styles.tabs}>
-      <Tabs selectedIndex={archived ? 1 : 0} onChange={({ selectedIndex }) => onChange(selectedIndex === 1)}>
-        <TabList aria-label={`${kind === "customers" ? "Customer" : "Supplier"} account status`}>
-          <Tab>Active{counts ? ` (${counts.active})` : ""}</Tab>
-          <Tab>Archived{counts ? ` (${counts.archived})` : ""}</Tab>
-        </TabList>
-        <TabPanels>
-          <TabPanel>{!archived ? children : null}</TabPanel>
-          <TabPanel>
-            {archived ? <>
-              <InlineNotification
-                kind="info"
-                title={`Archived ${kind} are preserved`}
-                subtitle="Contacts, terms and available history stay linked. Restore an account to use it in new transactions."
-                hideCloseButton
-                lowContrast
-                className={styles.notice}
-              />
-              {children}
-            </> : null}
-          </TabPanel>
-        </TabPanels>
-      </Tabs>
-    </div>
-  );
-}
 
 export function PartyArchiveAction({
   kind, name, archived, onConfirm, disabled = false,

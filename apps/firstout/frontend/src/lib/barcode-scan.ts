@@ -11,7 +11,7 @@ const PREFERRED_FORMATS = [
   "qr_code",
 ] as const;
 
-export type DetectedBarcode = {
+type DetectedBarcode = {
   rawValue: string;
   format: string;
 };

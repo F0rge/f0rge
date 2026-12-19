@@ -40,7 +40,7 @@ export const ADMIN_DESTINATIONS = {
 
 export type AdminDestination = keyof typeof ADMIN_DESTINATIONS | SettingsSection;
 
-export const ADMIN_NAV_GROUPS: readonly { label: string; items: readonly AdminDestination[] }[] = [
+const ADMIN_NAV_GROUPS: readonly { label: string; items: readonly AdminDestination[] }[] = [
   { label: "Workspace", items: ["organisation", "settings"] },
   { label: "People & access", items: ["team", "salesStaff", "roles"] },
   { label: "Business settings", items: ["company", "documents", "locationsPage", "locations", "operations", "labels"] },

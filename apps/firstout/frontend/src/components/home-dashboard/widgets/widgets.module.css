@@ -56,8 +56,7 @@
 .short { display: none; }
 .change, .trend { display: inline-flex; align-items: center; font-size: .75rem; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .change svg { margin-inline: -3px 0; }
-.flat, .newMark { font-size: .75rem; color: var(--cds-text-secondary); white-space: nowrap; }
-.newMark { font-weight: 600; }
+.flat { font-size: .75rem; color: var(--cds-text-secondary); white-space: nowrap; }
 
 /* ---------- panel: m and l ---------- */
 .panel {

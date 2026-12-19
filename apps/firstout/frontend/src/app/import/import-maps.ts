@@ -44,7 +44,7 @@ export function invertAppliedMap(
 }
 
 /** our_field → CSV header. Omits empty keys; never sends `""` as a header. */
-export function toApiColumnMap(headerToField: Record<string, string>): Record<string, string> {
+function toApiColumnMap(headerToField: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [header, field] of Object.entries(headerToField)) {
     const csvHeader = header.trim();

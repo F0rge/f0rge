@@ -22,7 +22,6 @@
 .moreNote { font-size: .75rem; color: var(--cds-text-secondary); white-space: nowrap; }
 .units { display: flex; gap: 2px; height: 12px; max-width: 100%; }
 .units > span { flex: none; height: 100%; }
-.more { grid-column: 1 / -1; align-self: center; font-size: .75rem; color: var(--cds-text-secondary); border-top: 1px solid var(--cds-border-subtle-01, #e0e0e0); padding-top: .25rem; }
 .why { color: var(--cds-text-secondary); font-size: .75rem; }
 @container widget (min-width: 720px) {
   .list { grid-template-columns: minmax(14rem, 1.6fr) minmax(8rem, 1.2fr) auto auto; }
@@ -53,7 +52,6 @@
 .lead { position: absolute; top: -4px; width: 2px; height: 20px; margin-left: -1px; background: #161616; }
 .leadTrack { position: absolute; left: 0; top: 5px; height: 2px; background: var(--cds-border-subtle-01, #c6c6c6); }
 .left { flex: none; width: 4.5rem; font-size: .75rem; color: var(--cds-text-secondary); font-variant-numeric: tabular-nums; }
-.moreAbs { position: absolute; right: 0; bottom: -1.25rem; font-size: .75rem; color: var(--cds-text-secondary); }
 @container widget (max-width: 400px) {
   .barCol { width: 38%; }
   .table th.num, .table td.num { width: 2.75rem; padding-right: .5rem; }

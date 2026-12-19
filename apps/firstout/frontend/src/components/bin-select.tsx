@@ -52,7 +52,7 @@ type BinScanFieldProps = {
   disabled?: boolean;
 };
 
-export function BinScanField({ id, bins, onMatch, disabled }: BinScanFieldProps) {
+function BinScanField({ id, bins, onMatch, disabled }: BinScanFieldProps) {
   return (
     <TextInput
       id={id}

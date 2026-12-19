@@ -1,12 +1,12 @@
 /** Carbon switches from a navigation drawer to persistent navigation at lg (66rem). */
-export const NARROW_VIEWPORT_MQ = "(max-width: 65.99rem)";
+const NARROW_VIEWPORT_MQ = "(max-width: 65.99rem)";
 export const NARROW_VIEWPORT_PX = 1055;
 
 /**
  * WMS floor console + Warehouse nav: phones including landscape.
  * Width alone is not enough — coarse pointer + no hover catches landscape phones.
  */
-export const WMS_MOBILE_VIEWPORT_MQ =
+const WMS_MOBILE_VIEWPORT_MQ =
   "(max-width: 42rem), (hover: none) and (pointer: coarse)";
 
 type ViewportListener = () => void;

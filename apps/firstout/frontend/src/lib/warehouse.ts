@@ -122,7 +122,7 @@ export function inboundStatusOptions(viewingReceived: boolean) {
   return statuses.map((value) => ({ value, label: PO_STATUS_LABELS[value] }));
 }
 
-export const LANDED_FILTER: WorkspaceFilter = { field: "status", operator: "eq", value: "landed" };
+const LANDED_FILTER: WorkspaceFilter = { field: "status", operator: "eq", value: "landed" };
 
 /** Only Receive's own default filter (status is landed), however the URL spells it. */
 function onlyLandedFilter(params: URLSearchParams): boolean {

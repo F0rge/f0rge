@@ -60,10 +60,6 @@ export function parsePriceInput(value: string): number | null {
   return parsed;
 }
 
-export function displayPrice(value: string | null | undefined): string {
-  return value ?? "—";
-}
-
 /** Accept a decimal point or decimal comma and unambiguous three-digit grouping. */
 export function normalizeMoneyInput(value: string): string | null {
   const text = value.trim().replace(/[\u00a0\u202f]/g, " ");
