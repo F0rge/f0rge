@@ -11,6 +11,7 @@ use super::{
     bills::PurchaseOrderBillLink,
     error::{Error, Result},
     quantity::Quantity,
+    text::strip,
     text_enum::TextEnum,
     time::{Timestamp, UtcTimestamp},
 };
@@ -317,7 +318,7 @@ impl OrderLine {
         self.row
             .description
             .as_deref()
-            .map(str::trim)
+            .map(strip)
             .filter(|text| !text.is_empty())
             .or_else(|| {
                 self.sku
@@ -376,7 +377,7 @@ impl OrderLine {
 
 pub fn nonblank(value: Option<&str>) -> Option<String> {
     value
-        .map(str::trim)
+        .map(strip)
         .filter(|text| !text.is_empty())
         .map(str::to_owned)
 }

@@ -7,6 +7,7 @@ use crate::{
         quantity::Quantity,
         search::{SearchResponse, SkuSearchHit},
         skus::{Lifecycle, SkuFilter},
+        text::strip,
         time::UtcTimestamp,
         vat::ex_to_inc,
     },
@@ -14,7 +15,7 @@ use crate::{
 };
 
 pub fn search(tx: &mut Tx<'_>, query: &str) -> Result<SearchResponse> {
-    let q = query.trim();
+    let q = strip(query);
     if q.is_empty() {
         return Err(Error::validation("Search query is required"));
     }

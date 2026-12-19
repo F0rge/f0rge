@@ -9,8 +9,11 @@ use crate::support::{
     Client, Response, TestApp,
     factories::{
         customers::create_customer,
+        document_intake::{confirm_proforma, model_answers, read_proforma, review},
         invoices::create_invoice,
         ledger::{id_of, list},
+        parties::create_party,
+        purchase_orders::{loose_line, order_path, raise_order},
         purchasing::create_supplier,
         skus::{sku, sku_path},
     },
@@ -270,4 +273,94 @@ async fn typed_text_loses_every_blank_that_python_strips() {
         again.expect(409)["detail"],
         "This supplier invoice number is already on a bill."
     );
+}
+
+#[actix_web::test]
+async fn purchasing_text_loses_every_blank_that_python_strips() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = json!({"name": "Blank imports", "default_currency": "USD"});
+    let supplier = create_party(&owner, "suppliers", supplier).await;
+
+    // Purchase orders.
+    let supplier_id = id_of(&supplier);
+    let order = raise_order(
+        &owner,
+        supplier_id,
+        json!([loose_line("\u{1c}Table\u{1f}", 1, "500")]),
+    );
+    let order = order.await;
+    assert_eq!(order["lines"][0]["description"], "Table");
+    let notes = json!({
+        "notes": "\u{1f}", "supplier_ref": "\u{1d}REF\u{1e}", "lines": [loose_line("Table\u{1d}", 1, "500")],
+    });
+    let changed = owner.patch(&order_path(&order), notes).await.expect(200);
+    assert_eq!(changed["notes"], Value::Null);
+    assert_eq!(changed["supplier_ref"], "REF");
+    assert_eq!(changed["lines"][0]["description"], "Table");
+
+    // Confirmed proformas.
+    let payload = |number: &str| {
+        json!({
+            "supplier_id": supplier_id, "document_number": number, "document_date": "2026-04-01", "currency": "USD",
+            "lines": [{"description": "\u{1f}Side table\u{1c}", "qty": 1, "unit_price": "500.00"}],
+        })
+    };
+    let saved = confirm_proforma(&owner, &payload("\u{1f}PF-1\u{1c}"))
+        .await
+        .expect(200);
+    assert_eq!(saved["proforma"]["invoice_number"], "PF-1");
+    let again = confirm_proforma(&owner, &payload("\u{1e}pf-1")).await;
+    assert_eq!(again.status(), 409, "{}", again.text());
+}
+
+#[actix_web::test]
+async fn a_read_document_loses_every_blank_that_python_strips() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let name = json!({"name": "Blank imports"});
+    let supplier = create_party(&owner, "suppliers", name).await;
+
+    let mut document = read_proforma();
+    document["supplier"]["name"] = json!("\u{1f}BLANK\u{1c}\u{1d}imports\u{1e}");
+    document["supplier"]["vat_number"] = Value::Null;
+    document["document_number"] = json!("\u{1f}PF-9\u{1c}");
+    document["payment_terms"] = json!("\u{1f}");
+    document["lines"][0]["description"] = json!("\u{1c}\u{1f}");
+    let read = review(&app, &owner, &document).await;
+    assert_eq!(read["supplier"]["supplier_id"], supplier["id"], "{read}");
+    assert_eq!(read["document_number"], "PF-9");
+    assert_eq!(read["payment_terms"], Value::Null);
+    assert_eq!(read["lines"][0]["description"], "Untitled line");
+
+    let hint = json!({"name": "\u{1f}", "design": "\u{1c}Reed\u{1f}", "fabric": "Oak"});
+    model_answers(&app, &hint);
+    let body = json!({"description": "\u{1f}Side table\u{1c}", "hint": "round", "supplier_code": "\u{1d}S-1\u{1e}"});
+    let path = "/api/v1/document-intake/sku-suggestions";
+    let suggested = owner.post(path, body).await.expect(200);
+    assert_eq!(suggested["name"], "Side table", "{suggested}");
+    assert_eq!(suggested["design"], "Reed");
+    assert_eq!(suggested["supplier_ref"], "S-1");
+}
+
+#[actix_web::test]
+async fn search_and_csv_text_lose_every_blank_that_python_strips() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    sku("SEARCHED").create(&owner).await;
+    let search = async |words: &str| {
+        let asked = owner.request(Method::GET, "/api/v1/search");
+        asked.query(&[("q", words)]).send().await
+    };
+    let found = search("\u{1f}searched\u{1c}").await.expect(200);
+    assert_eq!(list(&found["skus"]).len(), 1, "{found}");
+    let refused = search("\u{1c}\u{1f}").await.expect(400);
+    assert_eq!(refused["detail"], "Search query is required");
+
+    for blank in ["", " \r\n\t", "\u{b}\u{c}", "\u{1c}\u{1f},\u{1d}\n"] {
+        let request = owner.request(Method::POST, "/api/v1/imports/preview");
+        let file = ("inventory", "stock.csv", "text/csv", blank.as_bytes());
+        let refused = request.multipart(&[], &[file]).send().await.expect(400);
+        assert_eq!(refused["detail"], "CSV file is empty", "{blank:?}");
+    }
 }

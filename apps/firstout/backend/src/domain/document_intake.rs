@@ -14,6 +14,7 @@ use super::{
     purchase_orders::{PurchaseOrderResponse, nonblank},
     skus::SkuResponse,
     suppliers::{normalize_currency, normalize_vat_number},
+    text::{strip, words},
 };
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -279,11 +280,7 @@ pub struct Upload {
 }
 
 fn norm(value: &str) -> String {
-    value
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+    words(value).collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
 fn code(value: Option<&str>) -> String {
@@ -652,7 +649,7 @@ fn document_flags(
             "This proforma number is already filed for this supplier.",
         ));
     }
-    if extracted.document_number.trim().is_empty() {
+    if strip(&extracted.document_number).is_empty() {
         flags.push(ReviewFlag::new(
             "number_missing",
             "The proforma number was not read. Type it in before saving.",
@@ -731,7 +728,7 @@ pub fn review(
     ProformaReview {
         supplier,
         supplier_candidates,
-        document_number: extracted.document_number.trim().to_owned(),
+        document_number: strip(&extracted.document_number).to_owned(),
         document_date: extracted.document_date,
         currency: normalize_currency(Some(&extracted.currency)),
         payment_terms: nonblank(extracted.payment_terms.as_deref()),

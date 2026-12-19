@@ -28,6 +28,7 @@ use crate::{
         skus::Sku,
         stock_movements::{Place, Reason},
         suppliers::{Supplier, normalize_currency, require_proforma_currency},
+        text::strip,
         text_enum::TextEnum,
     },
     infrastructure::{
@@ -64,11 +65,11 @@ pub fn get(tx: &mut Tx<'_>, id: Uuid) -> Result<PurchaseOrderResponse> {
     let billed: HashMap<_, _> = response
         .linked_bills
         .iter()
-        .map(|link| (link.supplier_ref.trim().to_lowercase(), link.id))
+        .map(|link| (strip(&link.supplier_ref).to_lowercase(), link.id))
         .collect();
     for bill in &mut response.bills {
         bill.bill_id = billed
-            .get(&bill.invoice_number.trim().to_lowercase())
+            .get(&strip(&bill.invoice_number).to_lowercase())
             .copied();
     }
     Ok(response)
