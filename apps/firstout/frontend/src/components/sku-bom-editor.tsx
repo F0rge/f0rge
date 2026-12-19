@@ -18,8 +18,8 @@ import {
 import { Add, TrashCan } from "@carbon/icons-react";
 import { useEffect, useMemo, useState, type MutableRefObject } from "react";
 
+import { useAction } from "@/hooks/use-action";
 import {
-  ApiError,
   listSkuBom,
   replaceSkuBom,
   type Sku,
@@ -34,7 +34,7 @@ type SkuBomEditorProps = {
   canMutate: boolean;
   onClose: () => void;
   onSaved: () => Promise<void>;
-  onError: (message: string) => void;
+  onError: (message: string | null) => void;
   /** Modal (default) or embeddable section without modal chrome. */
   variant?: "modal" | "section";
   /** Section variant inside a card that owns Save: the card calls `save()` and hears about changes. */
@@ -97,7 +97,7 @@ export function SkuBomEditor({
   const [selectedSku, setSelectedSku] = useState<SkuLabel | null>(null);
   const [qty, setQty] = useState<number | "">(1);
   const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [saving, run] = useAction(onError, { keepError: true });
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const editable = canMutate && !sku?.is_archived;
@@ -167,26 +167,18 @@ export function SkuBomEditor({
       if (!linesValid) onError("Each quantity must be more than 0, with up to 4 decimals.");
       return;
     }
-    setSaving(true);
-    try {
+    await run(async () => {
       await replaceSkuBom(sku.id, { lines });
       await onSaved();
       if (variant === "modal") {
         onClose();
       }
-    } catch (err) {
-      if (err instanceof ApiError) {
-        onError(err.message);
-      } else {
-        onError(err instanceof Error ? err.message : "Failed to save kit components.");
-      }
-    } finally {
-      setSaving(false);
-    }
+    }, "Failed to save kit components.");
   }
 
   // Every render: handleSave closes over the current lines.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/immutability -- `control` is a ref the parent saves through
     if (control) control.current = { save: handleSave };
   });
 

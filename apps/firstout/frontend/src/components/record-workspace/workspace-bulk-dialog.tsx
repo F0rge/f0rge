@@ -10,6 +10,7 @@ import {
   TextInput,
 } from "@carbon/react";
 import { useState } from "react";
+import { useAction } from "@/hooks/use-action";
 import { ApiError } from "@/lib/api";
 import {
   bulkPatch,
@@ -56,7 +57,7 @@ export function WorkspaceBulkDialog({
   const [result, setResult] = useState<WorkspaceExecution | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction(setError);
   const [acknowledged, setAcknowledged] = useState(false);
   const skuArchive = resource === "skus" && operation.action === "archive";
   const hasWarnings = preview?.eligible.some((item) => item.warnings?.length) ?? false;
@@ -79,9 +80,7 @@ export function WorkspaceBulkDialog({
       return;
     }
     if (disabled) return;
-    setError(null);
-    setBusy(true);
-    try {
+    await run(async () => {
       if (!preview) {
         const patch = editing ? bulkPatch(fields, changes) : undefined;
         const next = await preflightWorkspace(resource, {
@@ -103,20 +102,14 @@ export function WorkspaceBulkDialog({
           `${next.succeeded.length} record${next.succeeded.length === 1 ? "" : "s"} updated${next.failed.length ? `; ${next.failed.length} could not be changed` : ""}.`,
         );
       }
-    } catch (err) {
+    }, (err) => {
       if (err instanceof ApiError && err.status === 409) {
         setPreview(null);
         setRequestId(null);
         setAcknowledged(false);
       }
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Could not complete this operation.",
-      );
-    } finally {
-      setBusy(false);
-    }
+      return err instanceof Error ? err.message : "Could not complete this operation.";
+    });
   }
   const primary = result
     ? "Done"

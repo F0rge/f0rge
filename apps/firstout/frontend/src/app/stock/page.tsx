@@ -9,6 +9,7 @@ import { PageLoading } from "@/components/page-loading";
 import { RecordWorkspace, type RecordWorkspaceAdapter } from "@/components/record-workspace";
 import { useSkuPanel } from "@/components/sku-panel/provider";
 import { StaffImage } from "@/components/staff-image";
+import { useAction } from "@/hooks/use-action";
 import { skuPhotoUrl, type WorkspaceSkuRow } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { catalogueListKeys, listCategories } from "@/lib/catalogue-lists";
@@ -61,7 +62,7 @@ function StockOnHandScreen() {
   const optionsError = suppliersQuery.error || categoriesQuery.error || locationsQuery.error;
 
   const [actionError, setActionError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction(setActionError);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
@@ -75,15 +76,13 @@ function StockOnHandScreen() {
     downloadCsv(ids ? "firstout-stock-on-hand-selected.csv" : "firstout-stock-on-hand.csv", csv.header, csv.rows);
   }
   async function batch(query: WorkspaceQuery, ids: string[], action: "print" | "export") {
-    setBusy(true); setActionError(null);
-    try {
+    await run(async () => {
       if (action === "export") await exportRows(query, ids);
       else {
         const rows = await loadCatalogueSelection<WorkspaceSkuRow>(query, ids);
         if (mounted.current) await printSkuLabels(rows);
       }
-    } catch (err) { if (mounted.current) setActionError(err instanceof Error ? err.message : "Could not complete this action."); }
-    finally { if (mounted.current) setBusy(false); }
+    }, "Could not complete this action.");
   }
 
   const adapter: RecordWorkspaceAdapter<WorkspaceSkuRow> = {

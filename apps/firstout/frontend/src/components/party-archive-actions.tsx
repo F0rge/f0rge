@@ -3,6 +3,7 @@
 import { Button, InlineNotification, Modal } from "@carbon/react";
 import { Archive, Undo } from "@carbon/icons-react";
 import { useEffect, useState } from "react";
+import { useAction } from "@/hooks/use-action";
 import styles from "./party-archive-actions.module.css";
 
 export function PartyArchiveAction({
@@ -15,8 +16,8 @@ export function PartyArchiveAction({
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [busy, run] = useAction(setError);
   useEffect(() => {
     if (!open || busy) return;
     const close = (event: KeyboardEvent) => {
@@ -26,10 +27,7 @@ export function PartyArchiveAction({
     return () => window.removeEventListener("keydown", close, true);
   }, [open, busy]);
   async function confirm() {
-    setBusy(true);setError(null);
-    try { await onConfirm();setOpen(false); }
-    catch (err) { setError(err instanceof Error ? err.message : `Could not ${archived ? "restore" : "archive"} ${kind}.`); }
-    finally { setBusy(false); }
+    await run(async () => { await onConfirm();setOpen(false); }, `Could not ${archived ? "restore" : "archive"} ${kind}.`);
   }
   return <>
     <Button

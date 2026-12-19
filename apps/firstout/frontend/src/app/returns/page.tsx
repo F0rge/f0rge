@@ -21,7 +21,6 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import {
-  ApiError,
   RETURN_DISPOSITION_LABELS,
   RETURN_REASON_LABELS,
   RETURN_REASONS,
@@ -41,6 +40,7 @@ import {
   type StockReturnReason,
   type StockReturnStatus,
 } from "@/lib/api";
+import { useAction } from "@/hooks/use-action";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
@@ -177,8 +177,6 @@ function ReturnsPageContent() {
   const { user } = useAuth();
   const canMutate = canMutateReturns(user);
   const [createOpen, setCreateOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [actionId, setActionId] = useState<string | null>(null);
   const [invoiceId, setInvoiceId] = useState("");
   const [invoiceQuery, setInvoiceQuery] = useState("");
   const debouncedInvoiceQuery = useDebouncedValue(invoiceQuery);
@@ -191,7 +189,6 @@ function ReturnsPageContent() {
   const [lineQtys, setLineQtys] = useState<Record<string, number | "">>({});
   const [invoiceLoading, setInvoiceLoading] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [exporting, setExporting] = useState(false);
   const invoicePrefillConsumed = useRef(false);
 
   // The location filter and the new return form.
@@ -211,6 +208,9 @@ function ReturnsPageContent() {
   );
 
   const { error, setError } = usePageError(locationsQuery.error, "Failed to load locations.");
+  const [saving, runSave] = useAction(setError);
+  const [, runRow, actionId] = useAction(setError);
+  const [exporting, runExport] = useAction(setError);
   const loadReturns = () => setRefreshKey((key) => key + 1);
 
   useEffect(() => {
@@ -318,9 +318,7 @@ function ReturnsPageContent() {
     if (!formValid || !reason) {
       return;
     }
-    setSaving(true);
-    setError(null);
-    try {
+    await runSave(async () => {
       await createReturn({
         invoice_id: invoiceId,
         location_id: locationId,
@@ -332,48 +330,26 @@ function ReturnsPageContent() {
       setCreateOpen(false);
       resetCreateForm();
       await loadReturns();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create return.");
-    } finally {
-      setSaving(false);
-    }
+    }, "Failed to create return.");
   }
 
   async function handleComplete(returnId: string) {
-    setActionId(returnId);
-    setError(null);
-    try {
+    await runRow(async () => {
       await completeReturn(returnId);
       await loadReturns();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to process return.");
-    } finally {
-      setActionId(null);
-    }
+    }, "Failed to process return.", returnId);
   }
 
   async function handleCancel(returnId: string) {
-    setActionId(returnId);
-    setError(null);
-    try {
+    await runRow(async () => {
       await cancelReturn(returnId);
       await loadReturns();
-    } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.message);
-      } else {
-        setError(err instanceof Error ? err.message : "Failed to cancel return.");
-      }
-    } finally {
-      setActionId(null);
-    }
+    }, "Failed to cancel return.", returnId);
   }
 
   /** Every return the table's search and filters match, in its order. */
   async function exportList() {
-    setExporting(true);
-    setError(null);
-    try {
+    await runExport(async () => {
       const query = readWorkspaceQuery(searchParams, DEFAULT_SORT, "returns");
       const returns: StockReturnListItem[] = [];
       // ponytail: pages of 100 until the total; a server-side CSV export if returns grow large.
@@ -394,11 +370,7 @@ function ReturnsPageContent() {
           entry.location_name,
         ]),
       );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to export returns.");
-    } finally {
-      setExporting(false);
-    }
+    }, "Failed to export returns.");
   }
 
   return (

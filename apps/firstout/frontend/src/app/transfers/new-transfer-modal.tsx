@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { BinSelect } from "@/components/bin-select";
+import { useAction } from "@/hooks/use-action";
 import { useLocationBins } from "@/hooks/use-location-bins";
 import { createTransfer, isActiveLocation, type SkuOption, type Transfer } from "@/lib/api";
 import { formatQuantity, QUANTITY_STEP, quantityError } from "@/lib/quantity";
@@ -40,7 +41,7 @@ export function NewTransferModal({ open, onClose, onCreated, onError }: {
   const [toLocationId, setToLocationId] = useState("");
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState<TransferDraftLine[]>(() => [newTransferDraftLine()]);
-  const [submitting, setSubmitting] = useState(false);
+  const [submitting, run] = useAction(onError);
 
   const locationsQuery = useQuery({ ...referenceQueries.locations, enabled: open });
   const skusQuery = useQuery({ ...referenceQueries.allSkus, enabled: open && Boolean(fromLocationId) });
@@ -66,9 +67,7 @@ export function NewTransferModal({ open, onClose, onCreated, onError }: {
 
   async function save() {
     if (!valid) return;
-    setSubmitting(true);
-    onError(null);
-    try {
+    await run(async () => {
       const created = await createTransfer({
         from_location_id: fromLocationId,
         to_location_id: toLocationId,
@@ -79,11 +78,7 @@ export function NewTransferModal({ open, onClose, onCreated, onError }: {
       setLines([newTransferDraftLine()]);
       setNotes("");
       onCreated(created);
-    } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to create transfer.");
-    } finally {
-      setSubmitting(false);
-    }
+    }, "Failed to create transfer.");
   }
 
   return (

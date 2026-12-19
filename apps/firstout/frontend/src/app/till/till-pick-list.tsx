@@ -5,6 +5,7 @@ import {
 } from "@carbon/react";
 import { Edit, Information } from "@carbon/icons-react";
 
+import { useAction } from "@/hooks/use-action";
 import {
   ApiError, confirmPick, downloadPickPdf, getPick, getPickDefaultAllocations, listLocations, updatePick,
   type Location, type PickDefaultAllocations, type PickDocument, type UpdatePickPayload,
@@ -38,8 +39,8 @@ export function TillPickList({
   const [pick, setPick] = useState<PickDocument | null>(null);
   const [defaults, setDefaults] = useState<PickDefaultAllocations | null>(null);
   const [locations, setLocations] = useState<Location[]>([]);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [busy, run] = useAction(setError);
   const [openSku, setOpenSku] = useState<string | null>(null);
 
   useEffect(() => {
@@ -64,32 +65,18 @@ export function TillPickList({
   const locationTypes = useMemo(() => new Map(locations.map((loc) => [loc.id, loc.type])), [locations]);
 
   async function save(body: UpdatePickPayload) {
-    setBusy(true);
-    setError(null);
-    try {
-      setPick(await updatePick(pickId, body));
-    } catch (err) {
-      setError(messageOf(err, "Could not change the source."));
-    } finally {
-      setBusy(false);
-    }
+    await run(async () => setPick(await updatePick(pickId, body)), "Could not change the source.");
   }
 
   async function confirm() {
-    setBusy(true);
-    setError(null);
-    try {
-      setPick(await confirmPick(pickId));
-    } catch (err) {
-      // 409 detail names the short line, e.g. "Insufficient stock for SOFA-1 at Warehouse".
-      setError(messageOf(err, "Could not confirm the pick list."));
+    await run(async () => setPick(await confirmPick(pickId)), (err) => {
       if (err instanceof ApiError && err.status === 409) {
         // Fresh on-hand so the cashier can choose another source.
         void getPick(pickId).then(setPick).catch(() => undefined);
       }
-    } finally {
-      setBusy(false);
-    }
+      // 409 detail names the short line, e.g. "Insufficient stock for SOFA-1 at Warehouse".
+      return messageOf(err, "Could not confirm the pick list.");
+    });
   }
 
   async function printSlip() {

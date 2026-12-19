@@ -57,6 +57,7 @@ import {
   type LaybyTender,
   type Location,
 } from "@/lib/api";
+import { useAction } from "@/hooks/use-action";
 import { usePageError } from "@/hooks/use-page-error";
 import { useAuth } from "@/lib/auth";
 import { queryKeys, referenceQueries } from "@/lib/queries";
@@ -290,8 +291,6 @@ function LaybysPageContent() {
   const [manageOpen, setManageOpen] = useState(false);
   const [selectedLayby, setSelectedLayby] = useState<Layby | null>(null);
   const [laybyAction, setLaybyAction] = useState<LaybyAction | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [paymentBusy, setPaymentBusy] = useState(false);
   const [customerId, setCustomerId] = useState("");
   const [newCustomerName, setNewCustomerName] = useState("");
   const [creatingCustomer, setCreatingCustomer] = useState(false);
@@ -343,6 +342,8 @@ function LaybysPageContent() {
   const loadFailure =
     customersQuery.error ?? locationsQuery.error ?? skusQuery.error ?? priceListsQuery.error;
   const { error, setError } = usePageError(loadFailure, "Failed to load layby form data.");
+  const [saving, runSave] = useAction(setError);
+  const [paymentBusy, runPayment] = useAction(setError);
   const loadLaybys = () => setRefreshKey((key) => key + 1);
 
   const skusById = useMemo(() => new Map(skus.map((sku) => [sku.id, sku])), [skus]);
@@ -482,10 +483,8 @@ function LaybysPageContent() {
     if (!createFormValid) {
       return;
     }
-    setSaving(true);
-    setError(null);
     setQuantityRefusal(null);
-    try {
+    await runSave(async () => {
       const created = await createLayby({
         customer_id: customerId,
         location_id: locationId,
@@ -499,12 +498,10 @@ function LaybysPageContent() {
       resetCreateForm();
       await loadLaybys();
       printLaybyReceipt(created);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create layby.");
+    }, (err) => {
       setQuantityRefusal(quantityRuleRefusal(err));
-    } finally {
-      setSaving(false);
-    }
+      return err instanceof Error ? err.message : "Failed to create layby.";
+    });
   }
 
   async function openManage(laybyId: string) {
@@ -532,20 +529,14 @@ function LaybysPageContent() {
     if (!selectedLayby || typeof paymentAmount !== "number" || paymentAmount <= 0) {
       return;
     }
-    setPaymentBusy(true);
-    setError(null);
-    try {
+    await runPayment(async () => {
       await addLaybyPayment(selectedLayby.id, {
         amount: formatPriceAmount(paymentAmount),
         tender: paymentTender,
       });
       resetManageForm();
       await refreshSelectedLayby();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to record payment.");
-    } finally {
-      setPaymentBusy(false);
-    }
+    }, "Failed to record payment.");
   }
 
   async function confirmLaybyAction(laybyId: string, action: LaybyAction) {
