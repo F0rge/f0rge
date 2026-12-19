@@ -1,0 +1,300 @@
+//! The till sells from any location through an invoice-linked pick.
+
+use rust_decimal::Decimal;
+use serde_json::{Value, json};
+
+use crate::support::{
+    Client, Response, TestApp,
+    factories::{
+        fulfilment::{pick_transfers, return_payload},
+        ledger::{account_balances, id_of, list, post_empty},
+        rows::create,
+        skus::opening_sku,
+        stock::on_hand_or_zero,
+        till::{SALES, basket, fill_basket, line},
+        transfers::complete_transfer,
+        values::{dec, text},
+    },
+};
+
+const RETURNS: &str = "/api/v1/returns";
+
+/// A showroom with nothing on the shelf and a warehouse with all the stock.
+struct Shop {
+    app: TestApp,
+    owner: Client,
+    showroom: String,
+    warehouse: String,
+    sku_id: String,
+}
+
+impl Shop {
+    /// `quantity` at the warehouse at R40, sold at R100.
+    async fn new(our_ref: &str, quantity: i64) -> Self {
+        let app = TestApp::new().await;
+        let owner = app.owner().await;
+        let showroom = app.location_id(&owner, "Bedfordview").await;
+        let warehouse = app.location_id(&owner, "Kramerville").await;
+        let price = Some("100.00");
+        let sku = opening_sku(&owner, our_ref, &warehouse, quantity, "40.00", price).await;
+        Self {
+            sku_id: id_of(&sku).to_owned(),
+            app,
+            owner,
+            showroom,
+            warehouse,
+        }
+    }
+
+    async fn sandton(&self) -> String {
+        let place = json!({"name": "Sandton", "type": "warehouse"});
+        create(&self.owner, "locations", place).await
+    }
+
+    async fn move_stock(&self, to: &str, quantity: i64) {
+        complete_transfer(&self.owner, &self.warehouse, to, &self.sku_id, quantity).await;
+    }
+
+    fn checkout(&self, quantity: i64) -> Value {
+        json!({
+            "location_id": self.showroom,
+            "lines": [{"sku_id": self.sku_id, "qty": quantity}],
+            "tender": "cash",
+        })
+    }
+
+    /// Sells from the showroom's basket. Returns the sale.
+    async fn sell(&self, quantity: i64) -> Value {
+        let lines = [line(&self.sku_id, quantity, "0")];
+        let open = basket(&self.owner, &self.showroom).await;
+        let filled = fill_basket(&self.owner, &open, &lines, &[]).await;
+        let mut checkout = self.checkout(quantity);
+        checkout["basket_id"] = filled["id"].clone();
+        checkout["basket_version"] = filled["version"].clone();
+        self.owner.post(SALES, checkout).await.expect(201)
+    }
+
+    async fn on_hand(&self, location_id: &str) -> f64 {
+        on_hand_or_zero(&self.owner, &self.sku_id, location_id).await
+    }
+
+    /// The balances of inventory and of cost of sales.
+    async fn accounts(&self) -> (Decimal, Decimal) {
+        let balances = account_balances(&self.owner).await;
+        (dec(&balances["1300"]), dec(&balances["5000"]))
+    }
+
+    /// SKU and quantity of everything the sale's invoice still reserves.
+    fn reserved(&self, sale: &Value) -> Vec<Value> {
+        self.app.rows(
+            "SELECT sku_id, qty FROM stock_reservations WHERE holder_id = $1::uuid",
+            &[text(&sale["invoice_id"])],
+        )
+    }
+
+    fn two_reserved(&self) -> Vec<Value> {
+        vec![json!({"sku_id": self.sku_id, "qty": 2})]
+    }
+
+    async fn confirm(&self, sale: &Value) -> Response {
+        let path = format!("{}/confirm", pick_path(sale));
+        self.owner.post(&path, json!({})).await
+    }
+
+    /// Takes the pick's two units from this location instead. Returns the answer.
+    async fn allocate(&self, sale: &Value, location_id: &str) -> Value {
+        let allocation = json!({"location_id": location_id, "qty": 2});
+        let body = json!({"lines": [{"sku_id": self.sku_id, "allocations": [allocation]}]});
+        self.owner.patch(&pick_path(sale), body).await.expect(200)
+    }
+
+    async fn pick(&self, sale: &Value) -> Value {
+        self.owner.get(&pick_path(sale)).await.expect(200)
+    }
+}
+
+fn pick_path(sale: &Value) -> String {
+    format!("/api/v1/picks/{}", text(&sale["pick_id"]))
+}
+
+#[actix_web::test]
+async fn test_partial_line_deducts_here_and_reserves_the_rest() {
+    let shop = Shop::new("ANY-PARTIAL", 6).await;
+    shop.move_stock(&shop.showroom, 1).await;
+    let (inventory, cogs) = shop.accounts().await;
+
+    let sale = shop.sell(3).await;
+    assert_eq!(shop.on_hand(&shop.showroom).await, 0.0);
+    assert_eq!(shop.on_hand(&shop.warehouse).await, 5.0);
+    // COGS only for the one unit sold here (cost 40.00).
+    let cost = dec("40");
+    assert_eq!(shop.accounts().await, (inventory - cost, cogs + cost));
+    assert_eq!(shop.reserved(&sale), shop.two_reserved());
+    assert_eq!(shop.pick(&sale).await["lines"][0]["qty_needed"], 2);
+    // The invoice is the full sale.
+    assert_eq!(sale["lines"][0]["qty"], 3);
+}
+
+#[actix_web::test]
+async fn test_confirm_deducts_at_the_source_books_cogs_and_clears_the_reservation() {
+    let shop = Shop::new("ANY-CONFIRM", 5).await;
+    let (inventory, cogs) = shop.accounts().await;
+    let sale = shop.sell(2).await;
+
+    let confirmed = shop.confirm(&sale).await.expect(200);
+    assert_eq!(confirmed["status"], "confirmed");
+    assert_eq!(shop.on_hand(&shop.warehouse).await, 3.0);
+    let cost = dec("80");
+    assert_eq!(shop.accounts().await, (inventory - cost, cogs + cost));
+    assert_eq!(shop.reserved(&sale), Vec::<Value>::new());
+}
+
+#[actix_web::test]
+async fn test_confirm_deducts_at_an_overridden_source() {
+    let shop = Shop::new("ANY-OVERRIDE", 5).await;
+    let sandton = shop.sandton().await;
+    shop.move_stock(&sandton, 3).await;
+    let sale = shop.sell(2).await;
+
+    shop.allocate(&sale, &sandton).await;
+    shop.confirm(&sale).await.expect(200);
+    assert_eq!(shop.on_hand(&sandton).await, 1.0);
+    assert_eq!(shop.on_hand(&shop.warehouse).await, 2.0);
+    assert_eq!(shop.reserved(&sale), Vec::<Value>::new());
+}
+
+#[actix_web::test]
+async fn test_confirm_is_refused_when_a_source_is_short_and_posts_nothing() {
+    let shop = Shop::new("ANY-SHORT", 3).await;
+    let sandton = shop.sandton().await;
+    let sale = shop.sell(2).await;
+    // The stock moves away after the sale; the pick still points at the warehouse.
+    shop.move_stock(&sandton, 3).await;
+    let before = shop.accounts().await;
+
+    let refused = shop.confirm(&sale).await;
+    refused.expect(409);
+    let detail = refused.detail();
+    assert!(
+        detail.contains("ANY-SHORT") && detail.contains("Kramerville"),
+        "{detail}"
+    );
+    assert_eq!(shop.accounts().await, before);
+    assert_eq!(shop.on_hand(&sandton).await, 3.0);
+    assert_eq!(shop.reserved(&sale), shop.two_reserved());
+    assert_eq!(shop.pick(&sale).await["status"], "draft");
+}
+
+#[actix_web::test]
+async fn test_unconfirmed_pick_cannot_be_cancelled_and_keeps_its_reservation() {
+    let shop = Shop::new("ANY-CANCEL", 3).await;
+    let sale = shop.sell(2).await;
+    post_empty(&shop.owner, &format!("{}/cancel", pick_path(&sale)))
+        .await
+        .expect(409);
+    assert_eq!(shop.reserved(&sale), shop.two_reserved());
+}
+
+#[actix_web::test]
+async fn test_complete_skips_transfers_stages_and_creates_the_delivery() {
+    let shop = Shop::new("ANY-COMPLETE", 3).await;
+    let sale = shop.sell(2).await;
+    shop.confirm(&sale).await.expect(200);
+
+    let path = format!("{}/complete", pick_path(&sale));
+    let completed = shop.owner.post(&path, json!({})).await.expect(200);
+    assert_eq!(completed["status"], "staged");
+    let transfers = pick_transfers(&shop.owner, text(&sale["pick_id"])).await;
+    assert_eq!(transfers, Vec::<Value>::new());
+    let deliveries = shop.owner.get("/api/v1/deliveries").await.expect(200);
+    let of_sale = list(&deliveries["items"]).iter();
+    let of_sale = of_sale.filter(|row| row["invoice_id"] == sale["invoice_id"]);
+    assert_eq!(of_sale.count(), 1);
+}
+
+#[actix_web::test]
+async fn test_sale_without_a_basket_still_refuses_to_oversell() {
+    let shop = Shop::new("ANY-NO-BASKET", 5).await;
+    let refused = shop.owner.post(SALES, shop.checkout(2)).await;
+    refused.expect(409);
+    let detail = refused.detail();
+    assert!(detail.contains("Insufficient on-hand quantity"), "{detail}");
+    assert_eq!(shop.on_hand(&shop.warehouse).await, 5.0);
+}
+
+/// Location and quantity of each allocation of the first line.
+fn allocations(body: &Value) -> Vec<(&str, i64)> {
+    list(&body["lines"][0]["allocations"])
+        .iter()
+        .map(|cell| (text(&cell["location_id"]), cell["qty"].as_i64().unwrap()))
+        .collect()
+}
+
+/// The same for a pick, which also lists the locations it takes nothing from.
+fn stored(pick: &Value) -> Vec<(&str, i64)> {
+    let mut cells = allocations(pick);
+    cells.retain(|(_, quantity)| *quantity != 0);
+    cells
+}
+
+#[actix_web::test]
+async fn test_default_allocations_survive_an_override_and_restore_confirms() {
+    let shop = Shop::new("ANY-DEFAULTS", 5).await;
+    let sandton = shop.sandton().await;
+    shop.move_stock(&sandton, 3).await;
+    let sale = shop.sell(2).await;
+    let defaults_path = format!("{}/default-allocations", pick_path(&sale));
+    let from_warehouse = [(shop.warehouse.as_str(), 2)];
+    let from_sandton = [(sandton.as_str(), 2)];
+
+    let pick = shop.pick(&sale).await;
+    let defaults = shop.owner.get(&defaults_path).await.expect(200);
+    assert_eq!(defaults["lines"][0]["sku_id"], shop.sku_id.as_str());
+    assert_eq!(allocations(&defaults), from_warehouse);
+    assert_eq!(stored(&pick), from_warehouse);
+    assert_eq!(
+        defaults["lines"][0]["allocations"][0]["location_name"],
+        "Kramerville"
+    );
+
+    shop.allocate(&sale, &sandton).await;
+    assert_eq!(stored(&shop.pick(&sale).await), from_sandton);
+    let again = shop.owner.get(&defaults_path).await.expect(200);
+    assert_eq!(allocations(&again), from_warehouse);
+    assert_eq!(stored(&shop.pick(&sale).await), from_sandton);
+
+    shop.allocate(&sale, &shop.warehouse).await;
+    shop.confirm(&sale).await.expect(200);
+    assert_eq!(shop.on_hand(&shop.warehouse).await, 0.0);
+    assert_eq!(shop.reserved(&sale), Vec::<Value>::new());
+
+    let pdf = shop.owner.get(&format!("{}/pdf", pick_path(&sale))).await;
+    assert_eq!(pdf.status(), 200);
+    assert_eq!(pdf.header("content-type"), Some("application/pdf"));
+    shop.owner.get(&defaults_path).await.expect(409);
+}
+
+#[actix_web::test]
+async fn test_return_is_refused_until_the_off_site_pick_is_confirmed() {
+    let shop = Shop::new("ANY-RETURN", 5).await;
+    let sale = shop.sell(2).await;
+    let line = id_of(&sale["lines"][0]);
+    let payload = return_payload(text(&sale["invoice_id"]), &shop.warehouse, line, "restock");
+
+    let refused = shop.owner.post(RETURNS, payload.clone()).await;
+    refused.expect(409);
+    let detail = refused.detail();
+    assert!(
+        detail.starts_with("Confirm the pick list for INV-"),
+        "{detail}"
+    );
+    assert!(detail.ends_with("before processing a return."), "{detail}");
+    assert_eq!(shop.on_hand(&shop.warehouse).await, 5.0);
+    assert_eq!(shop.reserved(&sale), shop.two_reserved());
+
+    shop.confirm(&sale).await.expect(200);
+    let created = create(&shop.owner, "returns", payload).await;
+    post_empty(&shop.owner, &format!("{RETURNS}/{created}/complete"))
+        .await
+        .expect(200);
+}
