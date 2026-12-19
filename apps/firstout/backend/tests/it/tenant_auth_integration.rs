@@ -2,7 +2,12 @@ use firstout_backend::application::{permissions, roles};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::support::{OWNER_EMAIL, TestApp, clerk::Token, row};
+use crate::support::{
+    OWNER_EMAIL, TestApp,
+    clerk::{Token, unix_now},
+    factories::clerk::{WEBHOOK_SECRET, send_webhook, webhook_headers},
+    row,
+};
 
 const ME: &str = "/api/v1/auth/me";
 
@@ -23,7 +28,10 @@ async fn test_signed_host_mismatch_preserves_permissions() {
 
 #[actix_web::test]
 async fn test_clerk_membership_and_bad_bearer_never_falls_back() {
-    let app = TestApp::new().await;
+    let app = TestApp::with_config(|config| {
+        config.jwt_secret = "test-jwt-secret-for-tests-only-32b".into();
+    })
+    .await;
     let legacy = Token::new(&app.person(OWNER_EMAIL).to_string())
         .claim("ver", 0)
         .sign_with_secret();
@@ -178,6 +186,71 @@ async fn test_org_reenable_cannot_clear_global_disabled_identity() {
             .status(),
         401
     );
+}
+
+#[actix_web::test]
+async fn test_signed_delete_webhook_is_idempotent_and_preserves_home() {
+    let app =
+        TestApp::with_config(|config| config.clerk_webhook_secret = WEBHOOK_SECRET.into()).await;
+    let owner = app.owner().await;
+    let home = || {
+        app.rows(
+            "SELECT id FROM memberships WHERE user_id = $1::uuid AND is_legacy_home",
+            &[&app.person(OWNER_EMAIL).to_string()],
+        )
+    };
+    let before = home();
+    assert_eq!(before.len(), 1);
+    let payload =
+        json!({"type": "organizationMembership.deleted", "data": {"id": "om_fake"}}).to_string();
+    let headers = webhook_headers("msg_synthetic_delete", unix_now(), &payload);
+    send_webhook(&owner, &headers, &payload).await.expect(200);
+    let second = send_webhook(&owner, &headers, &payload).await;
+    assert_eq!(second.json()["status"], "duplicate");
+    assert_eq!(home(), before);
+    assert_eq!(owner.get(ME).await.status(), 200);
+    let forged = send_webhook(&owner, &headers, &format!("{payload} ")).await;
+    assert_eq!(forged.status(), 400);
+    let event = app.rows(
+        "SELECT svix_id FROM clerk_webhook_events WHERE svix_id = 'msg_synthetic_delete'",
+        &[],
+    );
+    assert_eq!(event.len(), 1);
+}
+
+#[actix_web::test]
+async fn test_legacy_trade_cookie_and_hs_bearer_are_rejected() {
+    // The key the retired token is signed with, so that only its format can be the reason.
+    let app = TestApp::with_config(|config| {
+        config.jwt_secret = "test-jwt-secret-for-tests-only-32b".into();
+    })
+    .await;
+    let owner = app.owner().await;
+    let customer = owner
+        .post(
+            "/api/v1/customers",
+            json!({"name": "Synthetic retired trade", "customer_type": "trade"}),
+        )
+        .await
+        .expect(201);
+    let portal_user = Uuid::new_v4().to_string();
+    app.sql(
+        "INSERT INTO customer_portal_users (id, customer_id, email, password_hash, is_disabled, created_at, updated_at)
+         VALUES ($1::uuid, $2::uuid, 'legacy-trade@example.com', 'retained-unused-digest', false, now(), now())",
+        &[&portal_user, customer["id"].as_str().unwrap()],
+    );
+    let token = Token::new(&portal_user)
+        .claim("typ", "customer")
+        .claim("team_id", app.team_id().to_string())
+        .sign_with_secret();
+    let portal_me = "/api/v1/portal/me";
+    let cookie = app
+        .anonymous()
+        .with_cookie("firstout_customer_session", &token);
+    assert_eq!(cookie.get(portal_me).await.status(), 401);
+    assert_eq!(cookie.get(ME).await.status(), 401);
+    let bearer = app.anonymous().with_bearer(&token);
+    assert_eq!(bearer.get(portal_me).await.status(), 401);
 }
 
 #[actix_web::test]

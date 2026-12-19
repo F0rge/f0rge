@@ -1,10 +1,12 @@
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::support::{OWNER_EMAIL, TestApp, clerk::Token};
+use crate::support::{OWNER_EMAIL, TestApp, clerk::Token, factories::clerk::verified_person};
 
 const ME: &str = "/api/v1/auth/me";
 const RETIRED_COOKIE: &str = "firstout_session";
+/// The key `sign_with_secret` uses, so that only the retired format can be the reason.
+const RETIRED_KEY: &str = "test-jwt-secret-for-tests-only-32b";
 
 fn credentials(app: &TestApp) -> Value {
     app.rows(
@@ -23,7 +25,7 @@ fn legacy_token(app: &TestApp) -> String {
 
 #[actix_web::test]
 async fn test_staff_password_and_old_sessions_are_never_authentication() {
-    let app = TestApp::new().await;
+    let app = TestApp::with_config(|config| config.jwt_secret = RETIRED_KEY.into()).await;
     let client = app.anonymous();
     let before = credentials(&app);
     for (path, body) in [
@@ -54,7 +56,11 @@ async fn test_staff_password_and_old_sessions_are_never_authentication() {
 
 #[actix_web::test]
 async fn test_clerk_unavailable_does_not_restore_legacy_login() {
-    let app = TestApp::with_config(|config| config.clerk_enabled = false).await;
+    let app = TestApp::with_config(|config| {
+        config.clerk_enabled = false;
+        config.jwt_secret = RETIRED_KEY.into();
+    })
+    .await;
     let old = legacy_token(&app);
     let client = app.anonymous().with_cookie(RETIRED_COOKIE, &old);
     assert_eq!(client.get(ME).await.status(), 401);
@@ -95,4 +101,20 @@ async fn test_clerk_subject_preserves_local_owner_without_email_authority() {
             .status(),
         401
     );
+}
+
+#[actix_web::test]
+async fn test_only_active_no_org_sessions_can_reach_onboarding() {
+    let app = TestApp::with_config(|config| config.tenant_signup_enabled = true).await;
+    let subject = "user_onboarding";
+    verified_person(&app, subject, "onboarding@example.com");
+    let person = |status: &str| {
+        let token = Token::new(subject).claim("sts", status).sign();
+        app.anonymous().with_bearer(&token)
+    };
+    let path = "/api/v1/tenant-signup/me";
+    assert_eq!(person("pending").get(path).await.status(), 401);
+    assert!(app.fakes().clerk.calls_to("user").is_empty());
+    let me = person("active").get(path).await.expect(200);
+    assert_eq!(me["organisations"], json!([]));
 }

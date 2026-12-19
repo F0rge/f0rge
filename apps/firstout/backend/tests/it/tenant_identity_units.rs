@@ -1,6 +1,10 @@
 use serde_json::{Value, json};
 
-use crate::support::{TestApp, clerk::Token};
+use crate::support::{
+    TestApp,
+    clerk::{Token, unix_now},
+    factories::clerk::{WEBHOOK_SECRET, send_webhook, webhook_headers},
+};
 
 /// Verifies a token with the settings of production: only the main application's origin.
 fn verify(app: &TestApp, token: &str, needs: SessionNeeds) -> Result<ClerkSession> {
@@ -86,4 +90,36 @@ async fn test_pending_token_is_rejected_for_identity_and_business() {
         let untrusted = active.claim("azp", "https://untrusted.example");
         assert!(verify(&app, &untrusted.sign(), SessionNeeds::ActiveSession).is_err());
     }
+}
+
+/// Python calls `verify_webhook` and reads the event's type; the route stores it.
+#[actix_web::test]
+async fn test_svix_signature_and_replay_window() {
+    let app =
+        TestApp::with_config(|config| config.clerk_webhook_secret = WEBHOOK_SECRET.into()).await;
+    let client = app.anonymous();
+    let payload = json!({"type": "organizationMembership.deleted", "data": {}}).to_string();
+    let mut headers = webhook_headers("msg_test", unix_now(), &payload);
+    send_webhook(&client, &headers, &payload).await.expect(200);
+    let events = || app.rows("SELECT svix_id, event_type FROM clerk_webhook_events", &[]);
+    let stored = [json!({"svix_id": "msg_test", "event_type": "organizationMembership.deleted"})];
+    assert_eq!(events(), stored);
+
+    let changed = format!("{payload} ");
+    assert_eq!(
+        send_webhook(&client, &headers, &changed).await.status(),
+        400
+    );
+    headers[1].1 = "1".into();
+    assert_eq!(
+        send_webhook(&client, &headers, &payload).await.status(),
+        400
+    );
+    // An old timestamp is refused also when the signature covers it.
+    let replayed = webhook_headers("msg_replayed", 1, &payload);
+    assert_eq!(
+        send_webhook(&client, &replayed, &payload).await.status(),
+        400
+    );
+    assert_eq!(events(), stored);
 }
