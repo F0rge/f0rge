@@ -150,3 +150,24 @@ pub fn insert_bin(conn: &mut PgConnection, bin: &NewBin, now: Timestamp) -> Quer
         .execute(conn)?;
     Ok(id)
 }
+
+/// Holds a location's stock still for the rest of the transaction. Whether it exists.
+///
+/// Movements share the lock with each other. Starting a count waits for them, so the
+/// quantities it takes down are final.
+pub fn lock_for_stocktake(
+    conn: &mut PgConnection,
+    team_id: Uuid,
+    id: Uuid,
+    starting: bool,
+) -> QueryResult<bool> {
+    let location = locations::table
+        .filter(locations::id.eq(id).and(locations::team_id.eq(team_id)))
+        .select(locations::id);
+    let locked: Option<Uuid> = if starting {
+        location.for_no_key_update().first(conn).optional()?
+    } else {
+        location.for_share().first(conn).optional()?
+    };
+    Ok(locked.is_some())
+}

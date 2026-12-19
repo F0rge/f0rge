@@ -21,6 +21,17 @@ pub fn cents(value: Decimal) -> Decimal {
     quantize(value, 2, HALF_UP)
 }
 
+/// Python's `value / by` for a quotient that is shown unrounded: 28 digits where `Decimal` can
+/// hold 29. Below 0.1 it has fewer, because its 28 places include the leading zeros. `None`
+/// for a division by zero.
+pub fn divide(value: Decimal, by: Decimal) -> Option<Decimal> {
+    let quotient = value.checked_div(by)?;
+    let digits = quotient.mantissa().unsigned_abs().checked_ilog10();
+    let extra = digits.map_or(0, |log| (log + 1).saturating_sub(28));
+    let places = quotient.scale().saturating_sub(extra);
+    Some(quotient.round_dp_with_strategy(places, HALF_EVEN))
+}
+
 /// `R 1 234.50` for rand, `USD 1,234.50` for the rest.
 pub fn format_money(amount: Decimal, currency: &str) -> String {
     let currency = currency.to_uppercase();

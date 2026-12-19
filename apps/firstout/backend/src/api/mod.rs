@@ -23,12 +23,16 @@ pub mod accounts;
 pub mod auth;
 pub mod books_events;
 pub mod books_periods;
+pub mod catalogue_lists;
 pub mod category_accounts;
+pub mod cost_audit;
 pub mod health;
+pub mod inventory;
 pub mod journal_import;
 pub mod journals;
 pub mod locations;
 pub mod roles;
+pub mod stocktakes;
 pub mod users;
 
 /// Every route. A path with a fixed segment must be registered before one with a parameter
@@ -39,12 +43,16 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(auth::configure)
         .configure(books_events::configure)
         .configure(books_periods::configure)
+        .configure(catalogue_lists::configure)
         .configure(category_accounts::configure)
+        .configure(cost_audit::configure)
         .configure(health::configure)
+        .configure(inventory::configure)
         .configure(journal_import::configure)
         .configure(journals::configure)
         .configure(locations::configure)
         .configure(roles::configure)
+        .configure(stocktakes::configure)
         .configure(users::configure);
 }
 

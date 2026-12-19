@@ -25,10 +25,11 @@ struct Waiting {
 impl RowLock {
     /// Locks the rows of this query. `$1` is `parameter`, as text.
     pub fn hold(app: &TestApp, query: &str, parameter: &str) -> Self {
-        Self::lock(app, &format!("{query} FOR UPDATE"), parameter)
+        Self::hold_as_written(app, &format!("{query} FOR UPDATE"), parameter)
     }
 
-    fn lock(app: &TestApp, query: &str, parameter: &str) -> Self {
+    /// Holds rows with any other lock, as in `... FOR NO KEY UPDATE`: name it in the query.
+    pub fn hold_as_written(app: &TestApp, query: &str, parameter: &str) -> Self {
         let mut holder = app.admin();
         holder.batch_execute("BEGIN").unwrap();
         let locked = sql_query(query)
@@ -67,7 +68,7 @@ impl RowLock {
     /// `SELECT ... FOR UPDATE` of the row. An UPDATE of its amounts and an INSERT that
     /// refers to it do not, so a request that waits here took the row lock on purpose.
     pub fn hold_key(app: &TestApp, query: &str, parameter: &str) -> Self {
-        Self::lock(app, &format!("{query} FOR KEY SHARE"), parameter)
+        Self::hold_as_written(app, &format!("{query} FOR KEY SHARE"), parameter)
     }
 
     /// Changes a row while holding the lock; the others see it after `release`.
