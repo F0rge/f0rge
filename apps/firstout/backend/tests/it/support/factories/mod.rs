@@ -5,6 +5,7 @@
 //! a later lane, a function writes the rows with `app.sql` instead and says so.
 
 pub mod accounts;
+pub mod bank;
 pub mod bills;
 pub mod books;
 pub mod catalogue;
