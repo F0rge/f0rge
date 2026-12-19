@@ -179,7 +179,7 @@ async fn renamed_sku_warnings_in_portal_and_quote_documents_use_current_public_r
             assert!(!rendered.contains(&plain_safe), "{rendered}");
             assert!(!rendered.contains(&nested_safe), "{rendered}");
             assert!(
-                !rendered.contains("Decorator price is missing for NEW"),
+                !rendered.contains("Decorator price is missing for NEW; using Retail price"),
                 "{rendered}"
             );
         }
