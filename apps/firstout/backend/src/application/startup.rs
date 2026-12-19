@@ -4,7 +4,7 @@
 //! place Python's `lifespan` in `app/main.py` has it.
 
 use crate::{
-    application::{accounts, locations, roles, users},
+    application::{accounts, locations, roles, sku_classification, users},
     domain::{
         accounts::{CODE_DEPOSITS, CODE_OPENING, CODE_STOREFRONT_CLEARING},
         error::Result,
@@ -26,7 +26,8 @@ const TEAM_STEPS: &[Step] = &[
     |tx| accounts::ensure_system_account(tx, CODE_DEPOSITS),
     |tx| accounts::ensure_system_account(tx, CODE_STOREFRONT_CLEARING),
     accounts::ensure_category_chart,
-    // i-stock: relink_sku_categories
+    // The old backend's writes (release window, rollback) leave the link stale.
+    |tx| sku_classification::relink_sku_categories(tx).map(|_| ()),
     accounts::ensure_bank_accounts,
 ];
 
