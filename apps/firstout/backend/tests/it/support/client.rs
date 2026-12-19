@@ -155,9 +155,10 @@ impl Request {
     pub async fn send(self) -> Response {
         let mut request = TestRequest::with_uri(&self.path).method(self.method);
         if let Body::Bytes(content_type, bytes) = self.body {
-            request = request
-                .insert_header(("content-type", content_type))
-                .set_payload(bytes);
+            if !content_type.is_empty() {
+                request = request.insert_header(("content-type", content_type));
+            }
+            request = request.set_payload(bytes);
         }
         for (name, value) in &self.client.headers {
             request = request.insert_header((name.as_str(), value.as_str()));

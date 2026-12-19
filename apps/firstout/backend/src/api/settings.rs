@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::{
     extract::{Form, FormFields, Json},
-    input::{Fault, Patch, StrictInt, ge, le, max_length, min_length, pattern},
+    input::{Fault, Patch, StrictInt, ge, le, matches_pattern, max_length, min_length},
     reply::{Reply, ok, pdf},
     session::Staff,
     stored_files::{StoredImage, stored_image},
@@ -352,7 +352,8 @@ input! {
         pub logo_position: LogoPosition = LogoPosition::Right;
         pub logo_height: i32 = 72,
             [ge(i64::from(*LOGO_HEIGHTS.start())), le(i64::from(*LOGO_HEIGHTS.end()))];
-        pub accent_colour: String = DocumentTemplate::default().accent_colour, [colour];
+        pub accent_colour: String = DocumentTemplate::default().accent_colour,
+            [matches_pattern("^#[0-9a-fA-F]{6}$", is_colour), |text: String| Ok(text.to_lowercase())];
         pub font: DocumentFont = DocumentFont::Sans;
         pub density: Density = Density::Comfortable;
         pub table_header: TableHeader = TableHeader::Band;
@@ -378,10 +379,6 @@ input! {
 
 fn filled(text: String) -> Result<String, Fault> {
     not_blank(&text).ok_or_else(|| Fault::value_error("must not be blank"))
-}
-
-fn colour(text: String) -> Result<String, Fault> {
-    pattern(text, "^#[0-9a-fA-F]{6}$", is_colour).map(|text| text.to_lowercase())
 }
 
 fn once_each(sections: Vec<DocumentSectionInput>) -> Result<Vec<DocumentSectionInput>, Fault> {
