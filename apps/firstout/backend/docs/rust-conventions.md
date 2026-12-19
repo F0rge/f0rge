@@ -158,10 +158,60 @@ Permission names: `domain::permissions`, same constants as `app/permissions.py`.
 - Row-level security limits every tenant table. **`users`, `memberships` and `teams` have no policy**: always filter by business. `portal_access` and `portal_invitations` use `organisation_id`.
 - `team_id` is filled in by the database from the active business, except on `users`, `memberships`, `team_settings`, `document_sequences` and `tenant_invitations`: insert it there.
 - Make IDs with `Uuid::new_v4()` and set `created_at` and `updated_at` from `tx.now()`. Column defaults often do not exist.
-- SQLAlchemy moves `updated_at` on every UPDATE but sends none when nothing changed. Compare before saving, as `application/locations.rs::update` does, and set `updated_at` in every update, bulk ones too.
+- **Update only the columns the use case changed**: next section.
 - Locks: `with_for_update()` is `.for_update()`, `read=True` is `.for_share()`, `key_share=True` is `.for_no_key_update()`.
 - Load children with one `eq_any(ids)` query, as `db/roles.rs::with_permissions` does. Guards count queries.
 - `customers.phone_national` is generated: never insert or update it.
+
+### Updating a row
+
+**An UPDATE sets only the columns this use case changed, plus `updated_at`.** Never write back
+a whole row read earlier. Between your read and your write another request can commit, and you
+would undo it: a saved profile gave a demoted colleague the owner role back. SQLAlchemy sends
+only the changed columns, so Python does not have this fault.
+
+When the use case knows the column, write just that one:
+
+```rust
+diesel::update(accounts::table.find(id))
+    .set((accounts::is_bank.eq(true), accounts::updated_at.eq(now)))
+```
+
+When an edit may change several, keep the row as read and compare. From
+`application/locations.rs::update` and `db/locations.rs::save`:
+
+```rust
+let before = locations::by_id(tx, team_id, id)?.found("Location not found")?;
+let mut location = before.clone();
+// ... change `location` ...
+if location == before {
+    return Ok(location);          // SQLAlchemy sends no UPDATE either
+}
+locations::save(tx, &before, &location, now)?;
+
+// db/locations.rs
+diesel::update(locations::table.find(location.id))
+    .set((
+        (before.name != location.name).then(|| locations::name.eq(&location.name)),
+        (before.archived_at != location.archived_at)
+            .then(|| locations::archived_at.eq(location.archived_at)),   // can set NULL
+        locations::updated_at.eq(now),                                   // always, bulk updates too
+    ))
+    .returning(LocationRow::as_returning())
+```
+
+Diesel leaves a column out when its entry in `.set((...))` is `None`. A struct with
+`#[derive(AsChangeset)]` and `Option` fields does the same, but a nullable column then needs
+`Option<Option<T>>`: the outer `None` leaves it alone, `Some(None)` writes NULL.
+
+**This does not protect a value computed from the old one**: a balance, a quantity on hand, a
+status that decides what is allowed. There, lock the row before you read it exactly where
+Python does (`with_for_update`, `lock_team`, an advisory lock), and compute from the row read
+under the lock. Where Python has no lock, port it without one and note it under "Python bugs".
+
+Answer with the row as it is after the save (`returning`, or read it again), as Python's
+`commit_refresh` does. Test an overtaken edit with `app.overtake(sql, request)`, as
+`tests/it/security_foundation.rs` does.
 
 ## Tests
 
@@ -201,6 +251,7 @@ Without `FIRSTOUT_TEST_DATABASE_URL` the harness starts a `postgres:18` containe
 | document model mocks | `app.fakes().documents.answer(json_text)` |
 | patched `shop_today`, `utcnow` | `app.fakes().clock.freeze("2026-01-31T10:00:00Z")`, `.advance(..)` |
 | `mcp_actor(user, org, team)` | `app.anonymous().acting_as(app.mcp_actor(email))` |
+| two sessions in a fixed order | `app.overtake("UPDATE ...", client.patch(..)).await` |
 | `independent_request_sessions` | not needed: every request has its own transaction |
 | `second_postgres_url`, migrated database | `TestApp::unseeded(\|_\| {}).await` |
 | `tenant_database` (two businesses) | `app.add_team("slug")`, `app.state().tx(Some(team), ..)` |
@@ -237,6 +288,7 @@ Tests may be `unit` in the ledger when they call an internal function: put the p
 - `rust_decimal` holds 28 digits and drops an exponent: Python's `1E+2` prints `100`. Division can differ from Python's in the last of 28 digits; round at the same place as the Python.
 - `Decimal::round_dp` rounds half to even, like `quantize` without a mode. `ROUND_HALF_UP` is `RoundingStrategy::MidpointAwayFromZero`.
 - `BTreeSet<String>` and Python's `sorted()` agree on order; PostgreSQL's `ORDER BY` on text uses the locale.
-- `Error` in `unit_of_work` undoes only that step. The request still commits if you swallow it.
-- Never call `reqwest` outside a port: the blocking client panics on an async thread.
+- `Error` in `unit_of_work` undoes only that step. The request still commits if you swallow it. A failed statement swallowed **outside** a savepoint or `unit_of_work` makes the whole request a 500 and saves nothing.
+- Never call `reqwest` outside a port: the blocking client panics on an async thread. Use `infrastructure::http::HTTP`; it follows no redirect, as httpx does not.
+- Never use `connection_info()` or a forwarded header to learn the host: the caller chooses them.
 - `staff.run` closures are `'static`: move what you need into them.
