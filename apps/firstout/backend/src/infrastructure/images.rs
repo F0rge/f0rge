@@ -689,4 +689,26 @@ mod tests {
         let image = image::load_from_memory(&output).unwrap();
         assert_eq!((image.width(), image.height()), (640, 640));
     }
+    #[test]
+    fn comment_heavy_plain_pnm_respects_owned_allocation() {
+        let pnm = format!(
+            "P3\n8 8\n255\n#{}\n{}",
+            "x".repeat(4096),
+            "0 0 0 ".repeat(64)
+        );
+        let tight = DecodeBudget {
+            bytes: pnm.len() as u64 + 256,
+            ..DEFAULT_BUDGET
+        };
+        assert!(matches!(
+            read_standard_image(pnm.as_bytes(), tight),
+            Err(ImageError::Limits(_))
+        ));
+        assert_eq!(
+            read_standard_image(pnm.as_bytes(), DEFAULT_BUDGET)
+                .unwrap()
+                .dimensions(),
+            (8, 8)
+        );
+    }
 }

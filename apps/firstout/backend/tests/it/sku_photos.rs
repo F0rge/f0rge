@@ -837,3 +837,87 @@ async fn test_cold_derivative_refuses_an_oversized_storage_object() {
     assert_eq!(bucket.taken(), (2, 0));
     assert!(bucket.copies().is_empty());
 }
+
+#[actix_web::test]
+async fn test_photo_authorization_precedes_admission_and_multipart_parsing() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let till = app.staff("denied-photo@example.com", "till").await;
+    let path = format!("{}/photo", create_sku(&owner).await);
+    for busy in [false, true] {
+        let permit = busy.then(|| app.state().ports().images.try_start().unwrap());
+        for url in [&path, "/api/v1/settings/logo"] {
+            for (client, expected) in [(app.anonymous(), 401), (till.clone(), 403)] {
+                let refused = client
+                    .request(Method::POST, url)
+                    .bytes("multipart/form-data", b"no multipart boundary".to_vec())
+                    .send()
+                    .await;
+                assert_eq!(
+                    refused.status(),
+                    expected,
+                    "{url}, busy={busy}: {}",
+                    refused.text()
+                );
+            }
+        }
+        drop(permit);
+    }
+    assert!(app.fakes().storage.calls().is_empty());
+}
+
+#[actix_web::test]
+async fn test_first_logo_decode_failure_keeps_defaults_only() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    app.sql(
+        "DELETE FROM document_sequences WHERE team_id = $1::uuid",
+        &[&app.team_id().to_string()],
+    );
+    app.sql(
+        "DELETE FROM team_settings WHERE team_id = $1::uuid",
+        &[&app.team_id().to_string()],
+    );
+    for (mime, expected) in [("text/plain", 400), ("image/png", 500)] {
+        let refused = owner
+            .request(Method::POST, "/api/v1/settings/logo")
+            .multipart(&[], &[("logo", "image.png", mime, b"unreadable image")])
+            .send()
+            .await;
+        assert_eq!(refused.status(), expected, "{}", refused.text());
+        let tenant = app.team_id().to_string();
+        assert_eq!(app.value("SELECT to_jsonb(count(*)) AS value FROM team_settings WHERE team_id = $1::uuid AND logo_storage_key IS NULL", &[&tenant]), 1);
+        assert_eq!(app.value("SELECT to_jsonb(count(*)) AS value FROM document_sequences WHERE team_id = $1::uuid", &[&tenant]), 0);
+    }
+    assert!(app.fakes().storage.calls().is_empty());
+}
+
+#[actix_web::test]
+async fn test_storefront_legacy_png_becomes_a_black_jpeg() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = create_sku(&owner).await;
+    let url = format!("{path}/photo");
+    let result = owner
+        .request(Method::POST, &url)
+        .multipart(
+            &[],
+            &[(
+                "photo",
+                "sku.png",
+                "image/png",
+                crate::ops_commerce_catalogue::TINY_PNG,
+            )],
+        )
+        .send()
+        .await;
+    result.expect(200);
+    let response = owner.get(&url).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.header("content-type"), Some("image/jpeg"));
+    let jpeg = image::load_from_memory(response.bytes())
+        .unwrap()
+        .into_rgb8();
+    assert_eq!(jpeg.dimensions(), (1, 1));
+    assert_eq!(jpeg.get_pixel(0, 0).0, [0, 0, 0]);
+}
