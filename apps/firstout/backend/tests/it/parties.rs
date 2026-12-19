@@ -615,6 +615,49 @@ async fn a_reprice_changes_drafts_and_nothing_else() {
     assert_eq!(column(&app, "quotes", "updated_at", &draft), stamp);
 }
 
+/// `sale_line_pricing::test_draft_reprice_keeps_legacy_net_order_lines` with the SKUs written
+/// as rows: a draft order line from before discounts were kept (NULL) has a net unit.
+#[actix_web::test]
+async fn a_reprice_keeps_the_net_unit_of_old_order_lines() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let customer_id = create_customer(&owner, "Old order").await;
+    let order = json!({
+        "so_number": "SO-OLD", "customer_id": customer_id, "hold_stock": false,
+        "awaiting_stock": false, "status": "draft", "subtotal_ex_vat": "130.00",
+        "vat_amount": "19.50", "total_inc_vat": "149.50", "vat_rate": "0.15",
+        "amount_paid": "0.00", "prices_include_vat": true, "is_archive": false,
+    });
+    let order = insert(&app, "sales_orders", order);
+    let line = |our_ref: &str, unit: &str, discount: Value| {
+        let sku_id = insert_sku(&app, our_ref).to_string();
+        app.sql(
+            "UPDATE skus SET retail_ex_vat = 100 WHERE id = $1::uuid",
+            &[&sku_id],
+        );
+        let row = json!({
+            "sales_order_id": order, "sku_id": sku_id, "qty": 1, "unit_ex_vat": unit,
+            "discount_percent": discount, "description": "Line", "held_qty": 0,
+        });
+        insert(&app, "sales_order_lines", row)
+    };
+    let legacy = line("OLD-1", "50.00", Value::Null);
+    let current = line("OLD-2", "80.00", json!("0.00"));
+    let path = format!("/api/v1/customers/{customer_id}/reprice-drafts");
+    assert_eq!(
+        owner.post(&path, Value::Null).await.expect(200),
+        json!({"quotes": 0, "sales_orders": 1})
+    );
+    let unit = |id: &str| column(&app, "sales_order_lines", "unit_ex_vat", id);
+    assert_eq!(
+        (unit(&legacy), unit(&current)),
+        (json!("50.00"), json!("100.00"))
+    );
+    let totals = ["subtotal_ex_vat", "vat_amount", "total_inc_vat"]
+        .map(|name| column(&app, "sales_orders", name, &order));
+    assert_eq!(totals, ["150.00", "22.50", "172.50"]);
+}
+
 #[actix_web::test]
 async fn commission_counts_invoices_returns_and_credit_notes() {
     let app = TestApp::new().await;
