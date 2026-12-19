@@ -21,25 +21,51 @@ pub fn cents(value: Decimal) -> Decimal {
     quantize(value, 2, HALF_UP)
 }
 
-/// Python's `value / by` for a quotient that is shown unrounded: 28 digits where `Decimal` can
-/// hold 29, and an exact one with the decimals of `value` less those of `by` or as many as it
-/// needs. Below 0.1 it has fewer, because its 28 places include the leading zeros. `None` for a
-/// division by zero.
+/// Python's `value / by`: 28 digits, half to even, rounded once. An exact quotient has the
+/// decimals of `value` less those of `by`, or as many as it needs. `None` for a division by zero
+/// or a quotient too large for `Decimal`.
+///
+/// `rust_decimal` divides to 28 or 29 digits, so rounding that again can move the last one.
+///
+/// ponytail: `Decimal` holds 28 places, so below 0.1 the quotient stops there, still rounded
+/// once, and Python's goes on. Where such quotients are added up, ranked or compared, use
+/// integers or a wider decimal: the last places can put a line in another class.
 pub fn divide(value: Decimal, by: Decimal) -> Option<Decimal> {
-    let quotient = value.checked_div(by)?;
-    let digits = |number: Decimal| {
-        let log = number.mantissa().unsigned_abs().checked_ilog10();
-        log.map_or(0, |log| log + 1)
-    };
-    let mut shortest = quotient.normalize();
-    if digits(shortest) < 28 && shortest.checked_mul(by) == Some(value) {
-        let places = value.scale().saturating_sub(by.scale());
-        shortest.rescale(shortest.scale().max(places));
-        return Some(shortest);
+    const TEN_27: u128 = 10_u128.pow(27);
+    const TEN_28: u128 = 10_u128.pow(28);
+    let dividend = value.mantissa().unsigned_abs();
+    let divisor = by.mantissa().unsigned_abs();
+    if divisor == 0 {
+        return None;
     }
-    let extra = digits(quotient).saturating_sub(28);
-    let places = quotient.scale().saturating_sub(extra);
-    Some(quotient.round_dp_with_strategy(places, HALF_EVEN))
+    let mut places = value.scale() as i32 - by.scale() as i32;
+    // A `Decimal` has 96 bits, so ten times a remainder fits.
+    let (mut digits, mut rest) = (dividend / divisor, dividend % divisor);
+    while rest != 0 && digits < TEN_27 && places < 28 {
+        digits = digits * 10 + rest * 10 / divisor;
+        rest = rest * 10 % divisor;
+        places += 1;
+    }
+    let (mut twice_rest, mut whole) = (rest * 2, divisor);
+    if digits >= TEN_28 {
+        // 29 digits before the point: the last one is part of what is rounded away.
+        twice_rest = (digits % 10 * divisor + rest) * 2;
+        whole = divisor * 10;
+        digits /= 10;
+        places -= 1;
+    }
+    if twice_rest > whole || (twice_rest == whole && digits % 2 == 1) {
+        digits += 1;
+        if digits == TEN_28 {
+            digits = TEN_27;
+            places -= 1;
+        }
+    }
+    let zeros = 10_u128.checked_pow(places.min(0).unsigned_abs())?;
+    let digits = i128::try_from(digits.checked_mul(zeros)?).ok()?;
+    let mut quotient = Decimal::try_from_i128_with_scale(digits, places.max(0) as u32).ok()?;
+    quotient.set_sign_negative(value.is_sign_negative() != by.is_sign_negative());
+    Some(quotient)
 }
 
 /// `R 1 234.50` for rand, `USD 1,234.50` for the rest.
@@ -88,6 +114,10 @@ mod tests {
     #[test]
     fn divide_matches_python() {
         for (value, by, expected) in [
+            // `rust_decimal` has 29 digits here: 40.666666666666666666666666667.
+            ("122", "3", "40.66666666666666666666666667"),
+            ("-100.00", "7", "-14.28571428571428571428571429"),
+            ("0.05", "3", "0.0166666666666666666666666667"),
             ("449.99985000", "7.5000", "59.99998"),
             ("450.00000000", "7.5000", "60.0000"),
             ("0.00000000", "3.0000", "0.0000"),

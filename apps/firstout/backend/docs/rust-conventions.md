@@ -303,7 +303,7 @@ Tests may be `unit` in the ledger when they call an internal function: put the p
 
 ## Known traps
 
-- `rust_decimal` holds 28 digits and drops an exponent: Python's `1E+2` prints `100`. Division can differ from Python's in the last of 28 digits; round at the same place as the Python.
+- `rust_decimal` holds 28 digits and drops an exponent: Python's `1E+2` prints `100`. Its division keeps 28 or 29 digits; `domain::money::divide` gives Python's 28. Below 0.1 neither holds Python's digits: where such quotients are added, ranked or compared (shares of a total), work in integers or a wider decimal.
 - `Decimal::round_dp` rounds half to even, like `quantize` without a mode. `ROUND_HALF_UP` is `RoundingStrategy::MidpointAwayFromZero`.
 - Use `domain::text::strip` for Python `str.strip()` and `domain::text::words` for `str.split()` with no separator. Pydantic `StringConstraints(strip_whitespace=True)` uses `api::input::strip()`.
 - `BTreeSet<String>` and Python's `sorted()` agree on order; PostgreSQL's `ORDER BY` on text uses the locale.
