@@ -42,6 +42,7 @@ pub mod payment_terms;
 pub mod payments;
 pub mod permissions;
 pub mod portal;
+pub mod picks;
 pub mod price_lists;
 pub mod pricing;
 pub mod printed_document;
