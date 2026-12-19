@@ -26,6 +26,7 @@ mod foundation;
 mod health;
 mod journal_imports;
 mod journals;
+mod kernel;
 mod ledger;
 mod ledger_accounts;
 mod ledger_archiving;

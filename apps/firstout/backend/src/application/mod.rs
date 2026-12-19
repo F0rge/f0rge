@@ -4,13 +4,19 @@
 pub mod accounts;
 pub mod auth;
 pub mod locations;
+pub mod numbering;
+pub mod party_archive;
 pub mod permissions;
 pub mod portal_identity;
 pub mod ports;
+pub mod record_tokens;
 pub mod roles;
+pub mod skus;
 pub mod staff_access;
 pub mod staff_tab;
 pub mod startup;
+pub mod stored_files;
+pub mod team_settings;
 pub mod users;
 
 /// The request transaction every use case takes. `api` knows it by this name only.

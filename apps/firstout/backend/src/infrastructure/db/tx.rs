@@ -9,7 +9,9 @@ use std::{
 use chrono::NaiveDate;
 use diesel::{
     Connection, PgConnection, RunQueryDsl,
-    connection::{InstrumentationEvent, SimpleConnection},
+    connection::{
+        AnsiTransactionManager, InstrumentationEvent, SimpleConnection, TransactionManager,
+    },
     r2d2::{ConnectionManager, CustomizeConnection, HandleError, Pool, PooledConnection},
     sql_types::Text,
 };
@@ -127,8 +129,7 @@ impl Db {
             builder = builder.repeatable_read();
         }
         builder.run(|conn| {
-            // Old images never set this. A database trigger refuses their stale writes.
-            set_config(conn, "firstout.kit_snapshot_writer", "1")?;
+            start(conn)?;
             let mut tx = Tx {
                 conn,
                 env,
@@ -157,6 +158,12 @@ impl Db {
     pub fn connection<T>(&self, work: impl FnOnce(&mut PgConnection) -> Result<T>) -> Result<T> {
         work(&mut *self.connect()?)
     }
+}
+
+/// What every transaction needs, whoever acts in it.
+fn start(conn: &mut PgConnection) -> Result<()> {
+    // Old images never set this. A database trigger refuses their stale writes.
+    set_config(conn, "firstout.kit_snapshot_writer", "1")
 }
 
 /// Transaction-local, so nothing has to be cleaned before the connection is reused.
@@ -260,6 +267,25 @@ impl Tx<'_> {
         self.enter_tenant(portal.organisation_id)?;
         self.context.portal = Some(portal);
         Ok(())
+    }
+
+    /// Python's commit in the middle of a request: what was done so far stays, whatever
+    /// happens next, and its locks end. Work goes on in a new transaction for the same caller.
+    ///
+    /// Only for the places listed under "Transactions" in the port's plan. Inside a savepoint
+    /// it does nothing: the outer step decides.
+    pub fn checkpoint(&mut self) -> Result<()> {
+        let status = AnsiTransactionManager::transaction_manager_status_mut(self.conn);
+        if status.transaction_depth()?.map(u32::from) != Some(1) {
+            return Ok(());
+        }
+        // AND CHAIN keeps the isolation level. The settings were local to the old transaction.
+        self.conn.batch_execute("COMMIT AND CHAIN")?;
+        start(self.conn)?;
+        match self.context.tenant {
+            Some(tenant) => set_config(self.conn, "app.tenant_id", &tenant.to_string()),
+            None => Ok(()),
+        }
     }
 
     /// A nested step whose failure the caller can handle: on `Err` only its own changes are
