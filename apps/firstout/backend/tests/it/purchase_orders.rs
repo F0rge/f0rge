@@ -1,0 +1,295 @@
+//! S4 purchase orders, packing sheet, transit, land, receive, inventory tests.
+
+use actix_web::http::Method;
+use rust_decimal::Decimal;
+use serde_json::{Value, json};
+
+use crate::support::{
+    Client, TestApp,
+    factories::{
+        ledger::list,
+        locations::location,
+        parties::create_party,
+        purchase_orders::{
+            land_order, landing_form, order_line, order_path, raise_order, receive_order,
+            ship_order,
+        },
+        purchasing::create_supplier,
+        skus::sku,
+        stock::inventory_row,
+        values::{dec, decimal, text},
+    },
+    pdf, row,
+};
+
+async fn packing_sheet(client: &Client, order: &Value) -> Vec<u8> {
+    let path = format!("{}/packing-sheet", order_path(order));
+    let sheet = client.get(&path).await;
+    assert_eq!(sheet.status(), 200, "{}", sheet.text());
+    sheet.bytes().to_vec()
+}
+
+#[actix_web::test]
+async fn test_packing_sheet_pdf_embeds_logo_when_configured() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier_id = create_supplier(&owner, "Logo Pack Supplier").await;
+    let item = sku("PACK-LOGO-REF").create(&owner).await;
+    let lines = json!([order_line(&item, 1, "50.00")]);
+    let order = raise_order(&owner, &supplier_id, lines).await;
+
+    let before_logo = packing_sheet(&owner, &order).await;
+
+    // 40 by 30 pixels of one colour, Python's `_tiny_jpeg`.
+    let logo = include_bytes!("fixtures/logo.jpg");
+    let upload = owner
+        .request(Method::POST, "/api/v1/settings/logo")
+        .multipart(&[], &[("logo", "logo.jpg", "image/jpeg", logo)]);
+    upload.send().await.expect(200);
+
+    let with_logo = packing_sheet(&owner, &order).await;
+    assert!(with_logo.len() > before_logo.len());
+}
+
+#[actix_web::test]
+async fn test_packing_sheet_carton_count_when_gt_one() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier_id = create_supplier(&owner, "Carton Pack Supplier").await;
+    let item = sku("PACK-CARTON-REF")
+        .with("name", "Carton Sofa")
+        .create(&owner)
+        .await;
+    let path = format!("/api/v1/skus/{}", text(&item["id"]));
+    owner
+        .patch(&path, json!({"carton_count": 3}))
+        .await
+        .expect(200);
+
+    let lines = json!([order_line(&item, 2, "80.00")]);
+    let order = raise_order(&owner, &supplier_id, lines).await;
+    // Receiving counts cartons from the order's own lines, without loading the catalogue.
+    let cartons: Vec<_> = list(&order["lines"])
+        .iter()
+        .map(|line| &line["carton_count"])
+        .collect();
+    assert_eq!(cartons, [&json!(3)]);
+
+    let printed = pdf::text(&packing_sheet(&owner, &order).await);
+    for part in ["Qty: 2", "Cartons: 2", "3", "6"] {
+        assert!(printed.contains(part), "{part:?} missing from {printed}");
+    }
+}
+
+#[actix_web::test]
+async fn test_on_water_updates_inventory_not_on_hand() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier_id = create_supplier(&owner, "Water Supplier").await;
+    let item = sku("WATER-REF").create(&owner).await;
+    let lines = json!([order_line(&item, 4, "10.00")]);
+    let order = raise_order(&owner, &supplier_id, lines).await;
+
+    let on_water = ship_order(&owner, &order).await;
+    assert_eq!(on_water["status"], "on_water");
+
+    let stock = inventory_row(&owner, text(&item["id"])).await;
+    assert_eq!(stock["on_order"].as_f64(), Some(4.0));
+    assert_eq!(stock["on_hand"].as_f64(), Some(0.0));
+    assert_eq!(stock["sellable"], false);
+    for place in list(&stock["locations"]) {
+        assert_eq!(place["on_hand"].as_f64(), Some(0.0), "{place}");
+    }
+}
+
+#[actix_web::test]
+async fn test_land_allocation_math() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier_id = create_supplier(&owner, "Land Supplier").await;
+    let first = sku("LAND-1").create(&owner).await;
+    let second = sku("LAND-2").create(&owner).await;
+    let lines = json!([
+        order_line(&first, 2, "100.00"),
+        order_line(&second, 3, "50.00")
+    ]);
+    let order = raise_order(&owner, &supplier_id, lines).await;
+    ship_order(&owner, &order).await;
+
+    let form = landing_form(
+        "20.00",
+        ["FAC-1", "1000.00", "USD"],
+        ["FRE-1", "500.00", "ZAR"],
+        ["CLR-1", "200.00", "USD"],
+    );
+    let landed = land_order(&owner, &order, &form).await.expect(200);
+    assert_eq!(landed["status"], "landed");
+    let cost = |item: &Value| {
+        let line = row(&landed["lines"], "sku_id", text(&item["id"]));
+        decimal(&line["unit_cost_zar"])
+    };
+    assert_eq!(cost(&first), dec("7000.0000"));
+    assert_eq!(cost(&second), dec("3500.0000"));
+}
+
+#[actix_web::test]
+async fn test_land_rejects_mixed_foreign_currencies_and_allows_corrected_retry() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = json!({"name": "Euro Supplier", "default_currency": "EUR"});
+    let supplier = create_party(&owner, "suppliers", supplier).await;
+    let item = sku("EURO-R").create(&owner).await;
+    let lines = json!([order_line(&item, 2, "100.00")]);
+    let order = raise_order(&owner, text(&supplier["id"]), lines).await;
+    ship_order(&owner, &order).await;
+
+    // Without a factory currency the factory bill is in the supplier's.
+    let form = |freight_currency: &'static str| {
+        [
+            ("fx_to_zar", "20.00"),
+            ("factory_invoice_number", "EUR-FAC"),
+            ("factory_amount", "200.00"),
+            ("freight_invoice_number", "EUR-FRE"),
+            ("freight_amount", "50.00"),
+            ("freight_currency", freight_currency),
+            ("clearance_invoice_number", "ZAR-CLR"),
+            ("clearance_amount", "300.00"),
+            ("clearance_currency", "ZAR"),
+        ]
+    };
+    let rejected = land_order(&owner, &order, &form(" usd ")).await;
+    assert_eq!(rejected.status(), 400, "{}", rejected.text());
+    assert_eq!(
+        rejected.json()["detail"],
+        "One exchange rate can only convert one foreign currency."
+    );
+    let current = owner.get(&order_path(&order)).await.json();
+    assert_eq!(current["status"], "on_water");
+    assert_eq!(current["bills"], json!([]));
+    assert_eq!(current["lines"][0].get("unit_cost_zar"), Some(&Value::Null));
+
+    let corrected = land_order(&owner, &order, &form(" eur ")).await;
+    let landed = corrected.expect(200);
+    assert_eq!(landed["status"], "landed");
+    assert_eq!(
+        decimal(&landed["lines"][0]["unit_cost_zar"]),
+        dec("2650.0000")
+    );
+}
+
+#[actix_web::test]
+async fn test_receive_before_land_returns_409() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier_id = create_supplier(&owner, "Early Recv Supplier").await;
+    let item = sku("EARLY-R").create(&owner).await;
+    let lines = json!([order_line(&item, 2, "10.00")]);
+    let order = raise_order(&owner, &supplier_id, lines).await;
+    let bedford_id = app.location_id(&owner, "Bedfordview").await;
+
+    let received = receive_order(&owner, &order, &bedford_id).await;
+    assert_eq!(received.status(), 409, "{}", received.text());
+
+    let inventory = owner.get("/api/v1/inventory").await.json();
+    for stock in list(&inventory) {
+        if stock["sku_id"] == item["id"] {
+            assert_eq!(stock["on_hand"].as_f64(), Some(0.0));
+        }
+    }
+}
+
+#[actix_web::test]
+async fn test_receive_into_archived_location_returns_409() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier_id = create_supplier(&owner, "Arch Supplier").await;
+    let item = sku("ARCH-R").create(&owner).await;
+    let lines = json!([order_line(&item, 1, "10.00")]);
+    let order = raise_order(&owner, &supplier_id, lines).await;
+    ship_order(&owner, &order).await;
+    let form = landing_form(
+        "18.00",
+        ["F", "100.00", "USD"],
+        ["FR", "10.00", "ZAR"],
+        ["CL", "5.00", "USD"],
+    );
+    land_order(&owner, &order, &form).await.expect(200);
+
+    let place = location("Archive for PO").showroom().create(&owner).await;
+    let place_id = text(&place["id"]);
+    owner
+        .patch(
+            &format!("/api/v1/locations/{place_id}"),
+            json!({"is_archived": true}),
+        )
+        .await
+        .expect(200);
+
+    let warehouse = app.staff("warehouse-po@example.com", "warehouse").await;
+    let received = receive_order(&warehouse, &order, place_id).await;
+    assert_eq!(received.status(), 409, "{}", received.text());
+}
+
+/// Python lands this test's orders with a freight and a clearance of 0.00. Production's
+/// `ck_landing_bills_amount` refuses that, which the Python answers with a 500; its test schema
+/// has no such check. So the order is first landed as in Python, and then for the same total.
+async fn land_for(owner: &Client, order: &Value, all_in_one: &str, factory: &str) -> Decimal {
+    let zero = landing_form(
+        "20.00",
+        ["F", all_in_one, "USD"],
+        ["FR", "0.00", "ZAR"],
+        ["CL", "0.00", "USD"],
+    );
+    let broken = land_order(owner, order, &zero).await;
+    assert_eq!(broken.status(), 500, "{}", broken.text());
+    let unchanged = owner.get(&order_path(order)).await.expect(200);
+    assert_eq!(unchanged["status"], "on_water");
+    assert_eq!(unchanged["bills"], json!([]));
+
+    // R10 of freight and USD 1 of clearance make up for the 1.50 less from the factory.
+    assert_eq!(dec(factory) + dec("1.50"), dec(all_in_one));
+    let form = landing_form(
+        "20.00",
+        ["F", factory, "USD"],
+        ["FR", "10.00", "ZAR"],
+        ["CL", "1.00", "USD"],
+    );
+    let landed = land_order(owner, order, &form).await.expect(200);
+    decimal(&landed["lines"][0]["unit_cost_zar"])
+}
+
+#[actix_web::test]
+async fn test_receive_blends_unit_cost_at_location() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier_id = create_supplier(&owner, "Blend Supplier").await;
+    let item = sku("BLEND-R").create(&owner).await;
+    let kramerville = app.location_id(&owner, "Kramerville").await;
+    let warehouse = app.staff("warehouse-po@example.com", "warehouse").await;
+
+    let lines = json!([order_line(&item, 2, "100.00")]);
+    let first = raise_order(&owner, &supplier_id, lines).await;
+    ship_order(&owner, &first).await;
+    let first_cost = land_for(&owner, &first, "1000.00", "998.50").await;
+    assert_eq!(first_cost, dec("10000.0000"));
+    receive_order(&warehouse, &first, &kramerville)
+        .await
+        .expect(200);
+
+    let lines = json!([order_line(&item, 3, "100.00")]);
+    let second = raise_order(&owner, &supplier_id, lines).await;
+    ship_order(&owner, &second).await;
+    let second_cost = land_for(&owner, &second, "2250.00", "2248.50").await;
+    assert_eq!(second_cost, dec("15000.0000"));
+    receive_order(&warehouse, &second, &kramerville)
+        .await
+        .expect(200);
+
+    let blend = (dec("2") * first_cost + dec("3") * second_cost) / dec("5");
+    let stock = inventory_row(&owner, text(&item["id"])).await;
+    assert_eq!(stock["on_hand"].as_f64(), Some(5.0));
+    let place = row(&stock["locations"], "location_name", "Kramerville");
+    assert_eq!(place["on_hand"].as_f64(), Some(5.0));
+    assert_eq!(decimal(&place["unit_cost_zar"]), blend);
+    assert_eq!(decimal(&place["unit_cost_zar"]), dec("13000.0000"));
+}

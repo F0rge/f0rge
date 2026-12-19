@@ -1,0 +1,189 @@
+//! Which catalogue price a customer pays, and how a document words it.
+
+use rust_decimal::Decimal;
+
+use super::{
+    customers::{Customer, PriceClassification},
+    error::{Error, Result},
+    skus::Sku,
+    vat::ex_to_inc,
+};
+
+/// Whether Cin7 made this list: `Cin7 Tier N` and the four named classification lists.
+///
+/// These never override the customer's classification: `Cin7 Tier 4` stored prices including
+/// VAT as excluding. Only the name counts.
+pub fn is_cin7_generated_price_list(name: &str) -> bool {
+    let Some(kind) = name.trim().strip_prefix("Cin7 ") else {
+        return false;
+    };
+    if let Some(tier) = kind.strip_prefix("Tier ") {
+        return !tier.starts_with('0')
+            && !tier.is_empty()
+            && tier.chars().all(|ch| ch.is_ascii_digit());
+    }
+    ["Stockist", "Wholesale", "Decorator", "Retail"].contains(&kind)
+}
+
+/// A walk-in without a customer record pays Retail.
+pub fn classification_of(customer: Option<&Customer>) -> PriceClassification {
+    customer.map_or(PriceClassification::Retail, |customer| {
+        customer.price_classification
+    })
+}
+
+pub fn shows_prices_including_vat(customer: Option<&Customer>) -> bool {
+    classification_of(customer) == PriceClassification::Retail
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedUnitPrice {
+    /// As stored: up to four decimals. Round to cents before charging it.
+    pub unit_ex_vat: Decimal,
+    pub warning: Option<String>,
+    /// `price_list`, `stockist`, `wholesale`, `decorator`, `retail` or `retail_fallback`.
+    pub source: &'static str,
+}
+
+/// The classification's catalogue price, else Retail with a warning.
+///
+/// To preview prices that are not saved, pass a copy of the SKU that has them.
+pub fn resolve_classification_price(
+    sku: &Sku,
+    classification: PriceClassification,
+) -> Result<ResolvedUnitPrice> {
+    let (tier, source) = match classification {
+        PriceClassification::Stockist => (sku.stockist_ex_vat, "stockist"),
+        PriceClassification::Wholesale => (sku.wholesale_ex_vat, "wholesale"),
+        PriceClassification::Decorator => (sku.decorator_ex_vat, "decorator"),
+        PriceClassification::Retail => (sku.retail_ex_vat, "retail"),
+    };
+    if let Some(unit_ex_vat) = positive(tier) {
+        return Ok(ResolvedUnitPrice {
+            unit_ex_vat,
+            warning: None,
+            source,
+        });
+    }
+    let our_ref = &sku.our_ref;
+    match positive(sku.retail_ex_vat) {
+        Some(unit_ex_vat) => Ok(ResolvedUnitPrice {
+            unit_ex_vat,
+            warning: Some(format!(
+                "{classification} price is missing for {our_ref}; using Retail price"
+            )),
+            source: "retail_fallback",
+        }),
+        None => Err(Error::validation(format!(
+            "SKU {our_ref} has no retail price"
+        ))),
+    }
+}
+
+/// A blank or zero price is a missing one.
+pub fn positive(amount: Option<Decimal>) -> Option<Decimal> {
+    amount.filter(|amount| *amount > Decimal::ZERO)
+}
+
+/// For staff only: it names an internal list.
+pub fn price_list_missing_note(list_name: &str, our_ref: &str) -> String {
+    format!("No price in {list_name} for {our_ref}.")
+}
+
+/// A line's price warning as a customer may see it: without `price_list_missing_note`.
+pub fn customer_price_warning(warning: &str) -> Option<String> {
+    let shown = without_list_note(warning).unwrap_or(warning).trim();
+    (!shown.is_empty()).then(|| shown.to_owned())
+}
+
+/// What follows the note, Python's `^No price in .+? for \S+\.\s*`. A list name may hold
+/// " for " itself, so the first place where a reference and a full stop follow counts.
+fn without_list_note(warning: &str) -> Option<&str> {
+    const BETWEEN: &str = " for ";
+    let rest = warning.strip_prefix("No price in ")?;
+    rest.char_indices().find_map(|(index, _)| {
+        let (name, after) = rest.split_at(index);
+        let after = after.strip_prefix(BETWEEN)?;
+        if name.is_empty() || name.contains('\n') {
+            return None;
+        }
+        let word_end = after.find(char::is_whitespace).unwrap_or(after.len());
+        let stop = after[..word_end].rfind('.').filter(|stop| *stop > 0)?;
+        Some(&after[stop + 1..])
+    })
+}
+
+/// `vat_rate` is the rate the document stores. The column's header names the basis.
+pub fn format_pdf_unit(unit_ex_vat: Decimal, including_vat: bool, vat_rate: Decimal) -> String {
+    let unit = if including_vat {
+        ex_to_inc(unit_ex_vat, vat_rate)
+    } else {
+        unit_ex_vat
+    };
+    two_decimals(unit)
+}
+
+/// Nothing for no discount, and for a line from before discounts were kept.
+pub fn format_pdf_discount(discount_percent: Option<Decimal>) -> Option<String> {
+    let discount = discount_percent.filter(|discount| !discount.is_zero())?;
+    Some(format!("{}%", two_decimals(discount)))
+}
+
+pub fn pdf_unit_header(including_vat: bool) -> &'static str {
+    if including_vat {
+        "Unit incl. VAT"
+    } else {
+        "Unit excl. VAT"
+    }
+}
+
+pub fn pdf_unit_basis_note(including_vat: bool) -> &'static str {
+    if including_vat {
+        "Unit prices incl. VAT"
+    } else {
+        "Unit prices excl. VAT. VAT is added to the total."
+    }
+}
+
+/// Python's `f"{value:.2f}"`, which rounds half to even.
+pub(super) fn two_decimals(value: Decimal) -> String {
+    super::money::quantize(value, 2, super::money::HALF_EVEN).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_cin7_generated_list_names_do_not_count_as_overrides() {
+        for name in [
+            "Cin7 Stockist",
+            "Cin7 Wholesale",
+            "Cin7 Decorator",
+            "Cin7 Retail",
+        ] {
+            assert!(is_cin7_generated_price_list(name), "{name}");
+        }
+        for tier in 1..11 {
+            assert!(is_cin7_generated_price_list(&format!("Cin7 Tier {tier}")));
+        }
+        assert!(is_cin7_generated_price_list("  Cin7 Tier 4  "));
+        // Python also asks about None; here a list always has a name.
+        for name in ["Decorator", "Cin7", "Cin7 Tier", "", "Cin7 Tier 0"] {
+            assert!(!is_cin7_generated_price_list(name), "{name}");
+        }
+    }
+
+    /// Expected values from Python's `customer_price_warning`.
+    #[test]
+    fn customers_never_see_the_name_of_a_price_list() {
+        let shown = customer_price_warning;
+        let fallback = "Wholesale price is missing for A-1; using Retail price";
+        let note = price_list_missing_note("Gold for friends", "A-1.5");
+        assert_eq!(shown(&format!("{note} {fallback}")), Some(fallback.into()));
+        assert_eq!(shown(&note), None);
+        assert_eq!(shown("No price in Sale for for A-1."), None);
+        assert_eq!(shown(fallback), Some(fallback.into()));
+        assert_eq!(shown("  "), None);
+    }
+}
