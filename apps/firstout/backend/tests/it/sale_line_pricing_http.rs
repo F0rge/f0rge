@@ -10,8 +10,8 @@ use crate::support::{
         price_lists::price_list,
         purchasing::receive,
         roles::create_role,
-        skus::{priced_sku, set_retail_price, sku},
-        stock::{on_hand, stocked_at_bedfordview},
+        skus::{opening_sku, priced_sku, sku},
+        stock::on_hand,
         till::{PRICE_PREVIEW, SALES},
     },
     pdf,
@@ -240,8 +240,17 @@ async fn preview_line(client: &Client, customer_id: &str, line: &Value) -> Value
 async fn test_cost_warnings_never_follow_an_input_the_caller_may_not_set() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let (sku_id, _) = stocked_at_bedfordview(&app, &owner, "COST-ORACLE", 2).await;
-    set_retail_price(&owner, &sku_id, "50000.00").await;
+    let location = app.location_id(&owner, "Bedfordview").await;
+    let item = opening_sku(
+        &owner,
+        "COST-ORACLE",
+        &location,
+        2,
+        "5137.50",
+        Some("50000.00"),
+    )
+    .await;
+    let sku_id = id(&item);
     let customer_id = customer("Cost oracle account").create_id(&owner).await;
     let below_cost = json!({"sku_id": sku_id, "qty": 1, "unit_ex_vat": "1500.00"});
     let deep_discount = json!({"sku_id": sku_id, "qty": 1, "discount_percent": "90"});
