@@ -8,6 +8,7 @@ pub mod bank_csv;
 pub mod books_events;
 pub mod books_periods;
 pub mod canonical_json;
+pub mod catalogue_imports;
 pub mod catalogue_lists;
 pub mod category_accounts;
 pub mod clerk_profile;

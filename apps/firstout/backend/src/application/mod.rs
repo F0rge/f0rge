@@ -6,6 +6,7 @@ pub mod audit;
 pub mod auth;
 pub mod books_events;
 pub mod books_periods;
+pub mod catalogue_imports;
 pub mod catalogue_lists;
 pub mod category_accounts;
 pub mod clerk_webhooks;

@@ -25,6 +25,7 @@ pub mod audit;
 pub mod auth;
 pub mod books_events;
 pub mod books_periods;
+pub mod catalogue_imports;
 pub mod catalogue_lists;
 pub mod category_accounts;
 pub mod clerk_webhooks;
@@ -57,6 +58,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(auth::configure)
         .configure(books_events::configure)
         .configure(books_periods::configure)
+        .configure(catalogue_imports::configure)
         .configure(catalogue_lists::configure)
         .configure(category_accounts::configure)
         .configure(clerk_webhooks::configure)
