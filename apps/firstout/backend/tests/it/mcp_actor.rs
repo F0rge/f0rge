@@ -111,6 +111,7 @@ async fn test_actor_ends_with_its_block_and_never_combines_with_a_bearer() {
         owner.clone().acting_as(warehouse).get(ME).await.status(),
         401
     );
+    assert_eq!(app.anonymous().get(ME).await.status(), 401);
     assert_eq!(owner.get(ME).await.expect(200)["role"], "owner");
 }
 
@@ -192,12 +193,15 @@ async fn test_actor_is_refused_when_current_access_is_gone() {
 async fn test_exposed_keys_are_the_keys_each_dependency_enforces() {
     let app = TestApp::new().await;
     for role in STAFF_ROLES {
-        let credential = Credential::Mcp(actor(&app, role));
+        let caller = actor(&app, role);
+        let credential = Credential::Mcp(caller.clone());
         for (name, require) in Require::ALL {
             let held = role_preset(role).unwrap().keys;
             let permitted = require.0.is_empty() || require.0.iter().any(|key| held.contains(key));
             let answer = app.state().tx(None, |tx| {
-                staff_access::enter(tx, &credential)?;
+                let identity = staff_access::enter(tx, &credential)?;
+                assert_eq!(identity.user_id, caller.user_id());
+                assert_eq!(identity.team_id, caller.team_id());
                 staff_access::require(tx, *require)
             });
             if let Err(error) = &answer {

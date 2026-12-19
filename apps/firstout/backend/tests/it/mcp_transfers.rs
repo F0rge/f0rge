@@ -117,9 +117,11 @@ fn change(action: &str, transfer_id: &str) -> Value {
 #[track_caller]
 fn one_conflict(mcp: &Value, staff: &Response, conflict: &str) -> bool {
     if mcp["isError"] == false {
+        assert_eq!(mcp["structuredContent"]["status"], "completed");
         assert_eq!((staff.status(), staff.detail().as_str()), (409, conflict));
         return true;
     }
+    assert_eq!(mcp["isError"], true, "{mcp}");
     let message = text(&mcp["content"][0]["text"]);
     assert!(message.ends_with(conflict), "{message}");
     staff.expect(200);
@@ -221,7 +223,7 @@ async fn test_stocktake_start_waits_for_committed_dispatch() {
     // count that starts now must not take the opening quantity from before.
     let mut receipts = pause_inserts(&shop.app, "mcp_operations");
     let count = json!({"location_id": shop.source});
-    let (_, sheet) = join(shop.mcp.write(&dispatch), async {
+    let (dispatched, sheet) = join(shop.mcp.write(&dispatch), async {
         receipts.wait_for_waiting(1).await;
         let start = shop.owner.post("/api/v1/stocktakes", count);
         let (sheet, ()) = join(start, async {
@@ -233,6 +235,8 @@ async fn test_stocktake_start_waits_for_committed_dispatch() {
     })
     .await;
     remove_trigger(&shop.app);
+    assert_eq!(dispatched["status"], "completed");
+    assert_eq!(dispatched["result"]["status"], "in_transit");
     let lines = sheet["lines"].as_array().unwrap();
     let line = lines.iter().find(|line| line["sku_id"] == shop.sku_id);
     assert_eq!(line.unwrap()["expected_qty"], 0.0);

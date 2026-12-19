@@ -99,7 +99,8 @@ pub struct ClerkRecords {
     pub members: HashMap<String, Vec<Value>>,
     pub invitations: HashMap<String, Vec<Value>>,
     pub memberships_for_user: HashMap<String, Vec<Value>>,
-    pub staff_access_active: bool,
+    /// Only this subject's access to this organisation has been withdrawn.
+    pub removed_membership: Option<(String, String)>,
     /// The ID `invite` and `ensure_organisation` hand out.
     pub next_id: String,
 }
@@ -113,7 +114,7 @@ impl Default for ClerkRecords {
             members: HashMap::new(),
             invitations: HashMap::new(),
             memberships_for_user: HashMap::new(),
-            staff_access_active: true,
+            removed_membership: None,
             next_id: "clerk_fixture".into(),
         }
     }
@@ -175,7 +176,11 @@ impl IdentityProvider for FakeClerk {
 
     fn staff_access_active(&self, subject: &str, organisation: &str) -> Result<bool> {
         self.called("staff_access_active", &[subject, organisation])?;
-        Ok(self.records().staff_access_active)
+        Ok(!self
+            .records()
+            .removed_membership
+            .as_ref()
+            .is_some_and(|(user, org)| user == subject && org == organisation))
     }
 
     fn organisation(&self, org_id: &str) -> Result<Option<Value>> {

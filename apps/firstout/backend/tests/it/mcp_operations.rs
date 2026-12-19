@@ -209,13 +209,16 @@ async fn test_completed_receipt_revalidates_scope_token_version_and_current_perm
     }
 
     let clerk = &app.fakes().clerk;
-    clerk.records().staff_access_active = false;
+    clerk.records().removed_membership = Some((
+        businesses.people[0].clerk_user_id.to_owned(),
+        home.clerk_org_id(),
+    ));
     let call = json!({
         "name": "run_read",
         "arguments": {"action": "operations_lookup", "arguments": lookup()},
     });
     assert_eq!(mcp.send("tools/call", call).await.status(), 401);
-    clerk.records().staff_access_active = true;
+    clerk.records().removed_membership = None;
 
     let revoked = app.sql(
         "DELETE FROM role_permissions WHERE team_id = $1::uuid AND key = 'stock.transfer'",

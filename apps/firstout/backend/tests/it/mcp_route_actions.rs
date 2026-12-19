@@ -361,7 +361,11 @@ async fn test_list_transfers_hides_line_cost_without_stock_cost_view() {
         let transfers = listed["items"].as_array().unwrap().iter();
         transfers
             .flat_map(|transfer| transfer["lines"].as_array().unwrap())
-            .map(|line| line["unit_cost_zar"].clone())
+            .map(|line| {
+                line.get("unit_cost_zar")
+                    .expect("missing unit_cost_zar")
+                    .clone()
+            })
             .collect::<Vec<_>>()
     };
     assert_eq!(costs().await, ["40.0000"]);
@@ -447,7 +451,7 @@ async fn test_route_refusals_are_reported_and_saved_as_failed() {
     let refused = mcp.write_refused(&duplicate, message).await;
     assert!(refused.ends_with(&format!(": {message}")), "{refused}");
     let saved = it.operation(&duplicate);
-    assert_eq!(saved["completed_at"], Value::Null);
+    assert_eq!(saved.get("completed_at"), Some(&Value::Null));
     assert_eq!(
         saved["result"],
         json!({"state": "failed", "http_status": 409, "message": message})
@@ -485,10 +489,12 @@ async fn test_unrecorded_outcome_is_unknown_and_never_runs_twice() {
     assert!(!error.contains("hunter2"), "{error}");
     // The route committed its change, but MCP cannot know that.
     assert_eq!(it.suppliers("Lost Receipt Timber"), 1);
+    app.take_statements();
     let replay = mcp.write(&lost).await;
     assert_eq!(replay["status"], "unknown");
     assert!(text(&replay["message"]).contains("new request ID"));
     assert_eq!(mcp.lookup(&lost["request_id"]).await, replay);
+    assert_eq!(it.supplier_statements(), (0, 0));
     assert_eq!(it.suppliers("Lost Receipt Timber"), 1);
 
     // If two calls ever passed the token lock together, the unique request still decides.
@@ -530,7 +536,11 @@ async fn test_unrecorded_outcome_is_unknown_and_never_runs_twice() {
     let error = mcp.write_refused(&failing, UNKNOWN_OUTCOME).await;
     remove_trigger(app);
     assert!(!error.contains("hunter2"), "{error}");
-    assert_eq!(mcp.write(&failing).await["status"], "unknown");
+    app.take_statements();
+    let replay = mcp.write(&failing).await;
+    assert_eq!(replay["status"], "unknown");
+    assert_eq!(mcp.lookup(&failing["request_id"]).await, replay);
+    assert_eq!(it.supplier_statements(), (0, 0));
     assert_eq!(it.suppliers("Server Error Timber"), 0);
     assert_eq!(
         it.outcomes(&it.operation(&failing)["id"]).await,
@@ -566,8 +576,11 @@ async fn test_same_request_id_in_parallel_makes_one_record_and_holds_no_lock() {
             started.is_object(),
             "no committed receipt while the route waits"
         );
-        assert_eq!(started["completed_at"], Value::Null);
+        assert_eq!(started.get("completed_at"), Some(&Value::Null));
         assert_eq!(started["result"], json!({"state": "started"}));
+        // The second caller must see the committed start before the first can finish.
+        let replay = mcp.write(&change).await;
+        assert_eq!(replay["status"], "unknown");
         route.release();
     }))
     .await;

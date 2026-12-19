@@ -52,7 +52,7 @@ async fn test_token_lifecycle_secret_isolation_mcp_audit_and_current_permissions
     assert_eq!(issued["name"], "Work laptop");
     assert_eq!(issued["status"], "active");
     assert_eq!(issued["suffix"], secret[secret.len() - 4..]);
-    assert_eq!(issued["last_used_at"], Value::Null);
+    assert_eq!(issued.get("last_used_at"), Some(&Value::Null));
     let expires: DateTime<Utc> = text(&issued["expires_at"]).parse().unwrap();
     assert!(expires - Utc::now() > TimeDelta::days(29));
     let path = format!("{TOKENS}/{}", text(&issued["id"]));
@@ -148,7 +148,7 @@ async fn test_token_lifecycle_secret_isolation_mcp_audit_and_current_permissions
     assert_eq!(replacement.header("Cache-Control"), Some("no-store"));
     assert_eq!(rotated["token"]["version"], 2);
     assert_eq!(rotated["token"]["expires_at"], issued["expires_at"]);
-    assert_eq!(rotated["token"]["last_used_at"], Value::Null);
+    assert_eq!(rotated["token"].get("last_used_at"), Some(&Value::Null));
     let replaced = Mcp::new(app.anonymous(), text(&rotated["secret"]));
     assert_eq!(mcp.send("tools/list", json!({})).await.status(), 401);
     assert_eq!(replaced.send("tools/list", json!({})).await.status(), 200);
@@ -264,8 +264,19 @@ async fn test_clerk_removal_blocks_legacy_home_token_without_changing_local_gran
         "staff_access_active user_0 org_mcp-0"
     );
 
-    clerk.records().staff_access_active = false;
+    let other_staff = businesses.staff(&app, 0, 1);
+    let (other, _) = mcp::connect(&app, &other_staff).await;
+    let member_key = (
+        businesses.people[0].clerk_user_id.to_owned(),
+        businesses.teams[0].clerk_org_id(),
+    );
+    clerk.records().removed_membership = Some(member_key);
     assert_eq!(lists_tools().await, 401);
+    assert_eq!(other.send("tools/list", json!({})).await.status(), 200);
+    assert_eq!(
+        clerk.calls_to("staff_access_active").last().unwrap(),
+        "staff_access_active user_0 org_mcp-1"
+    );
     let member = app.rows(
         "SELECT is_legacy_home, is_disabled FROM memberships
          WHERE user_id = $1::uuid AND team_id = $2::uuid",
@@ -276,7 +287,7 @@ async fn test_clerk_removal_blocks_legacy_home_token_without_changing_local_gran
         [json!({"is_legacy_home": true, "is_disabled": false})]
     );
 
-    clerk.records().staff_access_active = true;
+    clerk.records().removed_membership = None;
     assert_eq!(lists_tools().await, 200);
     clerk.fail_next(
         "staff_access_active",

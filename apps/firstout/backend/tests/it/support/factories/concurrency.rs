@@ -5,8 +5,7 @@ use diesel::PgConnection;
 use diesel::RunQueryDsl;
 use diesel::connection::SimpleConnection;
 use diesel::sql_query;
-use diesel::sql_types::BigInt;
-use diesel::sql_types::Text;
+use diesel::sql_types::{BigInt, Integer, Text};
 use std::time::Duration;
 
 /// Keeps a row locked so the requests that need it queue up behind it. PostgreSQL wakes
@@ -43,13 +42,24 @@ impl RowLock {
         }
     }
 
-    /// Returns when this many connections of the test's database wait for a lock.
+    /// Only count waiters behind this connection, including queued row-lock waiters
+    /// that PostgreSQL reports as blocked by the first waiter.
     pub async fn wait_for_waiting(&mut self, connections: i64) {
+        let holder = diesel::select(diesel::dsl::sql::<Integer>("pg_backend_pid()"))
+            .get_result::<i32>(&mut self.holder)
+            .unwrap();
         for _ in 0..1000 {
             let row: Waiting = sql_query(
-                "SELECT count(*) AS waiting FROM pg_stat_activity
-                 WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0",
+                "WITH RECURSIVE chain(pid) AS (
+                     SELECT $1::integer
+                     UNION
+                     SELECT a.pid FROM pg_stat_activity a
+                     JOIN chain ON chain.pid = ANY(pg_blocking_pids(a.pid))
+                     WHERE a.datname = current_database() AND a.wait_event_type = 'Lock'
+                 )
+                 SELECT count(*) - 1 AS waiting FROM chain",
             )
+            .bind::<Integer, _>(holder)
             .get_result(&mut self.observer)
             .unwrap();
             if row.waiting == connections {
