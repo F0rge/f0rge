@@ -101,7 +101,7 @@ pub enum Mode {
     Release,
     /// Fill an empty database whose name marks it as a test database.
     BootstrapTestDatabase,
-    /// `alembic upgrade head`: the schema alone, for local work and the image check.
+    /// The schema alone, for a new local database and the image check. Never a handoff.
     SchemaOnly,
 }
 
@@ -136,6 +136,11 @@ pub fn plan(policy: &Policy, found: &Recorded, database: &str, mode: Mode) -> Re
     let adopt = found.applied.is_empty();
     if adopt {
         check_alembic_head(found)?;
+        if mode == Mode::SchemaOnly {
+            return Err(refuse(
+                "Only a full release does the handoff: it also protects the version table",
+            ));
+        }
     } else {
         check_diesel_history(policy, found)?;
     }
@@ -383,6 +388,10 @@ mod tests {
         let all = plan(&policy(false), &empty, "f0rge", Mode::SchemaOnly).unwrap();
         assert_eq!((all.pending.len(), all.from), (3, None));
         assert!(plan(&policy(true), &full, "f0rge", Mode::SchemaOnly).is_err());
+        // Nor does that mode take over from Alembic: it could not protect the version table.
+        let left_by_alembic = found(&[], Some(&[ALEMBIC_HEAD]), true);
+        let refused = plan(&policy(true), &left_by_alembic, "f0rge", Mode::SchemaOnly);
+        assert!(refused.unwrap_err().to_string().contains("handoff"));
         let bootstrap = |state, name| plan(&policy(true), state, name, Mode::BootstrapTestDatabase);
         assert_eq!(
             bootstrap(&empty, "firstout_cd_test_1")
