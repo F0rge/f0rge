@@ -933,6 +933,45 @@ async fn test_generated_validation_accepts_typed_query_and_refuses_zero_before_r
     assert_eq!(it.mcp.write(&change).await["status"], "completed");
 }
 
+#[actix_web::test]
+async fn test_sku_colour_clear_replays_blank_and_null_as_the_same_receipt() {
+    let it = connection().await;
+    let mut change = write(
+        "update_sku",
+        json!({
+            "sku_id": it.sku_id, "body": {"colour_name": " \t ", "swatch_hex": "   "},
+        }),
+    );
+    let mut receipt = it.mcp.write(&change).await;
+    assert_eq!(receipt["status"], "completed");
+    response(&mut receipt);
+    let canonical = format!(
+        r#"{{"body":{{"colour_name":null,"swatch_hex":null}},"sku_id":"{}"}}"#,
+        it.sku_id
+    );
+    assert_eq!(
+        it.operation(&change)["arguments"]["sha256"],
+        sha256(canonical.as_bytes())
+    );
+    it.app.take_statements();
+    change["arguments"]["body"] = json!({"colour_name": null, "swatch_hex": null});
+    assert_eq!(it.mcp.write(&change).await, receipt);
+    change["arguments"]["body"] = json!({"swatch_hex": null});
+    it.mcp
+        .write_refused(&change, "already used for a different change")
+        .await;
+    change["arguments"]["body"] = json!({"colour_name": "Blue", "swatch_hex": null});
+    it.mcp
+        .write_refused(&change, "already used for a different change")
+        .await;
+    assert!(
+        !it.app
+            .take_statements()
+            .iter()
+            .any(|sql| sql.replace('"', "").contains("UPDATE skus"))
+    );
+}
+
 async fn instructions_and_resource(mcp: Mcp, hello: Value, it: &Connection) {
     assert_eq!(hello["instructions"], INSTRUCTIONS);
     let listed = mcp.rpc("resources/list", json!({})).await;

@@ -72,6 +72,10 @@ impl Reader {
         self.finish(model.zip(serialized).map(|(_, value)| value))
     }
 
+    pub(super) fn capture_null(&mut self) {
+        self.capture(&Value::Null);
+    }
+
     fn capture<T: McpScalar>(&mut self, value: &T) {
         if let Some(mut slot) = self.serialized.as_mut() {
             for key in &self.location {

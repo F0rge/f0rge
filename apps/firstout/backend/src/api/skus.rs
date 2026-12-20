@@ -96,6 +96,7 @@ impl<const LOWER: bool> FromInput for Cleaned<LOWER> {
             text.to_owned()
         };
         if text.is_empty() {
+            reader.capture_null();
             return Some(Self(None));
         }
         String::read(&text.into(), reader, rule).map(|text| Self(Some(text)))
