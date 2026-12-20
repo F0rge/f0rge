@@ -53,7 +53,7 @@ version tables for the server's role, and the grants on newer tables. It prints 
 | has the baseline | anything else | any | Refused: Alembic ran after the handoff |
 | has a version this image lacks | any | any | Refused: the database is ahead |
 | absent or empty | exactly `153_home_page` | some | **Handoff**: the baseline is recorded, not run |
-| absent or empty | an older revision | any | Refused: release the last Python commit first |
+| absent or empty | an older revision | any | Refused: investigate the existing schema under a separately authorized migration plan |
 | absent or empty | unknown, none or several | any | Refused |
 | absent or empty | absent | some | Refused: unknown database |
 | absent or empty | absent | none | Refused, unless told to create it |
@@ -71,104 +71,36 @@ without an operator. Never edit a released migration. A new table goes into `GRA
 A later migration that adds a tenant table must create its `organisation_isolation` policy and, when
 RLS is already active on the other tables, enable and force it too.
 
+## Firstout cutover
+
+Before approving the reviewed squash merge, verify the Railway environment and the live Python API and paired frontend. Record their shared, successful `main` commit and OCI manifest digests in the Firstout GitHub environment as `FIRSTOUT_PYTHON_RECOVERY_COMMIT`, `FIRSTOUT_PYTHON_API_DIGEST` and `FIRSTOUT_PYTHON_FRONTEND_DIGEST`. Validate the database schema, Alembic head, receipts, roles and grants, then complete the [provider rehearsal](#provider-rehearsal).
+
+Prove the old workflow credential boundary before the merge. This workflow uses the distinct `FIRSTOUT_RAILWAY_TOKEN` secret. Under separately authorized operations, drain or cancel older Firstout jobs, revoke every old provider credential reachable by historical Firstout workflows, and remove the old Firstout secret or inherited access at all applicable scopes. Check the original CI and CD rerun routes against that boundary. Historical workflow code and eligibility are unaffected by this change.
+
+The first automatic run of the squash commit that increments `runtimeTransition` can cross from the approved Python pair to Rust. The commit SHA comes from GitHub after the merge. Automatic CD takes the two Rust digests from the image pushes of that same CI attempt. Other pushes, manual Rust dispatches and reruns cannot cross. An intentional new attempt after a failed cutover or Python recovery requires renewed preflight and a newly reviewed increment in the API deploy block. Existing Rust releases roll once the controller can attribute the running API and frontend to Rust. The Firstout controller requires an already deployed, attributable pair. Provider setup for a fresh environment is separate.
+
 ## Going back to Python
 
 The recovery window ends when Firstout applies a Diesel migration beyond the baseline, when Alembic changes, or when Python compatibility with data written by Rust is no longer established. Recovery changes the API and frontend images without running migrations or downgrading the database.
 
-Before enabling the transition, Leo verifies the Railway environment and both active Python-era service deployments. Record their shared, successful `main` commit and exact registry manifest digests in the Firstout GitHub environment as `FIRSTOUT_PYTHON_RECOVERY_COMMIT`, `FIRSTOUT_PYTHON_API_DIGEST` and `FIRSTOUT_PYTHON_FRONTEND_DIGEST`. Validate the database schema, Alembic head, roles and grants, then verify the pending [provider requirements](#provider-rehearsal). Set `FIRSTOUT_TRANSITION_APPROVED=true` only after that evidence is accepted. These variables are part of the proposed cutover policy.
-
-For a separately authorized recovery, check the deployed Rust commit, fresh schema/role evidence, both pinned Python Artifacts, and the known-good commands. In particular, verify the live Alembic marker is still exactly `153_home_page`, Diesel has only the baseline, and Python can read any relevant Rust-written records. Recheck that the paired Rust frontend runs the same commit, both services are healthy, and Railway can pull both the target and current image digests. Prevent concurrent provider changes while CD runs. From the current `main` workflow, dispatch:
+For a separately authorized recovery, check the deployed Rust commit, fresh schema/role evidence, both pinned Python Artifacts, and the known-good commands. In particular, verify the live Alembic marker is still exactly `153_home_page`, Diesel has only the baseline, and Python can read any relevant Rust-written records. Recheck that the paired Rust frontend runs the same commit, both services are healthy, and Railway can pull both the target and current image digests. Drain earlier CD jobs and exclude concurrent provider changes. Set the two SHA values from the verified release pair and dispatch the current `main` workflow:
 
 ```bash
 gh workflow run cd.yml --ref main -f app=firstout \
-  -f commit=<approved-python-sha> -f recover_from=<running-rust-sha>
+  -f commit="$APPROVED_PYTHON_SHA" -f recover_from="$RUNNING_RUST_SHA"
 ```
 
 Leave the Rust API running before dispatch. CD verifies the input, trusted first-parent history, both live deployments and image digests, and the Rust readiness receipt for the baseline before touching either service. It removes the API deployment and waits for the deployment ID to reach `REMOVED` and for the active set to clear. It starts the digest-pinned Python API with its Uvicorn command, then releases the pinned Python-era frontend with its standalone Node command. Both must pass their health checks. A failed recovery tries to restore the saved Rust deployment pair with migrations suppressed, applying the same API writer fence. After success, check readiness and the agreed business probes.
 
-If CD reports incomplete recovery or an unresolved mutation, inspect the reported deployment IDs, configured image, actual active deployments and request outcome before another dispatch or provider action. Keep the second runtime down until the first is confirmed gone. An ambiguous request that did not become observable within the wait can require provider intervention. Any direct provider recovery needs separate authorization.
+If CD reports incomplete recovery, pause additional Firstout releases and reconcile the reported deployment IDs, the requested image digests, the configured source and the actual active set for both services. A frontend request may become visible after CD exits. CD leaves the verified new API in place when the frontend cannot be reconciled, so a late frontend start does not undo an API restoration. A mixed pair can still persist. After obtaining separate authorization, trace the pending mutation to a deployment or obtain an authoritative provider outcome. Wait for the pair to settle or cancel the identified candidate and verify terminal state. Restore the selected known-good pair only after that outcome is established. Before changing API runtimes, verify termination of every old writer by exact deployment ID. Confirm both served Artifact digests and health after convergence. If provider state cannot prove the outcome, keep the second runtime down and escalate the incident.
 
 ### Provider rehearsal
 
-Before cutover, prove on an authorized equivalent setup that the production credential class can read the deployment snapshot and active set and remove, patch and redeploy the necessary deployments. Confirm that `REMOVED` plus an empty active set means every writer is gone, and check its timing after a lost response. Verify that Railway preserves the `repository:commit@sha256:digest` source identity, reports the matching registry digest and deployment command snapshot, and that redeploying a removed digest-pinned deployment with empty pre-deploy settings works. The local simulation supplies expected behavior. Provider verification and the read-only production database checks remain separate.
+Before cutover, prove on an authorized equivalent setup that the production credential class can read the deployment snapshot and active set and remove, patch and redeploy the necessary deployments. Confirm that `REMOVED` plus an empty active set means every writer is gone, and check its timing after a lost response. Verify that Railway preserves the `repository:commit@sha256:digest` source identity, reports the registry digest and command snapshot, and that redeploying a removed digest-pinned deployment with empty pre-deploy settings works. Include the omitted pre-deploy field, an already removed candidate with a null latest pointer, and a delayed frontend start. Check whether each pinned image reports the index or platform child digest. The local simulation supplies expected behavior. Provider verification and the read-only production database checks remain separate.
 
 ## If Alembic gained a revision
 
-This happens only after a fallback to Python that added a revision. Every Rust release then answers `"Alembic changed this database after the handoff"`. The database
-is undamaged and Python keeps serving. Do not edit either version table and do not drop Diesel's: the
-release then refuses for another reason. Bring the baseline up to that revision instead.
-
-This is the only reason to edit a released migration, and only while `alembic_version` exists.
-**Once that table is retired, never do this**: a database with the old baseline would count as current
-and lack the new schema.
-
-The example adds `154_example`. `$SCRATCH` is a disposable PostgreSQL 18, never a deployed database.
-Run everything in one shell, from `apps/firstout/backend`, with PostgreSQL 18's `psql` and `pg_dump`.
-
-1. After a fallback, look at the deployed database (read-only, with Leo's authorisation):
-
-   ```bash
-   psql "$MIGRATION_DATABASE_URL" -Atc "SELECT 'diesel', version FROM __diesel_schema_migrations
-     UNION ALL SELECT 'alembic', version_num FROM alembic_version"
-   ```
-
-   It must print exactly `diesel|00000000000000` and `alembic|154_example`. **Stop if there is another
-   Diesel version**: Python then changed a schema it did not know, and this recipe does not cover that.
-   If it prints `alembic|153_home_page`, Python never released the revision: release that Python commit
-   first, or leave the revision out of the new baseline.
-
-2. Let the Python that has the revision build the reference, and print the revision's SQL:
-
-   ```bash
-   SCRATCH=postgresql://postgres:postgres@127.0.0.1:55432
-   PYTHON_COMMIT=<full sha of the Python commit that has 154_example>
-   git worktree add --detach ../../../../firstout-python "$PYTHON_COMMIT"
-   psql $SCRATCH/postgres -c "CREATE ROLE reference_app LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'x'" \
-     -c "CREATE DATABASE firstout_cd_test_reference" -c "CREATE DATABASE firstout_baseline"
-   (cd ../../../../firstout-python/apps/firstout/backend && uv sync --frozen &&
-     SOURCE_COMMIT=$PYTHON_COMMIT DATABASE_URL=${SCRATCH/postgres:postgres/reference_app:x}/firstout_cd_test_reference \
-     MIGRATION_DATABASE_URL=$SCRATCH/firstout_cd_test_reference \
-     uv run python -m app.commands.release_migrate --bootstrap-test-database &&
-     uv run alembic upgrade 153_home_page:154_example --sql > /tmp/154.sql)
-   ```
-
-   Alembic cannot print a revision that queries the database first. Write its SQL by hand then; step 4
-   proves it.
-
-3. Edit four places:
-   - `db/migrations/00000000000000_baseline/up.sql`: append the SQL, without `BEGIN`, `COMMIT` and the
-     `UPDATE alembic_version`, and name `154_example` in the first line;
-   - `src/domain/release.rs`: `ALEMBIC_HEAD`;
-   - `db/release_policy.json`: the baseline's new checksum, from
-     `shasum -a 256 db/migrations/00000000000000_baseline/up.sql`;
-   - `src/infrastructure/db/migrations.rs`: a new table goes into `GRANTED_TABLES`.
-
-4. Build the new baseline, rewrite `schema.rs` and compare. Both comparisons must print nothing. The
-   second finds a missing row. It does not see a link to the wrong row, because all IDs look alike.
-
-   ```bash
-   DATABASE_URL=$SCRATCH/firstout_baseline diesel migration run
-   schema() { pg_dump --schema-only --no-owner --no-privileges --exclude-table=public.alembic_version \
-     --exclude-table=public.__diesel_schema_migrations "$SCRATCH/$1" | grep -vE '^\\(un)?restrict '; }
-   diff <(schema firstout_cd_test_reference) <(schema firstout_baseline)
-   rows() { pg_dump --data-only --column-inserts --exclude-table=public.alembic_version \
-     --exclude-table=public.__diesel_schema_migrations --exclude-table=public.release_migration_receipts \
-     "$SCRATCH/$1" 2>/dev/null | grep '^INSERT' |
-     sed -E "s/'[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:.]+(\+00)?'/TIME/g; s/'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'/ID/g" | LC_ALL=C sort; }
-   diff <(rows firstout_cd_test_reference) <(rows firstout_baseline)
-   ```
-
-5. Run `cargo test`, clean up, and merge. The release prints `"adopted_revision":null`,
-   `"applied_revisions":[]` and `"status":"ok"` after a fallback, and
-   `"adopted_revision":"154_example"` when it is the first handoff.
-
-   ```bash
-   psql $SCRATCH/postgres -c "DROP DATABASE firstout_cd_test_reference" -c "DROP DATABASE firstout_baseline" \
-     -c "DROP ROLE reference_app"
-   git worktree remove ../../../../firstout-python
-   ```
-
-Recreate local databases that the old baseline built: nothing tells them apart from new ones.
+The automated Python recovery window is closed. The controller recognizes `153_home_page` explicitly. A later Alembic revision or Diesel history beyond the baseline requires a separately approved data and release plan. Leave both version tables intact. Reproduce the actual schema and receipts on an isolated PostgreSQL 18 database, compare against the reviewed baseline, and verify forward and rollback compatibility. Any new handoff must update and review the Rust migration policy, the CD classifier and its pins together before exposing another writer. Ordinary dispatch cannot release a later Python revision.
 
 ## Regenerating `schema.rs`
 
