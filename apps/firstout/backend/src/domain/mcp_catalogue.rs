@@ -28,9 +28,9 @@ pub struct BodyInput {
     pub receipt: Value,
 }
 
-pub type BodyParser = fn(&Value, Option<&RawValue>) -> Result<BodyInput, String>;
+pub type BodyParser = fn(&Value, Option<&RawValue>) -> Result<BodyInput, Vec<String>>;
 pub type BodyModel = (&'static str, &'static str, &'static str, BodyParser);
-pub type ParameterParser = fn(&Value, &Value) -> Option<Value>;
+pub type ParameterParser = fn(&Value, &Value) -> Option<Result<Value, String>>;
 
 pub struct Action {
     pub name: String,
@@ -107,7 +107,10 @@ impl Action {
             if let Some(parse) = self.body_parser
                 && let Some(body) = fields.get_mut("body").filter(|body| !body.is_null())
             {
-                let parsed = parse(body, raw_body)?;
+                let parsed = match parse(body, raw_body) {
+                    Ok(parsed) => parsed,
+                    Err(issues) => return Err(self.invalid_body(std::mem::take(fields), issues)),
+                };
                 *body = parsed.schema;
                 receipt_body = Some(parsed.receipt);
             }
@@ -152,6 +155,65 @@ impl Action {
         } else {
             Err(format!("Invalid arguments: {}", faults.join(", ")))
         }
+    }
+
+    /// A failed typed body still leaves independent path and query faults.
+    /// Report parameters in declaration order, then body errors and extra keys.
+    fn invalid_body(&self, mut fields: Map<String, Value>, body_faults: Vec<String>) -> String {
+        fields.shift_remove("body");
+        let properties = &self.schema["properties"];
+        let mut extras = Vec::new();
+        fields.retain(|name, _| {
+            let known = properties.get(name).is_some();
+            if !known && extras.len() < 5 {
+                extras.push(format!("{name} (extra_forbidden)"));
+            }
+            known
+        });
+        let mut parameters = Value::Object(fields);
+        normalize(&self.schema, &self.schema, &mut parameters, false);
+        let mut faults = BTreeMap::<String, Vec<String>>::new();
+        for error in self.validator.iter_errors(&parameters) {
+            let key = match error.kind() {
+                ValidationErrorKind::Required { property }
+                    if error.instance_path().as_str().is_empty() =>
+                {
+                    property.as_str()
+                }
+                _ => error.instance_path().as_str().split('/').nth(1),
+            };
+            // The body has already been checked by the original request decoder.
+            if let Some(name) = key.filter(|name| *name != "body") {
+                faults
+                    .entry(name.to_owned())
+                    .or_default()
+                    .extend(format_issue(error));
+            }
+        }
+        let mut ordered = Vec::new();
+        if let Some(route) = &self.route {
+            for name in route
+                .path_fields
+                .iter()
+                .chain(route.query_fields.iter().map(|(_, alias)| alias))
+            {
+                if let Some(parse) = self.parameter_parser
+                    && let Some(input) = parameters.get(name)
+                    && let Some(Err(kind)) = parse(&properties[name], input)
+                {
+                    ordered.push(format!("{name} ({kind})"));
+                } else if let Some(issues) = faults.remove(name) {
+                    ordered.extend(issues);
+                }
+            }
+        }
+        let faults = ordered
+            .into_iter()
+            .chain(body_faults)
+            .chain(extras)
+            .take(5)
+            .collect::<Vec<_>>();
+        format!("Invalid arguments: {}", faults.join(", "))
     }
 
     fn effect(&self) -> &'static str {
@@ -868,7 +930,7 @@ fn coerce_parameter(root: &Value, schema: &Value, value: &mut Value, parse: Para
         {
             coerce_parameter(root, variant, value, parse);
         }
-    } else if let Some(parsed) = parse(schema, value) {
+    } else if let Some(Ok(parsed)) = parse(schema, value) {
         *value = parsed;
     }
 }

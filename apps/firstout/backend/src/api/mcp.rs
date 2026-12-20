@@ -78,11 +78,15 @@ struct Registry {
 
 const BODY_MODELS: &[BodyModel] = include!(concat!(env!("OUT_DIR"), "/mcp_body_models.rs"));
 
-fn parse_parameter(schema: &Value, input: &Value) -> Option<Value> {
-    fn scalar<T: FromInput<Inner = T>>(input: &Value) -> Option<Value> {
+fn parse_parameter(schema: &Value, input: &Value) -> Option<Result<Value, String>> {
+    fn scalar<T: FromInput<Inner = T>>(input: &Value) -> Option<Result<Value, String>> {
         let mut reader = Reader::capturing(input.clone());
         let value = T::read(input, &mut reader, &Ok);
-        reader.serialized(value).ok().map(|value| value.schema)
+        match reader.serialized(value) {
+            Ok(value) => Some(Ok(value.schema)),
+            Err(Error::Invalid(issues)) => issues.into_iter().next().map(|issue| Err(issue.kind)),
+            Err(_) => None,
+        }
     }
     match (schema["type"].as_str(), schema["format"].as_str()) {
         (Some("integer"), _) => scalar::<i64>(input),
@@ -96,7 +100,7 @@ fn parse_parameter(schema: &Value, input: &Value) -> Option<Value> {
 fn parse_body<T: FromInput<Inner = T>>(
     body: &Value,
     raw: Option<&RawValue>,
-) -> Result<BodyInput, String> {
+) -> Result<BodyInput, Vec<String>> {
     let captured = if let Some(raw) = raw {
         super::extract::mcp_decoded_model::<T>(raw.get().as_bytes())
     } else {
@@ -126,9 +130,9 @@ fn parse_body<T: FromInput<Inner = T>>(
                     format!("{path} ({})", issue.kind)
                 })
                 .collect::<Vec<_>>();
-            Err(format!("Invalid arguments: {}", faults.join(", ")))
+            Err(faults)
         }
-        Err(_) => Err("Invalid arguments: body (model_type)".into()),
+        Err(_) => Err(vec!["body (model_type)".into()]),
     }
 }
 
@@ -1030,8 +1034,8 @@ mod tests {
             json!(10)
         );
         assert_eq!(
-            parse_body::<StrictInt>(&json!("10"), None).err().as_deref(),
-            Some("Invalid arguments: body (int_type)"),
+            parse_body::<StrictInt>(&json!("10"), None).err(),
+            Some(vec!["body (int_type)".to_owned()]),
         );
 
         let quantity = serde_json::to_value(TransferLineCreate::schema()).unwrap();

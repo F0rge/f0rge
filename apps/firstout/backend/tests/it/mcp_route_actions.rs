@@ -1985,3 +1985,127 @@ async fn test_mcp_successful_till_uuid_alias_replay() {
         }
     }
 }
+
+#[actix_web::test]
+async fn test_generated_mcp_body_faults_keep_other_argument_locations() {
+    let it = connection().await;
+    for (arguments, expected) in [
+        (
+            json!({
+                "adjustment_id": "synthetic-bad-path",
+                "body": {"sku_id":it.sku_id, "qty_delta":"synthetic-bad-quantity"},
+                "fixture_extra":"synthetic-unexpected-value"
+            }),
+            "adjustment_id (uuid_parsing), body.qty_delta (decimal_parsing), fixture_extra (extra_forbidden)",
+        ),
+        (
+            json!({
+                "fixture_extra":"synthetic-unexpected-value",
+                "body": {"sku_id":it.sku_id, "qty_delta":"synthetic-bad-quantity"}
+            }),
+            "adjustment_id (missing), body.qty_delta (decimal_parsing), fixture_extra (extra_forbidden)",
+        ),
+        (
+            json!({
+                "fixture_z":false,
+                "adjustment_id":"synthetic-bad-path",
+                "body":{"sku_id":it.sku_id,"qty_delta":"synthetic-bad-quantity"},
+                "fixture_a":false, "fixture_k":false, "fixture_end":false
+            }),
+            "adjustment_id (uuid_parsing), body.qty_delta (decimal_parsing), fixture_z (extra_forbidden), fixture_a (extra_forbidden), fixture_k (extra_forbidden)",
+        ),
+    ] {
+        let change = write("add_adjustment_line", arguments);
+        it.app.take_statements();
+        let reply = it.mcp.write_refused(&change, "Invalid arguments: ").await;
+        assert!(
+            reply.ends_with(&format!("Invalid arguments: {expected}")),
+            "{reply}"
+        );
+        assert!(!reply.contains("synthetic-"));
+        assert!(it.app.take_statements().iter().all(|statement| {
+            let statement = statement.replace('"', "").to_ascii_lowercase();
+            !statement.contains("insert into mcp_operations")
+                && !statement.contains("stock_adjustment")
+        }));
+        assert_eq!(it.operation(&change), Value::Null);
+    }
+}
+
+#[actix_web::test]
+async fn test_generated_mcp_body_faults_keep_typed_parameters_and_request_id() {
+    let it = connection().await;
+    for (arguments, expected) in [
+        (
+            json!({"line_id": false, "body":{"payment_id":false}, "unrecognized":"synthetic-extra"}),
+            "import_id (missing), line_id (uuid_type), body.payment_id (uuid_type), unrecognized (extra_forbidden)",
+        ),
+        (
+            json!({"unrecognized":"synthetic-extra", "body":{"payment_id":false}, "import_id":"synthetic-import"}),
+            "import_id (uuid_parsing), line_id (missing), body.payment_id (uuid_type), unrecognized (extra_forbidden)",
+        ),
+        (
+            json!({"line_id":"synthetic-line","unrecognized":"synthetic-extra", "body":{"journal_id":false, "payment_id":false}, "import_id":false, "too_many":false}),
+            "import_id (uuid_type), line_id (uuid_parsing), body.payment_id (uuid_type), body.journal_id (uuid_type), unrecognized (extra_forbidden)",
+        ),
+    ] {
+        let change = write("match_bank_line", arguments);
+        it.app.take_statements();
+        let reply = it.mcp.write_refused(&change, "Invalid arguments: ").await;
+        assert!(
+            reply.ends_with(&format!("Invalid arguments: {expected}")),
+            "{reply}"
+        );
+        assert!(!reply.contains("synthetic-"));
+        assert!(it.app.take_statements().iter().all(|statement| {
+            let sql = statement.replace('"', "").to_ascii_lowercase();
+            !sql.contains("insert into mcp_operations") && !sql.contains("bank_import")
+        }));
+        assert_eq!(it.operation(&change), Value::Null);
+    }
+
+    let location = it.app.location_id(&it.staff, "Kramerville").await;
+    let draft = it
+        .staff
+        .post(
+            "/api/v1/adjustments",
+            json!({"location_id":location,"reason":"opening"}),
+        )
+        .await
+        .expect(201);
+    let mut change = write(
+        "add_adjustment_line",
+        json!({
+            "adjustment_id":true,
+            "body":{"sku_id":it.sku_id,"qty_delta":"synthetic-quantity","unit_cost_zar":"100"}
+        }),
+    );
+    it.app.take_statements();
+    let reply = it.mcp.write_refused(&change, "Invalid arguments: ").await;
+    assert!(
+        reply.ends_with(
+            "Invalid arguments: adjustment_id (uuid_type), body.qty_delta (decimal_parsing)"
+        ),
+        "{reply}"
+    );
+    assert!(!reply.contains("synthetic-"));
+    assert!(it.app.take_statements().iter().all(|statement| {
+        let sql = statement.replace('"', "").to_ascii_lowercase();
+        !sql.contains("insert into mcp_operations") && !sql.contains("stock_adjustment")
+    }));
+    assert_eq!(it.operation(&change), Value::Null);
+    change["arguments"]["adjustment_id"] = draft["id"].clone();
+    change["arguments"]["body"]["qty_delta"] = json!("1");
+    let mut receipt = it.mcp.write(&change).await;
+    assert_eq!(response(&mut receipt)["new_qty"].as_f64(), Some(1.0));
+    assert_eq!(receipt["status"], "completed");
+    assert_eq!(receipt["result"]["http_status"], 201);
+    it.app.take_statements();
+    assert_eq!(it.mcp.write(&change).await, receipt);
+    assert!(
+        it.app
+            .take_statements()
+            .iter()
+            .all(|statement| !statement.to_ascii_lowercase().contains("stock_adjustment"))
+    );
+}
