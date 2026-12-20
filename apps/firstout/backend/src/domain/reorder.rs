@@ -120,10 +120,11 @@ impl ReorderItemResponse {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct FactoryAmount {
     pub supplier_id: Uuid,
     pub amount: Decimal,
+    pub spelling: String,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
