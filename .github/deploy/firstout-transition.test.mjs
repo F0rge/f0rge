@@ -22,7 +22,7 @@ const reply = (data, status = 200) => ({ ok: status < 400, status, json: async (
 function rehearsal({
   from = PY, to = RUST, recoverFrom = '', refName = 'refs/heads/main', event = 'workflow_dispatch',
   fault = () => undefined, outcome = () => 'SUCCESS', missing, ready = {}, activeMismatch,
-  approved = PY, apiReplicas = 1, pinnedFrom = false, legacyPolicy = BASELINE, digestMismatch, noTransitionApproval, forbidActive,
+  approved = PY, apiReplicas = 1, pinnedFrom = false, priorMigrations = [], legacyPolicy = BASELINE, digestMismatch, noTransitionApproval, forbidActive,
 } = {}) {
   const traces = [];
   const logs = [];
@@ -32,7 +32,7 @@ function rehearsal({
   const services = Object.fromEntries(['api', 'web'].map((id) => {
     const startCommand = id === 'api' ? from === PY ? pythonStart : null : webStart;
     const healthcheckPath = id === 'api' ? '/api/v1/ready' : '/healthz';
-    const deploy = { startCommand, healthcheckPath, preDeployCommand: [] };
+    const deploy = { startCommand, healthcheckPath, preDeployCommand: id === 'api' ? priorMigrations : [] };
     const deployment = { id: `${id}-old`, status: 'SUCCESS', deploymentStopped: false, meta: { imageDigest: digest(id, from), serviceManifest: { deploy } } };
     records.set(deployment.id, deployment);
     return [id, { numReplicas: id === 'api' ? apiReplicas : 1, source: { image: pinnedFrom ? ref(id, from) : image(id, from) }, deploy, latestDeployment: deployment, activeDeployments: [deployment] }];
@@ -191,6 +191,18 @@ test('transition: a stopped writer with a rejected patch is recovered after a tr
   assert.equal(sim.maxWriters(), 1);
 });
 
+test('transition: known-good recovery does not redeploy a snapshot with an old migration command', async () => {
+  const sim = rehearsal({
+    pinnedFrom: true, priorMigrations: ['uv run --no-sync python -m app.commands.release_migrate'],
+    fault: (m) => patch('api', RUST)(m) && 'refused',
+  });
+  await assert.rejects(sim.result, /previous deployments verified/);
+  assert.equal(sim.traces.filter((m) => m.kind === 'redeploy').length, 0);
+  assert.deepEqual(sim.traces.findLast(patch('api', PY)).deploy.preDeployCommand, []);
+  assert.deepEqual(sim.running('api'), [digest('api', PY)]);
+  assert.equal(sim.maxWriters(), 1);
+});
+
 test('transition: failed frontend after Rust starts restores both snapshots; recovery patch is retried', async () => {
   const sim = rehearsal({
     outcome: (id, commit) => id === 'web' && commit === RUST ? 'FAILED' : 'SUCCESS',
@@ -258,6 +270,9 @@ test('transition: a failed manual recovery restores Rust and its frontend on one
   assert.deepEqual(sim.running('web'), [digest('web', RUST)]);
   assert.equal(sim.maxWriters(), 1);
   assert.deepEqual(sim.traces.findLast(patch('api', RUST)).deploy.preDeployCommand, []);
+  assert.deepEqual(sim.traces.findLast(patch('web', RUST)).deploy, {
+    startCommand: webStart, preDeployCommand: [], healthcheckPath: '/healthz',
+  });
 });
 
 test('transition: identifiable Rust to Rust remains a rolling release without stop calls', async () => {
