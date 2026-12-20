@@ -68,6 +68,31 @@ pub fn machine<T>(
     })
 }
 
+/// Run on a blocking thread. Never hold a connection during the round trip:
+/// the receiver calls this same API to read the newest committed products.
+pub fn deliver_catalogue_event(
+    state: &AppState,
+    notify: impl FnOnce(Uuid, Uuid) -> Result<()>,
+) -> Result<bool> {
+    let company = configured_company(state.config())?;
+    let pending = state.tx(Some(company), |tx| {
+        let event = db::catalogue_event(tx, company)?;
+        if event.is_some() && !db::active_company(tx, company)? {
+            return Err(Error::unavailable("Operational company is unavailable"));
+        }
+        Ok(event)
+    })?;
+    let Some(event) = pending else {
+        return Ok(false);
+    };
+    notify(company, event)?;
+    state.tx(Some(company), |tx| {
+        db::acknowledge_catalogue_event(tx, company, event)?;
+        Ok(())
+    })?;
+    Ok(true)
+}
+
 pub fn require_company_staff(tx: &mut Tx<'_>) -> Result<Uuid> {
     let company = configured_company(tx.config())?;
     company_staff_id(tx, company)?

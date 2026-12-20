@@ -93,9 +93,10 @@ npm run dev
 
 The bootstrap creates a publishable key; copy it from Medusa Admin into the
 DasKasas web environment. Start `npm run dev` in `apps/storefront/web` and
-visit `http://localhost:3004`. The sync job repeats every minute while Medusa
-runs. It serializes runs with the Redis-backed Medusa lock and applies only
-newer source revisions. Keep the machine token only in server environments.
+visit `http://localhost:3004`. The sync job repeats every minute by default.
+[Firstout notifications](docs/catalogue-events.md) can also trigger a sync
+after a change. Both paths use the Redis-backed Medusa lock and reject older
+source revisions. Keep the machine token only in server environments.
 
 To verify the live boundary, set `STOREFRONT_TEST_SKU_ID` to a published SKU UUID,
 then run `npx nx run daskasas-commerce:integration` and
@@ -108,9 +109,10 @@ The Firstout database-backed isolation test is in
 For bag and hold development, set the same server-only `STOREFRONT_BFF_SECRET`
 (at least 32 characters) in commerce and web. Browser cart identity is a signed,
 httpOnly cookie; Medusa's cart API requires the BFF secret even when a cart ID
-is known. `STOREFRONT_SYNC_CRON` defaults to every minute,
-`STOREFRONT_AVAILABILITY_MAX_AGE_SECONDS` to 300, and
-`STOREFRONT_HOLD_TTL_SECONDS` to 1200. Add-to-bag does not reserve stock;
+is known. `STOREFRONT_SYNC_CRON` overrides the schedule. With notifications
+enabled and the default stock age limit, reconciliation runs every two minutes.
+`STOREFRONT_AVAILABILITY_MAX_AGE_SECONDS` defaults to 300 and
+`STOREFRONT_HOLD_TTL_SECONDS` defaults to 1200. Add-to-bag does not reserve stock;
 continuing from the bag reserves it until expiry or cancellation. The expired
 hold job checks every minute. Stale source data preserves the bag but blocks a
 new hold. The operational acknowledgement and pending paid-commitment contract

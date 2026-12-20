@@ -1,9 +1,12 @@
 import type { MedusaContainer } from "@medusajs/framework/types";
+import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http";
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils";
 import * as flows from "@medusajs/medusa/core-flows";
 import { createHash } from "node:crypto";
 import { allowsFiniteBackorder, catalogueExternalIds, groupOpsProducts, isCatalogueRow, missingTaxInclusiveZarPrice, syncFirstout } from "./sync-firstout";
 import type { OpsProduct } from "./ops-contract";
+import { POST as notify } from "./api/hooks/firstout/catalogue/route";
+import reconcileCatalogue from "./jobs/sync-firstout";
 
 jest.mock("./storefront-order-handoff", () => ({ reconcileStorefrontHandoffs: jest.fn() }));
 jest.mock("./storefront-commerce-exceptions", () => ({ recordOpsCheckoutHealth: jest.fn(), refreshOpsCheckoutHealth: jest.fn() }));
@@ -510,6 +513,100 @@ function stagedTable(): FakeProduct {
       metadata: { source_sku_id: table.source_sku_id, source_revision: table.revision, source_observed_at: table.observed_at } }],
   };
 }
+
+describe("Firstout catalogue change notifications", () => {
+  const secret = "catalogue-fixture-secret-with-32-characters";
+  const originalEnv = process.env;
+  const originalFetch = global.fetch;
+  beforeEach(() => {
+    process.env = { ...originalEnv, FIRSTOUT_CATALOGUE_WEBHOOK_SECRET: secret };
+  });
+  afterEach(() => {
+    process.env = originalEnv;
+    global.fetch = originalFetch;
+  });
+
+  async function send(scope: MedusaContainer, headers: Record<string, string> = {}) {
+    const req = { scope, headers: {
+      authorization: `Bearer ${secret}`,
+      "x-ops-company-id": process.env.FIRSTOUT_OPS_COMPANY_ID,
+      "x-firstout-event-id": "d95790c2-abbf-4e51-93ad-b4b60c48c6a9",
+      ...headers,
+    } } as unknown as MedusaRequest;
+    const res = {
+      setHeader: jest.fn(), statusCode: 0,
+      status(code: number) { this.statusCode = code; return this; },
+      end: jest.fn(),
+    };
+    await notify(req, res as unknown as MedusaResponse);
+    expect(res.end).toHaveBeenCalledWith();
+    return res.statusCode;
+  }
+
+  test("rejects untrusted notifications before accessing Firstout", async () => {
+    const { container } = fakeMedusa([], [table]);
+    expect(await send(container, { authorization: "" })).toBe(401);
+    expect(await send(container, { authorization: `Bearer ${secret.slice(1)}x` })).toBe(401);
+    expect(await send(container, { "x-ops-company-id": table.source_sku_id })).toBe(403);
+    expect(await send(container, { "x-firstout-event-id": "bad-id" })).toBe(400);
+    expect(await send(container, { "content-length": "2" })).toBe(400);
+    expect(await send(container, { "transfer-encoding": "chunked" })).toBe(400);
+    delete process.env.FIRSTOUT_CATALOGUE_WEBHOOK_SECRET;
+    expect(await send(container)).toBe(404);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test("retries a failed delivery, acknowledges a replay and reconciles an unannounced change", async () => {
+    const existing = stagedTable();
+    const { state, container } = fakeMedusa([existing], [table]);
+    const readQuantity = () => existing.variants![0].metadata?.source_projected_quantity;
+    jest.mocked(global.fetch).mockResolvedValueOnce(new Response("", { status: 503 }));
+    expect(await send(container)).toBe(503);
+    expect(await send(container)).toBe(204);
+    expect(readQuantity()).toBe(2);
+
+    // The response to that delivery was lost. A retry should still succeed
+    // during an outage without marking the stale snapshot as newly observed.
+    const feed = global.fetch;
+    global.fetch = jest.fn().mockRejectedValue(new Error("Firstout is unavailable"));
+    expect(await send(container)).toBe(204);
+    expect(global.fetch).not.toHaveBeenCalled();
+    global.fetch = feed;
+
+    state.feed = [{ ...table, available_quantity: 1, revision: "2026-09-22T09:15:00Z", observed_at: "2026-09-22T09:15:00Z" }];
+    await reconcileCatalogue(container);
+    expect(readQuantity()).toBe(1);
+  });
+
+  test("a VAT-only change updates the price once without advancing the SKU revision", async () => {
+    const existing = stagedTable();
+    const { state, container, calls } = fakeMedusa([existing], [table]);
+    await reconcileCatalogue(container);
+    calls.length = 0;
+    state.feed = [{ ...table, price_minor_zar: 1160000, observed_at: "2026-09-22T09:15:00Z" }];
+    expect(await send(container, { "x-firstout-event-id": "d95790c2-abbf-4e51-93ad-b4b60c48c6a8" })).toBe(204);
+    await reconcileCatalogue(container);
+    state.feed = [{ ...table, revision: "2026-01-01T00:00:00.000000Z" }];
+    await reconcileCatalogue(container);
+    const updates = calls.filter((call) => call.workflow === "updateProductVariantsWorkflow");
+    expect(updates).toHaveLength(1);
+    expect(updates[0].input.product_variants).toMatchObject([{
+      id: "variant_table", prices: [{ amount: 11600, currency_code: "zar" }],
+    }]);
+  });
+
+  test("a change arriving during an older snapshot stays retryable", async () => {
+    const existing = stagedTable();
+    const { state, container } = fakeMedusa([existing], [table]);
+    const later = { "x-firstout-event-id": "925e37cd-aca0-411d-aa05-715de9dce6aa" };
+    const first = send(container, { "x-firstout-event-id": "7eb81c07-7e2a-4134-a99f-a6c956e9f71b" });
+    expect(await send(container, later)).toBe(503);
+    expect(await first).toBe(204);
+    state.feed = [{ ...table, available_quantity: 7, revision: "2026-09-22T09:16:00Z", observed_at: "2026-09-22T09:16:00Z" }];
+    expect(await send(container, later)).toBe(204);
+    expect(existing.variants![0].metadata?.source_projected_quantity).toBe(7);
+  });
+});
 
 test("a Firstout photo downloads once per token, beside staff images, and a SKU without a photo is left alone", async () => {
   const existing = stagedTable();

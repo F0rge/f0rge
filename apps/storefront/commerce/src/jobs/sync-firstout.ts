@@ -1,4 +1,5 @@
 import type { MedusaContainer } from "@medusajs/framework/types";
+import { catalogueSyncSchedule } from "../firstout-catalogue-webhook";
 import { syncFirstout } from "../sync-firstout";
 
 export default async function syncFirstoutJob(container: MedusaContainer) {
@@ -7,5 +8,5 @@ export default async function syncFirstoutJob(container: MedusaContainer) {
 
 export const config = {
   name: "sync-firstout-products",
-  schedule: process.env.STOREFRONT_SYNC_CRON || "* * * * *",
+  schedule: catalogueSyncSchedule(process.env),
 };

@@ -1,10 +1,14 @@
 {
   "schema_version": 1,
-  "target_revision": "00000000000000",
+  "target_revision": "20261220000000",
   "revisions": {
     "00000000000000": {
       "sha256": "4ea61ba6f30cec99d359022466366f44ec38092711eebc247f4a320a7484c9d5",
       "automatic": false
+    },
+    "20261220000000": {
+      "sha256": "4172e0cf9a7f64d0f54ee3f3a22bac773f410f371b3eb3324934d651f8821983",
+      "automatic": true
     }
   }
 }

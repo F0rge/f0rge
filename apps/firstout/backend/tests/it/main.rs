@@ -31,6 +31,7 @@ mod books_events;
 mod books_periods;
 mod books_views;
 mod boot_fixtures;
+mod catalogue_events;
 mod catalogue_imports;
 mod catalogue_lists;
 mod catalogue_lists_isolation;

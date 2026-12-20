@@ -41,6 +41,8 @@ function syncedCapacityMetadata(row: OpsProduct, metadata: Record<string, unknow
 
 function syncedCatalogueMetadata(row: OpsProduct) {
   return {
+    // A company VAT change affects the inclusive price without editing the SKU.
+    source_price_minor_zar: row.price_minor_zar,
     ...(row.dimensions_cm === undefined ? {} : { dimensions_cm: row.dimensions_cm }),
     ...(row.piece_count === undefined ? {} : { piece_count: row.piece_count }),
     // Variant metadata key the storefront card reads; null once Firstout clears the colour.
@@ -952,6 +954,7 @@ async function syncFirstoutLocked(container: MedusaContainer): Promise<{ snapsho
       const commitmentsChanged = remainingPending.length !== pending.length;
       const projectionChanged = variant.metadata?.source_projected_quantity !== projected || commitmentsChanged;
       const catalogue = syncedCatalogueMetadata(row);
+      const priceChanged = variant.metadata?.source_price_minor_zar !== row.price_minor_zar;
       // A missing key and null both mean "none", so uncoloured variants are not rewritten once.
       const catalogueChanged = Object.entries(catalogue).some(([key, value]) => JSON.stringify(value ?? null) !== JSON.stringify(variant.metadata?.[key] ?? null));
       // Reservation consumption/cancellation can change independently of the
@@ -959,7 +962,9 @@ async function syncFirstoutLocked(container: MedusaContainer): Promise<{ snapsho
       await writeStock(container, variant.id, locations[0].id, projected);
       if (!optionsChanged && !revisionChanged && !observationChanged && !projectionChanged && !capacityChanged && !backorderChanged && !catalogueChanged) continue;
       await updateProductVariantsWorkflow(container).run({ input: { product_variants: [{
-        id: variant.id, allow_backorder: allowBackorder, ...(revisionChanged ? { sku: row.sku, prices: [{ amount: medusaPrice(row.price_minor_zar), currency_code: "zar" }] } : {}),
+        id: variant.id, allow_backorder: allowBackorder,
+        ...(revisionChanged ? { sku: row.sku } : {}),
+        ...(revisionChanged || priceChanged ? { prices: [{ amount: medusaPrice(row.price_minor_zar), currency_code: "zar" }] } : {}),
         ...(optionsChanged ? { options: nextOptions, title: variantTitle(row) } : {}),
         metadata: { ...variant.metadata, source_sku_id: row.source_sku_id, source_revision: row.revision, source_observed_at: row.observed_at, source_available_quantity: row.available_quantity, source_projected_quantity: projected, pending_paid_commitments: remainingPending, source_price_includes_tax: true, ...nextCapacityMetadata, ...catalogue },
       }] } });

@@ -224,7 +224,7 @@ async fn test_references_between_business_rows_cannot_cross_businesses() {
     assert_eq!(json!(loose), json!([{"name": "stock_reservations.sku_id"}]));
     let guards = app.rows(
         "SELECT tgrelid::regclass::text AS on_table, tgname::text AS name FROM pg_trigger
-         WHERE NOT tgisinternal ORDER BY tgname, tgrelid::regclass::text",
+         WHERE NOT tgisinternal ORDER BY tgname, tgrelid::regclass::text COLLATE \"C\"",
         &[],
     );
     let guards: Vec<(&str, &str)> = guards
@@ -239,6 +239,18 @@ async fn test_references_between_business_rows_cannot_cross_businesses() {
     assert_eq!(
         guards,
         [
+            ("location_stock", "firstout_catalogue_changed"),
+            (
+                "ops_commerce_acknowledgements",
+                "firstout_catalogue_changed"
+            ),
+            ("product_group_variants", "firstout_catalogue_changed"),
+            ("product_groups", "firstout_catalogue_changed"),
+            ("sku_categories", "firstout_catalogue_changed"),
+            ("skus", "firstout_catalogue_changed"),
+            ("stock_reservation_changes", "firstout_catalogue_changed"),
+            ("team_settings", "firstout_catalogue_changed"),
+            ("teams", "firstout_catalogue_changed"),
             ("tenant_invitations", "firstout_invitation_approval_guard"),
             ("deliveries", "firstout_kit_rollback_guard"),
             ("laybys", "firstout_kit_rollback_guard"),
